@@ -138,3 +138,29 @@ released early. Elsewhere a lock leaves held buttons alone and nothing changed.
 - The tool exercises one virtual pointer in one nested Hyprland. A real mouse
   and a touchpad produce the same `onMouseButton` path; that is `INFERRED`.
 - Hyprland versions other than 0.56.2 are untested.
+
+## Update (Hyprland 0.57+)
+
+Hyprland 0.57 merged subsurface pointer-constraint support (`hyprwm/Hyprland#16311`)
+and replaced the old toplevel-only constraint path with
+`CPointerConstraintController::refresh()`:
+
+- `eligible(SURFACE)` walks up subsurfaces via `focusOwner(SURFACE)` to check
+  keyboard focus,
+- `const auto NATIVE = ELIGIBLE ? SURFACE->constraint() : nullptr;` looks up the
+  constraint strictly on `g_pSeatManager->m_state.pointerFocus` — which over the
+  game is Cordial's canvas `wl_subsurface`, never the GTK toplevel.
+
+With `constrain_toplevel()` returning `true` on Hyprland 0.57.2, locking the
+GTK toplevel is accepted by the protocol object and never activates (`locked`
+is never sent), leaving the pointer free during shift-lock and camera drags so
+fast flicks slam into screen edges (`mouseMoveUnified` stops sending
+`wl_pointer.motion` while `relative_motion` continues piling up into
+`PENDING_UNLOCKED_DELTA`).
+
+`constrain_toplevel()` now defaults to `false` (canvas subsurface) on Hyprland,
+matching Mutter and sway, and `chord_defeats_drag_lock` is gated on
+`on_hyprland() && constrain_toplevel()` (`INFERRED` that locking the focused
+canvas subsurface on Hyprland 0.57+ does not trigger the toplevel focus switch
+that dropped held buttons on 0.56.2). Users still on Hyprland <= 0.56 can set
+`CORDIAL_POINTER_LOCK_SURFACE=toplevel`.

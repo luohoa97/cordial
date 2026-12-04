@@ -5123,7 +5123,10 @@ impl WaylandWindow {
         // a camera drag, and refusing them would strand first person.
         let chord = !engine_wants
             && !force_pointer_lock()
-            && chord_defeats_drag_lock(on_hyprland(), self.pointer_buttons.load(Ordering::Relaxed));
+            && chord_defeats_drag_lock(
+                on_hyprland() && Self::constrain_toplevel(),
+                self.pointer_buttons.load(Ordering::Relaxed),
+            );
         if chord && want && !held && super::input::trace_mouse() {
             static SAID: AtomicBool = AtomicBool::new(false);
             if !SAID.swap(true, Ordering::Relaxed) {
@@ -5186,42 +5189,54 @@ impl WaylandWindow {
         }
     }
 
+/// Pure decision behind [`WaylandWindow::constrain_toplevel`], separated so
+/// unit tests can pin it without mutating the process environment.
+fn constrain_toplevel_from(
+    override_var: Option<&str>,
+    current_desktop: &str,
+    session_desktop: &str,
+) -> bool {
+    match override_var {
+        Some("toplevel") => return true,
+        Some("canvas") => return false,
+        _ => {}
+    }
+    let desktop = current_desktop.to_ascii_lowercase();
+    let session = session_desktop.to_ascii_lowercase();
+    desktop.contains("kde")
+        || desktop.contains("plasma")
+        || session.contains("kde")
+        || session.contains("plasma")
+}
+
 /// Whether to constrain the GTK toplevel rather than the engine's subsurface.
 ///
-/// **Two compositors need this, for opposite reasons.** KWin activates a lock
-/// on a constrained subsurface and then still lets the physical cursor leave it
-/// (KDE bug 463088), which is why the toplevel is constrained there at all --
-/// and the canvas being cut out of the toplevel's input region is why the
-/// constraint alone was not enough; see `lock_pointer`. Hyprland is here
-/// because it never answers `locked` for a constraint on a subsurface: the
-/// engine's canvas is a `wl_subsurface` (ADR-011) and Hyprland's
-/// pointer-constraints path is toplevel-first, the same gap Godot hit and the
-/// one `hyprwm/Hyprland#16311` exists to close. On the compositors that are
-/// neither, the subsurface is the surface that actually holds pointer focus
-/// over the canvas, and constraining anything else is a lock that is granted
-/// and never activates.
+/// KWin activates a lock on a constrained subsurface and then still lets the
+/// physical cursor leave it (KDE bug 463088), which is why the toplevel is
+/// constrained there -- and the canvas being cut out of the toplevel's input
+/// region is why the constraint alone was not enough; see `lock_pointer`.
+///
+/// Hyprland <= 0.56 also needed the toplevel workaround before subsurface
+/// constraints landed (`hyprwm/Hyprland#16311`). Starting with Hyprland 0.57
+/// (`CPointerConstraintController::refresh`), Hyprland checks
+/// `SURFACE->constraint()` strictly on the pointer-focused surface -- which
+/// over the game is the canvas subsurface -- so constraining the toplevel
+/// leaves the lock granted and permanently inactive, letting the unlocked
+/// cursor slam into screen edges on fast flicks. Default to the canvas
+/// subsurface on Hyprland (same as Mutter and sway); users still on
+/// Hyprland <= 0.56 can set `CORDIAL_POINTER_LOCK_SURFACE=toplevel`.
 ///
 /// This is also the gate for everything the toplevel lock needed beyond the
 /// constraint itself: the canvas in the input region, recentring the engine's
 /// pointer while it holds the lock, and the hint commit on release.
-///
-/// Observed on Hyprland 0.56.2 by the reporter of #56: with the constraint on
-/// the toplevel the lock confirms and shift lock holds the cursor in the
-/// window, where before it walked out. The reasoning above came first and is
-/// left as it was written; the run is what settled it.
 fn constrain_toplevel() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        match std::env::var("CORDIAL_POINTER_LOCK_SURFACE").as_deref() {
-            Ok("toplevel") => return true,
-            Ok("canvas") => return false,
-            _ => {}
-        }
-        let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().to_ascii_lowercase();
-        let session = std::env::var("XDG_SESSION_DESKTOP").unwrap_or_default().to_ascii_lowercase();
-        let kde = desktop.contains("kde") || desktop.contains("plasma")
-            || session.contains("kde") || session.contains("plasma");
-        kde || on_hyprland()
+        Self::constrain_toplevel_from(
+            std::env::var("CORDIAL_POINTER_LOCK_SURFACE").ok().as_deref(),
+            &std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default(),
+            &std::env::var("XDG_SESSION_DESKTOP").unwrap_or_default(),
+        )
     })
 }
 
@@ -7461,6 +7476,20 @@ mod tests {
         assert!(hyprland_from("Hyprland", "", false));
         assert!(hyprland_from("", "hyprland", false));
         assert!(hyprland_from("sway", "", true), "the instance signature alone is enough");
+    }
+
+    /// Hyprland 0.57+ checks pointer constraints on the focused canvas
+    /// subsurface rather than the parent toplevel; only KDE/Plasma defaults to
+    /// the toplevel workaround unless overridden explicitly.
+    #[test]
+    fn constrain_toplevel_defaults_to_canvas_on_hyprland_and_honours_override() {
+        assert!(!WaylandWindow::constrain_toplevel_from(None, "Hyprland", "hyprland"));
+        assert!(!WaylandWindow::constrain_toplevel_from(None, "sway", "sway"));
+        assert!(!WaylandWindow::constrain_toplevel_from(None, "GNOME", "gnome"));
+        assert!(WaylandWindow::constrain_toplevel_from(None, "KDE", "plasma"));
+        assert!(WaylandWindow::constrain_toplevel_from(None, "", "plasma"));
+        assert!(WaylandWindow::constrain_toplevel_from(Some("toplevel"), "Hyprland", "hyprland"));
+        assert!(!WaylandWindow::constrain_toplevel_from(Some("canvas"), "KDE", "plasma"));
     }
 
     /// The recentring and the release hint are KWin's. Everything that is not
