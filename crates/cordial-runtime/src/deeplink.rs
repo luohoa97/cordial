@@ -677,6 +677,9 @@ pub enum Outcome {
     /// On the engine's message bus. Whether the app shell acts on it is
     /// reported later, by [`tick`].
     Published,
+    /// Waiting for the app shell to sign in, and published by [`tick`] when it
+    /// has. Whether the shell then acts on it is reported after that.
+    Held,
     /// The build exports none of it — a Roblox update moved the natives, which
     /// is a different problem from a link nobody wanted.
     NoSurface,
@@ -799,7 +802,26 @@ pub fn deliver(lib: linker::Library, url: &JoinUrl) -> Outcome {
     // `experiences/start?`, carrying `placeid`, `linkCode`, `accessCode`,
     // `launchData` and the rest — so the URL is parsed inside the engine and
     // Cordial does not have to understand it.
-    if publish_url(lib, url, "cold start") {
+    //
+    // **Unless the publish is held until the app shell has signed in, which is
+    // now the default.** Published here, the link is evaluated at
+    // `APP_READY PlatformAccountRouter`, and on a profile whose sign-in is
+    // restored that is 350-450 ms *before* the restored session's `DID_LOG_IN`:
+    // the shell finds nobody signed in, drops the link with "Signing in is
+    // required before a join can proceed", and lands on Home (issue #151). So
+    // the link waits for `DID_LOG_IN` and is published then, once, by [`tick`].
+    // Publishing into a shell that is already up is the path
+    // [`publish_hybrid_game_launch`] takes and is measured to join.
+    // `CORDIAL_DEEPLINK_COLD_PUBLISH=1` restores the cold-start publish, as the
+    // control.
+    let hold = std::env::var_os("CORDIAL_DEEPLINK_COLD_PUBLISH").is_none();
+    if hold {
+        if lib.symbol("Java_com_roblox_universalapp_messagebus_MessageBus_publishRaw").is_some() {
+            any_surface = true;
+        } else {
+            println!("[deeplink] MessageBus.publishRaw is not exported by this build");
+        }
+    } else if publish_url(lib, url, "cold start") {
         any_surface = true;
     }
 
@@ -807,11 +829,19 @@ pub fn deliver(lib: linker::Library, url: &JoinUrl) -> Outcome {
         return Outcome::NoSurface;
     }
 
+    if hold {
+        arm(lib, url, Stage::AwaitingSignIn);
+        println!(
+            "[deeplink] held until the app shell has signed in; it is published then (#151)"
+        );
+        return Outcome::Held;
+    }
+
     // Reading the result back is deferred, not the publish. The bus takes the
     // message at cold start and the app shell acts on it when it comes up, so
     // the answer does not exist yet at this point in the sequence; [`tick`]
     // reports it once `APP_READY` arrives.
-    arm(lib, url);
+    arm(lib, url, Stage::Published);
     println!("[deeplink] handed to the engine; the app shell will act on it when it starts");
     Outcome::Published
 }
@@ -823,7 +853,32 @@ pub fn deliver(lib: linker::Library, url: &JoinUrl) -> Outcome {
 /// `None` behind, so the second and third `APP_READY` of an ordinary launch
 /// (`PlatformAccountRouter`, `Startup`, `Landing` — all three fire) cannot
 /// report the same link three times.
-static ARMED: std::sync::Mutex<Option<(linker::Library, JoinUrl)>> = std::sync::Mutex::new(None);
+static ARMED: std::sync::Mutex<Option<(linker::Library, JoinUrl, Stage)>> =
+    std::sync::Mutex::new(None);
+
+/// Where the armed link is. A held link is published by [`tick`] and reported
+/// a pass later, so the `Game.launch` the publish produces -- or the
+/// app-bridge subscriber taking it -- has landed before anything reads it back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stage {
+    AwaitingSignIn,
+    Published,
+}
+
+/// Set by the engine's `DID_LOG_IN`, read by the looper thread. A restored
+/// session reports one too, a few hundred milliseconds after the shell is up,
+/// and that late arrival is the whole of #151.
+static SIGNED_IN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Called from [`crate::identity::observe_login`] on the engine's own thread,
+/// so like [`on_app_ready`] it only raises a flag.
+pub fn note_sign_in() {
+    SIGNED_IN.store(true, std::sync::atomic::Ordering::Release);
+}
+
+/// Said once, so a profile that is not signed in at all says why it is still
+/// on the landing page rather than saying nothing.
+static SAID_WAITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Set by the engine's own `APP_READY`, read by the looper thread.
 static APP_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -835,8 +890,8 @@ extern "C" fn on_app_ready(_state: *const std::ffi::c_char) {
     APP_READY.store(true, std::sync::atomic::Ordering::Release);
 }
 
-fn arm(lib: linker::Library, url: &JoinUrl) {
-    *ARMED.lock().expect("no other thread panics holding this") = Some((lib, url.clone()));
+fn arm(lib: linker::Library, url: &JoinUrl, stage: Stage) {
+    *ARMED.lock().expect("no other thread panics holding this") = Some((lib, url.clone(), stage));
     linker::game_activity::app_ready_set_sink(Some(on_app_ready));
 }
 
@@ -851,7 +906,47 @@ pub fn tick() {
         return;
     }
     let taken = ARMED.lock().expect("no other thread panics holding this").take();
-    let Some((lib, _url)) = taken else { return };
+    let Some((lib, url, stage)) = taken else { return };
+
+    if stage == Stage::AwaitingSignIn {
+        if !SIGNED_IN.load(std::sync::atomic::Ordering::Acquire) {
+            if !SAID_WAITING.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                println!(
+                    "[deeplink] the app shell is up and not yet signed in; the link waits for \
+                     the sign-in"
+                );
+            }
+            *ARMED.lock().expect("no other thread panics holding this") = Some((lib, url, stage));
+            return;
+        }
+        // `Game.launch` itself, not `Linking.detectURL` again. Measured on
+        // 2.745.0.1142 with a restored sign-in: a `detectURL` published once
+        // the shell is signed in -- at `DID_LOG_IN`, and again three seconds
+        // after `HOME_PAGE_INTERACTIVE` -- produced no launch request at all,
+        // because the Lua shell is up by then and does not turn it into one. The
+        // engine's own launch listener answers `Game.launch` directly, which is
+        // what a Play press reaches (`(messageBus callback): ... experience-launch
+        // request`, then `launchUGCGame`), and app-bridge.md §9 measured it
+        // joining 8/8 with nothing else subscribed.
+        match game_launch_payload(url.expose()) {
+            Ok(payload) => {
+                if publish_game_launch(lib, &payload) {
+                    println!(
+                        "[deeplink] signed in; published {GAME_LAUNCH} for the place (#151)"
+                    );
+                    return;
+                }
+            }
+            Err(why) => println!(
+                "[deeplink] not publishing {GAME_LAUNCH} directly: {why}; publishing the link \
+                 instead"
+            ),
+        }
+        publish_url(lib, &url, "after sign-in");
+        *ARMED.lock().expect("no other thread panics holding this") =
+            Some((lib, url, Stage::Published));
+        return;
+    }
 
     let launched = lib
         .symbol("Java_com_roblox_universalapp_messagebus_MessageBus_getLastRaw")
@@ -881,6 +976,80 @@ pub fn tick() {
             "[deeplink] the app shell is up and nothing asked to launch an experience — this \
              link did not reach an experience. Signing in is required before a join can proceed"
         ),
+    }
+}
+
+/// The `Game.launch` payload a `roblox://experiences/start` link stands for,
+/// in the shape the app shell itself publishes for a deep link
+/// (`{"placeId":…,"referralPage":"DeepLink","joinAttemptId":…}`, deep-links.md
+/// §5), with the server-selecting keys [`hybrid_launch_url`] can put in a link
+/// carried under `StartGameParams`' names. A key with no such field refuses
+/// the payload rather than being dropped, for the reason [`translate`] refuses:
+/// a join into a different server from the one asked for is worse than none.
+fn game_launch_payload(url: &str) -> Result<String, String> {
+    let query = url.split_once('?').map(|(_, q)| q).ok_or("the link has no query")?;
+    let mut place: Option<u64> = None;
+    let mut fields: Vec<(&'static str, String)> = Vec::new();
+    for pair in query.split('&').filter(|p| !p.is_empty()) {
+        let (key, raw) = pair.split_once('=').ok_or("a query key has no value")?;
+        let value = percent_decode(raw)?;
+        let name = match key.to_ascii_lowercase().as_str() {
+            "placeid" => {
+                place = Some(value.parse().map_err(|_| "placeId is not a number".to_string())?);
+                continue;
+            }
+            "accesscode" => "accessCode",
+            "linkcode" => "linkCode",
+            "reservedserveraccesscode" => "reservedServerAccessCode",
+            "joinattemptid" => "joinAttemptId",
+            "joinattemptorigin" => "joinAttemptOrigin",
+            "launchdata" => "launchData",
+            "gameinstanceid" => "gameId",
+            _ => return Err(format!("the link carries {key}, which Game.launch has no field for")),
+        };
+        fields.push((name, value));
+    }
+    let place = place.filter(|&p| p > 0).ok_or("the link names no place")?;
+    let mut json = format!("{{\"placeId\":{place},\"referralPage\":\"DeepLink\"");
+    if !fields.iter().any(|(k, _)| *k == "joinAttemptId") {
+        fields.push(("joinAttemptId", join_attempt_id()?));
+    }
+    for (k, v) in &fields {
+        json.push_str(&format!(",\"{k}\":\"{}\"", escape_json(v)));
+    }
+    json.push('}');
+    Ok(json)
+}
+
+/// A random version-4 UUID, the shape the engine mints for a deep link's
+/// `joinAttemptId` when it publishes `Game.launch` itself.
+fn join_attempt_id() -> Result<String, String> {
+    use std::io::Read;
+    let mut b = [0u8; 16];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut b))
+        .map_err(|e| format!("no randomness for a join attempt id: {e}"))?;
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    Ok(format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32]))
+}
+
+/// Publish a `Game.launch` payload on the engine's bus. Returns whether the
+/// bus took it, not whether anything joined; the engine's own log says that.
+fn publish_game_launch(lib: linker::Library, payload: &str) -> bool {
+    let Some(publish) = lib.symbol("Java_com_roblox_universalapp_messagebus_MessageBus_publishRaw")
+    else {
+        println!("[deeplink] MessageBus.publishRaw is not exported by this build");
+        return false;
+    };
+    // SAFETY: `publish` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
+    match unsafe { linker::game_activity::call_static_strings(publish, BUS, &[GAME_LAUNCH, payload]) } {
+        Ok(()) => true,
+        Err(e) => {
+            println!("[deeplink] publishing {GAME_LAUNCH} failed: {e}");
+            false
+        }
     }
 }
 
@@ -1267,6 +1436,36 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_place_link_becomes_the_payload_the_shell_publishes_for_a_deep_link() {
+        let p = game_launch_payload("roblox://experiences/start?placeId=132239307080610").unwrap();
+        let v: serde_json::Value = serde_json::from_str(&p).unwrap();
+        assert_eq!(v["placeId"], 132239307080610u64);
+        assert_eq!(v["referralPage"], "DeepLink");
+        let id = v["joinAttemptId"].as_str().unwrap();
+        assert_eq!(id.len(), 36);
+        assert_eq!(&id[14..15], "4", "a version-4 uuid: {id}");
+    }
+
+    #[test]
+    fn a_server_selecting_link_keeps_its_server() {
+        let p = game_launch_payload(
+            "roblox://experiences/start?placeId=1818&gameInstanceId=abc-123&accessCode=xyz&joinAttemptId=j1",
+        )
+        .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&p).unwrap();
+        assert_eq!(v["gameId"], "abc-123");
+        assert_eq!(v["accessCode"], "xyz");
+        assert_eq!(v["joinAttemptId"], "j1", "a carried attempt id is not replaced");
+    }
+
+    #[test]
+    fn a_key_game_launch_cannot_carry_refuses_the_payload() {
+        assert!(game_launch_payload("roblox://experiences/start?placeId=1818&mystery=1").is_err());
+        assert!(game_launch_payload("roblox://experiences/start?accessCode=x").is_err());
+        assert!(game_launch_payload("roblox://experiences/start?placeId=0").is_err());
+    }
 
     /// A link of the shape the web site emits, with a place that belongs to
     /// nobody. No real account, server or access code appears in this file.
