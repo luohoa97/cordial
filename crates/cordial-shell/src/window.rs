@@ -197,6 +197,7 @@ fn starting_dialog_with(
         })
         .child(&content)
         .build();
+    cordial_shell::host_window::disable_gtk_inspector(&dialog);
 
     // Stop the pulse whenever the dialog goes, however it goes -- closed here
     // when the client is up, or closed by the early-exit path when it is not.

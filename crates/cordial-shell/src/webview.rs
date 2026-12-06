@@ -571,6 +571,7 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
     // the fact, and there is no reason to find out when the ordering below
     // never needs to.
     let settings = webkit6::Settings::new();
+    settings.set_enable_developer_extras(false);
     if let Some(ua) = &request.user_agent {
         settings.set_user_agent(Some(ua));
     }
@@ -1867,6 +1868,7 @@ fn create_popup_view(
     // to compile with E0034, and the `Some(..)` pattern below only makes sense
     // for the WebKit one.
     if let Some(settings) = webkit6::prelude::WebViewExt::settings(&view) {
+        settings.set_enable_developer_extras(false);
         if let Some(ua) = &user_agent {
             settings.set_user_agent(Some(ua));
         }

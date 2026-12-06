@@ -154,6 +154,41 @@ pub enum Failure {
     Crashed(String),
 }
 
+/// Whether Cordial should ask Mesa RADV for GPU-side ETC2/EAC emulation via
+/// `vk_require_etc2=true`.
+///
+/// Desktop AMD GPUs (Polaris/RADV) lack hardware ETC2 and report
+/// `textureCompressionETC2 = false` by default, which otherwise forces
+/// `vulkan_etc` onto CPU decoding. RADV supports `vk_require_etc2=true` via
+/// compute shaders in the driver; other Vulkan ICDs ignore it.
+///
+/// Any explicit `vk_require_etc2`, `CORDIAL_NO_GPU_ETC2`,
+/// `CORDIAL_NO_ETC_EMULATION`, or `CORDIAL_FORCE_ETC_EMULATION` leaves the
+/// choice untouched so every existing control keeps working.
+pub fn should_enable_radv_gpu_etc2(
+    vk_require_etc2: Option<&str>,
+    no_gpu_etc2: Option<&str>,
+    no_etc_emu: Option<&str>,
+    force_etc_emu: Option<&str>,
+) -> bool {
+    let active = |v: Option<&str>| v.is_some_and(|s| !s.trim().is_empty() && s.trim() != "0");
+    vk_require_etc2.is_none_or(|s| s.trim().is_empty())
+        && !active(no_gpu_etc2)
+        && !active(no_etc_emu)
+        && !active(force_etc_emu)
+}
+
+/// Read the process environment once to decide [`should_enable_radv_gpu_etc2`].
+pub fn radv_gpu_etc2_wanted() -> bool {
+    let get = |name: &str| std::env::var(name).ok();
+    should_enable_radv_gpu_etc2(
+        get("vk_require_etc2").as_deref(),
+        get("CORDIAL_NO_GPU_ETC2").as_deref(),
+        get("CORDIAL_NO_ETC_EMULATION").as_deref(),
+        get("CORDIAL_FORCE_ETC_EMULATION").as_deref(),
+    )
+}
+
 // ---------------------------------------------------------------------------
 // The probe itself. Runs in the child.
 
@@ -636,5 +671,15 @@ mod tests {
         assert_eq!(Kind::from_raw(4), Kind::Cpu);
         assert_eq!(Kind::from_raw(0), Kind::Other);
         assert_eq!(std::mem::size_of::<Properties>(), 824);
+    }
+
+    #[test]
+    fn radv_gpu_etc2_respects_user_and_test_switches() {
+        assert!(should_enable_radv_gpu_etc2(None, None, None, None));
+        assert!(should_enable_radv_gpu_etc2(Some(""), Some("0"), Some("0"), Some("0")));
+        assert!(!should_enable_radv_gpu_etc2(Some("false"), None, None, None));
+        assert!(!should_enable_radv_gpu_etc2(None, Some("1"), None, None));
+        assert!(!should_enable_radv_gpu_etc2(None, None, Some("1"), None));
+        assert!(!should_enable_radv_gpu_etc2(None, None, None, Some("1")));
     }
 }

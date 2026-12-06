@@ -2353,7 +2353,8 @@ extern "C" fn vk_get_physical_device_surface_capabilities_khr(
             // disagrees with the window after a fullscreen toggle, the content
             // is drawn against the wrong rectangle and offsets by the
             // difference — which is what issue #7 looks like on screen.
-            if std::env::var_os("CORDIAL_INSTR").is_some() {
+            static INSTR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if *INSTR.get_or_init(|| std::env::var_os("CORDIAL_INSTR").is_some()) {
                 eprintln!("[instr] surface_caps currentExtent <- geometry() {width}x{height}");
             }
             // Clamped into [minImageExtent, maxImageExtent] on principle —

@@ -23,6 +23,30 @@ use libadwaita::prelude::*;
 use std::ffi::c_void;
 use std::time::{Duration, Instant};
 
+/// Whether GTK's built-in Inspector (`Ctrl+Shift+I` / `Ctrl+Shift+D`) should be
+/// suppressed for Cordial windows, overridable via `CORDIAL_GTK_INSPECTOR=1`.
+pub fn should_disable_gtk_inspector(allow_env: Option<&str>) -> bool {
+    !allow_env.is_some_and(|v| !v.trim().is_empty() && v.trim() != "0")
+}
+
+/// Disable GTK's built-in interactive Inspector (`Ctrl+Shift+I` / `Ctrl+Shift+D`)
+/// on `window` so gameplay/chat shortcuts cannot open a debugger overlay.
+pub fn disable_gtk_inspector(window: &impl IsA<gtk::Window>) {
+    static ALLOW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let allow = *ALLOW.get_or_init(|| {
+        let env = std::env::var("CORDIAL_GTK_INSPECTOR").ok();
+        !should_disable_gtk_inspector(env.as_deref())
+    });
+    if allow {
+        return;
+    }
+    gtk::Window::set_interactive_debugging(false);
+    window.connect_enable_debugging(|_, _| {
+        gtk::Window::set_interactive_debugging(false);
+        true
+    });
+}
+
 /// The `xdg_toplevel` app_id this window carries, and X11's `WM_CLASS` before
 /// it. Must keep matching `StartupWMClass` in
 /// `packaging/io.github.luohoa97.Cordial.desktop` for the reasons in ADR-009 — GNOME
@@ -369,6 +393,7 @@ pub struct HostWindow {
     /// rebuilt when the *editor* moves, without waiting for the next geometry
     /// sync to supply the canvas again.
     canvas_rect: std::cell::Cell<Option<(i32, i32, i32, i32)>>,
+    last_cutout: std::cell::Cell<Option<CutoutKey>>,
     /// Whether a web-view dialog is up, so [`input_region`] stops punching the
     /// canvas out of what GTK will accept clicks for.
     ///
@@ -380,6 +405,16 @@ pub struct HostWindow {
     /// `after-paint` has fired since. `None` when no lowering is being
     /// prepared. See [`HostWindow::arm_present_probe`].
     present_probe: std::cell::RefCell<Option<PresentProbe>>,
+}
+
+/// Geometry and surface key cached by [`HostWindow::set_canvas_cutout`] so
+/// identical per-tick syncs do not rebuild Cairo/Wayland regions.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CutoutKey {
+    canvas: (i32, i32, i32, i32),
+    surface: (i32, i32),
+    window: (i32, i32),
+    transform: (u64, u64),
 }
 
 /// What [`HostWindow::arm_present_probe`] remembers between ticks.
@@ -1100,6 +1135,7 @@ impl HostWindow {
             .default_height(h)
             .content(&toolbar)
             .build();
+        disable_gtk_inspector(&window);
         // Tells the launcher's startup watchdog that there is nothing to
         // report. Harmless in `cordial-run`, which never arms it.
         window.connect_map(|_| crate::startup_watch::mapped());
@@ -1123,6 +1159,7 @@ impl HostWindow {
             canvas_see_through: std::cell::Cell::new(false),
             opaque_unsized: std::cell::Cell::new(false),
             canvas_rect: std::cell::Cell::new(None),
+            last_cutout: std::cell::Cell::new(None),
             dialog_up: std::cell::Cell::new(false),
             canvas_in_input_region: std::cell::Cell::new(false),
             present_probe: std::cell::RefCell::new(None),
@@ -1795,6 +1832,27 @@ impl HostWindow {
             return;
         }
         self.canvas_rect.set(Some((x, y, w, h)));
+        if let Some(surface) = self.window.surface() {
+            let (sw, sh) = (surface.width(), surface.height());
+            let (ww, wh) = (self.window.width(), self.window.height());
+            let (dx, dy) = self.window.surface_transform();
+            if sw > 0 && sh > 0 && ww > 0 && wh > 0 {
+                let key = CutoutKey {
+                    canvas: (x, y, w, h),
+                    surface: (sw, sh),
+                    window: (ww, wh),
+                    transform: (dx.to_bits(), dy.to_bits()),
+                };
+                if self.last_cutout.get() == Some(key) {
+                    return;
+                }
+                self.last_cutout.set(Some(key));
+            } else {
+                self.last_cutout.set(None);
+            }
+        } else {
+            self.last_cutout.set(None);
+        }
         self.refresh_opaque_region();
         self.refresh_input_region();
     }
@@ -2943,5 +3001,22 @@ mod tests {
         let on = (anchor_height(true), anchor_height(false));
         assert_eq!(off, (0, 0));
         assert_eq!(on, (0, 1));
+    }
+
+    #[test]
+    fn gtk_inspector_is_disabled_unless_explicitly_requested() {
+        assert!(should_disable_gtk_inspector(None));
+        assert!(should_disable_gtk_inspector(Some("")));
+        assert!(should_disable_gtk_inspector(Some("0")));
+        assert!(!should_disable_gtk_inspector(Some("1")));
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run alone"]
+    fn enable_debugging_signal_is_suppressed_by_default() {
+        adw::init().unwrap();
+        let window = gtk::Window::new();
+        disable_gtk_inspector(&window);
+        assert!(window.emit_enable_debugging(true));
     }
 }

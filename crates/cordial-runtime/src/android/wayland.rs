@@ -1218,6 +1218,31 @@ pub struct WaylandWindow {
     polled_textbox_info: Mutex<Option<PolledTextBoxInfo>>,
     /// See [`WaylandWindow::resolve_textbox_geometry`].
     last_placement: Mutex<Option<LastPlacement>>,
+    pending_motion: Mutex<PendingMotion>,
+    engine_lock_poll: Mutex<Option<(std::time::Instant, bool)>>,
+}
+
+#[derive(Default, Clone, Copy, Debug, PartialEq)]
+struct PendingMotion {
+    abs: Option<(f32, f32)>,
+    rel: Option<(f32, f32)>,
+}
+
+impl PendingMotion {
+    fn queue_abs(&mut self, x: f32, y: f32) {
+        self.abs = Some((x, y));
+    }
+
+    fn queue_rel(&mut self, dx: f32, dy: f32) {
+        self.rel = Some(match self.rel {
+            Some((px, py)) => (px + dx, py + dy),
+            None => (dx, dy),
+        });
+    }
+
+    fn take(&mut self) -> (Option<(f32, f32)>, Option<(f32, f32)>) {
+        (self.abs.take(), self.rel.take())
+    }
 }
 
 /// Where the editor was last actually put, for anything outside the pump that
@@ -1955,6 +1980,8 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         text_overlay_cache: Mutex::new(None),
         polled_textbox_info: Mutex::new(None),
         last_placement: Mutex::new(None),
+        pending_motion: Mutex::new(PendingMotion::default()),
+        engine_lock_poll: Mutex::new(None),
     };
     let host = WINDOW.get_or_init(|| host);
 
@@ -3368,6 +3395,25 @@ impl WaylandWindow {
         (w as f32 / 2.0, h as f32 / 2.0)
     }
 
+    fn queue_abs_motion(&self, x: f32, y: f32) {
+        self.set_pointer_position(x, y);
+        self.pending_motion.lock().unwrap_or_else(|e| e.into_inner()).queue_abs(x, y);
+    }
+
+    fn queue_rel_motion(&self, dx: f32, dy: f32) {
+        self.pending_motion.lock().unwrap_or_else(|e| e.into_inner()).queue_rel(dx, dy);
+    }
+
+    fn flush_pending_motion(&self) {
+        let (abs, rel) = self.pending_motion.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some((x, y)) = abs {
+            self.dispatch_pointer_motion(x, y);
+        }
+        if let Some((dx, dy)) = rel {
+            self.dispatch_relative_motion(dx, dy);
+        }
+    }
+
     fn dispatch_pointer_motion(&self, x: f32, y: f32) {
         self.set_pointer_position(x, y);
         let handle = self.active_handle.load(Ordering::Relaxed);
@@ -3525,9 +3571,9 @@ impl WaylandWindow {
                 LOCK_WANTED_BEFORE_RIGHT_DRAG.store(false, Ordering::Release);
                 SHIFT_DURING_RIGHT_DRAG.store(false, Ordering::Release);
             }
-            self.sync_pointer_lock();
+            self.sync_pointer_lock_inner(true);
         } else if android_button == super::input::BUTTON_TERTIARY {
-            self.sync_pointer_lock();
+            self.sync_pointer_lock_inner(true);
         }
     }
 
@@ -3693,6 +3739,7 @@ unsafe extern "C" fn pointer_enter(
     // Arriving somewhere is not moving there. `pass_mouse_move` reports how far
     // the pointer travelled, and the distance from wherever it was when it last
     // left the canvas is not a movement the user made.
+    let _ = w.pending_motion.lock().unwrap_or_else(|e| e.into_inner()).take();
     super::input::reset_mouse_delta();
     super::input::forget_pending_unlocked_delta();
     // **Hide it, and unconditionally.** Roblox draws its own cursor into the
@@ -3734,6 +3781,9 @@ unsafe extern "C" fn pointer_leave(_data: *mut c_void, _pointer: *mut c_void, _s
     // enter/locked/unlocked callbacks have supplied the new ownership state.
     // INFERRED as the cause of intermittent shooting loss on Hyprland; the
     // button routing is unit-tested, but this needs an in-experience repeat.
+    if let Some(w) = current() {
+        w.flush_pending_motion();
+    }
     POINTER_ON_CANVAS.store(false, Ordering::Release);
     super::input::reset_mouse_delta();
     super::input::forget_pending_unlocked_delta();
@@ -3755,7 +3805,7 @@ unsafe extern "C" fn pointer_motion(_data: *mut c_void, _pointer: *mut c_void, _
         if dialog_in_front(&w) {
             return;
         }
-        w.dispatch_pointer_motion(fixed_to_f32(x), fixed_to_f32(y));
+        w.queue_abs_motion(fixed_to_f32(x), fixed_to_f32(y));
     }
 }
 unsafe extern "C" fn pointer_button(
@@ -3768,6 +3818,7 @@ unsafe extern "C" fn pointer_button(
 ) {
     let Some(w) = current() else { return };
     let Some(android_button) = linux_button_to_android(button) else { return };
+    w.flush_pending_motion();
     let owns_pointer = pointer_event_is_the_engines(
         POINTER_ON_CANVAS.load(Ordering::Acquire),
         POINTER_LOCK_ACTIVE.load(Ordering::Acquire),
@@ -3834,6 +3885,7 @@ unsafe extern "C" fn pointer_axis(_data: *mut c_void, _pointer: *mut c_void, _ti
         if dialog_in_front(&w) {
             return;
         }
+        w.flush_pending_motion();
         w.dispatch_pointer_axis(axis, fixed_to_f32(value));
     }
 }
@@ -4583,11 +4635,12 @@ fn force_pointer_lock() -> bool {
 }
 
 unsafe extern "C" fn locked_pointer_locked(_data: *mut c_void, _lp: *mut c_void) {
-    POINTER_LOCK_ACTIVE.store(true, Ordering::Release);
     if let Some(w) = current() {
+        w.flush_pending_motion();
         *w.lock_requested_at.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *w.lock_inactive_since.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
+    POINTER_LOCK_ACTIVE.store(true, Ordering::Release);
     // Arriving at a lock is not a movement. Without this the first relative
     // motion after the cursor stops would be added to whatever absolute delta
     // was outstanding. The pending unlocked-cursor accumulator gets the same
@@ -4616,6 +4669,9 @@ unsafe extern "C" fn locked_pointer_locked(_data: *mut c_void, _lp: *mut c_void)
 /// temporary deactivation into a permanent one. What has to happen is only that
 /// relative motion stops being treated as camera movement.
 unsafe extern "C" fn locked_pointer_unlocked(_data: *mut c_void, _lp: *mut c_void) {
+    if let Some(w) = current() {
+        w.flush_pending_motion();
+    }
     POINTER_LOCK_ACTIVE.store(false, Ordering::Release);
     if let Some(w) = current() {
         // A drag held for the lock cannot outlive it: nothing is left to say when
@@ -4743,7 +4799,7 @@ unsafe extern "C" fn relative_pointer_motion(
         // `shell_config.rs` for that reasoning in full; a `NeverCursor`
         // variant is a small addition if it is ever needed, not a redesign.
         let (dx, dy) = if pointer_acceleration() { (_dx, _dy) } else { (dx_unaccel, dy_unaccel) };
-        w.dispatch_relative_motion(fixed_to_f32(dx), fixed_to_f32(dy));
+        w.queue_rel_motion(fixed_to_f32(dx), fixed_to_f32(dy));
         return;
     }
     // Unlocked: the cursor over Roblox's own interface, which is what the
@@ -4942,6 +4998,10 @@ impl WaylandWindow {
     /// Take or release the pointer to match what the engine and the mouse are
     /// currently asking for. Called once per pump.
     fn sync_pointer_lock(&self) {
+        self.sync_pointer_lock_inner(false);
+    }
+
+    fn sync_pointer_lock_inner(&self, force: bool) {
         // Two independent reasons to capture. The engine's own is the one that
         // covers first person, where nothing about the mouse buttons says a
         // camera is being turned; the drag is Cordial's policy and covers the
@@ -4952,7 +5012,33 @@ impl WaylandWindow {
         // control run answers "what would it have done" rather than only "it
         // did nothing". A control that also turns off the instrumentation is
         // not a control, it is a second unknown.
-        let engine_says = super::input::engine_wants_pointer_lock() == Some(true);
+        // Periodic pump ticks wake at full mouse rate; cache the JNI getter for
+        // one frame unless a button edge or right-drag unlock handshake needs
+        // an immediate answer.
+        const LOCK_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(16);
+        let bypass_cache = force
+            || super::input::FAKE_ENGINE_LOCK.load(Ordering::Relaxed) != 0
+            || AWAIT_ENGINE_UNLOCK_AFTER_RIGHT_DRAG.load(Ordering::Acquire)
+            || RIGHT_DRAG_LATCH_SINCE.load(Ordering::Relaxed) != 0
+            || self.lock_requested_at.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+        let cached = if !bypass_cache {
+            self.engine_lock_poll
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .filter(|(at, _)| at.elapsed() < LOCK_POLL_INTERVAL)
+                .map(|(_, says)| says)
+        } else {
+            None
+        };
+        let engine_says = match cached {
+            Some(says) => says,
+            None => {
+                let says = super::input::engine_wants_pointer_lock() == Some(true);
+                *self.engine_lock_poll.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some((std::time::Instant::now(), says));
+                says
+            }
+        };
         // A `true` left over from a right-button drag is not a request. See
         // `lock_wanted_before_right_drag`: the engine answers true from the
         // moment it sees the press, so after a drag that was only a drag its
@@ -5321,6 +5407,7 @@ fn constrain_toplevel() -> bool {
     /// which after a long camera drag is not where the person looking at the
     /// screen thinks it is.
     fn release_pointer(&self) {
+        self.flush_pending_motion();
         POINTER_LOCK_REQUESTED.store(false, Ordering::Release);
         let mut slot = self.locked_pointer.lock().unwrap_or_else(|e| e.into_inner());
         if slot.is_null() {
@@ -6864,6 +6951,7 @@ impl WaylandWindow {
         self.reconcile_stacking();
         if !engine {
             self.read_display();
+            self.flush_pending_motion();
             self.reconcile_pointer_buttons();
             return;
         }
@@ -6875,6 +6963,7 @@ impl WaylandWindow {
         // minute.
         self.sync_pointer_lock();
         self.read_display();
+        self.flush_pending_motion();
         self.reconcile_pointer_buttons();
     }
 
@@ -7761,5 +7850,16 @@ mod tests {
         let (text, caret) = splice_preedit("héllo", 2, Some(&("X".to_string(), 0, 0)));
         assert_eq!(text, "héXllo");
         assert_eq!(caret, 2);
+    }
+
+    #[test]
+    fn pending_motion_coalesces_abs_to_latest_and_sums_rel() {
+        let mut pending = PendingMotion::default();
+        pending.queue_abs(10.0, 20.0);
+        pending.queue_abs(35.5, 42.25);
+        pending.queue_rel(1.5, -2.0);
+        pending.queue_rel(-0.5, 5.25);
+        assert_eq!(pending.take(), (Some((35.5, 42.25)), Some((1.0, 3.25))));
+        assert_eq!(pending.take(), (None, None));
     }
 }

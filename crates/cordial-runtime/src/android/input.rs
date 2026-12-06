@@ -17,7 +17,7 @@
 //! them into the keysym/button/text vocabulary this module speaks.
 
 use std::ffi::{c_ulong, c_void};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 // --------------------------------------------------------- Android vocabulary
@@ -1708,6 +1708,13 @@ pub fn pass_key_event(down: bool, evdev_code: i32, modifiers: i32) {
 /// This exists for [`idle_keepalive`] — see that function for what it is
 /// tracking held keys *for*.
 static KEYS_HELD: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+static KEYS_HELD_COUNT: AtomicUsize = AtomicUsize::new(0);
+static LAST_MOUSE_MOVE_MS: AtomicU64 = AtomicU64::new(0);
+
+fn input_monotonic_ms() -> u64 {
+    static START: OnceLock<std::time::Instant> = OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
+}
 
 /// Codes whose press was forwarded to the engine and whose release has not
 /// been yet.
@@ -1754,6 +1761,7 @@ fn track_key_held(down: bool, evdev_code: i32) {
     } else {
         held.retain(|&c| c != evdev_code);
     }
+    KEYS_HELD_COUNT.store(held.len(), Ordering::Release);
 }
 
 /// Send a zero-delta `nativePassMouseMove` while a key is held, so the engine's
@@ -1890,8 +1898,19 @@ pub fn keepalive_wanted(policy: ThrottleWhen, focused: Option<bool>, visible: Op
 }
 
 pub fn idle_keepalive() {
-    let any_held = !KEYS_HELD.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
-    if !any_held {
+    if KEYS_HELD_COUNT.load(Ordering::Acquire) == 0 {
+        return;
+    }
+    // Engine idle throttling triggers after ~13 seconds without pointer input;
+    // a 10 Hz keepalive prevents throttling while keys are held without firing
+    // zero-delta JNI calls on every pump wakeup.
+    const KEEPALIVE_INTERVAL_MS: u64 = 100;
+    let now_ms = input_monotonic_ms().saturating_add(1);
+    let last = LAST_MOUSE_MOVE_MS.load(Ordering::Relaxed);
+    if last != 0 && now_ms.saturating_sub(last) < KEEPALIVE_INTERVAL_MS {
+        return;
+    }
+    if KEYS_HELD.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
         return;
     }
     if let Some((x, y)) = mouse_last_position() {
@@ -2532,6 +2551,7 @@ pub fn pass_mouse_move_delta(x: f32, y: f32, dx: f32, dy: f32) {
     }
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
     let r = unsafe { cordial_linker_sys::game_activity::pass_mouse_move(f, x, y, dx, dy) };
+    LAST_MOUSE_MOVE_MS.store(input_monotonic_ms().saturating_add(1), Ordering::Relaxed);
     if trace_mouse() {
         eprintln!("[cordial] nativePassMouseMove(x={x}, y={y}, dx={dx}, dy={dy}) -> {r:?}");
     }

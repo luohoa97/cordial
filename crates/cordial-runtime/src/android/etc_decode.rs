@@ -316,28 +316,59 @@ pub fn decode_region(
     if dst.len() < width * height * tb {
         return Err(format!("destination has {} bytes, region needs {}", dst.len(), width * height * tb));
     }
+    std::thread_local! {
+        static ROW_BUF: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    let row_bytes = width * tb;
+    let written_bytes = (bw * 4).min(width) * tb;
     let mut texels = [0u8; 64];
-    for by in 0..bh {
-        for bx in 0..bw {
-            let off = (by * src.row_blocks + bx) * bb;
-            decode_block(format, &src.data[off..off + bb], &mut texels);
-            for y in 0..4 {
-                let py = by * 4 + y;
-                if py >= height {
-                    break;
+    ROW_BUF.with(|cell| {
+        let mut buf = cell.borrow_mut();
+        let needed = 4 * row_bytes;
+        if buf.len() < needed {
+            buf.resize(needed, 0);
+        }
+        // Decode one 4-row band of blocks into cached RAM, then flush whole scanlines so
+        // staging buffers mapped as write-combining receive sequential bursts.
+        for by in 0..bh {
+            let Some(rem_rows) = height.checked_sub(by * 4) else {
+                break;
+            };
+            let rows = rem_rows.min(4);
+            if rows == 0 {
+                break;
+            }
+            for bx in 0..bw {
+                let Some(rem_cols) = width.checked_sub(bx * 4) else {
+                    continue;
+                };
+                let cols = rem_cols.min(4);
+                if cols == 0 {
+                    continue;
                 }
-                for x in 0..4 {
-                    let px = bx * 4 + x;
-                    if px >= width {
-                        break;
-                    }
-                    let d = (py * width + px) * tb;
-                    let s = (y * 4 + x) * tb;
-                    dst[d..d + tb].copy_from_slice(&texels[s..s + tb]);
+                let off = (by * src.row_blocks + bx) * bb;
+                decode_block(format, &src.data[off..off + bb], &mut texels);
+                let copy_bytes = cols * tb;
+                let dst_x = bx * 4 * tb;
+                for y in 0..rows {
+                    let s = y * 4 * tb;
+                    let d = y * row_bytes + dst_x;
+                    buf[d..d + copy_bytes].copy_from_slice(&texels[s..s + copy_bytes]);
+                }
+            }
+            let dst_base = by * 4 * row_bytes;
+            if written_bytes == row_bytes {
+                let band_bytes = rows * row_bytes;
+                dst[dst_base..dst_base + band_bytes].copy_from_slice(&buf[..band_bytes]);
+            } else if written_bytes > 0 {
+                for y in 0..rows {
+                    let s = y * row_bytes;
+                    let d = dst_base + s;
+                    dst[d..d + written_bytes].copy_from_slice(&buf[s..s + written_bytes]);
                 }
             }
         }
-    }
+    });
     Ok(())
 }
 
