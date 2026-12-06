@@ -411,6 +411,15 @@ pub fn backend_visible() -> Option<bool> {
     }
 }
 
+/// Whether the active display backend already has undispatched events sitting
+/// in its userspace queue.
+pub fn backend_has_pending_events() -> bool {
+    match backend() {
+        Backend::Wayland => wayland::has_pending_events(),
+        Backend::X11 => false,
+    }
+}
+
 /// Drain and deliver whatever host input is queued, for the active backend.
 pub fn pump_input_events(handle: i64) {
     match backend() {

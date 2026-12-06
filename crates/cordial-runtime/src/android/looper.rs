@@ -1427,8 +1427,18 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             // plain JNI natives each verb also drives do not take one.
             crate::devctl::apply_queued(0);
         }
+        let poll_timeout = pump_poll_timeout_ms(
+            watching,
+            watching && super::backend_has_pending_events(),
+            super::backend_focused() == Some(false),
+        );
+        if poll_timeout == 0 {
+            if let Some(l) = Looper::for_thread() {
+                l.empty_zero_streak.store(0, Ordering::Relaxed);
+            }
+        }
         looper_poll_once(
-            if watching { 50 } else { 8 },
+            poll_timeout,
             std::ptr::null_mut(),
             std::ptr::null_mut(),
             std::ptr::null_mut(),
@@ -1485,6 +1495,33 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
     if let Some(handle) = game_activity_handle {
         teardown(handle);
     }
+}
+
+/// How long [`pump`]'s main looper may sleep in `epoll_wait` before checking the
+/// display backend again.
+///
+/// On Wayland, `wl_display` is shared with Mesa's Vulkan/EGL WSI on the render
+/// thread (`vkQueuePresentKHR` / `eglSwapBuffers`). When WSI calls
+/// `wl_display_read_events`, any pointer/keyboard packets that arrived alongside
+/// its frame events are moved out of the kernel socket into `libwayland`'s
+/// userspace queue where `epoll_wait` cannot see them:
+/// - If events are already waiting in userspace right before sleeping, return
+///   `0` so they dispatch immediately.
+/// - While focused, keep the fallback ceiling short (4 ms) instead of 50 ms so
+///   even a socket-read race while `epoll_wait` sleeps cannot freeze cursor or
+///   camera motion for multiple frames.
+fn pump_poll_timeout_ms(
+    watching: bool,
+    has_pending_display_events: bool,
+    unfocused: bool,
+) -> c_int {
+    if has_pending_display_events {
+        return 0;
+    }
+    if !watching {
+        return 8;
+    }
+    if unfocused { 50 } else { 4 }
 }
 
 /// The ordered names driving `teardown`, pulled out as a constant so the
@@ -2270,5 +2307,14 @@ mod tests {
         assert_eq!(looper_remove_fd(looper, fd), 1);
         // SAFETY: closing the descriptor this test opened.
         unsafe { close(fd) };
+    }
+
+    #[test]
+    fn pump_poll_timeout_skips_sleep_when_display_events_are_queued() {
+        assert_eq!(pump_poll_timeout_ms(true, true, false), 0);
+        assert_eq!(pump_poll_timeout_ms(true, true, true), 0);
+        assert_eq!(pump_poll_timeout_ms(true, false, false), 4);
+        assert_eq!(pump_poll_timeout_ms(true, false, true), 50);
+        assert_eq!(pump_poll_timeout_ms(false, false, false), 8);
     }
 }
