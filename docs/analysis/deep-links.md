@@ -316,6 +316,49 @@ first two dozen characters of a real ticket would reach that banner. Not a whole
 credential, and not verified against a real link, but it is the same mistake in
 the other crate.
 
+### 6.4 A restored sign-in drops a cold-start link, and what joins instead (#151)
+
+**§5's cold-start publish does not join on a profile whose sign-in is restored.**
+The shell evaluates the link at `APP_READY PlatformAccountRouter`, and the
+restored session's `DID_LOG_IN` arrives 300-450 ms after that, so the link is
+judged as a signed-out one and dropped. Measured on 2.745.0.1142, 2026-12-05,
+`--place-id 132239307080610` on a signed-in profile:
+
+```text
+[deeplink] (cold start) published Linking.detectURL
+[roblox] app ready: PlatformAccountRouter
+[deeplink] the app shell is up and nothing asked to launch an experience ...
+[roblox] datamodel notification: DID_LOG_IN <identity elided, 167 bytes>
+```
+
+**Publishing `Linking.detectURL` again once signed in does not help either.**
+Held until `DID_LOG_IN`, and on a second run until three seconds after
+`HOME_PAGE_INTERACTIVE`, the engine's own log showed no launch request after
+either publish. The one run where a late `detectURL` did reach
+`(messageBus callback): ... experience-launch request` was a #92 startup freeze,
+with the Lua home never drawn, so it says nothing about a healthy shell.
+
+**What joins is `Game.launch` itself, published after `DID_LOG_IN`.** The
+engine's launch listener answers it the way it answers a Play press
+(`experience-launch request`, then `launchUGCGame`), which is app-bridge.md
+§9's 8/8 by another route. `deliver` now holds the link and `tick` publishes
+`{"placeId":…,"referralPage":"DeepLink","joinAttemptId":<uuid v4>}` once the
+sign-in lands. Four runs on the same place joined, each about 0.8 s after the
+publish:
+
+```text
+[deeplink] held until the app shell has signed in; it is published then (#151)
+[deeplink] signed in; published Game.launch for the place (#151)
+[cordial] game: joined place 132239307080610 (universe 10526853622) as …
+```
+
+`CORDIAL_DEEPLINK_COLD_PUBLISH=1` restores §5's cold-start publish and is the
+control: in the same session it ended on Home with the line above. A signed-out
+profile now waits for a sign-in on the landing page rather than having its link
+dropped. That case and a desktop `roblox-player:` link carrying server codes
+through this path are **INFERRED**; only `--place-id` on a signed-in profile was
+run.
+
 ## 7. Verified, inferred, and not established
 
 **Verified by running, this session:**
