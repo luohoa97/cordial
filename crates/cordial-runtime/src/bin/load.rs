@@ -225,6 +225,8 @@ env:
                                      against decoded output on a machine without
                                      NVIDIA hardware. CORDIAL_NO_ETC_EMULATION
                                      wins if both are set. Same ADR
+  CORDIAL_NO_GPU_ETC2=1              do not set vk_require_etc2=true for Mesa
+                                     RADV GPU-side ETC2 compute decoding
   CORDIAL_FORCE_GPU_VENDOR=0x10de[@550.163.01]
                                      behave as though the GPU were NVIDIA's (or
                                      as another vendor id) for the code that is
@@ -1786,6 +1788,11 @@ fn main() -> ExitCode {
     // Before anything can create the engine's log: the post gate reads only a
     // log that was not modified before this (ADR-065).
     cordial_runtime::post_gate::note_start();
+    // Single-threaded here: enable RADV GPU ETC2 decoding before `--vulkan-probe`
+    // or any worker threads spawn, unless a user/control env var opted out.
+    if cordial_shell::vulkan_probe::radv_gpu_etc2_wanted() {
+        std::env::set_var("vk_require_etc2", "true");
+    }
     // What `cordial_shell::gtk_renderer` runs in a child of this binary to ask
     // Vulkan for its devices without loading a driver into the client. First,
     // before the profile is claimed or anything else is read: the child must

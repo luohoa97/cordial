@@ -868,6 +868,7 @@ pub fn present(
         // screen before the scrollbar takes over.
         .default_height(660)
         .build();
+    cordial_shell::host_window::disable_gtk_inspector(&window);
 
     // **A banner rather than an accent-filled header button.** The interface
     // guidelines reserve `.suggested-action` for the primary affirmative

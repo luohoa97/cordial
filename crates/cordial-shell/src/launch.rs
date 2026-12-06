@@ -419,6 +419,12 @@ pub fn spawn(
     // `&ShellConfig` the next time `window.rs` is open for editing.
     let config = shell_config::load(&shell_config::path());
 
+    // Ask RADV to handle ETC2 on the GPU via compute shaders where the hardware
+    // lacks it (e.g. Polaris), avoiding CPU texture decoding in `vulkan_etc`.
+    if cordial_shell::vulkan_probe::radv_gpu_etc2_wanted() {
+        command.env("vk_require_etc2", "true");
+    }
+
     // Feral GameMode: performance governor, raised priority, GPU performance
     // profile, screensaver inhibited, for as long as the client runs. The
     // client asks for it over D-Bus itself and defaults to on, so the only
