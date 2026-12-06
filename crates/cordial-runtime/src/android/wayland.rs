@@ -2064,7 +2064,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         (host.wl.flush)(display);
     }
 
-    if !host.pointer_constraints.is_null() && !no_pointer_lock() && WaylandWindow::constrain_toplevel() {
+    if !host.pointer_constraints.is_null() && !no_pointer_lock() && WaylandWindow::lock_on_toplevel() {
         host.host.0.set_canvas_in_input_region(true);
     }
 
@@ -4599,7 +4599,7 @@ unsafe extern "C" fn locked_pointer_locked(_data: *mut c_void, _lp: *mut c_void)
     // be drained by.
     super::input::reset_mouse_delta();
     super::input::forget_pending_unlocked_delta();
-    if ENGINE_OWNS_LOCK.load(Ordering::Acquire) && WaylandWindow::constrain_toplevel() {
+    if ENGINE_OWNS_LOCK.load(Ordering::Acquire) && WaylandWindow::lock_on_toplevel() {
         if let Some(w) = current() {
             let (cx, cy) = w.canvas_centre();
             w.set_pointer_position(cx, cy);
@@ -4886,6 +4886,58 @@ pub(crate) fn take_pending_title_bar() -> Option<cordial_shell::title_bar::Title
 static RELATIVE_POINTER_LISTENER: RelativePointerListener =
     RelativePointerListener { relative_motion: relative_pointer_motion };
 
+/// Parse Hyprland's `version` IPC output (`Tag: vX.Y.Z` or `Hyprland X.Y.Z`)
+/// to determine whether pointer constraints match the focused subsurface
+/// (`>= 0.57.0`, Hyprland #16311 / #16494) or still require constraining the
+/// toplevel (`< 0.57.0`).
+fn hyprland_supports_subsurface_constraints(version_output: &str) -> Option<bool> {
+    let parse_triple = |s: &str| -> Option<(u32, u32, u32)> {
+        let token = s.split(|c: char| !c.is_ascii_digit() && c != '.').find(|p| !p.is_empty())?;
+        let mut parts = token.split('.');
+        let major: u32 = parts.next()?.parse().ok()?;
+        let minor: u32 = parts.next()?.parse().ok()?;
+        let patch: u32 = parts.next().unwrap_or("0").parse().ok()?;
+        Some((major, minor, patch))
+    };
+    for line in version_output.lines() {
+        let trimmed = line.trim();
+        let ver = if let Some(rest) = trimmed.strip_prefix("Tag: v") {
+            parse_triple(rest)
+        } else if let Some(rest) = trimmed.strip_prefix("Hyprland ") {
+            parse_triple(rest)
+        } else {
+            None
+        };
+        if let Some(v) = ver {
+            return Some(v >= (0, 57, 0));
+        }
+    }
+    None
+}
+
+fn hyprland_socket_version() -> Option<String> {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+    let sig = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")?;
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")?;
+    let mut sock_path = std::path::PathBuf::from(runtime);
+    sock_path.push("hypr");
+    sock_path.push(sig);
+    sock_path.push(".socket.sock");
+    let mut stream = UnixStream::connect(sock_path).ok()?;
+    let timeout = Some(std::time::Duration::from_millis(50));
+    let _ = stream.set_read_timeout(timeout);
+    let _ = stream.set_write_timeout(timeout);
+    stream.write_all(b"version").ok()?;
+    let mut out = String::new();
+    let _ = stream.read_to_string(&mut out);
+    Some(out)
+}
+
+static LOCK_SURFACE_TOPLEVEL: AtomicBool = AtomicBool::new(false);
+static LOCK_SURFACE_OVERRIDDEN: AtomicBool = AtomicBool::new(false);
+static LOCK_SURFACE_FALLBACK_TRIED: AtomicBool = AtomicBool::new(false);
+
 impl WaylandWindow {
     /// One relative movement while the pointer is captured.
     ///
@@ -5134,7 +5186,7 @@ impl WaylandWindow {
         let want = asked;
         if want {
             let owned = engine_owns_lock(
-                Self::constrain_toplevel(),
+                Self::lock_on_toplevel(),
                 engine_wants,
                 dragging,
                 LOCK_WANTED_BEFORE_RIGHT_DRAG.load(Ordering::Acquire),
@@ -5148,14 +5200,18 @@ impl WaylandWindow {
         }
 
         let held = !self.locked_pointer.lock().unwrap_or_else(|e| e.into_inner()).is_null();
-        let lockable_here = !Self::constrain_toplevel() || POINTER_ON_CANVAS.load(Ordering::Acquire);
+        let on_toplevel = Self::lock_on_toplevel();
+        let lockable_here = !on_toplevel || POINTER_ON_CANVAS.load(Ordering::Acquire);
         // A drag with another button already down is not given the lock where
         // taking it would release that button. See `chord_defeats_drag_lock`.
         // The engine's own request and the forced one still are: they are not
         // a camera drag, and refusing them would strand first person.
         let chord = !engine_wants
             && !force_pointer_lock()
-            && chord_defeats_drag_lock(on_hyprland(), self.pointer_buttons.load(Ordering::Relaxed));
+            && chord_defeats_drag_lock(
+                on_hyprland() && on_toplevel,
+                self.pointer_buttons.load(Ordering::Relaxed),
+            );
         if chord && want && !held && super::input::trace_mouse() {
             static SAID: AtomicBool = AtomicBool::new(false);
             if !SAID.swap(true, Ordering::Relaxed) {
@@ -5202,60 +5258,91 @@ impl WaylandWindow {
         // — there is no error and no reply, only the absence of `locked`. Say
         // that plainly once rather than leaving a dead camera to be explained
         // as a bug in the input path.
-        let mut requested = self.lock_requested_at.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(at) = *requested {
-            if at.elapsed() > std::time::Duration::from_secs(1) {
-                *requested = None;
-                if !LOCK_REFUSAL_REPORTED.swap(true, Ordering::Relaxed) {
-                    eprintln!(
-                        "[android] wayland: asked the compositor to lock the pointer and it \
-                         never answered with `locked`. The lock is the compositor's decision \
-                         and it may decline; the cursor stays free and camera drags will run \
-                         off the edge of the window."
-                    );
+        let mut fallback_switch = false;
+        {
+            let mut requested = self.lock_requested_at.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(at) = *requested {
+                let elapsed = at.elapsed();
+                if want
+                    && held
+                    && !POINTER_LOCK_ACTIVE.load(Ordering::Acquire)
+                    && POINTER_ON_CANVAS.load(Ordering::Acquire)
+                    && on_hyprland()
+                    && !LOCK_SURFACE_OVERRIDDEN.load(Ordering::Relaxed)
+                    && elapsed >= std::time::Duration::from_millis(200)
+                    && !LOCK_SURFACE_FALLBACK_TRIED.swap(true, Ordering::AcqRel)
+                {
+                    *requested = None;
+                    fallback_switch = true;
+                } else if elapsed > std::time::Duration::from_secs(1) {
+                    *requested = None;
+                    if !LOCK_REFUSAL_REPORTED.swap(true, Ordering::Relaxed) {
+                        eprintln!(
+                            "[android] wayland: asked the compositor to lock the pointer and it \
+                             never answered with `locked`. The lock is the compositor's decision \
+                             and it may decline; the cursor stays free and camera drags will run \
+                             off the edge of the window."
+                        );
+                    }
                 }
             }
         }
+        if fallback_switch {
+            let next = !Self::lock_on_toplevel();
+            self.release_pointer();
+            LOCK_SURFACE_TOPLEVEL.store(next, Ordering::Release);
+            self.host.0.set_canvas_in_input_region(next);
+            *self.lock_inactive_since.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            println!(
+                "[android] wayland: Hyprland did not activate pointer lock on the {} within 200 ms; \
+                 retrying on the {}",
+                if !next { "toplevel" } else { "subsurface" },
+                if next { "toplevel" } else { "subsurface" },
+            );
+            self.lock_pointer();
+        }
     }
 
-/// Whether to constrain the GTK toplevel rather than the engine's subsurface.
-///
-/// **Two compositors need this, for opposite reasons.** KWin activates a lock
-/// on a constrained subsurface and then still lets the physical cursor leave it
-/// (KDE bug 463088), which is why the toplevel is constrained there at all --
-/// and the canvas being cut out of the toplevel's input region is why the
-/// constraint alone was not enough; see `lock_pointer`. Hyprland is here
-/// because it never answers `locked` for a constraint on a subsurface: the
-/// engine's canvas is a `wl_subsurface` (ADR-011) and Hyprland's
-/// pointer-constraints path is toplevel-first, the same gap Godot hit and the
-/// one `hyprwm/Hyprland#16311` exists to close. On the compositors that are
-/// neither, the subsurface is the surface that actually holds pointer focus
-/// over the canvas, and constraining anything else is a lock that is granted
-/// and never activates.
-///
-/// This is also the gate for everything the toplevel lock needed beyond the
-/// constraint itself: the canvas in the input region, recentring the engine's
-/// pointer while it holds the lock, and the hint commit on release.
-///
-/// Observed on Hyprland 0.56.2 by the reporter of #56: with the constraint on
-/// the toplevel the lock confirms and shift lock holds the cursor in the
-/// window, where before it walked out. The reasoning above came first and is
-/// left as it was written; the run is what settled it.
-fn constrain_toplevel() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        match std::env::var("CORDIAL_POINTER_LOCK_SURFACE").as_deref() {
-            Ok("toplevel") => return true,
-            Ok("canvas") => return false,
-            _ => {}
-        }
-        let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().to_ascii_lowercase();
-        let session = std::env::var("XDG_SESSION_DESKTOP").unwrap_or_default().to_ascii_lowercase();
-        let kde = desktop.contains("kde") || desktop.contains("plasma")
-            || session.contains("kde") || session.contains("plasma");
-        kde || on_hyprland()
-    })
-}
+    fn constrain_toplevel() -> bool {
+        static INIT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *INIT.get_or_init(|| {
+            let initial = match std::env::var("CORDIAL_POINTER_LOCK_SURFACE").as_deref() {
+                Ok("toplevel") => {
+                    LOCK_SURFACE_OVERRIDDEN.store(true, Ordering::Relaxed);
+                    true
+                }
+                Ok("canvas") => {
+                    LOCK_SURFACE_OVERRIDDEN.store(true, Ordering::Relaxed);
+                    false
+                }
+                _ => {
+                    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().to_ascii_lowercase();
+                    let session = std::env::var("XDG_SESSION_DESKTOP").unwrap_or_default().to_ascii_lowercase();
+                    let kde = desktop.contains("kde")
+                        || desktop.contains("plasma")
+                        || session.contains("kde")
+                        || session.contains("plasma");
+                    if kde {
+                        true
+                    } else if on_hyprland() {
+                        !hyprland_socket_version()
+                            .as_deref()
+                            .and_then(hyprland_supports_subsurface_constraints)
+                            .unwrap_or(false)
+                    } else {
+                        false
+                    }
+                }
+            };
+            LOCK_SURFACE_TOPLEVEL.store(initial, Ordering::Release);
+            initial
+        })
+    }
+
+    fn lock_on_toplevel() -> bool {
+        let _ = Self::constrain_toplevel();
+        LOCK_SURFACE_TOPLEVEL.load(Ordering::Acquire)
+    }
 
     fn lock_pointer(&self) {
         POINTER_LOCK_REQUESTED.store(true, Ordering::Release);
@@ -5294,14 +5381,14 @@ fn constrain_toplevel() -> bool {
         // Cordial's own is the half that fixed the escape -- Cordial's separate
         // event pointer can be acknowledged as locked while the real cursor,
         // which GDK owns, stays free -- and it applies everywhere. Constraining
-        // the **toplevel** is the half that is a KWin bug workaround, and it is
-        // now gated to the compositors that need it -- KWin and Hyprland --
-        // instead of imposed on every compositor.
+        // the **toplevel** is the half that is a KWin (and Hyprland < 0.57)
+        // workaround, and Hyprland >= 0.57 (#16311) matches `pointerFocus` on
+        // the subsurface just like sway/mutter.
         //
         // `CORDIAL_POINTER_LOCK_SURFACE=toplevel|canvas` overrules the guess,
         // because a compositor list in a binary goes stale and the person
         // hitting it should not need a rebuild.
-        let on_toplevel = Self::constrain_toplevel();
+        let on_toplevel = Self::lock_on_toplevel();
         let target = if on_toplevel { self.parent_surface } else { self.surface };
         //
         // SAFETY: `pointer_constraints` and `parent_surface` are live proxies,
@@ -5358,7 +5445,7 @@ fn constrain_toplevel() -> bool {
         if slot.is_null() {
             return;
         }
-        let toplevel = Self::constrain_toplevel();
+        let toplevel = Self::lock_on_toplevel();
         let centre = ENGINE_OWNS_LOCK.swap(false, Ordering::AcqRel) && toplevel;
         if centre {
             let (cx, cy) = self.canvas_centre();
@@ -6907,6 +6994,13 @@ impl WaylandWindow {
         // minute.
         self.sync_pointer_lock();
         self.read_display();
+        if !POINTER_LOCK_ACTIVE.load(Ordering::Acquire)
+            && (POINTER_LOCK_REQUESTED.load(Ordering::Acquire)
+                || self.pointer_buttons.load(Ordering::Relaxed) & CAMERA_BUTTONS != 0)
+        {
+            let (x, y) = self.pointer_position();
+            super::input::flush_stale_unlocked_delta(x, y, 8);
+        }
         self.reconcile_pointer_buttons();
     }
 
@@ -7814,5 +7908,26 @@ mod tests {
         let (text, caret) = splice_preedit("héllo", 2, Some(&("X".to_string(), 0, 0)));
         assert_eq!(text, "héXllo");
         assert_eq!(caret, 2);
+    }
+
+    #[test]
+    fn hyprland_subsurface_constraint_version_parsing() {
+        assert_eq!(
+            hyprland_supports_subsurface_constraints("Hyprland 0.57.2 built from branch v0.57.2\nTag: v0.57.2, commits: 8015"),
+            Some(true),
+        );
+        assert_eq!(
+            hyprland_supports_subsurface_constraints("Hyprland 0.57.0 built from branch v0.57.0\n"),
+            Some(true),
+        );
+        assert_eq!(
+            hyprland_supports_subsurface_constraints("Tag: v0.56.2, commits: 1234\n"),
+            Some(false),
+        );
+        assert_eq!(
+            hyprland_supports_subsurface_constraints("Hyprland 0.56.9 built from main\n"),
+            Some(false),
+        );
+        assert_eq!(hyprland_supports_subsurface_constraints("unknown output"), None);
     }
 }

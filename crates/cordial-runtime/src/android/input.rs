@@ -2403,6 +2403,7 @@ fn pointer_seen_at() -> Option<(f32, f32)> {
 /// — two `f32`s in one atomic word — is about the storage and not about what
 /// the pair means.
 static PENDING_UNLOCKED_DELTA: AtomicU64 = AtomicU64::new(NO_MOUSE_POSITION);
+static PENDING_UNLOCKED_DELTA_SINCE_MS: AtomicU64 = AtomicU64::new(0);
 
 /// Forget the last reported pointer position, so the next move reports a zero
 /// delta rather than the distance from wherever the pointer was before.
@@ -2445,6 +2446,7 @@ pub fn reset_mouse_delta() {
 /// shared-global race this file's tests already go out of their way to avoid.
 pub fn forget_pending_unlocked_delta() {
     PENDING_UNLOCKED_DELTA.store(NO_MOUSE_POSITION, Ordering::Release);
+    PENDING_UNLOCKED_DELTA_SINCE_MS.store(0, Ordering::Release);
 }
 
 /// Split a new absolute position into itself and the movement since the last
@@ -2475,6 +2477,10 @@ pub fn accumulate_unlocked_delta(dx: f32, dy: f32) {
     let (px, py) =
         if previous == NO_MOUSE_POSITION { (0.0, 0.0) } else { unpack_mouse_position(previous) };
     PENDING_UNLOCKED_DELTA.store(pack_mouse_position(px + dx, py + dy), Ordering::Release);
+    if previous == NO_MOUSE_POSITION {
+        PENDING_UNLOCKED_DELTA_SINCE_MS
+            .store(input_monotonic_ms().saturating_add(1), Ordering::Release);
+    }
 }
 
 /// Take whatever accelerated delta has accumulated since the last absolute
@@ -2489,7 +2495,30 @@ pub fn accumulate_unlocked_delta(dx: f32, dy: f32) {
 /// something better to offer.
 fn take_pending_unlocked_delta() -> Option<(f32, f32)> {
     let previous = PENDING_UNLOCKED_DELTA.swap(NO_MOUSE_POSITION, Ordering::AcqRel);
+    PENDING_UNLOCKED_DELTA_SINCE_MS.store(0, Ordering::Release);
     (previous != NO_MOUSE_POSITION).then(|| unpack_mouse_position(previous))
+}
+
+fn stale_unlocked_delta_due(since_ms: u64, now_ms: u64, max_age_ms: u64) -> bool {
+    since_ms != 0 && now_ms.saturating_sub(since_ms) >= max_age_ms
+}
+
+/// Flush an unlocked relative-motion delta when no `wl_pointer.motion` has
+/// drained it within `max_age_ms` (for example, when an unlocked pointer is
+/// pinned against a screen edge during camera rotation and `wl_pointer.motion`
+/// stops firing). Leaves `MOUSE_LAST` intact so the next real absolute report
+/// keeps its baseline.
+pub fn flush_stale_unlocked_delta(x: f32, y: f32, max_age_ms: u64) -> bool {
+    let since_ms = PENDING_UNLOCKED_DELTA_SINCE_MS.load(Ordering::Acquire);
+    let now_ms = input_monotonic_ms().saturating_add(1);
+    if !stale_unlocked_delta_due(since_ms, now_ms, max_age_ms) {
+        return false;
+    }
+    let Some((dx, dy)) = take_pending_unlocked_delta() else {
+        return false;
+    };
+    pass_mouse_move_delta(x, y, dx, dy);
+    true
 }
 
 /// Which delta an absolute position report should carry: the desktop's own
@@ -4609,5 +4638,13 @@ mod tests {
         let saved = POINTER_SEEN_AT.swap(NO_MOUSE_POSITION, Ordering::AcqRel);
         assert!(!seed_pointer_for_new_game(false));
         POINTER_SEEN_AT.store(saved, Ordering::Release);
+    }
+
+    #[test]
+    fn stale_unlocked_delta_triggers_only_after_max_age() {
+        assert!(!stale_unlocked_delta_due(0, 100, 8));
+        assert!(!stale_unlocked_delta_due(100, 105, 8));
+        assert!(stale_unlocked_delta_due(100, 108, 8));
+        assert!(stale_unlocked_delta_due(100, 150, 8));
     }
 }
