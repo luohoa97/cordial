@@ -764,6 +764,11 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
     // `deadline`; it is now the idle period rather than the input period.
     let watching = game_activity_handle.is_some()
         && super::connection_fd().is_some_and(watch_input_fd);
+    if watching {
+        if let Some(l) = Looper::for_thread() {
+            INPUT_PUMP_WAKE_FD.store(l.wake, Ordering::Release);
+        }
+    }
     // The X11 editor's own connection, which is a second descriptor: GTK reads
     // it, not the engine's Xlib. Without it a key typed into the editor waited
     // out the pump's 50 ms idle timeout before anything saw it.
@@ -1427,11 +1432,18 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             // plain JNI natives each verb also drives do not take one.
             crate::devctl::apply_queued(0);
         }
-        let poll_timeout = pump_poll_timeout_ms(
+        let mut poll_timeout = pump_poll_timeout_ms(
             watching,
             watching && super::backend_has_pending_events(),
             super::backend_focused() == Some(false),
         );
+        if poll_timeout > 0 && watching {
+            INPUT_PUMP_WAITING.store(true, Ordering::Release);
+            if super::backend_has_pending_events() {
+                INPUT_PUMP_WAITING.store(false, Ordering::Release);
+                poll_timeout = 0;
+            }
+        }
         if poll_timeout == 0 {
             if let Some(l) = Looper::for_thread() {
                 l.empty_zero_streak.store(0, Ordering::Relaxed);
@@ -1443,6 +1455,7 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             std::ptr::null_mut(),
             std::ptr::null_mut(),
         );
+        INPUT_PUMP_WAITING.store(false, Ordering::Release);
         // The engine's cookie jar is memory-only, so somebody has to write it
         // down. Driven from here rather than from the engine's own `Set-Cookie`
         // callback because that callback arrives on the engine's HTTP thread
@@ -1491,9 +1504,35 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
     // left to read it out of. Unconditional rather than dirty-gated, because
     // the engine only notifies on `Set-Cookie` and a session that was restored
     // at startup and never changed would otherwise not be written back.
+    INPUT_PUMP_WAITING.store(false, Ordering::Release);
+    INPUT_PUMP_WAKE_FD.store(-1, Ordering::Release);
     crate::cookies::flush("teardown");
     if let Some(handle) = game_activity_handle {
         teardown(handle);
+    }
+}
+
+static INPUT_PUMP_WAKE_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+static INPUT_PUMP_WAITING: AtomicBool = AtomicBool::new(false);
+
+/// Wake [`pump`]'s `epoll_wait` from the render thread when Vulkan/EGL WSI
+/// pulled Wayland events off the shared socket into `libwayland`'s userspace
+/// queue while the input looper is sleeping.
+pub fn wake_input_pump_if_pending() {
+    if !INPUT_PUMP_WAITING.load(Ordering::Acquire) {
+        return;
+    }
+    if !super::backend_has_pending_events() {
+        return;
+    }
+    if INPUT_PUMP_WAITING.swap(false, Ordering::AcqRel) {
+        let fd = INPUT_PUMP_WAKE_FD.load(Ordering::Acquire);
+        if fd >= 0 {
+            let one: u64 = 1;
+            // SAFETY: `fd` is the active input looper's live eventfd while
+            // `looper::pump` is running, and `one` is an 8-byte buffer.
+            unsafe { write(fd, &one as *const u64 as *const c_void, 8) };
+        }
     }
 }
 
@@ -1507,7 +1546,7 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
 /// userspace queue where `epoll_wait` cannot see them:
 /// - If events are already waiting in userspace right before sleeping, return
 ///   `0` so they dispatch immediately.
-/// - While focused, keep the fallback ceiling short (4 ms) instead of 50 ms so
+/// - While focused, keep the fallback ceiling short (2 ms) instead of 50 ms so
 ///   even a socket-read race while `epoll_wait` sleeps cannot freeze cursor or
 ///   camera motion for multiple frames.
 fn pump_poll_timeout_ms(
@@ -1521,7 +1560,7 @@ fn pump_poll_timeout_ms(
     if !watching {
         return 8;
     }
-    if unfocused { 50 } else { 4 }
+    if unfocused { 50 } else { 2 }
 }
 
 /// The ordered names driving `teardown`, pulled out as a constant so the
@@ -2313,7 +2352,7 @@ mod tests {
     fn pump_poll_timeout_skips_sleep_when_display_events_are_queued() {
         assert_eq!(pump_poll_timeout_ms(true, true, false), 0);
         assert_eq!(pump_poll_timeout_ms(true, true, true), 0);
-        assert_eq!(pump_poll_timeout_ms(true, false, false), 4);
+        assert_eq!(pump_poll_timeout_ms(true, false, false), 2);
         assert_eq!(pump_poll_timeout_ms(true, false, true), 50);
         assert_eq!(pump_poll_timeout_ms(false, false, false), 8);
     }

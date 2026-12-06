@@ -664,6 +664,7 @@ extern "C" fn vk_acquire_next_image_khr(
     // SAFETY: resolved from the host loader for exactly vkAcquireNextImageKHR.
     let f: Fn_ = unsafe { std::mem::transmute(f) };
     let rc = f(device, swapchain, timeout, semaphore, fence, image_index);
+    crate::android::looper::wake_input_pump_if_pending();
 
     if rc == VK_SUBOPTIMAL_KHR {
         report_suboptimal_acquire();
@@ -729,6 +730,7 @@ extern "C" fn vk_queue_present_khr(queue: *mut c_void, info: *const c_void) -> i
     // SAFETY: resolved from the host loader for exactly this name.
     let f: extern "C" fn(*mut c_void, *const c_void) -> i32 = unsafe { std::mem::transmute(f) };
     let rc = f(queue, info);
+    crate::android::looper::wake_input_pump_if_pending();
     if rc != VK_SUCCESS {
         report_present_result(rc);
     }
