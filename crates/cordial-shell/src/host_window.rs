@@ -41,7 +41,11 @@ pub fn disable_gtk_inspector(window: &impl IsA<gtk::Window>) {
         return;
     }
     gtk::Window::set_interactive_debugging(false);
-    window.connect_enable_debugging(|_, _| {
+    window.connect_enable_debugging(|win, _| {
+        // `GtkWindow::enable-debugging` is RUN_LAST without true-handled
+        // accumulation, so returning `true` alone still lets GTK's default class
+        // handler open `GtkInspectorWindow`; stop emission explicitly.
+        glib::signal_stop_emission_by_name(win, "enable-debugging");
         gtk::Window::set_interactive_debugging(false);
         true
     });
@@ -3015,8 +3019,14 @@ mod tests {
     #[ignore = "requires a GTK display; run alone"]
     fn enable_debugging_signal_is_suppressed_by_default() {
         adw::init().unwrap();
-        let window = gtk::Window::new();
+        let window = adw::Window::new();
         disable_gtk_inspector(&window);
-        assert!(window.emit_enable_debugging(true));
+        let before = gtk::Window::list_toplevels().len();
+        let _ = window.emit_enable_debugging(true);
+        assert_eq!(
+            gtk::Window::list_toplevels().len(),
+            before,
+            "GTK Inspector or prompt dialog must not open on enable-debugging"
+        );
     }
 }
