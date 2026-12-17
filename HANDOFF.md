@@ -15,7 +15,7 @@ Labels:
 
 ## Start here
 
-1. Merge the easy pull requests: #173, #166, #165, #149.
+1. #173 and #165 were merged on 2026-12-18 after a read of the diffs, with no CI and no run. #166 and #149 change runtime behaviour and need a run first.
 2. Close the ones the releases already answered: PRs #159, #136, #142 and the
    `AImageReader` / `AMediaCodec` load failures listed below.
 3. Pick between #168 and #137, which both fix the cold-start place link (#151).
@@ -26,10 +26,8 @@ Labels:
 
 | # | Label | Note |
 |---|---|---|
-| 173 | easy merge | Allow `about:srcdoc` and `about:blank#` frames in the web view. 2 files. |
-| 166 | easy merge | Wayland: lock the canvas subsurface on Hyprland 0.57+. 2 files plus an ADR. |
-| 165 | easy merge | Resolve symlinked OpenXR runtime library paths. 1 file. |
-| 149 | easy merge | Keep the engine's numbers in the C locale. 4 files, one comment. |
+| 166 | needs work | Wayland: lock the canvas subsurface on Hyprland 0.57+. Flips the default for all Hyprland users, so 0.56 and earlier need `CORDIAL_POINTER_LOCK_SURFACE=toplevel`. Not compiled or run. |
+| 149 | needs work | Keep the engine's numbers in the C locale. Changes `setlocale` and disables GTK's; run it on a decimal-comma locale and check text entry. |
 | 169 | needs work | RADV ETC2, fallback and input paths, GTK Inspector off. 17 files, several unrelated changes in one. Ask for a split. |
 | 168 | needs work | Join a cold-start place link after the sign-in lands (#151). +253 lines. Overlaps #137. |
 | 155 | needs work | Cairo on NVIDIA, C numerics. 9 files; the numerics part overlaps #149. |
