@@ -107,24 +107,17 @@ on:
   # with no build and no release page.
   workflow_dispatch:
 
-# `contents: write` only where a job actually uploads to a release -- see
-# flatpak.yml, which gives the same reasoning: read is enough for everything
-# else, and a release with nothing attached to it is the whole reason this
-# file exists, so the step that attaches something is the one that needs the
-# broader grant.
-# **`write`, and it has to be, however much read would suit the rest.** Each of
-# the four jobs ends with a `gh release upload` that runs only on a tag, and
-# with `contents: read` that step gets a 403 -- which is why v0.8.0 and v0.9.0
-# both published with a Flatpak bundle and no native packages while every push
-# to main went green. On main the attach step is skipped, so the missing grant
-# is invisible; on a tag it is the only step that matters.
-#
-# A comment elsewhere in this file used to claim the grant was made per-job
-# "only where a job actually uploads". It never was. Narrowing it again means
-# a `permissions:` block inside each of the four jobs, and is worth doing the
-# day somebody adds a job that should not be able to write.
+# Read is enough for the four build jobs: they upload workflow artifacts, not
+# release assets. The `gh release upload` that needs `contents: write` lives in
+# attach-to-release.yml, called from the `publish` job below, which grants
+# `contents: write` to itself because a reusable workflow cannot hold a
+# permission its caller did not give it. This block used to say `write` for
+# every job on the grounds that the build jobs uploaded to the release; they
+# stopped doing so when the attach step moved into the shared workflow, and
+# the broad grant outlived the reason. A job added here later that must write
+# should say so in its own `permissions:` block.
 permissions:
-  contents: write
+  contents: read
 
 # Per-ref rather than the single global group flatpak.yml uses: these four
 # jobs do not share a publish target the way a Pages deployment does, so
@@ -203,7 +196,7 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
             | sh -s -- -y --profile minimal --default-toolchain stable
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           submodules: recursive
@@ -213,7 +206,7 @@ jobs:
         # to operate across that boundary.
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: actions/cache for the crate registry
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/.cargo/registry
@@ -268,7 +261,7 @@ jobs:
         # habit.
         run: ./packaging/check-glibc-floor.sh target/release/cordial-run target/release/cordial-shell
       - name: Upload the AppImage
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           # Arch-suffixed so the two matrix legs' uploads do not collide --
           # upload-artifact@v4 refuses a second upload under a name already
@@ -322,14 +315,14 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
             | sh -s -- -y --profile minimal --default-toolchain stable
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           submodules: recursive
       - name: git safe.directory
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: actions/cache for the crate registry
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/.cargo/registry
@@ -358,7 +351,7 @@ jobs:
         # habit.
         run: ./packaging/check-glibc-floor.sh target/release/cordial-run target/release/cordial-shell
       - name: Upload the .deb
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: cordial-deb-${{ matrix.arch }}
           path: dist/deb/*.deb
@@ -391,14 +384,14 @@ jobs:
         run: |
           dnf install -y --setopt=install_weak_deps=False \
             git cargo rust rpm-build rpmdevtools zstd
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           submodules: recursive
       - name: git safe.directory
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: actions/cache for the crate registry
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/.cargo/registry
@@ -410,7 +403,7 @@ jobs:
       - name: Build the binary RPM
         run: packaging/rpm/build-rpm.sh --outdir dist/rpm
       - name: Upload the RPM
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           # rpmbuild names the file after the host's own %{_arch} already
           # (e.g. cordial-0.17.0-1.fc44.aarch64.rpm), so the *filename* needed
@@ -445,7 +438,7 @@ jobs:
       # step has no repository to name and fails with "not a git repository".
       - name: Install git for the checkout
         run: pacman -Syu --noconfirm --needed git
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # Whole history and tags: off a tag the package is built from this
           # checkout, and pkgver() runs `git describe --tags` on it.
@@ -505,7 +498,7 @@ jobs:
           cp packaging/aur/cordial/*.pkg.tar.zst dist/arch/
           pacman -Qp dist/arch/*.pkg.tar.zst >/dev/null
       - name: Upload the Arch package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: cordial-arch
           path: |
@@ -530,8 +523,8 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     # A reusable workflow does not inherit the permissions of the workflow
     # that calls it -- the calling job has to grant them itself, which is why
-    # this is not left to the `contents: write` already at the top of this
-    # file. Neither grant is new: this job has carried both since keyless
+    # this is not left to the workflow-level grant at the top of this
+    # file, which is read-only. Neither grant is new: this job has carried both since keyless
     # signing landed, and the only thing that changed is that the step
     # consuming `id-token: write` now lives in attach-to-release.yml instead of
     # inline here. The genuinely new grant is the same pair on `flatpak.yml`'s
