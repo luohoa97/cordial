@@ -1573,9 +1573,17 @@ fn install_navigation_policy(view: &webkit6::WebView) {
             } else {
                 "navigation"
             };
+            // The path too: "scheme about host none" could not say whether a
+            // refused `about:` address was `srcdoc`, `blank#...` or something
+            // else, and that was the whole question when a sign-in check kept
+            // failing (see `webview_policy::evaluate`).
+            // `loggable_path` drops the query and fragment and masks
+            // identifiers, so this carries no ticket.
             eprintln!(
-                "[webview] blocked {what} to scheme {} host {}",
-                verdict.scheme, verdict.host
+                "[webview] blocked {what} to scheme {} host {} path {}",
+                verdict.scheme,
+                verdict.host,
+                webview_policy::loggable_path(&uri)
             );
             decision.ignore();
         }
