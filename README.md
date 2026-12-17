@@ -1,3 +1,7 @@
+> **Maintenance:** [@LimesKey](https://github.com/LimesKey) is the active maintainer.
+> The original author, [@luohoa97](https://github.com/luohoa97), is no longer involved.
+> See [MAINTAINERS.md](MAINTAINERS.md).
+
 <p align="center">
   <img src="https://raw.githubusercontent.com/luohoa97/cordial/main/packaging/banner.svg" alt="Cordial" width="460">
 </p>
