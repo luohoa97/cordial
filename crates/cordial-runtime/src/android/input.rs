@@ -2571,7 +2571,7 @@ pub fn pass_mouse_move_delta(x: f32, y: f32, dx: f32, dy: f32) {
 /// The native call alone, for the one caller whose position is not a pointer
 /// anybody saw: [`seed_pointer_on`]'s window centre.
 fn send_mouse_move(x: f32, y: f32, dx: f32, dy: f32) {
-    let f =PASS_MOUSE_MOVE.load(std::sync::atomic::Ordering::Relaxed);
+    let f = PASS_MOUSE_MOVE.load(std::sync::atomic::Ordering::Relaxed);
     if f.is_null() {
         report_unregistered("nativePassMouseMove");
         return;
