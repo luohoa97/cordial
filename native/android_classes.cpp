@@ -711,10 +711,36 @@ public:
         return o;
     }
 
+    /// The same constructor with four floats on the end,
+    /// `(FFFFFZIIIIIIZZZFFFF)V`. Newer Roblox builds ask for this descriptor, and
+    /// a descriptor with no hook behind it resolves to nothing exactly as the
+    /// fourteen-argument one did (see `init`): the engine passes a null spec to
+    /// `showKeyboard` and the editor lands in the fallback bar at the bottom of
+    /// the window. mocktail's `jnivm.cc` lists this descriptor and names the four
+    /// `paddingLeft`, `paddingTop`, `paddingRight` and `paddingBottom`.
+    ///
+    /// **The padding is accepted and not used.** `CordialTextBoxInfo` is mirrored
+    /// field for field in Rust and the editor insets its own text, so carrying
+    /// four more numbers would change both for a few pixels. INFERRED: that the
+    /// four are padding; the names are mocktail's and were not checked here
+    /// against a trace of a build that sends them.
+    static std::shared_ptr<NativeTextBoxInfo> init_padded(
+        ENV* env, Class* cl, jfloat f0, jfloat f1, jfloat f2, jfloat f3, jfloat f4,
+        jboolean multiline, jint x_alignment, jint y_alignment, jint text_color,
+        jint font, jint text_input_type, jint return_key_type,
+        jboolean manual_focus_release, jboolean text_wrapped, jboolean z14,
+        jfloat /*padding_left*/, jfloat /*padding_top*/, jfloat /*padding_right*/,
+        jfloat /*padding_bottom*/) {
+        return init(env, cl, f0, f1, f2, f3, f4, multiline, x_alignment, y_alignment,
+                    text_color, font, text_input_type, return_key_type,
+                    manual_focus_release, text_wrapped, z14);
+    }
+
     static void Register(ENV* env) {
         env->GetClass<NativeTextBoxInfo>("com/roblox/engine/jni/model/NativeTextBoxInfo");
         auto c = env->GetClass("com/roblox/engine/jni/model/NativeTextBoxInfo");
         c->Hook(env, "<init>", &NativeTextBoxInfo::init);
+        c->Hook(env, "<init>", &NativeTextBoxInfo::init_padded);
     }
 };
 
