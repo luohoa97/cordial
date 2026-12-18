@@ -285,6 +285,7 @@ impl X11Editor {
         gtk::style_context_add_provider_for_display(&gdk_display, &background, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
 
         let window = gtk::Window::builder().decorated(false).title("Cordial text editor").build();
+        crate::host_window::disable_gtk_inspector(&window);
         window.add_css_class("cordial-x11-editor");
         window.set_child(Some(core.widget()));
         window.set_default_size(1, 1);

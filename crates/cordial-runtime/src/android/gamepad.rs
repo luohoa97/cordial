@@ -350,6 +350,13 @@ struct Pad {
 }
 
 static PADS: std::sync::Mutex<Vec<Pad>> = std::sync::Mutex::new(Vec::new());
+static PAD_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static LAST_SCAN_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn monotonic_ms() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
+}
 
 /// What each joydev button and axis *index* on one pad stands for, read from the
 /// pad rather than assumed.
@@ -1245,6 +1252,7 @@ pub fn poll() {
         if WITHDRAW.swap(false, Ordering::Relaxed) {
             let mut pads = PADS.lock().unwrap_or_else(|e| e.into_inner());
             let n = withdraw(&mut pads, input::deliver_gamepad_disconnect);
+            PAD_COUNT.store(pads.len(), std::sync::atomic::Ordering::Release);
             if n > 0 {
                 eprintln!(
                     "[cordial] gamepad: switched off; {n} controller(s) disconnected from the engine"
@@ -1264,19 +1272,28 @@ pub fn poll() {
         return;
     }
 
+    let now_ms = monotonic_ms().saturating_add(1);
+    let last_scan = LAST_SCAN_MS.load(std::sync::atomic::Ordering::Relaxed);
+    let scan_due = last_scan == 0 || now_ms.saturating_sub(last_scan) >= RESCAN.as_millis() as u64;
+    if !scan_due && PAD_COUNT.load(std::sync::atomic::Ordering::Acquire) == 0 {
+        return;
+    }
+
     let mut pads = PADS.lock().unwrap_or_else(|e| e.into_inner());
 
-    static LAST_SCAN: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
-    let due = {
-        let mut last = LAST_SCAN.lock().unwrap_or_else(|e| e.into_inner());
-        let now = std::time::Instant::now();
-        match *last {
-            Some(t) if now.duration_since(t) < RESCAN => false,
-            _ => {
-                *last = Some(now);
-                true
-            }
-        }
+    let due = if scan_due {
+        let prev = LAST_SCAN_MS.load(std::sync::atomic::Ordering::Relaxed);
+        (prev == 0 || now_ms.saturating_sub(prev) >= RESCAN.as_millis() as u64)
+            && LAST_SCAN_MS
+                .compare_exchange(
+                    prev,
+                    now_ms,
+                    std::sync::atomic::Ordering::AcqRel,
+                    std::sync::atomic::Ordering::Relaxed,
+                )
+                .is_ok()
+    } else {
+        false
     };
     if due {
         for node in visible_nodes() {
@@ -1317,6 +1334,7 @@ pub fn poll() {
             eprintln!("[cordial] gamepad: /dev/input/js{} went away", node.unwrap_or(id));
         }
     }
+    PAD_COUNT.store(pads.len(), std::sync::atomic::Ordering::Release);
 }
 
 /// The glyph sweep: announce one pad that does not exist, once, and stop.

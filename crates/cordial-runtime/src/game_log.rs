@@ -46,6 +46,7 @@
 
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -513,7 +514,25 @@ fn presence_payload() -> serde_json::Value {
     payload
 }
 
+fn monotonic_ms() -> u64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
 pub fn poll() {
+    // Pump ticks wake on every mouse event; checking logs more than 10x/s only
+    // adds repeated open/fstat syscalls with no benefit to presence latency.
+    const POLL_INTERVAL_MS: u64 = 100;
+    static LAST_POLL_MS: AtomicU64 = AtomicU64::new(0);
+    let now_ms = monotonic_ms().saturating_add(1);
+    let last = LAST_POLL_MS.load(Ordering::Relaxed);
+    if last != 0 && now_ms.saturating_sub(last) < POLL_INTERVAL_MS {
+        return;
+    }
+    if LAST_POLL_MS.compare_exchange(last, now_ms, Ordering::AcqRel, Ordering::Relaxed).is_err() {
+        return;
+    }
+
     static WATCHER: Mutex<Option<Watcher>> = Mutex::new(None);
     let mut guard = WATCHER.lock().unwrap_or_else(|e| e.into_inner());
     let watcher = guard.get_or_insert_with(|| Watcher::new(logs_dir()));

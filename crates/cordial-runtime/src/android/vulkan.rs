@@ -664,6 +664,7 @@ extern "C" fn vk_acquire_next_image_khr(
     // SAFETY: resolved from the host loader for exactly vkAcquireNextImageKHR.
     let f: Fn_ = unsafe { std::mem::transmute(f) };
     let rc = f(device, swapchain, timeout, semaphore, fence, image_index);
+    crate::android::looper::wake_input_pump_if_pending();
 
     if rc == VK_SUBOPTIMAL_KHR {
         report_suboptimal_acquire();
@@ -729,6 +730,7 @@ extern "C" fn vk_queue_present_khr(queue: *mut c_void, info: *const c_void) -> i
     // SAFETY: resolved from the host loader for exactly this name.
     let f: extern "C" fn(*mut c_void, *const c_void) -> i32 = unsafe { std::mem::transmute(f) };
     let rc = f(queue, info);
+    crate::android::looper::wake_input_pump_if_pending();
     if rc != VK_SUCCESS {
         report_present_result(rc);
     }
@@ -2353,7 +2355,8 @@ extern "C" fn vk_get_physical_device_surface_capabilities_khr(
             // disagrees with the window after a fullscreen toggle, the content
             // is drawn against the wrong rectangle and offsets by the
             // difference — which is what issue #7 looks like on screen.
-            if std::env::var_os("CORDIAL_INSTR").is_some() {
+            static INSTR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if *INSTR.get_or_init(|| std::env::var_os("CORDIAL_INSTR").is_some()) {
                 eprintln!("[instr] surface_caps currentExtent <- geometry() {width}x{height}");
             }
             // Clamped into [minImageExtent, maxImageExtent] on principle —
