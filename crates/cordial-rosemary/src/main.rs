@@ -4,6 +4,7 @@
 
 use cordial_rosemary::{find_rosemary, run_arguments, run_environment, sweep, Rosemary, ROSEMARY_ENV};
 use std::path::PathBuf;
+use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
@@ -66,6 +67,16 @@ fn main() {
         }
     };
 
+    let server = Arc::new(server);
+    let parser = Arc::new(std::sync::Mutex::new(cordial_rosemary::events::LineParser::default()));
+    let mut pumps = Vec::new();
+    if let Some(out) = child.stdout.take() {
+        pumps.push(tee(out, false, server.clone(), parser.clone()));
+    }
+    if let Some(err) = child.stderr.take() {
+        pumps.push(tee(err, true, server.clone(), parser.clone()));
+    }
+
     let mut asked_at = None;
     let status = loop {
         match child.try_wait() {
@@ -90,6 +101,39 @@ fn main() {
     // The client's window closing ends `rosemary run`, but its server keeps
     // running and holds the profile lock; end it too.
     sweep(&prefix);
+    // Swept first: the server holds the same pipes open, and the pumps would
+    // wait for it. The pipes close with the child, so these end; waiting for them is what
+    // keeps the client's last lines (the crash page's evidence) from being lost.
+    for pump in pumps {
+        let _ = pump.join();
+    }
     server.shut_down();
     std::process::exit(status.code().unwrap_or(1));
+}
+
+/// Copy `source` line by line to this process's stdout or stderr, and publish
+/// what the lines amount to. A line that is not valid UTF-8 is copied lossily
+/// and not parsed.
+fn tee(source: impl std::io::Read + Send + 'static, to_stderr: bool, server: Arc<cordial_runtime_core::Server>, parser: Arc<std::sync::Mutex<cordial_rosemary::events::LineParser>>) -> std::thread::JoinHandle<()> {
+    use cordial_rosemary::events::Observed;
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(source);
+        let mut raw = Vec::new();
+        while matches!(reader.read_until(b'\n', &mut raw), Ok(n) if n > 0) {
+            let line = String::from_utf8_lossy(&raw).into_owned();
+            if to_stderr {
+                let _ = std::io::stderr().write_all(line.as_bytes());
+            } else {
+                let _ = std::io::stdout().write_all(line.as_bytes());
+            }
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+            let seen = parser.lock().ok().and_then(|mut p| p.feed(line.trim_end(), now));
+            match seen {
+                Some(Observed::Joined(joined, session)) => server.publish_game_joined(joined, session),
+                Some(Observed::Left(left)) => server.publish_game_left(left),
+                None => {}
+            }
+            raw.clear();
+        }
+    })
 }
