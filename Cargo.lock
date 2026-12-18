@@ -314,6 +314,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cordial-plugin-host"
+version = "0.34.2"
+dependencies = [
+ "cordial-plugins",
+ "serde_json",
+]
+
+[[package]]
 name = "cordial-plugins"
 version = "0.34.2"
 dependencies = [
@@ -354,6 +362,7 @@ version = "0.34.2"
 dependencies = [
  "cordial-guest",
  "cordial-linker-sys",
+ "cordial-plugin-host",
  "cordial-plugins",
  "cordial-protocol",
  "cordial-runtime-core",
@@ -379,12 +388,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "cordial-runtime-link"
+version = "0.34.2"
+dependencies = [
+ "cordial-protocol",
+ "rustix",
+ "serde_json",
+]
+
+[[package]]
+name = "cordial-session"
+version = "0.34.2"
+dependencies = [
+ "cordial-plugin-host",
+ "cordial-plugins",
+ "cordial-protocol",
+ "cordial-rosemary",
+ "cordial-runtime-core",
+ "cordial-runtime-link",
+ "serde_json",
+ "signal-hook",
+]
+
+[[package]]
 name = "cordial-shell"
 version = "0.34.2"
 dependencies = [
  "cordial-linker-sys",
  "cordial-plugins",
  "cordial-protocol",
+ "cordial-runtime-link",
  "cordial-update",
  "gdk4-wayland",
  "gtk4",
@@ -1558,6 +1591,16 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "signal-hook"
+version = "0.3.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d881a16cf4426aa584979d30bd82cb33429027e42122b169753d6ef1085ed6e2"
+dependencies = [
+ "libc",
+ "signal-hook-registry",
+]
 
 [[package]]
 name = "signal-hook-registry"

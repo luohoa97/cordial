@@ -37,6 +37,9 @@ cordial-guest = { path = "../cordial-guest", optional = true }
 [dependencies]
 cordial-linker-sys = { path = "../cordial-linker-sys" }
 cordial-plugins = { path = "../cordial-plugins" }
+# ADR-067: the plugin host, without the engine. This crate supplies its
+# environment (`plugin_host.rs`); `cordial-session` supplies another.
+cordial-plugin-host = { path = "../cordial-plugin-host" }
 # `engine::version_of`, which reads the engine's own version out of
 # `libroblox.so`. That scan lived in `load.rs`, where it was a binary's private
 # function and therefore unreachable by the updater -- which then had to report
