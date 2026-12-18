@@ -217,6 +217,37 @@ fn add_appearance_groups(page: &adw::PreferencesPage, config: Rc<RefCell<ShellCo
     group.add(&row);
     page.add(&group);
 
+    // ---- which runtime Play starts (ADR-066) --------------------------------
+    //
+    // Listed only when Cordial (rosemary) can actually be launched: its runtime
+    // next to the shell and a Rosemary on PATH or in CORDIAL_ROSEMARY. A row that
+    // offered a runtime Play would then refuse is worse than no row. The stored
+    // value is applied at the next Play, and anything unknown falls back to Android.
+    if crate::launch::rosemary_launchable() {
+        let runtime_group = adw::PreferencesGroup::builder().title("Runtime").build();
+        // Order has to match the match below.
+        let runtime_model = gtk::StringList::new(&["Cordial (android)", "Cordial (rosemary)"]);
+        let selected = u32::from(config_for_bar.borrow().game_runtime.as_deref() == Some("rosemary"));
+        let runtime_row = adw::ComboRow::builder()
+            .title("Game runtime")
+            .subtitle("Applies the next time you press Play.")
+            .model(&runtime_model)
+            .selected(selected)
+            .build();
+        {
+            let config = config_for_bar.clone();
+            let config_path = config_path_for_bar.clone();
+            runtime_row.connect_selected_notify(move |row| {
+                config.borrow_mut().game_runtime = (row.selected() == 1).then(|| "rosemary".to_string());
+                if let Err(e) = crate::shell_config::save(&config_path, &config.borrow()) {
+                    eprintln!("shell: could not save the runtime choice: {e}");
+                }
+            });
+        }
+        runtime_group.add(&runtime_row);
+        page.add(&runtime_group);
+    }
+
     // ---- the game window's chrome ------------------------------------------
     //
     // Named choices avoid clipped controls from arbitrary pixel heights.

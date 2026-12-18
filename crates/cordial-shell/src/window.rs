@@ -1212,6 +1212,25 @@ fn try_launch_tracked(
         return start(window, join, lifecycle, &profile_name, build, vr);
     }
 
+    // Cordial (rosemary) (ADR-066): a kept macOS Player build, started through
+    // its own runtime. Never a download from the button; with nothing kept the
+    // answer points at the Version page, where the download has progress and a
+    // cancel.
+    if config.borrow().game_runtime.as_deref() == Some("rosemary") {
+        let root = cordial_update::store::macos_root();
+        let Some(app) = cordial_update::mac::install::kept(&root)
+            .last()
+            .and_then(|upload| cordial_update::mac::install::installed_app(&root, upload))
+        else {
+            return Outcome::Failed(
+                "Cordial (rosemary) has no macOS Roblox build yet. Open Settings, then Versions, \
+                 and download the macOS build there."
+                    .into(),
+            );
+        };
+        return start_rosemary(window, join, lifecycle, &profile_name, &app);
+    }
+
     // The profile's choice against the store: Latest unless it is pinned, and a
     // pin that cannot be honoured refuses the launch rather than quietly
     // handing back the build it was pinned away from. `CORDIAL_APK`, the
@@ -1568,6 +1587,69 @@ fn start_attempt(
         }
     });
 
+    Outcome::Started
+}
+
+/// From the profile's claim to a running macOS client (ADR-066).
+///
+/// The tail of [`start_attempt`] without the Android parts: no freeze watch
+/// (it reads the Android engine's log), no build record, no restart. The
+/// shell's hold and child watch are the same, because the launcher must still
+/// outlive its window while it holds the client's pipes.
+fn start_rosemary(
+    window: &gtk::Window,
+    join: &PendingJoin,
+    lifecycle: &LaunchLifecycle,
+    profile_name: &str,
+    app: &std::path::Path,
+) -> Outcome {
+    let claim = match profile::acquire(profile_name) {
+        Ok(claim) => claim,
+        Err(profile::Error::Busy(name, holder)) => return Outcome::ProfileBusy(name, holder),
+        Err(e) => return Outcome::Failed(e.to_string()),
+    };
+    let instance = match launch::spawn_rosemary(app, claim) {
+        Ok(instance) => instance,
+        Err(message) => return Outcome::Failed(message),
+    };
+    let started_at = std::time::Instant::now();
+    join.clear();
+    lifecycle.client_started();
+    let hold = window.application().map(|app| app.hold());
+    let window = window.clone();
+    let join = join.clone();
+    let lifecycle = lifecycle.clone();
+    let pid = glib::Pid(instance.pid() as i32);
+    glib::child_watch_add_local(pid, move |_, wait_status| {
+        let _released_once_this_client_is_gone = &hold;
+        let remaining_clients = lifecycle.client_finished();
+        if window.application().is_none() {
+            return;
+        }
+        let status = std::process::ExitStatus::from_raw(wait_status);
+        std::thread::sleep(Duration::from_millis(50));
+        let output = instance.recent_output();
+        match exit_presentation(
+            crash::is_crash(&status, &output),
+            remaining_clients,
+            window.is_visible(),
+            join.peek().is_some(),
+        ) {
+            ExitPresentation::Crash => {
+                println!("  shell: the macOS client {status}; showing the crash page");
+                window.present();
+                crash::present(&window, &status, &instance.command_line, &output, crash::pinned_hint(false, started_at.elapsed()));
+            }
+            ExitPresentation::Close => {
+                println!("  shell: the macOS client exited cleanly ({status})");
+                window.close();
+                if let Some(app) = window.application() {
+                    app.quit();
+                }
+            }
+            ExitPresentation::Keep => println!("  shell: the macOS client exited cleanly ({status})"),
+        }
+    });
     Outcome::Started
 }
 

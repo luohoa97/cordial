@@ -714,6 +714,92 @@ pub fn spawn(
     })
 }
 
+/// The runtime for Roblox's macOS client, a sibling of the shell like
+/// [`loader_path`] and for the same reason.
+pub fn rosemary_runtime_path() -> Result<PathBuf, String> {
+    const NAME: &str = "cordial-rosemary";
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(sibling) = exe.parent().map(|d| d.join(NAME)) {
+            if sibling.is_file() {
+                return Ok(sibling);
+            }
+        }
+    }
+    std::env::var_os("PATH")
+        .and_then(|path| std::env::split_paths(&path).map(|d| d.join(NAME)).find(|c| c.is_file()))
+        .ok_or_else(|| format!("{NAME} was not found next to the shell or on PATH"))
+}
+
+/// Whether Cordial (rosemary) can be started here: its runtime is installed and a
+/// Rosemary is on `PATH` or named by `CORDIAL_ROSEMARY` (ADR-066).
+pub fn rosemary_launchable() -> bool {
+    if rosemary_runtime_path().is_err() {
+        return false;
+    }
+    if let Some(explicit) = std::env::var_os("CORDIAL_ROSEMARY").filter(|p| !p.is_empty()) {
+        return Path::new(&explicit).is_file();
+    }
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|d| d.join("rosemary").is_file()))
+}
+
+/// Start the macOS client at `app` through `cordial-rosemary` (ADR-066), holding
+/// `claim`'s profile.
+///
+/// The same shape as [`spawn`]: piped output into the crash page's tail, a
+/// session directory for `cordial.runtime/1`, and the profile lock handed to the
+/// child. It passes no Android arguments, and no live settings, because the
+/// runtime declares every one unsupported and a setting sent to it would only
+/// come back as a refusal.
+///
+/// `ROSEMARY_MENU=none` unless the user set it: Rosemary would otherwise draw the
+/// application's Mac menu bar into the window. `ROSEMARY_DECORATIONS` is left
+/// alone on purpose, because `server` made Rosemary's libdecor load GTK 3 next
+/// to WebKit's GTK 4 and the client died in `libgtk-4` when it opened a web view.
+pub fn spawn_rosemary(app: &Path, claim: Claim) -> Result<Instance, String> {
+    if let Err(refusal) = cordial_shell::network::ensure_launchable(claim.profile_dir()) {
+        return Err(refusal.to_string());
+    }
+    let runtime = rosemary_runtime_path()?;
+    let profile_dir = claim.profile_dir().to_path_buf();
+
+    let mut command = Command::new(&runtime);
+    command.arg("--app").arg(app).arg("--profile-dir").arg(&profile_dir);
+    if std::env::var_os("ROSEMARY_MENU").is_none() {
+        command.env("ROSEMARY_MENU", "none");
+    }
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+
+    let session = match cordial_shell::runtime_session::SessionDir::create(&profile_dir) {
+        Ok(s) => {
+            command.arg("--session-dir").arg(&s.dir);
+            Some(s)
+        }
+        Err(e) => {
+            println!("  shell: could not make a session directory under {} ({e}); this client will not take live settings", profile_dir.display());
+            None
+        }
+    };
+    claim.hand_to(&mut command);
+
+    let command_line = format!("{} --app {} --profile-dir {}", runtime.display(), app.display(), profile_dir.display());
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("Could not start {}: {e}\n\n{command_line}", runtime.display()))?;
+
+    let tail: Tail = Arc::new(Mutex::new(VecDeque::with_capacity(KEPT_LINES)));
+    cordial_shell::session_log::set_last_client(tail.clone(), &command_line);
+    if let Some(out) = child.stdout.take() {
+        pump(out, tail.clone(), false);
+    }
+    if let Some(err) = child.stderr.take() {
+        pump(err, tail.clone(), true);
+    }
+    drop(claim);
+
+    Ok(Instance { child, command_line, tail, session, launched_with: Vec::new() })
+}
+
 fn pin_secret_store(command: &mut Command, store: Option<Store>) {
     if let Some(store) = store {
         command.env("CORDIAL_SECRET_STORE", store.setting_value());

@@ -169,6 +169,10 @@ pub fn build_version_page(config: Rc<RefCell<ShellConfig>>) -> adw::PreferencesP
         busy: RefCell::new(None),
     });
     populate(&view);
+    // Cordial (rosemary)'s builds (ADR-066), when that runtime is launchable.
+    if let Some(group) = crate::mac_versions::build_group() {
+        page.add(&group);
+    }
 
     // **The one strong reference to the view, and it has to exist.** Every
     // handler on a row holds a `Weak`, so with nothing holding the view it was
