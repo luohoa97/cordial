@@ -4,6 +4,14 @@ Cordial is a runtime for a 116 MB stripped binary nobody here has the source to.
 That shapes everything about how work gets done on it, and this document is
 mostly about that method rather than about code style.
 
+## Who reviews your pull request
+
+[@LimesKey](https://github.com/LimesKey) is the active maintainer; see
+[MAINTAINERS.md](MAINTAINERS.md). The original author no longer reviews or
+merges. [HANDOFF.md](HANDOFF.md) lists the open pull requests and issues as of
+the handover. Keep a pull request small and say what you ran to check it: a
+claim you did not observe is the one thing this project will not merge.
+
 Read [`docs/NEXT.md`](docs/NEXT.md) first. It is written for someone picking the
 project up cold and says what is blocking, what has been tried, and — the part
 that matters most — what has been **disproved**.
@@ -215,6 +223,56 @@ cargo build --release      # Clang required; AOSP bionic does not build with GCC
 cargo test --release
 ```
 
+### Compiler caches (optional)
+
+**Nothing in this section is needed to build Cordial, and a checkout with
+neither tool builds exactly as it always has.** The native tree finds a cache
+on its own: [`cmake/CompilerCache.cmake`](cmake/CompilerCache.cmake) hands
+CMake's `CMAKE_<LANG>_COMPILER_LAUNCHER` to `ccache`, or `sccache` if that is
+all there is, for the native tree and the submodules under it. A missing tool
+is not an error and not a warning, which is why the Flatpak, the Nix build and
+every distro package are unaffected. `CORDIAL_COMPILER_CACHE=off` turns that
+off, and setting `CMAKE_C_COMPILER_LAUNCHER`/`CMAKE_CXX_COMPILER_LAUNCHER`
+yourself picks a different launcher.
+
+Rust is yours to opt into, as with any Cargo project. The repository sets no
+`rustc-wrapper`, because a project-level one would override whatever you have
+in `~/.cargo/config.toml`:
+
+```bash
+export RUSTC_WRAPPER=sccache       # this shell
+# or, for every project, in ~/.cargo/config.toml:
+#   [build]
+#   rustc-wrapper = "sccache"
+```
+
+Install them only if you want the cold-build speedup:
+
+```bash
+# Fedora; Debian/Ubuntu and Arch package ccache too. sccache is packaged by
+# newer distributions and installs with `cargo install sccache --locked`.
+sudo dnf install ccache sccache
+```
+
+`just build toolbox` runs the build inside the container and only sees that
+`PATH`, so install them there as well if you want the same speedup there —
+and if you would rather install neither, nothing about the build changes except
+its speed. The `toolbox` and `distrobox` recipes give sccache its own port and
+cache directory (`~/.cache/sccache-toolbox`, `~/.cache/sccache-distrobox`),
+because the container shares the host's network and a host sccache server
+would otherwise run the container's compiles with the host's compilers.
+
+The caches pay off after `cargo clean`, on a fresh checkout, or in a second
+target directory — Cargo's own incremental cache already covers the ordinary
+edit loop, and sccache passes incremental compilations through without storing
+them. On a 12-core machine a cold `cargo build --release` takes 120 s with no
+cache, 135–149 s on the first build that fills both (it writes about 275 MB),
+and 34–36 s against a warm one (with `RUSTC_WRAPPER=sccache` set);
+[ADR-067](docs/adr/ADR-067-compiler-caches-are-launchers-not-a-build-requirement.md)
+has the method and the caveats. The caches live in `~/.cache/ccache` and
+`~/.cache/sccache`; `ccache -C` and `sccache --stop-server && rm -rf
+~/.cache/sccache` empty them.
+
 ### If you cannot build or test locally
 
 **Send the patch anyway.** A contribution that says "I could not run the tests,
@@ -329,7 +387,9 @@ it.
 
 Before opening a pull request:
 
-- `cargo test --release` passes
+- `cargo test --release` passes, with [Deno](https://deno.com) installed: without it the
+  plugin tests skip themselves and still count as passed
+- if you touched the launcher, `tools/display-tests.sh --workspace` passes (needs `weston`)
 - `cargo build --release` is warning-clean for code you touched
 - the client still launches — repeatedly, not once
 - your commit message says what you **measured**, not just what you changed

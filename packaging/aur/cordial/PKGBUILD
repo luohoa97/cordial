@@ -32,7 +32,7 @@
 # submittable package, not a simulation of one.
 
 pkgname=cordial
-pkgver=0.34.1
+pkgver=0.35.3
 pkgrel=1
 pkgdesc="Roblox's official Android build, run natively on Linux -- Cordial ships no Roblox code and fetches a signature-verified one"
 arch=('x86_64')
@@ -300,6 +300,8 @@ package() {
   done
 
   install -Dm755 target/release/cordial-run "$pkgdir/usr/bin/cordial-run"
+  install -Dm755 target/release/cordial-rosemary "$pkgdir/usr/bin/cordial-rosemary"
+  install -Dm755 target/release/cordial-session "$pkgdir/usr/bin/cordial-session"
 
   # The square icons under packaging/icons/hicolor/. Both of them: Frostbite is
   # the twice-a-year name in crates/cordial-shell/src/branding.rs, and a

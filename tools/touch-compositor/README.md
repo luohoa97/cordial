@@ -13,7 +13,7 @@ Vulkan swapchain to work against it first. The proxy needs only Python 3.
 
 | File | What it does |
 |---|---|
-| `wl-touch-proxy.py` | The proxy, and `send` for its control socket. `--trace-cursor` logs every `wl_pointer.set_cursor`. |
+| `wl-touch-proxy.py` | The proxy, and `send` for its control socket. `--trace-cursor` logs every `wl_pointer.set_cursor`. `--touch-later` leaves the touchscreen out until `send SOCK addtouch`, as a hotplug. |
 | `touch-e2e.py` | Starts sway, the virtual keyboard and pointer, the proxy and a signed-out `cordial-run` on its own data root, taps the canvas twice and GTK's toplevel once, then moves and clicks the pointer. |
 
 ```bash

@@ -142,19 +142,24 @@ impl Runtime {
                                 }
                                 flag.store(true, Ordering::SeqCst);
                             }
-                            if !send(&Frame::Reply(msg::reply_ok(req.id, &answer))) {
-                                return;
-                            }
                             let (n1, n2) = if self.flaws.repeats_counters {
                                 (1, 1)
                             } else {
                                 (self.n.fetch_add(1, Ordering::SeqCst), self.n.fetch_add(1, Ordering::SeqCst))
                             };
-                            let events = [
+                            // One write, numbered before it. Sent one at a time,
+                            // the next controller could say hello on seeing the
+                            // reply, and its `bye` could take a number before
+                            // these events and reach the wire after them.
+                            let greeting: String = [
+                                Frame::Reply(msg::reply_ok(req.id, &answer)),
                                 Frame::Event(msg::event(names::ENGINE_VERSION, n1, &msg::EngineVersion { version: "1".into() })),
                                 Frame::Event(msg::event(names::GAME_LEFT, n2, &msg::GameLeft { at: 5 })),
-                            ];
-                            if !events.iter().all(&send) {
+                            ]
+                            .iter()
+                            .map(encode_line)
+                            .collect();
+                            if writer.lock().unwrap().write_all(greeting.as_bytes()).is_err() {
                                 return;
                             }
                             continue;

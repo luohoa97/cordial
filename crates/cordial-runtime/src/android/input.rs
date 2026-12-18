@@ -519,8 +519,15 @@ pub fn report_touchscreen(seat_has_touch: bool) {
         (_, None) => "as the display backend found it",
     };
     println!("[android] touchscreen: {present} ({why}); PlatformParams.isTouchDevice follows");
+    TOUCHSCREEN_REPORTED.store(present, Ordering::Release);
     cordial_linker_sys::game_activity::set_touchscreen_present(present);
 }
+
+/// What [`report_touchscreen`] told the engine, kept on this side so the
+/// [`NewGameSeed`] can tell a touch-only seat (no hover without a pointer) from
+/// one with no touchscreen (hover at the centre). The value lives natively too,
+/// with no getter, and a getter would be an FFI call for a bool written here.
+static TOUCHSCREEN_REPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 // --------------------------------------------------------------------- touch
 //
@@ -1957,9 +1964,14 @@ pub fn idle_keepalive() {
 /// ## What it sends, and when not to
 ///
 /// A zero-delta hover at the last place the pointer was, through the same
-/// native a mouse move uses. Only when a pointer has been seen at all: on a
-/// machine with a touchscreen and no mouse, telling the engine one exists would
-/// be a stub that lies, and the player there really is on touch.
+/// native a mouse move uses. With no pointer seen yet, at the window's centre
+/// -- but only when the engine was told there is no touchscreen: on a machine
+/// with a touchscreen and no mouse, telling the engine one exists would be a
+/// stub that lies, and the player there really is on touch. Without the centre
+/// a join nobody moves a mouse through (a headless X server, a launch from a
+/// script) got no seed at all, and Bee Swarm Simulator's ControlScript then
+/// died in `MasterControl.Disable` with its loading screen up for good:
+/// 15 of 16 such joins, 0 of 8 once the pointer moved. See [`seed_position`].
 ///
 /// Four a second for the join, which is ten to twelve seconds of events, because
 /// the cost of an extra hover is nil and the only schedule that held in every
@@ -2046,20 +2058,48 @@ fn game_seed_enabled() -> bool {
 /// Deliver the hover [`NewGameSeed`] has decided is due. Returns whether a
 /// pointer was known to deliver it at.
 pub fn seed_pointer_for_new_game(first: bool) -> bool {
+    seed_pointer_on(super::canvas_size(), first)
+}
+
+/// [`seed_pointer_for_new_game`] with the canvas passed in, because a test has
+/// no window and `canvas_size` is `(0, 0)` there.
+fn seed_pointer_on(canvas: (i32, i32), first: bool) -> bool {
     if !game_seed_enabled() {
         return false;
     }
-    let Some((x, y)) = pointer_seen_at() else {
+    let seen = pointer_seen_at();
+    let touch = TOUCHSCREEN_REPORTED.load(Ordering::Acquire);
+    let Some((x, y)) = seed_position(seen, touch, canvas) else {
         return false;
     };
     if first {
+        let at = if seen.is_some() { "" } else { " (no pointer seen yet: the window centre)" };
         println!(
-            "[android] a game is starting: handing the engine pointer hovers at ({x:.0}, {y:.0}) so its \
+            "[android] a game is starting: handing the engine pointer hovers at ({x:.0}, {y:.0}){at} so its \
              input state is not left at the phone default (#29)"
         );
     }
-    pass_mouse_move_delta(x, y, 0.0, 0.0);
+    // Not `pass_mouse_move_delta`, which records a seen pointer. The centre is
+    // not one: recorded, it made every later join in the session hover at the
+    // first window's centre after a resize, and dropped the note above.
+    send_mouse_move(x, y, 0.0, 0.0);
     true
+}
+
+/// Where the seed hovers: the last pointer seen, else the canvas centre when
+/// the engine was told there is no touchscreen, else nowhere.
+///
+/// The centre is not a guess about a device. With no touchscreen reported the
+/// engine has already been told the player has none, a mouse event is the only
+/// pointer event this client can deliver, and a join that gets no input at all
+/// is left at the phone default that #29 is about. A canvas of no size means no
+/// window yet, and a hover there would be at a place that does not exist.
+fn seed_position(seen: Option<(f32, f32)>, touch_reported: bool, canvas: (i32, i32)) -> Option<(f32, f32)> {
+    if seen.is_some() {
+        return seen;
+    }
+    let (w, h) = canvas;
+    (!touch_reported && w > 0 && h > 0).then(|| (w as f32 / 2.0, h as f32 / 2.0))
 }
 
 /// Enter on a single-line box, as an editor action.
@@ -2525,6 +2565,12 @@ pub fn pass_mouse_move(x: f32, y: f32) {
 /// and while the pointer is locked the cursor is not going anywhere.
 pub fn pass_mouse_move_delta(x: f32, y: f32, dx: f32, dy: f32) {
     POINTER_SEEN_AT.store(pack_mouse_position(x, y), Ordering::Release);
+    send_mouse_move(x, y, dx, dy);
+}
+
+/// The native call alone, for the one caller whose position is not a pointer
+/// anybody saw: [`seed_pointer_on`]'s window centre.
+fn send_mouse_move(x: f32, y: f32, dx: f32, dy: f32) {
     let f = PASS_MOUSE_MOVE.load(std::sync::atomic::Ordering::Relaxed);
     if f.is_null() {
         report_unregistered("nativePassMouseMove");
@@ -4582,12 +4628,35 @@ mod tests {
         assert_eq!(seed.due(1, seed_at(base, 4_101)), SeedDue::No);
     }
 
-    /// With no pointer ever seen -- a touchscreen-only seat -- there is nothing
-    /// honest to hover, and the call must say so rather than invent a mouse.
+    /// With no pointer ever seen, a touchscreen-only seat has nothing honest to
+    /// hover and must not be handed a mouse; a seat with no touchscreen (a
+    /// headless X server, where nobody moves one) gets the centre, because
+    /// without any input its join is left at the phone default.
     #[test]
-    fn no_hover_without_a_pointer() {
+    fn where_the_seed_hovers() {
+        let canvas = (1920, 1080);
+        assert_eq!(seed_position(Some((10.0, 20.0)), true, canvas), Some((10.0, 20.0)), "a seen pointer wins, touch or not");
+        assert_eq!(seed_position(Some((10.0, 20.0)), false, canvas), Some((10.0, 20.0)));
+        assert_eq!(seed_position(None, true, canvas), None, "touch-only: no invented mouse");
+        assert_eq!(seed_position(None, false, canvas), Some((960.0, 540.0)));
+        assert_eq!(seed_position(None, false, (0, 0)), None, "no window yet");
+    }
+
+    /// The wiring around [`seed_position`]: what `report_touchscreen` told the
+    /// engine decides whether there is a centre hover, and the centre is not
+    /// then taken for a pointer somebody moved. The only test that writes
+    /// either static, so it cannot race another.
+    #[test]
+    fn the_seed_follows_the_reported_touchscreen_and_records_no_pointer() {
+        let canvas = (1920, 1080);
         let saved = POINTER_SEEN_AT.swap(NO_MOUSE_POSITION, Ordering::AcqRel);
-        assert!(!seed_pointer_for_new_game(false));
+        report_touchscreen(true);
+        assert!(!seed_pointer_on(canvas, false), "touchscreen reported, no pointer: no hover");
+        report_touchscreen(false);
+        assert!(seed_pointer_on(canvas, false), "no touchscreen reported: the centre");
+        assert_eq!(pointer_seen_at(), None, "the centre is not a seen pointer");
+        pass_mouse_move_delta(10.0, 20.0, 0.0, 0.0);
+        assert_eq!(pointer_seen_at(), Some((10.0, 20.0)), "a real move still is");
         POINTER_SEEN_AT.store(saved, Ordering::Release);
     }
 }

@@ -896,6 +896,11 @@ pub struct ShellConfig {
     /// system's own `active_runtime.json` (ADR-053).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vr_openxr_runtime: Option<String>,
+    /// Which runtime Play starts: absent or `android` for the built-in one,
+    /// `rosemary` for Cordial (rosemary) (ADR-066). Machine-wide, applied at the
+    /// next Play. Anything else falls back to Android.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game_runtime: Option<String>,
     /// The base64 minisign public key the Marketplace section checks
     /// `marketplace_index_dir`'s signature against.
     ///
@@ -958,6 +963,7 @@ impl Default for ShellConfig {
             fullscreen_accel: default_fullscreen_accel(),
             marketplace_index_dir: None,
             vr_openxr_runtime: None,
+            game_runtime: None,
             marketplace_public_key: None,
             multi_instance_warning_seen: false,
         }

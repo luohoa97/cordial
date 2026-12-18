@@ -1,0 +1,199 @@
+//! `cordial-rosemary`: serve `cordial.runtime/1` and supervise one Rosemary
+//! process playing Roblox's macOS client. See the library for what is and is
+//! not implemented.
+
+use cordial_rosemary::{acceptable_join_url, appimage_environment, find_rosemary, managed_appimage, managed_root, run_arguments, run_environment, sweep, Rosemary, ROSEMARY_ENV};
+use std::path::PathBuf;
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::time::Duration;
+
+fn fail(code: i32, why: &str) -> ! {
+    eprintln!("cordial-rosemary: {why}");
+    std::process::exit(code);
+}
+
+fn main() {
+    let mut app: Option<PathBuf> = None;
+    let mut prefix: Option<PathBuf> = None;
+    let mut session: Option<PathBuf> = None;
+    let mut profile: Option<PathBuf> = None;
+    let mut join_url: Option<String> = None;
+    let mut args = std::env::args_os().skip(1);
+    while let Some(a) = args.next() {
+        let mut value = |name: &str| args.next().map(PathBuf::from).unwrap_or_else(|| fail(2, &format!("{name} needs a value")));
+        match a.to_str() {
+            Some("--app") => app = Some(value("--app")),
+            Some("--prefix") => prefix = Some(value("--prefix")),
+            Some("--session-dir") => session = Some(value("--session-dir")),
+            Some("--profile-dir") => profile = Some(value("--profile-dir")),
+            Some("--join-url") => {
+                let url = value("--join-url").to_string_lossy().into_owned();
+                if !acceptable_join_url(&url) {
+                    fail(2, "--join-url is not a roblox-player: or roblox:// link");
+                }
+                join_url = Some(url);
+            }
+            _ => fail(2, &format!("unknown argument {a:?}")),
+        }
+    }
+
+    let Some(app) = app.filter(|a| a.is_dir()) else {
+        fail(
+            2,
+            "no macOS client to run. Downloading and verifying Roblox's macOS client is not implemented yet, so pass \
+             --app <path to RobloxPlayer.app> (ADR-066)",
+        )
+    };
+    let explicit = std::env::var_os(ROSEMARY_ENV).map(PathBuf::from);
+    let managed = managed_appimage(&managed_root());
+    let Some(rosemary) = find_rosemary(explicit.as_deref(), managed.as_deref(), std::env::var_os("PATH").as_ref()) else {
+        fail(
+            3,
+            &format!("rosemary was not found: Cordial downloads it when you choose Cordial (rosemary) and press Play, or set {ROSEMARY_ENV} (ADR-068)"),
+        )
+    };
+
+    let profile = profile.unwrap_or_else(std::env::temp_dir);
+    // One Rosemary prefix per profile, beside the session directories, so two
+    // profiles never share a macOS base system (ADR-012).
+    let prefix = prefix.unwrap_or_else(|| profile.join("rosemary").join("prefix"));
+    let dir = session.unwrap_or_else(|| cordial_runtime_core::session_dir(&profile));
+    let backend = Arc::new(Rosemary::default());
+    let server = match cordial_runtime_core::serve_in(&dir, backend.clone()) {
+        Ok(s) => s,
+        Err(e) => fail(4, &format!("could not listen in {}: {e}", dir.display())),
+    };
+
+    let mut command = Command::new(&rosemary);
+    command.args(run_arguments(&app, join_url.as_deref())).stdin(Stdio::null());
+    for (k, v) in run_environment(&prefix).into_iter().chain(appimage_environment(&rosemary, &|p| p.exists())) {
+        command.env(k, v);
+    }
+    let mut child = match command.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            server.shut_down();
+            fail(5, &format!("could not start {}: {e}", rosemary.display()))
+        }
+    };
+
+    let server = Arc::new(server);
+    let parser = Arc::new(std::sync::Mutex::new(cordial_rosemary::events::LineParser::default()));
+    let mut pumps = Vec::new();
+    if let Some(out) = child.stdout.take() {
+        pumps.push(tee(out, false, server.clone(), parser.clone()));
+    }
+    if let Some(err) = child.stderr.take() {
+        pumps.push(tee(err, true, server.clone(), parser.clone()));
+    }
+
+    // The development control socket (ADR-019), when asked for the way the
+    // Android runtime is asked: `CORDIAL_DEV_CONTROL=1`. It answers `info` so
+    // `tools/cordial-mcp.py` can find the process for `cordial_backtrace` and
+    // `cordial_debugger`; every other verb is refused by name, because there is
+    // no Cordial swapchain or input path in this runtime to read or drive. A
+    // refusal that says why is the point: an `ok` here would be a screenshot of
+    // nothing.
+    let devctl_path = dev_control_enabled().then(|| dir.join("devctl.sock"));
+    if let Some(path) = &devctl_path {
+        serve_devctl(path, child.id());
+    }
+
+    let mut asked_at = None;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(e) => fail(6, &format!("lost track of rosemary: {e}")),
+        }
+        if backend.stop_requested() {
+            // SIGTERM first through the system `kill`, because this crate has
+            // no unsafe code (ADR-036); the launcher's grace is its own, and
+            // after five seconds the child is killed outright.
+            let started = *asked_at.get_or_insert_with(|| {
+                let _ = Command::new("kill").arg("-TERM").arg(child.id().to_string()).status();
+                std::time::Instant::now()
+            });
+            if started.elapsed() > Duration::from_secs(5) {
+                let _ = child.kill();
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    // The client's window closing ends `rosemary run`, but its server keeps
+    // running and holds the profile lock; end it too.
+    sweep(&prefix);
+    // Swept first: the server holds the same pipes open, and the pumps would
+    // wait for it. The pipes close with the child, so these end; waiting for them is what
+    // keeps the client's last lines (the crash page's evidence) from being lost.
+    for pump in pumps {
+        let _ = pump.join();
+    }
+    server.shut_down();
+    if let Some(path) = &devctl_path {
+        let _ = std::fs::remove_file(path);
+    }
+    std::process::exit(status.code().unwrap_or(1));
+}
+
+/// Copy `source` line by line to this process's stdout or stderr, and publish
+/// what the lines amount to. A line that is not valid UTF-8 is copied lossily
+/// and not parsed.
+fn tee(source: impl std::io::Read + Send + 'static, to_stderr: bool, server: Arc<cordial_runtime_core::Server>, parser: Arc<std::sync::Mutex<cordial_rosemary::events::LineParser>>) -> std::thread::JoinHandle<()> {
+    use cordial_rosemary::events::Observed;
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(source);
+        let mut raw = Vec::new();
+        while matches!(reader.read_until(b'\n', &mut raw), Ok(n) if n > 0) {
+            let line = String::from_utf8_lossy(&raw).into_owned();
+            if to_stderr {
+                let _ = std::io::stderr().write_all(line.as_bytes());
+            } else {
+                let _ = std::io::stdout().write_all(line.as_bytes());
+            }
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+            let seen = parser.lock().ok().and_then(|mut p| p.feed(line.trim_end(), now));
+            match seen {
+                Some(Observed::Joined(joined, session)) => server.publish_game_joined(joined, session),
+                Some(Observed::Left(left)) => server.publish_game_left(left),
+                None => {}
+            }
+            raw.clear();
+        }
+    })
+}
+
+fn dev_control_enabled() -> bool {
+    matches!(std::env::var("CORDIAL_DEV_CONTROL").as_deref(), Ok(v) if v != "0" && !v.is_empty())
+}
+
+/// One line in, one line out on a Unix socket: `info` is answered, anything else
+/// is refused. Owner-only, like the Android runtime's.
+fn serve_devctl(path: &std::path::Path, pid: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::UnixListener;
+    let _ = std::fs::remove_file(path);
+    let Ok(listener) = UnixListener::bind(path) else {
+        eprintln!("cordial-rosemary: could not bind {}", path.display());
+        return;
+    };
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut line = String::new();
+            let mut reader = BufReader::new(&stream);
+            if reader.read_line(&mut line).is_err() {
+                continue;
+            }
+            let verb = line.split_whitespace().next().unwrap_or("");
+            let reply = match verb {
+                "info" => format!("ok pid={pid} runtime=rosemary state=running\n"),
+                other => format!("err {other:?} is not available in Cordial (rosemary): it has no Cordial frame or input path\n"),
+            };
+            let mut out = &stream;
+            let _ = out.write_all(reply.as_bytes());
+        }
+    });
+}

@@ -196,6 +196,11 @@ impl Instance {
     /// nothing wants a live log window, and by the time this is called the
     /// process has exited, so the reader threads have seen EOF and there is
     /// nothing still arriving to miss.
+    /// The captured output, shared, for a poll that watches it for a line.
+    pub fn tail_handle(&self) -> Tail {
+        self.tail.clone()
+    }
+
     pub fn recent_output(&self) -> String {
         let tail = self.tail.lock().unwrap_or_else(|e| e.into_inner());
         tail.iter().cloned().collect::<Vec<_>>().join("\n")
@@ -507,9 +512,7 @@ pub fn spawn(
     // Close on leave, and **only when it is on**. The client's own gate wants
     // one of "1", "true" or "yes" and reads everything else as off, so the
     // absent case and the off case agree without this having to spell either.
-    if config.close_on_leave {
-        command.env("CORDIAL_CLOSE_ON_LEAVE", "1");
-    }
+    apply_session_settings(&mut command, &config);
 
     // Plugin folders being worked on, in the shape of `PATH`. Only when there
     // are some: an empty variable and an absent one mean the same thing to
@@ -521,11 +524,7 @@ pub fn spawn(
         command.env("CORDIAL_DEEPLINK_CARRY_TICKET", "1");
     }
 
-    if !config.unpacked_plugins.is_empty() {
-        let joined = config.unpacked_plugins.join(":");
-        command.env("CORDIAL_UNPACKED_PLUGINS", &joined);
-        println!("shell: loading {} unpacked plugin(s)", config.unpacked_plugins.len());
-    }
+    apply_plugin_development(&mut command, &config);
 
     // The Graphics optimisation row, and **only for the parameters the chosen
     // mode actually asks for** -- exactly the rule the Renderer row above
@@ -581,6 +580,279 @@ pub fn spawn(
         command.env("CORDIAL_AUDIO_SOURCE", source);
     }
 
+    apply_layers(&mut command, &config, profile_name);
+
+    // Piped rather than inherited, and echoed straight back out by `pump`, so
+    // a shell started from a terminal still narrates the load the way it always
+    // has. Both streams, not stderr alone: `cordial-run` says almost everything
+    // it has to say with `println!` -- the load order, the missing symbols, the
+    // plugin lines -- and a crash page carrying only stderr would show the
+    // panic with none of what led to it.
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+
+    // The channel to the runtime: `<profile>/runtime/<session>/`, mode 0700,
+    // made here because the launcher is the side that can be restarted and has
+    // to be able to find it again by scanning for it. The profile lock is held,
+    // which is what lets this clear the directories a killed client left.
+    //
+    // Passed in the environment because the built-in runtime keeps env and argv
+    // for its launch configuration (spec section 6); a third-party runtime gets
+    // the same path as `{session_dir}`. A failure is narrated and not fatal: a
+    // client with no channel still plays, and live settings then wait for the
+    // next launch, as they did before the channel existed.
+    let session = match cordial_shell::runtime_session::SessionDir::create(&profile_dir) {
+        Ok(s) => {
+            command.env("CORDIAL_SESSION_DIR", &s.dir);
+            Some(s)
+        }
+        Err(e) => {
+            println!("  shell: could not make a session directory under {} ({e}); this client will not take live settings", profile_dir.display());
+            None
+        }
+    };
+
+    claim.hand_to(&mut command);
+
+    let command_line = describe(&loader, &build.lib_dir, &build.apk, &run, request.join_url, request.vr.is_some());
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("Could not start {}: {e}\n\n{command_line}", loader.display()))?;
+
+    let tail: Tail = Arc::new(Mutex::new(VecDeque::with_capacity(KEPT_LINES)));
+    // The same buffer the crash page reads, so the log export's "last client
+    // run" is exactly what that page would have shown.
+    cordial_shell::session_log::set_last_client(tail.clone(), &command_line);
+    // Taken out of the `Child` so the pipes close when the reader threads see
+    // EOF rather than being held open by a struct nobody is reading -- a child
+    // whose stdout nothing drains blocks on a full pipe, which for a process
+    // that narrates as much as this one would be a hang rather than a crash.
+    if let Some(out) = child.stdout.take() {
+        pump(out, tail.clone(), false);
+    }
+    if let Some(err) = child.stderr.take() {
+        pump(err, tail.clone(), true);
+    }
+
+    // Dropped explicitly rather than left to fall off the end of the function,
+    // because the ordering is the whole mechanism: the child now holds the
+    // flock through its inherited descriptor, and the launcher must let go or
+    // quitting the shell would be the thing that released it.
+    drop(claim);
+
+    Ok(Instance {
+        child,
+        command_line,
+        tail,
+        session,
+        launched_with: crate::live::live_updates(&config),
+    })
+}
+
+/// The runtime for Roblox's macOS client, a sibling of the shell like
+/// [`loader_path`] and for the same reason.
+pub fn rosemary_runtime_path() -> Result<PathBuf, String> {
+    const NAME: &str = "cordial-rosemary";
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(sibling) = exe.parent().map(|d| d.join(NAME)) {
+            if sibling.is_file() {
+                return Ok(sibling);
+            }
+        }
+    }
+    std::env::var_os("PATH")
+        .and_then(|path| std::env::split_paths(&path).map(|d| d.join(NAME)).find(|c| c.is_file()))
+        .ok_or_else(|| format!("{NAME} was not found next to the shell or on PATH"))
+}
+
+/// The manifest `id` the session must see in the runtime's handshake.
+pub const ROSEMARY_RUNTIME_ID: &str = "io.github.luohoa97.cordial.rosemary";
+
+/// `cordial-session`, next to the shell or on `PATH`, the way
+/// [`rosemary_runtime_path`] finds the runtime.
+fn session_binary_path() -> Option<PathBuf> {
+    const NAME: &str = "cordial-session";
+    if let Some(sibling) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(NAME))) {
+        if sibling.is_file() {
+            return Some(sibling);
+        }
+    }
+    std::env::var_os("PATH").and_then(|path| std::env::split_paths(&path).map(|d| d.join(NAME)).find(|c| c.is_file()))
+}
+
+/// Whether Cordial (rosemary) can be started here: its runtime is installed and
+/// there is a Rosemary to run, or Cordial can download one (ADR-068). A Rosemary
+/// is the managed copy, one on `PATH`, or the file `CORDIAL_ROSEMARY` names.
+pub fn rosemary_launchable() -> bool {
+    rosemary_runtime_path().is_ok()
+        && (cordial_update::rosemary::present_now().is_some() || cordial_update::rosemary::fetchable())
+}
+
+/// Start the macOS client at `app` through `cordial-rosemary` (ADR-066), holding
+/// `claim`'s profile.
+///
+/// The same shape as [`spawn`]: piped output into the crash page's tail, a
+/// session directory for `cordial.runtime/1`, and the profile lock handed to the
+/// child. It passes no Android arguments, and no live settings, because the
+/// runtime declares every one unsupported and a setting sent to it would only
+/// come back as a refusal.
+///
+/// `ROSEMARY_MENU=none` unless the user set it: Rosemary would otherwise draw the
+/// application's Mac menu bar into the window. `ROSEMARY_DECORATIONS` is left
+/// alone on purpose, because `server` made Rosemary's libdecor load GTK 3 next
+/// to WebKit's GTK 4 and the client died in `libgtk-4` when it opened a web view.
+pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Result<Instance, String> {
+    if let Err(refusal) = cordial_shell::network::ensure_launchable(claim.profile_dir()) {
+        return Err(refusal.to_string());
+    }
+    let runtime = rosemary_runtime_path()?;
+    let profile_dir = claim.profile_dir().to_path_buf();
+
+    let session = match cordial_shell::runtime_session::SessionDir::create(&profile_dir) {
+        Ok(s) => Some(s),
+        Err(e) => {
+            println!("  shell: could not make a session directory under {} ({e}); this client will not take live settings", profile_dir.display());
+            None
+        }
+    };
+
+    // The profile's saved sign-in, so the macOS client starts signed in as the
+    // Android one does. Only the outcome is printed, never the value.
+    match cordial_shell::rosemary_login::seed(&profile_dir, &cordial_shell::rosemary_login::prefix_for(&profile_dir)) {
+        cordial_shell::rosemary_login::Seeded::Written => println!("  shell: handed the profile's saved sign-in to the macOS client"),
+        cordial_shell::rosemary_login::Seeded::Skipped(why) => println!("  shell: saved sign-in not handed to the macOS client: {why}"),
+        _ => {}
+    }
+
+    // Through `cordial-session` when it is installed (ADR-070): it owns the
+    // plugins for this game and serves the launcher in `session`'s directory,
+    // giving the runtime a directory of its own. Without it the runtime is
+    // started directly, as before, and plugins do not run.
+    let mut command = match session_binary_path() {
+        Some(bin) => {
+            let mut c = Command::new(bin);
+            c.arg("--profile-dir").arg(&profile_dir).arg("--runtime-id").arg(ROSEMARY_RUNTIME_ID);
+            if let Some(s) = &session {
+                c.arg("--session-dir").arg(&s.dir);
+            }
+            c.arg("--").arg(&runtime).arg("--app").arg(app).arg("--profile-dir").arg(&profile_dir);
+            if let Some(url) = join_url {
+                c.arg("--join-url").arg(url);
+            }
+            c
+        }
+        None => {
+            println!("  shell: cordial-session was not found, so plugins will not run in this game");
+            let mut c = Command::new(&runtime);
+            c.arg("--app").arg(app).arg("--profile-dir").arg(&profile_dir);
+            if let Some(url) = join_url {
+                c.arg("--join-url").arg(url);
+            }
+            if let Some(s) = &session {
+                c.arg("--session-dir").arg(&s.dir);
+            }
+            c
+        }
+    };
+    let config = shell_config::load(&shell_config::path());
+    if let Some(name) = profile_dir.file_name().and_then(|n| n.to_str()) {
+        apply_layers(&mut command, &config, name);
+    }
+    apply_plugin_development(&mut command, &config);
+    apply_session_settings(&mut command, &config);
+    if std::env::var_os("ROSEMARY_MENU").is_none() {
+        command.env("ROSEMARY_MENU", "none");
+    }
+    // The client's NSStatusItem ("RobloxMenuBar") would otherwise show up as a
+    // tray icon, which the Android client has no equivalent of.
+    if std::env::var_os("ROSEMARY_TRAY").is_none() {
+        command.env("ROSEMARY_TRAY", "none");
+    }
+    // Through the session wrapper the game is detached (ADR-070): its own
+    // session, and its output in a file the launcher follows instead of a pipe.
+    // A pipe whose reader has gone makes the game's next write fatal, which is
+    // how quitting the launcher used to end it.
+    let output_log = match (session_binary_path(), &session) {
+        (Some(_), Some(s)) => Some(s.dir.join("output.log")),
+        _ => None,
+    };
+    let detached_log = output_log.as_ref().and_then(|path| std::fs::File::create(path).ok());
+    let mut detached = false;
+    if let Some(file) = &detached_log {
+        match (file.try_clone(), file.try_clone()) {
+            (Ok(out), Ok(err)) => {
+                command.stdin(Stdio::null()).stdout(out).stderr(err);
+                detached = true;
+                // SAFETY: `setsid` is async-signal-safe and runs between fork
+                // and exec; a failure (already a leader) is harmless.
+                unsafe {
+                    std::os::unix::process::CommandExt::pre_exec(&mut command, || {
+                        libc::setsid();
+                        Ok(())
+                    });
+                }
+            }
+            _ => {
+                command.stdout(Stdio::piped()).stderr(Stdio::piped());
+            }
+        }
+    } else {
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    }
+    claim.hand_to(&mut command);
+
+    let join = join_url.map(|u| format!(" --join-url {u}")).unwrap_or_default();
+    let command_line = format!("{} --app {} --profile-dir {}{join}", runtime.display(), app.display(), profile_dir.display());
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("Could not start {}: {e}\n\n{command_line}", runtime.display()))?;
+
+    let tail: Tail = Arc::new(Mutex::new(VecDeque::with_capacity(KEPT_LINES)));
+    cordial_shell::session_log::set_last_client(tail.clone(), &command_line);
+    if let Some(out) = child.stdout.take() {
+        pump(out, tail.clone(), false);
+    }
+    if let Some(err) = child.stderr.take() {
+        pump(err, tail.clone(), true);
+    }
+    if let (true, Some(path)) = (detached, &output_log) {
+        if let Ok(file) = std::fs::File::open(path) {
+            pump(FollowFile { file, pid: child.id() }, tail.clone(), false);
+        }
+    }
+    drop(claim);
+
+    Ok(Instance { child, command_line, tail, session, launched_with: Vec::new() })
+}
+
+/// A file read as a stream that does not end at its current end: at EOF it
+/// waits for more until the process that writes it is gone, then drains once
+/// and ends. What lets [`pump`] read a detached game's log the way it read a
+/// pipe.
+struct FollowFile {
+    file: std::fs::File,
+    pid: u32,
+}
+
+impl std::io::Read for FollowFile {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            let n = std::io::Read::read(&mut self.file, buf)?;
+            if n > 0 {
+                return Ok(n);
+            }
+            if !Path::new(&format!("/proc/{}", self.pid)).exists() {
+                return std::io::Read::read(&mut self.file, buf);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+}
+
+/// The launcher-level settings every runtime gets the same way (ADR-071): what
+/// Cordial can do by setting the environment of the process it starts, with no
+/// help from the engine. Shared so a setting added here reaches Android and
+/// Cordial (rosemary) together instead of being ported by hand.
+fn apply_layers(command: &mut Command, config: &shell_config::ShellConfig, profile_name: &str) {
     // MangoHUD is a Vulkan implicit layer, so `MANGOHUD=1` on the client's
     // environment is the entire mechanism — the loader finds the layer JSON on
     // its own and inserts it. The layer has to actually be installed, and the
@@ -647,71 +919,24 @@ pub fn spawn(
             ),
         }
     }
+}
 
-    // Piped rather than inherited, and echoed straight back out by `pump`, so
-    // a shell started from a terminal still narrates the load the way it always
-    // has. Both streams, not stderr alone: `cordial-run` says almost everything
-    // it has to say with `println!` -- the load order, the missing symbols, the
-    // plugin lines -- and a crash page carrying only stderr would show the
-    // panic with none of what led to it.
-    command.stdout(Stdio::piped()).stderr(Stdio::piped());
-
-    // The channel to the runtime: `<profile>/runtime/<session>/`, mode 0700,
-    // made here because the launcher is the side that can be restarted and has
-    // to be able to find it again by scanning for it. The profile lock is held,
-    // which is what lets this clear the directories a killed client left.
-    //
-    // Passed in the environment because the built-in runtime keeps env and argv
-    // for its launch configuration (spec section 6); a third-party runtime gets
-    // the same path as `{session_dir}`. A failure is narrated and not fatal: a
-    // client with no channel still plays, and live settings then wait for the
-    // next launch, as they did before the channel existed.
-    let session = match cordial_shell::runtime_session::SessionDir::create(&profile_dir) {
-        Ok(s) => {
-            command.env("CORDIAL_SESSION_DIR", &s.dir);
-            Some(s)
-        }
-        Err(e) => {
-            println!("  shell: could not make a session directory under {} ({e}); this client will not take live settings", profile_dir.display());
-            None
-        }
-    };
-
-    claim.hand_to(&mut command);
-
-    let command_line = describe(&loader, &build.lib_dir, &build.apk, &run, request.join_url, request.vr.is_some());
-    let mut child = command
-        .spawn()
-        .map_err(|e| format!("Could not start {}: {e}\n\n{command_line}", loader.display()))?;
-
-    let tail: Tail = Arc::new(Mutex::new(VecDeque::with_capacity(KEPT_LINES)));
-    // The same buffer the crash page reads, so the log export's "last client
-    // run" is exactly what that page would have shown.
-    cordial_shell::session_log::set_last_client(tail.clone(), &command_line);
-    // Taken out of the `Child` so the pipes close when the reader threads see
-    // EOF rather than being held open by a struct nobody is reading -- a child
-    // whose stdout nothing drains blocks on a full pipe, which for a process
-    // that narrates as much as this one would be a hang rather than a crash.
-    if let Some(out) = child.stdout.take() {
-        pump(out, tail.clone(), false);
+/// Quit when you leave a game. For Android the client reads the variable; for
+/// any runtime started through `cordial-session` the session reads the same one
+/// and acts on `game.left` (ADR-071). Only when on: absent and off agree.
+fn apply_session_settings(command: &mut Command, config: &shell_config::ShellConfig) {
+    if config.close_on_leave {
+        command.env("CORDIAL_CLOSE_ON_LEAVE", "1");
     }
-    if let Some(err) = child.stderr.take() {
-        pump(err, tail.clone(), true);
+}
+
+/// Plugin folders being worked on, for any runtime that hosts plugins.
+fn apply_plugin_development(command: &mut Command, config: &shell_config::ShellConfig) {
+    if !config.unpacked_plugins.is_empty() {
+        let joined = config.unpacked_plugins.join(":");
+        command.env("CORDIAL_UNPACKED_PLUGINS", &joined);
+        println!("shell: loading {} unpacked plugin(s)", config.unpacked_plugins.len());
     }
-
-    // Dropped explicitly rather than left to fall off the end of the function,
-    // because the ordering is the whole mechanism: the child now holds the
-    // flock through its inherited descriptor, and the launcher must let go or
-    // quitting the shell would be the thing that released it.
-    drop(claim);
-
-    Ok(Instance {
-        child,
-        command_line,
-        tail,
-        session,
-        launched_with: crate::live::live_updates(&config),
-    })
 }
 
 fn pin_secret_store(command: &mut Command, store: Option<Store>) {

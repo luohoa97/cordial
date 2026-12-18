@@ -1,4 +1,4 @@
-# The 792 tests, on every push and pull request.
+# The workspace's tests, on every push to main and every pull request.
 #
 # **They ran nowhere before this.** `just test` runs them and CI did not, so the
 # only thing standing between a broken test and `main` was somebody remembering
@@ -32,6 +32,20 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+# A push to a pull request cancels the run for the commit it replaced. Only
+# there: every other run gets a group of its own, because GitHub drops a
+# *pending* run when a newer one joins its group even with cancelling off
+# (flatpak.yml tells how that lost two releases their Flatpak). Why: ADR-069.
+concurrency:
+  group: test-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+# Tests read the tree and nothing else. Without this block the token takes
+# the repository default, which an admin can raise without touching a workflow.
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -45,6 +59,15 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     container: registry.fedoraproject.org/fedora:44
+    env:
+      # sccache refuses incremental compilations, and a fresh runner has
+      # nothing to be incremental from.
+      CARGO_INCREMENTAL: 0
+      # The native tree finds sccache by itself (cmake/CompilerCache.cmake).
+      RUSTC_WRAPPER: sccache
+      # A cache that cannot start compiles instead of failing the job.
+      SCCACHE_IGNORE_SERVER_IO_ERROR: 1
+      SCCACHE_CACHE_SIZE: 1G
     steps:
       - name: Install the toolchain
         # `binutils` is not optional and not obvious: clang arrives without
@@ -60,27 +83,76 @@ jobs:
         # `boost-devel` is for dynarmic (crates/cordial-guest, behind
         # `cordial-runtime/vr`), which find_package()s Boost's headers on
         # x86-64; `llvm` and `lld` also build that crate's arm64 test image.
+        #
+        # `unzip` is for setup-deno, below.
+        #
+        # The download has a limit and a second try because a Fedora mirror can
+        # stall: one held this step for 17 minutes. Finished packages are kept.
         run: |
-          dnf install -y --setopt=install_weak_deps=False \
-            git rust cargo clang cmake gcc-c++ binutils llvm lld boost-devel \
+          set -- git rust cargo clang cmake gcc-c++ binutils llvm lld boost-devel \
             pkgconf-pkg-config openssl-devel \
             gtk4-devel libadwaita-devel webkitgtk6.0-devel \
             pipewire-devel pulseaudio-libs-devel alsa-lib-devel \
-            wayland-devel vulkan-loader-devel libxkbcommon-devel
-      - uses: actions/checkout@v4
+            wayland-devel vulkan-loader-devel libxkbcommon-devel \
+            sccache unzip weston dbus-daemon gdb
+          for limit in 4m 4m; do
+            timeout "$limit" dnf install -y --downloadonly --setopt=install_weak_deps=False "$@" && break
+            dnf clean metadata
+          done
+          dnf install -y --setopt=install_weak_deps=False "$@"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
-      - name: cargo test --workspace
-        # The default features, as a checkout builds: no web view and no VR,
-        # so neither dynarmic nor its arm64 test image is built here.
-        #
-        # Not `--all-features`: the `webview` feature is exercised separately
-        # below, because enabling only one crate's half leaves the caller
-        # cfg'd out and the linker collects the whole web view — the dead-code
-        # shape that hid this feature being absent for months.
-        run: cargo test --workspace
+      # **The plugin tests need a real Deno and pass without one.** They print
+      # "skipping: deno is not installed" and return, which is right on a
+      # contributor's machine and meant none of them ran here until this step.
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.x
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/sccache
+          key: test-sccache-${{ matrix.arch }}-${{ github.sha }}
+          restore-keys: test-sccache-${{ matrix.arch }}-
       - name: cargo test with the web view and VR
-        run: cargo test --workspace --features cordial-shell/webview,cordial-runtime/webview,cordial-runtime/vr
+        # What every package ships, so what is tested. Not `--all-features`,
+        # and both crates' `webview`: enabling only one crate's half leaves the
+        # caller cfg'd out and the linker collects the whole web view — the
+        # dead-code shape that hid this feature being absent for months.
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --workspace --features cordial-shell/webview,cordial-runtime/webview,cordial-runtime/vr \
+            -- --show-output 2>&1 | tee test.log
+      - name: Which tests skipped themselves?
+        # A test that returns early is counted as passed, so name them. Deno is
+        # installed above, so a test that missed it is a failure here.
+        shell: bash
+        run: |
+          { echo '### Tests that skipped themselves'
+            grep -hE '^(skipping|skipped|.*layout gate skipped):' test.log | sort | uniq -c || echo none
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          ! grep -q '^skipping: deno' test.log
+      - name: The tests that need a display
+        # `#[ignore]`d, so cargo does not run them; the script says which.
+        run: tools/display-tests.sh --workspace --features cordial-shell/webview,cordial-runtime/webview,cordial-runtime/vr
+      - name: cargo build with the default features
+        # As a checkout builds: no web view and no VR. Built and linked, not
+        # tested again: every test in a default-feature run is also in the one
+        # above, which has 93 more (compared by name, 2026-12-18).
+        run: cargo build --workspace
+      - name: How well did the compiler cache do?
+        run: sccache --show-stats
+      # Only from main. A pull request can read main's cache and nobody else's,
+      # so one it saved would serve only its own next push and push main's out
+      # of the repository's 10 GB.
+      - name: Save the compiler cache
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/sccache
+          key: test-sccache-${{ matrix.arch }}-${{ github.sha }}
 
   # The Discord issue bridge generates its modals from `.github/ISSUE_TEMPLATE/`
   # and fetches them at *runtime*, so an edit to a template needs no redeploy.
@@ -94,11 +166,11 @@ jobs:
   issue-forms:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: denoland/setup-deno@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: v2.x
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
       # The bridge's `yaml` comes from npm so the same import resolves under
@@ -125,6 +197,6 @@ jobs:
   scripts:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Unit tests for .github/scripts
         run: python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v

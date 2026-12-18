@@ -602,13 +602,13 @@ unsafe extern "C" fn seat_capabilities(_data: *mut c_void, seat: *mut c_void, ca
     let Some(w) = current() else { return };
     if caps & WL_SEAT_CAPABILITY_TOUCH != 0 {
         w.bind_touch();
-        // Reported for consistency and not because anything reads it: the
-        // engine took `isTouchDevice` during startup and this build exposes no
-        // native by which a platform revises it. Said plainly here rather than
-        // left to be discovered -- a touchscreen plugged in now works as an
-        // input device and is invisible as a declared one. See
-        // `input::report_touchscreen`.
-        super::input::report_touchscreen(true);
+        // Deliberately not `input::report_touchscreen(true)`, which this used
+        // to call for consistency. The engine took `isTouchDevice` during
+        // startup and this build exposes no native by which a platform revises
+        // it, so it still believes there is no touchscreen. The join seed
+        // follows what the engine was told: with the call, it stopped hovering
+        // while the engine went on waiting for input, and Bee Swarm Simulator
+        // stayed on "Loading..." (3 of 3, docs/analysis/movement-keys.md).
     }
     // A withdrawn touch capability leaves the `wl_touch` object in place, and
     // that is a stated limit rather than a considered release policy:
@@ -2756,12 +2756,20 @@ impl WaylandWindow {
         const CARRY_OVER: std::time::Duration = std::time::Duration::from_millis(1_500);
 
         let canvas = super::canvas_size();
-        let found = match cordial_linker_sys::game_activity::focused_textbox_info() {
+        // The engine's own answer to `nativeGetTextBoxInfo` wins over the spec
+        // volunteered at focus time whenever it has one that repeated, because
+        // the volunteered spec is a snapshot: a box whose ancestor moves, or
+        // whose window is resized, keeps its old rectangle there and the editor
+        // stays behind. mocktail polls for the same reason while a box has
+        // focus. `polled_textbox_info` rate-limits itself, so this is one JNI
+        // call per interval, not per pump.
+        let volunteered = match cordial_linker_sys::game_activity::focused_textbox_info() {
             Some(info) if info.width > 0.0 && info.height > 0.0 && Self::info_fits_canvas(&info, canvas) => {
                 Some(info)
             }
-            _ => self.polled_textbox_info(generation),
+            _ => None,
         };
+        let found = self.polled_textbox_info(generation).or(volunteered);
         let mut last = self.last_placement.lock().unwrap_or_else(|e| e.into_inner());
         // **A repeat under a different canvas is not confirmation, it is the
         // same staleness `info_fits_canvas` cannot see.** That check only

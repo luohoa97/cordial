@@ -104,6 +104,9 @@ const fn exit_presentation(
 const EARLY_EXIT_CHECK: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// How long the "Roblox got stuck starting" line stays up on a restart.
+/// How long Rosemary's "Starting Roblox" window stays up. Measured nowhere yet:
+/// a first launch took on the order of half a minute to a window.
+const ROSEMARY_STARTING_LINGER: std::time::Duration = std::time::Duration::from_secs(25);
 const RECOVERY_NOTICE: std::time::Duration = std::time::Duration::from_secs(6);
 
 /// How often a new client's log is read for the startup freeze (#92). Once a
@@ -1121,11 +1124,13 @@ fn launch_now_tracked(
                 );
             }
             window.present();
+            let rosemary = config.borrow().game_runtime.as_deref() == Some("rosemary");
             let window = window.clone();
             let config = config.clone();
             let join = join.clone();
             let lifecycle = lifecycle.clone();
-            instructions::present(&window.clone(), move || {
+            let present = if rosemary { instructions::present_rosemary } else { instructions::present };
+            present(&window.clone(), move || {
                 // Returning whether it worked is what lets the instructions
                 // window stay up while the user is still following them.
                 matches!(
@@ -1187,6 +1192,13 @@ fn try_launch_tracked(
     mode: Mode,
 ) -> Outcome {
     let profile_name = config.borrow().profile.clone();
+    // Choosing Cordial (android VR) on the Version page makes the ordinary
+    // Play control start the Quest build, the same launch "Play in VR" makes.
+    let mode = if mode == Mode::Phone && config.borrow().game_runtime.as_deref() == Some(crate::runtime_versions::ANDROID_VR_ID) {
+        Mode::Vr
+    } else {
+        mode
+    };
 
     // "Play in VR" takes the Quest build the user imported, and nothing
     // about the phone build -- its location, its pin, the instructions for
@@ -1210,6 +1222,39 @@ fn try_launch_tracked(
         let build = install::Build { apk, lib_dir: entry.dir.clone() };
         let vr = Some(launch::VrLaunch { openxr_runtime: readiness.manifest_for_launch() });
         return start(window, join, lifecycle, &profile_name, build, vr);
+    }
+
+    // Cordial (rosemary) (ADR-066): a kept macOS Player build, started through
+    // its own runtime. Never a download from the button; with nothing kept the
+    // answer points at the Version page, where the download has progress and a
+    // cancel.
+    if config.borrow().game_runtime.as_deref() == Some("rosemary") {
+        // No Rosemary to run it is the same answer as no build: the first-run
+        // screen's download fetches both (ADR-068). Not when the user pinned
+        // CORDIAL_ROSEMARY to a missing file: nothing would fetch, so the
+        // runtime's own message is the better answer than a download loop.
+        if cordial_update::rosemary::present_now().is_none() && cordial_update::rosemary::fetchable() {
+            return Outcome::NoBuild;
+        }
+        let root = cordial_update::store::macos_root();
+        let Some(app) = cordial_update::mac::install::kept(&root)
+            .last()
+            .and_then(|upload| cordial_update::mac::install::installed_app(&root, upload))
+        else {
+            return Outcome::NoBuild;
+        };
+        // The managed Rosemary is checked for a newer release at most once a
+        // day, off to the side: this launch runs what is installed, the next
+        // one runs the update. Never waits, never reports (ADR-068).
+        std::thread::spawn(|| {
+            use cordial_update::rosemary::Update;
+            match cordial_update::rosemary::update_live(&cordial_update::provider::Cancel::new(), &mut |_| {}) {
+                Update::Updated(got) => println!("  shell: updated {}", got.summary()),
+                Update::Failed(why) => println!("  shell: Rosemary update check failed, keeping the installed copy: {why}"),
+                _ => {}
+            }
+        });
+        return start_rosemary(window, join, lifecycle, &profile_name, &app);
     }
 
     // The profile's choice against the store: Latest unless it is pinned, and a
@@ -1568,6 +1613,124 @@ fn start_attempt(
         }
     });
 
+    Outcome::Started
+}
+
+/// From the profile's claim to a running macOS client (ADR-066).
+///
+/// The tail of [`start_attempt`] without the Android parts: no freeze watch
+/// (it reads the Android engine's log), no build record, no restart. The
+/// shell's hold and child watch are the same, because the launcher must still
+/// outlive its window while it holds the client's pipes.
+fn start_rosemary(
+    window: &gtk::Window,
+    join: &PendingJoin,
+    lifecycle: &LaunchLifecycle,
+    profile_name: &str,
+    app: &std::path::Path,
+) -> Outcome {
+    let claim = match profile::acquire(profile_name) {
+        Ok(claim) => claim,
+        Err(profile::Error::Busy(name, holder)) => return Outcome::ProfileBusy(name, holder),
+        Err(e) => return Outcome::Failed(e.to_string()),
+    };
+    // Read, not taken, for the same reason as the Android path: a refusal above
+    // must not cost the user their link. The account the link was routed by is
+    // not carried over: the macOS client keeps its own sign-in in the profile's
+    // prefix, and there is no cookie hand-off to it.
+    let url = join.peek();
+    let instance = match launch::spawn_rosemary(app, claim, url.as_deref()) {
+        Ok(instance) => instance,
+        Err(message) => return Outcome::Failed(message),
+    };
+    let started_at = std::time::Instant::now();
+    let joining = join.peek().is_some();
+    join.clear();
+    lifecycle.client_started();
+    // The same registration Android's client gets, so Settings reach it and
+    // the launcher can ask it to stop over cordial.runtime/1.
+    if let Some(session) = instance.session.clone() {
+        crate::live::register_runtime(
+            instance.pid(),
+            session,
+            instance.launched_with.clone(),
+            launch::ROSEMARY_RUNTIME_ID,
+        );
+    }
+    // The same "Starting Roblox" window Android shows. Rosemary has no event
+    // that says the game is up yet, so it lingers for a fixed time, longer than
+    // Android's because the macOS client takes far longer to load.
+    let starting = starting_dialog_with(window, profile_name, joining, None);
+    let dialog_closed = Rc::new(Cell::new(starting.is_none()));
+    if let Some(starting) = starting.clone() {
+        let dialog_closed = dialog_closed.clone();
+        glib::timeout_add_local_once(ROSEMARY_STARTING_LINGER, move || {
+            if !dialog_closed.replace(true) {
+                starting.close();
+            }
+        });
+    }
+    // Closed when the client has made its render view, which is the first real
+    // sign the game is up, instead of waiting out the timer. The client's own
+    // log line is the only such signal Rosemary gives (INFERRED to stay stable
+    // across Roblox builds), so the timer stays as the fallback.
+    if let Some(starting) = starting.clone() {
+        let dialog_closed = dialog_closed.clone();
+        let tail = instance.tail_handle();
+        glib::timeout_add_local(Duration::from_millis(200), move || {
+            if dialog_closed.get() {
+                return glib::ControlFlow::Break;
+            }
+            let up = tail.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|l| l.contains("RenderView created"));
+            if up {
+                dialog_closed.set(true);
+                starting.close();
+                return glib::ControlFlow::Break;
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+    let hold = window.application().map(|app| app.hold());
+    let window = window.clone();
+    let join = join.clone();
+    let lifecycle = lifecycle.clone();
+    let pid = glib::Pid(instance.pid() as i32);
+    glib::child_watch_add_local(pid, move |_, wait_status| {
+        crate::live::unregister(pid.0 as u32);
+        let _released_once_this_client_is_gone = &hold;
+        if !dialog_closed.replace(true) {
+            if let Some(starting) = &starting {
+                starting.close();
+            }
+        }
+        let remaining_clients = lifecycle.client_finished();
+        if window.application().is_none() {
+            return;
+        }
+        let status = std::process::ExitStatus::from_raw(wait_status);
+        std::thread::sleep(Duration::from_millis(50));
+        let output = instance.recent_output();
+        match exit_presentation(
+            crash::is_crash(&status, &output),
+            remaining_clients,
+            window.is_visible(),
+            join.peek().is_some(),
+        ) {
+            ExitPresentation::Crash => {
+                println!("  shell: the macOS client {status}; showing the crash page");
+                window.present();
+                crash::present(&window, &status, &instance.command_line, &output, crash::pinned_hint(false, started_at.elapsed()));
+            }
+            ExitPresentation::Close => {
+                println!("  shell: the macOS client exited cleanly ({status})");
+                window.close();
+                if let Some(app) = window.application() {
+                    app.quit();
+                }
+            }
+            ExitPresentation::Keep => println!("  shell: the macOS client exited cleanly ({status})"),
+        }
+    });
     Outcome::Started
 }
 
@@ -2022,6 +2185,7 @@ mod tests {
             pid: 649889,
             command: command.into(),
             running_for: Some(Duration::from_secs(31 * 60)),
+            prefix: None,
         }
     }
 

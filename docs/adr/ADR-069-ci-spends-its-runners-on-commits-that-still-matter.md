@@ -1,0 +1,95 @@
+# ADR-069: CI spends its runners on commits that still matter
+
+**Status:** accepted
+**Date:** 2026-12-17
+
+## Context
+
+The repository gets 20 GitHub-hosted jobs at once. On 2026-12-18 at 03:14 UTC
+all 20 were busy and 101 more were queued. 53 of those 121 belonged to commits a
+later push had already replaced, every one of them in `test` or `Flatpak`, the
+two workflows that did not cancel. Jobs waited up to 22 minutes to start.
+
+A push to a pull request that touched only source started seven packaging jobs,
+and the .rpm and Arch ones compiled and ran the test suite again.
+
+## Decision
+
+- **A push to a pull request cancels the run it replaces**, in every workflow.
+  In `test` and Flatpak, runs for main and for tags get a concurrency group of
+  their own, named after the run. They must not share one: GitHub drops a
+  *pending* run when a newer one joins its group, which is how v0.12.0 shipped
+  without a Flatpak. Packaging groups by ref, as it did before, so a newer push
+  to main replaces an older packaging run.
+- **A pull request builds the packages it could break.** Source alone gets the
+  x86-64 .deb, which proves the release build links, has its web view and
+  respects the glibc floor. Touching `packaging/`, `third_party/`, `cmake/`,
+  `Cargo.lock`, a `Cargo.toml`, a `build.rs` or a `CMakeLists.txt` gets all
+  seven. Of the last 50 pull requests that started packaging, 15 would have.
+- **The test suite runs in `test.yml`.** The .rpm and Arch jobs repeat it only
+  on main and tags. Their other checks run everywhere, which is why the .rpm
+  uses a `%bcond` around the one line and not `rpmbuild --nocheck`.
+- **`test.yml` keeps a compiler cache, written only from main.** A pull request
+  reads main's and cannot write to it, so one pull request cannot hand compiled
+  code to another or to main. No package is built from a cache.
+- **A test that does not run is reported.** The plugin tests return early
+  without Deno and count as passed; they had never run in CI. Deno is now
+  installed, and the run lists every test that skipped itself. The launcher's
+  display tests, `#[ignore]`d, run through `tools/display-tests.sh`.
+
+## What this gives up
+
+Until it reaches main, a source-only change is not built as an AppImage, .rpm or
+Arch package, nor as an aarch64 .deb, and its tests run unoptimised only. A
+failure peculiar to one of those is found after the merge.
+
+## Measurements
+
+Before, on GitHub's x86-64 runners, 2026-12-18, one run on main:
+
+| job | total | its own test run |
+|---|---|---|
+| .rpm | 22.9 min | 7.7 min |
+| Arch package | 15.7 min | 7.3 min |
+| `test` | 7.1 min | two passes, 4.3 min of it compiling |
+
+The second `cargo test` pass ran every test of the first, by name, and 93 more,
+so the first is now a plain `cargo build`. One test,
+`m1_snprintf_matches_native`, was 62 s of `test` and about 130 s of the .rpm and
+Arch jobs, padding to a random 32-bit width; bounded, it took 0.03 s on a
+desktop. Writing the .rpm's debuginfo took 3 minutes at zstd level 19.
+
+After, on a fork's runners the same night, one or two runs each:
+
+| job | before | after |
+|---|---|---|
+| .rpm, x86-64 | 22.9 min | 10.3 and 16.0 min |
+| Arch package | 15.7 min | 5.6 and 6.9 min |
+| Flatpak, x86-64 | 12.3 min | 10.0 and 10.4 min |
+| `test`, x86-64, empty cache | 7.1 min | 10.4 and 10.7 min |
+| `test`, x86-64, full cache | 7.1 min | 5.8 min |
+| `test`, aarch64, empty cache | 4.7 min | 7.9 and 7.3 min |
+| `test`, aarch64, full cache | 4.7 min | 4.2 and 4.0 min |
+
+`test` now also runs the display tests, 30 to 75 s of it. **With an empty cache
+it is slower than before**, so the cache has to be kept to be worth having. The
+full-cache runs had no source changes and hit 99.5%; a pull request that changes
+a crate lands between the two, and where is not measured. Debuginfo at level 3
+takes seconds. The 16-minute .rpm spent 9 of them downloading dependencies from
+a slow mirror, against 1.5 in the other run.
+
+## Alternatives
+
+**A prebuilt toolchain image.** It would save the 30 to 80 seconds of `dnf
+install`, and somebody would have to rebuild and publish it. The one long stall
+there (17.5 minutes) was a mirror at 38 KiB/s. `test.yml` gives the download
+four minutes, twice, keeping what has arrived; cut short at 16 s on purpose, the
+second try fetched only the rest. Worth revisiting if mirrors keep stalling.
+
+**Telling `dnf` to drop a mirror below 100 KiB/s.** Tried and removed. One of
+the first few runs with it failed on a corrupt metadata download, an error none
+of the repository's last 197 failed `test` and packaging runs shows. That the
+setting caused it is `INFERRED`; it did not stop installs of 106 and 139 s.
+
+**Splitting jobs to run more in parallel.** Makes the queue longer while the
+20-job limit is what everything waits for.

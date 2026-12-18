@@ -246,6 +246,8 @@ for plugin in plugins/*/; do
 done
 
 install -Dm755 "$target_dir/release/cordial-run"   "$appdir/usr/bin/cordial-run"
+install -Dm755 "$target_dir/release/cordial-rosemary" "$appdir/usr/bin/cordial-rosemary"
+install -Dm755 "$target_dir/release/cordial-session" "$appdir/usr/bin/cordial-session"
 
 # **Strip our own two binaries, which are almost entirely debug info.**
 # `[profile.release]` in Cargo.toml sets `debug = true`, deliberately -- AGENTS.md
@@ -264,7 +266,7 @@ install -Dm755 "$target_dir/release/cordial-run"   "$appdir/usr/bin/cordial-run"
 # below turns off linuxdeploy's own stripping because its bundled binutils is
 # from 2020 and mangles a `.relr.dyn` section -- but that is a reason to keep it
 # away from Fedora's libraries, not a reason to ship ours unstripped.
-strip --strip-debug "$appdir/usr/bin/cordial-shell" "$appdir/usr/bin/cordial-run"
+strip --strip-debug "$appdir/usr/bin/cordial-shell" "$appdir/usr/bin/cordial-run" "$appdir/usr/bin/cordial-rosemary" "$appdir/usr/bin/cordial-session"
 
 install -Dm644 packaging/io.github.luohoa97.Cordial.desktop \
     "$appdir/usr/share/applications/io.github.luohoa97.Cordial.desktop"

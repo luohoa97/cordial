@@ -61,6 +61,7 @@ cordial-plugins = { path = "../cordial-plugins" }
 # crate is the one under MIT OR Apache-2.0; it depends on serde and serde_json
 # only, so it adds no native code to the launcher.
 cordial-protocol = { path = "../cordial-protocol" }
+cordial-runtime-link = { path = "../cordial-runtime-link" }
 # For one symbol pair, and it is worth saying which: `cordial_audio_sinks` /
 # `cordial_audio_sinks_free` in `native/pipewire_backend.cpp`, which the Audio
 # row in settings uses to list the machine's PipeWire outputs. This crate does
