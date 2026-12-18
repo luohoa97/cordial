@@ -1608,7 +1608,12 @@ fn start_rosemary(
         Err(profile::Error::Busy(name, holder)) => return Outcome::ProfileBusy(name, holder),
         Err(e) => return Outcome::Failed(e.to_string()),
     };
-    let instance = match launch::spawn_rosemary(app, claim) {
+    // Read, not taken, for the same reason as the Android path: a refusal above
+    // must not cost the user their link. The account the link was routed by is
+    // not carried over: the macOS client keeps its own sign-in in the profile's
+    // prefix, and there is no cookie hand-off to it.
+    let url = join.peek();
+    let instance = match launch::spawn_rosemary(app, claim, url.as_deref()) {
         Ok(instance) => instance,
         Err(message) => return Outcome::Failed(message),
     };

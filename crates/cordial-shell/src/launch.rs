@@ -756,7 +756,7 @@ pub fn rosemary_launchable() -> bool {
 /// application's Mac menu bar into the window. `ROSEMARY_DECORATIONS` is left
 /// alone on purpose, because `server` made Rosemary's libdecor load GTK 3 next
 /// to WebKit's GTK 4 and the client died in `libgtk-4` when it opened a web view.
-pub fn spawn_rosemary(app: &Path, claim: Claim) -> Result<Instance, String> {
+pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Result<Instance, String> {
     if let Err(refusal) = cordial_shell::network::ensure_launchable(claim.profile_dir()) {
         return Err(refusal.to_string());
     }
@@ -765,6 +765,9 @@ pub fn spawn_rosemary(app: &Path, claim: Claim) -> Result<Instance, String> {
 
     let mut command = Command::new(&runtime);
     command.arg("--app").arg(app).arg("--profile-dir").arg(&profile_dir);
+    if let Some(url) = join_url {
+        command.arg("--join-url").arg(url);
+    }
     if std::env::var_os("ROSEMARY_MENU").is_none() {
         command.env("ROSEMARY_MENU", "none");
     }
@@ -782,7 +785,8 @@ pub fn spawn_rosemary(app: &Path, claim: Claim) -> Result<Instance, String> {
     };
     claim.hand_to(&mut command);
 
-    let command_line = format!("{} --app {} --profile-dir {}", runtime.display(), app.display(), profile_dir.display());
+    let join = join_url.map(|u| format!(" --join-url {u}")).unwrap_or_default();
+    let command_line = format!("{} --app {} --profile-dir {}{join}", runtime.display(), app.display(), profile_dir.display());
     let mut child = command
         .spawn()
         .map_err(|e| format!("Could not start {}: {e}\n\n{command_line}", runtime.display()))?;

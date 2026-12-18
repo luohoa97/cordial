@@ -2,7 +2,7 @@
 //! process playing Roblox's macOS client. See the library for what is and is
 //! not implemented.
 
-use cordial_rosemary::{find_rosemary, run_arguments, run_environment, Rosemary, ROSEMARY_ENV};
+use cordial_rosemary::{acceptable_join_url, find_rosemary, run_arguments, run_environment, Rosemary, ROSEMARY_ENV};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -18,6 +18,7 @@ fn main() {
     let mut prefix: Option<PathBuf> = None;
     let mut session: Option<PathBuf> = None;
     let mut profile: Option<PathBuf> = None;
+    let mut join_url: Option<String> = None;
     let mut args = std::env::args_os().skip(1);
     while let Some(a) = args.next() {
         let mut value = |name: &str| args.next().map(PathBuf::from).unwrap_or_else(|| fail(2, &format!("{name} needs a value")));
@@ -26,6 +27,13 @@ fn main() {
             Some("--prefix") => prefix = Some(value("--prefix")),
             Some("--session-dir") => session = Some(value("--session-dir")),
             Some("--profile-dir") => profile = Some(value("--profile-dir")),
+            Some("--join-url") => {
+                let url = value("--join-url").to_string_lossy().into_owned();
+                if !acceptable_join_url(&url) {
+                    fail(2, "--join-url is not a roblox-player: or roblox:// link");
+                }
+                join_url = Some(url);
+            }
             _ => fail(2, &format!("unknown argument {a:?}")),
         }
     }
@@ -54,7 +62,7 @@ fn main() {
     };
 
     let mut command = Command::new(&rosemary);
-    command.args(run_arguments(&app)).stdin(Stdio::null());
+    command.args(run_arguments(&app, join_url.as_deref())).stdin(Stdio::null());
     for (k, v) in run_environment(&prefix) {
         command.env(k, v);
     }

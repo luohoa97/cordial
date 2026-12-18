@@ -78,11 +78,27 @@ pub fn find_rosemary(explicit: Option<&Path>, path: Option<&OsString>) -> Option
     std::env::split_paths(path?).map(|d| d.join("rosemary")).find(|c| c.is_file())
 }
 
-/// The arguments for one run, as Rosemary's own documentation spells them:
-/// `rosemary run <bundle>`. Roblox's launch arguments are not passed on, since
-/// the join link is the launcher's to validate and nothing here consumes one.
-pub fn run_arguments(app: &Path) -> Vec<OsString> {
-    vec!["run".into(), app.into()]
+/// The arguments for one run: `rosemary run <bundle> [<link>]`.
+///
+/// The link is appended after the bundle the way Roblox's own installer hands
+/// it to the Player, as its first argument. **INFERRED**: Rosemary's source was
+/// not readable from the machine this was written on, so that it forwards
+/// arguments past the bundle to the client is not confirmed, and neither is that
+/// the Player acts on one. `None` unless the launcher had a link to deliver.
+pub fn run_arguments(app: &Path, join_url: Option<&str>) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec!["run".into(), app.into()];
+    args.extend(join_url.map(OsString::from));
+    args
+}
+
+/// Whether `url` is something this runtime will hand to the client. The shell
+/// has already validated the link; this is the second wall, because the string
+/// lands in an argv and a value starting with `-` would be read as an option by
+/// whatever parses it. Only the two schemes Roblox registers are accepted, and
+/// no whitespace or control characters.
+pub fn acceptable_join_url(url: &str) -> bool {
+    (url.starts_with("roblox-player:") || url.starts_with("roblox://"))
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
 /// The environment Rosemary is given: the prefix, and the instruction to fetch
@@ -121,12 +137,25 @@ mod tests {
 
     #[test]
     fn the_command_line_is_run_bundle_and_the_environment_names_the_prefix() {
-        let args = run_arguments(Path::new("/x/RobloxPlayer.app"));
+        let args = run_arguments(Path::new("/x/RobloxPlayer.app"), None);
         assert_eq!(args, vec![OsString::from("run"), OsString::from("/x/RobloxPlayer.app")]);
         let env = run_environment(Path::new("/p"));
         assert_eq!(env[0], ("ROSEMARY_PREFIX", OsString::from("/p")));
         // Never the dialog: either the user chose a setup mode or it is `download`.
         assert!(std::env::var_os("ROSEMARY_PREFIX_SETUP").is_some() || env.contains(&("ROSEMARY_PREFIX_SETUP", "download".into())));
+    }
+
+    #[test]
+    fn a_join_link_follows_the_bundle_and_only_a_roblox_link_is_accepted() {
+        let url = "roblox-player:1+launchmode:play+placeId:1818";
+        let args = run_arguments(Path::new("/x/RobloxPlayer.app"), Some(url));
+        assert_eq!(args.len(), 3);
+        assert_eq!(args[2], OsString::from(url));
+        assert!(acceptable_join_url(url));
+        assert!(acceptable_join_url("roblox://experiences/start?placeId=1"));
+        for bad in ["--flag", "https://example.com", "roblox-player:1 --x", "roblox-player:1\n", ""] {
+            assert!(!acceptable_join_url(bad), "{bad:?}");
+        }
     }
 
     #[test]
