@@ -118,7 +118,10 @@ mod tests {
     use std::io::Write;
 
     fn zip_of(entries: &[(&str, &[u8], u32)]) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("cordial-mac-{}-{}.zip", std::process::id(), entries.len() * 31 + entries[0].0.len()));
+        // Tests run in parallel, so each archive gets a name no other has.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let path = std::env::temp_dir().join(format!("cordial-mac-{}-{n}.zip", std::process::id()));
         let mut w = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
         for (name, data, mode) in entries {
             let o = zip::write::SimpleFileOptions::default().unix_permissions(*mode);
