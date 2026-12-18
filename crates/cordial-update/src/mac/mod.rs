@@ -14,6 +14,7 @@ mod der;
 mod extract;
 pub mod fetch;
 pub mod history;
+pub mod install;
 
 pub use extract::{extract_app, ExtractError};
 
