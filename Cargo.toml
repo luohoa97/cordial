@@ -13,6 +13,7 @@ members = [
     "crates/cordial-protocol",
     "crates/cordial-runtime-core",
     "crates/cordial-rosemary",
+    "crates/cordial-webview-core",
 ]
 
 [workspace.package]

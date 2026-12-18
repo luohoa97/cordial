@@ -420,6 +420,7 @@ dependencies = [
  "cordial-protocol",
  "cordial-runtime-link",
  "cordial-update",
+ "cordial-webview-core",
  "gdk4-wayland",
  "gtk4",
  "libadwaita",
@@ -450,6 +451,13 @@ dependencies = [
  "ureq",
  "zbus",
  "zip",
+]
+
+[[package]]
+name = "cordial-webview-core"
+version = "0.35.3"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
