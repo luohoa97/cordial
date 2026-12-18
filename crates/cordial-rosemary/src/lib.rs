@@ -207,6 +207,15 @@ pub fn run_environment(prefix: &Path) -> Vec<(&'static str, OsString)> {
     if std::env::var_os("ROSEMARY_PREFIX_SETUP").is_none() {
         env.push(("ROSEMARY_PREFIX_SETUP", "download".into()));
     }
+    // The fork draws Roblox's window inside a libadwaita window only when
+    // asked; without this the client keeps macOS-style decorations. A value
+    // already set (ROSEMARY_HOST=none turns it off) is the user's.
+    if std::env::var_os("ROSEMARY_HOST").is_none() {
+        env.push(("ROSEMARY_HOST", "cordial-adw".into()));
+    }
+    if std::env::var_os("CORDIAL_WINDOW_TITLE").is_none() {
+        env.push(("CORDIAL_WINDOW_TITLE", format!("Cordial {} (rosemary)", env!("CARGO_PKG_VERSION")).into()));
+    }
     env
 }
 
