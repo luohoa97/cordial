@@ -29,8 +29,9 @@ exactly what it compiled before.
 - **The user's choice wins.** `CMAKE_C_COMPILER_LAUNCHER` and
   `CMAKE_CXX_COMPILER_LAUNCHER` in the environment override discovery, and
   `CORDIAL_COMPILER_CACHE=off` disables it.
-- **Packaging and CI are unchanged.** CI runners are ephemeral, so a useful
-  cache there is a remote one, which is a separate decision.
+- **Packaging is unchanged.** `test.yml` does use a cache, kept in GitHub's own
+  store and written only from main:
+  [ADR-069](/adr/ADR-069-ci-spends-its-runners-on-commits-that-still-matter).
 
 ## Measurements
 
@@ -68,5 +69,5 @@ command CONTRIBUTING documents, and it would miss the cache.
 first because it should be faster for C and C++ on a local disk (`INFERRED`,
 not measured here).
 
-**A remote cache.** Deferred. It needs storage, credentials and a threat model,
+**A remote cache shared with developers.** Deferred. It needs storage, credentials and a threat model,
 because compiler output from a shared host is executable code.
