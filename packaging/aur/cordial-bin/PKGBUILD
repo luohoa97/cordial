@@ -25,14 +25,9 @@
 # -x86_64 token is $CARCH for the day aarch64 artifacts exist upstream, so a
 # future release slots in here without editing the arch.
 #
-# The left side of the source entry is `cordial-${pkgver}.pkg.tar.zst` rather
-# than a name shared across releases, on purpose: AUR helpers keep $SRCDEST
-# between builds, and a shared name makes makepkg "find" the previous
-# release's download there and fail the new pinned checksum -- an error seen
-# 2026-10-19 when a v0.17.0-era cache file (sha256 0835b7ed..., the old AUR
-# pin, verbatim) broke the 0.34.0 upgrade of the maintained AUR package. With
-# $pkgver in the name every release downloads under its own file, and a bump
-# touches pkgver, the alias, the URL and the checksum together.
+# The local filename carries $pkgver because AUR helpers keep $SRCDEST between
+# builds: under one shared name makepkg reuses the previous release's download
+# and fails the new checksum.
 
 pkgname=cordial-bin
 pkgver=0.34.0
