@@ -289,7 +289,6 @@ fn is_key_repeat(held: &[(i32, i32)], down: bool, key: (i32, i32)) -> bool {
 /// MotionNotify events around a fixed centre.
 struct PointerLockState {
     locked: bool,
-    suppressed: bool,
     ignore_next_warp: bool,
     /// Where the last locked `MotionNotify` put the pointer. Deltas are taken
     /// from this and not from the centre: see
@@ -340,7 +339,6 @@ impl PointerLockState {
     fn new() -> Self {
         Self {
             locked: false,
-            suppressed: false,
             ignore_next_warp: false,
             last: (0, 0),
             centre: (0, 0),
@@ -821,34 +819,23 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
     Ok(host)
 }
 
-/// Whether the pointer lock should be held, and what the Escape-suppression
-/// latch should become, given one pump's inputs.
+/// Whether the pointer lock should be held, given one pump's inputs.
 ///
 /// Pulled out of `sync_pointer_lock` so the three independent reasons to want
 /// the lock — the engine's own request, a camera-button drag, and the forced
-/// override — and the latch that keeps Escape from being immediately undone by
-/// a button still held down the same frame are unit-testable without a live X
-/// server, the same reason [`is_final_expose`] and `input.rs`'s
+/// override — are unit-testable without a live X server, the same reason
+/// [`is_final_expose`] and `input.rs`'s
 /// `resolve_mouse_delta`/`touchscreen_reported` take their inputs as plain
-/// values rather than reading global state themselves. A ~260-line addition
-/// with no unit test would otherwise be a first for this file.
+/// values rather than reading global state themselves.
 ///
-/// The latch clears itself the first pump nothing is asking for the lock —
-/// `previously_suppressed` carried forward unchanged only while `asked` stays
-/// true — which is what lets a released Escape be re-armed by the next camera
-/// drag rather than staying suppressed for the rest of the session.
-fn pointer_lock_decision(
-    engine_wants: bool,
-    buttons: i32,
-    no_drag_lock: bool,
-    force: bool,
-    previously_suppressed: bool,
-) -> (bool, bool) {
+/// Escape is not one of the inputs. It used to release the lock here and go no
+/// further, so opening Roblox's menu from first person took two presses. It
+/// now reaches the engine like any other key, as it does on Wayland: Roblox
+/// opens its menu, drops its own request, and the lock follows.
+fn pointer_lock_decision(engine_wants: bool, buttons: i32, no_drag_lock: bool, force: bool) -> bool {
     const CAMERA_BUTTONS: i32 = super::input::BUTTON_SECONDARY | super::input::BUTTON_TERTIARY;
     let dragging = !no_drag_lock && (buttons & CAMERA_BUTTONS) != 0;
-    let asked = engine_wants || dragging || force;
-    let suppressed = asked && previously_suppressed;
-    (asked && !suppressed, suppressed)
+    engine_wants || dragging || force
 }
 
 impl HostWindow {
@@ -979,16 +966,12 @@ impl HostWindow {
             return;
         }
 
-        let mut state = self
+        let want = pointer_lock_decision(engine_wants, buttons, no_drag_lock, force);
+        let held = self
             .pointer_lock
             .lock()
-            .unwrap_or_else(|e| e.into_inner());
-
-        let (want, suppressed) =
-            pointer_lock_decision(engine_wants, buttons, no_drag_lock, force, state.suppressed);
-        state.suppressed = suppressed;
-        let held = state.locked;
-        drop(state);
+            .unwrap_or_else(|e| e.into_inner())
+            .locked;
 
         if want && !held {
             self.lock_pointer();
@@ -1197,26 +1180,6 @@ impl HostWindow {
         }
     }
 
-    fn escape_pointer_lock(&self) -> bool {
-        let held = self
-            .pointer_lock
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .locked;
-
-        if !held {
-            return false;
-        }
-
-        self.pointer_lock
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .suppressed = true;
-
-        self.release_pointer_lock();
-        true
-    }
-
     pub fn close(&self) {
         super::x11_text::close();
         // SAFETY: both handles came from this struct's own creation calls.
@@ -1279,12 +1242,12 @@ unsafe fn set_compositor_bypass(xlib: &Xlib, display: Display, window: Window, o
 // The design constraint is that this must never block: it runs inside
 // `looper::pump`'s own ~50ms-timeout loop, on the thread that also owns the
 // engine's message pump, so any call here that waits is a frame the engine
-// never gets to render. `XPending`/`XNextEvent` are what actually read queued
-// events, but calling either when nothing is queued risks a blocking read in
-// at least some libX11 builds. So every drain starts with a zero-timeout
-// `poll(2)` on Xlib's own connection fd (`XConnectionNumber`) — a pure
-// kernel-side check that can only return immediately — and only touches Xlib
-// at all when that says there is something to read.
+// never gets to render. `XNextEvent` blocks when nothing is queued, so the
+// drain pops only after `XPending` has counted an event. A zero-timeout
+// `poll(2)` on Xlib's connection fd (`XConnectionNumber`) is still the wake
+// check, but an idle socket does not mean an empty queue -- see
+// [`x11_pump_wakes`] for why the pump counts the client-side queue too
+// before returning (#167).
 
 /// The common prefix shared by `XKeyEvent`, `XButtonEvent` and `XMotionEvent`.
 ///
@@ -1322,6 +1285,36 @@ const BUTTON_RELEASE: c_int = 5;
 const EXPOSE: c_int = 12;
 const CONFIGURE_NOTIFY: c_int = 22;
 const CLIENT_MESSAGE: c_int = 33;
+
+/// Whether the X11 pump should drain the queue this tick instead of returning.
+///
+/// A `poll` that reports nothing does not prove the queue is empty: issue
+/// #167 measured 915-3253 pumps a session where `XPending` still found events
+/// after `poll` had reported the connection empty -- median per-second maximum
+/// mouse delay 145 ms, keys up to 2.7 s, and 6-16 ms with the queue checked
+/// too. Events leave the socket without waking it two ways: libX11 batch-reads
+/// it, so a read that pulled one event can leave the rest queued client-side;
+/// and another user of the same `Display` -- Mesa's Vulkan WSI, which shares
+/// the connection for the Vulkan surface -- reads through the xcb connection
+/// underneath, leaving the events there. Per X(3) on libX11 1.8.14, `XPending`
+/// is `XEventsQueued(display, QueuedAfterFlush)`: a non-empty queue returns
+/// its count without I/O, and only an empty one triggers a flush and a read
+/// attempt. Measured on a private Xvnc: that empty path never hung across
+/// 3-second runs of idle ticks, and `XPending` saw all 200 stranded events
+/// where `QueuedAlready` -- the old XQLength check -- saw none, the split the
+/// issue's reporter also hit. `CORDIAL_X11_DRAIN=0` restores the socket-only
+/// check.
+fn x11_pump_wakes(ready: c_int, queued: c_int, queue_drain: bool) -> bool {
+    ready > 0 || (queue_drain && queued > 0)
+}
+
+/// Whether the pump may count libX11's client-side queue when `poll` says the
+/// connection is idle. Read once, like the switches in `input`. See
+/// [`x11_pump_wakes`].
+fn x11_queue_drain_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !std::env::var_os("CORDIAL_X11_DRAIN").is_some_and(|v| v == "0"))
+}
 
 /// `XConfigureEvent`. Another distinct layout: it carries the window's new
 /// geometry rather than a damaged rectangle.
@@ -1724,10 +1717,6 @@ impl HostWindow {
         let meta = android_meta_state(ev.state);
         let now = self.now_ms();
 
-        if down && keysym == 0xff1b && self.escape_pointer_lock() {
-            return;
-        }
-
         // XK_F11. Like the Wayland game window, this backend is not the GTK
         // launcher and therefore cannot inherit its `win.fullscreen` action.
         if keysym == 0xffc8 {
@@ -1877,7 +1866,16 @@ impl HostWindow {
         // SAFETY: `pfd` is a live array of length 1; a 0ms timeout makes this a
         // pure non-blocking check.
         let ready = unsafe { poll(&mut pfd as *mut PollFd as *mut c_void, 1, 0) };
-        if ready <= 0 {
+        let queue_drain = x11_queue_drain_enabled();
+        let queued = if ready <= 0 && queue_drain {
+            // SAFETY: `self.display` is open and `pending` is a resolved
+            // `XPending`; whether that can block on an empty queue is argued
+            // in [`x11_pump_wakes`] (#167).
+            unsafe { (self.xlib.pending)(self.display) }
+        } else {
+            0
+        };
+        if !x11_pump_wakes(ready, queued, queue_drain) {
             return;
         }
 
@@ -2347,6 +2345,22 @@ mod tests {
     }
 
     #[test]
+    fn an_idle_socket_does_not_strand_queued_events() {
+        // #167: `poll` reports nothing while events sit in libX11's
+        // client-side queue; the pump must still drain for them.
+        assert!(x11_pump_wakes(0, 3, true), "stranded events wake the pump");
+        // EAGAIN counts as idle, the same as 0.
+        assert!(x11_pump_wakes(-1, 1, true));
+        // The off switch restores the old socket-only behaviour exactly.
+        assert!(!x11_pump_wakes(0, 3, false), "CORDIAL_X11_DRAIN=0");
+        // Nothing queued anywhere: return, as before.
+        assert!(!x11_pump_wakes(0, 0, true));
+        // A readable socket drains regardless of the count or the switch.
+        assert!(x11_pump_wakes(1, 0, false));
+        assert!(x11_pump_wakes(1, 0, true));
+    }
+
+    #[test]
     fn a_keysym_only_supplies_text_that_xlib_could_not() {
         // Cyrillic_a on a Russian layout: no Latin-1 bytes, no modifiers.
         assert_eq!(keysym_text_fallback(0, 0, 0x06c1), Some('а'));
@@ -2365,28 +2379,18 @@ mod tests {
 
     #[test]
     fn pointer_lock_is_wanted_for_any_of_its_three_independent_reasons() {
-        // Nothing asking: no lock, and the latch has nothing to hold.
-        assert_eq!(pointer_lock_decision(false, 0, false, false, false), (false, false));
+        // Nothing asking: no lock. This is also how Escape lets go, once the
+        // engine has opened its menu and dropped its own request.
+        assert!(!pointer_lock_decision(false, 0, false, false));
         // The engine's own request, alone.
-        assert_eq!(pointer_lock_decision(true, 0, false, false, false), (true, false));
+        assert!(pointer_lock_decision(true, 0, false, false));
         // A camera-button drag, alone -- and blocked by CORDIAL_NO_DRAG_LOCK.
-        assert_eq!(pointer_lock_decision(false, BUTTON_SECONDARY, false, false, false), (true, false));
-        assert_eq!(pointer_lock_decision(false, BUTTON_SECONDARY, true, false, false), (false, false));
+        assert!(pointer_lock_decision(false, BUTTON_SECONDARY, false, false));
+        assert!(!pointer_lock_decision(false, BUTTON_SECONDARY, true, false));
         // The primary button is not a camera button and must not arm the lock.
-        assert_eq!(pointer_lock_decision(false, BUTTON_PRIMARY, false, false, false), (false, false));
+        assert!(!pointer_lock_decision(false, BUTTON_PRIMARY, false, false));
         // The forced override, alone.
-        assert_eq!(pointer_lock_decision(false, 0, false, true, false), (true, false));
-    }
-
-    #[test]
-    fn the_escape_latch_holds_until_nothing_is_asking_any_more() {
-        // Escape has just suppressed the lock, but the engine (or a held
-        // camera button) is still asking for it the same pump: the latch
-        // must hold, not be immediately overridden.
-        assert_eq!(pointer_lock_decision(true, 0, false, false, true), (false, true));
-        // The ask has stopped -- the button was released, the engine let go
-        // -- so the latch clears and a later ask can re-arm the lock.
-        assert_eq!(pointer_lock_decision(false, 0, false, false, true), (false, false));
+        assert!(pointer_lock_decision(false, 0, false, true));
     }
 
     #[test]
