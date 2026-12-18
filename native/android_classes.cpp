@@ -736,11 +736,25 @@ public:
                     manual_focus_release, text_wrapped, z14);
     }
 
+    /// The fourteen-argument form, `(FFFFFZIIIIIIZZ)V`, from before `editable`
+    /// existed. mocktail still answers it for older builds. `z14` is false here:
+    /// nothing in this form says the box is not editable.
+    static std::shared_ptr<NativeTextBoxInfo> init_legacy(
+        ENV* env, Class* cl, jfloat f0, jfloat f1, jfloat f2, jfloat f3, jfloat f4,
+        jboolean multiline, jint x_alignment, jint y_alignment, jint text_color,
+        jint font, jint text_input_type, jint return_key_type,
+        jboolean manual_focus_release, jboolean text_wrapped) {
+        return init(env, cl, f0, f1, f2, f3, f4, multiline, x_alignment, y_alignment,
+                    text_color, font, text_input_type, return_key_type,
+                    manual_focus_release, text_wrapped, JNI_FALSE);
+    }
+
     static void Register(ENV* env) {
         env->GetClass<NativeTextBoxInfo>("com/roblox/engine/jni/model/NativeTextBoxInfo");
         auto c = env->GetClass("com/roblox/engine/jni/model/NativeTextBoxInfo");
         c->Hook(env, "<init>", &NativeTextBoxInfo::init);
         c->Hook(env, "<init>", &NativeTextBoxInfo::init_padded);
+        c->Hook(env, "<init>", &NativeTextBoxInfo::init_legacy);
     }
 };
 
