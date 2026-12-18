@@ -242,7 +242,7 @@ fn add_appearance_groups(page: &adw::PreferencesPage, config: Rc<RefCell<ShellCo
         // unsupported (ADR-066), so a row left unlabelled would save a value
         // and change nothing, which is a stub that reports success.
         const APPLIES_NEXT_PLAY: &str = "Applies the next time you press Play.";
-        const ROSEMARY_LIMITS: &str = "Experimental, and off unless you choose it. Applies the next time you press Play. Cordial (rosemary) does not use the other settings yet: FastFlags, the frame rate limit, controllers, audio devices, the title bar, plugins and Discord presence do nothing there.";
+        const ROSEMARY_LIMITS: &str = "Experimental, and off unless you choose it. Applies the next time you press Play. Settings Cordial (rosemary) cannot use yet are greyed out below with the reason. MangoHUD, shaders, plugins and quit when you leave a game apply to it.";
         const VR_NOTE: &str = "Play starts Roblox's Quest build in an OpenXR session. Import the build on the Version page first. Text entry, haptics and leaving a game are not finished; use an alt account.";
         let subtitle_for = |value: Option<&str>| match value {
             Some("rosemary") => ROSEMARY_LIMITS,
@@ -262,6 +262,9 @@ fn add_appearance_groups(page: &adw::PreferencesPage, config: Rc<RefCell<ShellCo
             runtime_row.connect_selected_notify(move |row| {
                 let value = choices.get(row.selected() as usize).and_then(|c| c.0);
                 row.set_subtitle(subtitle_for(value));
+                if let Some(dialog) = row.ancestor(adw::PreferencesDialog::static_type()) {
+                    apply_runtime_support(&dialog, value);
+                }
                 config.borrow_mut().game_runtime = value.map(str::to_string);
                 if let Err(e) = crate::shell_config::save(&config_path, &config.borrow()) {
                     eprintln!("shell: could not save the runtime choice: {e}");
@@ -3552,6 +3555,62 @@ fn add_get_plugins_groups(
 pub(crate) const CONTENT_WIDTH: i32 = 640;
 pub(crate) const CONTENT_HEIGHT: i32 = 720;
 
+/// Settings Cordial (rosemary) cannot honour yet, by the row's title, with the
+/// reason shown under it. A row is listed only when it is read at the point it
+/// would have to act: a setting the launcher applies for every runtime
+/// (MangoHUD, shaders, quit when you leave, plugins) is not here. Why: ADR-071.
+const ROSEMARY_UNSUPPORTED: &[(&str, &str)] = &[
+    ("Title bar", "Cordial (rosemary) draws its own window."),
+    ("Renderer", "Cordial (rosemary) translates Metal itself, so there is no backend to choose."),
+    ("Graphics optimisation", "Tunes the Android phone build."),
+    ("Frame pacing", "Handled inside Rosemary."),
+    ("Frame rate limit", "Not passed to the macOS client yet."),
+    ("Controllers", "Rosemary handles controllers itself."),
+    ("Record gameplay", "Recording reads Cordial's own frame, which Rosemary does not have."),
+    ("Record sound too", "Recording reads Cordial's own frame, which Rosemary does not have."),
+    ("Slow the game down in the background", "Needs Rosemary's window; not wired yet."),
+    ("Use system mouse acceleration settings", "Needs Rosemary's window; not wired yet."),
+    ("Forward browser sign-in tickets to the engine", "Rosemary takes the plain link."),
+    ("Feral GameMode", "Not wired for Rosemary yet."),
+];
+
+/// Grey out, or restore, the rows in `ROSEMARY_UNSUPPORTED` under `root`,
+/// according to the runtime stored in `game_runtime`.
+fn apply_runtime_support(root: &gtk::Widget, runtime: Option<&str>) {
+    let rosemary = runtime == Some("rosemary");
+    let mut next = root.first_child();
+    while let Some(widget) = next {
+        apply_runtime_support(&widget, runtime);
+        if let Some(row) = widget.downcast_ref::<adw::ActionRow>() {
+            let title = row.title();
+            if let Some((_, reason)) = ROSEMARY_UNSUPPORTED.iter().find(|(t, _)| *t == title.as_str()) {
+                // The original subtitle is kept on the row so switching back
+                // restores it exactly.
+                const KEY: &str = "cordial-original-subtitle";
+                let original: String = unsafe {
+                    match row.data::<String>(KEY) {
+                        Some(p) => p.as_ref().clone(),
+                        None => {
+                            let now = row.subtitle().map(|s| s.to_string()).unwrap_or_default();
+                            row.set_data(KEY, now.clone());
+                            now
+                        }
+                    }
+                };
+                if rosemary {
+                    row.set_sensitive(false);
+                    row.set_subtitle_lines(0);
+                    row.set_subtitle(&format!("{reason} {original}").trim().to_string());
+                } else {
+                    row.set_sensitive(true);
+                    row.set_subtitle(&original);
+                }
+            }
+        }
+        next = widget.next_sibling();
+    }
+}
+
 /// Builds the settings dialog: Roblox, Updates, Version, General, Plugins, FastFlags, one
 /// `AdwPreferencesPage` each.
 ///
@@ -3570,6 +3629,7 @@ pub fn build_preferences_window(
     config: Rc<RefCell<ShellConfig>>,
     config_path: Rc<PathBuf>,
 ) -> adw::PreferencesDialog {
+    let runtime_at_open = config.borrow().game_runtime.clone();
     let window = adw::PreferencesDialog::builder()
         .title("Settings")
         .search_enabled(false)
@@ -3605,6 +3665,9 @@ pub fn build_preferences_window(
     add_developer_group(parent, &window, config, config_path, &plugins, &installed, &master);
     window.add(&plugins);
     window.add(&build_fastflags_page(config_for_flags, &window));
+    // Rows the chosen runtime cannot honour are greyed with a reason, never
+    // left to save a value that changes nothing (ADR-071).
+    apply_runtime_support(window.upcast_ref::<gtk::Widget>(), runtime_at_open.as_deref());
 
     window
 }

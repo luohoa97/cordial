@@ -5,8 +5,10 @@
 
 Cordial (rosemary) runs Roblox's macOS client on Rosemary, a program that loads
 macOS programs on Linux. Choose it under **Settings, Runtime, Game runtime**; it
-applies the next time you press Play. It is early: most Cordial settings do
-nothing there, and the picker says which.
+applies the next time you press Play. It is early: Settings greys out each
+setting Cordial (rosemary) cannot use yet and says why. MangoHUD, shaders,
+plugins and quit when you leave a game apply to it; none of that has been
+watched working yet. Why: [ADR-071](adr/ADR-071-settings-apply-to-the-runtime-through-one-path.md).
 
 ## Where Rosemary comes from
 
