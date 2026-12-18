@@ -45,10 +45,32 @@ trap 'kill $weston 2>/dev/null || true' EXIT
 for _ in $(seq 100); do [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && break; sleep 0.1; done
 [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] || { cat "$work/weston" >&2; echo "weston did not start" >&2; exit 1; }
 
+# "Segmentation fault" is all a crash leaves in a CI log, and a container cannot
+# choose where its cores go. So go again under gdb until it crashes there too.
+# Only after a failure: gdb changes the timing, and the crash this was written
+# for (#205) comes and goes. $@: the command that crashed.
+backtrace() {
+    local try status
+    command -v gdb >/dev/null || { echo "no backtrace: gdb is not installed"; return 0; }
+    for try in $(seq 20); do
+        status=0
+        timeout 60 gdb -batch -ex 'set disable-randomization off' -ex 'handle SIGPIPE nostop noprint pass' \
+            -ex run -ex 'thread apply all bt' --args "$@" >"$work/gdb" 2>&1 || status=$?
+        if grep -q '^#0 ' "$work/gdb"; then
+            echo "crashed again under gdb, try $try:"
+            cat "$work/gdb"
+            return 0
+        fi
+        [ "$status" != 124 ] || { echo "no backtrace: hung under gdb, try $try"; return 0; }
+    done
+    echo "no backtrace: $try tries under gdb and no crash. The last one:"
+    cat "$work/gdb"
+}
+
 # $1: what cargo calls the target. $2: which of its ignored tests want a display.
 ran=0 failed=0
 run() {
-    local bin name home extra
+    local bin name home extra status
     bin=$(sed -nE "s#.*Executable .*$1 \((.*cordial-shell.*)\)#\1#p" "$work/build")
     for name in $("$bin" --ignored --list 2>/dev/null | sed -n 's/: test$//p' | grep -E "$2"); do
         extra=()
@@ -58,14 +80,18 @@ run() {
         esac
         home=$(mktemp -d "$work/home/XXXX")
         ran=$((ran + 1))
-        if env "${extra[@]}" HOME="$home" XDG_DATA_HOME="$home/data" XDG_CONFIG_HOME="$home/config" \
-            XDG_CACHE_HOME="$home/cache" XDG_STATE_HOME="$home/state" \
-            timeout 60 "$bin" --ignored --exact "$name" >"$home/out" 2>&1; then
+        extra+=(HOME="$home" XDG_DATA_HOME="$home/data" XDG_CONFIG_HOME="$home/config"
+            XDG_CACHE_HOME="$home/cache" XDG_STATE_HOME="$home/state")
+        status=0
+        env "${extra[@]}" timeout 60 "$bin" --ignored --exact "$name" >"$home/out" 2>&1 || status=$?
+        if [ "$status" = 0 ]; then
             echo "ok      $name"
         else
             failed=$((failed + 1))
-            echo "FAILED  $name"
+            echo "FAILED  $name (exit $status)"
             cat "$home/out"
+            # 128 and up is a signal; a failed assertion is 101.
+            [ "$status" -lt 128 ] || (export "${extra[@]}"; backtrace "$bin" --ignored --exact "$name")
         fi
     done
 }
