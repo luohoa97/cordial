@@ -67,11 +67,21 @@ pub trait Runtime {
     /// build it kept. `Send` because the runtime itself, which holds widgets'
     /// state, stays on the main thread.
     fn download_job(&self) -> DownloadJob;
+    /// The title of a row that gets a build some way other than a download, such
+    /// as copying one off a headset. `None` for a runtime that has no such step.
+    fn acquire_title(&self) -> Option<String> {
+        None
+    }
+    /// Starts that step. `dialog` is the Settings dialog the row sits in, for a
+    /// step that pushes pages onto it; `done` asks the list to redraw once a
+    /// build has arrived.
+    fn acquire(&self, _dialog: &adw::PreferencesDialog, _done: Rc<dyn Fn()>) {}
 }
 
 /// The expander rows for every runtime here, other than Android.
 pub fn sections(config: Rc<RefCell<ShellConfig>>, config_path: PathBuf) -> Vec<adw::ExpanderRow> {
-    let all: Vec<Rc<dyn Runtime>> = vec![Rc::new(Rosemary { config, config_path })];
+    let all: Vec<Rc<dyn Runtime>> =
+        vec![Rc::new(Rosemary { config: config.clone(), config_path: config_path.clone() }), Rc::new(AndroidVr { config, config_path })];
     all.into_iter().filter(|r| r.detected()).map(section).collect()
 }
 
@@ -220,6 +230,30 @@ fn fill(state: &Rc<Section>) {
         }
         add(state, &download);
         add(state, &state.meter_row);
+    }
+    if let Some(title) = state.runtime.acquire_title() {
+        let row = adw::ActionRow::builder().title(title).activatable(true).build();
+        let button = gtk::Button::builder().label("Start").valign(gtk::Align::Center).css_classes(["suggested-action"]).build();
+        row.add_suffix(&button);
+        row.set_activatable_widget(Some(&button));
+        let weak_acquire = weak.clone();
+        button.connect_clicked(move |button| {
+            let Some(state) = weak_acquire.upgrade() else { return };
+            let Some(dialog) = button.ancestor(adw::PreferencesDialog::static_type()).and_downcast::<adw::PreferencesDialog>() else {
+                show_status(&state, "Could not start the import", "This row is not inside the Settings window.");
+                return;
+            };
+            let again = Rc::downgrade(&state);
+            state.runtime.acquire(
+                &dialog,
+                Rc::new(move || {
+                    if let Some(state) = again.upgrade() {
+                        glib_idle(&state);
+                    }
+                }),
+            );
+        });
+        add(state, &row);
     }
     add(state, &state.status);
 }
@@ -408,4 +442,97 @@ pub fn rosemary_download_job() -> DownloadJob {
         .map(|installed| installed.upload)
         .map_err(|e| e.to_string())
     })
+}
+
+/// Cordial (android VR): Roblox's Meta Quest build, run under the translator in
+/// an OpenXR session (ADR-053).
+///
+/// A runtime like the others on this page rather than a button beside Play:
+/// choosing it makes Play start the VR session. Its builds are the ones the
+/// user imported, because Roblox does not serve the Quest build to anything but
+/// a Quest, so the "download" step is the import from the headset.
+struct AndroidVr {
+    config: Rc<RefCell<ShellConfig>>,
+    config_path: PathBuf,
+}
+
+/// The `game_runtime` value that makes Play start the Quest build.
+pub const ANDROID_VR_ID: &str = "android-vr";
+
+impl Runtime for AndroidVr {
+    fn title(&self) -> String {
+        "Cordial (android VR)".into()
+    }
+
+    fn note(&self) -> Option<&'static str> {
+        Some("Needs the Quest build from your headset")
+    }
+
+    fn detected(&self) -> bool {
+        cordial_shell::vr::HOST_SUPPORTED
+    }
+
+    fn builds(&self) -> Vec<Build> {
+        let playing = self.config.borrow().game_runtime.as_deref() == Some(ANDROID_VR_ID);
+        let kept = cordial_update::quest::list_in(&cordial_update::quest::root());
+        let newest = kept.iter().find(|e| e.complete).map(|e| e.version.clone());
+        kept.iter()
+            .map(|entry| {
+                let is_newest = newest.as_deref() == Some(entry.version.as_str());
+                Build {
+                    id: entry.version.clone(),
+                    title: format!("Roblox Quest {}", entry.version),
+                    subtitle: if !entry.complete {
+                        "Incomplete: the APK is missing, so Play cannot run it.".into()
+                    } else if is_newest {
+                        "Newest · used when you press Play with Cordial (android VR)".into()
+                    } else {
+                        "Kept. Play runs the newest build, so this one is not used.".into()
+                    },
+                    active: is_newest && playing,
+                    playable: false,
+                    removable: Ok(()),
+                }
+            })
+            .collect()
+    }
+
+    fn latest(&self) -> Option<String> {
+        Some(match cordial_update::quest::current() {
+            Some(e) => format!("Roblox Quest {}, and the build you import next", e.version),
+            None => "The newest Quest build you have imported".into(),
+        })
+    }
+
+    fn empty_hint(&self) -> String {
+        "Roblox does not serve the Quest build to a computer. Copy it off your own headset with the row below.".into()
+    }
+
+    fn choose(&self, build: Option<&str>) -> Result<(), String> {
+        if build.is_some() {
+            return Err("Play runs the newest build".into());
+        }
+        self.config.borrow_mut().game_runtime = Some(ANDROID_VR_ID.into());
+        crate::shell_config::save(&self.config_path, &self.config.borrow()).map_err(|e| e.to_string())
+    }
+
+    fn remove(&self, id: &str) -> Result<(), String> {
+        cordial_update::store::remove_in(&cordial_update::quest::root(), id, &[])
+    }
+
+    fn download_title(&self) -> Option<String> {
+        None
+    }
+
+    fn download_job(&self) -> DownloadJob {
+        Box::new(|_, _| Err("The Quest build cannot be downloaded; import it from your headset.".into()))
+    }
+
+    fn acquire_title(&self) -> Option<String> {
+        Some("Get the Quest build from your headset".into())
+    }
+
+    fn acquire(&self, dialog: &adw::PreferencesDialog, done: Rc<dyn Fn()>) {
+        crate::quest_wizard::open(dialog, Rc::new(move |_version: String| done()));
+    }
 }

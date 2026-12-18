@@ -223,21 +223,35 @@ fn add_appearance_groups(page: &adw::PreferencesPage, config: Rc<RefCell<ShellCo
     // next to the shell and a Rosemary on PATH or in CORDIAL_ROSEMARY. A row that
     // offered a runtime Play would then refuse is worse than no row. The stored
     // value is applied at the next Play, and anything unknown falls back to Android.
-    if crate::launch::rosemary_launchable() {
+    if crate::launch::rosemary_launchable() || cordial_shell::vr::HOST_SUPPORTED {
         let runtime_group = adw::PreferencesGroup::builder().title("Runtime").build();
-        // Order has to match the match below.
-        let runtime_model = gtk::StringList::new(&["Cordial (android)", "Cordial (rosemary, experimental)"]);
-        let selected = u32::from(config_for_bar.borrow().game_runtime.as_deref() == Some("rosemary"));
+        // (stored value, label), in combo order. Android is stored as nothing.
+        // A runtime is listed only when it can run here.
+        let mut choices: Vec<(Option<&'static str>, &'static str)> = vec![(None, "Cordial (android)")];
+        if crate::launch::rosemary_launchable() {
+            choices.push((Some("rosemary"), "Cordial (rosemary, experimental)"));
+        }
+        if cordial_shell::vr::HOST_SUPPORTED {
+            choices.push((Some(crate::runtime_versions::ANDROID_VR_ID), "Cordial (android VR)"));
+        }
+        let runtime_model = gtk::StringList::new(&choices.iter().map(|(_, label)| *label).collect::<Vec<_>>());
+        let stored = config_for_bar.borrow().game_runtime.clone();
+        let selected = choices.iter().position(|(value, _)| *value == stored.as_deref()).unwrap_or(0) as u32;
         // What Cordial (rosemary) does not do yet, said where the choice is made
         // rather than row by row: the runtime declares every live setting
         // unsupported (ADR-066), so a row left unlabelled would save a value
         // and change nothing, which is a stub that reports success.
         const APPLIES_NEXT_PLAY: &str = "Applies the next time you press Play.";
-        const ROSEMARY_LIMITS: &str = "Experimental, and off unless you choose it. Applies the next time you press Play. Cordial (rosemary) does not use the other settings yet: FastFlags, the frame rate limit, controllers, audio devices, the title bar, plugins and Discord presence do nothing there, and Play in VR always uses Cordial (android).";
-        let subtitle_for = |rosemary: bool| if rosemary { ROSEMARY_LIMITS } else { APPLIES_NEXT_PLAY };
+        const ROSEMARY_LIMITS: &str = "Experimental, and off unless you choose it. Applies the next time you press Play. Cordial (rosemary) does not use the other settings yet: FastFlags, the frame rate limit, controllers, audio devices, the title bar, plugins and Discord presence do nothing there.";
+        const VR_NOTE: &str = "Play starts Roblox's Quest build in an OpenXR session. Import the build on the Version page first. Text entry, haptics and leaving a game are not finished; use an alt account.";
+        let subtitle_for = |value: Option<&str>| match value {
+            Some("rosemary") => ROSEMARY_LIMITS,
+            Some(_) => VR_NOTE,
+            None => APPLIES_NEXT_PLAY,
+        };
         let runtime_row = adw::ComboRow::builder()
             .title("Game runtime")
-            .subtitle(subtitle_for(selected == 1))
+            .subtitle(subtitle_for(choices.get(selected as usize).and_then(|c| c.0)))
             .model(&runtime_model)
             .selected(selected)
             .build();
@@ -246,8 +260,9 @@ fn add_appearance_groups(page: &adw::PreferencesPage, config: Rc<RefCell<ShellCo
             let config = config_for_bar.clone();
             let config_path = config_path_for_bar.clone();
             runtime_row.connect_selected_notify(move |row| {
-                row.set_subtitle(subtitle_for(row.selected() == 1));
-                config.borrow_mut().game_runtime = (row.selected() == 1).then(|| "rosemary".to_string());
+                let value = choices.get(row.selected() as usize).and_then(|c| c.0);
+                row.set_subtitle(subtitle_for(value));
+                config.borrow_mut().game_runtime = value.map(str::to_string);
                 if let Err(e) = crate::shell_config::save(&config_path, &config.borrow()) {
                     eprintln!("shell: could not save the runtime choice: {e}");
                 }

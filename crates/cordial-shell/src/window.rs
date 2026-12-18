@@ -1192,6 +1192,13 @@ fn try_launch_tracked(
     mode: Mode,
 ) -> Outcome {
     let profile_name = config.borrow().profile.clone();
+    // Choosing Cordial (android VR) on the Version page makes the ordinary
+    // Play control start the Quest build, the same launch "Play in VR" makes.
+    let mode = if mode == Mode::Phone && config.borrow().game_runtime.as_deref() == Some(crate::runtime_versions::ANDROID_VR_ID) {
+        Mode::Vr
+    } else {
+        mode
+    };
 
     // "Play in VR" takes the Quest build the user imported, and nothing
     // about the phone build -- its location, its pin, the instructions for
