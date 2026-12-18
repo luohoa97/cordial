@@ -364,6 +364,9 @@ pub struct Holder {
     pub command: String,
     /// How long it has been up, from the mtime of `/proc/<pid>`.
     pub running_for: Option<std::time::Duration>,
+    /// `ROSEMARY_PREFIX`, read while the process was alive: once it has exited
+    /// its environment is gone, but its siblings on the same prefix may not be.
+    pub prefix: Option<String>,
 }
 
 impl Holder {
@@ -375,6 +378,50 @@ impl Holder {
     /// else, and recovering from that is worse than the problem it solves.
     pub fn is_cordial(&self) -> bool {
         self.command.contains("cordial-run")
+            || self.command.contains("cordial-rosemary")
+            || self.command.contains("cordial-session")
+            || self.rosemary_prefix().is_some_and(|p| p.contains("/cordial/profiles/"))
+    }
+
+    /// The `ROSEMARY_PREFIX` this process was started with. Cordial sets it
+    /// under its own profile directory, which is how `rosemary server`, whose
+    /// command line says nothing about Cordial, is still recognised as ours.
+    fn rosemary_prefix(&self) -> Option<String> {
+        if self.prefix.is_some() {
+            return self.prefix.clone();
+        }
+        let raw = std::fs::read(format!("/proc/{}/environ", self.pid)).ok()?;
+        raw.split(|b| *b == 0)
+            .find_map(|e| e.strip_prefix(b"ROSEMARY_PREFIX="))
+            .map(|v| String::from_utf8_lossy(v).into_owned())
+    }
+
+    /// This holder and everything that belongs with it: the supervisor above
+    /// (`cordial-rosemary`, `cordial-session`), its descendants, and any other
+    /// process on the same Rosemary prefix. Ending only the holder left the
+    /// rest running.
+    fn family(&self) -> Vec<u32> {
+        let mut pids = vec![self.pid];
+        if let Some(prefix) = self.rosemary_prefix() {
+            let want = format!("ROSEMARY_PREFIX={prefix}");
+            if let Ok(dir) = std::fs::read_dir("/proc") {
+                for e in dir.flatten() {
+                    let Ok(pid) = e.file_name().to_string_lossy().parse::<u32>() else { continue };
+                    let hit = std::fs::read(e.path().join("environ"))
+                        .map(|raw| raw.split(|b| *b == 0).any(|x| x == want.as_bytes()))
+                        .unwrap_or(false);
+                    if hit && !pids.contains(&pid) {
+                        pids.push(pid);
+                    }
+                }
+            }
+        }
+        pids
+    }
+
+    /// Whether any process of the family is still running.
+    pub fn family_running(&self) -> bool {
+        self.family().iter().any(|pid| Path::new(&format!("/proc/{pid}")).exists())
     }
 
     /// Roughly how long it has been up, for a sentence rather than a log line.
@@ -398,7 +445,7 @@ impl Holder {
     /// the two-writers case this whole module exists to prevent, reintroduced
     /// by the recovery path.
     pub fn has_exited(&self) -> bool {
-        !Path::new(&format!("/proc/{}", self.pid)).exists()
+        !Path::new(&format!("/proc/{}", self.pid)).exists() && !self.family_running()
     }
 
     /// Ask this holder to stop, releasing the profile.
@@ -419,14 +466,15 @@ impl Holder {
                 self.pid, self.command
             ));
         }
-        // SAFETY: `kill` with a signal number is safe for any pid; the worst
-        // case is ESRCH, which is the process having exited already.
-        if unsafe { kill(self.pid as c_int, SIGTERM) } != 0 {
-            let e = std::io::Error::last_os_error();
-            if e.raw_os_error() == Some(ESRCH) {
-                return Ok(());
+        for pid in self.family() {
+            // SAFETY: `kill` with a signal number is safe for any pid; the worst
+            // case is ESRCH, which is the process having exited already.
+            if unsafe { kill(pid as c_int, SIGTERM) } != 0 {
+                let e = std::io::Error::last_os_error();
+                if e.raw_os_error() != Some(ESRCH) {
+                    return Err(format!("could not close process {pid}: {e}"));
+                }
             }
-            return Err(format!("could not close process {}: {e}", self.pid));
         }
         Ok(())
     }
@@ -455,13 +503,14 @@ impl Holder {
                 self.pid, self.command
             ));
         }
-        // SAFETY: as in `ask_to_stop`.
-        if unsafe { kill(self.pid as c_int, SIGKILL) } != 0 {
-            let e = std::io::Error::last_os_error();
-            if e.raw_os_error() == Some(ESRCH) {
-                return Ok(());
+        for pid in self.family() {
+            // SAFETY: as in `ask_to_stop`.
+            if unsafe { kill(pid as c_int, SIGKILL) } != 0 {
+                let e = std::io::Error::last_os_error();
+                if e.raw_os_error() != Some(ESRCH) {
+                    return Err(format!("could not force-close process {pid}: {e}"));
+                }
             }
-            return Err(format!("could not force-close process {}: {e}", self.pid));
         }
         Ok(())
     }
@@ -566,7 +615,9 @@ fn holder_of(path: &Path) -> Option<Holder> {
                 .and_then(|m| m.modified())
                 .ok()
                 .and_then(|start| start.elapsed().ok());
-            return Some(Holder { pid, command, running_for });
+            let mut holder = Holder { pid, command, running_for, prefix: None };
+            holder.prefix = holder.rosemary_prefix();
+            return Some(holder);
         }
     }
     None
@@ -1604,7 +1655,7 @@ mod tests {
         // Same guard as `ask_to_stop`, and worth its own test here rather than
         // trusting that the check was only copied correctly: `force_stop` is
         // the sharper signal, so a slip in this one does more damage.
-        let holder = Holder { pid: 649889, command: "/usr/bin/grep -r something".into(), running_for: None };
+        let holder = Holder { pid: 649889, command: "/usr/bin/grep -r something".into(), running_for: None, prefix: None };
         let err = holder.force_stop().expect_err("a stranger's process must be refused");
         assert!(err.contains("not a Cordial client"), "{err}");
     }
@@ -1615,7 +1666,7 @@ mod tests {
         // exec'd at all, so this only has to show the parse succeeds against a
         // real `/proc/<pid>/stat` line rather than assert a particular value.
         let mut child = std::process::Command::new("sleep").arg("2").spawn().expect("sleep is on PATH");
-        let holder = Holder { pid: child.id(), command: "sleep".into(), running_for: None };
+        let holder = Holder { pid: child.id(), command: "sleep".into(), running_for: None, prefix: None };
         assert!(holder.cpu_ticks().is_some(), "a running process must have readable /proc/<pid>/stat");
         let _ = child.kill();
         let _ = child.wait();
@@ -1627,7 +1678,7 @@ mod tests {
         // has to treat "the process is gone" and "the process used no CPU" as
         // different things, so the missing case has to actually be `None`
         // rather than, say, `Some(0)`.
-        let holder = Holder { pid: 0, command: String::new(), running_for: None };
+        let holder = Holder { pid: 0, command: String::new(), running_for: None, prefix: None };
         // pid 0 is never a real process from userspace's point of view, and
         // /proc/0 does not exist.
         assert!(holder.cpu_ticks().is_none());
@@ -1642,7 +1693,7 @@ mod tests {
         // reading one.
         let mut child = std::process::Command::new("sleep").arg("2").spawn().expect("sleep is on PATH");
         std::thread::sleep(std::time::Duration::from_millis(200));
-        let holder = Holder { pid: child.id(), command: "sleep".into(), running_for: None };
+        let holder = Holder { pid: child.id(), command: "sleep".into(), running_for: None, prefix: None };
         if let Some(w) = holder.wchan() {
             assert!(!w.is_empty() && w != "0", "{w}");
         }

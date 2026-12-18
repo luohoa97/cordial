@@ -1,0 +1,411 @@
+//! One expandable row per runtime on the Version page, driven by a small trait
+//! so a runtime added later gets its row without a page of its own.
+//!
+//! A runtime says what it is, whether it is here, which builds it keeps, how to
+//! fetch one, and how to make a build the one Play uses. This module draws the
+//! same rows for all of them: Latest, each kept build with play and remove, and
+//! a download row with the shared progress meter. Android predates the trait
+//! and keeps its own rows (pins, the mirror list) inside its expander in
+//! `roblox_versions.rs`; moving it onto the trait is separate work.
+//!
+//! What fills the list is meant to come from the runtime list a manifest scanner
+//! will provide (ADR-052). None does yet: `sections` below names the runtimes
+//! Cordial ships itself.
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use libadwaita as adw;
+use libadwaita::gtk;
+use libadwaita::prelude::*;
+
+use cordial_update::provider::{Cancel, Progress};
+
+use crate::download_progress::{download_button, Meter, MeterRow};
+use crate::shell_config::ShellConfig;
+
+/// One kept build, as a row.
+pub struct Build {
+    pub id: String,
+    pub title: String,
+    pub subtitle: String,
+    pub active: bool,
+    /// Whether Play can use this exact build. A runtime that always plays its
+    /// newest build says `false` for the rest rather than offering a button
+    /// that would run something else.
+    pub playable: bool,
+    /// `Err(why)` withholds the trash button and says why in its tooltip.
+    pub removable: Result<(), String>,
+}
+
+pub type DownloadJob = Box<dyn FnOnce(&dyn Fn(Progress), &Cancel) -> Result<String, String> + Send>;
+
+pub trait Runtime {
+    /// Display name, also the row title.
+    fn title(&self) -> String;
+    /// A short note under the title, for a runtime that is not finished.
+    fn note(&self) -> Option<&'static str> {
+        None
+    }
+    /// Whether this runtime can be launched here. A row that offered builds
+    /// nothing could run is worse than no row.
+    fn detected(&self) -> bool;
+    fn builds(&self) -> Vec<Build>;
+    /// Subtitle of the Latest row, `None` for no such row.
+    fn latest(&self) -> Option<String>;
+    /// What the empty list says, in the same row Android uses for it.
+    fn empty_hint(&self) -> String;
+    /// Make `build` (or Latest, for `None`) what Play runs, and make this the
+    /// runtime Play uses. Saved before it returns.
+    fn choose(&self, build: Option<&str>) -> Result<(), String>;
+    fn remove(&self, id: &str) -> Result<(), String>;
+    /// The download row's title, `None` for a runtime with nothing to fetch.
+    fn download_title(&self) -> Option<String>;
+    /// The fetch, as a closure that runs on a worker and returns the id of the
+    /// build it kept. `Send` because the runtime itself, which holds widgets'
+    /// state, stays on the main thread.
+    fn download_job(&self) -> DownloadJob;
+}
+
+/// The expander rows for every runtime here, other than Android.
+pub fn sections(config: Rc<RefCell<ShellConfig>>, config_path: PathBuf) -> Vec<adw::ExpanderRow> {
+    let all: Vec<Rc<dyn Runtime>> = vec![Rc::new(Rosemary { config, config_path })];
+    all.into_iter().filter(|r| r.detected()).map(section).collect()
+}
+
+struct Section {
+    runtime: Rc<dyn Runtime>,
+    row: adw::ExpanderRow,
+    rows: RefCell<Vec<gtk::Widget>>,
+    meter: Rc<Meter>,
+    /// The meter's own row, hidden until a download runs: a bare hidden box in
+    /// an expander still leaves an empty sliver row, which reads as a double
+    /// separator.
+    meter_row: gtk::ListBoxRow,
+    busy: RefCell<Option<Arc<Cancel>>>,
+    status: adw::ActionRow,
+}
+
+fn section(runtime: Rc<dyn Runtime>) -> adw::ExpanderRow {
+    let row = adw::ExpanderRow::builder().title(runtime.title()).build();
+    if let Some(note) = runtime.note() {
+        row.set_subtitle(note);
+    }
+    let MeterRow { meter, row: meter_row } = MeterRow::new();
+    let status = adw::ActionRow::builder().title("").build();
+    status.set_visible(false);
+    status.set_subtitle_lines(4);
+    let state =
+        Rc::new(Section { runtime, row: row.clone(), rows: RefCell::new(Vec::new()), meter, meter_row, busy: RefCell::new(None), status });
+    fill(&state);
+    // **The one strong reference to the section, and it has to exist.** Every
+    // handler holds a `Weak`, so with nothing holding the section it was
+    // dropped as this function returned and every button on the row silently
+    // did nothing. Held as data on the row, and released when the row is
+    // destroyed, because the section holds the row back.
+    unsafe {
+        row.set_data("cordial-section", state);
+    }
+    row.connect_destroy(|row| unsafe {
+        let _ = row.steal_data::<Rc<Section>>("cordial-section");
+    });
+    row
+}
+
+fn add(state: &Rc<Section>, widget: &impl IsA<gtk::Widget>) {
+    state.row.add_row(widget);
+    state.rows.borrow_mut().push(widget.clone().upcast());
+}
+
+fn icon_button(icon: &str, tooltip: &str) -> gtk::Button {
+    let button = gtk::Button::from_icon_name(icon);
+    button.set_valign(gtk::Align::Center);
+    button.add_css_class("flat");
+    button.set_tooltip_text(Some(tooltip));
+    button
+}
+
+fn tick(active: bool) -> gtk::Image {
+    let image = gtk::Image::from_icon_name("object-select-symbolic");
+    image.set_opacity(if active { 1.0 } else { 0.0 });
+    image
+}
+
+fn show_status(state: &Section, title: &str, detail: &str) {
+    state.status.set_title(title);
+    state.status.set_subtitle(detail);
+    state.status.set_visible(true);
+}
+
+/// Rebuilt from disk every time rather than patched, as the Android rows are.
+fn fill(state: &Rc<Section>) {
+    for widget in state.rows.borrow_mut().drain(..) {
+        state.row.remove(&widget);
+    }
+    let weak = Rc::downgrade(state);
+    let builds = state.runtime.builds();
+    state.row.set_subtitle(&match builds.len() {
+        0 => "No builds kept yet".to_string(),
+        1 => "1 build kept".to_string(),
+        n => format!("{n} builds kept"),
+    });
+
+    if let Some(latest) = state.runtime.latest() {
+        let follow = adw::ActionRow::builder().title("Latest").subtitle(latest).activatable(!builds.is_empty()).build();
+        follow.set_subtitle_lines(2);
+        follow.add_prefix(&tick(builds.iter().any(|b| b.active)));
+        let play = icon_button("media-playback-start-symbolic", "Use Latest and launch");
+        play.set_sensitive(!builds.is_empty());
+        follow.add_suffix(&play);
+        connect_use(&follow, &play, None, &weak);
+        add(state, &follow);
+    }
+
+    if builds.is_empty() {
+        let row = adw::ActionRow::builder().title("No builds kept yet").subtitle(state.runtime.empty_hint()).build();
+        row.set_subtitle_lines(3);
+        add(state, &row);
+    }
+
+    for build in &builds {
+        let row = adw::ActionRow::builder().title(build.title.as_str()).subtitle(build.subtitle.as_str()).build();
+        row.set_subtitle_lines(2);
+        row.add_prefix(&tick(build.active));
+        let play = icon_button("media-playback-start-symbolic", "Use this build and launch");
+        play.set_sensitive(build.playable);
+        row.add_suffix(&play);
+        let remove = icon_button("user-trash-symbolic", "Remove this build");
+        if let Err(why) = &build.removable {
+            remove.set_sensitive(false);
+            remove.set_tooltip_text(Some(why));
+        }
+        let (id, weak_remove) = (build.id.clone(), weak.clone());
+        remove.connect_clicked(move |_| {
+            let Some(state) = weak_remove.upgrade() else { return };
+            match state.runtime.remove(&id) {
+                Ok(()) => glib_idle(&state),
+                Err(e) => show_status(&state, "The build was not removed", &e),
+            }
+        });
+        row.add_suffix(&remove);
+        if build.playable {
+            row.set_activatable(true);
+            connect_use(&row, &play, Some(build.id.clone()), &weak);
+        }
+        add(state, &row);
+    }
+
+    if let Some(title) = state.runtime.download_title() {
+        let download = adw::ActionRow::builder().title(title).activatable(true).build();
+        let running = state.busy.borrow().clone();
+        let button = download_button("Download this build", running.clone(), false);
+        if running.is_none() {
+            let weak_download = weak.clone();
+            button.connect_clicked(move |_| {
+                if let Some(state) = weak_download.upgrade() {
+                    start(&state);
+                }
+            });
+        }
+        download.add_suffix(&button);
+        if running.is_none() {
+            let weak_row = weak.clone();
+            download.connect_activated(move |_| {
+                if let Some(state) = weak_row.upgrade() {
+                    start(&state);
+                }
+            });
+        }
+        add(state, &download);
+        add(state, &state.meter_row);
+    }
+    add(state, &state.status);
+}
+
+/// Later, not now: the handler that asked runs inside a signal on a widget the
+/// repopulate removes.
+fn glib_idle(state: &Rc<Section>) {
+    let weak = Rc::downgrade(state);
+    libadwaita::glib::idle_add_local_once(move || {
+        if let Some(state) = weak.upgrade() {
+            fill(&state);
+        }
+    });
+}
+
+/// Clicking a row makes it what Play runs; play does that and then launches.
+fn connect_use(row: &adw::ActionRow, play: &gtk::Button, build: Option<String>, weak: &std::rc::Weak<Section>) {
+    let choose = {
+        let (build, weak) = (build.clone(), weak.clone());
+        Rc::new(move || -> bool {
+            let Some(state) = weak.upgrade() else { return false };
+            match state.runtime.choose(build.as_deref()) {
+                Ok(()) => {
+                    glib_idle(&state);
+                    true
+                }
+                Err(e) => {
+                    show_status(&state, "The choice was not saved", &e);
+                    false
+                }
+            }
+        })
+    };
+    let on_row = choose.clone();
+    row.connect_activated(move |_| {
+        on_row();
+    });
+    play.connect_clicked(move |button| {
+        // Taken before the dialog closes: afterwards this button is no longer
+        // inside the launcher window and `win.launch` cannot be found from it.
+        let window = button.root().and_downcast::<gtk::Window>();
+        if !choose() {
+            return;
+        }
+        if let Some(dialog) = button.ancestor(adw::Dialog::static_type()).and_downcast::<adw::Dialog>() {
+            dialog.close();
+        }
+        if let Some(window) = window {
+            let _ = window.activate_action("win.launch", None);
+        }
+    });
+}
+
+fn start(state: &Rc<Section>) {
+    eprintln!("shell: download started for {}", state.runtime.title());
+    let cancel = Arc::new(Cancel::new());
+    *state.busy.borrow_mut() = Some(cancel.clone());
+    state.meter_row.set_visible(true);
+    state.meter.start();
+    // Later, not now: this runs inside the click on a button `fill` removes.
+    glib_idle(state);
+
+    let runtime = state.runtime.clone();
+    let (meter, finished, weak) = (state.meter.clone(), state.meter.clone(), Rc::downgrade(state));
+    let job = runtime.download_job();
+    crate::updater::on_worker_reporting(
+        move |report: &dyn Fn(Progress)| job(report, &cancel),
+        move |step| meter.step(&step),
+        move |outcome: Result<String, String>| {
+            match outcome {
+                Ok(id) => finished.finish(&id),
+                Err(why) => {
+                    eprintln!("shell: download failed: {why}");
+                    finished.failed(&why)
+                }
+            }
+            if let Some(state) = weak.upgrade() {
+                *state.busy.borrow_mut() = None;
+                fill(&state);
+            }
+        },
+    );
+}
+
+/// Cordial (rosemary): Roblox's macOS client run by Rosemary (ADR-066).
+///
+/// Roblox serves only its current Player, so rolling back means keeping what
+/// was fetched. Play runs the newest kept build; older ones are listed so they
+/// can be removed, and say so rather than offering a button that would run
+/// something else.
+struct Rosemary {
+    config: Rc<RefCell<ShellConfig>>,
+    config_path: PathBuf,
+}
+
+impl Runtime for Rosemary {
+    fn title(&self) -> String {
+        "Cordial (rosemary)".into()
+    }
+
+    fn note(&self) -> Option<&'static str> {
+        Some("Experimental")
+    }
+
+    fn detected(&self) -> bool {
+        crate::launch::rosemary_launchable()
+    }
+
+    fn builds(&self) -> Vec<Build> {
+        let root = cordial_update::store::macos_root();
+        let kept = cordial_update::mac::install::kept(&root);
+        let newest = kept.last().cloned();
+        let playing = self.config.borrow().game_runtime.as_deref() == Some("rosemary");
+        kept.iter()
+            .rev()
+            .map(|upload| {
+                let is_newest = newest.as_ref() == Some(upload);
+                Build {
+                    id: upload.clone(),
+                    title: format!("Roblox macOS {upload}"),
+                    subtitle: if is_newest {
+                        "Latest · used when you press Play with Cordial (rosemary)".into()
+                    } else {
+                        "Kept. Play runs the newest build, so this one is not used.".into()
+                    },
+                    active: is_newest && playing,
+                    playable: false,
+                    removable: Ok(()),
+                }
+            })
+            .collect()
+    }
+
+    fn latest(&self) -> Option<String> {
+        let root = cordial_update::store::macos_root();
+        Some(match cordial_update::mac::install::kept(&root).last() {
+            Some(upload) => format!("Roblox macOS {upload}, and newer builds as they are downloaded"),
+            None => "The newest build Cordial has, and newer builds as they are downloaded".into(),
+        })
+    }
+
+    fn empty_hint(&self) -> String {
+        "Cordial keeps a build here once you download one with the row below. Roblox only serves its current macOS build.".into()
+    }
+
+    fn choose(&self, build: Option<&str>) -> Result<(), String> {
+        if build.is_some() {
+            return Err("Play runs the newest build".into());
+        }
+        self.config.borrow_mut().game_runtime = Some("rosemary".into());
+        crate::shell_config::save(&self.config_path, &self.config.borrow()).map_err(|e| e.to_string())
+    }
+
+    fn remove(&self, id: &str) -> Result<(), String> {
+        let root = cordial_update::store::macos_root();
+        cordial_update::mac::install::remove(&root, id).map_err(|e| e.to_string())
+    }
+
+    fn download_title(&self) -> Option<String> {
+        Some("Download a build…".into())
+    }
+
+    fn download_job(&self) -> DownloadJob {
+        rosemary_download_job()
+    }
+}
+
+/// The macOS build download, shared by the Version page and the first-run
+/// screen that Play shows when nothing is kept.
+pub fn rosemary_download_job() -> DownloadJob {
+    Box::new(|report, cancel| {
+        // Rosemary first, and only when there is none to use: a copy on PATH or
+        // one named by CORDIAL_ROSEMARY is the user's choice and is left alone
+        // (ADR-068). A failure here stops the job, because the build is no use
+        // without something to run it.
+        if cordial_update::rosemary::present_now().is_none() && cordial_update::rosemary::fetchable() {
+            let got = cordial_update::rosemary::ensure_live(cancel, &mut |p| report(p))?;
+            println!("  shell: {}", got.summary());
+        }
+        report(Progress::Asking { provider: "roblox" });
+        let version = cordial_update::mac::latest_player().map_err(|e| e.to_string())?;
+        let root = cordial_update::store::macos_root();
+        cordial_update::mac::install::install_player(&root, &version, cancel, &mut |done, total| {
+            report(Progress::Fetching { file: "RobloxPlayer.zip".into(), done, total })
+        })
+        .map(|installed| installed.upload)
+        .map_err(|e| e.to_string())
+    })
+}

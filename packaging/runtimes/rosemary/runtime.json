@@ -1,0 +1,15 @@
+{
+  "spec": "cordial.runtime/1",
+  "id": "io.github.luohoa97.cordial.rosemary",
+  "name": "Cordial (rosemary)",
+  "version": "0.35.0",
+  "arch": ["x86_64"],
+  "launch": {
+    "exec": ["cordial-rosemary"],
+    "args": ["--session-dir", "{session_dir}", "--profile-dir", "{profile_dir}"]
+  },
+  "builds": "runtime",
+  "capabilities": { "lifecycle": 1, "state": 1, "settings": 1 },
+  "support_url": "https://github.com/luohoa97/cordial/issues",
+  "licence": "GPL-3.0-or-later"
+}

@@ -1,0 +1,15 @@
+[package]
+name = "cordial-runtime-link"
+description = "The launcher's end of cordial.runtime/1, without GTK"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+cordial-protocol = { path = "../cordial-protocol" }
+serde_json = "1"
+rustix = { version = "1.1", default-features = false, features = ["std", "net"] }

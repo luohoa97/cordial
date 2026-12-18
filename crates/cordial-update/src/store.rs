@@ -124,6 +124,13 @@ pub fn root() -> PathBuf {
     data_root().join(BUILDS)
 }
 
+/// Where kept macOS Player builds live, beside the Android store and for the
+/// same reason it is data and not cache: Roblox hides old macOS builds, so a
+/// kept one may be the only copy (ADR-066).
+pub fn macos_root() -> PathBuf {
+    data_root().join("macos-builds")
+}
+
 /// Where the store was before ADR-054, for [`relocate`] to move out of.
 pub fn cache_store() -> PathBuf {
     crate::install::cache_root().join(BUILDS)
