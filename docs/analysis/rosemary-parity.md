@@ -87,3 +87,57 @@ titlebar, web view), **S** session track (PR 182, ADR-067), **NEW** proposed.
 - ADR-050 and ADR-039 are partly overtaken by ADR-066 without saying so.
 - PR 145 also claims ADR-066; the numbers will collide.
 - HANDOFF, TASKS, CHANGELOG and README never mention Rosemary.
+
+## UI flows: shared, duplicated or missing
+
+Read from `origin/feat/rosemary-runtime` (`window.rs`, `launch.rs` and the pages
+named). Line numbers are window.rs unless a file is given. Checked by hand:
+`starting_dialog_with` is called only from `start_attempt` (1366) and never from
+`start_rosemary` (1599), and `live::register` is likewise absent from it.
+
+**Shared** means Rosemary runs the same code, **duplicated** a near-copy that has
+drifted, **lacks** nothing reaches it. The fix column names the smallest change;
+none is made here, because the laptop thread owns `cordial-shell`.
+
+| Flow | Anchor | Status | Fix |
+|---|---|---|---|
+| **"Starting Roblox" window** | `starting_dialog_with` 141; Android 1366, closed by a 3 s timer (`EARLY_EXIT_CHECK`) or at child exit | **lacks** | The reported complaint. Nothing is shown between Play and Rosemary's own window. It is not driven by events on Android either (a timer and the child watch), so parity needs no runtime signal: call it from `start_rosemary` and close it in the child watch |
+| Root and multi-instance warnings | `activate_roblox` 1010-1055 | shared | none |
+| Profile lock dialog | `profile::acquire`, `Outcome::ProfileBusy`, `profile_busy` | shared | none |
+| "Could not start" alert | `launch_now_tracked` 1115 | shared | none |
+| No build: instructions page with retry | 1129, `instructions.rs` | **lacks** | Rosemary returns `Failed` with text, so only an alert; `--play` exits 1 not 4. Return `NoBuild` with a macOS variant that offers the download |
+| Join link and banner | 1332 vs `join.clear()` | **lacks** (silently) | PR 186 passes the link; the banner and `matched_store_if_current` are still not wired |
+| Crash page | `crash::present`; child watch 1630 | **duplicated** | Rosemary's watch lacks the `cli::playing()` branch (a headless `--play` crash presents a hidden window instead of printing and exiting), `live::unregister`, and dialog closing. One shared watch with a runtime parameter fixes all three |
+| Game running (hold, last-exit close) | `LaunchLifecycle`, `exit_presentation` | shared | none |
+| Live settings and "Running now" | `live::register` 1360 | **lacks** | Never registered, so the session directory is never connected or cleaned up. Register and unregister in `start_rosemary` |
+| Freeze recovery | `freeze_recovery.rs`, reads the Android engine log | lacks, deliberately | Needs an event source first |
+| Startup watch, X11 notice, chooser, network gate | `startup_watch.rs`, `x11_notice.rs`, `chooser.rs` | shared | none |
+| Version page, Android builds | `roblox_versions.rs` | Android-only content | Pin rows should say they do not apply to Rosemary |
+| Version page, macOS group | `mac_versions.rs` | Rosemary-only, works | Hidden unless `rosemary` is found |
+| Download progress meter | `download_progress.rs` | shared | none |
+| Header-bar update button, Updates | `updater.rs` | Android-only | optional: offer a newer macOS build via `mac::latest_player` |
+| Profile switcher pin caption | `profile_switcher.rs:316` | misleading | hide while Rosemary is selected |
+| Settings: Roblox build, FastFlags, graphics, renderer, controllers, audio, title bar, recording | `settings.rs` | Android-only, still shown | PR 187 adds one notice; per-row dimming still to do |
+| Settings: Plugins | `settings.rs` | shell UI shared, host Android-only | PR 182 |
+| Settings: VR | `vr.rs`, ADR-053 | Android-only by design | `Mode::Vr` precedes the Rosemary branch, so it still launches the Android Quest build |
+| Doctor, report, diagnostics | `doctor_run.rs`, `report.rs` | doctor lacked Rosemary | PR 190; the report already carries the client tail |
+| Build record ("last ran") | `record_last_roblox_version` 1346 | lacks | optional |
+| `--run` / `CORDIAL_SHELL_RUN_SECONDS` | `run_seconds_override` | lacks | not passed by `spawn_rosemary` |
+
+### Order that makes Rosemary share the Android launch path
+
+1. Starting window (the visible complaint), then one shared child watch.
+2. `live::register` and `unregister`, so the session directory is connected.
+3. Link and account handoff (PR 186 plus the banner).
+4. `NoBuild` into a macOS instructions page.
+5. Dim or hide the Android-only settings and the pin caption.
+
+Steps 1 to 4 are edits to `start_rosemary` and `launch_now_tracked`, none of
+which needs Rosemary measurements. Nothing in this section was compiled or run.
+
+### How runtimes are discovered
+
+They are not. `try_launch_tracked` branches on `game_runtime == Some("rosemary")`
+and anything else is Android; the picker is a fixed two-item list; `runtime.json`
+is read by nothing in the shell. A third runtime needs a new branch, a
+`spawn_x` and a settings item (ADR-052's discovery is still unbuilt).
