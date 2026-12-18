@@ -37,7 +37,10 @@ elseif(NOT DEFINED ENV{CORDIAL_COMPILER_CACHE} OR NOT "$ENV{CORDIAL_COMPILER_CAC
   if(_cordial_ccache)
     set(_cordial_native_cache "${_cordial_ccache}")
   elseif(_cordial_sccache)
-    set(_cordial_native_cache "${_cordial_sccache}")
+    # Fall back to compiling when the server cannot be reached, as
+    # tools/rustc-wrapper.sh does and for the same reason.
+    set(_cordial_native_cache
+        "${CMAKE_COMMAND};-E;env;SCCACHE_IGNORE_SERVER_IO_ERROR=1;${_cordial_sccache}")
   endif()
   unset(_cordial_ccache CACHE)
   unset(_cordial_sccache CACHE)

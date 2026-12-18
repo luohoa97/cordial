@@ -14,7 +14,13 @@
 # build never asks sccache to cache anything -- Cargo reuses its own artifacts
 # and sccache passes incremental compilations through -- so the payoff is
 # after `cargo clean`, on a fresh checkout, or in a second target directory.
+#
+# An sccache that is installed but cannot reach its server (a stale one from
+# an older version, its port taken, an unwritable cache dir) fails the compile
+# rather than running it, unless told to fall back. Installed-but-broken has to
+# build the same as not installed.
 if [ "${CORDIAL_COMPILER_CACHE:-on}" != "off" ] && command -v sccache >/dev/null 2>&1; then
+    export SCCACHE_IGNORE_SERVER_IO_ERROR="${SCCACHE_IGNORE_SERVER_IO_ERROR:-1}"
     exec sccache "$@"
 fi
 exec "$@"
