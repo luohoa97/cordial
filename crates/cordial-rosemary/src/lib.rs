@@ -1,0 +1,154 @@
+//! Cordial (rosemary): the runtime that plays Roblox's macOS client through
+//! [Rosemary](https://github.com/microlift/rosemary) (ADR-066).
+//!
+//! Rosemary is somebody else's program, GPL-3.0-only, and it is launched here,
+//! never linked or copied: this crate builds a command line and supervises the
+//! process, which is the arrangement ADR-050 allowed for "another runtime the
+//! user already has". Everything that talks to the launcher is
+//! `cordial-runtime-core`, the same server the Android runtime uses.
+//!
+//! **What it does not do yet, and says so.** It does not download Roblox's
+//! macOS client, build a Rosemary prefix, or verify the client's code
+//! signature, so it is given an `.app` that is already there and refuses to
+//! start without one. Every setting is declared `unsupported` and no event is
+//! published, because nothing observes the client yet. A runtime that claimed
+//! otherwise would be the stub that lies (AGENTS.md).
+
+use cordial_protocol::msg::{ClientIdent, RuntimeIdent};
+use cordial_protocol::settings::{Applies, Update};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// The manifest's `id`. The launcher trusts this one, never the handshake's.
+pub const RUNTIME_ID: &str = "io.github.luohoa97.cordial.rosemary";
+
+/// Overrides where the Rosemary executable is looked for.
+pub const ROSEMARY_ENV: &str = "CORDIAL_ROSEMARY";
+
+/// What the launcher asks of this process, and the one thing it can do about
+/// it: set a flag the supervising loop reads.
+#[derive(Default)]
+pub struct Rosemary {
+    stop: AtomicBool,
+}
+
+impl Rosemary {
+    pub fn stop_requested(&self) -> bool {
+        self.stop.load(Ordering::SeqCst)
+    }
+}
+
+impl cordial_runtime_core::Backend for Rosemary {
+    fn apply(&self, update: &Update) -> Option<String> {
+        // Not in `declared`, so a well-behaved launcher never sends one; if one
+        // arrives it is reported as not applied rather than quietly accepted.
+        Some(format!("{} is not supported by this runtime", update.key()))
+    }
+
+    fn current(&self) -> BTreeMap<String, Value> {
+        BTreeMap::new()
+    }
+
+    fn declared(&self) -> BTreeMap<String, Applies> {
+        cordial_protocol::settings::KEYS.iter().map(|k| (k.to_string(), Applies::Unsupported)).collect()
+    }
+
+    fn stop(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+
+    fn client(&self) -> ClientIdent {
+        ClientIdent { name: "Roblox".into(), version: "unknown".into(), build: format!("macos-{}", std::env::consts::ARCH) }
+    }
+
+    fn runtime(&self) -> RuntimeIdent {
+        RuntimeIdent { id: RUNTIME_ID.into(), version: env!("CARGO_PKG_VERSION").into() }
+    }
+}
+
+/// Where the Rosemary executable is: `CORDIAL_ROSEMARY`, then `rosemary` on
+/// `PATH`. `path` is the value of `PATH`, passed in so the lookup can be tested.
+pub fn find_rosemary(explicit: Option<&Path>, path: Option<&OsString>) -> Option<PathBuf> {
+    if let Some(p) = explicit.filter(|p| !p.as_os_str().is_empty()) {
+        return p.is_file().then(|| p.to_path_buf());
+    }
+    std::env::split_paths(path?).map(|d| d.join("rosemary")).find(|c| c.is_file())
+}
+
+/// The arguments for one run, as Rosemary's own documentation spells them:
+/// `rosemary run <bundle>`. Roblox's launch arguments are not passed on, since
+/// the join link is the launcher's to validate and nothing here consumes one.
+pub fn run_arguments(app: &Path) -> Vec<OsString> {
+    vec!["run".into(), app.into()]
+}
+
+/// The environment Rosemary is given: the prefix, and nothing else of ours.
+/// Stud sets a dozen more for its own window and settings; none is assumed.
+pub fn run_environment(prefix: &Path) -> Vec<(&'static str, OsString)> {
+    vec![("ROSEMARY_PREFIX", prefix.into())]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cordial_protocol::conformance::{run_against_runtime, Link, RuntimeOpts};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    #[test]
+    fn every_setting_is_declared_unsupported_and_none_applies() {
+        let r = Rosemary::default();
+        use cordial_runtime_core::Backend;
+        assert!(r.declared().values().all(|a| *a == Applies::Unsupported));
+        assert_eq!(r.declared().len(), cordial_protocol::settings::KEYS.len());
+        assert!(r.current().is_empty());
+    }
+
+    #[test]
+    fn the_command_line_is_run_bundle_and_the_prefix_is_the_only_variable() {
+        let args = run_arguments(Path::new("/x/RobloxPlayer.app"));
+        assert_eq!(args, vec![OsString::from("run"), OsString::from("/x/RobloxPlayer.app")]);
+        assert_eq!(run_environment(Path::new("/p")), vec![("ROSEMARY_PREFIX", OsString::from("/p"))]);
+    }
+
+    #[test]
+    fn rosemary_is_found_on_path_or_by_override_and_not_otherwise() {
+        let dir = std::env::temp_dir().join(format!("cordial-rose-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("rosemary");
+        std::fs::write(&exe, b"").unwrap();
+        assert_eq!(find_rosemary(None, Some(&dir.clone().into_os_string())), Some(exe.clone()));
+        assert_eq!(find_rosemary(Some(&exe), None), Some(exe.clone()));
+        assert_eq!(find_rosemary(Some(&dir.join("missing")), Some(&dir.clone().into_os_string())), None);
+        assert_eq!(find_rosemary(None, None), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_shipped_manifest_parses_and_names_this_runtime() {
+        let m = cordial_protocol::manifest::Manifest::parse(include_str!("../../../packaging/runtimes/rosemary/runtime.json"))
+            .expect("the manifest parses");
+        assert_eq!(m.id, RUNTIME_ID);
+        assert!(m.speaks());
+        assert_eq!(m.version, env!("CARGO_PKG_VERSION"), "bump the manifest with the workspace version");
+    }
+
+    #[test]
+    fn it_passes_the_conformance_harness_and_stop_reaches_the_flag() {
+        let root = std::env::temp_dir().join(format!("cordial-rose-c-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("runtime").join(cordial_protocol::socket::session_id());
+        let backend = Arc::new(Rosemary::default());
+        let _server = cordial_runtime_core::serve_in(&dir, backend.clone()).unwrap();
+        let mut connect =
+            || -> std::io::Result<Link> { Link::unix(cordial_protocol::socket::connect(&dir)?, Duration::from_secs(5)) };
+        let opts = RuntimeOpts { manifest_id: Some(RUNTIME_ID.into()), test_stop: true, ..RuntimeOpts::default() };
+        let report = run_against_runtime(&mut connect, &opts);
+        assert!(report.ok(), "{report}");
+        assert!(backend.stop_requested());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

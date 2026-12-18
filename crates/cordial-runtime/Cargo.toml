@@ -63,6 +63,7 @@ cordial-shell = { path = "../cordial-shell" }
 # messages, the bounded event queue and the socket helper. `MIT OR Apache-2.0`,
 # and the one dependency here that is not GPL.
 cordial-protocol = { path = "../cordial-protocol" }
+cordial-runtime-core = { path = "../cordial-runtime-core" }
 # Only for `instr_close_window`, which is how the window-close shutdown path is
 # driven from a scripted run — see `wayland::instr_close_window`. The window
 # itself is `cordial-shell`'s and stays there; this is the one GTK *call* the

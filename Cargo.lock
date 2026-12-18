@@ -340,6 +340,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cordial-rosemary"
+version = "0.34.2"
+dependencies = [
+ "cordial-protocol",
+ "cordial-runtime-core",
+ "serde_json",
+]
+
+[[package]]
 name = "cordial-runtime"
 version = "0.34.2"
 dependencies = [
@@ -347,6 +356,7 @@ dependencies = [
  "cordial-linker-sys",
  "cordial-plugins",
  "cordial-protocol",
+ "cordial-runtime-core",
  "cordial-shell",
  "cordial-update",
  "gtk4",
@@ -358,6 +368,14 @@ dependencies = [
  "zbus",
  "zip",
  "zstd",
+]
+
+[[package]]
+name = "cordial-runtime-core"
+version = "0.34.2"
+dependencies = [
+ "cordial-protocol",
+ "serde_json",
 ]
 
 [[package]]

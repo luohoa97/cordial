@@ -1,0 +1,22 @@
+[package]
+name = "cordial-rosemary"
+description = "Cordial (rosemary): a runtime that plays Roblox's macOS client through Rosemary"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "cordial-rosemary"
+path = "src/main.rs"
+
+[dependencies]
+cordial-protocol = { path = "../cordial-protocol" }
+cordial-runtime-core = { path = "../cordial-runtime-core" }
+serde_json = "1"
+
+[dev-dependencies]
+cordial-protocol = { path = "../cordial-protocol", features = ["conformance"] }

@@ -8,6 +8,12 @@
 //! protocol, which is all of the server under test.
 
 use super::*;
+use cordial_protocol::msg::{caps, names, to_value};
+use cordial_protocol::{decode_line, Code, Event, Frame, LineReader, Next, Reply};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use cordial_protocol::conformance::{run_against_runtime, Link as ConfLink, Outcome, RuntimeOpts};
 use cordial_shell::runtime_session::{Link, OpenError, OpenOptions};
 use std::sync::atomic::AtomicUsize;
@@ -49,6 +55,10 @@ impl Backend for Fake {
 
     fn client(&self) -> ClientIdent {
         ClientIdent { name: "Roblox".into(), version: "9.9.9".into(), build: "test".into() }
+    }
+
+    fn runtime(&self) -> RuntimeIdent {
+        RuntimeIdent { id: RUNTIME_ID.into(), version: env!("CARGO_PKG_VERSION").into() }
     }
 }
 

@@ -1,0 +1,17 @@
+[package]
+name = "cordial-runtime-core"
+description = "The runtime's end of cordial.runtime/1, shared by the Android and Rosemary runtimes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+cordial-protocol = { path = "../cordial-protocol" }
+serde_json = "1"
+
+[dev-dependencies]
+cordial-protocol = { path = "../cordial-protocol", features = ["conformance"] }

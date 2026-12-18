@@ -1,0 +1,92 @@
+//! `cordial-rosemary`: serve `cordial.runtime/1` and supervise one Rosemary
+//! process playing Roblox's macOS client. See the library for what is and is
+//! not implemented.
+
+use cordial_rosemary::{find_rosemary, run_arguments, run_environment, Rosemary, ROSEMARY_ENV};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::time::Duration;
+
+fn fail(code: i32, why: &str) -> ! {
+    eprintln!("cordial-rosemary: {why}");
+    std::process::exit(code);
+}
+
+fn main() {
+    let mut app: Option<PathBuf> = None;
+    let mut prefix: Option<PathBuf> = None;
+    let mut session: Option<PathBuf> = None;
+    let mut profile: Option<PathBuf> = None;
+    let mut args = std::env::args_os().skip(1);
+    while let Some(a) = args.next() {
+        let mut value = |name: &str| args.next().map(PathBuf::from).unwrap_or_else(|| fail(2, &format!("{name} needs a value")));
+        match a.to_str() {
+            Some("--app") => app = Some(value("--app")),
+            Some("--prefix") => prefix = Some(value("--prefix")),
+            Some("--session-dir") => session = Some(value("--session-dir")),
+            Some("--profile-dir") => profile = Some(value("--profile-dir")),
+            _ => fail(2, &format!("unknown argument {a:?}")),
+        }
+    }
+
+    let Some(app) = app.filter(|a| a.is_dir()) else {
+        fail(
+            2,
+            "no macOS client to run. Downloading and verifying Roblox's macOS client is not implemented yet, so pass \
+             --app <path to RobloxPlayer.app> (ADR-066)",
+        )
+    };
+    let explicit = std::env::var_os(ROSEMARY_ENV).map(PathBuf::from);
+    let Some(rosemary) = find_rosemary(explicit.as_deref(), std::env::var_os("PATH").as_ref()) else {
+        fail(3, &format!("rosemary was not found: install it or set {ROSEMARY_ENV}. Cordial installs nothing for it (ADR-050)"))
+    };
+
+    let profile = profile.unwrap_or_else(std::env::temp_dir);
+    // One Rosemary prefix per profile, beside the session directories, so two
+    // profiles never share a macOS base system (ADR-012).
+    let prefix = prefix.unwrap_or_else(|| profile.join("rosemary").join("prefix"));
+    let dir = session.unwrap_or_else(|| cordial_runtime_core::session_dir(&profile));
+    let backend = Arc::new(Rosemary::default());
+    let server = match cordial_runtime_core::serve_in(&dir, backend.clone()) {
+        Ok(s) => s,
+        Err(e) => fail(4, &format!("could not listen in {}: {e}", dir.display())),
+    };
+
+    let mut command = Command::new(&rosemary);
+    command.args(run_arguments(&app)).stdin(Stdio::null());
+    for (k, v) in run_environment(&prefix) {
+        command.env(k, v);
+    }
+    let mut child = match command.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            server.shut_down();
+            fail(5, &format!("could not start {}: {e}", rosemary.display()))
+        }
+    };
+
+    let mut asked_at = None;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {}
+            Err(e) => fail(6, &format!("lost track of rosemary: {e}")),
+        }
+        if backend.stop_requested() {
+            // SIGTERM first through the system `kill`, because this crate has
+            // no unsafe code (ADR-036); the launcher's grace is its own, and
+            // after five seconds the child is killed outright.
+            let started = *asked_at.get_or_insert_with(|| {
+                let _ = Command::new("kill").arg("-TERM").arg(child.id().to_string()).status();
+                std::time::Instant::now()
+            });
+            if started.elapsed() > Duration::from_secs(5) {
+                let _ = child.kill();
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    server.shut_down();
+    std::process::exit(status.code().unwrap_or(1));
+}
