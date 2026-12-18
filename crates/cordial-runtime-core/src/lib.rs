@@ -272,6 +272,16 @@ impl Server {
         &self.shared.dir
     }
 
+    /// Events waiting for the pump, for tests that fill the queue to its bound.
+    pub fn queued(&self) -> usize {
+        self.shared.queue.len()
+    }
+
+    /// The snapshot a launcher gets from `state.get`.
+    pub fn snapshot(&self) -> msg::StateSnapshot {
+        self.shared.state().clone()
+    }
+
     pub fn publish_game_joined(&self, joined: msg::GameJoined, session: msg::SessionState) {
         self.shared.game_joined(joined, session);
     }

@@ -8,8 +8,9 @@
 //! protocol, which is all of the server under test.
 
 use super::*;
-use cordial_protocol::msg::{caps, names, to_value};
-use cordial_protocol::{decode_line, Code, Event, Frame, LineReader, Next, Reply};
+use cordial_protocol::msg::names;
+use cordial_protocol::{decode_line, Code, Frame, LineReader, Next, Reply};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;
@@ -271,7 +272,7 @@ fn a_launcher_that_stops_reading_never_stalls_the_publisher() {
     // nobody reading. The producer is the engine's side, and it did not wait.
     assert!(started.elapsed() < Duration::from_millis(1500), "publishing blocked for {:?}", started.elapsed());
     // The queue is bounded and says how much it lost.
-    wait_for("the queue to hit its bound", || server.shared.queue.len() >= 256);
+    wait_for("the queue to hit its bound", || server.queued() >= 256);
 }
 
 #[test]
@@ -301,7 +302,7 @@ fn the_flood_the_queue_dropped_is_reported_to_the_launcher_that_comes_back() {
     assert_eq!(link.rejected(), 0, "and none of it broke a rule");
     assert_eq!(link.events_missed(), 0, "a dropped event consumes no number, so the stream has no gaps");
     // The snapshot is the truth whatever the stream lost.
-    assert_eq!(server.shared.state().game_presence.as_ref().unwrap().details.as_deref(), Some("d4999"));
+    assert_eq!(server.snapshot().game_presence.as_ref().unwrap().details.as_deref(), Some("d4999"));
 }
 
 #[test]
