@@ -423,6 +423,7 @@ modules:
       - ln -sf cordial-shell /app/bin/cordial
       - install -Dm755 target/release/cordial-run /app/bin/cordial-run
       - install -Dm755 target/release/cordial-rosemary /app/bin/cordial-rosemary
+      - install -Dm755 target/release/cordial-session /app/bin/cordial-session
       # flatpak-validate-icon rejects a non-square icon and the export fails
       # rather than warns. The 680x480 README banners used to sit in this same
       # directory under these same two filenames, which is how PR #22 came to

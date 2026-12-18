@@ -244,6 +244,7 @@ install -Dpm 0755 target/release/cordial-shell %{buildroot}%{_bindir}/cordial-sh
 ln -sf cordial-shell %{buildroot}%{_bindir}/cordial
 install -Dpm 0755 target/release/cordial-run   %{buildroot}%{_bindir}/cordial-run
 install -Dpm 0755 target/release/cordial-rosemary %{buildroot}%{_bindir}/cordial-rosemary
+install -Dpm 0755 target/release/cordial-session %{buildroot}%{_bindir}/cordial-session
 
 # The square icons under packaging/icons/hicolor/. Both of them: Frostbite is the
 # twice-a-year name in crates/cordial-shell/src/branding.rs, and a missing one
@@ -380,6 +381,7 @@ appstream-util validate-relax --nonet \
 %{_bindir}/cordial
 %{_bindir}/cordial-run
 %{_bindir}/cordial-rosemary
+%{_bindir}/cordial-session
 %{_datadir}/applications/io.github.luohoa97.Cordial.desktop
 %{_datadir}/metainfo/io.github.luohoa97.Cordial.metainfo.xml
 %{_datadir}/icons/hicolor/scalable/apps/io.github.luohoa97.Cordial.svg
