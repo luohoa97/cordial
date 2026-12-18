@@ -89,6 +89,18 @@ fn main() {
         pumps.push(tee(err, true, server.clone(), parser.clone()));
     }
 
+    // The development control socket (ADR-019), when asked for the way the
+    // Android runtime is asked: `CORDIAL_DEV_CONTROL=1`. It answers `info` so
+    // `tools/cordial-mcp.py` can find the process for `cordial_backtrace` and
+    // `cordial_debugger`; every other verb is refused by name, because there is
+    // no Cordial swapchain or input path in this runtime to read or drive. A
+    // refusal that says why is the point: an `ok` here would be a screenshot of
+    // nothing.
+    let devctl_path = dev_control_enabled().then(|| dir.join("devctl.sock"));
+    if let Some(path) = &devctl_path {
+        serve_devctl(path, child.id());
+    }
+
     let mut asked_at = None;
     let status = loop {
         match child.try_wait() {
@@ -120,6 +132,9 @@ fn main() {
         let _ = pump.join();
     }
     server.shut_down();
+    if let Some(path) = &devctl_path {
+        let _ = std::fs::remove_file(path);
+    }
     std::process::exit(status.code().unwrap_or(1));
 }
 
@@ -148,4 +163,37 @@ fn tee(source: impl std::io::Read + Send + 'static, to_stderr: bool, server: Arc
             raw.clear();
         }
     })
+}
+
+fn dev_control_enabled() -> bool {
+    matches!(std::env::var("CORDIAL_DEV_CONTROL").as_deref(), Ok(v) if v != "0" && !v.is_empty())
+}
+
+/// One line in, one line out on a Unix socket: `info` is answered, anything else
+/// is refused. Owner-only, like the Android runtime's.
+fn serve_devctl(path: &std::path::Path, pid: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::UnixListener;
+    let _ = std::fs::remove_file(path);
+    let Ok(listener) = UnixListener::bind(path) else {
+        eprintln!("cordial-rosemary: could not bind {}", path.display());
+        return;
+    };
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut line = String::new();
+            let mut reader = BufReader::new(&stream);
+            if reader.read_line(&mut line).is_err() {
+                continue;
+            }
+            let verb = line.split_whitespace().next().unwrap_or("");
+            let reply = match verb {
+                "info" => format!("ok pid={pid} runtime=rosemary state=running\n"),
+                other => format!("err {other:?} is not available in Cordial (rosemary): it has no Cordial frame or input path\n"),
+            };
+            let mut out = &stream;
+            let _ = out.write_all(reply.as_bytes());
+        }
+    });
 }

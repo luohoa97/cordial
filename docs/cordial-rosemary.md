@@ -80,3 +80,13 @@ name in the path `cordial --doctor` prints for Rosemary is the version.
 
 **Not measured:** none of this has run against a published release, because there
 is none yet. It was exercised against fixtures only.
+
+## Development control
+
+With `CORDIAL_DEV_CONTROL=1` (which `just dev` sets) Cordial (rosemary) opens a
+`devctl.sock` in its session directory. It answers `info`, which gives the
+process id, so the MCP's `cordial_backtrace` and `cordial_debugger` can attach to
+it. Screenshots, clicks and typing are refused by name: this runtime has no
+Cordial frame or input path to read or drive. Pass `--socket <path>` to
+`tools/cordial-mcp.py` to pick it, since it looks under `~/.local/share/cordial`
+by default. Not tried against a running Rosemary yet.
