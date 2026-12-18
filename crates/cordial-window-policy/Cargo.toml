@@ -1,0 +1,12 @@
+[package]
+name = "cordial-window-policy"
+description = "Pure decisions about a Cordial game window (pointer-lock surface, host chords) shared by every runtime's window host"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+# Permissive like cordial-protocol: Rosemary's host (GPL-3.0-only) depends on
+# this by git, and a GPL-3.0-or-later dependency would not fit it.
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/luohoa97/cordial"
+
+[dependencies]
