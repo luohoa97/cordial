@@ -16,9 +16,11 @@ and the .rpm and Arch ones compiled and ran the test suite again.
 ## Decision
 
 - **A push to a pull request cancels the run it replaces**, in every workflow.
-  Runs for main and for tags get a concurrency group of their own, named after
-  the run. They must not share one: GitHub drops a *pending* run when a newer
-  one joins its group, which is how v0.12.0 shipped without a Flatpak.
+  In `test` and Flatpak, runs for main and for tags get a concurrency group of
+  their own, named after the run. They must not share one: GitHub drops a
+  *pending* run when a newer one joins its group, which is how v0.12.0 shipped
+  without a Flatpak. Packaging groups by ref, as it did before, so a newer push
+  to main replaces an older packaging run.
 - **A pull request builds the packages it could break.** Source alone gets the
   x86-64 .deb, which proves the release build links, has its web view and
   respects the glibc floor. Touching `packaging/`, `third_party/`, `cmake/`,
