@@ -644,7 +644,7 @@ pub(crate) fn on_worker_reporting<T: Send + 'static, P: Send + 'static>(
     });
 }
 
-fn on_worker<T: Send + 'static>(
+pub(crate) fn on_worker<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
     then: impl Fn(T) + 'static,
 ) {

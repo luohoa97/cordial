@@ -1148,9 +1148,49 @@ fn build_audio_group(
     // own history argues against.
     let group = adw::PreferencesGroup::builder().title("Audio").build();
 
-    let sinks = audio_devices::sinks();
+    // **Listed off the GTK thread.** Enumerating devices connects to PipeWire,
+    // walks its registry and disconnects, once for outputs and once for inputs,
+    // and each connect waits up to three seconds for a session that is not
+    // answering (a Flatpak without the socket, a wedged daemon). Done inline,
+    // that was most of the stall before the Settings window first appeared.
+    // The rows exist straight away, insensitive, and are replaced when the
+    // lists arrive.
+    let placeholder_out = adw::ActionRow::builder()
+        .title("Output device")
+        .subtitle("Looking for audio devices\u{2026}")
+        .sensitive(false)
+        .build();
+    let placeholder_in = adw::ActionRow::builder()
+        .title("Microphone")
+        .subtitle("Looking for audio devices\u{2026}")
+        .sensitive(false)
+        .build();
+    group.add(&placeholder_out);
+    group.add(&placeholder_in);
+
+    let group_weak = group.downgrade();
+    crate::updater::on_worker(
+        || (audio_devices::sinks(), audio_devices::sources()),
+        move |(sinks, sources)| {
+            // The window may have been closed while PipeWire was thinking.
+            let Some(group) = group_weak.upgrade() else { return };
+            group.remove(&placeholder_out);
+            group.remove(&placeholder_in);
+            group.add(&build_output_row(&sinks, config.clone(), config_path.clone()));
+            group.add(&build_microphone_row(&sources, config.clone(), config_path.clone()));
+        },
+    );
+    group
+}
+
+/// The Output device row, built once the sink list has arrived.
+fn build_output_row(
+    sinks: &[audio_devices::Sink],
+    config: Rc<RefCell<ShellConfig>>,
+    config_path: Rc<PathBuf>,
+) -> gtk::Widget {
     let chosen = config.borrow().audio_output.clone();
-    let (labels, names) = output_picker_rows(&sinks, &chosen);
+    let (labels, names) = output_picker_rows(sinks, &chosen);
 
     // Nothing to choose between, and the reason is not the user's fault. An
     // empty list means no PipeWire session was reachable, which is the same
@@ -1167,8 +1207,7 @@ fn build_audio_group(
             .sensitive(false)
             .build();
         row.set_subtitle_lines(2);
-        group.add(&row);
-        return group;
+        return row.upcast();
     }
 
     let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
@@ -1207,9 +1246,7 @@ fn build_audio_group(
             persist(&config, &config_path);
         });
     }
-    group.add(&row);
-    group.add(&build_microphone_row(config, config_path));
-    group
+    row.upcast()
 }
 
 /// The Microphone row beside the output one: which input Roblox's voice chat
@@ -1221,12 +1258,12 @@ fn build_audio_group(
 /// registry and nothing else, which `audio_devices.rs` pins with a test, so
 /// opening Settings does not light the desktop's recording indicator.
 fn build_microphone_row(
+    sources: &[audio_devices::Source],
     config: Rc<RefCell<ShellConfig>>,
     config_path: Rc<PathBuf>,
 ) -> gtk::Widget {
-    let sources = audio_devices::sources();
     let chosen = config.borrow().audio_input.clone();
-    let (labels, names) = output_picker_rows(&sources, &chosen);
+    let (labels, names) = output_picker_rows(sources, &chosen);
 
     if sources.is_empty() {
         let row = adw::ActionRow::builder()
