@@ -184,7 +184,12 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
                 o.on_event = forward.clone();
                 o
             };
-            let opened = link::open_with_retry(&dir.dir, make, within, Duration::from_millis(200), || false);
+            // Stops retrying once the runtime has ended. With `|| false` a
+            // runtime that died before it ever listened kept this thread, and
+            // so the session and the profile lock it holds, alive for the whole
+            // `connect_within`: the launcher saw a game that would not finish
+            // ending and no crash page until the minute was up.
+            let opened = link::open_with_retry(&dir.dir, make, within, Duration::from_millis(200), || ended.load(std::sync::atomic::Ordering::SeqCst));
             match opened {
                 Ok(l) => {
                     let l = Arc::new(l);

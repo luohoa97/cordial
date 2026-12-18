@@ -146,3 +146,27 @@ fn a_launcher_hears_the_runtime_through_the_session_and_can_stop_it() {
     drop(runtime);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_runtime_that_ends_before_it_listens_ends_the_session_promptly() {
+    let root = std::env::temp_dir().join(format!("cordial-session-early-exit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let profile = root.join("profile");
+    std::fs::create_dir_all(&profile).unwrap();
+    std::env::set_var("XDG_DATA_HOME", root.join("data"));
+    std::env::set_var("CORDIAL_PLUGIN_DIR", root.join("plugins"));
+
+    let started = Instant::now();
+    let summary = run(Config {
+        profile,
+        command: vec!["true".into()],
+        expect_id: None,
+        exit_record: None,
+        connect_within: Duration::from_secs(30),
+        outer_dir: None,
+    })
+    .unwrap();
+    assert!(started.elapsed() < Duration::from_secs(10), "the session waited {:?} for a link to a runtime that had already exited", started.elapsed());
+    assert!(!summary.linked);
+    let _ = std::fs::remove_dir_all(&root);
+}
