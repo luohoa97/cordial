@@ -111,6 +111,7 @@ struct View {
     /// the view. The other way round as well would be a cycle nothing breaks.
     page: glib::WeakRef<adw::PreferencesPage>,
     config: Rc<RefCell<ShellConfig>>,
+    config_path: PathBuf,
     groups: RefCell<Vec<adw::PreferencesGroup>>,
     /// The Android runtime's row on the Runtimes group, and everything
     /// currently inside it, so a repopulate can take it out and put it back.
@@ -128,6 +129,7 @@ struct View {
 
 pub fn build_version_page(config: Rc<RefCell<ShellConfig>>, config_path: PathBuf) -> adw::PreferencesPage {
     let config_for_runtimes = config.clone();
+    let config_path_for_runtimes = config_path.clone();
     let page = adw::PreferencesPage::builder()
         .title("Version")
         // The name `open_on_start` addresses it by: `settings=version`.
@@ -168,6 +170,7 @@ pub fn build_version_page(config: Rc<RefCell<ShellConfig>>, config_path: PathBuf
     let view = Rc::new(View {
         page: page.downgrade(),
         config,
+        config_path,
         groups: RefCell::new(Vec::new()),
         android,
         android_rows: RefCell::new(Vec::new()),
@@ -181,7 +184,7 @@ pub fn build_version_page(config: Rc<RefCell<ShellConfig>>, config_path: PathBuf
     populate(&view);
     // Every other runtime that is here gets its row beside Android's. Android
     // keeps its own bespoke rows for now (pins, the mirror list).
-    for row in crate::runtime_versions::sections(config_for_runtimes, config_path) {
+    for row in crate::runtime_versions::sections(config_for_runtimes, config_path_for_runtimes) {
         runtimes.add(&row);
     }
 
@@ -533,6 +536,16 @@ fn connect_use(
         move || -> bool {
             match profile::set_pinned_version(&profile_dir, version.as_deref()) {
                 Ok(()) => {
+                    // A row in this runtime's list launches this runtime, whatever
+                    // the Settings picker said last: the button sits inside it.
+                    if let Some(view) = view.upgrade() {
+                        let changed = view.config.borrow_mut().game_runtime.take().is_some();
+                        if changed {
+                            if let Err(e) = crate::shell_config::save(&view.config_path, &view.config.borrow()) {
+                                eprintln!("shell: could not save the runtime choice: {e}");
+                            }
+                        }
+                    }
                     repopulate_soon(&view);
                     true
                 }
