@@ -8,7 +8,9 @@
 //! `docs/analysis/macos-runtime.md`), so the only integrity check there can be
 //! is the code signature, and [`codesign`] does not yet complete it.
 
+pub mod chain;
 pub mod codesign;
+mod der;
 mod extract;
 pub mod fetch;
 pub mod history;

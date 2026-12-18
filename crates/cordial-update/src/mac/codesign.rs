@@ -2,19 +2,19 @@
 //! it: where its code directory is, whom it names, and whether every page of
 //! the file hashes as the directory records.
 //!
-//! **This is not yet a verification, and the type says so.** A code directory is
-//! only evidence once the CMS signature over it chains to a root Cordial trusts,
-//! and that step is not written: [`Report::chain`] is [`Chain::NotChecked`] and
-//! [`Report::trusted`] is `false` whatever the pages say. Page hashes alone
-//! catch a damaged or truncated download and nothing more, because whoever can
-//! alter the bytes can alter the directory beside them. A caller that treated
-//! "pages match" as "Roblox signed this" would be the stub that lies
-//! (AGENTS.md), so there is no constructor that sets `trusted` yet.
+//! **Page hashes alone prove nothing about who made the file.** Whoever can
+//! alter the bytes can alter the directory beside them, so [`check_slice`]
+//! reports [`Chain::NotChecked`] and [`Report::trusted`] is `false` for it.
+//! [`verify_slice`] additionally checks the CMS signature over the directory
+//! against a pinned root and an expected team ([`super::chain`]) and is the only
+//! way to get a trusted report. A caller that treated "pages match" as "Roblox
+//! signed this" would be the stub that lies (AGENTS.md).
 //!
 //! The formats are Apple's published ones (`mach-o/loader.h`, `cs_blobs.h`);
 //! every integer in a signature blob is big-endian, in a Mach-O header it is the
 //! file's own order, little-endian for the x86-64 and arm64 slices that exist.
 
+use super::chain::{self, Signer, Trust};
 use sha2::{Digest, Sha256};
 use std::fmt;
 
@@ -23,7 +23,9 @@ const MH_MAGIC_64: u32 = 0xfeed_facf;
 const LC_CODE_SIGNATURE: u32 = 0x1d;
 const CSMAGIC_EMBEDDED_SIGNATURE: u32 = 0xfade_0cc0;
 const CSMAGIC_CODEDIRECTORY: u32 = 0xfade_0c02;
+const CSMAGIC_BLOBWRAPPER: u32 = 0xfade_0b01;
 const CSSLOT_CODEDIRECTORY: u32 = 0;
+const CSSLOT_CMS: u32 = 0x10000;
 /// `CS_HASHTYPE_SHA256`. SHA-1 directories exist for old systems and are not
 /// something to trust a new check to; a build that carries only one is refused.
 const HASH_SHA256: u8 = 2;
@@ -63,11 +65,11 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// Whether the signature's certificate chain was checked. Only one answer exists
-/// today, deliberately.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Whether the signature's certificate chain was checked, and what it showed.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Chain {
     NotChecked,
+    Verified(Signer),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -81,9 +83,13 @@ pub struct Report {
 }
 
 impl Report {
-    /// Always `false` until the CMS chain is verified. See the module comment.
+    /// True only when the chain verified to the pinned root, for the expected
+    /// team, and the directory's own team claim agrees with the signer's.
     pub fn trusted(&self) -> bool {
-        false
+        match (&self.chain, &self.team_id) {
+            (Chain::Verified(signer), Some(claimed)) => signer.team_id == *claimed,
+            _ => false,
+        }
     }
 }
 
@@ -124,9 +130,8 @@ fn c_string(b: &[u8], at: usize) -> Result<String, Error> {
     String::from_utf8(tail[..end].to_vec()).map_err(|_| Error::BadLayout("a non-UTF-8 identifier"))
 }
 
-/// Read the code directory of one 64-bit Mach-O slice and check every page of
-/// the slice against it.
-pub fn check_slice(slice: &[u8]) -> Result<Report, Error> {
+/// The embedded signature superblob of a 64-bit Mach-O slice.
+fn signature_blob(slice: &[u8]) -> Result<&[u8], Error> {
     if le32(slice, 0)? != MH_MAGIC_64 {
         return Err(Error::NotMachO);
     }
@@ -150,6 +155,43 @@ pub fn check_slice(slice: &[u8]) -> Result<Report, Error> {
     if be32(blob, 0)? != CSMAGIC_EMBEDDED_SIGNATURE {
         return Err(Error::BadLayout("not an embedded signature"));
     }
+    Ok(blob)
+}
+
+/// The slot `wanted` of a superblob, as the bytes from its start.
+fn slot(blob: &[u8], wanted: u32) -> Result<Option<&[u8]>, Error> {
+    let count = be32(blob, 8)? as usize;
+    for i in 0..count {
+        let (kind, at) = (be32(blob, 12 + i * 8)?, be32(blob, 16 + i * 8)? as usize);
+        if kind == wanted {
+            return blob.get(at..).map(Some).ok_or(Error::Truncated("a signature slot"));
+        }
+    }
+    Ok(None)
+}
+
+/// `(code directory blob, CMS DER)` of a slice: the two things the chain check
+/// compares. The directory is the whole blob, header included, because that is
+/// what the signer's messageDigest covers.
+pub fn signature_parts(slice: &[u8]) -> Result<(Vec<u8>, Vec<u8>), Error> {
+    let blob = signature_blob(slice)?;
+    let dir = slot(blob, CSSLOT_CODEDIRECTORY)?.ok_or(Error::NoCodeDirectory)?;
+    if be32(dir, 0)? != CSMAGIC_CODEDIRECTORY {
+        return Err(Error::BadLayout("the directory slot is not a code directory"));
+    }
+    let dir = dir.get(..be32(dir, 4)? as usize).ok_or(Error::Truncated("the code directory body"))?;
+    let wrapper = slot(blob, CSSLOT_CMS)?.ok_or(Error::Unsigned)?;
+    if be32(wrapper, 0)? != CSMAGIC_BLOBWRAPPER {
+        return Err(Error::BadLayout("the CMS slot is not a blob wrapper"));
+    }
+    let cms = wrapper.get(8..be32(wrapper, 4)? as usize).ok_or(Error::Truncated("the CMS blob"))?;
+    Ok((dir.to_vec(), cms.to_vec()))
+}
+
+/// Read the code directory of one 64-bit Mach-O slice and check every page of
+/// the slice against it.
+pub fn check_slice(slice: &[u8]) -> Result<Report, Error> {
+    let blob = signature_blob(slice)?;
     let count = be32(blob, 8)? as usize;
     let mut dir = None;
     for i in 0..count {
@@ -199,6 +241,34 @@ pub fn check_slice(slice: &[u8]) -> Result<Report, Error> {
         }
     }
     Ok(Report { identifier, team_id, pages_checked: n_code, chain: Chain::NotChecked })
+}
+
+/// Why [`verify_slice`] refused.
+#[derive(Debug, PartialEq, Eq)]
+pub enum VerifyError {
+    Layout(Error),
+    Signature(chain::Failure),
+}
+
+impl fmt::Display for VerifyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            VerifyError::Layout(e) => e.fmt(f),
+            VerifyError::Signature(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for VerifyError {}
+
+/// Page hashes plus the signature chain. The one entry point whose report can be
+/// trusted; anything else that unpacks a Player should go through it.
+pub fn verify_slice(slice: &[u8], trust: &Trust<'_>) -> Result<Report, VerifyError> {
+    let mut report = check_slice(slice).map_err(VerifyError::Layout)?;
+    let (directory, cms) = signature_parts(slice).map_err(VerifyError::Layout)?;
+    let signer = chain::verify_cms(&cms, &directory, trust).map_err(VerifyError::Signature)?;
+    report.chain = Chain::Verified(signer);
+    Ok(report)
 }
 
 #[cfg(test)]

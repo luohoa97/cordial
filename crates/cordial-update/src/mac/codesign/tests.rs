@@ -174,3 +174,32 @@ fn live_real_executable_hashes_as_its_directory_records() {
     println!("cpu {cpu:#x} {report:?}");
     assert!(!report.trusted());
 }
+
+#[test]
+fn trusted_needs_a_verified_chain_and_agreement_with_the_directory_s_own_claim() {
+    let signer = Signer { common_name: "x".into(), team_id: "TEAM000001".into(), signed_at: 20260101000000 };
+    let mut report = Report { identifier: "a".into(), team_id: Some("TEAM000001".into()), pages_checked: 1, chain: Chain::Verified(signer.clone()) };
+    assert!(report.trusted());
+    report.team_id = Some("TEAM000002".into());
+    assert!(!report.trusted(), "a directory naming another team than the signer is not trusted");
+    report.team_id = None;
+    assert!(!report.trusted());
+    report.team_id = Some("TEAM000001".into());
+    report.chain = Chain::NotChecked;
+    assert!(!report.trusted());
+}
+
+#[test]
+#[ignore = "needs the real Roblox Player executable, via CORDIAL_MAC_EXE"]
+fn live_verify_slice_trusts_the_real_player_and_refuses_it_for_another_team() {
+    let bytes = std::fs::read(std::env::var("CORDIAL_MAC_EXE").unwrap()).unwrap();
+    let slice = slice_for(&bytes, 0x0100_0007).unwrap();
+    let report = verify_slice(slice, &Trust::ROBLOX).expect("the real Player verifies");
+    assert!(report.trusted());
+    assert_eq!(report.identifier, "com.roblox.RobloxPlayer");
+    let other = Trust { team_id: "AAAAAAAAAA", ..Trust::ROBLOX };
+    assert!(verify_slice(slice, &other).is_err());
+    let mut damaged = slice.to_vec();
+    damaged[4096 * 3 + 5] ^= 1;
+    assert!(matches!(verify_slice(&damaged, &Trust::ROBLOX), Err(VerifyError::Layout(Error::PageMismatch { .. }))));
+}
