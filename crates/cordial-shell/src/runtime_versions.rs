@@ -93,6 +93,17 @@ fn section(runtime: Rc<dyn Runtime>) -> adw::ExpanderRow {
     let state =
         Rc::new(Section { runtime, row: row.clone(), rows: RefCell::new(Vec::new()), meter, meter_row, busy: RefCell::new(None), status });
     fill(&state);
+    // **The one strong reference to the section, and it has to exist.** Every
+    // handler holds a `Weak`, so with nothing holding the section it was
+    // dropped as this function returned and every button on the row silently
+    // did nothing. Held as data on the row, and released when the row is
+    // destroyed, because the section holds the row back.
+    unsafe {
+        row.set_data("cordial-section", state);
+    }
+    row.connect_destroy(|row| unsafe {
+        let _ = row.steal_data::<Rc<Section>>("cordial-section");
+    });
     row
 }
 
@@ -256,6 +267,7 @@ fn connect_use(row: &adw::ActionRow, play: &gtk::Button, build: Option<String>, 
 }
 
 fn start(state: &Rc<Section>) {
+    eprintln!("shell: download started for {}", state.runtime.title());
     let cancel = Arc::new(Cancel::new());
     *state.busy.borrow_mut() = Some(cancel.clone());
     state.meter_row.set_visible(true);
