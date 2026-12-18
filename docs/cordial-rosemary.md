@@ -90,6 +90,15 @@ own Android tuning flags are not sent. A name the engine does not know is
 ignored, as on Android. Two profiles started at once on the same build share
 that file, so start one at a time if their flags differ.
 
+## Asset overlays
+
+The overlay directory (`~/.config/cordial/overlay`, or `CORDIAL_OVERLAY`) works
+with Cordial (rosemary) as with Android: files under its `content/` and
+`ExtraContent/` replace the same files in the client. Cordial starts the client
+from a copy of its bundle built at each launch, so your downloaded build is
+never changed and removing the overlay restores everything. Overlays added by
+plugins are not applied under Rosemary yet.
+
 ## Development control
 
 With `CORDIAL_DEV_CONTROL=1` (which `just dev` sets) Cordial (rosemary) opens a

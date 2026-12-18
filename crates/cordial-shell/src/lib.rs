@@ -52,6 +52,7 @@ pub mod json_highlight;
 pub mod log_export;
 pub mod rosemary_flags;
 pub mod rosemary_login;
+pub mod rosemary_overlay;
 pub mod runtime_session;
 pub mod session_log;
 pub mod startup_watch;

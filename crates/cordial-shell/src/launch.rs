@@ -723,6 +723,19 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
         _ => {}
     }
 
+    // The user's asset overlay: the client is started from a staged copy of the
+    // bundle with the overlay laid over it, and the real bundle is not touched.
+    let staged_app: Option<PathBuf> = cordial_shell::rosemary_overlay::user_root().and_then(|root| {
+        match cordial_shell::rosemary_overlay::stage(app, &profile_dir, &root) {
+            Ok(staged) => staged,
+            Err(e) => {
+                println!("  shell: asset overlay not applied to the macOS client: {e}");
+                None
+            }
+        }
+    });
+    let app: &Path = staged_app.as_deref().unwrap_or(app);
+
     // FastFlags and the frame rate row, into the bundle the engine reads them
     // from. Only the count is printed.
     {

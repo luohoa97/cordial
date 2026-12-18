@@ -60,8 +60,13 @@ nothing. That is the stub that reports success.
   the profile's `flags.json` and the frame row are staged; Cordial's built-in
   Android flag set is not. The bundle is shared between profiles on one build,
   so two profiles launched together can read each other's file (INFERRED).
-- Still not done: GameMode registration from the session, asset overlays (a
-  staged bundle), audio device, and anything that needs Rosemary's window (pointer
+- The user's asset overlay reaches the macOS client by starting it from a
+  staged bundle (`rosemary_overlay.rs`): every file of the real bundle
+  hard-linked, the overlay's `content/` and `ExtraContent/` written over it.
+  The client logs the folder it reads (`setAssetFolder`), which is what is
+  measured; that it uses the overlaid file is INFERRED. Plugin overlays are
+  registered after the game starts and are not applied under Rosemary.
+- Still not done: GameMode registration from the session, audio device, and anything that needs Rosemary's window (pointer
   acceleration, background slowdown, controllers, text entry, recording).
 
 ## Reopen when
