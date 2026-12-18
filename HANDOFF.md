@@ -7,8 +7,10 @@ State of the repository when maintenance passed to
 ## Start here
 
 1. Read the Backlog notes below, then the open pull requests on GitHub.
-2. Rotate or replace the Cloudflare deploy token and the Discord webhook if you
-   do not want the previous owner's copies to keep working.
+2. The Cloudflare deploy token (scoped to one Cloudflare account, Workers only)
+   and the Discord webhook (release announcements) stay in the repository on
+   purpose. Anyone with write access can read them by editing a workflow, so
+   keep write access to people you trust.
 3. Read the repository settings notes in the last section.
 
 ## Backlog
