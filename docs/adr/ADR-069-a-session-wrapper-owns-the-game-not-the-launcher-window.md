@@ -1,8 +1,19 @@
-# ADR-067: A per-game session wrapper owns the plugin host, and the launcher window is only a window
+# ADR-069: A per-game session wrapper owns the plugin host, and the launcher window is only a window
 
-**Status:** proposed, 2026-12-18. Nothing here is built. Written after the
-maintainer's design discussion; it has not been reviewed by LimesKey, who owns
-[ADR-055](ADR-055-the-launcher-and-the-runtime-are-two-programs.md).
+**Status:** accepted, partially implemented, 2026-12-18. The ADR is numbered 069
+because ADR-067 went to the compiler caches while this was on a branch. Written
+after the maintainer's design discussion; it has not been reviewed by LimesKey,
+who owns [ADR-055](ADR-055-the-launcher-and-the-runtime-are-two-programs.md).
+
+**Built (in the Cordial (rosemary) release):** `cordial-session` hosts the
+plugins, serves `cordial.runtime/1` to the launcher and gives the runtime its
+own directory, republishes the runtime's events, passes `lifecycle.stop` on and
+writes `last-exit.json`. `spawn_rosemary` starts the game through it.
+
+**Not built:** the session is still the launcher's child, so quitting the
+launcher ends the game (no detach, no `setsid`, stdio still piped); Android does
+not go through the session; the wrapper has not been exercised live in the shell
+beyond its own tests.
 **Amends:** [ADR-055](ADR-055-the-launcher-and-the-runtime-are-two-programs.md) decision 2 (*where* the plugin host moves) and its "launcher crash" paragraph. [ADR-031](ADR-031-the-launcher-outlives-its-window.md)'s remaining open item (the piped stdout) is closed by this design instead of by the log-file sketch it left.
 **Related:** [ADR-003](ADR-003-plugin-isolation.md), [ADR-007](ADR-007-host-resources-are-brokered.md), [ADR-012](ADR-012-profiles-and-instances.md), [ADR-038](ADR-038-plugin-hot-swap.md), [ADR-050](ADR-050-other-runtimes-are-launched-not-built.md), [ADR-052](ADR-052-the-runtime-spec.md), `cordial-rosemary` (PR #177)
 
