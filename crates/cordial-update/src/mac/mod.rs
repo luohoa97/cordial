@@ -10,6 +10,8 @@
 
 pub mod codesign;
 mod extract;
+pub mod fetch;
+pub mod history;
 
 pub use extract::{extract_app, ExtractError};
 
@@ -57,6 +59,12 @@ pub fn latest_player() -> Result<ClientVersion, Unreachable> {
     parse_client_version(&crate::http::get_json(&url)?, &url)
 }
 
+/// The CDN's published build log for macOS, [`history`] reads it.
+pub fn deploy_history() -> Result<Vec<history::Entry>, Unreachable> {
+    let url = format!("https://{ARCHIVE_HOST}/mac/DeployHistory.txt");
+    Ok(history::parse(&crate::http::get_text(&url)?))
+}
+
 /// The archive's URL for `upload`, or `None` if the key is not one the CDN
 /// serves.
 pub fn archive_url(upload: &str) -> Option<String> {
@@ -67,6 +75,37 @@ pub fn archive_url(upload: &str) -> Option<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Needs the network; `cargo test -p cordial-update -- --ignored mac::live`.
+    #[test]
+    #[ignore = "reaches Roblox's CDN"]
+    fn live_version_and_history_answer_in_the_shape_this_module_reads() {
+        let v = latest_player().expect("the version endpoint answers and parses");
+        assert!(archive_url(&v.upload).is_some());
+        let history = deploy_history().expect("the history parses");
+        assert!(history.iter().any(|e| !e.studio && e.version == v.version), "the current build is in the history");
+    }
+
+    /// Downloads the whole current Player (about 166 MB) into `$CORDIAL_MAC_LIVE_DIR`
+    /// and unpacks it, to exercise [`fetch::fetch_archive`] and [`extract_app`] on
+    /// the real thing. The directory is the caller's to delete afterwards.
+    #[test]
+    #[ignore = "downloads about 166 MB from Roblox's CDN"]
+    fn live_download_and_unpack() {
+        let dir = std::path::PathBuf::from(std::env::var("CORDIAL_MAC_LIVE_DIR").expect("set CORDIAL_MAC_LIVE_DIR"));
+        let v = latest_player().unwrap();
+        let mut last = 0;
+        let zip = fetch::fetch_archive(&v, &dir, &crate::provider::Cancel::new(), &mut |n, total| {
+            if n / (32 << 20) != last / (32 << 20) {
+                println!("  {n} / {total:?}");
+            }
+            last = n;
+        })
+        .expect("the archive downloads");
+        println!("archive: {} bytes", std::fs::metadata(&zip).unwrap().len());
+        let app = extract_app(&zip, &dir.join("unpacked")).expect("the archive unpacks safely");
+        println!("app: {}", app.display());
+    }
 
     #[test]
     fn the_answer_shape_seen_from_the_endpoint_parses() {

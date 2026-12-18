@@ -161,3 +161,16 @@ fn a_universal_file_is_searched_for_its_slice() {
     assert_eq!(slice_for(&fat, 0x0100_000c), Err(Error::NoSuchSlice(0x0100_000c)));
     assert_eq!(slice_for(&thin, 0x0100_0007).unwrap().len(), thin.len());
 }
+
+/// Against a real unpacked Player, never committed: set `CORDIAL_MAC_EXE` to its
+/// `Contents/MacOS/RobloxPlayer`.
+#[test]
+#[ignore = "needs a downloaded Roblox Player"]
+fn live_real_executable_hashes_as_its_directory_records() {
+    let path = std::env::var("CORDIAL_MAC_EXE").expect("set CORDIAL_MAC_EXE");
+    let file = std::fs::read(path).unwrap();
+    let cpu = u32::from_le_bytes(file[4..8].try_into().unwrap());
+    let report = check_slice(slice_for(&file, cpu).unwrap()).expect("every page hashes as recorded");
+    println!("cpu {cpu:#x} {report:?}");
+    assert!(!report.trusted());
+}
