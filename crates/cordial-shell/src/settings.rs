@@ -3564,7 +3564,6 @@ const ROSEMARY_UNSUPPORTED: &[(&str, &str)] = &[
     ("Renderer", "Cordial (rosemary) translates Metal itself, so there is no backend to choose."),
     ("Graphics optimisation", "Tunes the Android phone build."),
     ("Frame pacing", "Handled inside Rosemary."),
-    ("Frame rate limit", "Not passed to the macOS client yet."),
     ("Controllers", "Rosemary handles controllers itself."),
     ("Record gameplay", "Recording reads Cordial's own frame, which Rosemary does not have."),
     ("Record sound too", "Recording reads Cordial's own frame, which Rosemary does not have."),

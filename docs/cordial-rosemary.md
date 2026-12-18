@@ -81,6 +81,15 @@ name in the path `cordial --doctor` prints for Rosemary is the version.
 **Not measured:** none of this has run against a published release, because there
 is none yet. It was exercised against fixtures only.
 
+## FastFlags and frame rate limit
+
+**Settings → FastFlags** and the frame rate limit apply to Cordial (rosemary).
+At each launch Cordial writes your profile's `flags.json`, plus the frame rate
+cap if you chose one, into the macOS client's `ClientAppSettings.json`. Cordial's
+own Android tuning flags are not sent. A name the engine does not know is
+ignored, as on Android. Two profiles started at once on the same build share
+that file, so start one at a time if their flags differ.
+
 ## Development control
 
 With `CORDIAL_DEV_CONTROL=1` (which `just dev` sets) Cordial (rosemary) opens a

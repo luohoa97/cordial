@@ -723,6 +723,17 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
         _ => {}
     }
 
+    // FastFlags and the frame rate row, into the bundle the engine reads them
+    // from. Only the count is printed.
+    {
+        let config = shell_config::load(&shell_config::path());
+        match cordial_shell::rosemary_flags::stage(app, &profile_dir, config.frame_rate_limit) {
+            Ok(0) => {}
+            Ok(n) => println!("  shell: handed {n} FastFlag(s) to the macOS client"),
+            Err(e) => println!("  shell: FastFlags not handed to the macOS client: {e}"),
+        }
+    }
+
     // Through `cordial-session` when it is installed (ADR-070): it owns the
     // plugins for this game and serves the launcher in `session`'s directory,
     // giving the runtime a directory of its own. Without it the runtime is
