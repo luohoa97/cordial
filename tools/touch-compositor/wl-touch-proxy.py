@@ -35,6 +35,7 @@ Commands (one line each, answered with one line):
     up [ID]                     it lifts, then frame
     cancel                      the compositor takes the sequence over
     tap X Y [TARGET] [MS]       down, hold for MS (default 80), up
+    addtouch                    with --touch-later: the touchscreen is plugged in now
 TARGET is `canvas` (the first subsurface the client created, which for Cordial
 is the engine's), `toplevel` (that subsurface's parent), or a numeric object id.
 X and Y are surface-local pixels.
@@ -124,7 +125,17 @@ class Connection:
         self.last_attach = {}                 # wl_surface -> buffer id of its latest attach (0 = none)
         self.serial = 0x40000000
         self.rewritten_caps = 0
+        self.seat_caps = {}                   # wl_seat id -> capabilities as last sent to the client
+        self.touch_added = False              # --touch-later: `addtouch` has run for this connection
         self.t0 = time.monotonic()
+
+    def run(self, direction):
+        # However it ends. A direction that died on an exception used to leave
+        # the other one open, and the dead client's window up in the compositor.
+        try:
+            direction()
+        finally:
+            self.close()
 
     # ---- client -> server
     def c2s(self):
@@ -192,7 +203,6 @@ class Connection:
                     p.fds = []
             except OSError:
                 break
-        self.close()
 
     # ---- server -> client
     def s2c(self):
@@ -210,9 +220,15 @@ class Connection:
                 if obj == WL_DISPLAY and op == 1 and struct.unpack("=I", payload)[0] in self.shadows:
                     self.shadows.discard(struct.unpack("=I", payload)[0])   # delete_id
                     continue
+                if obj == WL_DISPLAY and op == 1:
+                    # Before the client sees it, so before it can reuse the id.
+                    self.forget(struct.unpack("=I", payload)[0])
                 if obj in self.seats and op == 0 and len(payload) == 4:   # capabilities
                     (caps,) = struct.unpack("=I", payload)
-                    if not caps & SEAT_CAPS_TOUCH:
+                    if not caps & SEAT_CAPS_TOUCH and self.proxy.touch_later and not self.touch_added:
+                        self.seat_caps[obj] = caps
+                        log(f"conn {self.number}: wl_seat@{obj}.capabilities {caps}, passed through (--touch-later)")
+                    elif not caps & SEAT_CAPS_TOUCH:
                         self.rewritten_caps += 1
                         payload = struct.pack("=I", caps | SEAT_CAPS_TOUCH)
                         log(f"conn {self.number}: wl_seat@{obj}.capabilities {caps} -> {caps | SEAT_CAPS_TOUCH}")
@@ -224,7 +240,32 @@ class Connection:
                     p.fds = []
             except OSError:
                 break
-        self.close()
+
+    def forget(self, dead):
+        """The server freed this id and the client may give it to something
+        else. GTK 4.24 destroys its wl_registry (wl_fixes) and did exactly
+        that: the new object's first request was parsed as a bind, which
+        killed the thread and hung the client at startup."""
+        self.registry.discard(dead)
+        self.iface.pop(dead, None)
+        self.seats.discard(dead)
+        self.seat_caps.pop(dead, None)
+        self.cursor_surfaces.discard(dead)
+        self.last_attach.pop(dead, None)
+        self.surfaces = [s for s in self.surfaces if s != dead]
+        self.subsurfaces = [p for p in self.subsurfaces if dead not in p]
+        # Kept in place as a hole, because --trace-cursor numbers them by order.
+        self.pointers = [None if p == dead else p for p in self.pointers]
+
+    def add_touch(self):
+        """A later `wl_seat.capabilities` with the touch bit, as a compositor
+        sends when a touchscreen is plugged in after the client bound the seat."""
+        self.touch_added = True
+        for seat, caps in self.seat_caps.items():
+            self.rewritten_caps += 1
+            self.to_client(struct.pack("=III", seat, (12 << 16) | 0, caps | SEAT_CAPS_TOUCH))
+            log(f"conn {self.number}: wl_seat@{seat}.capabilities {caps} -> {caps | SEAT_CAPS_TOUCH} (addtouch)")
+        return len(self.seat_caps)
 
     def to_client(self, data):
         with self.client_lock:
@@ -285,8 +326,9 @@ class Connection:
 
 
 class Proxy:
-    def __init__(self, upstream_path, listen_path, trace_cursor=False):
+    def __init__(self, upstream_path, listen_path, trace_cursor=False, touch_later=False):
         self.trace_cursor = trace_cursor
+        self.touch_later = touch_later
         self.upstream_path = upstream_path
         self.conns = []
         self.lock = threading.Lock()
@@ -308,8 +350,8 @@ class Proxy:
                 conn = Connection(self, client, up, self.count)
                 self.conns.append(conn)
             log(f"connection {conn.number} opened")
-            threading.Thread(target=conn.c2s, daemon=True).start()
-            threading.Thread(target=conn.s2c, daemon=True).start()
+            threading.Thread(target=conn.run, args=(conn.c2s,), daemon=True).start()
+            threading.Thread(target=conn.run, args=(conn.s2c,), daemon=True).start()
 
     def drop(self, conn):
         with self.lock:
@@ -331,6 +373,8 @@ class Proxy:
                     f"conn{c.number} touch_objects={sorted(c.touches)} seats={sorted(c.seats)} "
                     f"subsurfaces={c.subsurfaces} caps_rewritten={c.rewritten_caps}"
                     for c in everyone) or "no connections"
+            if cmd == "addtouch":
+                return f"ok seats={sum(c.add_touch() for c in everyone)}"
             if not conns:
                 return "err no client has bound a wl_touch yet"
             if cmd == "down":
@@ -389,6 +433,8 @@ def main():
     s.add_argument("--control", default="/tmp/cordial-touch-proxy.sock")
     s.add_argument("--trace-cursor", action="store_true",
                    help="log every wl_pointer.set_cursor the client sends (pointer #0 is GTK's, #1 Cordial's)")
+    s.add_argument("--touch-later", action="store_true",
+                   help="pass the seat's capabilities through until the `addtouch` command, to test a hotplug")
     c = sub.add_parser("send")
     c.add_argument("sock")
     c.add_argument("words", nargs="+")
@@ -405,7 +451,7 @@ def main():
     if not args.upstream:
         sys.exit("no --upstream and no $WAYLAND_DISPLAY")
     up = args.upstream if os.path.isabs(args.upstream) else os.path.join(rt, args.upstream)
-    proxy = Proxy(up, os.path.join(rt, args.listen), args.trace_cursor)
+    proxy = Proxy(up, os.path.join(rt, args.listen), args.trace_cursor, args.touch_later)
     threading.Thread(target=control_server, args=(proxy, args.control), daemon=True).start()
     try:
         proxy.serve()

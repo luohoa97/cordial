@@ -602,13 +602,13 @@ unsafe extern "C" fn seat_capabilities(_data: *mut c_void, seat: *mut c_void, ca
     let Some(w) = current() else { return };
     if caps & WL_SEAT_CAPABILITY_TOUCH != 0 {
         w.bind_touch();
-        // Reported for consistency and not because anything reads it: the
-        // engine took `isTouchDevice` during startup and this build exposes no
-        // native by which a platform revises it. Said plainly here rather than
-        // left to be discovered -- a touchscreen plugged in now works as an
-        // input device and is invisible as a declared one. See
-        // `input::report_touchscreen`.
-        super::input::report_touchscreen(true);
+        // Deliberately not `input::report_touchscreen(true)`, which this used
+        // to call for consistency. The engine took `isTouchDevice` during
+        // startup and this build exposes no native by which a platform revises
+        // it, so it still believes there is no touchscreen. The join seed
+        // follows what the engine was told: with the call, it stopped hovering
+        // while the engine went on waiting for input, and Bee Swarm Simulator
+        // stayed on "Loading..." (3 of 3, docs/analysis/movement-keys.md).
     }
     // A withdrawn touch capability leaves the `wl_touch` object in place, and
     // that is a stated limit rather than a considered release policy:
