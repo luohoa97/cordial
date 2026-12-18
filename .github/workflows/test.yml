@@ -44,13 +44,6 @@ concurrency:
 
 # Tests read the tree and nothing else. Without this block the token takes
 # the repository default, which an admin can raise without touching a workflow.
-# A newer push to the same branch or pull request makes the older run pointless,
-# and each one holds runners other people's checks are waiting for. Tags get
-# their own group, so a release is never cancelled by a branch push.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 permissions:
   contents: read
 

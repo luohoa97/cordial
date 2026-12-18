@@ -1,5 +1,5 @@
 //! The session's own `cordial.runtime/1` server, which the launcher connects to
-//! in place of the runtime's (ADR-069 decision 5).
+//! in place of the runtime's (ADR-070 decision 5).
 //!
 //! **The launcher needs one codec and no new verbs**, so this is the protocol
 //! the runtime speaks, re-served: the events the session heard from the runtime

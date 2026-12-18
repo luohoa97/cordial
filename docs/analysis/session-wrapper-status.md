@@ -1,6 +1,6 @@
 # cordial-session: what is built and what is not
 
-Status of ADR-069 (PR 180) as of this branch. Read it before wiring the
+Status of ADR-070 (PR 180) as of this branch. Read it before wiring the
 launcher.
 
 ## Built, and run

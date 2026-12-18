@@ -794,7 +794,7 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
         _ => {}
     }
 
-    // Through `cordial-session` when it is installed (ADR-069): it owns the
+    // Through `cordial-session` when it is installed (ADR-070): it owns the
     // plugins for this game and serves the launcher in `session`'s directory,
     // giving the runtime a directory of its own. Without it the runtime is
     // started directly, as before, and plugins do not run.

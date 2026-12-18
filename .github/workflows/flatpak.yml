@@ -225,13 +225,6 @@ env:
   # build" below also writes it to a file build.rs reads.
   CORDIAL_OFFICIAL_BUILD: ${{ github.repository }}
 
-# A newer push to the same branch or pull request makes the older run pointless,
-# and each one holds runners other people's checks are waiting for. Tags get
-# their own group, so a release is never cancelled by a branch push.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   build:
     name: build (${{ matrix.runner }})

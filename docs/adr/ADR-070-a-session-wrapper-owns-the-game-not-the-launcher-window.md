@@ -1,7 +1,7 @@
-# ADR-069: A per-game session wrapper owns the plugin host, and the launcher window is only a window
+# ADR-070: A per-game session wrapper owns the plugin host, and the launcher window is only a window
 
-**Status:** accepted, partially implemented, 2026-12-18. The ADR is numbered 069
-because ADR-067 went to the compiler caches while this was on a branch. Written
+**Status:** accepted, partially implemented, 2026-12-18. The ADR is numbered 070
+because 067 and 069 were taken on main while this was on a branch. Written
 after the maintainer's design discussion; it has not been reviewed by LimesKey,
 who owns [ADR-055](ADR-055-the-launcher-and-the-runtime-are-two-programs.md).
 
