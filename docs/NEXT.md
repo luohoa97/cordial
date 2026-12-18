@@ -40,6 +40,39 @@ invocations and 106 of 106 native objects hit). The edit loop is unchanged by
 design — sccache passes incremental compilations through without caching them.
 See [ADR-067](adr/ADR-067-compiler-caches-are-launchers-not-a-build-requirement.md).
 
+## #122: overlapping Home tiles are a decimal comma reaching the engine, 2026-11-09
+
+Reproduced on CachyOS, GNOME Wayland, Intel Arc 140V, Roblox 2.742.0.1059, the
+0.34.1 `.pkg.tar.zst`, `LANG=es_ES.UTF-8` and an empty `flags.json`. The second
+row of "Recommended for You" drew over the first.
+
+The same binary and profile with `LC_NUMERIC=C` drew the grid correctly. With
+the fix built, `cordial-run` drew it correctly in all 5 launches that reached
+Home (3 with the session's locale, 2 with `LC_ALL=es_ES.UTF-8`), against 2 of 2
+broken for the package alternated between them. `cordial-run` now takes the
+user's locale once, before the engine has a thread, and stops GTK re-applying it
+when the window opens. Which libc call the layout goes through is `INFERRED`:
+nothing looked inside the engine.
+
+**Only `LC_CTYPE` and `LC_MESSAGES` are the user's; every other category stays
+C.** Those launches were of a build that reset `LC_NUMERIC` alone, which left
+`strftime`, another libc call the engine imports, writing `sáb, 06 dic 2025`
+under `es_ES`. That was measured in a standalone GTK program, not in the client,
+and whether the engine builds a date that way is `INFERRED`. Still open: under
+`tr_TR`, `LC_CTYPE` makes `strcasecmp("ID", "id")` non-zero.
+
+**`FFlagUIGpuGradient` is not what this was on this machine.** It was never set
+here. It may still matter for a build or GPU not measured here; the reports on
+#122 that it helped or did not are unexplained by this. Nor is "Flatpak against
+native" the distinction: the same symptom was reported from the Flatpak, and
+whether a given runtime has the user's locale is `INFERRED`.
+
+**The `SIGBUS` seen while measuring this is older and is not this fix.** Killing
+a client and relaunching at once crashed with a write to an empty
+`LocalStorage/memProfStorage<previous pid>.json`, the killed client's own file:
+2 of 7 relaunches of the fixed build and 1 of 10 of the unfixed 0.34.1 package.
+Only reached by killing the client; not investigated further.
+
 ## #92: two startup regimes, a stall that is Cordial's own sleep, and the freeze's window, 2026-10-16
 
 Fourteen signed-in launches of `CordialTest` (Roblox 2.742.0.1059, nested headless
