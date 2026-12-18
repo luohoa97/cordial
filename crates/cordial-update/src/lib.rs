@@ -82,6 +82,7 @@ pub mod deno;
 pub mod download;
 pub mod engine;
 pub mod install;
+pub mod mac;
 pub mod metered;
 pub mod provider;
 pub mod quest;
