@@ -389,3 +389,15 @@ fn base64_decoding_matches_the_encoder_and_refuses_junk() {
     }
     assert!(b64_decode("a*b").is_none());
 }
+
+#[test]
+fn a_missing_stamp_is_stale_and_a_fresh_one_is_not() {
+    let dir = std::env::temp_dir().join(format!("cordial-stamp-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let stamp = dir.join("last-checked");
+    assert!(stale(&stamp, std::time::Duration::from_secs(60)));
+    std::fs::write(&stamp, b"").unwrap();
+    assert!(!stale(&stamp, std::time::Duration::from_secs(60)));
+    assert!(stale(&stamp, std::time::Duration::ZERO));
+    let _ = std::fs::remove_dir_all(&dir);
+}

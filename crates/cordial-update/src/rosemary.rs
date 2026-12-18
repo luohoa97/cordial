@@ -770,5 +770,42 @@ pub fn ensure(
     }
 }
 
+/// File whose modification time is the last time the managed copy asked the
+/// release API whether it was current.
+const CHECKED_FILE: &str = "last-checked";
+
+/// Whether `stamp` is missing or older than `max_age`.
+fn stale(stamp: &Path, max_age: std::time::Duration) -> bool {
+    match std::fs::metadata(stamp).and_then(|m| m.modified()) {
+        Ok(at) => at.elapsed().map(|age| age >= max_age).unwrap_or(false),
+        Err(_) => true,
+    }
+}
+
+/// Bring a Cordial-managed Rosemary up to the fork's latest release, at most
+/// once per `max_age`, and say so in the return value; `None` when there is
+/// nothing to do.
+///
+/// Not run for a Rosemary the user pointed at (`CORDIAL_ROSEMARY`, or one on
+/// `PATH` with no managed copy), because that one is theirs, and not on a
+/// connection treated as metered, because ADR-015 rules out downloads nobody
+/// asked for there. The stamp is written after a failed attempt as well, so an
+/// unreachable API is asked once an interval and not on every launch.
+pub fn refresh_if_stale(max_age: std::time::Duration) -> Option<Result<Installed, String>> {
+    if std::env::var_os("CORDIAL_ROSEMARY").is_some_and(|p| !p.is_empty()) || !fetchable() {
+        return None;
+    }
+    let root = root();
+    current_version(&root)?;
+    let stamp = root.join(CHECKED_FILE);
+    if !stale(&stamp, max_age) || crate::metered::current().is_metered() {
+        return None;
+    }
+    let cancel = Cancel::new();
+    let result = ensure_live(&cancel, &mut |_| {});
+    let _ = std::fs::write(&stamp, b"");
+    Some(result)
+}
+
 #[cfg(test)]
 mod tests;

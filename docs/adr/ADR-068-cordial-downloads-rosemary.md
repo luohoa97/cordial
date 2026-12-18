@@ -31,6 +31,12 @@ GitHub build-provenance bundle per AppImage, and a merged `SHA256SUMS`.
    explicit variable is final: a wrong path is not quietly replaced. Nothing is
    fetched when any of the three supplies one, so a user who built their own is
    never overridden.
+   **Updates (added with 0.35.2):** when the managed copy is the one in use,
+   the shell asks the release API at most every twelve hours, off the GTK
+   thread, and installs a newer release the same way. Not when `CORDIAL_ROSEMARY`
+   is set, and not on a connection treated as metered (ADR-015). A failed check
+   still counts as a check, so an unreachable API is asked once an interval.
+   Not run against a real release yet; the interval logic has a unit test.
 4. **The checks, in order, all before the file is made executable:** the
    download is the size the release lists; its SHA-256 equals its line in the
    release's `SHA256SUMS` (a name with a path in it makes the whole file

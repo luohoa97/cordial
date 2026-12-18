@@ -405,6 +405,17 @@ pub fn build(
     let update_button = updater::header_button(&window, config.clone());
     host.header().pack_end(&update_button);
 
+    // A Rosemary Cordial downloaded follows the fork's latest release, checked
+    // at most twice a day and off the GTK thread (ADR-068). One the user chose
+    // is left alone.
+    std::thread::spawn(|| {
+        match cordial_update::rosemary::refresh_if_stale(std::time::Duration::from_secs(12 * 3600)) {
+            Some(Ok(got)) => println!("  shell: {}", got.summary()),
+            Some(Err(why)) => println!("  shell: could not check Rosemary for an update: {why}"),
+            None => {}
+        }
+    });
+
     // ADR-054, decision 4. Sober's build was just copied into Cordial's store
     // by the migration, and from here its updates move when Cordial's Updates
     // run -- which does not download unasked on a metered connection (ADR-015)
