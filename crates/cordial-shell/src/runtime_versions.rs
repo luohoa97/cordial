@@ -51,6 +51,8 @@ pub trait Runtime {
     fn builds(&self) -> Vec<Build>;
     /// Subtitle of the Latest row, `None` for no such row.
     fn latest(&self) -> Option<String>;
+    /// What the empty list says, in the same row Android uses for it.
+    fn empty_hint(&self) -> String;
     /// Make `build` (or Latest, for `None`) what Play runs, and make this the
     /// runtime Play uses. Saved before it returns.
     fn choose(&self, build: Option<&str>) -> Result<(), String>;
@@ -141,6 +143,12 @@ fn fill(state: &Rc<Section>) {
         follow.add_suffix(&play);
         connect_use(&follow, &play, None, &weak);
         add(state, &follow);
+    }
+
+    if builds.is_empty() {
+        let row = adw::ActionRow::builder().title("No builds kept yet").subtitle(state.runtime.empty_hint()).build();
+        row.set_subtitle_lines(3);
+        add(state, &row);
     }
 
     for build in &builds {
@@ -252,7 +260,8 @@ fn start(state: &Rc<Section>) {
     *state.busy.borrow_mut() = Some(cancel.clone());
     state.meter_row.set_visible(true);
     state.meter.start();
-    fill(state);
+    // Later, not now: this runs inside the click on a button `fill` removes.
+    glib_idle(state);
 
     let runtime = state.runtime.clone();
     let (meter, finished, weak) = (state.meter.clone(), state.meter.clone(), Rc::downgrade(state));
@@ -263,7 +272,10 @@ fn start(state: &Rc<Section>) {
         move |outcome: Result<String, String>| {
             match outcome {
                 Ok(id) => finished.finish(&id),
-                Err(why) => finished.failed(&why),
+                Err(why) => {
+                    eprintln!("shell: download failed: {why}");
+                    finished.failed(&why)
+                }
             }
             if let Some(state) = weak.upgrade() {
                 *state.busy.borrow_mut() = None;
@@ -322,8 +334,12 @@ impl Runtime for Rosemary {
         let root = cordial_update::store::macos_root();
         Some(match cordial_update::mac::install::kept(&root).last() {
             Some(upload) => format!("Roblox macOS {upload}, and newer builds as they are downloaded"),
-            None => "Nothing is kept yet; Play needs a build. Download one below.".into(),
+            None => "The newest build Cordial has, and newer builds as they are downloaded".into(),
         })
+    }
+
+    fn empty_hint(&self) -> String {
+        "Cordial keeps a build here once you download one with the row below. Roblox only serves its current macOS build.".into()
     }
 
     fn choose(&self, build: Option<&str>) -> Result<(), String> {
