@@ -163,6 +163,14 @@ permissions:
 #
 # `timeout-minutes: 45` on the build job stays, but it is no longer load-bearing
 # for the queue: a stuck build cannot hold a group it is not in.
+#
+# **The group below is not that one coming back.** It exists so that a push to
+# a pull request cancels the run for the commit it replaced. Every other run,
+# main and tags included, is alone in a group named after its own run ID, so
+# nothing can displace it. Why: ADR-069.
+concurrency:
+  group: flatpak-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 # **Matrixed over x86_64 and aarch64 since 2026-09-23, and this is the one part
 # of that change genuinely unverified end to end.** flatpak-builder builds for
@@ -272,16 +280,6 @@ jobs:
       # `$ARCH` / `${{ env.ARCH }}` without re-deriving it.
       - name: Read this runner's architecture the way OSTree spells it
         run: echo "ARCH=$(uname -m)" >> "$GITHUB_ENV"
-
-      # The runner ships with about 25 GB free and a lot of it is Android SDKs
-      # and dotnet nobody here needs. The Flatpak build carries the runtime, the
-      # SDK, two SDK extensions, a full cargo target directory and an OSTree
-      # repository at once. INFERRED that this is necessary — if the build has
-      # room to spare, delete this step rather than leaving a cargo-cult in it.
-      - name: Reclaim runner disk
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
-          df -h /
 
       # From the Flatpak project's own PPA, not Ubuntu's archive. The manifest
       # grants `--device=input`, which `flatpak build-finish` only accepts from
@@ -448,6 +446,9 @@ jobs:
                    --gpg-sign="${{ secrets.FLATPAK_GPG_KEY_ID }}")
           fi
           flatpak-builder "${args[@]}" build "$MANIFEST"
+          # Nothing deletes the runner's own SDKs to make room for this; if it
+          # ever runs out, this is the number to look at.
+          df -h /
 
       # `[profile.release] debug = true`, deliberately — the runtime is useless
       # to debug without symbols. Measured on a local build: cordial-run is

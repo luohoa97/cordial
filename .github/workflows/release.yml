@@ -1,6 +1,6 @@
 # Native packages: AppImage, .deb, .rpm and an Arch package, built on every
-# push and pull request that could break them and attached to the GitHub
-# release on every tag.
+# push that could break them and attached to the GitHub release on every tag. A
+# pull request builds the ones it could break: see the `scope` job.
 #
 # Why this exists at all, in one sentence: seven releases and zero downloadable
 # assets, because the only install route Cordial had was
@@ -136,9 +136,44 @@ concurrency:
 # rpm and makepkg legs are INFERRED to pass it through to cargo.
 env:
   CORDIAL_OFFICIAL_BUILD: ${{ github.repository }}
+  # 'true' off main and off a tag. The .rpm and Arch jobs then leave the test
+  # suite to test.yml, which runs it on the same commit. Why: ADR-069.
+  QUICK: ${{ github.ref != 'refs/heads/main' && github.ref_type != 'tag' }}
 
 jobs:
+  # Does this run need every package? A pull request that only edits source
+  # gets the x86-64 .deb, which still proves that a release build links, has
+  # its web view and stays under the glibc floor; test.yml covers aarch64.
+  # One that can change how a package is built gets all seven, as main, tags
+  # and manual runs always do.
+  scope:
+    name: Which packages?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      full: ${{ steps.files.outputs.full }}
+    steps:
+      - id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          full=true
+          if [ -n "$PR" ]; then
+            files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" \
+              --jq '.[] | .filename, (.previous_filename // empty)')
+            grep -E '^(packaging/|third_party/|cmake/|Cargo\.lock$|\.github/workflows/release\.yml$)|(^|/)(Cargo\.toml|build\.rs|CMakeLists\.txt)$' \
+              <<<"$files" || full=false
+          fi
+          echo "every package: $full"
+          echo "full=$full" >> "$GITHUB_OUTPUT"
+
   appimage:
+    needs: scope
+    if: needs.scope.outputs.full == 'true'
     # **Not Fedora, since ADR-032.** Fedora 44's glibc is 2.43, four minor
     # versions past the 2.39 floor `check-glibc-floor.sh` declares, and glibc
     # is backward compatible only -- so everything this job bundled came out
@@ -285,14 +320,14 @@ jobs:
     # green end to end. That is the only thing keeping it here -- not the
     # dependency floor, which no longer excludes the LTS. See ADR-032.
     name: .deb (Ubuntu 25.10, ${{ matrix.arch }})
+    needs: scope
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: x86_64
-            runner: ubuntu-latest
-          - arch: aarch64
-            runner: ubuntu-24.04-arm
+        include: >-
+          ${{ fromJSON(needs.scope.outputs.full == 'true'
+          && '[{"arch":"x86_64","runner":"ubuntu-latest"},{"arch":"aarch64","runner":"ubuntu-24.04-arm"}]'
+          || '[{"arch":"x86_64","runner":"ubuntu-latest"}]') }}
     runs-on: ${{ matrix.runner }}
     container: ubuntu:25.10
     timeout-minutes: 60
@@ -359,6 +394,8 @@ jobs:
 
   rpm:
     name: .rpm (Fedora 44, ${{ matrix.arch }})
+    needs: scope
+    if: needs.scope.outputs.full == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -369,12 +406,17 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     container: registry.fedoraproject.org/fedora:44
-    # %check runs the workspace's test suite once inside this job (with the
+    # Off a quick run, %check runs the workspace's test suite inside this job (with the
     # same three session-bus-dependent skips packaging/rpm/cordial.spec
     # documents), on top of %build's own compile -- more than the deb and
     # arch jobs, close to what the arch job's check() also repeats.
     timeout-minutes: 75
     steps:
+      - name: Give up on a slow mirror
+        # See test.yml's step of the same name.
+        run: |
+          mkdir -p /etc/dnf/libdnf5.conf.d
+          printf '[main]\nminrate=100k\ntimeout=15\n' > /etc/dnf/libdnf5.conf.d/90-ci.conf
       - name: Install the tools make-srpm.sh itself needs
         # Not the project's own build dependencies -- those are declared once,
         # in packaging/rpm/cordial.spec's BuildRequires, and installed below
@@ -401,7 +443,7 @@ jobs:
           key: rpm-cargo-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: rpm-cargo-${{ matrix.arch }}-
       - name: Build the binary RPM
-        run: packaging/rpm/build-rpm.sh --outdir dist/rpm
+        run: packaging/rpm/build-rpm.sh --outdir dist/rpm ${{ env.QUICK == 'true' && '--quick' || '' }}
       - name: Upload the RPM
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -428,6 +470,8 @@ jobs:
     # this file is, so neither is done here without that being an explicit
     # decision rather than a side effect of this change.
     name: Arch package (archlinux:base-devel)
+    needs: scope
+    if: needs.scope.outputs.full == 'true'
     runs-on: ubuntu-latest
     container: archlinux:base-devel
     timeout-minutes: 75
@@ -485,6 +529,8 @@ jobs:
             git -C "$GITHUB_WORKSPACE" branch -f ci-under-test HEAD
             source="git+file://$GITHUB_WORKSPACE#branch=ci-under-test"
           fi
+          quick=()
+          if [ "$QUICK" = true ]; then quick=(--nocheck); fi
           useradd --create-home builder
           # $GITHUB_WORKSPACE rather than a guessed container path: that is
           # the one name Actions guarantees points at the checkout, whatever
@@ -493,7 +539,7 @@ jobs:
           runuser -u builder -- env CORDIAL_PKGBUILD_TAG="$CORDIAL_PKGBUILD_TAG" \
             CORDIAL_PKGBUILD_SOURCE="$source" \
             makepkg --dir "$GITHUB_WORKSPACE/packaging/aur/cordial" \
-              --noconfirm --cleanbuild --force
+              --noconfirm --cleanbuild --force "${quick[@]}"
           install -d dist/arch
           cp packaging/aur/cordial/*.pkg.tar.zst dist/arch/
           pacman -Qp dist/arch/*.pkg.tar.zst >/dev/null

@@ -387,7 +387,9 @@ it.
 
 Before opening a pull request:
 
-- `cargo test --release` passes
+- `cargo test --release` passes, with [Deno](https://deno.com) installed: without it the
+  plugin tests skip themselves and still count as passed
+- if you touched the launcher, `tools/display-tests.sh --workspace` passes (needs `weston`)
 - `cargo build --release` is warning-clean for code you touched
 - the client still launches — repeatedly, not once
 - your commit message says what you **measured**, not just what you changed
