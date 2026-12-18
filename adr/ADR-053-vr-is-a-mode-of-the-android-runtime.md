@@ -211,6 +211,16 @@ the end. Seen once.
 - Pinning the Quest certificate is a trust decision for the maintainer; its
   provenance is the headset's store install, recorded beside the digest.
 
+## Amendment (0.35.2): the same mode is also a runtime row
+
+The Version page now lists "Cordial (android VR)" beside the others, its builds
+are the imported Quest builds, and the step that other runtimes call a download
+is the import from the headset (a `Runtime::acquire_title`/`acquire` pair, because
+the Quest build cannot be fetched). Choosing it stores `game_runtime =
+"android-vr"`, and Play then takes the VR path in `try_launch_tracked`. This does
+not change decision 1: it is still the Android runtime in a mode, and Play in VR
+on the VR page still exists. Not exercised on a headset.
+
 ## Reopen when
 
 A WiVRn run from the launcher measures a frame rate; Roblox ships a Quest
