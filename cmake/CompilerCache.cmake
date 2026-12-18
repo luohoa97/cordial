@@ -15,20 +15,29 @@
 # since been removed.
 #
 # ccache first where both exist. On a local disk it is the faster of the two
-# for C and C++, and sccache is already the Rust wrapper
-# (.cargo/config.toml), so the two caches divide by language rather than race
-# for the same translation units.
+# for C and C++, and sccache is the one people point RUSTC_WRAPPER at, so the
+# two caches divide by language rather than race for the same translation
+# units.
 #
-# CORDIAL_NATIVE_CACHE names a launcher explicitly (an absolute path, or a
-# sccache with a remote backend behind it); CORDIAL_COMPILER_CACHE=off turns
-# caching off without changing the compiler, which is the control arm of the
-# build measurement in docs/adr/ADR-067.
+# A launcher you name yourself in CMAKE_C_COMPILER_LAUNCHER or
+# CMAKE_CXX_COMPILER_LAUNCHER, CMake's own environment variables for this,
+# wins over discovery; an earlier version overwrote them and only honoured a
+# Cordial-specific variable. They are read from the environment on every
+# configure because that is the only way to reach CMake through cargo, and
+# CMake itself reads them only on the first configure of a build directory.
+# CORDIAL_COMPILER_CACHE=off turns discovery off without changing the
+# compiler, which is the control arm of the measurement in docs/adr/ADR-067.
+
+if(DEFINED ENV{CMAKE_C_COMPILER_LAUNCHER} OR DEFINED ENV{CMAKE_CXX_COMPILER_LAUNCHER})
+  set(CMAKE_C_COMPILER_LAUNCHER "$ENV{CMAKE_C_COMPILER_LAUNCHER}")
+  set(CMAKE_CXX_COMPILER_LAUNCHER "$ENV{CMAKE_CXX_COMPILER_LAUNCHER}")
+  message(STATUS "cordial: native compiler cache: yours (CMAKE_<LANG>_COMPILER_LAUNCHER)")
+  return()
+endif()
 
 set(_cordial_native_cache "")
 
-if(DEFINED ENV{CORDIAL_NATIVE_CACHE} AND NOT "$ENV{CORDIAL_NATIVE_CACHE}" STREQUAL "")
-  set(_cordial_native_cache "$ENV{CORDIAL_NATIVE_CACHE}")
-elseif(NOT DEFINED ENV{CORDIAL_COMPILER_CACHE} OR NOT "$ENV{CORDIAL_COMPILER_CACHE}" STREQUAL "off")
+if(NOT DEFINED ENV{CORDIAL_COMPILER_CACHE} OR NOT "$ENV{CORDIAL_COMPILER_CACHE}" STREQUAL "off")
   # Copied out of the cache before it is cleared: find_program() caches its
   # answer, and a cached absolute path is exactly the stale launcher the
   # comment above says this must not keep.
@@ -37,8 +46,10 @@ elseif(NOT DEFINED ENV{CORDIAL_COMPILER_CACHE} OR NOT "$ENV{CORDIAL_COMPILER_CAC
   if(_cordial_ccache)
     set(_cordial_native_cache "${_cordial_ccache}")
   elseif(_cordial_sccache)
-    # Fall back to compiling when the server cannot be reached, as
-    # tools/rustc-wrapper.sh does and for the same reason.
+    # sccache fails the compile when its server cannot be reached (a stale
+    # one from an older version, its port taken, an unwritable cache dir)
+    # unless told to fall back, and installed-but-broken has to build the same
+    # as not installed.
     set(_cordial_native_cache
         "${CMAKE_COMMAND};-E;env;SCCACHE_IGNORE_SERVER_IO_ERROR=1;${_cordial_sccache}")
   endif()

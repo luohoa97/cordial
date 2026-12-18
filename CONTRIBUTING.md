@@ -218,16 +218,25 @@ cargo test --release
 ### Compiler caches (optional)
 
 **Nothing in this section is needed to build Cordial, and a checkout with
-neither tool builds exactly as it always has.** If `ccache` or `sccache` happens
-to be installed, though, the build uses it with no flag and no configuration:
-`sccache` wraps every rustc invocation through
-[`.cargo/config.toml`](.cargo/config.toml), and
-[`cmake/CompilerCache.cmake`](cmake/CompilerCache.cmake) hands CMake's
-`CMAKE_<LANG>_COMPILER_LAUNCHER` to `ccache` for the native tree and the
-submodules under it. A missing tool is not an error and not a warning — it
-means nothing is cached. That is also why the Flatpak, the Nix build and every
-distro package are unaffected. `CORDIAL_COMPILER_CACHE=off` turns both off
-explicitly.
+neither tool builds exactly as it always has.** The native tree finds a cache
+on its own: [`cmake/CompilerCache.cmake`](cmake/CompilerCache.cmake) hands
+CMake's `CMAKE_<LANG>_COMPILER_LAUNCHER` to `ccache`, or `sccache` if that is
+all there is, for the native tree and the submodules under it. A missing tool
+is not an error and not a warning, which is why the Flatpak, the Nix build and
+every distro package are unaffected. `CORDIAL_COMPILER_CACHE=off` turns that
+off, and setting `CMAKE_C_COMPILER_LAUNCHER`/`CMAKE_CXX_COMPILER_LAUNCHER`
+yourself picks a different launcher.
+
+Rust is yours to opt into, as with any Cargo project. The repository sets no
+`rustc-wrapper`, because a project-level one would override whatever you have
+in `~/.cargo/config.toml`:
+
+```bash
+export RUSTC_WRAPPER=sccache       # this shell
+# or, for every project, in ~/.cargo/config.toml:
+#   [build]
+#   rustc-wrapper = "sccache"
+```
 
 Install them only if you want the cold-build speedup:
 
@@ -250,7 +259,7 @@ target directory — Cargo's own incremental cache already covers the ordinary
 edit loop, and sccache passes incremental compilations through without storing
 them. On a 12-core machine a cold `cargo build --release` takes 120 s with no
 cache, 135–149 s on the first build that fills both (it writes about 275 MB),
-and 34–36 s against a warm one;
+and 34–36 s against a warm one (with `RUSTC_WRAPPER=sccache` set);
 [ADR-067](docs/adr/ADR-067-compiler-caches-are-launchers-not-a-build-requirement.md)
 has the method and the caveats. The caches live in `~/.cache/ccache` and
 `~/.cache/sccache`; `ccache -C` and `sccache --stop-server && rm -rf

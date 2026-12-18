@@ -27,10 +27,11 @@ ruled out**.
 Cargo's `target/` makes the edit loop cheap and everything else expensive: a
 `cargo clean`, a fresh checkout, and the `target-toolbox/`/`target-nix/`
 directories the recipes keep all compile the workspace from nothing. The tree
-now sends rustc through `sccache` (`.cargo/config.toml` →
-`tools/rustc-wrapper.sh`) and hands CMake `ccache`, or `sccache`, through
-`cmake/CompilerCache.cmake` — each only when the tool is installed. Neither is
-required, `CORDIAL_COMPILER_CACHE=off` is the opt-out, and the Flatpak, Nix and
+now hands CMake `ccache`, or `sccache`, through `cmake/CompilerCache.cmake`
+when one is installed, unless `CMAKE_<LANG>_COMPILER_LAUNCHER` names another.
+Rust is opt-in with `RUSTC_WRAPPER=sccache`; a project-level wrapper was tried
+and dropped because it overrode the user's own. Neither is required,
+`CORDIAL_COMPILER_CACHE=off` is the native opt-out, and the Flatpak, Nix and
 distro builds are unchanged.
 
 Three cold `cargo build --release` runs, 12 cores, same target path: 120 s with

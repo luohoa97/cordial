@@ -27,14 +27,13 @@ language family rather than both racing for the same objects.
 
 ## Decision
 
-Both caches are **discovered, never required**. A checkout with neither
-installed compiles exactly what it compiled before this change.
+Neither cache is ever **required**. A checkout with neither installed
+compiles exactly what it compiled before this change.
 
-- **Rust.** `.cargo/config.toml` sets
-  `build.rustc-wrapper = "./tools/rustc-wrapper.sh"`. That script execs
-  `sccache "$@"` when `sccache` is on `PATH`, and `exec "$@"` (the real rustc)
-  when it is not. Naming `sccache` directly in the config would fail the build on
-  every host without it, which is most of them.
+- **Rust is opt-in.** The repository sets no `rustc-wrapper`. A developer who
+  wants the cache sets `RUSTC_WRAPPER=sccache` or puts `build.rustc-wrapper`
+  in `~/.cargo/config.toml`, which is how sccache documents it and how a
+  compiler wrapper is normally chosen: per machine, not per project.
 - **Native.** `cmake/CompilerCache.cmake` is included by `native/CMakeLists.txt`
   and `crates/cordial-guest/native/CMakeLists.txt`. It sets
   `CMAKE_C_COMPILER_LAUNCHER` and `CMAKE_CXX_COMPILER_LAUNCHER` to `ccache` when
@@ -42,10 +41,12 @@ installed compiles exactly what it compiled before this change.
   configure, so a `CMakeCache.txt` from a run that had a cache cannot keep
   pointing at a tool that has since been removed. The launcher is inherited by
   every target under the two projects, the bionic linker and dynarmic included.
-- **Escape hatches.** `CORDIAL_COMPILER_CACHE=off` turns both off without
-  changing the compiler; `CORDIAL_NATIVE_CACHE=<tool>` names a launcher
-  explicitly for an `sccache` with a remote backend or for a `ccache` outside
-  `PATH`.
+  A fallback to `sccache` sets `SCCACHE_IGNORE_SERVER_IO_ERROR=1`, so an
+  `sccache` whose server cannot start compiles uncached instead of failing.
+- **Escape hatches.** `CORDIAL_COMPILER_CACHE=off` turns native discovery off
+  without changing the compiler. `CMAKE_C_COMPILER_LAUNCHER` and
+  `CMAKE_CXX_COMPILER_LAUNCHER` in the environment, CMake's own variables for
+  this, name a launcher explicitly and win over discovery.
 - **Not in packaging or CI.** The Flatpak SDK, the Nix build and the distro
   packages keep compiling from scratch. None of them installs either tool, and
   the guarded launcher means they do not have to. CI is a separate question,
@@ -57,7 +58,10 @@ installed compiles exactly what it compiled before this change.
 
 Three cold `cargo build --release` runs of the same tree on the same target
 path, each after `rm -rf target`: one with `CORDIAL_COMPILER_CACHE=off`, one
-filling empty caches, one against what the previous run filled. 12 cores, Rust
+filling empty caches, one against what the previous run filled. They were
+taken with the project-level Rust wrapper this ADR first proposed (see
+Alternatives), which runs the same `sccache` as `RUSTC_WRAPPER=sccache`, and
+`CORDIAL_COMPILER_CACHE=off` then turned off both halves. 12 cores, Rust
 1.99.1, Clang 23.1.4, the repository's `[profile.release]` with `debug = true`,
 on a desktop that was also running a browser, so the runs repeat to about ±10 %.
 
@@ -105,6 +109,20 @@ measurement needed no sizing; ccache's 4.7 MB likewise.
   time and dominate.
 
 ## Alternatives
+
+**Set the Rust wrapper in the project's `.cargo/config.toml`.** This was the
+first version of this ADR: a checked-in `build.rustc-wrapper` pointing at a
+script that ran `sccache` when installed and plain rustc otherwise. Reversed
+in review. Cargo ranks a project's config above `~/.cargo/config.toml` and has
+no "only if the user set none" form, so it silently replaced any wrapper a
+developer already had (an `sccache` outside `PATH`, a remote-cache wrapper).
+The cost of the reversal is one line of setup for the Rust half of the
+speedup. The native side keeps discovery because it now yields to the user's
+own launcher, which a project-level Cargo wrapper cannot do. The objection
+under "Only wire it into `just build`" below, that a cache behind something
+people bypass is a check that only runs when asked for, does not carry
+over: a cache is not a check, and a developer who has not opted in loses
+speed, not correctness.
 
 **Make `sccache` a hard `rustc-wrapper` (or `ccache` a CMake requirement).**
 Rejected: it fails the build on every host without the tool, including the

@@ -75,7 +75,8 @@ fn main() {
     // The compiler-cache selection, as cordial-linker-sys/build.rs explains.
     println!("cargo:rerun-if-changed={}", root.join("cmake").display());
     println!("cargo:rerun-if-env-changed=CORDIAL_COMPILER_CACHE");
-    println!("cargo:rerun-if-env-changed=CORDIAL_NATIVE_CACHE");
+    println!("cargo:rerun-if-env-changed=CMAKE_C_COMPILER_LAUNCHER");
+    println!("cargo:rerun-if-env-changed=CMAKE_CXX_COMPILER_LAUNCHER");
 
     build_test_guest(&manifest);
 }
