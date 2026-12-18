@@ -3545,7 +3545,7 @@ pub fn build_preferences_window(
     window.add(&crate::updater::build_update_page(config.clone(), config_path.clone()));
     // Beside Updates, because the question it answers -- which build, and can I
     // go back -- is the one somebody an update just broke arrives with.
-    window.add(&crate::roblox_versions::build_version_page(config.clone()));
+    window.add(&crate::roblox_versions::build_version_page(config.clone(), (*config_path).clone()));
     // Only where the Quest build can run, after the pages about the phone
     // build: VR is a second way to play, not a setting of the first (ADR-053).
     if cordial_shell::vr::HOST_SUPPORTED {
