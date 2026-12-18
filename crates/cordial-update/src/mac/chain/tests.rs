@@ -7,16 +7,27 @@ use super::*;
 const CD: &[u8] = include_bytes!("fixtures/cd.bin");
 const CMS: &[u8] = include_bytes!("fixtures/cms.der");
 /// SHA-256 of the fixture root's DER.
-const FIXTURE_ROOT: [u8; 32] = [0xbe, 0xaa, 0x15, 0x26, 0x0a, 0x99, 0xbc, 0xb8, 0xa9, 0xf7, 0x84, 0x34, 0xe0, 0xa7, 0xa8, 0x45, 0x3e, 0xd4, 0x7d, 0xff, 0xf7, 0x31, 0xbe, 0xe1, 0xce, 0x77, 0x58, 0xfb, 0x79, 0x1c, 0x96, 0x14];
+const FIXTURE_ROOT: [u8; 32] = [
+    0xbe, 0xaa, 0x15, 0x26, 0x0a, 0x99, 0xbc, 0xb8, 0xa9, 0xf7, 0x84, 0x34, 0xe0, 0xa7, 0xa8, 0x45,
+    0x3e, 0xd4, 0x7d, 0xff, 0xf7, 0x31, 0xbe, 0xe1, 0xce, 0x77, 0x58, 0xfb, 0x79, 0x1c, 0x96, 0x14,
+];
 const FIXTURE_TEAM: &str = "TESTTEAM01";
 
 fn fixture() -> Trust<'static> {
-    Trust { root_sha256: FIXTURE_ROOT, team_id: FIXTURE_TEAM }
+    Trust {
+        root_sha256: FIXTURE_ROOT,
+        team_id: FIXTURE_TEAM,
+    }
 }
 
 #[test]
 fn garbage_is_malformed_not_a_panic() {
-    for bytes in [&b""[..], &[0x30, 0x00], &[0x30, 0x84, 0xff, 0xff, 0xff, 0xff], &[0xff; 64]] {
+    for bytes in [
+        &b""[..],
+        &[0x30, 0x00],
+        &[0x30, 0x84, 0xff, 0xff, 0xff, 0xff],
+        &[0xff; 64],
+    ] {
         assert!(verify_cms(bytes, b"x", &Trust::ROBLOX).is_err());
     }
 }
@@ -32,14 +43,36 @@ fn the_fixture_chain_verifies_to_its_pinned_root_and_team() {
 fn each_thing_that_is_pinned_or_signed_is_refused_when_it_differs() {
     let mut other_cd = CD.to_vec();
     other_cd[10] ^= 1;
-    assert_eq!(verify_cms(CMS, &other_cd, &fixture()), Err(Failure::DigestMismatch));
-    let team = Trust { team_id: "OTHERTEAM1", ..fixture() };
-    assert_eq!(verify_cms(CMS, CD, &team), Err(Failure::WrongTeam { found: FIXTURE_TEAM.into() }));
-    let root = Trust { root_sha256: [7; 32], ..fixture() };
+    assert_eq!(
+        verify_cms(CMS, &other_cd, &fixture()),
+        Err(Failure::DigestMismatch)
+    );
+    let team = Trust {
+        team_id: "OTHERTEAM1",
+        ..fixture()
+    };
+    assert_eq!(
+        verify_cms(CMS, CD, &team),
+        Err(Failure::WrongTeam {
+            found: FIXTURE_TEAM.into()
+        })
+    );
+    let root = Trust {
+        root_sha256: [7; 32],
+        ..fixture()
+    };
     assert_eq!(verify_cms(CMS, CD, &root), Err(Failure::NotPinnedRoot));
     // The real Apple root is not the fixture's, so Apple's pin refuses it: a
     // chain that merely looks right does not pass.
-    assert!(verify_cms(CMS, CD, &Trust { team_id: FIXTURE_TEAM, ..Trust::ROBLOX }).is_err());
+    assert!(verify_cms(
+        CMS,
+        CD,
+        &Trust {
+            team_id: FIXTURE_TEAM,
+            ..Trust::ROBLOX
+        }
+    )
+    .is_err());
 }
 
 #[test]
@@ -78,10 +111,22 @@ fn live_signature_verifies_and_every_mutation_fails() {
     // Control: each of these must fail, or the check above proves nothing.
     let mut other_cd = cd.clone();
     other_cd[40] ^= 1;
-    assert_eq!(verify_cms(&cms, &other_cd, &Trust::ROBLOX), Err(Failure::DigestMismatch));
-    let wrong_team = Trust { root_sha256: APPLE_ROOT_SHA256, team_id: "AAAAAAAAAA" };
-    assert!(matches!(verify_cms(&cms, &cd, &wrong_team), Err(Failure::WrongTeam { .. })));
-    let wrong_root = Trust { root_sha256: [0; 32], team_id: ROBLOX_TEAM_ID };
+    assert_eq!(
+        verify_cms(&cms, &other_cd, &Trust::ROBLOX),
+        Err(Failure::DigestMismatch)
+    );
+    let wrong_team = Trust {
+        root_sha256: APPLE_ROOT_SHA256,
+        team_id: "AAAAAAAAAA",
+    };
+    assert!(matches!(
+        verify_cms(&cms, &cd, &wrong_team),
+        Err(Failure::WrongTeam { .. })
+    ));
+    let wrong_root = Trust {
+        root_sha256: [0; 32],
+        team_id: ROBLOX_TEAM_ID,
+    };
     assert!(verify_cms(&cms, &cd, &wrong_root).is_err());
     // Which bytes can change without the signature failing? Anything that is
     // neither a certificate (signature-checked or hash-pinned), the signed
@@ -101,11 +146,16 @@ fn live_signature_verifies_and_every_mutation_fails() {
             }
         }
     }
-    println!("bytes whose change goes unnoticed, of {}: {ignored:?}", cms.len());
+    println!(
+        "bytes whose change goes unnoticed, of {}: {ignored:?}",
+        cms.len()
+    );
     // What may go unnoticed: the front matter (version, digest list), one- and
     // two-byte spots (an ASN.1 NULL parameter, a version integer), and the
     // trailing timestamp token. A byte of a certificate, the signed attributes or
     // the signature is none of those, so it must have failed.
-    let harmless = |r: &std::ops::Range<usize>| r.start < 52 || r.end - r.start <= 3 || r.start >= cms.len() / 2;
+    let harmless = |r: &std::ops::Range<usize>| {
+        r.start < 52 || r.end - r.start <= 3 || r.start >= cms.len() / 2
+    };
     assert!(ignored.iter().all(harmless), "{ignored:?}");
 }
