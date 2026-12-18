@@ -228,16 +228,25 @@ fn add_appearance_groups(page: &adw::PreferencesPage, config: Rc<RefCell<ShellCo
         // Order has to match the match below.
         let runtime_model = gtk::StringList::new(&["Cordial (android)", "Cordial (rosemary)"]);
         let selected = u32::from(config_for_bar.borrow().game_runtime.as_deref() == Some("rosemary"));
+        // What Cordial (rosemary) does not do yet, said where the choice is made
+        // rather than row by row: the runtime declares every live setting
+        // unsupported (ADR-066), so a row left unlabelled would save a value
+        // and change nothing, which is a stub that reports success.
+        const APPLIES_NEXT_PLAY: &str = "Applies the next time you press Play.";
+        const ROSEMARY_LIMITS: &str = "Applies the next time you press Play. Cordial (rosemary) does not use the other settings yet: FastFlags, the frame rate limit, controllers, audio devices, the title bar, plugins and Discord presence do nothing there, and Play in VR always uses Cordial (android).";
+        let subtitle_for = |rosemary: bool| if rosemary { ROSEMARY_LIMITS } else { APPLIES_NEXT_PLAY };
         let runtime_row = adw::ComboRow::builder()
             .title("Game runtime")
-            .subtitle("Applies the next time you press Play.")
+            .subtitle(subtitle_for(selected == 1))
             .model(&runtime_model)
             .selected(selected)
             .build();
+        runtime_row.set_subtitle_lines(6);
         {
             let config = config_for_bar.clone();
             let config_path = config_path_for_bar.clone();
             runtime_row.connect_selected_notify(move |row| {
+                row.set_subtitle(subtitle_for(row.selected() == 1));
                 config.borrow_mut().game_runtime = (row.selected() == 1).then(|| "rosemary".to_string());
                 if let Err(e) = crate::shell_config::save(&config_path, &config.borrow()) {
                     eprintln!("shell: could not save the runtime choice: {e}");
