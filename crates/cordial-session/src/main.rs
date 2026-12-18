@@ -1,6 +1,6 @@
 //! `cordial-session --profile-dir <dir> [--runtime-id <id>] [--session-dir <dir>] [--exit-record <file>] -- <runtime> [args...]`
 //!
-//! Started detached by the launcher, one per game (ADR-069). Exits with the
+//! Started detached by the launcher, one per game (ADR-070). Exits with the
 //! runtime's exit code, or 128 plus the signal that ended it.
 
 use std::path::PathBuf;

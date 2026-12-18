@@ -17,7 +17,7 @@ inert, and most shell rows are neither gated off nor labelled.
 
 Status key: works / partial / missing / N/A. Track key: **L** laptop thread
 (install, Play, FastFlags, perf, pre-warm), **W** window thread (libadwaita window,
-titlebar, web view), **S** session track (PR 182, ADR-069), **NEW** proposed.
+titlebar, web view), **S** session track (PR 182, ADR-070), **NEW** proposed.
 
 ## Feature table
 
@@ -39,7 +39,7 @@ titlebar, web view), **S** session track (PR 182, ADR-069), **NEW** proposed.
 | Accounts / cookies / saved sign-in | `cookies.rs`, secrets | missing | no cookies carried; separate sign-in per prefix | NEW (decide whether feasible) |
 | Presence / Discord / BloxstrapRPC | `plugin_host.rs`, `game_log.rs` | missing | Rosemary publishes no events; handshake still advertises `events.*`, against `runtime-spec.md:95` | S |
 | Plugins, hot-swap, assets overlays | ADR-003/038/010 | missing | no `CORDIAL_UNPACKED_PLUGINS`; plugins see only shell `client.launch`/`shutdown`; overlays do nothing (ADR-001 limits these anyway) | S |
-| cordial-session wrapper | ADR-069 | missing | PR 182: launcher does not start a session yet | S |
+| cordial-session wrapper | ADR-070 | missing | PR 182: launcher does not start a session yet | S |
 | Game log watcher, close on leave | `game_log.rs` | missing | needs Rosemary's stdout/log parsed into events | S |
 | Live settings (10 keys) | ADR-044 | missing | all 10 declared unsupported; no UI labelling | S + L |
 | "Unsupported on this runtime" UI | runtime-spec decision 5 | missing | rows silently save and ignore | NEW (small) |
