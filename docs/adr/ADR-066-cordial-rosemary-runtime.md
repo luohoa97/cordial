@@ -111,3 +111,9 @@ claims, not measured here (INFERRED).**
   runtime should be able to narrow that; the manifest already does.
 - **Unmeasured.** The skeleton was run against a stand-in `rosemary` script and
   the conformance harness, never against Rosemary or Roblox.
+- **Packaging.** Every package format installs `cordial-rosemary` beside
+  `cordial-run`, because the shell finds it as a sibling of its own executable.
+  None bundles Rosemary itself: the picker stays hidden until a `rosemary` is on
+  `PATH` or named by `CORDIAL_ROSEMARY`. Built here with
+  `cargo build --release -p cordial-rosemary`; the package scripts were
+  syntax-checked, not run.
