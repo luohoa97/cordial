@@ -1,6 +1,6 @@
 //! Running plugins alongside the Android client.
 //!
-//! The host itself moved to `cordial-plugin-host` (ADR-067) so a runtime with
+//! The host itself moved to `cordial-plugin-host` (ADR-069) so a runtime with
 //! no AOSP linker, and the per-game session that supervises it, can run the
 //! same code. What is left here is the Android runtime's answers to the
 //! questions that crate asks through `HostEnv`: which profile, where flags

@@ -56,7 +56,7 @@ pub struct FlagEntry {
 /// that has no engine, no AOSP linker and no GTK: `cordial-session` for
 /// Rosemary, and `cordial-runtime` for Android, which supplies its own.
 ///
-/// ADR-067. The host's globals (`SHARED`, the core queues) are per process, so
+/// ADR-069. The host's globals (`SHARED`, the core queues) are per process, so
 /// the environment is too: [`install`] once, before anything else here is
 /// called. Every method is something the host already did before the seam
 /// existed, with the same arguments; none of them is new behaviour.

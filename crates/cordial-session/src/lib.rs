@@ -1,5 +1,5 @@
 //! `cordial-session`: the program between the launcher and one runtime for the
-//! length of one game (ADR-067).
+//! length of one game (ADR-069).
 //!
 //! It is the launcher's side of `cordial.runtime/1` for a runtime that is not
 //! the launcher's child, and the owner of everything ADR-055 gave "the
