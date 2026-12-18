@@ -2,7 +2,7 @@
 //! process playing Roblox's macOS client. See the library for what is and is
 //! not implemented.
 
-use cordial_rosemary::{acceptable_join_url, find_rosemary, run_arguments, run_environment, sweep, Rosemary, ROSEMARY_ENV};
+use cordial_rosemary::{acceptable_join_url, appimage_environment, find_rosemary, managed_appimage, managed_root, run_arguments, run_environment, sweep, Rosemary, ROSEMARY_ENV};
 use std::path::PathBuf;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
@@ -47,8 +47,12 @@ fn main() {
         )
     };
     let explicit = std::env::var_os(ROSEMARY_ENV).map(PathBuf::from);
-    let Some(rosemary) = find_rosemary(explicit.as_deref(), std::env::var_os("PATH").as_ref()) else {
-        fail(3, &format!("rosemary was not found: install it or set {ROSEMARY_ENV}. Cordial installs nothing for it (ADR-050)"))
+    let managed = managed_appimage(&managed_root());
+    let Some(rosemary) = find_rosemary(explicit.as_deref(), managed.as_deref(), std::env::var_os("PATH").as_ref()) else {
+        fail(
+            3,
+            &format!("rosemary was not found: Cordial downloads it when you choose Cordial (rosemary) and press Play, or set {ROSEMARY_ENV} (ADR-067)"),
+        )
     };
 
     let profile = profile.unwrap_or_else(std::env::temp_dir);
@@ -64,7 +68,7 @@ fn main() {
 
     let mut command = Command::new(&rosemary);
     command.args(run_arguments(&app, join_url.as_deref())).stdin(Stdio::null());
-    for (k, v) in run_environment(&prefix) {
+    for (k, v) in run_environment(&prefix).into_iter().chain(appimage_environment(&rosemary, &|p| p.exists())) {
         command.env(k, v);
     }
     let mut child = match command.spawn() {

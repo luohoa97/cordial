@@ -7,6 +7,9 @@
 //! user already has". Everything that talks to the launcher is
 //! `cordial-runtime-core`, the same server the Android runtime uses.
 //!
+//! Rosemary itself is fetched and checked by `cordial_update::rosemary`
+//! (ADR-067); this crate only finds it, preferring that copy to one on `PATH`.
+//!
 //! **What it does not do yet, and says so.** It does not download Roblox's
 //! macOS client, build a Rosemary prefix, or verify the client's code
 //! signature, so it is given an `.app` that is already there and refuses to
@@ -73,13 +76,97 @@ impl cordial_runtime_core::Backend for Rosemary {
     }
 }
 
-/// Where the Rosemary executable is: `CORDIAL_ROSEMARY`, then `rosemary` on
-/// `PATH`. `path` is the value of `PATH`, passed in so the lookup can be tested.
-pub fn find_rosemary(explicit: Option<&Path>, path: Option<&OsString>) -> Option<PathBuf> {
+/// Where the Rosemary executable is, in this order: `CORDIAL_ROSEMARY` (and
+/// when that is set it is the only answer, so a typo is not papered over by a
+/// different Rosemary), then the copy Cordial manages (`managed`, see
+/// [`managed_appimage`]), then `rosemary` on `PATH`. `path` is the value of
+/// `PATH`, passed in so the lookup can be tested.
+///
+/// The managed copy outranks `PATH` because it is the one Cordial downloaded and
+/// checked (ADR-067); a Rosemary somebody installed themselves is still found
+/// when there is no managed one, which is what this lookup did before.
+pub fn find_rosemary(explicit: Option<&Path>, managed: Option<&Path>, path: Option<&OsString>) -> Option<PathBuf> {
     if let Some(p) = explicit.filter(|p| !p.as_os_str().is_empty()) {
         return p.is_file().then(|| p.to_path_buf());
     }
+    if let Some(m) = managed.filter(|m| m.is_file()) {
+        return Some(m.to_path_buf());
+    }
     std::env::split_paths(path?).map(|d| d.join("rosemary")).find(|c| c.is_file())
+}
+
+/// Where Cordial keeps the Rosemary it downloaded: `<data>/cordial/rosemary`.
+///
+/// The same path `cordial_update::rosemary::root` computes. It is written out
+/// here as well because this binary links neither an HTTP client nor D-Bus, and
+/// pulling `cordial-update` in for a path would add both; a test below installs
+/// through the real code and finds the result through this, so the two cannot
+/// drift apart unnoticed.
+pub fn managed_root() -> PathBuf {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+        .unwrap_or_else(std::env::temp_dir)
+        .join("cordial")
+        .join("rosemary")
+}
+
+/// The AppImage the `current` pointer under `root` names, if it is there. The
+/// pointer is a version number and nothing else; anything with a separator in
+/// it is not followed.
+pub fn managed_appimage(root: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(root.join("current")).ok()?;
+    let v = text.trim();
+    if v.is_empty() || v.len() > 32 || !v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-') || v.starts_with('.') {
+        return None;
+    }
+    let p = root.join(v).join("Rosemary.AppImage");
+    p.is_file().then_some(p)
+}
+
+/// Whether `path` is an AppImage: an ELF whose bytes 8 to 10 are `AI` and the
+/// type (1 or 2). That is how the AppImage format marks itself, so a renamed
+/// one on `PATH` is still recognised.
+pub fn is_appimage(path: &Path) -> bool {
+    use std::io::Read as _;
+    let mut head = [0u8; 11];
+    std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut head)).is_ok()
+        && &head[..4] == b"\x7fELF"
+        && &head[8..10] == b"AI"
+        && matches!(head[10], 1 | 2)
+}
+
+/// Whether an AppImage can mount itself here. It needs the `/dev/fuse` device
+/// and `libfuse.so.2`, and a Flatpak sandbox has neither a usable `fusermount`
+/// nor the permission to mount. Conservative on purpose: any doubt answers no,
+/// because the alternative to a wrong "no" is a slower start and the
+/// alternative to a wrong "yes" is an AppImage that exits with a FUSE error
+/// that mentions nothing about Cordial. `exists` is passed in to test it.
+pub fn fuse_usable(exists: &dyn Fn(&Path) -> bool) -> bool {
+    const LIBS: [&str; 8] = [
+        "/usr/lib",
+        "/usr/lib64",
+        "/lib",
+        "/lib64",
+        "/usr/lib/x86_64-linux-gnu",
+        "/usr/lib/aarch64-linux-gnu",
+        "/lib/x86_64-linux-gnu",
+        "/lib/aarch64-linux-gnu",
+    ];
+    exists(Path::new("/dev/fuse"))
+        && !exists(Path::new("/.flatpak-info"))
+        && LIBS.iter().any(|d| exists(&Path::new(d).join("libfuse.so.2")))
+}
+
+/// Extra environment for a Rosemary that is an AppImage: without FUSE it is
+/// told to unpack itself to a temporary directory and run from there
+/// (`APPIMAGE_EXTRACT_AND_RUN`), which costs a few seconds and the unpacked
+/// size in `$TMPDIR` on each start. A value the user already set wins.
+pub fn appimage_environment(rosemary: &Path, exists: &dyn Fn(&Path) -> bool) -> Vec<(&'static str, OsString)> {
+    if !is_appimage(rosemary) || std::env::var_os("APPIMAGE_EXTRACT_AND_RUN").is_some() || fuse_usable(exists) {
+        return Vec::new();
+    }
+    vec![("APPIMAGE_EXTRACT_AND_RUN", "1".into())]
 }
 
 /// The arguments for one run: `rosemary run <bundle> [<link>]`.
@@ -212,10 +299,88 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("rosemary");
         std::fs::write(&exe, b"").unwrap();
-        assert_eq!(find_rosemary(None, Some(&dir.clone().into_os_string())), Some(exe.clone()));
-        assert_eq!(find_rosemary(Some(&exe), None), Some(exe.clone()));
-        assert_eq!(find_rosemary(Some(&dir.join("missing")), Some(&dir.clone().into_os_string())), None);
-        assert_eq!(find_rosemary(None, None), None);
+        assert_eq!(find_rosemary(None, None, Some(&dir.clone().into_os_string())), Some(exe.clone()));
+        assert_eq!(find_rosemary(Some(&exe), None, None), Some(exe.clone()));
+        assert_eq!(find_rosemary(Some(&dir.join("missing")), None, Some(&dir.clone().into_os_string())), None);
+        assert_eq!(find_rosemary(None, None, None), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_order_is_explicit_then_the_managed_copy_then_path() {
+        let dir = std::env::temp_dir().join(format!("cordial-rose-order-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (bin, other) = (dir.join("bin"), dir.join("other"));
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let (on_path, managed, explicit) = (bin.join("rosemary"), other.join("managed"), other.join("explicit"));
+        for f in [&on_path, &managed, &explicit] {
+            std::fs::write(f, b"").unwrap();
+        }
+        let path = bin.clone().into_os_string();
+        assert_eq!(find_rosemary(None, Some(&managed), Some(&path)), Some(managed.clone()), "managed beats PATH");
+        assert_eq!(find_rosemary(Some(&explicit), Some(&managed), Some(&path)), Some(explicit.clone()), "explicit beats managed");
+        assert_eq!(find_rosemary(None, Some(&other.join("gone")), Some(&path)), Some(on_path.clone()), "a dangling managed path falls through");
+        assert_eq!(find_rosemary(Some(&other.join("gone")), Some(&managed), Some(&path)), None, "a wrong explicit path is not replaced");
+        assert_eq!(find_rosemary(None, None, Some(&path)), Some(on_path));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_managed_pointer_is_a_version_and_never_a_path() {
+        let dir = std::env::temp_dir().join(format!("cordial-rose-ptr-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("0.1.0")).unwrap();
+        std::fs::write(dir.join("0.1.0").join("Rosemary.AppImage"), b"").unwrap();
+        std::fs::write(dir.join("evil"), b"").unwrap();
+        for (pointer, found) in [("0.1.0\n", true), ("../evil", false), ("/etc/passwd", false), (".hidden", false), ("0.2.0", false), ("", false)] {
+            std::fs::write(dir.join("current"), pointer).unwrap();
+            assert_eq!(managed_appimage(&dir).is_some(), found, "{pointer:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_managed_layout_is_the_one_cordial_update_writes() {
+        use cordial_update::rosemary as fetch;
+        assert_eq!(managed_root(), fetch::root());
+        let root = std::env::temp_dir().join(format!("cordial-rose-layout-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("0.3.0")).unwrap();
+        std::fs::write(root.join("0.3.0").join(fetch::APPIMAGE), b"").unwrap();
+        // The writer is covered in cordial-update; here the two readers must agree.
+        std::fs::write(root.join("current"), "0.3.0\n").unwrap();
+        assert_eq!(managed_appimage(&root), fetch::current_appimage(&root));
+        assert!(managed_appimage(&root).is_some());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_appimage_without_fuse_runs_extracted_and_one_with_fuse_does_not() {
+        let dir = std::env::temp_dir().join(format!("cordial-rose-ai-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut image = vec![0u8; 64];
+        image[..4].copy_from_slice(b"\x7fELF");
+        image[8..11].copy_from_slice(b"AI\x02");
+        let ai = dir.join("renamed");
+        std::fs::write(&ai, &image).unwrap();
+        let plain = dir.join("plain");
+        std::fs::write(&plain, b"#!/bin/sh\n").unwrap();
+        assert!(is_appimage(&ai) && !is_appimage(&plain) && !is_appimage(&dir.join("absent")));
+
+        let with_fuse = |p: &Path| p == Path::new("/dev/fuse") || p == Path::new("/usr/lib64/libfuse.so.2");
+        let no_device = |p: &Path| p == Path::new("/usr/lib64/libfuse.so.2");
+        let no_lib = |p: &Path| p == Path::new("/dev/fuse");
+        let sandboxed = |p: &Path| with_fuse(p) || p == Path::new("/.flatpak-info");
+        if std::env::var_os("APPIMAGE_EXTRACT_AND_RUN").is_none() {
+            assert!(appimage_environment(&ai, &with_fuse).is_empty());
+            for missing in [&no_device as &dyn Fn(&Path) -> bool, &no_lib, &sandboxed] {
+                assert_eq!(appimage_environment(&ai, missing), vec![("APPIMAGE_EXTRACT_AND_RUN", OsString::from("1"))]);
+            }
+            // Not an AppImage: nothing added whatever the host has.
+            assert!(appimage_environment(&plain, &no_device).is_empty());
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

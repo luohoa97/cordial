@@ -19,4 +19,6 @@ cordial-runtime-core = { path = "../cordial-runtime-core" }
 serde_json = "1"
 
 [dev-dependencies]
+# Only so a test can check the managed layout against the code that writes it.
+cordial-update = { path = "../cordial-update" }
 cordial-protocol = { path = "../cordial-protocol", features = ["conformance"] }
