@@ -1121,11 +1121,13 @@ fn launch_now_tracked(
                 );
             }
             window.present();
+            let rosemary = config.borrow().game_runtime.as_deref() == Some("rosemary");
             let window = window.clone();
             let config = config.clone();
             let join = join.clone();
             let lifecycle = lifecycle.clone();
-            instructions::present(&window.clone(), move || {
+            let present = if rosemary { instructions::present_rosemary } else { instructions::present };
+            present(&window.clone(), move || {
                 // Returning whether it worked is what lets the instructions
                 // window stay up while the user is still following them.
                 matches!(
@@ -1222,11 +1224,7 @@ fn try_launch_tracked(
             .last()
             .and_then(|upload| cordial_update::mac::install::installed_app(&root, upload))
         else {
-            return Outcome::Failed(
-                "Cordial (rosemary) has no macOS Roblox build yet. Open Settings, then Versions, \
-                 and download the macOS build there."
-                    .into(),
-            );
+            return Outcome::NoBuild;
         };
         return start_rosemary(window, join, lifecycle, &profile_name, &app);
     }

@@ -360,15 +360,21 @@ impl Runtime for Rosemary {
     }
 
     fn download_job(&self) -> DownloadJob {
-        Box::new(|report, cancel| {
-            report(Progress::Asking { provider: "roblox" });
-            let version = cordial_update::mac::latest_player().map_err(|e| e.to_string())?;
-            let root = cordial_update::store::macos_root();
-            cordial_update::mac::install::install_player(&root, &version, cancel, &mut |done, total| {
-                report(Progress::Fetching { file: "RobloxPlayer.zip".into(), done, total })
-            })
-            .map(|installed| installed.upload)
-            .map_err(|e| e.to_string())
-        })
+        rosemary_download_job()
     }
+}
+
+/// The macOS build download, shared by the Version page and the first-run
+/// screen that Play shows when nothing is kept.
+pub fn rosemary_download_job() -> DownloadJob {
+    Box::new(|report, cancel| {
+        report(Progress::Asking { provider: "roblox" });
+        let version = cordial_update::mac::latest_player().map_err(|e| e.to_string())?;
+        let root = cordial_update::store::macos_root();
+        cordial_update::mac::install::install_player(&root, &version, cancel, &mut |done, total| {
+            report(Progress::Fetching { file: "RobloxPlayer.zip".into(), done, total })
+        })
+        .map(|installed| installed.upload)
+        .map_err(|e| e.to_string())
+    })
 }
