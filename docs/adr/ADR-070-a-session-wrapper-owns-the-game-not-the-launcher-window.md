@@ -10,10 +10,16 @@ plugins, serves `cordial.runtime/1` to the launcher and gives the runtime its
 own directory, republishes the runtime's events, passes `lifecycle.stop` on and
 writes `last-exit.json`. `spawn_rosemary` starts the game through it.
 
-**Not built:** the session is still the launcher's child, so quitting the
-launcher ends the game (no detach, no `setsid`, stdio still piped); Android does
-not go through the session; the wrapper has not been exercised live in the shell
-beyond its own tests.
+**Detached (0.35.2):** for Cordial (rosemary) the shell starts the wrapper in
+its own session, stdin null, with its output in `output.log` in the session
+directory, which the shell follows. The pipe was what ended the game when the
+launcher quit. Not run: nobody has quit the launcher mid-game and watched the
+game stay up. A Flatpak launcher quitting may still take the sandbox's processes
+with it (see "Whether a detached session survives" below), and a relaunched
+launcher does not yet reattach to a game that is still running.
+
+**Not built:** Android does not go through the session; the wrapper has not been
+exercised live in the shell beyond its own tests.
 **Amends:** [ADR-055](ADR-055-the-launcher-and-the-runtime-are-two-programs.md) decision 2 (*where* the plugin host moves) and its "launcher crash" paragraph. [ADR-031](ADR-031-the-launcher-outlives-its-window.md)'s remaining open item (the piped stdout) is closed by this design instead of by the log-file sketch it left.
 **Related:** [ADR-003](ADR-003-plugin-isolation.md), [ADR-007](ADR-007-host-resources-are-brokered.md), [ADR-012](ADR-012-profiles-and-instances.md), [ADR-038](ADR-038-plugin-hot-swap.md), [ADR-050](ADR-050-other-runtimes-are-launched-not-built.md), [ADR-052](ADR-052-the-runtime-spec.md), `cordial-rosemary` (PR #177)
 
