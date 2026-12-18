@@ -355,7 +355,11 @@ publish:
 `CORDIAL_DEEPLINK_COLD_PUBLISH=1` restores §5's cold-start publish and is the
 control: in the same session it ended on Home with the line above. A signed-out
 profile now waits for a sign-in on the landing page rather than having its link
-dropped. That case and a desktop `roblox-player:` link carrying server codes
+dropped. A link carrying a sign-in `ticket` is not held and keeps §5's
+cold-start publish, because the ticket exists to sign in. A link that is not
+`experiences/start`, or carries a key `Game.launch` has no field for, is held
+and then published as `Linking.detectURL`, which on a signed-in profile is the
+path shown above not to join. That case and a desktop `roblox-player:` link carrying server codes
 through this path are **INFERRED**; only `--place-id` on a signed-in profile was
 run.
 

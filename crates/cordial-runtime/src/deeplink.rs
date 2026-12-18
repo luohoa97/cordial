@@ -678,7 +678,7 @@ pub enum Outcome {
     /// reported later, by [`tick`].
     Published,
     /// Waiting for the app shell to sign in, and published by [`tick`] when it
-    /// has. Whether the shell then acts on it is reported after that.
+    /// has. Whether it joined is in the engine's own log, not in a report here.
     Held,
     /// The build exports none of it — a Roblox update moved the natives, which
     /// is a different problem from a link nobody wanted.
@@ -687,12 +687,14 @@ pub enum Outcome {
 
 /// Hand the URL to the engine.
 ///
-/// Called during bring-up rather than after the app shell settles. That is
-/// measured rather than assumed: publishing at cold start produces nothing
-/// immediately and a `Game.launch` by the first `APP_READY`, so the bus holds
-/// the message until there is something to act on it. Publishing again after
-/// the shell is up produces a *second* `Game.launch` with a second
-/// `joinAttemptId`, so it is done once, here.
+/// Called during bring-up rather than after the app shell settles. Publishing
+/// at cold start produces nothing immediately and a `Game.launch` by the first
+/// `APP_READY`, so the bus holds the message until there is something to act
+/// on it -- but on a profile whose sign-in is restored the shell judges it
+/// before `DID_LOG_IN` and drops it (#151), so by default the link is armed
+/// here and published once, by [`tick`], after the sign-in. Either way it is
+/// published once: a second publish produces a second `Game.launch` with a
+/// second `joinAttemptId`.
 ///
 /// Placed after `nativeAppBridgeV2InitWithParams` for the same reason the
 /// cookie restore is: the protocol machinery it talks to does not exist until
@@ -813,8 +815,11 @@ pub fn deliver(lib: linker::Library, url: &JoinUrl) -> Outcome {
     // Publishing into a shell that is already up is the path
     // [`publish_hybrid_game_launch`] takes and is measured to join.
     // `CORDIAL_DEEPLINK_COLD_PUBLISH=1` restores the cold-start publish, as the
-    // control.
-    let hold = std::env::var_os("CORDIAL_DEEPLINK_COLD_PUBLISH").is_none();
+    // control. A link carrying a sign-in `ticket` ([`carry_ticket`]) is not
+    // held: the ticket exists to sign in, so waiting for the sign-in first
+    // would make it useless.
+    let hold = std::env::var_os("CORDIAL_DEEPLINK_COLD_PUBLISH").is_none()
+        && !url.parameter_names().contains(&"ticket");
     if hold {
         if lib.symbol("Java_com_roblox_universalapp_messagebus_MessageBus_publishRaw").is_some() {
             any_surface = true;
@@ -856,9 +861,11 @@ pub fn deliver(lib: linker::Library, url: &JoinUrl) -> Outcome {
 static ARMED: std::sync::Mutex<Option<(linker::Library, JoinUrl, Stage)>> =
     std::sync::Mutex::new(None);
 
-/// Where the armed link is. A held link is published by [`tick`] and reported
-/// a pass later, so the `Game.launch` the publish produces -- or the
-/// app-bridge subscriber taking it -- has landed before anything reads it back.
+/// Where the armed link is. A held link is published by [`tick`] as
+/// `Game.launch`, and not reported afterwards: reading back the payload Cordial
+/// itself just published would prove nothing, and the engine's own log says
+/// whether it joined. A held link that falls back to `Linking.detectURL` is
+/// reported a pass later, so the `Game.launch` it may produce has landed first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stage {
     AwaitingSignIn,
@@ -898,9 +905,10 @@ fn arm(lib: linker::Library, url: &JoinUrl, stage: Stage) {
 /// Called from the looper each pass. Does nothing at all until the engine has
 /// reported `APP_READY` and a link is waiting.
 ///
-/// This reports; it does not re-deliver. Publishing a second time produces a
-/// second `Game.launch` with a second `joinAttemptId` — measured — and two join
-/// attempts for one click is a worse failure than a slow one.
+/// A link [`deliver`] held for the sign-in is published here, once; any other
+/// link is only reported, never re-delivered. Publishing a second time produces
+/// a second `Game.launch` with a second `joinAttemptId` — measured — and two
+/// join attempts for one click is a worse failure than a slow one.
 pub fn tick() {
     if !APP_READY.load(std::sync::atomic::Ordering::Acquire) {
         return;
@@ -928,8 +936,15 @@ pub fn tick() {
         // what a Play press reaches (`(messageBus callback): ... experience-launch
         // request`, then `launchUGCGame`), and app-bridge.md §9 measured it
         // joining 8/8 with nothing else subscribed.
-        match game_launch_payload(url.expose()) {
-            Ok(payload) => {
+        //
+        // Skipped under `CORDIAL_DEEPLINK_NO_PUBLISH`, so that control still
+        // suppresses every publish: [`publish_url`] below honours it, says so,
+        // and the link is reported as one nothing acted on.
+        let payload = std::env::var_os("CORDIAL_DEEPLINK_NO_PUBLISH")
+            .is_none()
+            .then(|| game_launch_payload(url.expose()));
+        match payload {
+            Some(Ok(payload)) => {
                 if publish_game_launch(lib, &payload) {
                     println!(
                         "[deeplink] signed in; published {GAME_LAUNCH} for the place (#151)"
@@ -937,10 +952,11 @@ pub fn tick() {
                     return;
                 }
             }
-            Err(why) => println!(
+            Some(Err(why)) => println!(
                 "[deeplink] not publishing {GAME_LAUNCH} directly: {why}; publishing the link \
                  instead"
             ),
+            None => {}
         }
         publish_url(lib, &url, "after sign-in");
         *ARMED.lock().expect("no other thread panics holding this") =
@@ -986,8 +1002,16 @@ pub fn tick() {
 /// carried under `StartGameParams`' names. A key with no such field refuses
 /// the payload rather than being dropped, for the reason [`translate`] refuses:
 /// a join into a different server from the one asked for is worse than none.
+///
+/// Only an `experiences/start` link: another path with a `placeId` in it asks
+/// for something other than a join, and refusing publishes it as
+/// `Linking.detectURL` instead.
 fn game_launch_payload(url: &str) -> Result<String, String> {
-    let query = url.split_once('?').map(|(_, q)| q).ok_or("the link has no query")?;
+    let rest = url.split_once(':').map_or("", |(_, r)| r.trim_start_matches('/'));
+    let (path, query) = rest.split_once('?').ok_or("the link has no query")?;
+    if !path.trim_end_matches('/').eq_ignore_ascii_case("experiences/start") {
+        return Err("the link is not an experiences/start link".into());
+    }
     let mut place: Option<u64> = None;
     let mut fields: Vec<(&'static str, String)> = Vec::new();
     for pair in query.split('&').filter(|p| !p.is_empty()) {
@@ -1465,6 +1489,7 @@ mod tests {
         assert!(game_launch_payload("roblox://experiences/start?placeId=1818&mystery=1").is_err());
         assert!(game_launch_payload("roblox://experiences/start?accessCode=x").is_err());
         assert!(game_launch_payload("roblox://experiences/start?placeId=0").is_err());
+        assert!(game_launch_payload("roblox://navigation/game_details?placeId=1818").is_err());
     }
 
     /// A link of the shape the web site emits, with a place that belongs to
