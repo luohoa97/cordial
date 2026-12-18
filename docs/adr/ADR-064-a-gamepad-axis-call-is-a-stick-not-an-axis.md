@@ -53,6 +53,18 @@ Each joydev axis event is folded into the pad's remembered state and goes out as
 
 The per-device layout still decides which Linux axis is which.
 
+## Buttons: the last argument is a value, not an action
+
+Added 2026-12-18, from the measurements in #124.
+
+`nativeGamepadButtonEvent` is `(int id, int keyCode, int)V`. Cordial sent Android's `KeyEvent` action in the last slot, 0 for down and 1 for up. The engine reads it as the button's value, 1 while held and 0 once released, so every button registered on its release and stayed held until its next press. That is the second half of #113, where the face buttons "start pressing on their own".
+
+Measured on engine 2.741.0.1061 with Roblox's in-game menu: a lone 0 did nothing and a lone 1 toggled the menu, twice each, for B and for Start. With the conversion in place the menu opens on the press, and an 8BitDo in a game gave 24 balanced events. One engine build, one pad.
+
+`deliver_gamepad_button` does the conversion, so its callers still pass Android's action. `padbutton` goes through it too and is no longer the raw call described under Measured.
+
+Cordial also keeps a record of which buttons it has told the engine are down. It releases them before it drops a pad, and corrects them when joydev overflows its 64-record queue and sends the pad's state again. **INFERRED:** that the engine would otherwise keep a button down across a disconnect. The overflow is covered by a unit test with the kernel's records written by hand, not by a real overflow.
+
 ## Consequences
 
 - A pad's sticks work in the shape the menu measured. Whether a right-stick camera turns and a trigger accelerates is unmeasured and needs a game with a pad attached.

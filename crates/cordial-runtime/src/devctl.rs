@@ -58,8 +58,9 @@ pub enum Cmd {
     /// `padjs <id> <joydev-axis-index> <value>`: one joydev axis event on the
     /// standard layout, through the real fold.
     PadJs { id: i32, index: u8, value: i16 },
-    /// `padbutton <id> <android-keycode> <down|up>`: one raw
-    /// `nativeGamepadButtonEvent`.
+    /// `padbutton <id> <android-keycode> <down|up>`: one
+    /// `nativeGamepadButtonEvent`, with `down` and `up` sent as the 1 and 0 the
+    /// engine wants.
     PadButton { id: i32, key: i32, down: bool },
     Button { x: f32, y: f32, down: bool, button: i32 },
     Key { down: bool, evdev: i32, modifiers: i32 },

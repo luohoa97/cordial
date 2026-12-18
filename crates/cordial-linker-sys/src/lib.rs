@@ -2587,7 +2587,7 @@ pub mod game_activity {
             err: *mut c_char, n: usize,
         ) -> c_int;
         fn cordial_input_gamepad_button(
-            f: *mut c_void, id: c_int, key_code: c_int, action: c_int,
+            f: *mut c_void, id: c_int, key_code: c_int, value: c_int,
             err: *mut c_char, n: usize,
         ) -> c_int;
         fn cordial_input_gamepad_axis(
@@ -3321,11 +3321,11 @@ pub mod game_activity {
         if rc == 0 { Ok(()) } else { Err(take_err(err)) }
     }
 
-    /// `nativeGamepadButtonEvent(I id, I keyCode, I action)`.
+    /// `nativeGamepadButtonEvent(I id, I keyCode, I value)`.
     ///
-    /// `key_code` is read as an Android `KeyEvent.KEYCODE_BUTTON_*` and `action`
-    /// as `ACTION_DOWN`/`ACTION_UP`. INFERRED from the Android platform contract
-    /// the Java caller would have been working to; nothing observed it.
+    /// `key_code` is an Android `KeyEvent.KEYCODE_BUTTON_*`. `value` is 1 while
+    /// the button is held and 0 once it is released, **not** `ACTION_DOWN`/
+    /// `ACTION_UP`, which are the other way round. See ADR-064.
     ///
     /// # Safety
     ///
@@ -3336,12 +3336,12 @@ pub mod game_activity {
     /// native with from the process's own `JavaVM`, not from anything passed
     /// here -- so the one thing this call cannot check is that `native` really
     /// is that resolved export and not a stale, null-masked, or wrong pointer.
-    pub unsafe fn gamepad_button(native: *mut c_void, id: i32, key_code: i32, action: i32) -> Result<(), String> {
+    pub unsafe fn gamepad_button(native: *mut c_void, id: i32, key_code: i32, value: i32) -> Result<(), String> {
         let mut err = vec![0u8; 512];
         // SAFETY: as above.
         let rc = unsafe {
             cordial_input_gamepad_button(
-                native, id, key_code, action,
+                native, id, key_code, value,
                 err.as_mut_ptr() as *mut c_char, err.len(),
             )
         };

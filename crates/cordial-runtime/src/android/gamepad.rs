@@ -238,11 +238,12 @@ fn withdraw(
 /// Tell the engine that every button this pad still has down has come up.
 ///
 /// Called on every path that drops a pad, *before* the disconnect. On an unplug
-/// the kernel has already emitted these releases itself (measured: a uinput pad
-/// destroyed with A held arrives as `key=96, action=1` before `ENODEV`), so this
-/// is usually a no-op. It is the paths that close the file without destroying
-/// the device -- the controllers switch in Settings -- where the release would
-/// otherwise never be sent.
+/// the kernel emits these releases itself, and they can be read in time
+/// (measured: a uinput pad destroyed with A held arrives as `key=96, action=1`
+/// before `ENODEV`), but joydev fails every read once the device is marked gone,
+/// queued records included, so that is not guaranteed. On the paths that close
+/// the file without destroying the device -- the controllers switch in Settings
+/// -- nothing else sends them at all.
 fn release_held(pad: &mut Pad, button: &mut impl FnMut(i32, i32, i32)) {
     let mut held = std::mem::take(&mut pad.held);
     while held != 0 {
@@ -1217,32 +1218,26 @@ fn drain(pad: &mut Pad) -> bool {
                     // character device decide whether the client stays up.
                     (true, JS_EVENT_BUTTON) => {
                         init_buttons = init_buttons.max(index.saturating_add(1));
-                        // **A button held when the device opens is really
-                        // held, and the engine has to be told so.** The init
-                        // burst is the pad's current state, not a press: it is
-                        // read here as the starting state of a pad that has
-                        // just been opened, and a pad can be opened under a
-                        // finger. Forwarding the pressed ones after the
-                        // announcement is what stops a re-opened pad from
-                        // being out of step with the engine -- a button the
-                        // engine has down with nothing left to release it, or
-                        // (with the release on the way out) one the engine has
-                        // up while the pad has it down. Zero values are
-                        // dropped: every pad opens with most buttons up, and
-                        // eleven no-op releases per plug-in are noise in the
-                        // trace, not information.
-                        if let Some(record) = replay_init(JS_EVENT_BUTTON, index, value) {
-                            deferred.push(record);
+                        // See `replay_init`. Before the announcement the record
+                        // waits its turn; after it, this is joydev re-sending
+                        // the pad's state because the queue overflowed.
+                        match replay_init(pad.held, index, value) {
+                            Some((k, index, value)) if pad.announced => dispatch(
+                                pad.id,
+                                k,
+                                index,
+                                value,
+                                &pad.layout,
+                                &mut pad.sticks,
+                                &mut pad.held,
+                            ),
+                            Some(record) => deferred.push(record),
+                            None => {}
                         }
                     }
                     (true, JS_EVENT_AXIS) => {
                         init_axes = init_axes.max(index.saturating_add(1));
-                        // Axes are left out on purpose. A stick that is
-                        // already off centre when the pad opens corrects
-                        // itself on its next event, and the init value of a
-                        // trigger at rest is a full-scale number on some pads
-                        // -- sending that as a trigger pull would be a worse
-                        // guess than waiting.
+                        // Counted, not replayed: see `replay_init`.
                     }
                     (false, k) if pad.announced => dispatch(
                         pad.id,
@@ -1345,24 +1340,27 @@ fn track_button(held: &mut u32, index: u8, down: bool) {
     }
 }
 
-/// What an init-burst record is still worth sending once the pad is announced.
+/// The button event an init-burst record calls for, if any: one that disagrees
+/// with what the engine has been told.
 ///
 /// **A button held when the device opens is really held**, and the engine has to
 /// be told: the pad can be opened under a finger, or re-opened under a new node
-/// after a re-enumeration, and a pad that is out of step with the engine has a
-/// button down that nothing will release (or, after a release was sent on the
-/// way out, a button up that the pad has down). The init burst is the pad's
-/// current state, so the pressed buttons are replayed as ordinary events after
-/// the declaration. Zero values are dropped: every pad opens with most buttons
-/// up, and eleven no-op releases per plug-in are noise in the trace, not
-/// information.
+/// after a re-enumeration. Nothing is held yet at that point, so only the pressed
+/// buttons differ and the rest of the burst stays out of the trace.
+///
+/// **The burst also comes back later.** joydev queues 64 records for a reader,
+/// and when a stalled pump lets that fill it discards them and sends the whole
+/// state again as init records. A release among the discarded ones exists nowhere
+/// else, so ignoring the second burst leaves that button down until its next
+/// press.
 ///
 /// Axes are left out on purpose. A stick that is already off centre when the pad
 /// opens corrects itself on its next event, and a trigger at rest reads as a
 /// full-scale value on some pads -- sending that as a trigger pull would be a
 /// worse guess than waiting.
-fn replay_init(kind: u8, index: u8, value: i16) -> Option<(u8, u8, i16)> {
-    (kind == JS_EVENT_BUTTON && value != 0).then_some((kind, index, value))
+fn replay_init(held: u32, index: u8, value: i16) -> Option<(u8, u8, i16)> {
+    let told_down = 1u32.checked_shl(index.into()).is_some_and(|bit| held & bit != 0);
+    ((value != 0) != told_down).then_some((JS_EVENT_BUTTON, index, value))
 }
 
 /// One tick's worth of gamepad, called from [`super::looper::pump`] beside
@@ -1455,9 +1453,8 @@ pub fn poll() {
     }
     for id in gone {
         let node = pads.iter().find(|p| p.id == id).map(|p| p.node);
-        // The device is gone, so the release events it owes the engine will
-        // never arrive. Sending them now is the only thing that keeps a button
-        // held at unplug time from staying pressed for the rest of the run.
+        // Whatever releases the kernel queued on the unplug and `drain` did not
+        // get to read are lost with the device. See `release_held`.
         if let Some(pad) = pads.iter_mut().find(|p| p.id == id) {
             release_held(pad, &mut input::deliver_gamepad_button);
         }
@@ -1659,18 +1656,39 @@ mod tests {
     /// finger must not be out of step with it. Zero values and axes are dropped.
     #[test]
     fn an_init_burst_replays_only_the_buttons_that_are_down() {
-        use super::{replay_init, JS_EVENT_AXIS, JS_EVENT_BUTTON};
-        assert_eq!(replay_init(JS_EVENT_BUTTON, 2, 1), Some((JS_EVENT_BUTTON, 2, 1)));
-        assert_eq!(
-            replay_init(JS_EVENT_BUTTON, 2, 0),
-            None,
-            "a button that is up at open needs no release sent"
-        );
-        assert_eq!(
-            replay_init(JS_EVENT_AXIS, 1, -32767),
-            None,
-            "an axis at open is left to its next event"
-        );
+        use super::{replay_init, JS_EVENT_BUTTON};
+        assert_eq!(replay_init(0, 2, 1), Some((JS_EVENT_BUTTON, 2, 1)));
+        assert_eq!(replay_init(0, 2, 0), None, "a button that is up at open needs no release sent");
+    }
+
+    /// joydev drops its queue on overflow and sends the pad's state again as init
+    /// records. A release lost that way is only in that second burst.
+    #[test]
+    fn a_release_lost_to_a_joydev_overflow_is_taken_from_the_resent_state() {
+        use super::{drain, JS_EVENT_BUTTON, JS_EVENT_INIT};
+        use std::io::Write;
+        let (ours, mut kernel) = std::os::unix::net::UnixStream::pair().unwrap();
+        ours.set_nonblocking(true).unwrap();
+        let mut p = pad(0, false);
+        p.file = std::fs::File::from(std::os::fd::OwnedFd::from(ours));
+        let mut send = |kind: u8, index: u8, value: i16| {
+            let v = value.to_ne_bytes();
+            kernel.write_all(&[0, 0, 0, 0, v[0], v[1], kind, index]).unwrap();
+        };
+
+        send(JS_EVENT_BUTTON | JS_EVENT_INIT, 0, 0);
+        send(JS_EVENT_BUTTON | JS_EVENT_INIT, 1, 0);
+        assert!(drain(&mut p));
+        assert!(p.announced);
+        send(JS_EVENT_BUTTON, 0, 1);
+        assert!(drain(&mut p));
+        assert_eq!(p.held, 0b01, "control: an ordinary press is recorded");
+
+        // Button 0 came up and button 1 went down while nobody was reading.
+        send(JS_EVENT_BUTTON | JS_EVENT_INIT, 0, 0);
+        send(JS_EVENT_BUTTON | JS_EVENT_INIT, 1, 1);
+        assert!(drain(&mut p));
+        assert_eq!(p.held, 0b10, "both changes are taken from the re-sent state");
     }
 
     /// The setting is a real switch now, in both directions, and the launch

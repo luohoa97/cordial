@@ -1826,16 +1826,14 @@ int cordial_input_gamepad_disconnect(void* fn, int id, char* err, size_t err_len
     }
 }
 
-/// `NativeInputInterface.nativeGamepadButtonEvent(I id, I keyCode, I action)`.
+/// `NativeInputInterface.nativeGamepadButtonEvent(I id, I keyCode, I value)`.
 ///
-/// Slot meanings INFERRED, and the weakest of the set. `nativeTVRemoteButtonEvent`
-/// carries the identical `(III)` descriptor, which says the two share a shape but
-/// not what the shape is. The reading taken here -- id, then an Android
-/// `KeyEvent.KEYCODE_BUTTON_*` constant, then an `ACTION_DOWN`/`ACTION_UP` -- is
-/// the one the Android platform contract implies, because the Java caller on a
-/// real device is handed a `KeyEvent` from an `InputDevice` and has
-/// `getKeyCode()` and `getAction()` to forward. Nothing here observed it.
-int cordial_input_gamepad_button(void* fn, int id, int key_code, int action, char* err,
+/// The key code is an Android `KeyEvent.KEYCODE_BUTTON_*`. The last argument is
+/// 1 while the button is held and 0 once it is released. This said it was
+/// `ACTION_DOWN`/`ACTION_UP`, inferred from what a Java caller has to forward,
+/// and that was backwards: every button stuck from its release to its next press
+/// (#113). Measured in ADR-064.
+int cordial_input_gamepad_button(void* fn, int id, int key_code, int value, char* err,
                                  size_t err_len) {
     using Call = void (*)(JNIEnv*, jobject, jint, jint, jint);
     auto* env = cordial::process_env();
@@ -1846,7 +1844,7 @@ int cordial_input_gamepad_button(void* fn, int id, int key_code, int action, cha
     try {
         auto cls = env->GetClass("com/roblox/engine/jni/NativeInputInterface");
         reinterpret_cast<Call>(fn)(env->GetJNIEnv(), (jobject)cordial::to_jni(env, cls), id,
-                                   key_code, action);
+                                   key_code, value);
         return 0;
     } catch (const std::exception& e) {
         snprintf(err, err_len, "%s", e.what());
