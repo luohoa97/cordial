@@ -28,6 +28,53 @@ pub fn checks(offline: bool) -> Vec<Check> {
         let setting = config.vr_openxr_runtime.as_deref();
         out.extend(doctor::vr(&cordial_shell::vr::Readiness::gather(setting), setting.is_some()));
     }
+    out.extend(rosemary(config.game_runtime.as_deref() == Some("rosemary")));
+    out
+}
+
+/// Cordial (rosemary) (ADR-066): its runtime, a Rosemary to run, and a kept
+/// macOS build. Silent unless the user chose it or it is installed, because a
+/// doctor that lists three missing pieces of something nobody asked for reads
+/// as a broken launcher (the same rule as the VR lines). Chosen and incomplete
+/// is `Fail`: Play would refuse.
+fn rosemary(chosen: bool) -> Vec<Check> {
+    let runtime = crate::launch::rosemary_runtime_path();
+    if !chosen && runtime.is_err() {
+        return Vec::new();
+    }
+    let missing = if chosen { Level::Fail } else { Level::Info };
+    let mut out = Vec::new();
+    out.push(match &runtime {
+        Ok(path) => check(Level::Ok, format!("Rosemary: cordial-rosemary is at {}", path.display()), ""),
+        Err(why) => check(
+            missing,
+            "Rosemary: cordial-rosemary, the macOS runtime, is missing",
+            format!("{why}\nInstall it beside cordial-shell."),
+        ),
+    });
+    let explicit = std::env::var_os("CORDIAL_ROSEMARY").filter(|p| !p.is_empty());
+    let found = match explicit {
+        Some(path) => std::path::Path::new(&path).is_file().then(|| std::path::PathBuf::from(path)),
+        None => std::env::var_os("PATH")
+            .and_then(|path| std::env::split_paths(&path).map(|d| d.join("rosemary")).find(|c| c.is_file())),
+    };
+    out.push(match found {
+        Some(path) => check(Level::Ok, format!("Rosemary: rosemary is at {}", path.display()), ""),
+        None => check(
+            missing,
+            "Rosemary: no rosemary executable on PATH, and CORDIAL_ROSEMARY is not set to one",
+            "Cordial installs nothing for Rosemary (ADR-050). Install it, or point CORDIAL_ROSEMARY at the executable.",
+        ),
+    });
+    let root = store::macos_root();
+    out.push(match cordial_update::mac::install::kept(&root).last() {
+        Some(upload) => check(Level::Ok, format!("Rosemary: macOS build {upload} is kept"), ""),
+        None => check(
+            missing,
+            "Rosemary: no macOS Roblox build has been downloaded",
+            "Open Settings, then Versions, and download the macOS build.",
+        ),
+    });
     out
 }
 
