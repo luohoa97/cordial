@@ -57,15 +57,32 @@ so the first is now a plain `cargo build`. One test,
 Arch jobs, padding to a random 32-bit width; bounded, it took 0.03 s on a
 desktop. Writing the .rpm's debuginfo took 3 minutes at zstd level 19.
 
-**The workflows as changed have not run on GitHub yet.** How much the compiler
-cache saves there, what level 3 does for the debuginfo, and whether the display
-tests pass under `weston` in the container are `INFERRED` until they have.
+After, on a fork's runners the same night, one or two runs each:
+
+| job | before | after |
+|---|---|---|
+| .rpm, x86-64 | 22.9 min | 10.3 and 16.0 min |
+| Arch package | 15.7 min | 5.6 and 6.9 min |
+| Flatpak, x86-64 | 12.3 min | 10.0 and 10.4 min |
+| `test`, x86-64, empty cache | 7.1 min | 10.4 and 10.7 min |
+| `test`, x86-64, full cache | 7.1 min | 5.8 min |
+| `test`, aarch64, empty cache | 4.7 min | 7.9 and 7.3 min |
+| `test`, aarch64, full cache | 4.7 min | 4.2 and 4.0 min |
+
+`test` now also runs the display tests, 30 to 75 s of it. **With an empty cache
+it is slower than before**, so the cache has to be kept to be worth having. The
+full-cache runs had no source changes and hit 99.5%; a pull request that changes
+a crate lands between the two, and where is not measured. Debuginfo at level 3
+takes seconds. The 16-minute .rpm spent 9 of them downloading dependencies from
+a slow mirror, against 1.5 in the other run.
 
 ## Alternatives
 
 **A prebuilt toolchain image.** It would save the 30 to 80 seconds of `dnf
 install`, and somebody would have to rebuild and publish it. The one long stall
-there (17.5 minutes) was a mirror at 38 KiB/s.
+there (17.5 minutes) was a mirror at 38 KiB/s. `test.yml` gives the download
+four minutes, twice, keeping what has arrived; cut short at 16 s on purpose, the
+second try fetched only the rest. Worth revisiting if mirrors keep stalling.
 
 **Telling `dnf` to drop a mirror below 100 KiB/s.** Tried and removed. One of
 the first few runs with it failed on a corrupt metadata download, an error none
