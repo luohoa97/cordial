@@ -412,7 +412,7 @@ fn build_subtitle(latest: Option<&cordial_update::store::Entry>, overridden: boo
 /// and forgotten. **Import from Sober is offered only when Sober's directory
 /// holds a build the store does not**, and nothing on the page says Cordial
 /// depends on Sober.
-fn build_build_row(
+pub(crate) fn build_build_row(
     window: &gtk::Window,
     on_changed: Rc<dyn Fn()>,
 ) -> (Vec<adw::ActionRow>, Rc<crate::download_progress::Meter>) {
@@ -632,6 +632,7 @@ fn build_roblox_page(
     parent: &impl IsA<gtk::Window>,
     config: Rc<RefCell<ShellConfig>>,
 ) -> adw::PreferencesPage {
+    let _ = parent;
     let page =
         adw::PreferencesPage::builder()
             .title("Roblox")
@@ -639,31 +640,9 @@ fn build_roblox_page(
             .icon_name("applications-games-symbolic")
             .build();
 
-    let group = adw::PreferencesGroup::builder()
-        .title("Roblox build")
-        // Kept, shortened, because it is the one thing on this page a user
-        // cannot work out from the controls: that leaving both empty is a
-        // working state rather than an unfinished one. The "and never will"
-        // half was the project talking about itself.
-        .description("Cordial downloads Roblox and keeps its own copy.")
-        .build();
-
-    let (store_group, redraw_store) = crate::roblox_store::build_group(parent.as_ref());
-    let (build_rows, meter) = build_build_row(parent.as_ref(), redraw_store);
-    for row in &build_rows {
-        group.add(row);
-    }
-    group.add(meter.widget());
-
-    // **There is no "Engine directory" row, and that is a removal rather than
-    // an omission.** It was a second path to choose, beside the APK, for a file
-    // Cordial extracts from that APK itself into its own cache and keeps in
-    // step with it. Nobody needed to choose it, and a chosen one was used
-    // as it stood and never compared with the APK.
-    page.add(&group);
-    // What is kept, where each came from, who uses it. Redrawn by the row above
-    // whenever a download or an import lands.
-    page.add(&store_group);
+    // The build rows (download, import from a file, import from Sober) and the
+    // list of builds live on the Version page now, inside the Cordial (android)
+    // row, so there is one place for everything about a build.
 
     // The update settings were a group on this page, on the argument that they
     // govern the build the two rows above point at. They are a page of their own
@@ -3545,7 +3524,7 @@ pub fn build_preferences_window(
     window.add(&crate::updater::build_update_page(config.clone(), config_path.clone()));
     // Beside Updates, because the question it answers -- which build, and can I
     // go back -- is the one somebody an update just broke arrives with.
-    window.add(&crate::roblox_versions::build_version_page(config.clone()));
+    window.add(&crate::roblox_versions::build_version_page(parent.as_ref(), config.clone(), (*config_path).clone()));
     // Only where the Quest build can run, after the pages about the phone
     // build: VR is a second way to play, not a setting of the first (ADR-053).
     if cordial_shell::vr::HOST_SUPPORTED {
