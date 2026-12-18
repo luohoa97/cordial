@@ -105,6 +105,14 @@ pub fn kept(root: &Path) -> Vec<String> {
     out
 }
 
+/// The build Play should run: `pinned` if it is kept, else the newest kept.
+/// A pin whose build was deleted by hand falls back rather than refusing, since
+/// the only thing left to refuse over is a file nobody can restore from here.
+pub fn playable(root: &Path, pinned: Option<&str>) -> Option<String> {
+    let kept = kept(root);
+    pinned.filter(|p| kept.iter().any(|k| k == p)).map(str::to_string).or_else(|| kept.last().cloned())
+}
+
 fn verify_app(app: &Path, trust: &Trust<'_>) -> Result<Report, InstallError> {
     let exe = app.join(EXECUTABLE);
     let bytes = std::fs::read(&exe).map_err(|_| InstallError::NoExecutable)?;

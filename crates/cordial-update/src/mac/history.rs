@@ -6,9 +6,11 @@
 //! carrying an archive key in March 2026 -- later lines read `version-hidden`
 //! (142 of them), so no URL can be made from them. Before that a line names the
 //! key and the archive URL can be built. So the downloadable set is the current
-//! build from [`super::latest_player`], builds already kept in the store, and a
-//! historical tail whose keys may no longer serve. A rollback has to come from
-//! keeping what was downloaded.
+//! build from [`super::latest_player`], builds already kept in the store, and
+//! the keyed tail before March 2026. Those keys still serve: a ranged GET for
+//! the 0.711 and 0.712 archives answered 206 on `setup.rbxcdn.com` on
+//! 2026-12-18, so an older build can be fetched by key. Nothing in the shell
+//! lists them yet; `docs/cordial-rosemary.md` says what is offered.
 
 /// One published build.
 #[derive(Debug, Clone, PartialEq, Eq)]
