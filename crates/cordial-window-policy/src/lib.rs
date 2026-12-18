@@ -26,6 +26,30 @@ pub fn lock_on_toplevel(chosen: &str, desktop: &str, session: &str, hyprland: bo
     named("kde") || named("plasma") || named("hyprland") || hyprland
 }
 
+/// How much of a monitor to leave for whatever else is on it.
+///
+/// Wayland offers no work area, so a panel's space is allowed for rather than
+/// read: GNOME's top bar is 37 logical pixels, this is roughly twice that.
+pub const MONITOR_ALLOWANCE: i32 = 96;
+
+/// Clamp a requested window size (logical pixels) to fit one monitor.
+///
+/// The floors matter: a monitor smaller than the allowance would otherwise give
+/// a zero or negative size, which GTK reads as "no default size at all".
+pub fn fit_within(requested: (i32, i32), monitor: (i32, i32)) -> (i32, i32) {
+    let max_w = (monitor.0 - MONITOR_ALLOWANCE).max(320);
+    let max_h = (monitor.1 - MONITOR_ALLOWANCE).max(240);
+    (requested.0.min(max_w), requested.1.min(max_h))
+}
+
+/// The smallest of the monitors, by width then height, if any are attached.
+///
+/// A Wayland client cannot choose or learn in advance which output its
+/// toplevel lands on, so only the smallest bound fits whichever it is.
+pub fn smallest_monitor(monitors: &[(i32, i32)]) -> Option<(i32, i32)> {
+    monitors.iter().copied().min_by_key(|&(w, h)| (w, h))
+}
+
 /// GDK modifier bits, as a GTK key handler reports them.
 pub mod gdk_state {
     pub const SHIFT: u32 = 1 << 0;
@@ -74,6 +98,16 @@ mod tests {
         assert!(!lock_on_toplevel("", "GNOME", "gnome", false));
         assert!(lock_on_toplevel("toplevel", "GNOME", "", false));
         assert!(!lock_on_toplevel("canvas", "KDE", "", true));
+    }
+
+    #[test]
+    fn a_window_is_clamped_to_the_smallest_monitor_with_floors() {
+        // Dual-head 3440x1440 + 1920x1200: the 5360-wide total ran off a screen.
+        let small = smallest_monitor(&[(3440, 1440), (1920, 1200)]).unwrap();
+        assert_eq!(fit_within((2560, 1440), small), (1824, 1104));
+        assert_eq!(fit_within((800, 600), small), (800, 600));
+        assert_eq!(fit_within((800, 600), (100, 100)), (320.min(800), 240.min(600)));
+        assert_eq!(smallest_monitor(&[]), None);
     }
 
     #[test]
