@@ -449,10 +449,8 @@ echo "==> laying out what WebKitGTK reaches by absolute path"
 # and re-measured with a live Wayland display the same day: with only the
 # Fedora binds, MiniBrowser out of the extracted AppImage failed outright
 # with WebKitNetworkProcess not found; with the merged bind added, that
-# spawn succeeds. It does not add up to a verified web view yet -- the
-# WebProcess that spawns next aborts on its own, `Could not create default
-# EGL display: EGL_BAD_PARAMETER`, for a reason not yet established. See
-# AppRun for the full measurement and what has and has not been ruled out.
+# spawn succeeds. See AppRun for the full measurement and what is still
+# unverified.
 install -d "$appdir/usr/libexec/webkitgtk-6.0"
 find "$webkit_libexec" -maxdepth 1 -type f -executable -exec \
     install -m755 {} "$appdir/usr/libexec/webkitgtk-6.0/" \;
@@ -520,6 +518,13 @@ echo "==> completing the dependency closure linuxdeploy's excludelist dropped"
 # The second is the graphics stack: nothing renders without a matching driver
 # underneath, and bundling a driver-adjacent library ties the AppImage to
 # whatever GPU stack happened to be in the build container.
+#
+# libwayland-client is part of that second family, because Mesa's Vulkan and
+# EGL drivers link it. This pass used to copy Ubuntu 24.04's 1.22 in, Mesa 26
+# could not load against it, and the game window stayed blank (#153). The other
+# libwayland-* libraries stay bundled: a host may lack one, and Mesa's drivers
+# do not link them.
+#
 # The dynamic linker's own soname is not spelled the same way on every
 # architecture -- glibc's aarch64 loader is `ld-linux-aarch64.so.1`, not the
 # x86_64 `ld-linux-x86-64.so.2` -- so this is read off the interpreter this
@@ -533,7 +538,7 @@ if [ -z "$ld_linux" ]; then
     echo "error: could not read the ELF interpreter out of cordial-shell's .interp section" >&2
     exit 1
 fi
-never_bundle_libs="libEGL.so.1 libGLX.so.0 libGL.so.1 libOpenGL.so.0 libGLdispatch.so.0 libgbm.so.1 libdrm.so.2 libGLESv2.so.2 libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1 libresolv.so.2 libutil.so.1 libnsl.so.1 libanl.so.1 libcrypt.so.1 $ld_linux libstdc++.so.6 libgcc_s.so.1"
+never_bundle_libs="libwayland-client.so.0 libEGL.so.1 libGLX.so.0 libGL.so.1 libOpenGL.so.0 libGLdispatch.so.0 libgbm.so.1 libdrm.so.2 libGLESv2.so.2 libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1 libresolv.so.2 libutil.so.1 libnsl.so.1 libanl.so.1 libcrypt.so.1 $ld_linux libstdc++.so.6 libgcc_s.so.1"
 is_never_bundled() {
     local name="$1" g
     for g in $never_bundle_libs; do
@@ -568,6 +573,13 @@ while [ "$added" -gt 0 ]; do
     done < <(find "$appdir/usr/bin" "$appdir/usr/lib" "$appdir/usr/libexec" \
         -type f \( -executable -o -name '*.so*' \) -print0 2>/dev/null)
     echo "  pass $pass: completed $added"
+done
+# The loop above only declines to add these; linuxdeploy could still have.
+for lib in $never_bundle_libs; do
+    if [ -e "$appdir/usr/lib/$lib" ]; then
+        echo "error: $lib is in the AppDir and would shadow the host's own copy" >&2
+        exit 1
+    fi
 done
 
 echo "==> compiling GSettings schemas into the AppDir"
@@ -662,7 +674,5 @@ echo "/usr/libexec/webkitgtk-6.0. Ubuntu 24.04's build of the same library"
 echo "bakes in /usr/lib/x86_64-linux-gnu/webkitgtk-6.0 instead, and AppRun now"
 echo "binds that path too, re-measured 2026-09-13 with a live Wayland display:"
 echo "WebKitNetworkProcess, which failed to spawn at all with only the Fedora"
-echo "binds, now starts. The WebProcess it hands off to aborts on its own"
-echo "straight after, \"Could not create default EGL display: EGL_BAD_PARAMETER\","
-echo "for a reason not yet established. Treat the web view as UNVERIFIED on"
-echo "this AppImage -- the spawn-path defect is fixed, the EGL one is not."
+echo "binds, now starts. Treat the web view as UNVERIFIED on this AppImage:"
+echo "no page has been seen drawn."
