@@ -20,6 +20,7 @@
 //! disconnect and a teleport are not leaving.
 
 use cordial_protocol::msg::{GameJoined, GameLeft, SessionState};
+use cordial_runtime_core::game_log::{parse_line, Event};
 
 /// What one log line amounted to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,42 +38,31 @@ pub struct LineParser {
 
 impl LineParser {
     /// Feed one line; `now_ms` is Unix milliseconds, passed in so tests are exact.
+    ///
+    /// The format knowledge is `cordial_runtime_core::game_log`, shared with
+    /// the Android runtime; this only turns its events into protocol messages.
     pub fn feed(&mut self, line: &str, now_ms: u64) -> Option<Observed> {
-        if line.contains("[FLog::SingleSurfaceApp] leaveUGCGameInternal") {
-            self.joining = None;
-            return Some(Observed::Left(GameLeft { at: now_ms }));
-        }
-        if let Some(rest) = line.split_once("! Joining game '").map(|(_, r)| r) {
-            let job = rest.split('\'').next().unwrap_or("");
-            // A UUID, because it can end up in a URL given to another program.
-            let uuid = job.len() == 36 && job.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
-            if uuid {
-                if let Some(place) = digits_after(line, "' place ") {
-                    self.joining = Some((job.to_owned(), place));
-                }
+        match parse_line(line)? {
+            Event::Left => {
+                self.joining = None;
+                Some(Observed::Left(GameLeft { at: now_ms }))
             }
-            return None;
+            Event::Joining { job_id, place_id } => {
+                self.joining = Some((job_id, place_id));
+                None
+            }
+            Event::Joined { place_id, universe_id, user_id } => {
+                let job_id = self.joining.take().filter(|(_, p)| *p == place_id).map(|(j, _)| j);
+                Some(Observed::Joined(
+                    GameJoined { place_id, universe_id: Some(universe_id), job_id, at: now_ms },
+                    // A join carries a user id, so someone is signed in; no more is claimed.
+                    SessionState { signed_in: true, user_id: Some(user_id) },
+                ))
+            }
+            // Server address, RPC and settings refresh have no protocol message here yet.
+            _ => None,
         }
-        if line.contains("[FLog::GameJoinLoadTime]") && line.contains("game_join_loadtime") {
-            // All three or none: part of a join line is a line not understood.
-            let place_id = digits_after(line, "placeid:")?;
-            let universe_id = digits_after(line, "universeid:")?;
-            let user_id = digits_after(line, "userid:")?;
-            let job_id = self.joining.take().filter(|(_, p)| *p == place_id).map(|(j, _)| j);
-            return Some(Observed::Joined(
-                GameJoined { place_id, universe_id: Some(universe_id), job_id, at: now_ms },
-                // A join carries a user id, so someone is signed in; no more is claimed.
-                SessionState { signed_in: true, user_id: Some(user_id) },
-            ));
-        }
-        None
     }
-}
-
-fn digits_after(line: &str, key: &str) -> Option<u64> {
-    let rest = line.split_once(key)?.1;
-    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-    digits.parse().ok()
 }
 
 #[cfg(test)]

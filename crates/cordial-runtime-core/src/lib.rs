@@ -35,6 +35,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub use cordial_protocol;
+pub mod game_log;
 
 /// The environment variable the launcher passes the session directory in. The
 /// built-in runtime keeps env and argv for launch configuration in version 1

@@ -369,6 +369,7 @@ dependencies = [
  "cordial-runtime-core",
  "cordial-shell",
  "cordial-update",
+ "cordial-window-policy",
  "gtk4",
  "libadwaita",
  "libc",
@@ -459,6 +460,10 @@ version = "0.35.3"
 dependencies = [
  "serde_json",
 ]
+
+[[package]]
+name = "cordial-window-policy"
+version = "0.1.0"
 
 [[package]]
 name = "cpufeatures"
