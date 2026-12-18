@@ -353,6 +353,7 @@ version = "0.34.2"
 dependencies = [
  "cordial-protocol",
  "cordial-runtime-core",
+ "cordial-update",
  "serde_json",
 ]
 

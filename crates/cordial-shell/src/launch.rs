@@ -750,17 +750,12 @@ fn session_binary_path() -> Option<PathBuf> {
     std::env::var_os("PATH").and_then(|path| std::env::split_paths(&path).map(|d| d.join(NAME)).find(|c| c.is_file()))
 }
 
-/// Whether Cordial (rosemary) can be started here: its runtime is installed and a
-/// Rosemary is on `PATH` or named by `CORDIAL_ROSEMARY` (ADR-066).
+/// Whether Cordial (rosemary) can be started here: its runtime is installed and
+/// there is a Rosemary to run, or Cordial can download one (ADR-067). A Rosemary
+/// is the managed copy, one on `PATH`, or the file `CORDIAL_ROSEMARY` names.
 pub fn rosemary_launchable() -> bool {
-    if rosemary_runtime_path().is_err() {
-        return false;
-    }
-    if let Some(explicit) = std::env::var_os("CORDIAL_ROSEMARY").filter(|p| !p.is_empty()) {
-        return Path::new(&explicit).is_file();
-    }
-    std::env::var_os("PATH")
-        .is_some_and(|path| std::env::split_paths(&path).any(|d| d.join("rosemary").is_file()))
+    rosemary_runtime_path().is_ok()
+        && (cordial_update::rosemary::present_now().is_some() || cordial_update::rosemary::fetchable())
 }
 
 /// Start the macOS client at `app` through `cordial-rosemary` (ADR-066), holding

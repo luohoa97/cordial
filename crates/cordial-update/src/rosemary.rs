@@ -328,6 +328,28 @@ fn write_pointer(root: &Path, name: &str, version: &str) -> std::io::Result<()> 
     std::fs::rename(&tmp, root.join(name))
 }
 
+/// Where a Rosemary is right now, in the order `cordial-rosemary` looks:
+/// `CORDIAL_ROSEMARY`, the managed copy, `rosemary` on `PATH`. The shell asks
+/// this to decide whether to fetch; the runtime has its own copy of the rule
+/// (`cordial_rosemary::find_rosemary`) and a test there keeps the layouts equal.
+pub fn present(explicit: Option<&Path>, path: Option<&std::ffi::OsString>) -> Option<PathBuf> {
+    if let Some(p) = explicit.filter(|p| !p.as_os_str().is_empty()) {
+        return p.is_file().then(|| p.to_path_buf());
+    }
+    current_appimage(&root()).or_else(|| std::env::split_paths(path?).map(|d| d.join("rosemary")).find(|c| c.is_file()))
+}
+
+/// [`present`] with the live environment.
+pub fn present_now() -> Option<PathBuf> {
+    present(std::env::var_os("CORDIAL_ROSEMARY").map(PathBuf::from).as_deref(), std::env::var_os("PATH").as_ref())
+}
+
+/// Whether Cordial would download Rosemary when asked: the host is one the CI
+/// builds for and the user has not pinned `CORDIAL_ROSEMARY` to something.
+pub fn fetchable() -> bool {
+    Arch::host().is_some() && std::env::var_os("CORDIAL_ROSEMARY").is_none_or(|v| v.is_empty())
+}
+
 // ---- the release ---------------------------------------------------------------
 
 #[derive(Deserialize)]
@@ -718,6 +740,13 @@ fn kept(root: &Path, version: &str, offline: bool) -> Result<Installed, Rosemary
         },
         offline,
     })
+}
+
+/// [`ensure`] with the pinned repository and the real network: what the shell's
+/// download job runs when no Rosemary is present.
+pub fn ensure_live(cancel: &Cancel, progress: &mut dyn FnMut(Progress)) -> Result<Installed, String> {
+    let repo = repo()?;
+    ensure(&root(), &repo, &Http, cancel, progress).map_err(|e| e.to_string())
 }
 
 /// [`fetch_latest`] for the host, falling back to a kept build when the

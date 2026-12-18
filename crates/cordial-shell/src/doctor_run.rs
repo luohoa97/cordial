@@ -52,18 +52,13 @@ fn rosemary(chosen: bool) -> Vec<Check> {
             format!("{why}\nInstall it beside cordial-shell."),
         ),
     });
-    let explicit = std::env::var_os("CORDIAL_ROSEMARY").filter(|p| !p.is_empty());
-    let found = match explicit {
-        Some(path) => std::path::Path::new(&path).is_file().then(|| std::path::PathBuf::from(path)),
-        None => std::env::var_os("PATH")
-            .and_then(|path| std::env::split_paths(&path).map(|d| d.join("rosemary")).find(|c| c.is_file())),
-    };
+    let found = cordial_update::rosemary::present_now();
     out.push(match found {
         Some(path) => check(Level::Ok, format!("Rosemary: rosemary is at {}", path.display()), ""),
         None => check(
             missing,
-            "Rosemary: no rosemary executable on PATH, and CORDIAL_ROSEMARY is not set to one",
-            "Cordial installs nothing for Rosemary (ADR-050). Install it, or point CORDIAL_ROSEMARY at the executable.",
+            "Rosemary: no Rosemary is downloaded, on PATH, or named by CORDIAL_ROSEMARY",
+            "Press Play with Cordial (rosemary) chosen and Cordial downloads it (ADR-067), or point CORDIAL_ROSEMARY at the executable.",
         ),
     });
     let root = store::macos_root();
