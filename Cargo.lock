@@ -369,6 +369,7 @@ dependencies = [
  "cordial-runtime-core",
  "cordial-shell",
  "cordial-update",
+ "cordial-window-policy",
  "gtk4",
  "libadwaita",
  "libc",

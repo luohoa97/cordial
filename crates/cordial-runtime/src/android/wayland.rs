@@ -5220,16 +5220,14 @@ impl WaylandWindow {
 fn constrain_toplevel() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        match std::env::var("CORDIAL_POINTER_LOCK_SURFACE").as_deref() {
-            Ok("toplevel") => return true,
-            Ok("canvas") => return false,
-            _ => {}
-        }
-        let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().to_ascii_lowercase();
-        let session = std::env::var("XDG_SESSION_DESKTOP").unwrap_or_default().to_ascii_lowercase();
-        let kde = desktop.contains("kde") || desktop.contains("plasma")
-            || session.contains("kde") || session.contains("plasma");
-        kde || on_hyprland()
+        let var = |name: &str| std::env::var(name).unwrap_or_default();
+        // The decision is shared with Rosemary's host, so the two cannot drift.
+        cordial_window_policy::lock_on_toplevel(
+            &var("CORDIAL_POINTER_LOCK_SURFACE"),
+            &var("XDG_CURRENT_DESKTOP"),
+            &var("XDG_SESSION_DESKTOP"),
+            on_hyprland(),
+        )
     })
 }
 
