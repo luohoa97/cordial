@@ -112,16 +112,21 @@ struct View {
     page: glib::WeakRef<adw::PreferencesPage>,
     config: Rc<RefCell<ShellConfig>>,
     groups: RefCell<Vec<adw::PreferencesGroup>>,
+    /// The Android runtime's row on the Runtimes group, and everything
+    /// currently inside it, so a repopulate can take it out and put it back.
+    android: adw::ExpanderRow,
+    android_rows: RefCell<Vec<gtk::Widget>>,
     offer: RefCell<Offer>,
     /// Kept across repopulating rather than rebuilt with the rest, because the
     /// meter inside it is the only thing showing a download that is running.
-    downloads: adw::PreferencesGroup,
+    downloads: adw::ExpanderRow,
     download_rows: gtk::ListBox,
     meter: Rc<Meter>,
     busy: RefCell<Option<(String, Arc<Cancel>)>>,
 }
 
-pub fn build_version_page(config: Rc<RefCell<ShellConfig>>) -> adw::PreferencesPage {
+pub fn build_version_page(config: Rc<RefCell<ShellConfig>>, config_path: PathBuf) -> adw::PreferencesPage {
+    let config_for_runtimes = config.clone();
     let page = adw::PreferencesPage::builder()
         .title("Version")
         // The name `open_on_start` addresses it by: `settings=version`.
@@ -130,38 +135,42 @@ pub fn build_version_page(config: Rc<RefCell<ShellConfig>>) -> adw::PreferencesP
         .icon_name("document-open-recent-symbolic")
         .build();
 
-    let downloads = adw::PreferencesGroup::builder()
+    // A row inside the Android runtime's row: pressing it opens the mirror's
+    // list. Kept as one persistent widget because the meter inside it is the
+    // only thing showing a download that is running.
+    let downloads = adw::ExpanderRow::builder()
         .title("Available to download")
         // No architecture named here: the mirror provider already filters by
         // the host's own ABI (`cordial_update::apk::HOST_ABI`), so every row
-        // this group can show is one this machine can run.
-        .description(
-            "Signature-checked before Cordial keeps it; downloading one makes it this profile's build.",
-        )
+        // this can show is one this machine can run.
+        .subtitle("Signature-checked before Cordial keeps it; downloading one makes it this profile's build.")
         .build();
     let download_rows = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
-    download_rows.add_css_class("boxed-list");
-    // The meter before the row list, not after it. It used to sit below every
-    // row this group has to offer -- measured live (nested-compositor
-    // screenshots, 2026-09-23): with the ~30 rows APKPure typically lists,
-    // the meter renders correctly and reports real progress
-    // ("11% -- 25 MB of 229 MB, 204 MB to go") from the moment a download
-    // starts, but it sits far enough below the fold that nobody scrolls to
-    // it, which is indistinguishable from no progress bar existing at all.
-    // Reported as exactly that: "Downloading a Roblox build shows no
-    // progress bar." The download-rows list can only grow, so ordering is
-    // the fix rather than a size on the group -- the row that was clicked
-    // already shows a Stop button in place either way.
+    // The meter before the row list, not after it: it used to sit below every
+    // row, and with the ~30 rows APKPure typically lists nobody scrolled to it,
+    // which is indistinguishable from no progress bar existing at all
+    // (measured live, 2026-09-23). The row that was clicked shows a Stop button
+    // in place either way.
     let meter = Meter::new();
     meter.widget().set_margin_top(12);
     meter.widget().set_margin_bottom(12);
-    downloads.add(meter.widget());
-    downloads.add(&download_rows);
+    downloads.add_row(meter.widget());
+    downloads.add_row(&download_rows);
+
+    let android = adw::ExpanderRow::builder().title("Cordial (android)").build();
+    let runtimes = adw::PreferencesGroup::builder()
+        .title("Runtimes")
+        .description("Press a runtime to see its builds. Each keeps its own.")
+        .build();
+    runtimes.add(&android);
+    page.add(&runtimes);
 
     let view = Rc::new(View {
         page: page.downgrade(),
         config,
         groups: RefCell::new(Vec::new()),
+        android,
+        android_rows: RefCell::new(Vec::new()),
         offer: RefCell::new(Offer::NotAsked),
         downloads,
         download_rows,
@@ -169,9 +178,10 @@ pub fn build_version_page(config: Rc<RefCell<ShellConfig>>) -> adw::PreferencesP
         busy: RefCell::new(None),
     });
     populate(&view);
-    // Cordial (rosemary)'s builds (ADR-066), when that runtime is launchable.
-    if let Some(group) = crate::mac_versions::build_group() {
-        page.add(&group);
+    // Every other runtime that is here gets its row beside Android's. Android
+    // keeps its own bespoke rows for now (pins, the mirror list).
+    for row in crate::runtime_versions::sections(config_for_runtimes, config_path) {
+        runtimes.add(&row);
     }
 
     // **The one strong reference to the view, and it has to exist.** Every
@@ -242,8 +252,8 @@ fn populate(view: &Rc<View>) {
     for group in view.groups.borrow_mut().drain(..) {
         page.remove(&group);
     }
-    if view.downloads.parent().is_some() {
-        page.remove(&view.downloads);
+    for row in view.android_rows.borrow_mut().drain(..) {
+        view.android.remove(&row);
     }
     let weak = Rc::downgrade(view);
 
@@ -258,17 +268,17 @@ fn populate(view: &Rc<View>) {
     let pinned_anywhere = profile::all_pinned_versions();
     let this_cordial = env!("CARGO_PKG_VERSION");
 
-    let list = adw::PreferencesGroup::builder()
-        .title(format!("Roblox version for {profile_name}"))
-        .description(SERVER_MINIMUM)
-        .build();
+    view.android.set_subtitle(&format!("Roblox for {profile_name}"));
+    let list = Rows(view);
+    let minimum = adw::ActionRow::builder().title("Server minimum").subtitle(SERVER_MINIMUM).build();
+    minimum.set_subtitle_lines(4);
+    list.add(&minimum);
 
     let profile_dir = match profile_dir {
         Ok(dir) => dir,
         Err(e) => {
             let row = adw::ActionRow::builder().title("This profile cannot hold a pin").subtitle(e).build();
             list.add(&row);
-            add_group(view, list);
             return;
         }
     };
@@ -362,7 +372,6 @@ fn populate(view: &Rc<View>) {
         row.set_subtitle_lines(3);
         list.add(&row);
     }
-    add_group(view, list);
 
     if !entries.is_empty() {
         let note = adw::PreferencesGroup::builder()
@@ -373,8 +382,19 @@ fn populate(view: &Rc<View>) {
         add_group(view, note);
     }
 
-    page.add(&view.downloads);
+    list.add(&view.downloads);
     fill_downloads(view, &entries, &profile_dir);
+}
+
+/// Adds to the Android runtime's row and remembers what it added, so the next
+/// `populate` can take it all out again.
+struct Rows<'a>(&'a Rc<View>);
+
+impl Rows<'_> {
+    fn add(&self, widget: &impl IsA<gtk::Widget>) {
+        self.0.android.add_row(widget);
+        self.0.android_rows.borrow_mut().push(widget.clone().upcast());
+    }
 }
 
 fn add_group(view: &Rc<View>, group: adw::PreferencesGroup) {

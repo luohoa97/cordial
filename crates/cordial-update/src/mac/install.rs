@@ -79,6 +79,14 @@ pub fn installed_app(root: &Path, upload: &str) -> Option<PathBuf> {
         .then(|| dir.join(APP_NAME))
 }
 
+/// Deletes one kept build. Refuses a name that is not a valid upload key, so a
+/// crafted id cannot point this outside `root`.
+pub fn remove(root: &Path, upload: &str) -> std::io::Result<()> {
+    let dir = build_dir(root, upload)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a kept macOS build"))?;
+    std::fs::remove_dir_all(dir)
+}
+
 /// Every upload key kept under `root`, newest name last. Lists only builds with
 /// a marker, so a half-moved build never shows as installed.
 pub fn kept(root: &Path) -> Vec<String> {

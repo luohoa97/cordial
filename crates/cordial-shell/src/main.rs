@@ -46,7 +46,7 @@ mod refresh_watch;
 mod report;
 mod roblox_store;
 mod roblox_versions;
-mod mac_versions;
+mod runtime_versions;
 mod root_warning;
 mod settings;
 mod shell_config;
