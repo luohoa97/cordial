@@ -832,6 +832,11 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
     if std::env::var_os("ROSEMARY_MENU").is_none() {
         command.env("ROSEMARY_MENU", "none");
     }
+    // The client's NSStatusItem ("RobloxMenuBar") would otherwise show up as a
+    // tray icon, which the Android client has no equivalent of.
+    if std::env::var_os("ROSEMARY_TRAY").is_none() {
+        command.env("ROSEMARY_TRAY", "none");
+    }
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     claim.hand_to(&mut command);
 
