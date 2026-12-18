@@ -198,8 +198,8 @@ fn smallest_monitor() -> Option<(i32, i32)> {
 /// `cordial-run`. See [`APP_ID`]. `claim_webkit_application_id` is the other
 /// half of that, for WebKit rather than for the compositor.
 pub fn init_wayland() -> Result<(), String> {
-    // See `adopt_user_locale_keeping_c_numbers`: GTK would otherwise put the
-    // user's decimal separator back, with the engine already running.
+    // See `adopt_user_locale_for_gtk`: GTK would otherwise put the user's
+    // decimal separator back, with the engine already running.
     gtk::disable_setlocale();
     if std::env::var("GDK_BACKEND").is_ok_and(|v| v != "wayland") {
         // SAFETY: `g_setenv` is not thread-safe against a concurrent
@@ -218,7 +218,7 @@ pub fn init_wayland() -> Result<(), String> {
     Ok(())
 }
 
-/// Take the user's locale for everything except how numbers are written.
+/// Take the user's locale for text and translations, and nothing else.
 ///
 /// `libroblox.so` is built for bionic, whose locale is always C, and under
 /// `--host-libc` its number parsing and formatting resolve to glibc, which
@@ -232,14 +232,18 @@ pub fn init_wayland() -> Result<(), String> {
 /// because `setlocale` is not safe against one reading the locale. The GTK
 /// entry points disable their own `setlocale` for the same reason: they run
 /// when the window opens, and an `LC_NUMERIC=C` in the environment would not
-/// survive an `LC_ALL` there. Translations and `LC_CTYPE` stay the user's, so
-/// the editor and the web window are unaffected.
-pub fn adopt_user_locale_keeping_c_numbers() {
+/// survive an `LC_ALL` there.
+///
+/// Two categories by name, rather than `LC_ALL` with the numbers put back: the
+/// engine imports `strftime` too, and `LC_TIME` from an `es_ES` session has it
+/// write `sáb, 06 dic 2025`. `LC_CTYPE` and `LC_MESSAGES` are what GTK's input
+/// methods and translations read.
+pub fn adopt_user_locale_for_gtk() {
     // SAFETY: both strings are NUL-terminated literals, and per the doc above
     // this runs before any other thread exists.
     unsafe {
-        libc::setlocale(libc::LC_ALL, c"".as_ptr());
-        libc::setlocale(libc::LC_NUMERIC, c"C".as_ptr());
+        libc::setlocale(libc::LC_CTYPE, c"".as_ptr());
+        libc::setlocale(libc::LC_MESSAGES, c"".as_ptr());
     }
 }
 
@@ -2576,11 +2580,13 @@ mod tests {
     /// (#122), and on a host with a C locale this passes either way, so it only
     /// means something where the user's locale writes numbers differently.
     #[test]
-    fn numbers_stay_c_whatever_the_users_locale_says() {
-        adopt_user_locale_keeping_c_numbers();
-        // SAFETY: a query, with a null locale name, of a category set just above.
-        let category = unsafe { std::ffi::CStr::from_ptr(libc::setlocale(libc::LC_NUMERIC, std::ptr::null())) };
-        assert_eq!(category.to_bytes(), b"C");
+    fn numbers_and_dates_stay_c_whatever_the_users_locale_says() {
+        adopt_user_locale_for_gtk();
+        for category in [libc::LC_NUMERIC, libc::LC_TIME, libc::LC_COLLATE, libc::LC_MONETARY] {
+            // SAFETY: a query, with a null locale name, whose answer is read at once.
+            let name = unsafe { std::ffi::CStr::from_ptr(libc::setlocale(category, std::ptr::null())) };
+            assert_eq!(name, c"C");
+        }
         // SAFETY: a NUL-terminated literal, and a null end pointer is allowed.
         assert_eq!(unsafe { libc::strtod(c"1.5".as_ptr(), std::ptr::null_mut()) }, 1.5);
     }

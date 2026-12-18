@@ -1796,7 +1796,7 @@ fn main() -> ExitCode {
     }
 
     // Before the engine has a thread; see the function's own doc.
-    cordial_shell::host_window::adopt_user_locale_keeping_c_numbers();
+    cordial_shell::host_window::adopt_user_locale_for_gtk();
 
     // **Before `parse()`, and that is not stylistic.** `--profile` latches the
     // active profile directory as a side effect of being parsed, and the whole

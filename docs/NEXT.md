@@ -50,9 +50,16 @@ The same binary and profile with `LC_NUMERIC=C` drew the grid correctly. With
 the fix built, `cordial-run` drew it correctly in all 5 launches that reached
 Home (3 with the session's locale, 2 with `LC_ALL=es_ES.UTF-8`), against 2 of 2
 broken for the package alternated between them. `cordial-run` now takes the
-user's locale once, before the engine has a thread, keeps `LC_NUMERIC` at C, and
-stops GTK re-applying the locale when the window opens. Which libc call the
-layout goes through is `INFERRED`: nothing looked inside the engine.
+user's locale once, before the engine has a thread, and stops GTK re-applying it
+when the window opens. Which libc call the layout goes through is `INFERRED`:
+nothing looked inside the engine.
+
+**Only `LC_CTYPE` and `LC_MESSAGES` are the user's; every other category stays
+C.** Those launches were of a build that reset `LC_NUMERIC` alone, which left
+`strftime`, another libc call the engine imports, writing `sáb, 06 dic 2025`
+under `es_ES`. That was measured in a standalone GTK program, not in the client,
+and whether the engine builds a date that way is `INFERRED`. Still open: under
+`tr_TR`, `LC_CTYPE` makes `strcasecmp("ID", "id")` non-zero.
 
 **`FFlagUIGpuGradient` is not what this was on this machine.** It was never set
 here. It may still matter for a build or GPU not measured here; the reports on
