@@ -288,6 +288,11 @@ fn publish(id: &Identity) {
 /// through the function pointer [`cordial_linker_sys::game_activity::identity_set_sinks`]
 /// installs, and it holds to that contract.
 pub unsafe extern "C" fn observe_login(data: *const std::ffi::c_char) {
+    // Before the identity gate: a link held for the sign-in (#151) needs to know
+    // the shell signed in whether or not this module is keeping the identity.
+    if !data.is_null() {
+        crate::deeplink::note_sign_in();
+    }
     if data.is_null() || !enabled() {
         return;
     }

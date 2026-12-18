@@ -4,6 +4,14 @@ Cordial is a runtime for a 116 MB stripped binary nobody here has the source to.
 That shapes everything about how work gets done on it, and this document is
 mostly about that method rather than about code style.
 
+## Who reviews your pull request
+
+[@LimesKey](https://github.com/LimesKey) is the active maintainer; see
+[MAINTAINERS.md](MAINTAINERS.md). The original author no longer reviews or
+merges. [HANDOFF.md](HANDOFF.md) lists the open pull requests and issues as of
+the handover. Keep a pull request small and say what you ran to check it: a
+claim you did not observe is the one thing this project will not merge.
+
 Read [`docs/NEXT.md`](docs/NEXT.md) first. It is written for someone picking the
 project up cold and says what is blocking, what has been tried, and — the part
 that matters most — what has been **disproved**.

@@ -33,6 +33,11 @@ on:
     branches: [main]
   pull_request:
 
+# Tests read the tree and nothing else. Without this block the token takes
+# the repository default, which an admin can raise without touching a workflow.
+permissions:
+  contents: read
+
 jobs:
   test:
     strategy:
@@ -67,7 +72,7 @@ jobs:
             gtk4-devel libadwaita-devel webkitgtk6.0-devel \
             pipewire-devel pulseaudio-libs-devel alsa-lib-devel \
             wayland-devel vulkan-loader-devel libxkbcommon-devel
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           submodules: recursive
       - name: cargo test --workspace
@@ -94,11 +99,11 @@ jobs:
   issue-forms:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: denoland/setup-deno@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: v2.x
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
       # The bridge's `yaml` comes from npm so the same import resolves under
@@ -125,6 +130,6 @@ jobs:
   scripts:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Unit tests for .github/scripts
         run: python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v

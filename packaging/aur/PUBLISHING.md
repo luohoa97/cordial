@@ -73,9 +73,10 @@ Nothing else in it should change from one release to the next unless the
 dependency list or the build itself changed too.
 
 For `cordial-bin/PKGBUILD`, a new release bumps three things together:
-`pkgver`, the pinned asset URL (whose token `0.17.0.r0.g5412f88` is the
+`pkgver`, the pinned asset URL (whose token `0.34.0.r0.gfe20025` is the
 `git describe` build id, so it changes on every release), and `sha256sums`,
-regenerated with `sha256sum` on the downloaded file. The package stays
+regenerated with `sha256sum` on the downloaded file. The local filename,
+`cordial-${pkgver}.pkg.tar.zst`, follows `pkgver` by itself. The package stays
 version-pinned on purpose — a dynamic "latest release" fetch would need a SKIP
 checksum, which violates the AUR trust model, and its declared pkgver could not
 be the artifact's real version, which silently breaks helper tools' upgrade
@@ -96,9 +97,9 @@ compiler outright, needs `binutils` for CMake's archiver step, and compiles the
 missing — so a package that builds without `libpipewire`, `libpulse` or
 `alsa-lib` present produces a client with no sound and no error, which nobody
 would attribute to packaging. For `cordial-bin` the equivalent check is
-`sourcedir="$(mktemp -d)"; bsdtar -xf cordial.pkg.tar.zst -C "$sourcedir"`,
-then a quick `namcap "$sourcedir/cordial-*.pkg.tar.zst"` — the artifact, not
-the repack — since the repack is a straight copy of a package CI already
+`namcap cordial-<version>.pkg.tar.zst` on the downloaded artifact, which
+`makepkg` leaves beside the PKGBUILD (or in `$SRCDEST`) -- the artifact, not
+the repack, since the repack is a straight copy of a package CI already
 shipped.
 
 ## What CI already does, and does not
