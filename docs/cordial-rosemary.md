@@ -46,7 +46,7 @@ points Cordial at a different repository.
 > The Sigstore signature chain in the provenance bundle is **not** verified, so
 > Cordial cannot yet show that GitHub Actions built the file from the
 > repository. Until it can, you are trusting the repository's owner and GitHub.
-> Why: [ADR-067](adr/ADR-067-cordial-downloads-rosemary.md).
+> Why: [ADR-068](adr/ADR-068-cordial-downloads-rosemary.md).
 
 ## If it does not start
 

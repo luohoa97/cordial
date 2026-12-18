@@ -8,7 +8,7 @@
 //! `cordial-runtime-core`, the same server the Android runtime uses.
 //!
 //! Rosemary itself is fetched and checked by `cordial_update::rosemary`
-//! (ADR-067); this crate only finds it, preferring that copy to one on `PATH`.
+//! (ADR-068); this crate only finds it, preferring that copy to one on `PATH`.
 //!
 //! **What it does not do yet, and says so.** It does not download Roblox's
 //! macOS client, build a Rosemary prefix, or verify the client's code
@@ -83,7 +83,7 @@ impl cordial_runtime_core::Backend for Rosemary {
 /// `PATH`, passed in so the lookup can be tested.
 ///
 /// The managed copy outranks `PATH` because it is the one Cordial downloaded and
-/// checked (ADR-067); a Rosemary somebody installed themselves is still found
+/// checked (ADR-068); a Rosemary somebody installed themselves is still found
 /// when there is no managed one, which is what this lookup did before.
 pub fn find_rosemary(explicit: Option<&Path>, managed: Option<&Path>, path: Option<&OsString>) -> Option<PathBuf> {
     if let Some(p) = explicit.filter(|p| !p.as_os_str().is_empty()) {

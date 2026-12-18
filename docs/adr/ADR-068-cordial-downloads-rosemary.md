@@ -1,4 +1,4 @@
-# ADR-067: Cordial downloads Rosemary from its own fork, and says what that proves
+# ADR-068: Cordial downloads Rosemary from its own fork, and says what that proves
 
 **Status:** accepted; implemented against fixtures, not against a published release (none exists yet).
 **Date:** 2026-12-18

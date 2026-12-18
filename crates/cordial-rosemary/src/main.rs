@@ -51,7 +51,7 @@ fn main() {
     let Some(rosemary) = find_rosemary(explicit.as_deref(), managed.as_deref(), std::env::var_os("PATH").as_ref()) else {
         fail(
             3,
-            &format!("rosemary was not found: Cordial downloads it when you choose Cordial (rosemary) and press Play, or set {ROSEMARY_ENV} (ADR-067)"),
+            &format!("rosemary was not found: Cordial downloads it when you choose Cordial (rosemary) and press Play, or set {ROSEMARY_ENV} (ADR-068)"),
         )
     };
 

@@ -382,7 +382,7 @@ pub fn rosemary_download_job() -> DownloadJob {
     Box::new(|report, cancel| {
         // Rosemary first, and only when there is none to use: a copy on PATH or
         // one named by CORDIAL_ROSEMARY is the user's choice and is left alone
-        // (ADR-067). A failure here stops the job, because the build is no use
+        // (ADR-068). A failure here stops the job, because the build is no use
         // without something to run it.
         if cordial_update::rosemary::present_now().is_none() && cordial_update::rosemary::fetchable() {
             let got = cordial_update::rosemary::ensure_live(cancel, &mut |p| report(p))?;

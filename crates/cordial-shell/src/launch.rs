@@ -751,7 +751,7 @@ fn session_binary_path() -> Option<PathBuf> {
 }
 
 /// Whether Cordial (rosemary) can be started here: its runtime is installed and
-/// there is a Rosemary to run, or Cordial can download one (ADR-067). A Rosemary
+/// there is a Rosemary to run, or Cordial can download one (ADR-068). A Rosemary
 /// is the managed copy, one on `PATH`, or the file `CORDIAL_ROSEMARY` names.
 pub fn rosemary_launchable() -> bool {
     rosemary_runtime_path().is_ok()

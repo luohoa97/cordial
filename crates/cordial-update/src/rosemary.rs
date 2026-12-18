@@ -1,4 +1,4 @@
-//! Fetching Rosemary itself, for the Cordial (rosemary) runtime (ADR-067).
+//! Fetching Rosemary itself, for the Cordial (rosemary) runtime (ADR-068).
 //!
 //! Rosemary is the fork's own program (`luohoa97/rosemary`, GPL-3.0-only), and
 //! its CI publishes one AppImage per architecture, a `SHA256SUMS` for both, and
@@ -25,7 +25,7 @@
 //! verified, so nothing here proves GitHub Actions built the file from the
 //! repository's workflow. INFERRED to be addable later with a Sigstore client;
 //! until then the release host's TLS and the repository owner's account are
-//! what the user is trusting. Why: ADR-067.
+//! what the user is trusting. Why: ADR-068.
 //!
 //! Network access goes through [`Net`] so tests can run the whole path against
 //! fixtures: the real client is https-only, and a loopback server could not be
@@ -482,7 +482,7 @@ fn check_elf(path: &Path, arch: Arch) -> Result<(), String> {
 pub struct Provenance {
     /// The bundle's in-toto subject names this file and carries its digest.
     pub subject_matches: bool,
-    /// Always false: the Sigstore signature chain is not verified (ADR-067).
+    /// Always false: the Sigstore signature chain is not verified (ADR-068).
     pub signature_chain_verified: bool,
 }
 

@@ -40,7 +40,7 @@ claims, not measured here (INFERRED).**
 4. **It does not pretend.** The skeleton refuses to start without an `.app` to
    run and without a Rosemary on `PATH` or in `CORDIAL_ROSEMARY`, publishes no
    events, and declares no settings, because nothing observes the client yet.
-5. **Cordial installs nothing for it** (ADR-050; **superseded for Rosemary itself by [ADR-067](ADR-067-cordial-downloads-rosemary.md)**, which downloads and checks it): not Rosemary, not Roblox.
+5. **Cordial installs nothing for it** (ADR-050; **superseded for Rosemary itself by [ADR-068](ADR-068-cordial-downloads-rosemary.md)**, which downloads and checks it): not Rosemary, not Roblox.
    Problems in Rosemary go to Rosemary. **Amended 2026-12-18:** the Darwin base
    is the exception. A prefix without one made Rosemary open its own download
    dialog on first Play, so `cordial-rosemary` sets
@@ -113,7 +113,7 @@ claims, not measured here (INFERRED).**
   the conformance harness, never against Rosemary or Roblox.
 - **Packaging.** Every package format installs `cordial-rosemary` beside
   `cordial-run`, because the shell finds it as a sibling of its own executable.
-  None bundles Rosemary itself; since ADR-067 Cordial downloads it, so the picker
+  None bundles Rosemary itself; since ADR-068 Cordial downloads it, so the picker
   shows whenever a Rosemary is present or one can be fetched. Built here with
   `cargo build --release -p cordial-rosemary`; the package scripts were
   syntax-checked, not run.

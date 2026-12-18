@@ -1223,7 +1223,7 @@ fn try_launch_tracked(
     // cancel.
     if config.borrow().game_runtime.as_deref() == Some("rosemary") {
         // No Rosemary to run it is the same answer as no build: the first-run
-        // screen's download fetches both (ADR-067). Not when the user pinned
+        // screen's download fetches both (ADR-068). Not when the user pinned
         // CORDIAL_ROSEMARY to a missing file: nothing would fetch, so the
         // runtime's own message is the better answer than a download loop.
         if cordial_update::rosemary::present_now().is_none() && cordial_update::rosemary::fetchable() {

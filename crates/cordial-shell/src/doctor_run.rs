@@ -58,7 +58,7 @@ fn rosemary(chosen: bool) -> Vec<Check> {
         None => check(
             missing,
             "Rosemary: no Rosemary is downloaded, on PATH, or named by CORDIAL_ROSEMARY",
-            "Press Play with Cordial (rosemary) chosen and Cordial downloads it (ADR-067), or point CORDIAL_ROSEMARY at the executable.",
+            "Press Play with Cordial (rosemary) chosen and Cordial downloads it (ADR-068), or point CORDIAL_ROSEMARY at the executable.",
         ),
     });
     let root = store::macos_root();
