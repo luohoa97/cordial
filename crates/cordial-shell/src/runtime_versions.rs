@@ -172,7 +172,7 @@ fn fill(state: &Rc<Section>) {
     }
 
     if let Some(title) = state.runtime.download_title() {
-        let download = adw::ActionRow::builder().title(title).build();
+        let download = adw::ActionRow::builder().title(title).activatable(true).build();
         let running = state.busy.borrow().clone();
         let button = download_button("Download this build", running.clone(), false);
         if running.is_none() {
@@ -184,6 +184,14 @@ fn fill(state: &Rc<Section>) {
             });
         }
         download.add_suffix(&button);
+        if running.is_none() {
+            let weak_row = weak.clone();
+            download.connect_activated(move |_| {
+                if let Some(state) = weak_row.upgrade() {
+                    start(&state);
+                }
+            });
+        }
         add(state, &download);
         add(state, &state.meter_row);
     }
@@ -332,7 +340,7 @@ impl Runtime for Rosemary {
     }
 
     fn download_title(&self) -> Option<String> {
-        Some("Download the current macOS build".into())
+        Some("Download a build…".into())
     }
 
     fn download_job(&self) -> DownloadJob {

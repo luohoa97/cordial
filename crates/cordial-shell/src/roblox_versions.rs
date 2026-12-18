@@ -120,9 +120,10 @@ struct View {
     offer: RefCell<Offer>,
     /// Kept across repopulating rather than rebuilt with the rest, because the
     /// meter inside it is the only thing showing a download that is running.
-    downloads: adw::ExpanderRow,
     meter_row: gtk::ListBoxRow,
-    download_rows: gtk::ListBox,
+    /// The list inside the download dialog, replaced each time it opens and
+    /// refilled when the mirror answers while it is open.
+    download_rows: RefCell<Option<gtk::ListBox>>,
     meter: Rc<Meter>,
     busy: RefCell<Option<(String, Arc<Cancel>)>>,
 }
@@ -138,26 +139,11 @@ pub fn build_version_page(config: Rc<RefCell<ShellConfig>>, config_path: PathBuf
         .icon_name("document-open-recent-symbolic")
         .build();
 
-    // A row inside the Android runtime's row: pressing it opens the mirror's
-    // list. Kept as one persistent widget because the meter inside it is the
-    // only thing showing a download that is running.
-    let downloads = adw::ExpanderRow::builder()
-        .title("Available to download")
-        // No architecture named here: the mirror provider already filters by
-        // the host's own ABI (`cordial_update::apk::HOST_ABI`), so every row
-        // this can show is one this machine can run.
-        .subtitle("Signature-checked before Cordial keeps it; downloading one makes it this profile's build.")
-        .build();
-    let download_rows = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
-    // The meter before the row list, not after it: it used to sit below every
-    // row, and with the ~30 rows APKPure typically lists nobody scrolled to it,
-    // which is indistinguishable from no progress bar existing at all
-    // (measured live, 2026-09-23). The row that was clicked shows a Stop button
-    // in place either way.
+    // The meter sits in the runtime's own row, where a running download is
+    // visible, rather than in the dialog that started it (which closes). It is
+    // one persistent widget: nothing else shows a download that is running.
     let meter_row = MeterRow::new();
     let (meter, meter_row) = (meter_row.meter.clone(), meter_row.row.clone());
-    downloads.add_row(&meter_row);
-    downloads.add_row(&download_rows);
 
     let android = adw::ExpanderRow::builder().title("Cordial (android)").build();
     let runtimes = adw::PreferencesGroup::builder()
@@ -175,9 +161,8 @@ pub fn build_version_page(config: Rc<RefCell<ShellConfig>>, config_path: PathBuf
         android,
         android_rows: RefCell::new(Vec::new()),
         offer: RefCell::new(Offer::NotAsked),
-        downloads,
         meter_row,
-        download_rows,
+        download_rows: RefCell::new(None),
         meter,
         busy: RefCell::new(None),
     });
@@ -386,8 +371,60 @@ fn populate(view: &Rc<View>) {
         add_group(view, note);
     }
 
-    list.add(&view.downloads);
-    fill_downloads(view, &entries, &profile_dir);
+    list.add(&view.meter_row);
+    // The last row, the same on every runtime's list: it opens the mirror's
+    // versions as plain rows in a dialog.
+    let more = adw::ActionRow::builder()
+        .title("Download a build…")
+        .subtitle("Signature-checked before Cordial keeps it; it becomes this profile's build.")
+        .activatable(true)
+        .build();
+    more.set_subtitle_lines(2);
+    more.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+    let weak_more = weak.clone();
+    more.connect_activated(move |row| {
+        if let Some(view) = weak_more.upgrade() {
+            open_download_dialog(&view, row);
+        }
+    });
+    list.add(&more);
+    refresh_download_dialog(view);
+}
+
+/// The mirror's versions, as plain rows in a dialog. No architecture is named:
+/// the mirror provider already filters by the host's own ABI
+/// (`cordial_update::apk::HOST_ABI`), so every row this can show is one this
+/// machine can run.
+fn open_download_dialog(view: &Rc<View>, from: &adw::ActionRow) {
+    let rows = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
+    rows.add_css_class("boxed-list");
+    *view.download_rows.borrow_mut() = Some(rows.clone());
+    refresh_download_dialog(view);
+
+    let group = adw::PreferencesGroup::new();
+    group.add(&rows);
+    let page = adw::PreferencesPage::new();
+    page.add(&group);
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(&adw::HeaderBar::new());
+    toolbar.set_content(Some(&page));
+    let dialog = adw::Dialog::builder().title("Download a build").content_width(480).content_height(560).child(&toolbar).build();
+    let weak = Rc::downgrade(view);
+    dialog.connect_closed(move |_| {
+        if let Some(view) = weak.upgrade() {
+            *view.download_rows.borrow_mut() = None;
+        }
+    });
+    dialog.present(Some(from));
+}
+
+/// Refills the dialog's list, if it is open.
+fn refresh_download_dialog(view: &Rc<View>) {
+    if view.download_rows.borrow().is_none() {
+        return;
+    }
+    let Ok(profile_dir) = profile::dir(&view.config.borrow().profile) else { return };
+    fill_downloads(view, &store::list(), &profile_dir);
 }
 
 /// Adds to the Android runtime's row and remembers what it added, so the next
@@ -409,7 +446,7 @@ fn add_group(view: &Rc<View>, group: adw::PreferencesGroup) {
 }
 
 fn fill_downloads(view: &Rc<View>, entries: &[Entry], profile_dir: &Path) {
-    let rows = &view.download_rows;
+    let Some(rows) = view.download_rows.borrow().clone() else { return };
     while let Some(child) = rows.first_child() {
         rows.remove(&child);
     }
@@ -460,7 +497,11 @@ fn fill_downloads(view: &Rc<View>, entries: &[Entry], profile_dir: &Path) {
         let download = download_button("Download this build and use it", running.clone(), busy.is_some());
         if running.is_none() {
             let (available, profile_dir, weak) = (available.clone(), profile_dir.to_path_buf(), weak.clone());
-            download.connect_clicked(move |_| {
+            download.connect_clicked(move |button| {
+                // The meter is in the runtime's row, so the dialog's job is done.
+                if let Some(dialog) = button.ancestor(adw::Dialog::static_type()).and_downcast::<adw::Dialog>() {
+                    dialog.close();
+                }
                 if let Some(view) = weak.upgrade() {
                     start_download(&view, available.clone(), profile_dir.clone());
                 }
