@@ -45,6 +45,10 @@ pub type DownloadJob = Box<dyn FnOnce(&dyn Fn(Progress), &Cancel) -> Result<Stri
 pub trait Runtime {
     /// Display name, also the row title.
     fn title(&self) -> String;
+    /// A short note under the title, for a runtime that is not finished.
+    fn note(&self) -> Option<&'static str> {
+        None
+    }
     /// Whether this runtime can be launched here. A row that offered builds
     /// nothing could run is worse than no row.
     fn detected(&self) -> bool;
@@ -86,6 +90,9 @@ struct Section {
 
 fn section(runtime: Rc<dyn Runtime>) -> adw::ExpanderRow {
     let row = adw::ExpanderRow::builder().title(runtime.title()).build();
+    if let Some(note) = runtime.note() {
+        row.set_subtitle(note);
+    }
     let MeterRow { meter, row: meter_row } = MeterRow::new();
     let status = adw::ActionRow::builder().title("").build();
     status.set_visible(false);
@@ -311,6 +318,10 @@ struct Rosemary {
 impl Runtime for Rosemary {
     fn title(&self) -> String {
         "Cordial (rosemary)".into()
+    }
+
+    fn note(&self) -> Option<&'static str> {
+        Some("Experimental")
     }
 
     fn detected(&self) -> bool {

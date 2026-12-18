@@ -226,14 +226,14 @@ fn add_appearance_groups(page: &adw::PreferencesPage, config: Rc<RefCell<ShellCo
     if crate::launch::rosemary_launchable() {
         let runtime_group = adw::PreferencesGroup::builder().title("Runtime").build();
         // Order has to match the match below.
-        let runtime_model = gtk::StringList::new(&["Cordial (android)", "Cordial (rosemary)"]);
+        let runtime_model = gtk::StringList::new(&["Cordial (android)", "Cordial (rosemary, experimental)"]);
         let selected = u32::from(config_for_bar.borrow().game_runtime.as_deref() == Some("rosemary"));
         // What Cordial (rosemary) does not do yet, said where the choice is made
         // rather than row by row: the runtime declares every live setting
         // unsupported (ADR-066), so a row left unlabelled would save a value
         // and change nothing, which is a stub that reports success.
         const APPLIES_NEXT_PLAY: &str = "Applies the next time you press Play.";
-        const ROSEMARY_LIMITS: &str = "Applies the next time you press Play. Cordial (rosemary) does not use the other settings yet: FastFlags, the frame rate limit, controllers, audio devices, the title bar, plugins and Discord presence do nothing there, and Play in VR always uses Cordial (android).";
+        const ROSEMARY_LIMITS: &str = "Experimental, and off unless you choose it. Applies the next time you press Play. Cordial (rosemary) does not use the other settings yet: FastFlags, the frame rate limit, controllers, audio devices, the title bar, plugins and Discord presence do nothing there, and Play in VR always uses Cordial (android).";
         let subtitle_for = |rosemary: bool| if rosemary { ROSEMARY_LIMITS } else { APPLIES_NEXT_PLAY };
         let runtime_row = adw::ComboRow::builder()
             .title("Game runtime")
