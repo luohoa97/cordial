@@ -87,7 +87,7 @@ pub fn remove(root: &Path, upload: &str) -> std::io::Result<()> {
     std::fs::remove_dir_all(dir)
 }
 
-/// Every upload key kept under `root`, newest name last. Lists only builds with
+/// Every upload key kept under `root`, newest filed last. Lists only builds with
 /// a marker, so a half-moved build never shows as installed.
 pub fn kept(root: &Path) -> Vec<String> {
     let mut out: Vec<String> = std::fs::read_dir(root)
@@ -97,7 +97,11 @@ pub fn kept(root: &Path) -> Vec<String> {
         .filter_map(|e| e.file_name().into_string().ok())
         .filter(|n| installed_app(root, n).is_some())
         .collect();
-    out.sort();
+    // By when each build was filed, oldest first, because the keys are version
+    // and hash text and do not sort by age: with two kept, the name sort could
+    // call the older one the newest. Name breaks a tie, and a build whose time
+    // cannot be read sorts first.
+    out.sort_by_key(|n| (std::fs::metadata(root.join(n)).and_then(|m| m.modified()).ok(), n.clone()));
     out
 }
 

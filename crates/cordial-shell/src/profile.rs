@@ -734,6 +734,7 @@ pub fn engine_data_bytes(profile_dir: &Path) -> u64 {
     }
     let mut total = 0;
     walk(&engine_data_dir(profile_dir), &mut total);
+    walk(&profile_dir.join("rosemary").join("prefix"), &mut total);
     total
 }
 
@@ -745,15 +746,24 @@ pub fn engine_data_bytes(profile_dir: &Path) -> u64 {
 /// inconsistency. The rename is atomic within the profile, so an interrupted
 /// call leaves either the old directory or none, never half of one.
 pub fn clear_engine_data(profile_dir: &Path) -> Result<u64, String> {
-    let data = engine_data_dir(profile_dir);
-    if !data.exists() {
-        return Ok(0);
-    }
     let freed = engine_data_bytes(profile_dir);
-    let aside = profile_dir.join("data.clearing");
-    let _ = std::fs::remove_dir_all(&aside);
-    std::fs::rename(&data, &aside).map_err(|e| format!("{}: {e}", data.display()))?;
-    std::fs::remove_dir_all(&aside).map_err(|e| format!("{}: {e}", aside.display()))?;
+    // Always the profile's own prefix, never `ROSEMARY_PREFIX`: that variable
+    // can point at a prefix shared with something else, which is not this
+    // profile's to delete. The macOS client's prefix is stored data too (Cordial (rosemary) keeps its
+    // Roblox settings, caches and cookies there). The saved sign-in lives in the
+    // secret store and is handed to the client again at the next launch.
+    for (dir, aside_name) in [
+        (engine_data_dir(profile_dir), "data.clearing"),
+        (profile_dir.join("rosemary").join("prefix"), "rosemary-prefix.clearing"),
+    ] {
+        if !dir.exists() {
+            continue;
+        }
+        let aside = profile_dir.join(aside_name);
+        let _ = std::fs::remove_dir_all(&aside);
+        std::fs::rename(&dir, &aside).map_err(|e| format!("{}: {e}", dir.display()))?;
+        std::fs::remove_dir_all(&aside).map_err(|e| format!("{}: {e}", aside.display()))?;
+    }
     Ok(freed)
 }
 

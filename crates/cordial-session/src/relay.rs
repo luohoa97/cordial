@@ -90,6 +90,13 @@ impl Relay {
             names::GAME_LEFT => {
                 if let Ok(l) = ev.payload::<msg::GameLeft>() {
                     server.publish_game_left(l);
+                    // "Quit when you leave a game" is a launcher-level setting
+                    // (ADR-071): the session ends the game for any runtime that
+                    // reports leaving, instead of each runtime carrying its own
+                    // copy. Same gate the Android client uses.
+                    if close_on_leave(std::env::var("CORDIAL_CLOSE_ON_LEAVE").ok().as_deref()) {
+                        self.stop.store(true, Ordering::SeqCst);
+                    }
                 }
             }
             _ => {}
@@ -128,5 +135,22 @@ impl Backend for Relay {
     /// link opens, and the launcher trusts the id and not the version.
     fn runtime(&self) -> RuntimeIdent {
         RuntimeIdent { id: self.runtime_id.clone(), version: env!("CARGO_PKG_VERSION").into() }
+    }
+}
+
+/// The gate `CORDIAL_CLOSE_ON_LEAVE` has always had: "1", "true" or "yes" is on
+/// and everything else, including absent, is off.
+fn close_on_leave(value: Option<&str>) -> bool {
+    matches!(value, Some("1" | "true" | "yes"))
+}
+
+#[cfg(test)]
+mod close_on_leave_tests {
+    use super::close_on_leave;
+
+    #[test]
+    fn only_the_three_spellings_turn_it_on() {
+        assert!(close_on_leave(Some("1")) && close_on_leave(Some("true")) && close_on_leave(Some("yes")));
+        assert!(!close_on_leave(None) && !close_on_leave(Some("0")) && !close_on_leave(Some("")) && !close_on_leave(Some("on")));
     }
 }

@@ -512,9 +512,7 @@ pub fn spawn(
     // Close on leave, and **only when it is on**. The client's own gate wants
     // one of "1", "true" or "yes" and reads everything else as off, so the
     // absent case and the off case agree without this having to spell either.
-    if config.close_on_leave {
-        command.env("CORDIAL_CLOSE_ON_LEAVE", "1");
-    }
+    apply_session_settings(&mut command, &config);
 
     // Plugin folders being worked on, in the shape of `PATH`. Only when there
     // are some: an empty variable and an absent one mean the same thing to
@@ -526,11 +524,7 @@ pub fn spawn(
         command.env("CORDIAL_DEEPLINK_CARRY_TICKET", "1");
     }
 
-    if !config.unpacked_plugins.is_empty() {
-        let joined = config.unpacked_plugins.join(":");
-        command.env("CORDIAL_UNPACKED_PLUGINS", &joined);
-        println!("shell: loading {} unpacked plugin(s)", config.unpacked_plugins.len());
-    }
+    apply_plugin_development(&mut command, &config);
 
     // The Graphics optimisation row, and **only for the parameters the chosen
     // mode actually asks for** -- exactly the rule the Renderer row above
@@ -586,72 +580,7 @@ pub fn spawn(
         command.env("CORDIAL_AUDIO_SOURCE", source);
     }
 
-    // MangoHUD is a Vulkan implicit layer, so `MANGOHUD=1` on the client's
-    // environment is the entire mechanism — the loader finds the layer JSON on
-    // its own and inserts it. The layer has to actually be installed, and the
-    // switch is only offered when it is; see [`mangohud_layer`] for why that
-    // check is not optional here.
-    if config.mangohud {
-        match mangohud_layer() {
-            Some(layer) => {
-                command.env("MANGOHUD", "1");
-                // Frame rate, frame time graph and both loads — the four things
-                // the owner wanted and Roblox's own overlay does not give. Set
-                // rather than left to MangoHUD's default so that what the
-                // switch turns on is a known overlay rather than whatever
-                // happens to be in a config file somewhere.
-                command.env("MANGOHUD_CONFIG", "fps,frametime,frame_timing=1,cpu_stats,gpu_stats");
-                println!("  shell: MangoHUD on, via {}", layer.display());
-            }
-            // Reported rather than silently dropped. A switch that is on in the
-            // settings file and does nothing at launch is the same defect as a
-            // stub that returns success, and the settings page can only stop
-            // somebody turning it on today — not stop them uninstalling
-            // MangoHUD tomorrow with the switch left where it was.
-            None => println!(
-                "  shell: MangoHUD is switched on but its Vulkan layer is not installed; \
-                 the overlay will not appear. {}", mangohud_install_hint()
-            ),
-        }
-    }
-
-    // vkBasalt, the same shape as MangoHUD immediately above: an implicit
-    // Vulkan layer, switched on by an environment variable the loader acts on
-    // by itself, offered only when the layer is actually there. See ADR-041
-    // for why a layer that never touches engine memory is in scope under
-    // ADR-001, and `vkbasalt_layer`'s doc for why the check is not optional.
-    if config.vkbasalt {
-        match vkbasalt_layer() {
-            Some(layer) => match vkbasalt_config_path(profile_name) {
-                Ok(config_path) => match ensure_vkbasalt_config(&config_path) {
-                    Ok(()) => {
-                        command.env("ENABLE_VKBASALT", "1");
-                        command.env("VKBASALT_CONFIG_FILE", config_path.as_os_str());
-                        println!(
-                            "  shell: vkBasalt on, via {} ({})",
-                            layer.display(),
-                            config_path.display()
-                        );
-                    }
-                    // A config Cordial cannot write is a config vkBasalt cannot
-                    // read either, so turning the layer on regardless would
-                    // hand it a `VKBASALT_CONFIG_FILE` that does not exist —
-                    // reported here rather than found by whoever reads
-                    // vkBasalt's own log next.
-                    Err(e) => println!(
-                        "  shell: vkBasalt is switched on but its config at {} could not be \
-                         written ({e}); leaving it off for this launch",
-                        config_path.display()
-                    ),
-                },
-                Err(e) => println!("  shell: vkBasalt is switched on but {e}; leaving it off for this launch"),
-            },
-            None => println!(
-                "  shell: vkBasalt is switched on but its Vulkan layer is not installed; \
-                 no shaders will run. {}", vkbasalt_install_hint()
-            ),
-        }
-    }
+    apply_layers(&mut command, &config, profile_name);
 
     // Piped rather than inherited, and echoed straight back out by `pump`, so
     // a shell started from a terminal still narrates the load the way it always
@@ -824,6 +753,12 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
             c
         }
     };
+    let config = shell_config::load(&shell_config::path());
+    if let Some(name) = profile_dir.file_name().and_then(|n| n.to_str()) {
+        apply_layers(&mut command, &config, name);
+    }
+    apply_plugin_development(&mut command, &config);
+    apply_session_settings(&mut command, &config);
     if std::env::var_os("ROSEMARY_MENU").is_none() {
         command.env("ROSEMARY_MENU", "none");
     }
@@ -910,6 +845,97 @@ impl std::io::Read for FollowFile {
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
+    }
+}
+
+/// The launcher-level settings every runtime gets the same way (ADR-071): what
+/// Cordial can do by setting the environment of the process it starts, with no
+/// help from the engine. Shared so a setting added here reaches Android and
+/// Cordial (rosemary) together instead of being ported by hand.
+fn apply_layers(command: &mut Command, config: &shell_config::ShellConfig, profile_name: &str) {
+    // MangoHUD is a Vulkan implicit layer, so `MANGOHUD=1` on the client's
+    // environment is the entire mechanism — the loader finds the layer JSON on
+    // its own and inserts it. The layer has to actually be installed, and the
+    // switch is only offered when it is; see [`mangohud_layer`] for why that
+    // check is not optional here.
+    if config.mangohud {
+        match mangohud_layer() {
+            Some(layer) => {
+                command.env("MANGOHUD", "1");
+                // Frame rate, frame time graph and both loads — the four things
+                // the owner wanted and Roblox's own overlay does not give. Set
+                // rather than left to MangoHUD's default so that what the
+                // switch turns on is a known overlay rather than whatever
+                // happens to be in a config file somewhere.
+                command.env("MANGOHUD_CONFIG", "fps,frametime,frame_timing=1,cpu_stats,gpu_stats");
+                println!("  shell: MangoHUD on, via {}", layer.display());
+            }
+            // Reported rather than silently dropped. A switch that is on in the
+            // settings file and does nothing at launch is the same defect as a
+            // stub that returns success, and the settings page can only stop
+            // somebody turning it on today — not stop them uninstalling
+            // MangoHUD tomorrow with the switch left where it was.
+            None => println!(
+                "  shell: MangoHUD is switched on but its Vulkan layer is not installed; \
+                 the overlay will not appear. {}", mangohud_install_hint()
+            ),
+        }
+    }
+
+    // vkBasalt, the same shape as MangoHUD immediately above: an implicit
+    // Vulkan layer, switched on by an environment variable the loader acts on
+    // by itself, offered only when the layer is actually there. See ADR-041
+    // for why a layer that never touches engine memory is in scope under
+    // ADR-001, and `vkbasalt_layer`'s doc for why the check is not optional.
+    if config.vkbasalt {
+        match vkbasalt_layer() {
+            Some(layer) => match vkbasalt_config_path(profile_name) {
+                Ok(config_path) => match ensure_vkbasalt_config(&config_path) {
+                    Ok(()) => {
+                        command.env("ENABLE_VKBASALT", "1");
+                        command.env("VKBASALT_CONFIG_FILE", config_path.as_os_str());
+                        println!(
+                            "  shell: vkBasalt on, via {} ({})",
+                            layer.display(),
+                            config_path.display()
+                        );
+                    }
+                    // A config Cordial cannot write is a config vkBasalt cannot
+                    // read either, so turning the layer on regardless would
+                    // hand it a `VKBASALT_CONFIG_FILE` that does not exist —
+                    // reported here rather than found by whoever reads
+                    // vkBasalt's own log next.
+                    Err(e) => println!(
+                        "  shell: vkBasalt is switched on but its config at {} could not be \
+                         written ({e}); leaving it off for this launch",
+                        config_path.display()
+                    ),
+                },
+                Err(e) => println!("  shell: vkBasalt is switched on but {e}; leaving it off for this launch"),
+            },
+            None => println!(
+                "  shell: vkBasalt is switched on but its Vulkan layer is not installed; \
+                 no shaders will run. {}", vkbasalt_install_hint()
+            ),
+        }
+    }
+}
+
+/// Quit when you leave a game. For Android the client reads the variable; for
+/// any runtime started through `cordial-session` the session reads the same one
+/// and acts on `game.left` (ADR-071). Only when on: absent and off agree.
+fn apply_session_settings(command: &mut Command, config: &shell_config::ShellConfig) {
+    if config.close_on_leave {
+        command.env("CORDIAL_CLOSE_ON_LEAVE", "1");
+    }
+}
+
+/// Plugin folders being worked on, for any runtime that hosts plugins.
+fn apply_plugin_development(command: &mut Command, config: &shell_config::ShellConfig) {
+    if !config.unpacked_plugins.is_empty() {
+        let joined = config.unpacked_plugins.join(":");
+        command.env("CORDIAL_UNPACKED_PLUGINS", &joined);
+        println!("shell: loading {} unpacked plugin(s)", config.unpacked_plugins.len());
     }
 }
 
