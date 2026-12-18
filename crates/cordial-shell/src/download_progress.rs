@@ -49,7 +49,6 @@ pub struct Meter {
     root: gtk::Box,
     bar: gtk::ProgressBar,
     status: gtk::Label,
-    started: Instant,
     /// When the first byte arrived, so a slow provider lookup beforehand does
     /// not drag the average down and produce an estimate that is wrong in the
     /// pessimistic direction for the whole transfer.
@@ -103,7 +102,6 @@ impl Meter {
             root,
             bar,
             status,
-            started: Instant::now(),
             transfer_began: RefCell::new(None),
             pulse: RefCell::new(None),
         })
@@ -229,10 +227,6 @@ impl Meter {
         self.bar.set_fraction(0.0);
         self.status.set_label(why);
         self.status.add_css_class("error");
-    }
-
-    pub fn elapsed_secs(&self) -> u64 {
-        self.started.elapsed().as_secs()
     }
 }
 
@@ -364,12 +358,6 @@ impl MeterRow {
         let row = gtk::ListBoxRow::builder().activatable(false).selectable(false).child(meter.widget()).build();
         row.set_visible(false);
         MeterRow { meter, row }
-    }
-
-    /// Show the row and start the meter pulsing.
-    pub fn start(&self) {
-        self.row.set_visible(true);
-        self.meter.start();
     }
 }
 

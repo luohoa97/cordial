@@ -118,6 +118,11 @@ struct View {
     android: adw::ExpanderRow,
     android_rows: RefCell<Vec<gtk::Widget>>,
     offer: RefCell<Offer>,
+    /// Download Roblox, Import from a file, Import from Sober and their meter,
+    /// the same widgets Settings used to carry on the Roblox tab. Persistent:
+    /// they own a running import's state.
+    acquire: Vec<adw::ActionRow>,
+    acquire_meter: gtk::Widget,
     /// Kept across repopulating rather than rebuilt with the rest, because the
     /// meter inside it is the only thing showing a download that is running.
     meter_row: gtk::ListBoxRow,
@@ -128,7 +133,25 @@ struct View {
     busy: RefCell<Option<(String, Arc<Cancel>)>>,
 }
 
-pub fn build_version_page(config: Rc<RefCell<ShellConfig>>, config_path: PathBuf) -> adw::PreferencesPage {
+pub fn build_version_page(
+    parent: &gtk::Window,
+    config: Rc<RefCell<ShellConfig>>,
+    config_path: PathBuf,
+) -> adw::PreferencesPage {
+    // The acquire rows redraw this page when an import lands, but exist before
+    // it does, so they reach it through a cell filled in below.
+    let redraw: Rc<RefCell<Option<Weak<View>>>> = Rc::new(RefCell::new(None));
+    let (acquire, acquire_meter) = crate::settings::build_build_row(
+        parent,
+        Rc::new({
+            let redraw = redraw.clone();
+            move || {
+                if let Some(view) = redraw.borrow().clone() {
+                    repopulate_soon(&view);
+                }
+            }
+        }),
+    );
     let config_for_runtimes = config.clone();
     let config_path_for_runtimes = config_path.clone();
     let page = adw::PreferencesPage::builder()
@@ -154,6 +177,19 @@ pub fn build_version_page(config: Rc<RefCell<ShellConfig>>, config_path: PathBuf
     page.add(&runtimes);
 
     let view = Rc::new(View {
+        acquire,
+        acquire_meter: {
+            // A bare hidden box in an expander leaves an empty sliver row, so
+            // the box gets a row that follows its visibility.
+            let widget = acquire_meter.widget().clone();
+            let row = gtk::ListBoxRow::builder().activatable(false).selectable(false).child(&widget).build();
+            row.set_visible(widget.is_visible());
+            widget.connect_visible_notify({
+                let row = row.clone();
+                move |w| row.set_visible(w.is_visible())
+            });
+            row.upcast()
+        },
         page: page.downgrade(),
         config,
         config_path,
@@ -166,6 +202,7 @@ pub fn build_version_page(config: Rc<RefCell<ShellConfig>>, config_path: PathBuf
         meter,
         busy: RefCell::new(None),
     });
+    *redraw.borrow_mut() = Some(Rc::downgrade(&view));
     populate(&view);
     // Every other runtime that is here gets its row beside Android's. Android
     // keeps its own bespoke rows for now (pins, the mirror list).
@@ -388,6 +425,10 @@ fn populate(view: &Rc<View>) {
         }
     });
     list.add(&more);
+    for row in &view.acquire {
+        list.add(row);
+    }
+    list.add(&view.acquire_meter);
     refresh_download_dialog(view);
 }
 
