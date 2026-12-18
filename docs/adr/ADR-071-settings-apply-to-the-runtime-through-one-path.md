@@ -66,7 +66,11 @@ nothing. That is the stub that reports success.
   The client logs the folder it reads (`setAssetFolder`), which is what is
   measured; that it uses the overlaid file is INFERRED. Plugin overlays are
   registered after the game starts and are not applied under Rosemary.
-- Still not done: GameMode registration from the session, audio device, and anything that needs Rosemary's window (pointer
+- Feral GameMode is registered by the launcher for the process it started
+  (`register_gamemode` in `launch.rs`), since the macOS client cannot register
+  itself. Whether the daemon accepts the pid under Flatpak is INFERRED; the
+  launch prints the outcome.
+- Still not done: audio device, and anything that needs Rosemary's window (pointer
   acceleration, background slowdown, controllers, text entry, recording).
 
 ## Reopen when
