@@ -104,6 +104,9 @@ const fn exit_presentation(
 const EARLY_EXIT_CHECK: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// How long the "Roblox got stuck starting" line stays up on a restart.
+/// How long Rosemary's "Starting Roblox" window stays up. Measured nowhere yet:
+/// a first launch took on the order of half a minute to a window.
+const ROSEMARY_STARTING_LINGER: std::time::Duration = std::time::Duration::from_secs(25);
 const RECOVERY_NOTICE: std::time::Duration = std::time::Duration::from_secs(6);
 
 /// How often a new client's log is read for the startup freeze (#92). Once a
@@ -1121,11 +1124,13 @@ fn launch_now_tracked(
                 );
             }
             window.present();
+            let rosemary = config.borrow().game_runtime.as_deref() == Some("rosemary");
             let window = window.clone();
             let config = config.clone();
             let join = join.clone();
             let lifecycle = lifecycle.clone();
-            instructions::present(&window.clone(), move || {
+            let present = if rosemary { instructions::present_rosemary } else { instructions::present };
+            present(&window.clone(), move || {
                 // Returning whether it worked is what lets the instructions
                 // window stay up while the user is still following them.
                 matches!(
@@ -1222,11 +1227,7 @@ fn try_launch_tracked(
             .last()
             .and_then(|upload| cordial_update::mac::install::installed_app(&root, upload))
         else {
-            return Outcome::Failed(
-                "Cordial (rosemary) has no macOS Roblox build yet. Open Settings, then Versions, \
-                 and download the macOS build there."
-                    .into(),
-            );
+            return Outcome::NoBuild;
         };
         return start_rosemary(window, join, lifecycle, &profile_name, &app);
     }
@@ -1618,15 +1619,40 @@ fn start_rosemary(
         Err(message) => return Outcome::Failed(message),
     };
     let started_at = std::time::Instant::now();
+    let joining = join.peek().is_some();
     join.clear();
     lifecycle.client_started();
+    // The same registration Android's client gets, so Settings reach it and
+    // the launcher can ask it to stop over cordial.runtime/1.
+    if let Some(session) = instance.session.clone() {
+        crate::live::register(instance.pid(), session, instance.launched_with.clone());
+    }
+    // The same "Starting Roblox" window Android shows. Rosemary has no event
+    // that says the game is up yet, so it lingers for a fixed time, longer than
+    // Android's because the macOS client takes far longer to load.
+    let starting = starting_dialog_with(window, profile_name, joining, None);
+    let dialog_closed = Rc::new(Cell::new(starting.is_none()));
+    if let Some(starting) = starting.clone() {
+        let dialog_closed = dialog_closed.clone();
+        glib::timeout_add_local_once(ROSEMARY_STARTING_LINGER, move || {
+            if !dialog_closed.replace(true) {
+                starting.close();
+            }
+        });
+    }
     let hold = window.application().map(|app| app.hold());
     let window = window.clone();
     let join = join.clone();
     let lifecycle = lifecycle.clone();
     let pid = glib::Pid(instance.pid() as i32);
     glib::child_watch_add_local(pid, move |_, wait_status| {
+        crate::live::unregister(pid.0 as u32);
         let _released_once_this_client_is_gone = &hold;
+        if !dialog_closed.replace(true) {
+            if let Some(starting) = &starting {
+                starting.close();
+            }
+        }
         let remaining_clients = lifecycle.client_finished();
         if window.application().is_none() {
             return;
@@ -2109,6 +2135,7 @@ mod tests {
             pid: 649889,
             command: command.into(),
             running_for: Some(Duration::from_secs(31 * 60)),
+            prefix: None,
         }
     }
 
