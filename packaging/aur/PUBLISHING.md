@@ -97,9 +97,9 @@ compiler outright, needs `binutils` for CMake's archiver step, and compiles the
 missing — so a package that builds without `libpipewire`, `libpulse` or
 `alsa-lib` present produces a client with no sound and no error, which nobody
 would attribute to packaging. For `cordial-bin` the equivalent check is
-`sourcedir="$(mktemp -d)"; bsdtar -xf cordial.pkg.tar.zst -C "$sourcedir"`,
-then a quick `namcap "$sourcedir/cordial-*.pkg.tar.zst"` — the artifact, not
-the repack — since the repack is a straight copy of a package CI already
+`namcap cordial-<version>.pkg.tar.zst` on the downloaded artifact, which
+`makepkg` leaves beside the PKGBUILD (or in `$SRCDEST`) -- the artifact, not
+the repack, since the repack is a straight copy of a package CI already
 shipped.
 
 ## What CI already does, and does not
