@@ -723,6 +723,30 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
         _ => {}
     }
 
+    // The user's asset overlay: the client is started from a staged copy of the
+    // bundle with the overlay laid over it, and the real bundle is not touched.
+    let staged_app: Option<PathBuf> = cordial_shell::rosemary_overlay::user_root().and_then(|root| {
+        match cordial_shell::rosemary_overlay::stage(app, &profile_dir, &root) {
+            Ok(staged) => staged,
+            Err(e) => {
+                println!("  shell: asset overlay not applied to the macOS client: {e}");
+                None
+            }
+        }
+    });
+    let app: &Path = staged_app.as_deref().unwrap_or(app);
+
+    // FastFlags and the frame rate row, into the bundle the engine reads them
+    // from. Only the count is printed.
+    {
+        let config = shell_config::load(&shell_config::path());
+        match cordial_shell::rosemary_flags::stage(app, &profile_dir, config.frame_rate_limit) {
+            Ok(0) => {}
+            Ok(n) => println!("  shell: handed {n} FastFlag(s) to the macOS client"),
+            Err(e) => println!("  shell: FastFlags not handed to the macOS client: {e}"),
+        }
+    }
+
     // Through `cordial-session` when it is installed (ADR-070): it owns the
     // plugins for this game and serves the launcher in `session`'s directory,
     // giving the runtime a directory of its own. Without it the runtime is
@@ -821,7 +845,50 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
     }
     drop(claim);
 
+    if config.gamemode {
+        register_gamemode(child.id());
+    }
+
     Ok(Instance { child, command_line, tail, session, launched_with: Vec::new() })
+}
+
+/// Ask Feral GameMode to treat the game as running (ADR-071). The Android
+/// client registers itself from inside the process; the macOS client cannot, so
+/// the launcher registers the process it started. The daemon drops a
+/// registration when that process exits, so there is nothing to undo.
+///
+/// Done on a thread because the daemon may be absent and the bus call waits.
+/// `RegisterGameByPID` is given the launcher's own pid as the caller. INFERRED:
+/// under Flatpak the pids belong to the sandbox's namespace and the daemon may
+/// refuse them; the outcome is printed either way.
+fn register_gamemode(game_pid: u32) {
+    std::thread::spawn(move || {
+        use libadwaita::gtk::gio;
+        use libadwaita::gtk::glib::prelude::*;
+        let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else {
+            println!("  shell: [gamemode] no session bus; continuing without it");
+            return;
+        };
+        let arguments = (std::process::id() as i32, game_pid as i32).to_variant();
+        match bus.call_sync(
+            Some("com.feralinteractive.GameMode"),
+            "/com/feralinteractive/GameMode",
+            "com.feralinteractive.GameMode",
+            "RegisterGameByPID",
+            Some(&arguments),
+            None,
+            gio::DBusCallFlags::NONE,
+            1500,
+            gio::Cancellable::NONE,
+        ) {
+            Ok(reply) => match reply.child_value(0).get::<i32>() {
+                Some(0) => println!("  shell: [gamemode] registered pid {game_pid} for the macOS client"),
+                Some(rc) => println!("  shell: [gamemode] the daemon declined pid {game_pid} (rc {rc})"),
+                None => println!("  shell: [gamemode] unexpected reply from the daemon"),
+            },
+            Err(e) => println!("  shell: [gamemode] not available, continuing without it: {e}"),
+        }
+    });
 }
 
 /// A file read as a stream that does not end at its current end: at EOF it

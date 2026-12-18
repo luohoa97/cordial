@@ -52,9 +52,25 @@ nothing. That is the stub that reports success.
 - The grey-out list is a table of titles in `settings.rs`, which is easy to
   forget when a row is added. A row whose runtime support changes must be moved
   in or out of it in the same change.
-- Still not done: GameMode registration from the session, FastFlags and the
-  frame limit (a staged `ClientAppSettings.json`), asset overlays (a staged
-  bundle), audio device, and anything that needs Rosemary's window (pointer
+- FastFlags and the frame rate row reach the macOS client through
+  `Contents/MacOS/ClientSettings/ClientAppSettings.json` in the bundle, written
+  at each launch (`rosemary_flags.rs`). Measured 2026-12-19 on 0.751.0: the
+  engine logged `LoadClientSettingsFromLocal` with `{"FLogGraphics":"6"}` and
+  the log carried 524 `FLog::Graphics` lines, against 33 without the file. Only
+  the profile's `flags.json` and the frame row are staged; Cordial's built-in
+  Android flag set is not. The bundle is shared between profiles on one build,
+  so two profiles launched together can read each other's file (INFERRED).
+- The user's asset overlay reaches the macOS client by starting it from a
+  staged bundle (`rosemary_overlay.rs`): every file of the real bundle
+  hard-linked, the overlay's `content/` and `ExtraContent/` written over it.
+  The client logs the folder it reads (`setAssetFolder`), which is what is
+  measured; that it uses the overlaid file is INFERRED. Plugin overlays are
+  registered after the game starts and are not applied under Rosemary.
+- Feral GameMode is registered by the launcher for the process it started
+  (`register_gamemode` in `launch.rs`), since the macOS client cannot register
+  itself. Whether the daemon accepts the pid under Flatpak is INFERRED; the
+  launch prints the outcome.
+- Still not done: audio device, and anything that needs Rosemary's window (pointer
   acceleration, background slowdown, controllers, text entry, recording).
 
 ## Reopen when

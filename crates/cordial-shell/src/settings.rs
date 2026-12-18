@@ -3564,14 +3564,12 @@ const ROSEMARY_UNSUPPORTED: &[(&str, &str)] = &[
     ("Renderer", "Cordial (rosemary) translates Metal itself, so there is no backend to choose."),
     ("Graphics optimisation", "Tunes the Android phone build."),
     ("Frame pacing", "Handled inside Rosemary."),
-    ("Frame rate limit", "Not passed to the macOS client yet."),
     ("Controllers", "Rosemary handles controllers itself."),
     ("Record gameplay", "Recording reads Cordial's own frame, which Rosemary does not have."),
     ("Record sound too", "Recording reads Cordial's own frame, which Rosemary does not have."),
     ("Slow the game down in the background", "Needs Rosemary's window; not wired yet."),
     ("Use system mouse acceleration settings", "Needs Rosemary's window; not wired yet."),
     ("Forward browser sign-in tickets to the engine", "Rosemary takes the plain link."),
-    ("Feral GameMode", "Not wired for Rosemary yet."),
 ];
 
 /// Grey out, or restore, the rows in `ROSEMARY_UNSUPPORTED` under `root`,
