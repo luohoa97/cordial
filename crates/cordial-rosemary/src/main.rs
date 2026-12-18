@@ -2,7 +2,7 @@
 //! process playing Roblox's macOS client. See the library for what is and is
 //! not implemented.
 
-use cordial_rosemary::{find_rosemary, run_arguments, run_environment, Rosemary, ROSEMARY_ENV};
+use cordial_rosemary::{find_rosemary, run_arguments, run_environment, sweep, Rosemary, ROSEMARY_ENV};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -87,6 +87,9 @@ fn main() {
         }
         std::thread::sleep(Duration::from_millis(100));
     };
+    // The client's window closing ends `rosemary run`, but its server keeps
+    // running and holds the profile lock; end it too.
+    sweep(&prefix);
     server.shut_down();
     std::process::exit(status.code().unwrap_or(1));
 }

@@ -103,6 +103,50 @@ pub fn run_environment(prefix: &Path) -> Vec<(&'static str, OsString)> {
     env
 }
 
+/// Processes of this user whose environment names `prefix` as their Rosemary
+/// prefix: the client, and the `rosemary server` it starts, which is not a
+/// child and outlives it. Found by the variable Cordial itself set, so nothing
+/// depends on a process name, and another Rosemary on another prefix is left
+/// alone. This crate has no unsafe code (ADR-036), so a subreaper is not an
+/// option; `/proc` is.
+pub fn stragglers(prefix: &Path) -> Vec<u32> {
+    let want = format!("ROSEMARY_PREFIX={}", prefix.display());
+    let me = std::process::id();
+    let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };
+    dir.flatten()
+        .filter_map(|e| e.file_name().to_string_lossy().parse::<u32>().ok())
+        .filter(|pid| *pid != me)
+        .filter(|pid| {
+            std::fs::read(format!("/proc/{pid}/environ"))
+                .map(|raw| raw.split(|b| *b == 0).any(|entry| entry == want.as_bytes()))
+                .unwrap_or(false)
+        })
+        .collect()
+}
+
+/// End everything left on `prefix`: ask, wait a moment, then insist. Run when
+/// the client has exited, because closing its window used to leave the server
+/// running and holding the profile lock.
+pub fn sweep(prefix: &Path) {
+    let signal = |sig: &str, pids: &[u32]| {
+        for pid in pids {
+            let _ = std::process::Command::new("kill").arg(sig).arg(pid.to_string()).status();
+        }
+    };
+    let found = stragglers(prefix);
+    if found.is_empty() {
+        return;
+    }
+    signal("-TERM", &found);
+    for _ in 0..20 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        if stragglers(prefix).is_empty() {
+            return;
+        }
+    }
+    signal("-KILL", &stragglers(prefix));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
