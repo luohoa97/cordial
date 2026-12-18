@@ -85,14 +85,21 @@ jobs:
         # x86-64; `llvm` and `lld` also build that crate's arm64 test image.
         #
         # `unzip` is for setup-deno, below.
+        #
+        # The download has a limit and a second try because a Fedora mirror can
+        # stall: one held this step for 17 minutes. Finished packages are kept.
         run: |
-          dnf install -y --setopt=install_weak_deps=False \
-            git rust cargo clang cmake gcc-c++ binutils llvm lld boost-devel \
+          set -- git rust cargo clang cmake gcc-c++ binutils llvm lld boost-devel \
             pkgconf-pkg-config openssl-devel \
             gtk4-devel libadwaita-devel webkitgtk6.0-devel \
             pipewire-devel pulseaudio-libs-devel alsa-lib-devel \
             wayland-devel vulkan-loader-devel libxkbcommon-devel \
             sccache unzip weston dbus-daemon
+          for limit in 4m 4m; do
+            timeout "$limit" dnf install -y --downloadonly --setopt=install_weak_deps=False "$@" && break
+            dnf clean metadata
+          done
+          dnf install -y --setopt=install_weak_deps=False "$@"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
