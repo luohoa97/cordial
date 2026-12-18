@@ -38,17 +38,23 @@ use crate::Unreachable;
 use serde::Deserialize;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// The fork Cordial fetches from. Pinned in code; [`REPO_ENV`] overrides it.
 pub const DEFAULT_REPO: &str = "luohoa97/rosemary";
 /// `owner/name`, for pointing Cordial at a fork or a test repository.
 pub const REPO_ENV: &str = "CORDIAL_ROSEMARY_REPO";
+/// Set to `0` to stop Cordial looking for a newer Rosemary release.
+pub const UPDATE_ENV: &str = "CORDIAL_ROSEMARY_UPDATE";
 /// The file kept under each version directory.
 pub const APPIMAGE: &str = "Rosemary.AppImage";
 const CURRENT: &str = "current";
 const PREVIOUS: &str = "previous";
 const MARKER: &str = "verified.json";
+/// Unix seconds of the last time the releases list answered, beside `current`.
+const CHECKED: &str = ".update-checked";
+/// How long an answer stands before Play asks again.
+const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Far above any AppImage the CI makes and far below a full disk.
 const MAX_APPIMAGE: u64 = 2 * 1024 * 1024 * 1024;
@@ -179,7 +185,11 @@ pub trait Net {
 }
 
 /// The real client: https only, redirects re-checked against [`HOSTS`].
-pub struct Http;
+/// `quick` bounds the small text fetches to a few seconds, for the update
+/// check that must never make Play wait on a dead network.
+pub struct Http {
+    pub quick: bool,
+}
 
 fn agent() -> ureq::Agent {
     url_policy::agent(Duration::from_secs(15), Duration::from_secs(30 * 60))
@@ -193,7 +203,8 @@ const ACCEPT: [(&str, &str); 2] = [("Accept", "application/vnd.github+json"), ("
 
 impl Net for Http {
     fn get_text(&self, url: &str, max: u64) -> Result<String, Unreachable> {
-        let (final_url, mut response) = url_policy::walk(&agent(), url, &allowed(), &ACCEPT)?;
+        let agent = if self.quick { url_policy::agent(Duration::from_secs(4), Duration::from_secs(10)) } else { agent() };
+        let (final_url, mut response) = url_policy::walk(&agent, url, &allowed(), &ACCEPT)?;
         let status = response.status().as_u16();
         let body = response
             .body_mut()
@@ -746,7 +757,7 @@ fn kept(root: &Path, version: &str, offline: bool) -> Result<Installed, Rosemary
 /// download job runs when no Rosemary is present.
 pub fn ensure_live(cancel: &Cancel, progress: &mut dyn FnMut(Progress)) -> Result<Installed, String> {
     let repo = repo()?;
-    ensure(&root(), &repo, &Http, cancel, progress).map_err(|e| e.to_string())
+    ensure(&root(), &repo, &Http { quick: false }, cancel, progress).map_err(|e| e.to_string())
 }
 
 /// [`fetch_latest`] for the host, falling back to a kept build when the
@@ -767,6 +778,101 @@ pub fn ensure(
             kept(root, &v, true)
         }
         other => other,
+    }
+}
+
+// ---- keeping the managed copy current -----------------------------------------
+
+/// What an update check did. None of these stops Play: the installed copy is
+/// what runs whatever the answer.
+#[derive(Debug)]
+pub enum Update {
+    /// Not asked: disabled, nothing managed installed, or asked within a day.
+    Skipped,
+    /// Asked, and the installed release is the newest (or newer than any offered).
+    Current(String),
+    /// A newer release was fetched, verified and is now `current`.
+    Updated(Installed),
+    /// The network or the install failed; the installed copy is untouched.
+    Failed(String),
+}
+
+/// False when `CORDIAL_ROSEMARY_UPDATE` is `0`, `false`, `off` or `no`.
+pub fn update_enabled() -> bool {
+    !std::env::var(UPDATE_ENV).is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no"))
+}
+
+fn unix(t: SystemTime) -> u64 {
+    t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// Whether the last answer from the releases list is a day old or missing. A
+/// timestamp in the future (a clock set back) counts as due rather than as
+/// a reason never to ask again.
+fn check_due(root: &Path, now: SystemTime) -> bool {
+    let last = std::fs::read_to_string(root.join(CHECKED)).ok().and_then(|t| t.trim().parse::<u64>().ok());
+    match last {
+        Some(t) => {
+            let now = unix(now);
+            t > now || now - t >= CHECK_EVERY.as_secs()
+        }
+        None => true,
+    }
+}
+
+fn record_check(root: &Path, now: SystemTime) {
+    let _ = write_pointer(root, CHECKED, &unix(now).to_string());
+}
+
+/// Look for a newer release of the managed Rosemary, at most once a day.
+///
+/// Only an installed managed copy is updated: the first install belongs to the
+/// download job, and a copy on `PATH` or named by `CORDIAL_ROSEMARY` is the
+/// user's. The time is recorded whenever the releases list answered, whatever
+/// the answer, so a release that fails verification is retried tomorrow and
+/// not on every Play; a network failure records nothing and is retried at the
+/// next Play. [`fetch_latest`] only moves the `current` pointer after every
+/// check passed, so no failure here removes the working copy.
+pub fn update_if_due(
+    root: &Path,
+    repo: &str,
+    arch: Arch,
+    net: &dyn Net,
+    now: SystemTime,
+    cancel: &Cancel,
+    progress: &mut dyn FnMut(Progress),
+) -> Update {
+    if current_version(root).is_none() || !check_due(root, now) {
+        return Update::Skipped;
+    }
+    match fetch_latest(root, repo, arch, net, false, cancel, progress) {
+        Ok(i) if i.already_installed => {
+            record_check(root, now);
+            Update::Current(i.version)
+        }
+        Ok(i) => {
+            record_check(root, now);
+            Update::Updated(i)
+        }
+        Err(RosemaryError::Downgrade { installed, .. }) => {
+            record_check(root, now);
+            Update::Current(installed)
+        }
+        Err(e @ RosemaryError::Net(_)) => Update::Failed(e.to_string()),
+        Err(e) => {
+            record_check(root, now);
+            Update::Failed(e.to_string())
+        }
+    }
+}
+
+/// [`update_if_due`] with the real network, the pinned repository and the
+/// environment's say: what Play and the download job run.
+pub fn update_live(cancel: &Cancel, progress: &mut dyn FnMut(Progress)) -> Update {
+    let (true, true, Some(arch)) = (update_enabled(), fetchable(), Arch::host()) else { return Update::Skipped };
+    match repo() {
+        Ok(repo) => update_if_due(&root(), &repo, arch, &Http { quick: true }, SystemTime::now(), cancel, progress),
+        Err(e) => Update::Failed(e),
     }
 }
 

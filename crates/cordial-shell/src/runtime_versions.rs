@@ -398,6 +398,14 @@ pub fn rosemary_download_job() -> DownloadJob {
         if cordial_update::rosemary::present_now().is_none() && cordial_update::rosemary::fetchable() {
             let got = cordial_update::rosemary::ensure_live(cancel, &mut |p| report(p))?;
             println!("  shell: {}", got.summary());
+        } else {
+            // A managed copy is looked after here too, but never at the build's
+            // expense: whatever the check says, the download carries on.
+            match cordial_update::rosemary::update_live(cancel, &mut |p| report(p)) {
+                cordial_update::rosemary::Update::Updated(got) => println!("  shell: updated {}", got.summary()),
+                cordial_update::rosemary::Update::Failed(why) => println!("  shell: Rosemary update check failed, keeping the installed copy: {why}"),
+                _ => {}
+            }
         }
         report(Progress::Asking { provider: "roblox" });
         let version = cordial_update::mac::latest_player().map_err(|e| e.to_string())?;

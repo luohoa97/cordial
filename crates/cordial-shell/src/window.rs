@@ -1236,6 +1236,17 @@ fn try_launch_tracked(
         else {
             return Outcome::NoBuild;
         };
+        // The managed Rosemary is checked for a newer release at most once a
+        // day, off to the side: this launch runs what is installed, the next
+        // one runs the update. Never waits, never reports (ADR-068).
+        std::thread::spawn(|| {
+            use cordial_update::rosemary::Update;
+            match cordial_update::rosemary::update_live(&cordial_update::provider::Cancel::new(), &mut |_| {}) {
+                Update::Updated(got) => println!("  shell: updated {}", got.summary()),
+                Update::Failed(why) => println!("  shell: Rosemary update check failed, keeping the installed copy: {why}"),
+                _ => {}
+            }
+        });
         return start_rosemary(window, join, lifecycle, &profile_name, &app);
     }
 
