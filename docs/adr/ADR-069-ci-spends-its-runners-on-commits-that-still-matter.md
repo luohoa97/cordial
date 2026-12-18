@@ -43,7 +43,23 @@ failure peculiar to one of those is found after the merge.
 
 ## Measurements
 
-MEASUREMENTS
+Before, on GitHub's x86-64 runners, 2026-12-18, one run on main:
+
+| job | total | its own test run |
+|---|---|---|
+| .rpm | 22.9 min | 7.7 min |
+| Arch package | 15.7 min | 7.3 min |
+| `test` | 7.1 min | two passes, 4.3 min of it compiling |
+
+The second `cargo test` pass ran every test of the first, by name, and 93 more,
+so the first is now a plain `cargo build`. One test,
+`m1_snprintf_matches_native`, was 62 s of `test` and about 130 s of the .rpm and
+Arch jobs, padding to a random 32-bit width; bounded, it took 0.03 s on a
+desktop. Writing the .rpm's debuginfo took 3 minutes at zstd level 19.
+
+**The workflows as changed have not run on GitHub yet.** How much the compiler
+cache saves there, what level 3 does for the debuginfo, and whether the display
+tests pass under `weston` in the container are `INFERRED` until they have.
 
 ## Alternatives
 
