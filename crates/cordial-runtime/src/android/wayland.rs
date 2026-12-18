@@ -2756,12 +2756,20 @@ impl WaylandWindow {
         const CARRY_OVER: std::time::Duration = std::time::Duration::from_millis(1_500);
 
         let canvas = super::canvas_size();
-        let found = match cordial_linker_sys::game_activity::focused_textbox_info() {
+        // The engine's own answer to `nativeGetTextBoxInfo` wins over the spec
+        // volunteered at focus time whenever it has one that repeated, because
+        // the volunteered spec is a snapshot: a box whose ancestor moves, or
+        // whose window is resized, keeps its old rectangle there and the editor
+        // stays behind. mocktail polls for the same reason while a box has
+        // focus. `polled_textbox_info` rate-limits itself, so this is one JNI
+        // call per interval, not per pump.
+        let volunteered = match cordial_linker_sys::game_activity::focused_textbox_info() {
             Some(info) if info.width > 0.0 && info.height > 0.0 && Self::info_fits_canvas(&info, canvas) => {
                 Some(info)
             }
-            _ => self.polled_textbox_info(generation),
+            _ => None,
         };
+        let found = self.polled_textbox_info(generation).or(volunteered);
         let mut last = self.last_placement.lock().unwrap_or_else(|e| e.into_inner());
         // **A repeat under a different canvas is not confirmation, it is the
         // same staleness `info_fits_canvas` cannot see.** That check only
