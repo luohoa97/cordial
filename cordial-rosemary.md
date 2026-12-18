@@ -38,6 +38,20 @@ for your CPU (x86_64 or aarch64) is fetched; the previous one is kept. It will n
 replace a newer copy with an older release. `CORDIAL_ROSEMARY_REPO=owner/name`
 points Cordial at a different repository.
 
+## Updates
+
+When Cordial's own copy is in use, Play checks the releases list at most once a
+day, in the background, and installs a newer stable release with the same checks
+as the first download. That Play still starts the copy you have; the next one
+runs the update, and the previous version is kept. With no network, or if the
+new release fails a check, nothing changes and the installed copy keeps
+running. The Version page's download button makes the same check, with progress.
+Set `CORDIAL_ROSEMARY_UPDATE=0` to turn it off. A Rosemary named by
+`CORDIAL_ROSEMARY` or found on `PATH` is never updated.
+
+Cordial has no screen that shows which Rosemary version is in use. The folder
+name in the path `cordial --doctor` prints for Rosemary is the version.
+
 ## What is checked
 
 - The download's SHA-256 matches the release's `SHA256SUMS`. The checksum comes
