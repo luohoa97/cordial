@@ -68,10 +68,34 @@ claims, not measured here (INFERRED).**
   that injects. This ADR does not list anything: `runtime.json` is shipped under
   `packaging/runtimes/rosemary/` for whoever packages it, and the maintainer
   decides. Whether Rosemary injects is the question that decides it.
-- **Getting the client.** Roblox's macOS client comes from Roblox's own CDN,
-  and Stud checks its code signature before running it. Cordial must do the
-  equivalent before it fetches anything; until then the runtime takes an `.app`
-  the user supplies. Manifest `builds` is `runtime`, so no Version row shows.
+- **Getting the client.** Roblox's macOS client comes from Roblox's own CDN.
+  What `cordial_update::mac` does, measured on 2026-12-18 against the live
+  endpoints (nothing was downloaded before a host allowlist was added for it):
+  `GET clientsettingscdn.roblox.com/v2/client-version/MacPlayer` answers the
+  version and a `version-<hex>` upload key; the archive is
+  `setup.rbxcdn.com/mac/<key>-RobloxPlayer.zip` (S3, about 166 MB, byte-range
+  requests work, so a download resumes). The `-aws` and `-ak` hosts are tried as
+  fallbacks per Stud's launcher, unprobed. A `-rbxManifest.txt` answers 403, and
+  a channel path answers 403 for a channel the caller cannot see, so there is no
+  file list to verify against and test channels are not supported.
+  `DeployHistory.txt` is public but since March 2026 names most past builds
+  `version-hidden`, so **an older macOS build cannot be fetched, only the
+  current one**; rolling back means keeping what was downloaded.
+  The bundle's executable is a thin x86-64 Mach-O, so an aarch64 host depends on
+  Rosemary emulating it, which is unmeasured.
+- **Verifying the client.** `cordial_update::mac::codesign::verify_slice`
+  checks every 4 KiB page against the code directory, then the CMS signature:
+  the directory digest in the signed attributes, the leaf's signature over
+  them, each certificate's signature by the next, a chain ending at the Apple
+  Root CA pinned by the SHA-256 of its certificate, a Developer ID Application
+  leaf under a Developer ID CA, and the team `2CFABCH843`. On the real Player
+  it verifies, and a wrong team, wrong root or changed directory is refused.
+  Not checked: revocation (nobody asks Apple), the signing time (the signer's
+  own claim; the Player also carries a timestamp token this code ignores),
+  and every file in the bundle but the main executable, so nested apps and
+  libraries are unverified. The Apple root fingerprint was recalled and
+  agrees with the certificate inside the real signature; it was not re-fetched
+  from Apple, whose site is unreachable from the build host. INFERRED.
 - **The picker, discovery from manifests and spawning a manifest-launched
   runtime from the launcher** (`cordial-shell` has no code to load one, per the
   spec's status note).
