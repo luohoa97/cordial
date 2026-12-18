@@ -90,6 +90,7 @@ install -Dm755 target/release/cordial-shell "$root/usr/bin/cordial-shell"
 # it is the loader the shell launches and is not what anyone should run by hand.
 ln -sf cordial-shell "$root/usr/bin/cordial"
 install -Dm755 target/release/cordial-run   "$root/usr/bin/cordial-run"
+install -Dm755 target/release/cordial-rosemary "$root/usr/bin/cordial-rosemary"
 
 # **Strip our own two binaries, which are almost entirely debug info.**
 # `[profile.release]` in Cargo.toml sets `debug = true`, deliberately -- AGENTS.md
@@ -107,7 +108,7 @@ install -Dm755 target/release/cordial-run   "$root/usr/bin/cordial-run"
 # This package is built with plain `dpkg-deb` rather than debhelper -- see the
 # note above the control file for why -- so `dh_strip`, which every ordinary
 # Debian package gets for free, never runs here. Nothing else was going to.
-strip --strip-debug "$root/usr/bin/cordial-shell" "$root/usr/bin/cordial-run"
+strip --strip-debug "$root/usr/bin/cordial-shell" "$root/usr/bin/cordial-run" "$root/usr/bin/cordial-rosemary"
 
 # The square icons under packaging/icons/hicolor/, not the 680x480 README
 # banner. Both of them: Frostbite is the twice-a-year name in
