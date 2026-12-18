@@ -129,10 +129,14 @@ impl Resolver {
     /// else what `nativeGetTextBoxInfo` answers, else the previous box's place
     /// for [`CARRY_OVER`], else the fallback bar.
     pub(crate) fn resolve(&self, generation: u32, canvas: (i32, i32)) -> (RawTextBoxInfo, Placed) {
-        let found = match cordial_linker_sys::game_activity::focused_textbox_info() {
+        // The polled answer wins when it has one: the volunteered spec is a
+        // snapshot from focus time and does not follow a box that moves. See
+        // `wayland.rs`'s copy of this for the longer reasoning.
+        let volunteered = match cordial_linker_sys::game_activity::focused_textbox_info() {
             Some(info) if info.width > 0.0 && info.height > 0.0 && info_fits_canvas(&info, canvas) => Some(info),
-            _ => self.polled(generation, canvas),
+            _ => None,
         };
+        let found = self.polled(generation, canvas).or(volunteered);
         let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
         // A repeat under a different canvas is the same staleness
         // `info_fits_canvas` cannot see: going *into* fullscreen, a windowed
