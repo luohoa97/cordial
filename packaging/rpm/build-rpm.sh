@@ -10,7 +10,11 @@
 # adds nothing to the spec, it just runs it.
 #
 # Usage:
-#     packaging/rpm/build-rpm.sh [--outdir DIR]
+#     packaging/rpm/build-rpm.sh [--outdir DIR] [--quick]
+#
+# --quick is for a package nobody will install: it skips the test suite (and
+# nothing else in %check) and compresses at level 3 instead of 19. It is what
+# a pull request builds.
 #
 # Needs everything make-srpm.sh needs (git, cargo, rpmbuild, zstd), plus
 # whatever the spec's own BuildRequires ask for. Deliberately not listed
@@ -30,9 +34,11 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(git -C "$here" rev-parse --show-toplevel)
 outdir=""
+quick=()
 while [ $# -gt 0 ]; do
     case "$1" in
         --outdir) outdir=$2; shift 2 ;;
+        --quick) quick=(--without tests --define '_binary_payload w3.zstdio'); shift ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
@@ -76,7 +82,7 @@ echo "==> rpmbuild --rebuild"
 # same cargo test run the spec documents, with the same three skips, for the
 # same reason: two of them talk to whatever org.freedesktop.secrets is on the
 # session bus, and a plain container build has none to talk to.
-rpmbuild --rebuild "$srpm" --define "_rpmdir $rpmdir"
+rpmbuild --rebuild "$srpm" --define "_rpmdir $rpmdir" "${quick[@]}"
 
 echo
 find "$rpmdir" -name '*.rpm' -exec rpm -qip {} \;

@@ -23,6 +23,10 @@
 # neither the tool nor the cause.
 %global toolchain clang
 
+# `--without tests` drops the cargo test run from %%check and leaves the rest.
+# Not `--nocheck`, which would take the missing-web-view tripwire with it.
+%bcond tests 1
+
 # Filled in by make-srpm.sh from `git describe --tags`. The defaults below
 # describe the commit this file was last verified against, so that a plain
 # `rpmbuild` against a matching tarball still works.
@@ -350,7 +354,9 @@ appstream-util validate-relax --nonet \
 # binary reported `0 passed; N filtered out`. The build went green having run
 # no tests at all -- the exact shape of failure this project keeps retracting
 # commits for. Do not reflow this line.
+%if %{with tests}
 %cargo_test -f cordial-shell/webview,cordial-runtime/webview,cordial-runtime/vr -- -- --skip secrets::tests::a_session_survives_the_round_trip_through_the_service --skip secrets::tests::a_plaintext_store_is_adopted_and_destroyed --skip deep_link::tests::gio_reshapes_a_roblox_link_and_is_therefore_not_where_the_string_comes_from
+%endif
 
 %files
 %license LICENSE

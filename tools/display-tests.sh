@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# The shell's `#[ignore]`d GTK tests, which need a display and a process each.
+#
+# Ignored means nobody runs them: one had been failing since launches moved to
+# the build store and nothing said so. test.yml runs this, and so can you:
+#
+#     tools/display-tests.sh --workspace --features cordial-shell/webview,...
+#
+# The arguments are cargo's, so that what an earlier `cargo test` built is what
+# runs. Needs `weston` and `dbus-run-session`. Everything happens inside a
+# headless compositor on its own session bus with its own HOME, so no window,
+# profile or keyring of yours is involved.
+set -euo pipefail
+
+if [ -z "${CORDIAL_DISPLAY_TESTS_INNER:-}" ]; then
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    cargo test "$@" --no-run 2>&1 | tee "$work/build"
+    # Set out here, not inside: what the bus starts on demand (an accessibility
+    # bus, a keyring, portals) gets the bus's environment, and with the real
+    # runtime directory it replaced the desktop's own accessibility socket.
+    # And into a file, because such a helper can outlive the run holding a pipe.
+    mkdir -m 700 "$work/run" "$work/home"
+    # A CI container is root, and root gets a warning dialog before every launch.
+    # 65534 is `nobody` everywhere this runs.
+    user=()
+    if [ "$(id -u)" = 0 ]; then
+        chown -R 65534:65534 "$work"
+        user=(setpriv --reuid=65534 --regid=65534 --clear-groups)
+    fi
+    status=0
+    env -u DISPLAY CORDIAL_DISPLAY_TESTS_INNER="$work" XDG_RUNTIME_DIR="$work/run" HOME="$work/home" \
+        XDG_DATA_HOME="$work/home/data" XDG_CONFIG_HOME="$work/home/config" \
+        XDG_CACHE_HOME="$work/home/cache" XDG_STATE_HOME="$work/home/state" \
+        "${user[@]}" dbus-run-session -- "$0" >"$work/log" 2>&1 </dev/null || status=$?
+    cat "$work/log"
+    exit "$status"
+fi
+
+work=$CORDIAL_DISPLAY_TESTS_INNER
+export WAYLAND_DISPLAY=cordial-tests GDK_BACKEND=wayland GSK_RENDERER=cairo GTK_A11Y=none
+weston --backend=headless --socket="$WAYLAND_DISPLAY" --idle-time=0 >"$work/weston" 2>&1 &
+weston=$!
+trap 'kill $weston 2>/dev/null || true' EXIT
+for _ in $(seq 100); do [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && break; sleep 0.1; done
+[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] || { cat "$work/weston" >&2; echo "weston did not start" >&2; exit 1; }
+
+# $1: what cargo calls the target. $2: which of its ignored tests want a display.
+ran=0 failed=0
+run() {
+    local bin name home extra
+    bin=$(sed -nE "s#.*Executable .*$1 \((.*cordial-shell.*)\)#\1#p" "$work/build")
+    for name in $("$bin" --ignored --list 2>/dev/null | sed -n 's/: test$//p' | grep -E "$2"); do
+        extra=()
+        case $name in
+            *disabled_routing*) extra=(CORDIAL_BROWSER_ACCOUNT_ROUTING=0) ;;
+            hidden_title_bar*) extra=(CORDIAL_TITLE_BAR=hidden) ;;
+        esac
+        home=$(mktemp -d "$work/home/XXXX")
+        ran=$((ran + 1))
+        if env "${extra[@]}" HOME="$home" XDG_DATA_HOME="$home/data" XDG_CONFIG_HOME="$home/config" \
+            XDG_CACHE_HOME="$home/cache" XDG_STATE_HOME="$home/state" \
+            timeout 60 "$bin" --ignored --exact "$name" >"$home/out" 2>&1; then
+            echo "ok      $name"
+        else
+            failed=$((failed + 1))
+            echo "FAILED  $name"
+            cat "$home/out"
+        fi
+    done
+}
+run src/lib.rs 'every_field_shape_actually_builds_a_widget'
+run src/main.rs '^window::browser_'
+run tests/title_bar_window.rs .
+
+echo "$ran run, $failed failed"
+# None at all means a rename broke the selection above, not that all is well.
+[ "$ran" -ge 20 ] && [ "$failed" -eq 0 ]

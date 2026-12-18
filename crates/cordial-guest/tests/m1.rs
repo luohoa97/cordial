@@ -159,7 +159,7 @@ fn m1_snprintf_matches_native() {
         let nr = unsafe {
             snprintf(native.as_mut_ptr().cast(), n, fmt_ptr, x.a, x.b, x.c, x.d, x.s, x.e, x.g,
                      x.h, x.i, x.j, x.k, x.l, x.m, x.o, x.p, x.q, x.r as c_int, x.t as c_int,
-                     x.b, x.s, x.e, x.c, x.q)
+                     x.b, x.s, x.e, x.c % 1000, x.q)
         };
         let t1 = Instant::now();
         native_time += t1 - t0;
