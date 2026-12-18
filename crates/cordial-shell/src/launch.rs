@@ -832,7 +832,37 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
     if std::env::var_os("ROSEMARY_TRAY").is_none() {
         command.env("ROSEMARY_TRAY", "none");
     }
-    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    // Through the session wrapper the game is detached (ADR-070): its own
+    // session, and its output in a file the launcher follows instead of a pipe.
+    // A pipe whose reader has gone makes the game's next write fatal, which is
+    // how quitting the launcher used to end it.
+    let output_log = match (session_binary_path(), &session) {
+        (Some(_), Some(s)) => Some(s.dir.join("output.log")),
+        _ => None,
+    };
+    let detached_log = output_log.as_ref().and_then(|path| std::fs::File::create(path).ok());
+    let mut detached = false;
+    if let Some(file) = &detached_log {
+        match (file.try_clone(), file.try_clone()) {
+            (Ok(out), Ok(err)) => {
+                command.stdin(Stdio::null()).stdout(out).stderr(err);
+                detached = true;
+                // SAFETY: `setsid` is async-signal-safe and runs between fork
+                // and exec; a failure (already a leader) is harmless.
+                unsafe {
+                    std::os::unix::process::CommandExt::pre_exec(&mut command, || {
+                        libc::setsid();
+                        Ok(())
+                    });
+                }
+            }
+            _ => {
+                command.stdout(Stdio::piped()).stderr(Stdio::piped());
+            }
+        }
+    } else {
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    }
     claim.hand_to(&mut command);
 
     let join = join_url.map(|u| format!(" --join-url {u}")).unwrap_or_default();
@@ -849,9 +879,38 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
     if let Some(err) = child.stderr.take() {
         pump(err, tail.clone(), true);
     }
+    if let (true, Some(path)) = (detached, &output_log) {
+        if let Ok(file) = std::fs::File::open(path) {
+            pump(FollowFile { file, pid: child.id() }, tail.clone(), false);
+        }
+    }
     drop(claim);
 
     Ok(Instance { child, command_line, tail, session, launched_with: Vec::new() })
+}
+
+/// A file read as a stream that does not end at its current end: at EOF it
+/// waits for more until the process that writes it is gone, then drains once
+/// and ends. What lets [`pump`] read a detached game's log the way it read a
+/// pipe.
+struct FollowFile {
+    file: std::fs::File,
+    pid: u32,
+}
+
+impl std::io::Read for FollowFile {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            let n = std::io::Read::read(&mut self.file, buf)?;
+            if n > 0 {
+                return Ok(n);
+            }
+            if !Path::new(&format!("/proc/{}", self.pid)).exists() {
+                return std::io::Read::read(&mut self.file, buf);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
 }
 
 fn pin_secret_store(command: &mut Command, store: Option<Store>) {
