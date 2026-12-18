@@ -44,6 +44,20 @@ if(NOT DEFINED ENV{CORDIAL_COMPILER_CACHE} OR NOT "$ENV{CORDIAL_COMPILER_CACHE}"
   find_program(_cordial_ccache ccache)
   find_program(_cordial_sccache sccache)
   if(_cordial_ccache)
+    # ccache fails the compile when it cannot write its cache directory (a
+    # read-only home, a sandbox), so compile one line through it before
+    # trusting it with the tree.
+    set(_cordial_probe "${CMAKE_CURRENT_BINARY_DIR}/ccache-probe.c")
+    file(WRITE "${_cordial_probe}" "int cordial_ccache_probe;\n")
+    execute_process(
+      COMMAND "${_cordial_ccache}" "${CMAKE_C_COMPILER}" -c "${_cordial_probe}" -o "${_cordial_probe}.o"
+      RESULT_VARIABLE _cordial_probe_result OUTPUT_QUIET ERROR_QUIET)
+    if(NOT _cordial_probe_result EQUAL 0)
+      message(STATUS "cordial: ccache is installed but cannot compile, ignoring it")
+      set(_cordial_ccache "")
+    endif()
+  endif()
+  if(_cordial_ccache)
     set(_cordial_native_cache "${_cordial_ccache}")
   elseif(_cordial_sccache)
     # sccache fails the compile when its server cannot be reached (a stale

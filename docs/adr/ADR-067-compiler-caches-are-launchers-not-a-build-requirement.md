@@ -22,8 +22,9 @@ exactly what it compiled before.
 - **Native is discovered.** `cmake/CompilerCache.cmake` sets CMake's compiler
   launchers to `ccache` when found, else `sccache`, else nothing. It sets them
   on every configure, so a stale `CMakeCache.txt` cannot name a tool that has
-  been removed, and an `sccache` whose server is unreachable compiles uncached
-  instead of failing.
+  been removed. An installed but broken cache does not fail the build: `ccache`
+  has to compile a one-line file before it is used, and `sccache` compiles
+  uncached when its server is unreachable.
 - **The user's choice wins.** `CMAKE_C_COMPILER_LAUNCHER` and
   `CMAKE_CXX_COMPILER_LAUNCHER` in the environment override discovery, and
   `CORDIAL_COMPILER_CACHE=off` disables it.
