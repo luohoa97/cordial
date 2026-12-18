@@ -34,7 +34,7 @@ use cordial_update::provider::{self, mirror, Available, Cancel};
 use cordial_update::store::{self, Entry};
 use cordial_update::Unreachable;
 
-use crate::download_progress::Meter;
+use crate::download_progress::{download_button, Meter, MeterRow};
 use crate::shell_config::ShellConfig;
 
 /// Said above the choice, not after a failure, because the failure it pre-empts
@@ -120,6 +120,7 @@ struct View {
     /// Kept across repopulating rather than rebuilt with the rest, because the
     /// meter inside it is the only thing showing a download that is running.
     downloads: adw::ExpanderRow,
+    meter_row: gtk::ListBoxRow,
     download_rows: gtk::ListBox,
     meter: Rc<Meter>,
     busy: RefCell<Option<(String, Arc<Cancel>)>>,
@@ -151,10 +152,9 @@ pub fn build_version_page(config: Rc<RefCell<ShellConfig>>, config_path: PathBuf
     // which is indistinguishable from no progress bar existing at all
     // (measured live, 2026-09-23). The row that was clicked shows a Stop button
     // in place either way.
-    let meter = Meter::new();
-    meter.widget().set_margin_top(12);
-    meter.widget().set_margin_bottom(12);
-    downloads.add_row(meter.widget());
+    let meter_row = MeterRow::new();
+    let (meter, meter_row) = (meter_row.meter.clone(), meter_row.row.clone());
+    downloads.add_row(&meter_row);
     downloads.add_row(&download_rows);
 
     let android = adw::ExpanderRow::builder().title("Cordial (android)").build();
@@ -173,6 +173,7 @@ pub fn build_version_page(config: Rc<RefCell<ShellConfig>>, config_path: PathBuf
         android_rows: RefCell::new(Vec::new()),
         offer: RefCell::new(Offer::NotAsked),
         downloads,
+        meter_row,
         download_rows,
         meter,
         busy: RefCell::new(None),
@@ -376,7 +377,7 @@ fn populate(view: &Rc<View>) {
     if !entries.is_empty() {
         let note = adw::PreferencesGroup::builder()
             .description(
-                "Cordial keeps the newest build, the one before it, any build a profile is pinned to and any a client is running. Removing one does not touch Sober's files.",
+                "Cordial (android) keeps the newest build, the one before it, any build a profile is pinned to and any a client is running. Removing one does not touch Sober's files.",
             )
             .build();
         add_group(view, note);
@@ -449,30 +450,20 @@ fn fill_downloads(view: &Rc<View>, entries: &[Entry], profile_dir: &Path) {
     let busy = view.busy.borrow();
     for available in offered {
         let row = adw::ActionRow::builder().title(format!("Roblox {}", available.name)).build();
-        match &*busy {
-            Some((name, cancel)) if *name == available.name => {
-                let stop = icon_button("process-stop-symbolic", "Stop the download");
-                let cancel = cancel.clone();
-                stop.connect_clicked(move |b| {
-                    cancel.stop();
-                    b.set_sensitive(false);
-                });
-                row.add_suffix(&stop);
-            }
-            other => {
-                let download = icon_button("folder-download-symbolic", "Download this build and use it");
-                // One at a time: they would share the store's staging directory,
-                // and the second is refused by its lock anyway.
-                download.set_sensitive(other.is_none());
-                let (available, profile_dir, weak) = (available.clone(), profile_dir.to_path_buf(), weak.clone());
-                download.connect_clicked(move |_| {
-                    if let Some(view) = weak.upgrade() {
-                        start_download(&view, available.clone(), profile_dir.clone());
-                    }
-                });
-                row.add_suffix(&download);
-            }
+        let running = match &*busy {
+            Some((name, cancel)) if *name == available.name => Some(cancel.clone()),
+            _ => None,
+        };
+        let download = download_button("Download this build and use it", running.clone(), busy.is_some());
+        if running.is_none() {
+            let (available, profile_dir, weak) = (available.clone(), profile_dir.to_path_buf(), weak.clone());
+            download.connect_clicked(move |_| {
+                if let Some(view) = weak.upgrade() {
+                    start_download(&view, available.clone(), profile_dir.clone());
+                }
+            });
         }
+        row.add_suffix(&download);
         rows.append(&row);
     }
 }
@@ -483,6 +474,7 @@ fn start_download(view: &Rc<View>, version: Available, profile_dir: PathBuf) {
     }
     let cancel = Arc::new(Cancel::new());
     *view.busy.borrow_mut() = Some((version.name.clone(), cancel.clone()));
+    view.meter_row.set_visible(true);
     view.meter.start();
     repopulate_soon(&Rc::downgrade(view));
 

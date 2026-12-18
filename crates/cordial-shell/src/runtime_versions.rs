@@ -23,7 +23,7 @@ use libadwaita::prelude::*;
 
 use cordial_update::provider::{Cancel, Progress};
 
-use crate::download_progress::Meter;
+use crate::download_progress::{download_button, Meter, MeterRow};
 use crate::shell_config::ShellConfig;
 
 /// One kept build, as a row.
@@ -74,19 +74,22 @@ struct Section {
     row: adw::ExpanderRow,
     rows: RefCell<Vec<gtk::Widget>>,
     meter: Rc<Meter>,
+    /// The meter's own row, hidden until a download runs: a bare hidden box in
+    /// an expander still leaves an empty sliver row, which reads as a double
+    /// separator.
+    meter_row: gtk::ListBoxRow,
     busy: RefCell<Option<Arc<Cancel>>>,
     status: adw::ActionRow,
 }
 
 fn section(runtime: Rc<dyn Runtime>) -> adw::ExpanderRow {
     let row = adw::ExpanderRow::builder().title(runtime.title()).build();
-    let meter = Meter::new();
-    meter.widget().set_margin_top(12);
-    meter.widget().set_margin_bottom(12);
+    let MeterRow { meter, row: meter_row } = MeterRow::new();
     let status = adw::ActionRow::builder().title("").build();
     status.set_visible(false);
     status.set_subtitle_lines(4);
-    let state = Rc::new(Section { runtime, row: row.clone(), rows: RefCell::new(Vec::new()), meter, busy: RefCell::new(None), status });
+    let state =
+        Rc::new(Section { runtime, row: row.clone(), rows: RefCell::new(Vec::new()), meter, meter_row, busy: RefCell::new(None), status });
     fill(&state);
     row
 }
@@ -170,20 +173,19 @@ fn fill(state: &Rc<Section>) {
 
     if let Some(title) = state.runtime.download_title() {
         let download = adw::ActionRow::builder().title(title).build();
-        let busy = state.busy.borrow().is_some();
-        let button = gtk::Button::builder().label(if busy { "Stop" } else { "Download" }).valign(gtk::Align::Center).build();
-        let weak_download = weak.clone();
-        button.connect_clicked(move |_| {
-            let Some(state) = weak_download.upgrade() else { return };
-            if let Some(cancel) = state.busy.borrow().as_ref() {
-                cancel.stop();
-                return;
-            }
-            start(&state);
-        });
+        let running = state.busy.borrow().clone();
+        let button = download_button("Download this build", running.clone(), false);
+        if running.is_none() {
+            let weak_download = weak.clone();
+            button.connect_clicked(move |_| {
+                if let Some(state) = weak_download.upgrade() {
+                    start(&state);
+                }
+            });
+        }
         download.add_suffix(&button);
         add(state, &download);
-        add(state, state.meter.widget());
+        add(state, &state.meter_row);
     }
     add(state, &state.status);
 }
@@ -240,6 +242,7 @@ fn connect_use(row: &adw::ActionRow, play: &gtk::Button, build: Option<String>, 
 fn start(state: &Rc<Section>) {
     let cancel = Arc::new(Cancel::new());
     *state.busy.borrow_mut() = Some(cancel.clone());
+    state.meter_row.set_visible(true);
     state.meter.start();
     fill(state);
 
