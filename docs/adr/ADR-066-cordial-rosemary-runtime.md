@@ -40,8 +40,13 @@ claims, not measured here (INFERRED).**
 4. **It does not pretend.** The skeleton refuses to start without an `.app` to
    run and without a Rosemary on `PATH` or in `CORDIAL_ROSEMARY`, publishes no
    events, and declares no settings, because nothing observes the client yet.
-5. **Cordial installs nothing for it** (ADR-050): not Rosemary, not its prefix,
-   not Roblox. Problems in Rosemary go to Rosemary.
+5. **Cordial installs nothing for it** (ADR-050): not Rosemary, not Roblox.
+   Problems in Rosemary go to Rosemary. **Amended 2026-12-18:** the Darwin base
+   is the exception. A prefix without one made Rosemary open its own download
+   dialog on first Play, so `cordial-rosemary` sets
+   `ROSEMARY_PREFIX_SETUP=download` (unless the user set it) and Rosemary
+   fetches the base once, silently. Cordial showing its own progress and
+   checking the hash is still to do.
 
 ## Licences and what was read
 

@@ -85,10 +85,22 @@ pub fn run_arguments(app: &Path) -> Vec<OsString> {
     vec!["run".into(), app.into()]
 }
 
-/// The environment Rosemary is given: the prefix, and nothing else of ours.
-/// Stud sets a dozen more for its own window and settings; none is assumed.
+/// The environment Rosemary is given: the prefix, and the instruction to fetch
+/// a missing Darwin base itself.
+///
+/// Left at its default, a prefix without a base opens Rosemary's own "Download
+/// the Darwin base system?" dialog on first Play, which looks like a fault in a
+/// launcher that already asked to play. `download` makes it fetch silently, once;
+/// the base is cached and shared. A user's own `ROSEMARY_PREFIX_SETUP` still wins
+/// (`fail` is the offline setting). Cordial showing its own progress and checking
+/// the hash is not built yet. Stud sets a dozen more variables for its own window
+/// and settings; none is assumed.
 pub fn run_environment(prefix: &Path) -> Vec<(&'static str, OsString)> {
-    vec![("ROSEMARY_PREFIX", prefix.into())]
+    let mut env = vec![("ROSEMARY_PREFIX", OsString::from(prefix))];
+    if std::env::var_os("ROSEMARY_PREFIX_SETUP").is_none() {
+        env.push(("ROSEMARY_PREFIX_SETUP", "download".into()));
+    }
+    env
 }
 
 #[cfg(test)]
@@ -108,10 +120,13 @@ mod tests {
     }
 
     #[test]
-    fn the_command_line_is_run_bundle_and_the_prefix_is_the_only_variable() {
+    fn the_command_line_is_run_bundle_and_the_environment_names_the_prefix() {
         let args = run_arguments(Path::new("/x/RobloxPlayer.app"));
         assert_eq!(args, vec![OsString::from("run"), OsString::from("/x/RobloxPlayer.app")]);
-        assert_eq!(run_environment(Path::new("/p")), vec![("ROSEMARY_PREFIX", OsString::from("/p"))]);
+        let env = run_environment(Path::new("/p"));
+        assert_eq!(env[0], ("ROSEMARY_PREFIX", OsString::from("/p")));
+        // Never the dialog: either the user chose a setup mode or it is `download`.
+        assert!(std::env::var_os("ROSEMARY_PREFIX_SETUP").is_some() || env.contains(&("ROSEMARY_PREFIX_SETUP", "download".into())));
     }
 
     #[test]
