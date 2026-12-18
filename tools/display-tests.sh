@@ -21,11 +21,18 @@ if [ -z "${CORDIAL_DISPLAY_TESTS_INNER:-}" ]; then
     # runtime directory it replaced the desktop's own accessibility socket.
     # And into a file, because such a helper can outlive the run holding a pipe.
     mkdir -m 700 "$work/run" "$work/home"
+    # A CI container is root, and root gets a warning dialog before every launch.
+    # 65534 is `nobody` everywhere this runs.
+    user=()
+    if [ "$(id -u)" = 0 ]; then
+        chown -R 65534:65534 "$work"
+        user=(setpriv --reuid=65534 --regid=65534 --clear-groups)
+    fi
     status=0
     env -u DISPLAY CORDIAL_DISPLAY_TESTS_INNER="$work" XDG_RUNTIME_DIR="$work/run" HOME="$work/home" \
         XDG_DATA_HOME="$work/home/data" XDG_CONFIG_HOME="$work/home/config" \
         XDG_CACHE_HOME="$work/home/cache" XDG_STATE_HOME="$work/home/state" \
-        dbus-run-session -- "$0" >"$work/log" 2>&1 </dev/null || status=$?
+        "${user[@]}" dbus-run-session -- "$0" >"$work/log" 2>&1 </dev/null || status=$?
     cat "$work/log"
     exit "$status"
 fi

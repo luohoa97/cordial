@@ -75,6 +75,8 @@ fn automatic_browser_launch_starts_and_last_clean_client_closes_hidden_launcher(
         .flags(gtk::gio::ApplicationFlags::NON_UNIQUE)
         .build();
     let mut shell_config = ShellConfig::default();
+    // The filed build is older than any real one, so the shell would look online.
+    shell_config.automatic_updates = cordial_update::settings::Automatic::Manual;
     shell_config.profile = "clean-exit".into();
     let config = Rc::new(RefCell::new(shell_config));
     let config_path = Rc::new(root.path().join("shell.json"));
@@ -207,6 +209,8 @@ fn changed_profile_after_account_resolution_falls_back_before_spawn() {
     let join = PendingJoin::new();
     window.set_content(Some(join.banner()));
     let mut shell_config = ShellConfig::default();
+    // The filed build is older than any real one, so the shell would look online.
+    shell_config.automatic_updates = cordial_update::settings::Automatic::Manual;
     shell_config.profile = "last-used".into();
     let config = Rc::new(RefCell::new(shell_config));
     let lifecycle = LaunchLifecycle::default();
