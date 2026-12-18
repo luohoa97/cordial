@@ -5,8 +5,10 @@ icon: "apple"
 ---
 Cordial (rosemary) runs Roblox's macOS client on Rosemary, a program that loads
 macOS programs on Linux. Choose it under **Settings, Runtime, Game runtime**; it
-applies the next time you press Play. It is early: most Cordial settings do
-nothing there, and the picker says which.
+applies the next time you press Play. It is early: Settings greys out each
+setting Cordial (rosemary) cannot use yet and says why. MangoHUD, shaders,
+plugins and quit when you leave a game apply to it; none of that has been
+watched working yet. Why: [ADR-071](https://github.com/luohoa97/cordial/blob/main/docs/adr/ADR-071-settings-apply-to-the-runtime-through-one-path.md).
 
 ## Where Rosemary comes from
 
@@ -86,3 +88,13 @@ Why: [ADR-068](https://github.com/luohoa97/cordial/blob/main/docs/adr/ADR-068-co
 
 **Not measured:** none of this has run against a published release, because there
 is none yet. It was exercised against fixtures only.
+
+## Development control
+
+With `CORDIAL_DEV_CONTROL=1` (which `just dev` sets) Cordial (rosemary) opens a
+`devctl.sock` in its session directory. It answers `info`, which gives the
+process id, so the MCP's `cordial_backtrace` and `cordial_debugger` can attach to
+it. Screenshots, clicks and typing are refused by name: this runtime has no
+Cordial frame or input path to read or drive. Pass `--socket <path>` to
+`tools/cordial-mcp.py` to pick it, since it looks under `~/.local/share/cordial`
+by default. Not tried against a running Rosemary yet.
