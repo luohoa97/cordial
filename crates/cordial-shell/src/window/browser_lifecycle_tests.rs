@@ -4,6 +4,21 @@ use std::os::unix::fs::PermissionsExt;
 
 static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// A build a launch will accept: filed in a store under `root`, complete, and
+/// recorded as signed by a certificate Cordial trusts. The launch runs the
+/// store's build and nothing Settings names, so without this every launch here
+/// ends at "there is no Roblox build" and a test that expects no client passes
+/// without reaching what it is about.
+fn file_a_build(root: &std::path::Path) {
+    std::env::set_var("XDG_DATA_HOME", root.join("data"));
+    let entry = cordial_update::store::entry_dir("2.700.0.1").unwrap();
+    std::fs::create_dir_all(&entry).unwrap();
+    std::fs::write(entry.join(install::LIBRARY), []).unwrap();
+    std::fs::write(entry.join(cordial_update::install::BASE_APK), []).unwrap();
+    let trusted = cordial_update::apk_signature::pinned();
+    cordial_update::store::record_signer(&entry, &trusted[0]).unwrap();
+}
+
 #[test]
 fn exit_ui_preserves_crashes_visible_picker_other_clients_and_pending_lookup() {
     // Given every reason the shell must remain available after a child exits.
@@ -49,13 +64,7 @@ fn automatic_browser_launch_starts_and_last_clean_client_closes_hidden_launcher(
     )
     .unwrap();
     std::fs::set_permissions(&loader, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let apk = root.path().join("base.apk");
-    // Beside the APK, which is where `install::locate` looks for an unpacked
-    // engine now that Settings has no engine-directory row to point elsewhere.
-    let lib_dir = root.path().join("lib").join(cordial_update::apk::HOST_ABI);
-    std::fs::write(&apk, []).unwrap();
-    std::fs::create_dir_all(&lib_dir).unwrap();
-    std::fs::write(lib_dir.join(install::LIBRARY), []).unwrap();
+    file_a_build(root.path());
 
     let old_path = std::env::var_os("PATH");
     std::env::set_var("PATH", root.path());
@@ -67,7 +76,6 @@ fn automatic_browser_launch_starts_and_last_clean_client_closes_hidden_launcher(
         .build();
     let mut shell_config = ShellConfig::default();
     shell_config.profile = "clean-exit".into();
-    shell_config.roblox.apk = Some(apk);
     let config = Rc::new(RefCell::new(shell_config));
     let config_path = Rc::new(root.path().join("shell.json"));
     let requested = "roblox-player:1+launchmode:play+placelauncherurl:x";
@@ -183,13 +191,7 @@ fn changed_profile_after_account_resolution_falls_back_before_spawn() {
     let loader = root.path().join("cordial-run");
     std::fs::write(&loader, "#!/bin/sh\n/usr/bin/sleep 2\n").unwrap();
     std::fs::set_permissions(&loader, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let apk = root.path().join("base.apk");
-    // Beside the APK, which is where `install::locate` looks for an unpacked
-    // engine now that Settings has no engine-directory row to point elsewhere.
-    let lib_dir = root.path().join("lib").join(cordial_update::apk::HOST_ABI);
-    std::fs::write(&apk, []).unwrap();
-    std::fs::create_dir_all(&lib_dir).unwrap();
-    std::fs::write(lib_dir.join(install::LIBRARY), []).unwrap();
+    file_a_build(root.path());
     let old_path = std::env::var_os("PATH");
     std::env::set_var("PATH", root.path());
     std::env::set_var("CORDIAL_PROFILE_ROOT", root.path().join("profiles"));
@@ -206,7 +208,6 @@ fn changed_profile_after_account_resolution_falls_back_before_spawn() {
     window.set_content(Some(join.banner()));
     let mut shell_config = ShellConfig::default();
     shell_config.profile = "last-used".into();
-    shell_config.roblox.apk = Some(apk);
     let config = Rc::new(RefCell::new(shell_config));
     let lifecycle = LaunchLifecycle::default();
     let actions = gtk::gio::SimpleActionGroup::new();
