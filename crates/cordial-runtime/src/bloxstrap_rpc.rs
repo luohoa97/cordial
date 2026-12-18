@@ -29,7 +29,7 @@ use serde_json::Value;
 /// Matched anywhere in the line rather than at its start, because by the time
 /// the line reaches the log the engine has already put its own timestamp,
 /// channel and thread id in front of it.
-pub const MARKER: &str = "[BloxstrapRPC]";
+pub const MARKER: &str = cordial_runtime_core::game_log::RPC_MARKER;
 
 /// Discord's limit on `details` and `state`.
 ///
