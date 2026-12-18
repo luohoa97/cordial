@@ -730,6 +730,21 @@ pub fn rosemary_runtime_path() -> Result<PathBuf, String> {
         .ok_or_else(|| format!("{NAME} was not found next to the shell or on PATH"))
 }
 
+/// The manifest `id` the session must see in the runtime's handshake.
+const ROSEMARY_RUNTIME_ID: &str = "io.github.luohoa97.cordial.rosemary";
+
+/// `cordial-session`, next to the shell or on `PATH`, the way
+/// [`rosemary_runtime_path`] finds the runtime.
+fn session_binary_path() -> Option<PathBuf> {
+    const NAME: &str = "cordial-session";
+    if let Some(sibling) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(NAME))) {
+        if sibling.is_file() {
+            return Some(sibling);
+        }
+    }
+    std::env::var_os("PATH").and_then(|path| std::env::split_paths(&path).map(|d| d.join(NAME)).find(|c| c.is_file()))
+}
+
 /// Whether Cordial (rosemary) can be started here: its runtime is installed and a
 /// Rosemary is on `PATH` or named by `CORDIAL_ROSEMARY` (ADR-066).
 pub fn rosemary_launchable() -> bool {
@@ -763,23 +778,42 @@ pub fn spawn_rosemary(app: &Path, claim: Claim) -> Result<Instance, String> {
     let runtime = rosemary_runtime_path()?;
     let profile_dir = claim.profile_dir().to_path_buf();
 
-    let mut command = Command::new(&runtime);
-    command.arg("--app").arg(app).arg("--profile-dir").arg(&profile_dir);
-    if std::env::var_os("ROSEMARY_MENU").is_none() {
-        command.env("ROSEMARY_MENU", "none");
-    }
-    command.stdout(Stdio::piped()).stderr(Stdio::piped());
-
     let session = match cordial_shell::runtime_session::SessionDir::create(&profile_dir) {
-        Ok(s) => {
-            command.arg("--session-dir").arg(&s.dir);
-            Some(s)
-        }
+        Ok(s) => Some(s),
         Err(e) => {
             println!("  shell: could not make a session directory under {} ({e}); this client will not take live settings", profile_dir.display());
             None
         }
     };
+
+    // Through `cordial-session` when it is installed (ADR-067): it owns the
+    // plugins for this game and serves the launcher in `session`'s directory,
+    // giving the runtime a directory of its own. Without it the runtime is
+    // started directly, as before, and plugins do not run.
+    let mut command = match session_binary_path() {
+        Some(bin) => {
+            let mut c = Command::new(bin);
+            c.arg("--profile-dir").arg(&profile_dir).arg("--runtime-id").arg(ROSEMARY_RUNTIME_ID);
+            if let Some(s) = &session {
+                c.arg("--session-dir").arg(&s.dir);
+            }
+            c.arg("--").arg(&runtime).arg("--app").arg(app).arg("--profile-dir").arg(&profile_dir);
+            c
+        }
+        None => {
+            println!("  shell: cordial-session was not found, so plugins will not run in this game");
+            let mut c = Command::new(&runtime);
+            c.arg("--app").arg(app).arg("--profile-dir").arg(&profile_dir);
+            if let Some(s) = &session {
+                c.arg("--session-dir").arg(&s.dir);
+            }
+            c
+        }
+    };
+    if std::env::var_os("ROSEMARY_MENU").is_none() {
+        command.env("ROSEMARY_MENU", "none");
+    }
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
     claim.hand_to(&mut command);
 
     let command_line = format!("{} --app {} --profile-dir {}", runtime.display(), app.display(), profile_dir.display());

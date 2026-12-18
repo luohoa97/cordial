@@ -4,7 +4,8 @@ use crate::env::SessionEnv;
 use crate::events::{core_event_for, Tracker};
 use cordial_plugin_host as host;
 use cordial_plugins::core_events as core;
-use cordial_runtime_link::{self as link, OpenOptions, SessionDir};
+use crate::relay::Relay;
+use cordial_runtime_link::{self as link, OpenOptions};
 use serde_json::json;
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
@@ -28,6 +29,10 @@ pub struct Config {
     /// How long to wait for the runtime's socket before giving up on the link.
     /// The game is not stopped for want of a link: plugins just hear nothing.
     pub connect_within: Duration,
+    /// The directory the launcher made and will connect to. The session serves
+    /// `cordial.runtime/1` there (see `relay`); `None` serves nothing and the
+    /// launcher has no channel to the game.
+    pub outer_dir: Option<PathBuf>,
 }
 
 /// How a session ended.
@@ -39,6 +44,8 @@ pub struct Summary {
     /// Events the runtime sent that became a core event.
     pub forwarded: u64,
     pub plugins_started: usize,
+    /// The launcher (or a signal) asked for the stop that ended the game.
+    pub stopped: bool,
     pub exit_record: PathBuf,
 }
 
@@ -60,6 +67,27 @@ fn capture(name: &'static str, stream: impl std::io::Read + Send + 'static, tail
     })
 }
 
+/// The session directory the runtime is given. Named like the launcher's, so
+/// the socket path stays short, and kept beside the exit record.
+#[derive(Clone)]
+struct Inner {
+    dir: PathBuf,
+    id: String,
+}
+
+impl Inner {
+    fn create(profile: &Path) -> std::io::Result<Inner> {
+        let id = cordial_protocol::socket::session_id();
+        let dir = profile.join("session").join(&id);
+        cordial_protocol::socket::prepare_dir(&dir)?;
+        Ok(Inner { dir, id })
+    }
+
+    fn remove(&self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
 /// Run one game to its end. Returns once the runtime has exited and the plugins
 /// have been told.
 pub fn run(cfg: Config) -> std::io::Result<Summary> {
@@ -76,7 +104,36 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
 
     // The runtime's own session directory, which the session makes so the
     // runtime need not know a launcher exists (`CORDIAL_SESSION_DIR`).
-    let dir = SessionDir::create(&cfg.profile)?;
+    let relay = Relay::new(cfg.expect_id.clone().unwrap_or_default());
+    // The launcher ends a client with a signal to the process it spawned, and
+    // that process is this one now. Left to the default action it would die and
+    // leave the runtime running with nobody supervising it, so the signal is
+    // turned into the same stop a `lifecycle.stop` makes.
+    for sig in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT, signal_hook::consts::SIGHUP] {
+        let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        if signal_hook::flag::register(sig, flag.clone()).is_ok() {
+            let relay = relay.clone();
+            std::thread::spawn(move || {
+                while !flag.load(std::sync::atomic::Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                relay.stop_flag().store(true, std::sync::atomic::Ordering::SeqCst);
+            });
+        }
+    }
+    let server = match &cfg.outer_dir {
+        Some(outer) => match cordial_runtime_core::serve_in(outer, relay.clone()) {
+            Ok(s) => Some(Arc::new(s)),
+            Err(e) => {
+                say(&format!("could not serve the launcher in {}: {e}", outer.display()));
+                None
+            }
+        },
+        None => None,
+    };
+    // **Not under `<profile>/runtime/`**, which is the launcher's: creating a
+    // session there would sweep the launcher's own directory away.
+    let dir = Inner::create(&cfg.profile)?;
     let mut command = Command::new(program);
     command
         .args(args)
@@ -102,14 +159,19 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
     // wait below must notice it exiting meanwhile.
     let forwarded = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let linked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let linker = {
         let (dir, tracker, forwarded, linked) = (dir.clone(), tracker.clone(), forwarded.clone(), linked.clone());
+        let (relay, server, ended) = (relay.clone(), server.clone(), ended.clone());
         let expect = cfg.expect_id.clone();
         let within = cfg.connect_within;
         std::thread::spawn(move || {
             let forward = {
-                let (tracker, forwarded) = (tracker.clone(), forwarded.clone());
+                let (tracker, forwarded, relay, server) = (tracker.clone(), forwarded.clone(), relay.clone(), server.clone());
                 Arc::new(move |ev: &cordial_protocol::Event| {
+                    if let Some(server) = &server {
+                        relay.republish(server, ev);
+                    }
                     if let Some((name, payload)) = core_event_for(&tracker, ev) {
                         host::publish_core(name, payload);
                         forwarded.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -125,6 +187,8 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
             let opened = link::open_with_retry(&dir.dir, make, within, Duration::from_millis(200), || false);
             match opened {
                 Ok(l) => {
+                    let l = Arc::new(l);
+                    relay.attach(l.clone());
                     linked.store(true, std::sync::atomic::Ordering::SeqCst);
                     let est = l.established();
                     say(&format!("linked to {} {} over {}", est.runtime.id, est.runtime.version, est.protocol));
@@ -132,13 +196,16 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
                     // the snapshot, not as events.
                     let snap = l.snapshot();
                     if let Some(v) = snap.engine_version {
+                        if let Some(server) = &server {
+                            server.publish_engine_version(v.version.clone());
+                        }
                         host::publish_core(core::ENGINE_VERSION, json!({ "version": v.version }));
                     }
                     if est.caps.is_empty() {
                         say("the runtime offers no capabilities");
                     }
                     // Hold the link until the runtime ends it.
-                    while l.alive() {
+                    while l.alive() && !ended.load(std::sync::atomic::Ordering::SeqCst) {
                         std::thread::sleep(Duration::from_millis(250));
                     }
                 }
@@ -147,7 +214,32 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
         })
     };
 
-    let status = child.wait()?;
+    // Polled rather than waited on, so a stop from the launcher is noticed.
+    // The runtime is asked through the protocol first; if there is no link, or
+    // it has not gone five seconds later, it is killed. SIGTERM is not sent:
+    // this crate has no unsafe code and no `kill(2)` wrapper (ADR-036), and a
+    // runtime that ignores the protocol has earned the kill.
+    let mut asked_at: Option<std::time::Instant> = None;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if relay.stop_requested() {
+            let started = *asked_at.get_or_insert_with(|| {
+                say("the launcher asked for a stop");
+                if !relay.forward_stop(Duration::from_secs(5)) {
+                    say("no link to pass the stop over");
+                }
+                std::time::Instant::now()
+            });
+            if started.elapsed() > Duration::from_secs(5) {
+                say("the runtime did not stop in time; killing it");
+                let _ = child.kill();
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    ended.store(true, std::sync::atomic::Ordering::SeqCst);
     for r in readers {
         let _ = r.join();
     }
@@ -158,6 +250,9 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
         say(&format!("plugin {id} did not take client.shutdown in time"));
     }
     dir.remove();
+    if let Some(server) = &server {
+        server.shut_down();
+    }
 
     let exit_record = cfg.exit_record.clone().unwrap_or_else(|| cfg.profile.join("session").join("last-exit.json"));
     let record = json!({
@@ -179,6 +274,7 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
         linked: linked.load(std::sync::atomic::Ordering::SeqCst),
         forwarded: forwarded.load(std::sync::atomic::Ordering::SeqCst),
         plugins_started,
+        stopped: relay.stop_requested(),
         exit_record,
     })
 }

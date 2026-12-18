@@ -19,7 +19,7 @@ fn a_session_links_forwards_and_writes_an_exit_record() {
     std::env::set_var("CORDIAL_PLUGIN_DIR", root.join("plugins"));
 
     // The runtime: wait for the session to make its directory, then serve in it.
-    let runtime_dir = profile.join("runtime");
+    let runtime_dir = profile.join("session");
     let serving = std::thread::spawn(move || {
         let deadline = Instant::now() + Duration::from_secs(10);
         let dir = loop {
@@ -54,6 +54,7 @@ fn a_session_links_forwards_and_writes_an_exit_record() {
         expect_id: Some(cordial_rosemary::RUNTIME_ID.into()),
         exit_record: None,
         connect_within: Duration::from_secs(10),
+        outer_dir: None,
     })
     .unwrap();
     serving.join().unwrap();
@@ -66,5 +67,82 @@ fn a_session_links_forwards_and_writes_an_exit_record() {
     let record: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&summary.exit_record).unwrap()).unwrap();
     assert_eq!(record["code"], 0);
     assert_eq!(record["linked"], true);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The launcher's side: it connects to the directory it made, hears the
+/// runtime's events from the session, and a stop it sends ends the game.
+#[test]
+fn a_launcher_hears_the_runtime_through_the_session_and_can_stop_it() {
+    use cordial_runtime_link::{Link, OpenOptions};
+    let root = std::env::temp_dir().join(format!("cordial-session-relay-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let profile = root.join("profile");
+    let outer = profile.join("runtime").join(cordial_protocol::socket::session_id());
+    std::fs::create_dir_all(&profile).unwrap();
+    std::env::set_var("XDG_DATA_HOME", root.join("data"));
+    std::env::set_var("CORDIAL_PLUGIN_DIR", root.join("plugins"));
+
+    let inner_root = profile.join("session");
+    let runtime = std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let dir = loop {
+            let found = std::fs::read_dir(&inner_root).ok().and_then(|mut d| d.next()).and_then(|e| e.ok()).map(|e| e.path());
+            if let Some(d) = found {
+                break d;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let server = cordial_runtime_core::serve_in(&dir, Arc::new(cordial_rosemary::Rosemary::default())).unwrap();
+        while !server.controlled() {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        server.publish_engine_version("0.700.1".into());
+        std::thread::sleep(Duration::from_secs(30));
+    });
+
+    let launcher_dir = outer.clone();
+    let launcher = std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let link = loop {
+            let seen = seen.clone();
+            let mut o = OpenOptions::new("x");
+            o.expect_id = Some(cordial_rosemary::RUNTIME_ID.into());
+            o.on_event = Arc::new(move |ev| seen.lock().unwrap().push(ev.ev.clone()));
+            match Link::open(&launcher_dir, o) {
+                Ok(l) => break l,
+                Err(e) => {
+                    assert!(Instant::now() < deadline, "launcher never connected: {e}");
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+        };
+        // The session's own snapshot carries the version once the runtime has said it.
+        while link.snapshot().engine_version.is_none() && !seen.lock().unwrap().iter().any(|e| e == "engine.version") {
+            assert!(Instant::now() < deadline, "the runtime's event never came through the session");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        link.stop(Duration::from_secs(1)).expect("the session should accept a stop");
+    });
+
+    let started = Instant::now();
+    let summary = run(Config {
+        profile: profile.clone(),
+        command: vec!["sleep".into(), "60".into()],
+        expect_id: Some(cordial_rosemary::RUNTIME_ID.into()),
+        exit_record: None,
+        connect_within: Duration::from_secs(10),
+        outer_dir: Some(outer),
+    })
+    .unwrap();
+    launcher.join().unwrap();
+    assert!(started.elapsed() < Duration::from_secs(30), "the stop did not end the runtime");
+    assert!(summary.linked);
+    assert_eq!(summary.exit_code, None, "a killed process has no exit code");
+    assert!(summary.stopped);
+    drop(runtime);
     let _ = std::fs::remove_dir_all(&root);
 }

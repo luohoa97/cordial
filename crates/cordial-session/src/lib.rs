@@ -18,6 +18,7 @@
 
 mod env;
 mod events;
+mod relay;
 mod supervise;
 
 pub use env::SessionEnv;

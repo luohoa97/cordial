@@ -21,9 +21,11 @@ path = "src/main.rs"
 cordial-plugin-host = { path = "../cordial-plugin-host" }
 cordial-plugins = { path = "../cordial-plugins" }
 cordial-protocol = { path = "../cordial-protocol" }
+cordial-runtime-core = { path = "../cordial-runtime-core" }
 cordial-runtime-link = { path = "../cordial-runtime-link" }
 serde_json = "1"
+signal-hook = { version = "0.3", default-features = false }
 
 [dev-dependencies]
-cordial-runtime-core = { path = "../cordial-runtime-core" }
+cordial-runtime-link = { path = "../cordial-runtime-link" }
 cordial-rosemary = { path = "../cordial-rosemary" }
