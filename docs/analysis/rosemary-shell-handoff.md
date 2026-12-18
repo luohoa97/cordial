@@ -1,5 +1,10 @@
 # Rosemary: what the shell still needs
 
+> **Stale as of 50d63ef.** Items 1 to 4 under "To build" (macOS Version section,
+> `spawn_rosemary`, the Play branch, the Settings picker) are now built, and the
+> Version section is a `PreferencesGroup` of rows, not an `AdwExpanderRow`. What
+> is still missing is in `docs/analysis/rosemary-parity.md`.
+
 For whoever builds `cordial-shell` and can run it. Written 2026-12-18 on a host
 with no GTK dev packages, so none of the shell side below has been compiled
 here. Everything under "Exists" is tested; the rest is a specification, not code.

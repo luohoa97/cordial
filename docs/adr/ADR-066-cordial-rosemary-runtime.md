@@ -1,6 +1,6 @@
 # ADR-066: Cordial (rosemary) is a second runtime, and it shares the protocol server
 
-**Status:** proposed. The shared server and a runtime skeleton exist; fetching the macOS client, the launcher's runtime picker and listing the runtime are not built.
+**Status:** proposed. The shared server and a runtime skeleton exist; the launcher's picker, the macOS Version section and the Play branch exist (commit 50d63ef); the runtime itself still does not fetch the client, and the shell hardcodes it rather than discovering it from a manifest.
 **Date:** 2026-12-18
 **Related:** [ADR-001](ADR-001-in-process-hooking.md), [ADR-050](ADR-050-other-runtimes-are-launched-not-built.md), [ADR-052](ADR-052-the-runtime-spec.md), [ADR-055](ADR-055-the-launcher-and-the-runtime-are-two-programs.md), [ADR-054](ADR-054-cordial-owns-its-roblox-builds.md)
 
@@ -36,7 +36,7 @@ claims, not measured here (INFERRED).**
 3. **The picker is one global row in Settings,** a `runtime` key applied at the
    next Play, as ADR-050 sketched. It is not in the Play menu: nobody changes
    runtime per game. Features a runtime does not offer show as unsupported with
-   its name (ADR-052 decision 5). **Not built.**
+   its name (ADR-052 decision 5). **Built (settings.rs, "Game runtime").**
 4. **It does not pretend.** The skeleton refuses to start without an `.app` to
    run and without a Rosemary on `PATH` or in `CORDIAL_ROSEMARY`, publishes no
    events, and declares no settings, because nothing observes the client yet.
@@ -101,7 +101,7 @@ claims, not measured here (INFERRED).**
   libraries are unverified. The Apple root fingerprint was recalled and
   agrees with the certificate inside the real signature; it was not re-fetched
   from Apple, whose site is unreachable from the build host. INFERRED.
-- **The picker, discovery from manifests and spawning a manifest-launched
+- **Discovery from manifests and spawning a manifest-launched
   runtime from the launcher** (`cordial-shell` has no code to load one, per the
   spec's status note).
 - **Account risk.** Roblox's integrity position on the macOS client under a
