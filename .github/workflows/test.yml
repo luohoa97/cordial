@@ -94,7 +94,7 @@ jobs:
             gtk4-devel libadwaita-devel webkitgtk6.0-devel \
             pipewire-devel pulseaudio-libs-devel alsa-lib-devel \
             wayland-devel vulkan-loader-devel libxkbcommon-devel \
-            sccache unzip weston dbus-daemon
+            sccache unzip weston dbus-daemon gdb
           for limit in 4m 4m; do
             timeout "$limit" dnf install -y --downloadonly --setopt=install_weak_deps=False "$@" && break
             dnf clean metadata
