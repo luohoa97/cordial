@@ -78,6 +78,14 @@
       and is not this change. AppStream shows the newest entry as "what's new",
       so the important one is the top.
     -->
+    <release version="0.35.2" date="2026-12-19">
+      <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.35.2</url>
+      <description>
+        <p>
+          Packages include the session wrapper, so Cordial (rosemary) can host plugins and keep running when the launcher quits. Cordial (android VR) is a runtime. Settings greys out what Cordial (rosemary) cannot use.
+        </p>
+      </description>
+    </release>
     <release version="0.35.1" date="2026-12-18">
       <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.35.1</url>
       <description>
