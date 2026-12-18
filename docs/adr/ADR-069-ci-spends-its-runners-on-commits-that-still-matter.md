@@ -65,8 +65,12 @@ tests pass under `weston` in the container are `INFERRED` until they have.
 
 **A prebuilt toolchain image.** It would save the 30 to 80 seconds of `dnf
 install`, and somebody would have to rebuild and publish it. The one long stall
-there (17.5 minutes) was a mirror at 38 KiB/s, so `dnf` is told to drop a mirror
-below 100 KiB/s. `INFERRED` to help: the stall has not been reproduced.
+there (17.5 minutes) was a mirror at 38 KiB/s.
+
+**Telling `dnf` to drop a mirror below 100 KiB/s.** Tried and removed. One of
+the first few runs with it failed on a corrupt metadata download, an error none
+of the repository's last 197 failed `test` and packaging runs shows. That the
+setting caused it is `INFERRED`; it did not stop installs of 106 and 139 s.
 
 **Splitting jobs to run more in parallel.** Makes the queue longer while the
 20-job limit is what everything waits for.

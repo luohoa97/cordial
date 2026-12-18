@@ -69,12 +69,6 @@ jobs:
       SCCACHE_IGNORE_SERVER_IO_ERROR: 1
       SCCACHE_CACHE_SIZE: 1G
     steps:
-      - name: Give up on a slow mirror
-        # One mirror at 38 KiB/s held llvm-libs for fourteen minutes on
-        # 2026-12-18; dnf's own threshold for trying another is 1000 bytes/s.
-        run: |
-          mkdir -p /etc/dnf/libdnf5.conf.d
-          printf '[main]\nminrate=100k\ntimeout=15\n' > /etc/dnf/libdnf5.conf.d/90-ci.conf
       - name: Install the toolchain
         # `binutils` is not optional and not obvious: clang arrives without
         # `ar`, and CMake's static-library step then fails with "Error running
