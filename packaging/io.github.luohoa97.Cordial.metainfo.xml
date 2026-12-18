@@ -78,6 +78,14 @@
       and is not this change. AppStream shows the newest entry as "what's new",
       so the important one is the top.
     -->
+    <release version="0.35.1" date="2026-12-18">
+      <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.35.1</url>
+      <description>
+        <p>
+          Cordial (rosemary) draws Roblox inside a libadwaita window.
+        </p>
+      </description>
+    </release>
     <release version="0.35.0" date="2026-12-18">
       <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.35.0</url>
       <description>
