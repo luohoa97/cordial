@@ -1279,12 +1279,12 @@ unsafe fn set_compositor_bypass(xlib: &Xlib, display: Display, window: Window, o
 // The design constraint is that this must never block: it runs inside
 // `looper::pump`'s own ~50ms-timeout loop, on the thread that also owns the
 // engine's message pump, so any call here that waits is a frame the engine
-// never gets to render. `XPending`/`XNextEvent` are what actually read queued
-// events, but calling either when nothing is queued risks a blocking read in
-// at least some libX11 builds. So every drain starts with a zero-timeout
-// `poll(2)` on Xlib's own connection fd (`XConnectionNumber`) — a pure
-// kernel-side check that can only return immediately — and only touches Xlib
-// at all when that says there is something to read.
+// never gets to render. `XNextEvent` blocks when nothing is queued, so the
+// drain pops only after `XPending` has counted an event. A zero-timeout
+// `poll(2)` on Xlib's connection fd (`XConnectionNumber`) is still the wake
+// check, but an idle socket does not mean an empty queue -- see
+// [`x11_pump_wakes`] for why the pump counts the client-side queue too
+// before returning (#167).
 
 /// The common prefix shared by `XKeyEvent`, `XButtonEvent` and `XMotionEvent`.
 ///
@@ -1322,6 +1322,36 @@ const BUTTON_RELEASE: c_int = 5;
 const EXPOSE: c_int = 12;
 const CONFIGURE_NOTIFY: c_int = 22;
 const CLIENT_MESSAGE: c_int = 33;
+
+/// Whether the X11 pump should drain the queue this tick instead of returning.
+///
+/// A `poll` that reports nothing does not prove the queue is empty: issue
+/// #167 measured 915-3253 pumps a session where `XPending` still found events
+/// after `poll` had reported the connection empty -- median per-second maximum
+/// mouse delay 145 ms, keys up to 2.7 s, and 6-16 ms with the queue checked
+/// too. Events leave the socket without waking it two ways: libX11 batch-reads
+/// it, so a read that pulled one event can leave the rest queued client-side;
+/// and another user of the same `Display` -- Mesa's Vulkan WSI, which shares
+/// the connection for the Vulkan surface -- reads through the xcb connection
+/// underneath, leaving the events there. Per X(3) on libX11 1.8.14, `XPending`
+/// is `XEventsQueued(display, QueuedAfterFlush)`: a non-empty queue returns
+/// its count without I/O, and only an empty one triggers a flush and a read
+/// attempt. Measured on a private Xvnc: that empty path never hung across
+/// 3-second runs of idle ticks, and `XPending` saw all 200 stranded events
+/// where `QueuedAlready` -- the old XQLength check -- saw none, the split the
+/// issue's reporter also hit. `CORDIAL_X11_DRAIN=0` restores the socket-only
+/// check.
+fn x11_pump_wakes(ready: c_int, queued: c_int, queue_drain: bool) -> bool {
+    ready > 0 || (queue_drain && queued > 0)
+}
+
+/// Whether the pump may count libX11's client-side queue when `poll` says the
+/// connection is idle. Read once, like the switches in `input`. See
+/// [`x11_pump_wakes`].
+fn x11_queue_drain_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !std::env::var_os("CORDIAL_X11_DRAIN").is_some_and(|v| v == "0"))
+}
 
 /// `XConfigureEvent`. Another distinct layout: it carries the window's new
 /// geometry rather than a damaged rectangle.
@@ -1877,7 +1907,16 @@ impl HostWindow {
         // SAFETY: `pfd` is a live array of length 1; a 0ms timeout makes this a
         // pure non-blocking check.
         let ready = unsafe { poll(&mut pfd as *mut PollFd as *mut c_void, 1, 0) };
-        if ready <= 0 {
+        let queue_drain = x11_queue_drain_enabled();
+        let queued = if ready <= 0 && queue_drain {
+            // SAFETY: `self.display` is open and `pending` is a resolved
+            // `XPending`; whether that can block on an empty queue is argued
+            // in [`x11_pump_wakes`] (#167).
+            unsafe { (self.xlib.pending)(self.display) }
+        } else {
+            0
+        };
+        if !x11_pump_wakes(ready, queued, queue_drain) {
             return;
         }
 
@@ -2344,6 +2383,22 @@ mod tests {
         assert!(!is_key_repeat(&held, true, (47, 39)), "a different key is a fresh press");
         assert!(!is_key_repeat(&held, false, (51, 25)), "a release is never a repeat");
         assert!(!is_key_repeat(&[], true, (51, 25)), "the first press is never a repeat");
+    }
+
+    #[test]
+    fn an_idle_socket_does_not_strand_queued_events() {
+        // #167: `poll` reports nothing while events sit in libX11's
+        // client-side queue; the pump must still drain for them.
+        assert!(x11_pump_wakes(0, 3, true), "stranded events wake the pump");
+        // EAGAIN counts as idle, the same as 0.
+        assert!(x11_pump_wakes(-1, 1, true));
+        // The off switch restores the old socket-only behaviour exactly.
+        assert!(!x11_pump_wakes(0, 3, false), "CORDIAL_X11_DRAIN=0");
+        // Nothing queued anywhere: return, as before.
+        assert!(!x11_pump_wakes(0, 0, true));
+        // A readable socket drains regardless of the count or the switch.
+        assert!(x11_pump_wakes(1, 0, false));
+        assert!(x11_pump_wakes(1, 0, true));
     }
 
     #[test]
