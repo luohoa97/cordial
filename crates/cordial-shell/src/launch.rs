@@ -196,6 +196,11 @@ impl Instance {
     /// nothing wants a live log window, and by the time this is called the
     /// process has exited, so the reader threads have seen EOF and there is
     /// nothing still arriving to miss.
+    /// The captured output, shared, for a poll that watches it for a line.
+    pub fn tail_handle(&self) -> Tail {
+        self.tail.clone()
+    }
+
     pub fn recent_output(&self) -> String {
         let tail = self.tail.lock().unwrap_or_else(|e| e.into_inner());
         tail.iter().cloned().collect::<Vec<_>>().join("\n")
@@ -731,7 +736,7 @@ pub fn rosemary_runtime_path() -> Result<PathBuf, String> {
 }
 
 /// The manifest `id` the session must see in the runtime's handshake.
-const ROSEMARY_RUNTIME_ID: &str = "io.github.luohoa97.cordial.rosemary";
+pub const ROSEMARY_RUNTIME_ID: &str = "io.github.luohoa97.cordial.rosemary";
 
 /// `cordial-session`, next to the shell or on `PATH`, the way
 /// [`rosemary_runtime_path`] finds the runtime.

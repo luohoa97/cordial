@@ -1625,7 +1625,12 @@ fn start_rosemary(
     // The same registration Android's client gets, so Settings reach it and
     // the launcher can ask it to stop over cordial.runtime/1.
     if let Some(session) = instance.session.clone() {
-        crate::live::register(instance.pid(), session, instance.launched_with.clone());
+        crate::live::register_runtime(
+            instance.pid(),
+            session,
+            instance.launched_with.clone(),
+            launch::ROSEMARY_RUNTIME_ID,
+        );
     }
     // The same "Starting Roblox" window Android shows. Rosemary has no event
     // that says the game is up yet, so it lingers for a fixed time, longer than
@@ -1638,6 +1643,26 @@ fn start_rosemary(
             if !dialog_closed.replace(true) {
                 starting.close();
             }
+        });
+    }
+    // Closed when the client has made its render view, which is the first real
+    // sign the game is up, instead of waiting out the timer. The client's own
+    // log line is the only such signal Rosemary gives (INFERRED to stay stable
+    // across Roblox builds), so the timer stays as the fallback.
+    if let Some(starting) = starting.clone() {
+        let dialog_closed = dialog_closed.clone();
+        let tail = instance.tail_handle();
+        glib::timeout_add_local(Duration::from_millis(200), move || {
+            if dialog_closed.get() {
+                return glib::ControlFlow::Break;
+            }
+            let up = tail.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|l| l.contains("RenderView created"));
+            if up {
+                dialog_closed.set(true);
+                starting.close();
+                return glib::ControlFlow::Break;
+            }
+            glib::ControlFlow::Continue
         });
     }
     let hold = window.application().map(|app| app.hold());

@@ -176,6 +176,9 @@ struct Target {
     /// A newer controller replaced this launcher. Not reconnected to: two
     /// controllers each replacing the other is not control.
     superseded: bool,
+    /// The runtime id its handshake must name, when it is not the built-in
+    /// Android runtime. The launcher knows what it started.
+    expect_id: Option<String>,
 }
 
 /// A client that has not answered in this many tries stops being retried until
@@ -212,6 +215,7 @@ struct Job {
     session: SessionDir,
     link: Option<Arc<Link>>,
     reattach: bool,
+    expect_id: Option<String>,
 }
 
 impl State {
@@ -229,6 +233,7 @@ impl State {
             failures: 0,
             adopted,
             superseded: false,
+            expect_id: None,
         });
     }
 
@@ -282,6 +287,7 @@ impl State {
                 session: t.session.clone(),
                 link: t.link.clone().filter(|l| l.alive()),
                 reattach: t.ever_linked,
+                expect_id: t.expect_id.clone(),
             })
             .collect()
     }
@@ -451,8 +457,11 @@ fn narrate_event(pid: u32, ev: &Event) {
     println!("  shell: pid {pid}: runtime event: {what}");
 }
 
-fn options(pid: u32, session_id: &str, reattach: bool) -> OpenOptions {
+fn options(pid: u32, session_id: &str, reattach: bool, expect_id: Option<String>) -> OpenOptions {
     let mut o = OpenOptions::new(session_id);
+    if expect_id.is_some() {
+        o.expect_id = expect_id;
+    }
     o.reattach = reattach;
     o.on_event = Arc::new(move |ev| narrate_event(pid, ev));
     // The reader thread ends when the connection does. Waking the worker is
@@ -464,7 +473,7 @@ fn options(pid: u32, session_id: &str, reattach: bool) -> OpenOptions {
 
 /// Connect to a job's runtime, or say why not.
 fn connect(job: &Job) -> Option<Arc<Link>> {
-    match Link::open(&job.session.dir, options(job.pid, &job.session.id, job.reattach)) {
+    match Link::open(&job.session.dir, options(job.pid, &job.session.id, job.reattach, job.expect_id.clone())) {
         Ok(link) => {
             let est = link.established();
             println!(
@@ -586,6 +595,23 @@ pub fn register(pid: u32, session: SessionDir, launched_with: Vec<Update>) {
     }
 }
 
+/// As [`register`], for a runtime that is not the built-in one: its handshake
+/// must name `runtime_id`, which is what the launcher started.
+pub fn register_runtime(pid: u32, session: SessionDir, launched_with: Vec<Update>, runtime_id: &str) {
+    ensure_worker();
+    let outstanding = {
+        let mut s = state();
+        s.register(pid, session, launched_with, None, false);
+        if let Some(t) = s.targets.iter_mut().find(|t| t.pid == pid) {
+            t.expect_id = Some(runtime_id.to_string());
+        }
+        s.outstanding()
+    };
+    if outstanding {
+        wake();
+    }
+}
+
 pub fn unregister(pid: u32) {
     let gone = state().unregister(pid);
     // Dropping the target closes its link; the runtime is exiting or has, and
@@ -676,7 +702,7 @@ pub fn adopt_running() {
                 if state().targets.iter().any(|t| t.pid == pid) {
                     continue;
                 }
-                match Link::open_stream(stream, options(pid, &found.id, true)) {
+                match Link::open_stream(stream, options(pid, &found.id, true, None)) {
                     Ok(link) => {
                         let link = Arc::new(link);
                         let est = link.established();
