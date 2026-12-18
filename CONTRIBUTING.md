@@ -240,7 +240,10 @@ sudo dnf install ccache sccache
 `just build toolbox` runs the build inside the container and only sees that
 `PATH`, so install them there as well if you want the same speedup there —
 and if you would rather install neither, nothing about the build changes except
-its speed.
+its speed. The `toolbox` and `distrobox` recipes give sccache its own port and
+cache directory (`~/.cache/sccache-toolbox`, `~/.cache/sccache-distrobox`),
+because the container shares the host's network and a host sccache server
+would otherwise run the container's compiles with the host's compilers.
 
 The caches pay off after `cargo clean`, on a fresh checkout, or in a second
 target directory — Cargo's own incremental cache already covers the ordinary
