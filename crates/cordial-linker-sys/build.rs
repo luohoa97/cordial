@@ -116,4 +116,13 @@ fn main() {
             println!("cargo:rerun-if-changed={}", path.display());
         }
     }
+
+    // native/CMakeLists.txt includes cmake/CompilerCache.cmake, which sits
+    // outside native/ and reads these variables. Unwatched, setting
+    // CORDIAL_COMPILER_CACHE=off on an existing target never reconfigured
+    // CMake, so the control arm kept compiling through ccache.
+    println!("cargo:rerun-if-changed={}", root.join("cmake").display());
+    println!("cargo:rerun-if-env-changed=CORDIAL_COMPILER_CACHE");
+    println!("cargo:rerun-if-env-changed=CMAKE_C_COMPILER_LAUNCHER");
+    println!("cargo:rerun-if-env-changed=CMAKE_CXX_COMPILER_LAUNCHER");
 }
