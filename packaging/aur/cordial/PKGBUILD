@@ -145,10 +145,13 @@ check() {
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
   export CC=clang CXX=clang++
+  # Not --release: that relinks target/release/cordial-*, which package() then
+  # ships in place of what build() made.
+  #
   # The skipped tests depend on the builder's session, not on the package. The
   # two secrets tests write to the login keyring of whoever runs makepkg, and
   # the deep_link one needs gvfs and a session bus.
-  cargo test --frozen --release --workspace --features "$_features" -- \
+  cargo test --frozen --workspace --features "$_features" -- \
     --skip secrets::tests::a_session_survives_the_round_trip_through_the_service \
     --skip secrets::tests::a_plaintext_store_is_adopted_and_destroyed \
     --skip deep_link::tests::gio_reshapes_a_roblox_link
