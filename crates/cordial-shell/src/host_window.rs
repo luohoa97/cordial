@@ -582,6 +582,15 @@ fn opaque_bounds(
     Some((dx.round() as i32, dy.round() as i32, window_w, window_h))
 }
 
+/// The overlap of two `(x, y, w, h)` rectangles, zero-sized when disjoint.
+fn intersect_rects(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
+    let x = a.0.max(b.0);
+    let y = a.1.max(b.1);
+    let right = (a.0 + a.2).min(b.0 + b.2);
+    let bottom = (a.1 + a.3).min(b.1 + b.3);
+    (x, y, (right - x).max(0), (bottom - y).max(0))
+}
+
 /// How far in from each edge the window's own corners are rounded.
 ///
 /// libadwaita's `$window_radius`. It is a constant here because GTK exposes no
@@ -1935,6 +1944,23 @@ impl HostWindow {
             eprintln!("[shell] window size is back ({ww}x{wh}); opaque region rebuilt");
         }
 
+        // Never claim more than the toolbar view painted. The window's reported
+        // size can run ahead of what GTK has laid out while it shrinks, and a
+        // claim past the painted edge shows the buffer's transparent black
+        // beside the header's rounded corner.
+        let (ox, oy, ow, oh) = match self.toolbar.compute_bounds(&self.window) {
+            Some(b) => intersect_rects(
+                (ox, oy, ow, oh),
+                (
+                    (b.x() as f64 + dx).ceil() as i32,
+                    (b.y() as f64 + dy).ceil() as i32,
+                    b.width().floor() as i32,
+                    b.height().floor() as i32,
+                ),
+            ),
+            None => (ox, oy, ow, oh),
+        };
+
         // The corners are left out; see `corner_safe_rects`.
         let rects = corner_safe_rects(ox, oy, ow, oh, WINDOW_CORNER_RADIUS);
         let Some((fx, fy, fw, fh)) = rects.first().copied() else {
@@ -2578,6 +2604,12 @@ fn header_height_hint() -> i32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn opaque_claim_stops_at_the_painted_edge() {
+        assert_eq!(super::intersect_rects((0, 0, 584, 500), (0, 0, 581, 500)), (0, 0, 581, 500));
+        assert_eq!(super::intersect_rects((0, 0, 10, 10), (20, 0, 10, 10)).2, 0);
+    }
+
     use super::*;
 
     /// A decimal comma reaching the engine is what overlapped the Home tiles
