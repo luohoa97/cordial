@@ -379,6 +379,9 @@ pub struct HostWindow {
     /// that leaves the canvas alone still rewrites them. See
     /// [`cordial_window_policy::region_sizes_changed`].
     region_sizes: std::cell::Cell<Option<cordial_window_policy::RegionSizes>>,
+    /// When the sizes above last changed, until the regions are rewritten once
+    /// more after it has gone quiet.
+    resized_at: std::cell::Cell<Option<Instant>>,
     /// The canvas rectangle in surface coordinates, as last given to
     /// [`HostWindow::set_canvas_cutout`]. Remembered so the input region can be
     /// rebuilt when the *editor* moves, without waiting for the next geometry
@@ -590,6 +593,10 @@ fn intersect_rects(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> (i32, i3
     let bottom = (a.1 + a.3).min(b.1 + b.3);
     (x, y, (right - x).max(0), (bottom - y).max(0))
 }
+
+/// How long the window's size must stay put before its regions are rewritten
+/// a final time.
+const RESIZE_SETTLE: Duration = Duration::from_millis(300);
 
 /// How far in from each edge the window's own corners are rounded.
 ///
@@ -1147,6 +1154,7 @@ impl HostWindow {
             canvas_see_through: std::cell::Cell::new(false),
             opaque_unsized: std::cell::Cell::new(false),
             region_sizes: std::cell::Cell::new(None),
+            resized_at: std::cell::Cell::new(None),
             canvas_rect: std::cell::Cell::new(None),
             dialog_up: std::cell::Cell::new(false),
             canvas_in_input_region: std::cell::Cell::new(false),
@@ -2124,9 +2132,18 @@ impl HostWindow {
             surface: (surface.width(), surface.height()),
         };
         if !cordial_window_policy::region_sizes_changed(self.region_sizes.get(), now) {
+            // After the last configure nothing else makes GDK send the region,
+            // so write it once more and damage the window to carry it.
+            if self.resized_at.get().is_some_and(|t| t.elapsed() >= RESIZE_SETTLE) {
+                self.resized_at.set(None);
+                self.refresh_opaque_region();
+                self.refresh_input_region();
+                self.queue_commit();
+            }
             return;
         }
         self.region_sizes.set(Some(now));
+        self.resized_at.set(Some(Instant::now()));
         self.refresh_opaque_region();
         self.refresh_input_region();
     }
