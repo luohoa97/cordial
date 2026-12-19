@@ -380,6 +380,7 @@ pub struct HostWindow {
     /// rebuilt when the *editor* moves, without waiting for the next geometry
     /// sync to supply the canvas again.
     canvas_rect: std::cell::Cell<Option<(i32, i32, i32, i32)>>,
+    last_cutout: std::cell::Cell<Option<CutoutKey>>,
     /// Whether a web-view dialog is up, so [`input_region`] stops punching the
     /// canvas out of what GTK will accept clicks for.
     ///
@@ -391,6 +392,16 @@ pub struct HostWindow {
     /// `after-paint` has fired since. `None` when no lowering is being
     /// prepared. See [`HostWindow::arm_present_probe`].
     present_probe: std::cell::RefCell<Option<PresentProbe>>,
+}
+
+/// Geometry and surface key cached by [`HostWindow::set_canvas_cutout`] so
+/// identical per-tick syncs do not rebuild Cairo/Wayland regions.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CutoutKey {
+    canvas: (i32, i32, i32, i32),
+    surface: (i32, i32),
+    window: (i32, i32),
+    transform: (u64, u64),
 }
 
 /// What [`HostWindow::arm_present_probe`] remembers between ticks.
@@ -1134,6 +1145,7 @@ impl HostWindow {
             canvas_see_through: std::cell::Cell::new(false),
             opaque_unsized: std::cell::Cell::new(false),
             canvas_rect: std::cell::Cell::new(None),
+            last_cutout: std::cell::Cell::new(None),
             dialog_up: std::cell::Cell::new(false),
             canvas_in_input_region: std::cell::Cell::new(false),
             present_probe: std::cell::RefCell::new(None),
@@ -1806,6 +1818,27 @@ impl HostWindow {
             return;
         }
         self.canvas_rect.set(Some((x, y, w, h)));
+        if let Some(surface) = self.window.surface() {
+            let (sw, sh) = (surface.width(), surface.height());
+            let (ww, wh) = (self.window.width(), self.window.height());
+            let (dx, dy) = self.window.surface_transform();
+            if sw > 0 && sh > 0 && ww > 0 && wh > 0 {
+                let key = CutoutKey {
+                    canvas: (x, y, w, h),
+                    surface: (sw, sh),
+                    window: (ww, wh),
+                    transform: (dx.to_bits(), dy.to_bits()),
+                };
+                if self.last_cutout.get() == Some(key) {
+                    return;
+                }
+                self.last_cutout.set(Some(key));
+            } else {
+                self.last_cutout.set(None);
+            }
+        } else {
+            self.last_cutout.set(None);
+        }
         self.refresh_opaque_region();
         self.refresh_input_region();
     }

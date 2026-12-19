@@ -1218,6 +1218,7 @@ pub struct WaylandWindow {
     polled_textbox_info: Mutex<Option<PolledTextBoxInfo>>,
     /// See [`WaylandWindow::resolve_textbox_geometry`].
     last_placement: Mutex<Option<LastPlacement>>,
+    engine_lock_poll: Mutex<Option<(std::time::Instant, bool)>>,
 }
 
 /// Where the editor was last actually put, for anything outside the pump that
@@ -1955,6 +1956,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         text_overlay_cache: Mutex::new(None),
         polled_textbox_info: Mutex::new(None),
         last_placement: Mutex::new(None),
+        engine_lock_poll: Mutex::new(None),
     };
     let host = WINDOW.get_or_init(|| host);
 
@@ -3533,9 +3535,9 @@ impl WaylandWindow {
                 LOCK_WANTED_BEFORE_RIGHT_DRAG.store(false, Ordering::Release);
                 SHIFT_DURING_RIGHT_DRAG.store(false, Ordering::Release);
             }
-            self.sync_pointer_lock();
+            self.sync_pointer_lock_inner(true);
         } else if android_button == super::input::BUTTON_TERTIARY {
-            self.sync_pointer_lock();
+            self.sync_pointer_lock_inner(true);
         }
     }
 
@@ -4949,6 +4951,10 @@ impl WaylandWindow {
     /// Take or release the pointer to match what the engine and the mouse are
     /// currently asking for. Called once per pump.
     fn sync_pointer_lock(&self) {
+        self.sync_pointer_lock_inner(false);
+    }
+
+    fn sync_pointer_lock_inner(&self, force: bool) {
         // Two independent reasons to capture. The engine's own is the one that
         // covers first person, where nothing about the mouse buttons says a
         // camera is being turned; the drag is Cordial's policy and covers the
@@ -4959,7 +4965,33 @@ impl WaylandWindow {
         // control run answers "what would it have done" rather than only "it
         // did nothing". A control that also turns off the instrumentation is
         // not a control, it is a second unknown.
-        let engine_says = super::input::engine_wants_pointer_lock() == Some(true);
+        // Periodic pump ticks wake at full mouse rate; cache the JNI getter for
+        // one frame unless a button edge or right-drag unlock handshake needs
+        // an immediate answer.
+        const LOCK_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(16);
+        let bypass_cache = force
+            || super::input::FAKE_ENGINE_LOCK.load(Ordering::Relaxed) != 0
+            || AWAIT_ENGINE_UNLOCK_AFTER_RIGHT_DRAG.load(Ordering::Acquire)
+            || RIGHT_DRAG_LATCH_SINCE.load(Ordering::Relaxed) != 0
+            || self.lock_requested_at.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+        let cached = if !bypass_cache {
+            self.engine_lock_poll
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .filter(|(at, _)| at.elapsed() < LOCK_POLL_INTERVAL)
+                .map(|(_, says)| says)
+        } else {
+            None
+        };
+        let engine_says = match cached {
+            Some(says) => says,
+            None => {
+                let says = super::input::engine_wants_pointer_lock() == Some(true);
+                *self.engine_lock_poll.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some((std::time::Instant::now(), says));
+                says
+            }
+        };
         // A `true` left over from a right-button drag is not a request. See
         // `lock_wanted_before_right_drag`: the engine answers true from the
         // moment it sees the press, so after a drag that was only a drag its
@@ -6862,6 +6894,13 @@ impl WaylandWindow {
         // minute.
         self.sync_pointer_lock();
         self.read_display();
+        if !POINTER_LOCK_ACTIVE.load(Ordering::Acquire)
+            && (POINTER_LOCK_REQUESTED.load(Ordering::Acquire)
+                || self.pointer_buttons.load(Ordering::Relaxed) & CAMERA_BUTTONS != 0)
+        {
+            let (x, y) = self.pointer_position();
+            super::input::flush_stale_unlocked_delta(x, y, 8);
+        }
         self.reconcile_pointer_buttons();
     }
 
@@ -6983,6 +7022,27 @@ impl Drop for PumpPhases {
 /// So that a dead connection is described once rather than on every pump tick
 /// for however many ticks happen before the process goes.
 static DISPLAY_ERROR_REPORTED: AtomicBool = AtomicBool::new(false);
+
+/// Whether `libwayland`'s default event queue already holds undispatched events
+/// read off the socket by another consumer on the shared `wl_display` (such as
+/// Mesa Vulkan/EGL WSI on the render thread).
+///
+/// `epoll_wait` only observes unread bytes in the kernel socket, so events
+/// already pulled into userspace via `wl_display_read_events` would otherwise
+/// wait until the looper's idle poll timeout expires.
+pub fn has_pending_events() -> bool {
+    let Some(w) = current() else {
+        return false;
+    };
+    // SAFETY: `w.display` is live for the process's lifetime, and
+    // `prepare_read` / `cancel_read` are thread-safe by libwayland contract.
+    if unsafe { (w.wl.prepare_read)(w.display) } == 0 {
+        unsafe { (w.wl.cancel_read)(w.display) };
+        false
+    } else {
+        true
+    }
+}
 
 pub fn pump_input_events(handle: i64) {
     super::input::note_pump_tick();
