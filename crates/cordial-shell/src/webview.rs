@@ -875,11 +875,7 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
     // `showDomainAsTitle` exists because a user in a payment flow needs to be
     // able to see who they are actually talking to. When the engine asks for it,
     // the host wins over whatever title the page would like to call itself.
-    let title = if request.show_domain_as_title {
-        policy.host.clone()
-    } else {
-        request.title.clone().unwrap_or_else(|| policy.host.clone())
-    };
+    let title = cordial_webview_core::dialog_title(request.show_domain_as_title, request.title.as_deref(), &policy.host);
     header.set_title_widget(Some(&adw::WindowTitle::new(&title, "")));
     header.set_visible(!request.hide_header);
     header.set_show_start_title_buttons(request.back_button_visible);
