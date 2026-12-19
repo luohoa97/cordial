@@ -3322,8 +3322,6 @@ const ROSEMARY_UNSUPPORTED: &[(&str, &str)] = &[
     ("Frame pacing", "Handled inside Rosemary."),
     ("Frame rate limit", "Not passed to the macOS client yet."),
     ("Controllers", "Rosemary handles controllers itself."),
-    ("Slow the game down in the background", "Needs Rosemary's window; not wired yet."),
-    ("Use system mouse acceleration settings", "Needs Rosemary's window; not wired yet."),
     ("Forward browser sign-in tickets to the engine", "Rosemary takes the plain link."),
     ("Feral GameMode", "Not wired for Rosemary yet."),
 ];
