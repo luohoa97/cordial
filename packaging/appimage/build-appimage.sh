@@ -122,6 +122,7 @@ case "$appimage_arch" in
     x86_64)
         linuxdeploy_sha256=c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d
         appimagetool_sha256=46fdd785094c7f6e545b61afcfb0f3d98d8eab243f644b4b17698c01d06083d1
+        runtime_sha256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
         ;;
     aarch64)
         # Computed by hand against the actual release assets the same way the
@@ -132,6 +133,7 @@ case "$appimage_arch" in
         # either tool's pinned version ever changes.
         linuxdeploy_sha256=620095110d693282b8ebeb244a95b5e911cf8f65f76c88b4b47d16ae6346fcff
         appimagetool_sha256=04f45ea45b5aa07bb2b071aed9dbf7a5185d3953b11b47358c1311f11ea94a96
+        runtime_sha256=00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
         ;;
     *)
         echo "error: no pinned linuxdeploy/appimagetool build for architecture '$appimage_arch'" >&2
@@ -166,6 +168,13 @@ fetch_pinned \
     "https://github.com/AppImage/appimagetool/releases/download/1.9.0/appimagetool-${appimage_arch}.AppImage" \
     "$appimagetool_sha256" \
     "$tools_dir/appimagetool-${appimage_arch}.AppImage"
+# The runtime is the code that starts every AppImage. Left alone, appimagetool
+# downloads it from a release tagged `continuous` with no checksum of ours, and
+# one failed download cost an aarch64 build on 2026-12-18.
+fetch_pinned \
+    "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-${appimage_arch}" \
+    "$runtime_sha256" \
+    "$tools_dir/runtime-${appimage_arch}"
 
 # Both tools are themselves AppImages, and this normally needs FUSE to mount.
 # A container has none, so this extracts and runs instead -- the same
@@ -654,7 +663,8 @@ fi
 echo "==> appimagetool"
 outfile="$outdir/Cordial-${CORDIAL_DESCRIBE}-${appimage_arch}.AppImage"
 mkdir -p "$outdir"
-ARCH="$appimage_arch" "$tools_dir/appimagetool-${appimage_arch}.AppImage" "$appdir" "$outfile"
+ARCH="$appimage_arch" "$tools_dir/appimagetool-${appimage_arch}.AppImage" \
+    --runtime-file "$tools_dir/runtime-${appimage_arch}" "$appdir" "$outfile"
 
 chmod +x "$outfile"
 ls -lh "$outfile"
