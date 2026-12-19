@@ -413,7 +413,7 @@ mod tests {
         }
         let window = adw::PreferencesDialog::new();
         let plugin = plugin_with(serde_json::to_value(fabricated()).unwrap());
-        let dir = std::env::temp_dir().join("cordial-prefs-render-test");
+        let dir = std::env::temp_dir().join(format!("cordial-prefs-render-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 
@@ -437,6 +437,7 @@ mod tests {
         // than controls that could not keep anything.
         let page = build_page(&window, &plugin, None);
         assert!(page.is::<adw::PreferencesPage>());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
