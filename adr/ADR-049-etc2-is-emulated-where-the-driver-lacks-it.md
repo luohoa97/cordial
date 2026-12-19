@@ -1,5 +1,5 @@
 ---
-title: "ADR-049: ETC2/EAC is decoded on the CPU where the driver lacks the feature"
+title: "ADR-049: ETC2/EAC uses RADV driver emulation or the CPU fallback where needed"
 ---
 **Status:** accepted
 **Supersedes:** the "nothing is translated" half of [ADR-042](/adr/ADR-042-texture-format-query-observability); its counters and the test-only mask stand
@@ -22,6 +22,20 @@ emulation below the same line reads `ETC1 1 ETC2 1`. ADR-042 named that exact
 observation as what would change its mind.
 
 ## Decision
+
+Mesa RADV has a driver-side ETC2 emulation option, `vk_require_etc2`. When
+this option is enabled on hardware without native ETC2 support, RADV exposes
+ETC2 through its own emulation path. This is distinct from the CPU fallback
+below: Cordial should prefer the RADV path where available rather than force
+its own decoder. Mesa documents the option as implementing emulated ETC2 on
+hardware that does not support it: https://docs.mesa3d.org/drivers/radv.html.
+
+`cordial-run` sets `vk_require_etc2=true` once in `crates/cordial-runtime/src/bin/load.rs`,
+before Vulkan probing or worker threads are started. It does not override an
+explicit caller-provided `vk_require_etc2` value. `CORDIAL_NO_GPU_ETC2=1`
+opts out of this RADV request. The existing `CORDIAL_NO_ETC_EMULATION=1` and
+`CORDIAL_FORCE_ETC_EMULATION=1` controls continue to govern Cordial's CPU shim.
+Other Vulkan drivers may ignore this Mesa-specific option.
 
 On a physical device whose `textureCompressionETC2` is false, Cordial answers
 as though it were true and serves the engine's ETC2 and EAC images itself:
@@ -58,6 +72,8 @@ the passthroughs are traced.
 
 ## Controls
 
+- `CORDIAL_NO_GPU_ETC2=1` leaves `vk_require_etc2` unset; use this to compare
+  RADV's driver emulation with Cordial's CPU fallback.
 - `CORDIAL_NO_ETC_EMULATION=1` turns it off; the engine then sees `ETC1 0
   ETC2 0` on NVIDIA again.
 - `CORDIAL_FORCE_ETC_EMULATION=1` turns it on for a driver that has ETC2
