@@ -86,17 +86,23 @@ Cordial's managed copy does not get the prebuild until a release is cut.
 
 ## Updates
 
-When Cordial's own copy is in use, Play checks the releases list at most once a
-day, in the background, and installs a newer stable release with the same checks
-as the first download. That Play still starts the copy you have; the next one
-runs the update, and the previous version is kept. With no network, or if the
-new release fails a check, nothing changes and the installed copy keeps
-running. The Version page's download button makes the same check, with progress.
-Set `CORDIAL_ROSEMARY_UPDATE=0` to turn it off. A Rosemary named by
-`CORDIAL_ROSEMARY` or found on `PATH` is never updated.
+Cordial's own copy of Rosemary follows the same **Auto update** and **Download on
+metered connection** settings as Roblox builds. At launch it asks the releases
+list whether a newer stable release exists:
 
-Cordial has no screen that shows which Rosemary version is in use. The folder
-name in the path `cordial --doctor` prints for Rosemary is the version.
+- **Manual**: it asks nothing. The Check button on the Rosemary section of the
+  Version page still works.
+- **Ask**: a dialog offers the update. Nothing is installed until you press Update.
+- **Update in background**: it installs the update, with the same checks as the
+  first download, unless the connection is metered and the switch is off. Then it
+  waits like Ask, without the dialog.
+
+A pending update shows on the Version page under Rosemary, next to the installed
+version, with an Update button. The previous version is kept. With no network, or
+if the new release fails a check, nothing changes and the installed copy keeps
+running. Downloading a macOS build never updates Rosemary.
+Set `CORDIAL_ROSEMARY_UPDATE=0` to turn the check off. A Rosemary named by
+`CORDIAL_ROSEMARY` or found on `PATH` is never updated.
 
 ## What is checked
 
