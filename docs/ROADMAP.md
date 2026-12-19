@@ -60,3 +60,4 @@ users; nothing is copied from it. Owned by the community or LimesKey.
 - [#255](https://github.com/luohoa97/cordial/issues/255) Discord Rich Presence plugin: custom text, buttons, per-game templates, live preview. Builds on #251.
 - [#253](https://github.com/luohoa97/cordial/issues/253) A Settings control for where the session is stored. The keyring is already the default; what is missing is the control.
 - [#254](https://github.com/luohoa97/cordial/issues/254) Paste-a-link join box, and an opt-in preferred region (good first issue).
+- [#259](https://github.com/luohoa97/cordial/issues/259) Launch wrapper (`gamemoderun`, `prime-run`, `obs-gamecapture`) and custom environment variables, applied for every runtime.
