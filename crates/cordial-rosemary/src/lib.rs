@@ -20,6 +20,7 @@
 //! otherwise would be the stub that lies (AGENTS.md).
 
 pub mod events;
+pub mod gamemode;
 
 use cordial_protocol::msg::{ClientIdent, RuntimeIdent};
 use cordial_protocol::settings::{Applies, Update};

@@ -79,6 +79,21 @@ fn main() {
         }
     };
 
+    // Feral GameMode, as the Android runtime asks for it. Reported either way,
+    // because a request that fails quietly looks the same as one never made.
+    let gamemode = cordial_rosemary::gamemode::enabled(std::env::var("CORDIAL_GAMEMODE").ok().as_deref());
+    let gamemode = gamemode
+        && match cordial_rosemary::gamemode::request(true, child.id()) {
+            Ok(()) => {
+                eprintln!("[gamemode] registered pid {}", child.id());
+                true
+            }
+            Err(why) => {
+                eprintln!("[gamemode] not registered: {why}");
+                false
+            }
+        };
+
     let server = Arc::new(server);
     let parser = Arc::new(std::sync::Mutex::new(cordial_rosemary::events::LineParser::default()));
     let mut pumps = Vec::new();
@@ -124,6 +139,9 @@ fn main() {
     };
     // The client's window closing ends `rosemary run`, but its server keeps
     // running and holds the profile lock; end it too.
+    if gamemode {
+        let _ = cordial_rosemary::gamemode::request(false, child.id());
+    }
     sweep(&prefix);
     // Swept first: the server holds the same pipes open, and the pumps would
     // wait for it. The pipes close with the child, so these end; waiting for them is what

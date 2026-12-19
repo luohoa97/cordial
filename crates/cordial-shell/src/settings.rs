@@ -3331,9 +3331,8 @@ const ROSEMARY_UNSUPPORTED: &[(&str, &str)] = &[
     ("Graphics optimisation", "Tunes the Android phone build."),
     ("Frame pacing", "Handled inside Rosemary."),
     ("Frame rate limit", "Not passed to the macOS client yet."),
-    ("Controllers", "Rosemary handles controllers itself."),
+    ("Controllers", "Rosemary passes every connected controller to Roblox itself; this switch is for the Android client's experimental support."),
     ("Forward browser sign-in tickets to the engine", "Rosemary takes the plain link."),
-    ("Feral GameMode", "Not wired for Rosemary yet."),
 ];
 
 /// Grey out, or restore, the rows in `ROSEMARY_UNSUPPORTED` under `root`,
