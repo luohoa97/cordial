@@ -77,11 +77,16 @@ separate checkout:
 ```bash
 git clone ssh://aur@aur.archlinux.org/cordial.git
 cp packaging/aur/cordial/{PKGBUILD,.SRCINFO,cordial.install} cordial/
-cd cordial                          # leave the LICENSE that is already there
+cd cordial                          # leave its LICENSE alone
 grep "^sha256sums=('SKIP'" PKGBUILD # must print nothing
 git add PKGBUILD .SRCINFO cordial.install
 git commit -m "Update to 0.36.0" && git push
 ```
 
 The same goes for `cordial-git` and `cordial-bin`, with their own `.install`
-names.
+names. Skip the `grep` for `cordial-git`: it follows `main`, so `SKIP` is right
+there.
+
+The AUR asks for a `LICENSE` in each repository, covering the packaging files
+and not Cordial. It is 0BSD and is not kept here. On 2026-12-18 `cordial-git`
+had none: copy the one from `cordial` and `git add` it at the next push.
