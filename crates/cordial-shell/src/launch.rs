@@ -440,14 +440,6 @@ pub fn spawn(
         command.env("CORDIAL_TITLE_BAR", v);
     }
 
-    // When Cordial stops holding the engine awake in the background. Passed
-    // unconditionally, unlike `CORDIAL_GRAPHICS` above: there is no plugin
-    // opinion for an absent variable to leave room for, and the client's own
-    // default has to match the shell's or the two disagree about what a fresh
-    // install does.
-    command.env("CORDIAL_THROTTLE", config.throttle.as_str());
-    command.env("CORDIAL_POINTER_ACCEL", config.pointer_acceleration.as_str());
-
     // The Graphics row, and **only when it is not Automatic**. That is not a
     // micro-optimisation: an absent variable is what tells the runtime the user
     // has no opinion, which is the one state in which a plugin's request is
@@ -759,11 +751,6 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
     }
     apply_plugin_development(&mut command, &config);
     apply_session_settings(&mut command, &config);
-    // The fork's host window reads both (background slowdown, and whether a
-    // locked camera gets the desktop's accelerated motion), as Cordial's
-    // Android runtime does.
-    command.env("CORDIAL_THROTTLE", config.throttle.as_str());
-    command.env("CORDIAL_POINTER_ACCEL", config.pointer_acceleration.as_str());
     if std::env::var_os("ROSEMARY_MENU").is_none() {
         command.env("ROSEMARY_MENU", "none");
     }
@@ -930,6 +917,11 @@ fn apply_layers(command: &mut Command, config: &shell_config::ShellConfig, profi
 /// any runtime started through `cordial-session` the session reads the same one
 /// and acts on `game.left` (ADR-071). Only when on: absent and off agree.
 fn apply_session_settings(command: &mut Command, config: &shell_config::ShellConfig) {
+    // Passed unconditionally: there is no plugin opinion for an absent variable
+    // to leave room for, and a runtime's own default has to match the shell's.
+    // Every runtime's window host reads these through `cordial-window-policy`.
+    command.env("CORDIAL_THROTTLE", config.throttle.as_str());
+    command.env("CORDIAL_POINTER_ACCEL", config.pointer_acceleration.as_str());
     if config.close_on_leave {
         command.env("CORDIAL_CLOSE_ON_LEAVE", "1");
     }

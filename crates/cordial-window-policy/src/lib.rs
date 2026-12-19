@@ -144,3 +144,70 @@ mod tests {
         assert_eq!(host_chord(0x77, CONTROL), None, "Ctrl+W is the game's");
     }
 }
+
+/// When a hosted game is held back in the background, in the words
+/// `CORDIAL_THROTTLE` carries. Every window host reads the setting through
+/// this, so a runtime gets the same meaning of each word without copying it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Throttle {
+    /// Only when nobody can see the window. The default, and what an unknown
+    /// word means.
+    Visible,
+    /// Whenever the window lacks the keyboard.
+    Unfocused,
+    Off,
+}
+
+impl Throttle {
+    pub fn parse(word: Option<&str>) -> Self {
+        match word {
+            Some("unfocused") => Throttle::Unfocused,
+            Some("off") => Throttle::Off,
+            _ => Throttle::Visible,
+        }
+    }
+
+    /// Whether to hold the game back now.
+    pub fn applies(self, focused: bool, hidden: bool) -> bool {
+        match self {
+            Throttle::Visible => hidden,
+            Throttle::Unfocused => !focused,
+            Throttle::Off => false,
+        }
+    }
+}
+
+/// How far apart a throttled game's presents are held, for a host that slows a
+/// game by pacing them.
+pub const THROTTLED_PRESENT_INTERVAL_MS: u64 = 100;
+
+/// Whether a locked camera takes the compositor's accelerated motion, from the
+/// words `CORDIAL_POINTER_ACCEL` carries: only `unlocked` asks for raw motion.
+pub fn camera_is_accelerated(word: Option<&str>) -> bool {
+    word != Some("unlocked")
+}
+
+#[cfg(test)]
+mod throttle_tests {
+    use super::*;
+
+    #[test]
+    fn each_word_throttles_in_its_own_case() {
+        assert!(Throttle::Visible.applies(true, true) && !Throttle::Visible.applies(false, false));
+        assert!(Throttle::Unfocused.applies(false, false) && !Throttle::Unfocused.applies(true, true));
+        assert!(!Throttle::Off.applies(false, true));
+    }
+
+    #[test]
+    fn an_unknown_or_absent_word_is_visible() {
+        assert_eq!(Throttle::parse(None), Throttle::Visible);
+        assert_eq!(Throttle::parse(Some("sometimes")), Throttle::Visible);
+        assert_eq!(Throttle::parse(Some("off")), Throttle::Off);
+    }
+
+    #[test]
+    fn only_unlocked_asks_for_raw_camera_motion() {
+        assert!(camera_is_accelerated(None) && camera_is_accelerated(Some("always")));
+        assert!(!camera_is_accelerated(Some("unlocked")));
+    }
+}
