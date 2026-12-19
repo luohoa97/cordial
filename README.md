@@ -8,8 +8,19 @@
 
 # Cordial
 
-Runs Roblox's official Android build natively on Linux, with no emulator,
-container or virtual machine, on x86-64 or aarch64. GPL-3.0-or-later.
+A Roblox launcher for Linux with two backends and one set of settings.
+GPL-3.0-or-later.
+
+- **Cordial (android)** runs Roblox's official Android build natively, with no
+  emulator, container or virtual machine, on x86-64 or aarch64. This is the
+  default.
+- **Cordial (rosemary)** runs Roblox's macOS client through
+  [our Rosemary fork](https://github.com/luohoa97/rosemary). Experimental,
+  unsigned and opt-in under **Settings → Runtime → Game runtime**. x86-64 only:
+  on ARM the choice is greyed out with a reason.
+
+Both share the same window, profiles, settings, plugins and Version page, so
+what you set once applies to whichever runtime you play with.
 
 <p align="center">
   <a href="https://discord.gg/qJzU3Xfr9b">
@@ -78,6 +89,12 @@ Cordial has no recorder and no audio device picker of its own: use Roblox's
 recorder or your system's, and pick devices inside Roblox
 ([ADR-072](docs/adr/ADR-072-no-audio-picker-and-no-recorder.md)).
 
+All of the above is about Cordial (android). Cordial (rosemary) is newer and
+less proven: it runs, and some settings are greyed out for it until they are
+wired up. Its open problems, mostly frame-time spikes and a lower frame rate
+than Android, are tracked in the
+[roadmap](docs/ROADMAP.md).
+
 Frame-rate numbers are not quoted here because the two measurements in this
 repo contradict each other; see [`docs/status.md`](docs/status.md).
 
@@ -89,7 +106,7 @@ working or broken through issues, not verified here.
 
 ## How it works
 
-Cordial mmaps and relocates Roblox's unmodified `libroblox.so` with a ported
+**Cordial (android).** Cordial mmaps and relocates Roblox's unmodified `libroblox.so` with a ported
 AOSP bionic linker rather than the system one. Every symbol the engine imports
 resolves as **cordial** (an Android behaviour implemented here), **host**
 (forwarded to glibc), or **stub** — and a stub reports failure rather than
@@ -102,6 +119,11 @@ ordinary libc import resolves from the host automatically
 Compatibility gaps are fixed at that framework layer, never by patching the
 binary ([`docs/adr/ADR-001-in-process-hooking.md`](docs/adr/ADR-001-in-process-hooking.md)).
 
+**Cordial (rosemary).** Rosemary loads the macOS Roblox client and translates
+Metal to Vulkan; Cordial downloads it, checks it, and hosts its window
+([`docs/cordial-rosemary.md`](docs/cordial-rosemary.md),
+[ADR-066](docs/adr/ADR-066-cordial-rosemary-runtime.md)).
+
 Diagram and data flow: [`docs/architecture.md`](docs/architecture.md).
 
 ## Install
@@ -113,12 +135,19 @@ aarch64 is new and untested on real ARM64 hardware — see
 checked. The Arch package is x86-64 only; Arch Linux itself does not build for
 aarch64.
 
-You also need Roblox's Android build. Cordial does not ship it. First run has a
+You also need a Roblox build. Cordial does not ship one. For Cordial (android)
+that is the Android build: First run has a
 **Download Roblox** button that fetches it from APKPure, refuses anything not
 signed by Roblox's own certificate, and keeps its own copy. If
 [Sober](https://sober.vinegarhq.org/) is installed, you can copy its build in
-instead; Cordial does not follow Sober's updates afterwards. Details in
-[`docs/install.md`](docs/install.md).
+instead; Cordial does not follow Sober's updates afterwards. For Cordial
+(rosemary), pressing Play with it chosen downloads Rosemary and Roblox's macOS
+client, verified, with a progress bar. Details in
+[`docs/install.md`](docs/install.md) and
+[`docs/cordial-rosemary.md`](docs/cordial-rosemary.md).
+
+Cordial is not on Flathub. It ships from its own Flatpak remote, an AppImage,
+distribution packages and the AUR.
 
 **Flatpak (recommended):** it runs on the same GNOME 50 runtime everywhere, with
 the GTK, WebKit, Vulkan loader and audio libraries Cordial is built and tested
@@ -188,16 +217,32 @@ wherever `CORDIAL_FLAGS` points. Settings → FastFlags → Import reads a
 Bloxstrap, Fishstrap or Sober list (`cordial --import-flags` does it from a
 terminal). Layering, syntax and import: [`docs/fastflags.md`](docs/fastflags.md).
 
+**Runtimes.** **Settings → Runtime → Game runtime** picks what Play starts and
+applies on the next Play. The **Version** page has one section per installed
+runtime, each with its own Roblox builds to keep, pin or remove. Settings a
+runtime cannot use yet are greyed out with the reason. Launcher-level settings
+(MangoHUD, vkBasalt shaders, quit when you leave a game, background throttle,
+mouse acceleration, plugins) apply to every runtime; why:
+[ADR-071](docs/adr/ADR-071-settings-apply-to-the-runtime-through-one-path.md).
+
 **VR (experimental, x86-64).** Settings → VR → Play in VR runs the Meta Quest build of Roblox,
-copied from your own headset, through an OpenXR runtime such as WiVRn. See
+copied from your own headset, through an OpenXR runtime such as WiVRn. It also
+appears as **Cordial (android VR)** in the runtime picker. See
 [`docs/vr.md`](docs/vr.md).
+
+**Smoother joins on Cordial (rosemary).** After a macOS build is downloaded,
+Cordial has Rosemary translate its shaders ahead of the first game, and Rosemary
+keeps the pipeline states a game makes and compiles them ahead on later runs, so
+a join stalls less on shader compilation. Nothing is uploaded or shared
+([`docs/cordial-rosemary.md`](docs/cordial-rosemary.md#shaders)).
 
 **Something not working?** `cordial --doctor` checks the display, GPU and
 Vulkan, sound, keyring and the Roblox build, with what to do about each; Report
 a Problem in the main menu shows the same. [`docs/doctor.md`](docs/doctor.md).
 
-**Mouse acceleration** is a Settings control — cursor and camera (the
-default), or cursor only for raw camera movement — stored in `$XDG_CONFIG_HOME/cordial/shell.json`.
+**Mouse acceleration** is a Settings control, shared by both runtimes — cursor
+and camera (the default), or cursor only for raw camera movement — stored in
+`$XDG_CONFIG_HOME/cordial/shell.json`. The **Slow the game down in the background** setting is shared the same way.
 
 **Shaders**, sharpening and anti-aliasing over the game through
 [vkBasalt](https://github.com/DadSchoorse/vkBasalt)'s Vulkan layer, are a
@@ -249,7 +294,8 @@ approved by it. Roblox does not support third-party clients and bans accounts
 for using them, in waves, including false positives. If your account matters to
 you, do not use it here.
 
-**Does not ship Roblox's client.** You supply the Android build.
+**Does not ship Roblox's client.** Cordial downloads and verifies it for you,
+or you supply it.
 
 **Not a cheat, exploit or mod injector.** There is no script execution, no
 hooking and no memory access into the Roblox process — absent from the API
@@ -269,7 +315,11 @@ the ones that were reversed, are written down in [`docs/adr/`](docs/adr).
 ## Contributing
 
 [`CONTRIBUTING.md`](CONTRIBUTING.md); what to work on is in the
-[roadmap](docs/ROADMAP.md). Bugs and feature requests go on
+[roadmap](docs/ROADMAP.md) and under the
+[good first issue](https://github.com/luohoa97/cordial/labels/good%20first%20issue)
+label. [@LimesKey](https://github.com/LimesKey) is the maintainer who reviews
+and merges. Rosemary issues are in
+[luohoa97/rosemary](https://github.com/luohoa97/rosemary/issues). Bugs and feature requests go on
 [GitHub](https://github.com/luohoa97/cordial/issues/new/choose), not Discord —
 every template needs a Diagnostics block from the main menu's **Report a
 Problem** or `cordial --diagnostics`, and the bug templates want its **Save

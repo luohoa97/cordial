@@ -15,9 +15,10 @@ translation layer, and none is planned
 | Anything else | | Not supported |
 
 The architecture is fixed when Cordial is built, so a Cordial built for aarch64
-installs and runs the aarch64 build of Roblox. Settings shows it in a read-only
-**Roblox build** row; there is no dropdown, because choosing the other
-architecture's build would change nothing Cordial can run. Builds are kept in
+installs and runs the aarch64 build of Roblox. There is no
+setting to choose the other architecture's Android build, because it would
+change nothing Cordial can run. This page is about Cordial (android); Cordial
+(rosemary) is x86-64 only for now and is greyed out in Settings on ARM. Builds are kept in
 `~/.local/share/cordial/builds/<version>`, which is not keyed by architecture:
 two architectures sharing one home directory and one version number would meet
 in one directory. Cordial refuses a build whose engine differs from the one kept
