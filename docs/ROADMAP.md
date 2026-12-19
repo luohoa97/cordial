@@ -43,3 +43,8 @@ Rosemary issues live in [luohoa97/rosemary](https://github.com/luohoa97/rosemary
   started and not for now. Owned by LimesKey. The first step when building starts
   is access to the Cloudflare account, and whether hosting shader-derived data is
   acceptable has to be decided before anything is built.
+- [rosemary#26](https://github.com/luohoa97/rosemary/issues/26) Profile the
+  Metal-to-Vulkan call layer on a high-end PC with vsync off (the client's own
+  cap is 240 fps). If it is the bottleneck, batch a frame's translated calls and
+  submit them from a worker thread, DXVK-style, and skip redundant state. Low
+  priority, behind rosemary#20. Owned by the community or LimesKey.
