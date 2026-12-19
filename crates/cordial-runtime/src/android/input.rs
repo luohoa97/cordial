@@ -4753,4 +4753,13 @@ mod tests {
         assert_eq!(pointer_seen_at(), Some((10.0, 20.0)), "a real move still is");
         POINTER_SEEN_AT.store(saved, Ordering::Release);
     }
+
+
+    #[test]
+    fn stale_unlocked_delta_triggers_only_after_max_age() {
+        assert!(!super::stale_unlocked_delta_due(0, 100, 8));
+        assert!(!super::stale_unlocked_delta_due(100, 105, 8));
+        assert!(super::stale_unlocked_delta_due(100, 108, 8));
+        assert!(super::stale_unlocked_delta_due(100, 150, 8));
+    }
 }
