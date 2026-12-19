@@ -65,10 +65,6 @@ pub fn apply(update: &Update) -> Option<String> {
             crate::android::wayland::set_title_bar(*t);
             None
         }
-        // Stored here, and the engine told by the re-apply worker, which owns
-        // the one thread the settings document is built and handed over on. A
-        // choice that is already in force asks for nothing.
-        Update::FrameRateLimit(l) => set_frame_rate_limit(*l),
     };
     // Narrated because this project debugs by reading the client's output, and
     // "the setting reached the process" is the fact worth being able to see.
@@ -91,47 +87,6 @@ fn value_word(update: &Update) -> String {
             b.to_string()
         }
         Update::TitleBar(t) => cordial_protocol::settings::title_bar_word(*t).to_string(),
-        Update::FrameRateLimit(l) => l.as_env().to_string(),
-    }
-}
-
-/// The frame-rate choice, stored and handed on. The `Some` is what the shell
-/// should be told when the choice cannot reach the engine.
-fn set_frame_rate_limit(choice: cordial_protocol::FrameRateLimit) -> Option<String> {
-    use crate::flags::FrameRateLimit as Limit;
-    // The shell's word, parsed by the runtime's own parser, so the two crates
-    // cannot disagree about what a word means.
-    let parsed = Limit::parse(choice.as_env()).unwrap_or_default();
-    let before = crate::flags::frame_rate_limit();
-    if !crate::flags::set_live_frame_rate_limit(Some(parsed)) {
-        return None;
-    }
-    if !crate::flag_reapply::enabled() {
-        return Some("CORDIAL_NO_FLAG_REDELIVERY is set, so the engine was not told".to_string());
-    }
-    crate::flag_reapply::request_apply();
-    // Measured 2026-10-01 (ADR-051): the engine takes a new value for a flag the
-    // document carries, and does not unset one that the document stops
-    // carrying. Display refresh is the absence of the flag, so the engine keeps
-    // the old cap until its own settings refresh resets it, about every two
-    // minutes. Said in the reply because "applied" would otherwise be read as
-    // "now".
-    // Not true when the display is above 60 Hz: Display then carries a flag of
-    // its own (`flags::frame_rate_limit_flags_for`), the engine takes it at once.
-    let display_flag = !crate::flags::frame_rate_limit_flags_for(Limit::Display, crate::refresh::announced())
-        .is_empty();
-    (parsed == Limit::Display && before != Limit::Display && !display_flag).then(|| {
-        "the engine keeps the previous cap until its next settings refresh, within about two minutes"
-            .to_string()
-    })
-}
-
-/// The choice in force, in the wire's words. A number the shell has no row for
-/// (set by hand through the environment or a plugin) reads as its own digits.
-fn frame_rate_limit_word() -> String {
-    match crate::flags::frame_rate_limit() {
-        crate::flags::FrameRateLimit::Display => "display".to_string(),
-        crate::flags::FrameRateLimit::Cap(n) => n.to_string(),
     }
 }
 
@@ -169,7 +124,6 @@ pub fn current() -> BTreeMap<String, Value> {
         "title_bar".into(),
         Value::from(cordial_protocol::settings::title_bar_word(crate::android::wayland::current_title_bar())),
     );
-    m.insert("frame_rate_limit".into(), Value::from(frame_rate_limit_word()));
     m
 }
 
@@ -177,7 +131,7 @@ pub fn current() -> BTreeMap<String, Value> {
 mod tests {
     use super::*;
     use cordial_protocol::msg::SettingsSet;
-    use cordial_protocol::{FrameRateLimit as Choice, TitleBar};
+    use cordial_protocol::TitleBar;
 
     /// The atomics are process-global, so tests that store to them take this
     /// lock and put the values back.
@@ -237,8 +191,6 @@ mod tests {
             serde_json::json!({"gamemode": "yes"}),
             serde_json::json!({"gamepad": 1}),
             serde_json::json!({"title_bar": "tiny"}),
-            serde_json::json!({"frame_rate_limit": "unlimited"}),
-            serde_json::json!({"frame_rate_limit": "9999"}),
             // One bad value refuses the whole message, so the good key beside it
             // is not applied either.
             serde_json::json!({"close_on_leave": true, "throttle": "sometimes"}),
@@ -307,39 +259,10 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_rate_change_is_stored_for_the_flag_layer_and_get_reports_it() {
-        let _g = GLOBALS.lock().unwrap_or_else(|e| e.into_inner());
-        let (_root, _env) = crate::flags::tests::scratch("live-frame-rate");
-        std::env::set_var(crate::flags::FRAME_RATE_LIMIT_ENV, "display");
-        crate::flags::set_live_frame_rate_limit(None);
-        let set = |c: Choice| set(&[Update::FrameRateLimit(c)]);
-
-        let r = set(Choice::Cap240);
-        assert_eq!(r.applied, vec!["frame_rate_limit".to_string()]);
-        assert_eq!(r.values["frame_rate_limit"], "240");
-        assert!(!r.notes.contains_key("frame_rate_limit"), "a change between caps is applied now: {:?}", r.notes);
-        assert_eq!(
-            crate::flags::frame_rate_limit_flags(crate::flags::frame_rate_limit()),
-            vec![("DFIntTaskSchedulerTargetFps".to_string(), "240".to_string())],
-            "the flag layer must now ask for the new value"
-        );
-        assert_eq!(current()["frame_rate_limit"], "240");
-
-        // Control: the opposite message is a different choice, and Display asks
-        // for no flag at all, which is how the engine gets Roblox's own back.
-        let back = set(Choice::Display);
-        assert_eq!(back.values["frame_rate_limit"], "display");
-        assert!(
-            back.notes["frame_rate_limit"].contains("next settings refresh"),
-            "going back to the default is not immediate, and the reply says so: {:?}",
-            back.notes
-        );
-        // Control: the same message again is not a change, so it says nothing.
-        assert!(!set(Choice::Display).notes.contains_key("frame_rate_limit"));
-        assert!(crate::flags::frame_rate_limit_flags(crate::flags::frame_rate_limit()).is_empty());
-
-        crate::flags::set_live_frame_rate_limit(None);
-        std::env::remove_var(crate::flags::FRAME_RATE_LIMIT_ENV);
+    fn the_removed_frame_rate_key_is_reported_unknown_not_refused() {
+        let body = serde_json::json!({"frame_rate_limit": "144", "throttle": "off"});
+        let parsed = SettingsSet::from_payload(&body).expect("an older launcher's message must still apply");
+        assert_eq!(parsed.ignored, vec!["frame_rate_limit".to_string()]);
     }
 
 }

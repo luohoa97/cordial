@@ -138,7 +138,6 @@ fn the_launchers_own_client_opens_asks_and_sets() {
     // environment's next-launch ones.
     assert_eq!(est.declared.get("throttle"), Some(&Applies::Live));
     assert_eq!(est.declared.get("present_mode"), Some(&Applies::NextLaunch));
-    assert_eq!(est.declared.get("frame_rate_limit"), Some(&Applies::Live));
     assert_eq!(est.values["throttle"], "visible");
 
     let reply = link

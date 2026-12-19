@@ -336,7 +336,7 @@ mod tests {
 
     #[test]
     fn a_cordial_key_is_never_sent_so_it_is_not_one_either() {
-        let r = resolve(vec![layer(Source::User, &[("CordialFrameRateLimit", "144")])]);
+        let r = resolve(vec![layer(Source::User, &[("CordialSomething", "144")])]);
         assert!(!needs_reapply(&r));
     }
 
@@ -356,7 +356,7 @@ mod tests {
         for source in [
             Source::Plugin("hide-gui".into()),
             Source::Performance,
-            Source::FrameRateLimit,
+            Source::DisplayRefresh,
         ] {
             let r = resolve(vec![layer(source.clone(), &[("DFIntTaskSchedulerTargetFps", "144")])]);
             assert!(needs_reapply(&r), "{source:?}");

@@ -470,16 +470,6 @@ pub fn spawn(
         command.env("CORDIAL_PRESENT_MODE", mode);
     }
 
-    // The Frame rate limit row. Sent unconditionally, unlike the present-mode
-    // row just above -- there is no flag-layer entry a plugin contributes this
-    // key through that an absent variable would leave room for, so there is no
-    // "leave a plugin the floor" state to preserve the way `CORDIAL_GRAPHICS`
-    // and `CORDIAL_PRESENT_MODE` have to. This is the launch value: the row is
-    // live (ADR-044), and the settings socket changes it afterwards. Keeping
-    // the flag in force against the engine's own settings refresh is the
-    // client's job, not something to ask for here (ADR-051).
-    command.env("CORDIAL_FRAME_RATE_LIMIT", config.frame_rate_limit.as_env());
-
     // The Controllers switch, and **only when it is off**. `CORDIAL_GAMEPAD`
     // is an off switch on the client side -- absent means on, and only the
     // exact string "0" disables it -- so sending nothing is how "leave it on"

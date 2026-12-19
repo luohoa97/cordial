@@ -1371,56 +1371,6 @@ fn build_general_page(
     }
     group.add(&present);
 
-    // Order has to match FrameRateLimit::index/from_index, so the model is
-    // built from `ALL` rather than listed a second time.
-    //
-    // Display refresh first and the default: on a 60 Hz output it sets nothing,
-    // and above 60 it holds the engine's target at the display's rate (it did
-    // not follow the display by itself). There is no recommendation to put
-    // first -- nothing on this project's hardware has measured a cap above 60,
-    // because the only output it has measured on is a 60 Hz one.
-    let frame_rate_labels: Vec<&str> =
-        crate::shell_config::FrameRateLimit::ALL.iter().map(|c| c.row_label()).collect();
-    let frame_rate_model = gtk::StringList::new(&frame_rate_labels);
-    let frame_rate = adw::ComboRow::builder()
-        .title("Frame rate limit")
-        // What a user can act on: what it does and the caveat that would
-        // otherwise read as the setting not working. Applies to a running game
-        // (ADR-044), so it carries no "next launch" note. The mechanics -- the
-        // flag, and putting it back after the engine's own settings refresh --
-        // are in `cordial_runtime::flag_reapply`.
-        .subtitle(
-            "Holds the engine's frame cap at this value. A value above your display's refresh \
-             needs a monitor that fast. Display refresh follows your monitor's rate. Going back to \
-             it can take up to two minutes.",
-        )
-        .model(&frame_rate_model)
-        .selected(config.borrow().frame_rate_limit.index())
-        .build();
-    frame_rate.set_subtitle_lines(3);
-    frame_rate.add_suffix(&detail(
-        "This is a different lever from Frame pacing above: Frame pacing decides whether a \
-         finished frame waits for your display's refresh, and this decides how fast the engine \
-         tries to produce one in the first place. Frame pacing on FIFO still queues each present \
-         against the display clock, so raising this alone will not get past your panel's rate.\n\n\
-         Roblox's own client refetches its settings about every two minutes and puts its own \
-         value back. Cordial hands the engine your choice again right after each refresh, so \
-         the limit holds for the whole session. Changing the row applies to a game that is \
-         already running. Picking another cap takes effect at once; going back to Display \
-         refresh waits for the next of those refreshes, because the engine does not unset a \
-         flag that Roblox's settings leave out.",
-    ));
-    {
-        let config = config.clone();
-        let config_path = config_path.clone();
-        frame_rate.connect_selected_notify(move |row| {
-            config.borrow_mut().frame_rate_limit =
-                crate::shell_config::FrameRateLimit::from_index(row.selected());
-            persist(&config, &config_path);
-        });
-    }
-    group.add(&frame_rate);
-
     // A switch rather than a combo, because it is one question with two
     // answers, and it lives beside Frame pacing rather than under Performance
     // because it decides what Cordial tells the engine about the machine --
