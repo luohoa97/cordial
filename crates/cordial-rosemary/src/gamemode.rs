@@ -42,14 +42,60 @@ pub fn accepted(stdout: &str) -> bool {
     stdout.trim() == "(0,)"
 }
 
-/// Ask gamemoded about `pid`. `Err` says why not, for the log line.
-pub fn request(register: bool, pid: u32) -> Result<(), String> {
-    let out = Command::new("gdbus").args(arguments(register, pid, std::path::Path::new("/.flatpak-info").exists())).output().map_err(|e| format!("gdbus did not run: {e}"))?;
+/// How a request reached gamemoded, so the unregister goes the same way and the
+/// log says which one worked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    Portal,
+    Direct,
+}
+
+impl Route {
+    pub fn label(self) -> &'static str {
+        match self {
+            Route::Portal => "the desktop portal",
+            Route::Direct => "gamemoded directly",
+        }
+    }
+}
+
+/// The routes to try for a register, in order. A sandbox tries the portal first
+/// and falls back to a direct call: the portal can fail on its own terms (a
+/// laptop run reported `PIDFD_GET_PID_NAMESPACE ioctl failed`), and the direct
+/// call still works whenever the pid is the same one the host sees. A sandbox
+/// cannot read the host's pid for itself, so no translation is attempted.
+pub fn routes(sandboxed: bool) -> Vec<Route> {
+    if sandboxed { vec![Route::Portal, Route::Direct] } else { vec![Route::Direct] }
+}
+
+fn call(route: Route, register: bool, pid: u32) -> Result<(), String> {
+    let out = Command::new("gdbus")
+        .args(arguments(register, pid, route == Route::Portal))
+        .output()
+        .map_err(|e| format!("gdbus did not run: {e}"))?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
     let text = String::from_utf8_lossy(&out.stdout);
     accepted(&text).then_some(()).ok_or_else(|| format!("gamemoded answered {}", text.trim()))
+}
+
+/// Register `pid`, trying each route. `Ok` names the one that worked; `Err`
+/// lists what each said.
+pub fn register(pid: u32) -> Result<Route, String> {
+    let mut why = Vec::new();
+    for route in routes(std::path::Path::new("/.flatpak-info").exists()) {
+        match call(route, true, pid) {
+            Ok(()) => return Ok(route),
+            Err(e) => why.push(format!("{}: {e}", route.label())),
+        }
+    }
+    Err(why.join("; "))
+}
+
+/// Give the registration back through the route that took it.
+pub fn unregister(route: Route, pid: u32) {
+    let _ = call(route, false, pid);
 }
 
 #[cfg(test)]
@@ -69,6 +115,12 @@ mod tests {
         assert!(a.contains(&"com.feralinteractive.GameMode.RegisterGame".to_string()));
         assert_eq!(a.last().unwrap(), "42");
         assert!(arguments(false, 1, false).contains(&"com.feralinteractive.GameMode.UnregisterGame".to_string()));
+    }
+
+    #[test]
+    fn a_sandbox_tries_the_portal_then_gamemoded_and_a_host_only_gamemoded() {
+        assert_eq!(routes(true), vec![Route::Portal, Route::Direct]);
+        assert_eq!(routes(false), vec![Route::Direct]);
     }
 
     #[test]

@@ -76,9 +76,18 @@ GameMode: `cordial-rosemary` registers its client with gamemoded over `gdbus`
 and unregisters on exit. Controllers stay greyed: Rosemary passes every host
 controller to Roblox, and the Android switch governs experimental support.
 
-All of it is **INFERRED**: no macOS client could be fetched where this was
-written, so that the client reads that path, honours the flags in it, and reads
-loose assets from that folder is unobserved. Plugin overlays registered while a
+Observed on a laptop bundle (2026-12-19): the client **reads** the staged
+`ClientAppSettings.json` (its log echoes the document) and reads assets from the
+staged `content/` folder (`setAssetFolder` names it). It did **not** visibly act
+on `FFlagDebugDisplayFPS` or `DFIntTaskSchedulerTargetFps`, most likely Roblox's
+own flag allowlist, which Cordial does not and will not work around, so a flag
+the client ignores is ignored on Android-parity terms. An overlay file that
+visibly changes something (`oof.ogg`, the death sound on that build) is not yet
+checked, and GameMode has not been seen registered in a real session: inside a
+Flatpak the portal failed with `PIDFD_GET_PID_NAMESPACE ioctl failed` on a
+headless bus, so a failed portal now falls back to gamemoded directly.
+
+Not applied: plugin overlays registered while a
 game runs are not applied (staging happens before launch). The frame rate limit
 row is left alone pending a decision on whether it should exist.
 
