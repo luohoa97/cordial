@@ -16,6 +16,26 @@ Read [`docs/NEXT.md`](docs/NEXT.md) first. It is written for someone picking the
 project up cold and says what is blocking, what has been tried, and — the part
 that matters most — what has been **disproved**.
 
+## What a pull request needs to be merged
+
+[@LimesKey](https://github.com/LimesKey) reviews and merges. In practice that
+means:
+
+- **CI is green.** If a check is flaky, say which one and link the run; do not
+  skip or delete the test.
+- **One concern per pull request.** A change that touches several unrelated
+  areas will be asked to split, as #169 was (#233 to #237). Say which runtime
+  and which layer it affects.
+- **Say what you ran.** Paste the output of the command that decides it, and
+  mark anything you could not run `INFERRED`.
+- **Docs and ADRs move with the code.** If your change makes a document or an
+  ADR wrong, fix it in the same pull request.
+- **Two pull requests for the same thing**: say so in the description and
+  leave the choice to the maintainer. Do not carry a second implementation
+  inside an unrelated change.
+- Check [`docs/NEXT.md`](docs/NEXT.md), the open issues and the
+  [roadmap](docs/ROADMAP.md) first. They list what is most useful right now.
+
 ## The one rule
 
 **Grep the trace before disassembling anything.**
@@ -400,6 +420,36 @@ Third-party notices live in
 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md) and must be kept accurate;
 MIT and Apache-2.0 obligations are satisfied only while those notices travel
 with the build.
+
+## Testing on both runtimes
+
+Cordial has two runtimes behind one shell. Pick the one your change touches,
+and say which in the pull request.
+
+**Cordial (android)** is this repository's own runtime. Build and run it as in
+"Practical" above, with your own data root as `AGENTS.md` describes (all three
+of `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `XDG_CONFIG_HOME`). Drive it through
+the development MCP (`just dev --play`, `just mcp`) rather than writing a
+harness.
+
+**Cordial (rosemary)** runs the macOS client through the fork
+[luohoa97/rosemary](https://github.com/luohoa97/rosemary). The shell
+downloads a verified fork release, so most shell-side changes can be tested
+against the current release without building the fork. Choose the runtime in
+Settings; it applies on the next Play. Changes to `cordial-rosemary` and the
+shared runtime protocol (`docs/runtime-spec.md`, `docs/cordial-rosemary.md`)
+should be checked with the rosemary runtime selected.
+
+Changes to the fork itself are built with Nix. The fork's own `CLAUDE.md` has
+the `cargo` commands for it, and `tools/manual-release.sh` there builds the
+AppImage and its checksums and provenance files without GitHub Actions (see
+`docs/manual-release.md` in the fork). Test builds go under their own file
+names, because Cordial only installs releases whose names carry the tag's
+version.
+
+A change to a setting should work for both runtimes, or be greyed out for one
+with a reason (ADR-071). Do not test with an account you care about (see
+above), and never with your own client open on the same account.
 
 ## A note on how this was built
 
