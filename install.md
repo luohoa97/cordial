@@ -214,12 +214,15 @@ sudo pacman -U cordial-*-x86_64.pkg.tar.zst
 
 Arch is x86-64 only; Arch Linux does not build for aarch64.
 
-**The AUR packages are not published by this project.** `cordial`, `cordial-bin`
-and `cordial-git` on the AUR belong to an account that is not the maintainer's
-(`taxin-404`). On 2026-09-30 they were copies of
-[`packaging/aur/`](https://github.com/luohoa97/cordial/blob/main/packaging/aur) from 0.17.0, fetching only from this
-repository. Nobody here reviews what that account publishes next, so prefer the
-release package or Cordial's own repository.
+Or from the AUR, with a helper such as `yay`:
+
+```bash
+yay -S cordial-bin
+```
+
+`cordial-bin` repackages the release-page package. `cordial` builds the same
+release from source, and `cordial-git` builds the latest `main`. Only one of the
+three can be installed. They are updated by hand and can lag behind a release.
 
 Cordial's own pacman repository. Import its key, then add the stanza to
 `pacman.conf`:
