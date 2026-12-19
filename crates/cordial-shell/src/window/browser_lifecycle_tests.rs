@@ -4,6 +4,20 @@ use std::os::unix::fs::PermissionsExt;
 
 static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Draw every visible window once, before a test that opened one returns.
+///
+/// GTK rasterises a new window's icons on worker threads and nothing joins
+/// them, so a test that returned straight away could exit under one. pixman's
+/// destructor frees what that thread is calling through, and the process died
+/// of SIGSEGV after printing "ok" (#205). Drawing an icon waits for its worker.
+pub(super) fn draw_windows() {
+    for window in gtk::Window::list_toplevels() {
+        if window.is_visible() {
+            gtk::test_widget_wait_for_draw(&window);
+        }
+    }
+}
+
 /// A build a launch will accept: filed in a store under `root`, complete, and
 /// recorded as signed by a certificate Cordial trusts. The launch runs the
 /// store's build and nothing Settings names, so without this every launch here
@@ -161,6 +175,7 @@ fn manual_launch_entry_invalidates_lookup_without_consuming_join() {
         shell.join.peek().as_deref(),
         Some("roblox-player:1+launchmode:play+placelauncherurl:x")
     );
+    draw_windows();
     shell.window.close();
     std::env::remove_var("CORDIAL_PROFILE_ROOT");
 }

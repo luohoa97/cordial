@@ -89,6 +89,7 @@ fn failed_hidden_launch_reveals_recovery_ui() {
     // Then the recovery dialog has a visible parent.
     assert!(shell.window.is_visible());
     assert_eq!(launches.get(), 0);
+    super::super::browser_lifecycle_tests::draw_windows();
     shell.window.close();
 }
 
