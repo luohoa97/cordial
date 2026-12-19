@@ -235,15 +235,6 @@ pub enum Update {
     Throttle(Throttle),
     CloseOnLeave(bool),
     CarryLaunchTicket(bool),
-    /// The PipeWire sink's `node.name`, or empty for the system default. The
-    /// same string `CORDIAL_AUDIO_SINK` carries at launch, so a choice has one
-    /// spelling whether it arrives at spawn or afterwards.
-    AudioOutput(String),
-    /// The PipeWire source's `node.name` Roblox records from, or empty for the
-    /// system default; the string `CORDIAL_AUDIO_SOURCE` carries at launch. A
-    /// microphone that is recording is re-linked in place, and one that is not
-    /// is left alone: applying this never opens a capture stream.
-    AudioInput(String),
     /// Whether the client is registered with Feral GameMode's daemon.
     Gamemode(bool),
     /// Whether the client reads `/dev/input/js*` and feeds the engine pads.
@@ -278,29 +269,16 @@ pub fn parse_title_bar(word: &str) -> Option<TitleBar> {
 }
 
 /// The keys [`Update`] can carry, which are also the `shell.json` field names.
-pub const KEYS: [&str; 10] = [
+pub const KEYS: [&str; 8] = [
     "pointer_acceleration",
     "throttle",
     "close_on_leave",
     "carry_launch_ticket",
-    "audio_output",
-    "audio_input",
     "gamemode",
     "gamepad",
     "title_bar",
     "frame_rate_limit",
 ];
-
-/// Longest sink name accepted. PipeWire node names are short; the bound is
-/// there so a value cannot approach [`MAX_LINE`] and so the client never hands
-/// a hostile length to the native side.
-pub const MAX_SINK_NAME: usize = 256;
-
-/// Whether `name` is a sink name the client will pass on: no control
-/// characters, bounded. Empty is valid and means the system default.
-pub fn valid_sink_name(name: &str) -> bool {
-    name.len() <= MAX_SINK_NAME && !name.chars().any(char::is_control)
-}
 
 impl Update {
     pub fn key(&self) -> &'static str {
@@ -309,8 +287,6 @@ impl Update {
             Update::Throttle(_) => "throttle",
             Update::CloseOnLeave(_) => "close_on_leave",
             Update::CarryLaunchTicket(_) => "carry_launch_ticket",
-            Update::AudioOutput(_) => "audio_output",
-            Update::AudioInput(_) => "audio_input",
             Update::Gamemode(_) => "gamemode",
             Update::Gamepad(_) => "gamepad",
             Update::TitleBar(_) => "title_bar",
@@ -325,7 +301,6 @@ impl Update {
             Update::CloseOnLeave(b) | Update::CarryLaunchTicket(b) | Update::Gamemode(b) | Update::Gamepad(b) => {
                 Value::from(*b)
             }
-            Update::AudioOutput(name) | Update::AudioInput(name) => Value::from(name.as_str()),
             Update::TitleBar(t) => Value::from(title_bar_word(*t)),
             Update::FrameRateLimit(l) => Value::from(l.as_env()),
         }
@@ -355,18 +330,6 @@ impl Update {
                 .as_str()
                 .and_then(FrameRateLimit::parse)
                 .map(Update::FrameRateLimit)
-                .ok_or_else(bad),
-            "audio_output" => value
-                .as_str()
-                .filter(|n| valid_sink_name(n))
-                .map(|n| Update::AudioOutput(n.to_string()))
-                .ok_or_else(bad),
-            // A source is a `node.name` like a sink is, so the same bound and
-            // the same refusal of control characters apply.
-            "audio_input" => value
-                .as_str()
-                .filter(|n| valid_sink_name(n))
-                .map(|n| Update::AudioInput(n.to_string()))
                 .ok_or_else(bad),
             _ => Err(format!("{key}: not a live setting")),
         }
@@ -430,8 +393,6 @@ mod tests {
             Update::Throttle(Throttle::Off),
             Update::CloseOnLeave(true),
             Update::CarryLaunchTicket(false),
-            Update::AudioOutput("alsa_output.pci-0000_00_1f.3.analog-stereo".to_string()),
-            Update::AudioInput("alsa_input.usb-Headset-00.mono-fallback".to_string()),
             Update::Gamemode(false),
             Update::Gamepad(false),
             Update::TitleBar(TitleBar::Hidden),

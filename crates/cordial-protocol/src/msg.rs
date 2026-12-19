@@ -675,13 +675,13 @@ mod tests {
     #[test]
     fn settings_replies_name_applied_keys_and_carry_notes() {
         let r = SettingsReply {
-            applied: vec!["audio_output".into()],
+            applied: vec!["gamemode".into()],
             ignored: vec![],
-            notes: BTreeMap::from([("audio_output".to_string(), "nothing was playing".to_string())]),
+            notes: BTreeMap::from([("gamemode".to_string(), "not installed".to_string())]),
         };
         assert_eq!(
             serde_json::to_string(&r).unwrap(),
-            r#"{"applied":["audio_output"],"notes":{"audio_output":"nothing was playing"}}"#
+            r#"{"applied":["gamemode"],"notes":{"gamemode":"not installed"}}"#
         );
     }
 

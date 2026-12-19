@@ -374,8 +374,7 @@ fn do_capture(
 
 /// The image the engine is presenting, as a [`Target`]: the swapchain's own
 /// list of images indexed by the present's `pImageIndices`, in the layout the
-/// engine leaves it in. Shared by the screenshot and the recorder, which both
-/// read the same frame at the same moment.
+/// engine leaves it in.
 pub fn frame_target(
     queue: u64,
     swapchain: u64,
@@ -457,14 +456,10 @@ pub fn capture_target(
 
 /// Reads one image back into host memory, and keeps what it allocated to do it.
 ///
-/// `copy_to_png` used to create a buffer, a memory allocation, a command pool
-/// and a command buffer, use them once and destroy them -- deliberately, for a
-/// screenshot taken a handful of times a run. A recording takes thirty a
-/// second, and paying four allocations for each of them is the cost the
-/// screenshot design explicitly declined to carry all session. So the same copy
-/// is split in two: [`Readback::new`] allocates, and [`Readback::read`] records
-/// and submits. The screenshot path still builds one, reads once and drops it,
-/// which is the old behaviour exactly.
+/// Allocates a buffer, a memory allocation, a command pool and a command
+/// buffer for one copy: [`Readback::new`] allocates, and [`Readback::read`]
+/// records and submits. The screenshot path builds one, reads once and drops it,
+/// so nothing is carried between screenshots.
 ///
 /// Sized for one extent. A swapchain that is recreated at another size needs a
 /// new `Readback`; reading a different rectangle into this one is refused
@@ -789,8 +784,7 @@ fn copy_to_png(
 /// 44/50 are B8G8R8A8_UNORM/SRGB, 37/43 are R8G8B8A8_UNORM/SRGB. Anything else
 /// is reported rather than guessed at, because a silently swapped red and blue
 /// channel is exactly the kind of wrong-but-plausible output this project keeps
-/// having to retract. The recorder asks too, so a video and a screenshot of the
-/// same frame cannot disagree about which channel is which.
+/// having to retract.
 pub fn is_bgra(format: u32) -> Result<bool, String> {
     match format {
         44 | 50 => Ok(true),
