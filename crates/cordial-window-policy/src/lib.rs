@@ -187,6 +187,12 @@ pub fn camera_is_accelerated(word: Option<&str>) -> bool {
     word != Some("unlocked")
 }
 
+/// Which of a `zwp_relative_pointer_v1` event's two pairs moves a locked
+/// camera: the compositor's accelerated one, or the raw one.
+pub fn camera_motion<T>(accelerated: bool, accel: (T, T), raw: (T, T)) -> (T, T) {
+    if accelerated { accel } else { raw }
+}
+
 #[cfg(test)]
 mod throttle_tests {
     use super::*;
@@ -203,6 +209,12 @@ mod throttle_tests {
         assert_eq!(Throttle::parse(None), Throttle::Visible);
         assert_eq!(Throttle::parse(Some("sometimes")), Throttle::Visible);
         assert_eq!(Throttle::parse(Some("off")), Throttle::Off);
+    }
+
+    #[test]
+    fn the_camera_takes_the_pair_the_setting_names() {
+        assert_eq!(camera_motion(true, (3, 4), (1, 2)), (3, 4));
+        assert_eq!(camera_motion(false, (3, 4), (1, 2)), (1, 2));
     }
 
     #[test]

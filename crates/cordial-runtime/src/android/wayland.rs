@@ -4750,7 +4750,7 @@ unsafe extern "C" fn relative_pointer_motion(
         // opposite complaint. See `PointerAcceleration`'s own doc in
         // `shell_config.rs` for that reasoning in full; a `NeverCursor`
         // variant is a small addition if it is ever needed, not a redesign.
-        let (dx, dy) = if pointer_acceleration() { (_dx, _dy) } else { (dx_unaccel, dy_unaccel) };
+        let (dx, dy) = cordial_window_policy::camera_motion(pointer_acceleration(), (_dx, _dy), (dx_unaccel, dy_unaccel));
         w.dispatch_relative_motion(fixed_to_f32(dx), fixed_to_f32(dy));
         return;
     }
@@ -4839,9 +4839,8 @@ fn pointer_acceleration_cell() -> &'static std::sync::atomic::AtomicBool {
         // uses the accelerated pair, matching the shell's default. "unlocked"
         // names what happens rather than pretending Cordial can disable
         // acceleration for the unlocked cursor, because it cannot.
-        std::sync::atomic::AtomicBool::new(!matches!(
-            std::env::var("CORDIAL_POINTER_ACCEL").as_deref(),
-            Ok("unlocked")
+        std::sync::atomic::AtomicBool::new(cordial_window_policy::camera_is_accelerated(
+            std::env::var("CORDIAL_POINTER_ACCEL").ok().as_deref(),
         ))
     })
 }
