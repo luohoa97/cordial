@@ -27,7 +27,8 @@ nothing. That is the stub that reports success.
      limit, present mode, controllers). Passed through `cordial.runtime/1`
      (`settings.set`, ADR-051), each runtime declaring per key whether it
      applies it live, at next launch, or not at all. Cordial (rosemary) declares
-     all of them unsupported today.
+     all of them unsupported over the protocol; FastFlags, overlays and GameMode
+     reach it by the launch-time route in the amendment below.
 2. **A runtime that cannot honour a setting says so in Settings.** The rows are
    greyed out with a one-line reason, driven by the selected runtime
    (`ROSEMARY_UNSUPPORTED` in `settings.rs`). Choosing the runtime on the Version
@@ -58,6 +59,37 @@ nothing. That is the stub that reports success.
   Pointer acceleration and the background slowdown are passed as
   `CORDIAL_POINTER_ACCEL` and `CORDIAL_THROTTLE`, which the fork's host window
   reads; not yet watched working.
+
+## Amendment 2026-12-19: FastFlags, asset overlays and GameMode
+
+Rosemary ignored them because nothing on its path wrote them: the Android
+runtime reads `flags.json` and the overlay in-process, and the launcher never
+sent `flags.apply` or `assets.overlay.set` to a runtime that declared neither.
+Now, at Play, `spawn_rosemary` lays them over a **per-profile hard-linked copy**
+of the installed `.app` (`cordial_plugins::mac_stage`): the resolved flags
+(plugin layers, then the user's) as `Contents/MacOS/ClientSettings/ClientAppSettings.json`,
+and the user's overlay files under `content/` over `Contents/Resources/content`.
+The shared build is never written, nothing Roblox shipped is patched, and
+`CORDIAL_ROSEMARY_STAGE=0` turns it off. A failure plays the plain build and says so.
+
+GameMode: `cordial-rosemary` registers its client with gamemoded over `gdbus`
+and unregisters on exit. Controllers stay greyed: Rosemary passes every host
+controller to Roblox, and the Android switch governs experimental support.
+
+Observed on a laptop bundle (2026-12-19): the client **reads** the staged
+`ClientAppSettings.json` (its log echoes the document) and reads assets from the
+staged `content/` folder (`setAssetFolder` names it). It did **not** visibly act
+on `FFlagDebugDisplayFPS` or `DFIntTaskSchedulerTargetFps`, most likely Roblox's
+own flag allowlist, which Cordial does not and will not work around, so a flag
+the client ignores is ignored on Android-parity terms. An overlay file that
+visibly changes something (`oof.ogg`, the death sound on that build) is not yet
+checked, and GameMode has not been seen registered in a real session: inside a
+Flatpak the portal failed with `PIDFD_GET_PID_NAMESPACE ioctl failed` on a
+headless bus, so a failed portal now falls back to gamemoded directly.
+
+Not applied: plugin overlays registered while a
+game runs are not applied (staging happens before launch). The frame rate limit
+row is left alone pending a decision on whether it should exist.
 
 ## Reopen when
 

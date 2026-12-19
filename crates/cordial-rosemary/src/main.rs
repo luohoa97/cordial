@@ -79,6 +79,23 @@ fn main() {
         }
     };
 
+    // Feral GameMode, as the Android runtime asks for it. Reported either way,
+    // because a request that fails quietly looks the same as one never made.
+    let gamemode = if cordial_rosemary::gamemode::enabled(std::env::var("CORDIAL_GAMEMODE").ok().as_deref()) {
+        match cordial_rosemary::gamemode::register(child.id()) {
+            Ok(route) => {
+                eprintln!("[gamemode] registered pid {} through {}", child.id(), route.label());
+                Some(route)
+            }
+            Err(why) => {
+                eprintln!("[gamemode] not registered: {why}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+
     let server = Arc::new(server);
     let parser = Arc::new(std::sync::Mutex::new(cordial_rosemary::events::LineParser::default()));
     let mut pumps = Vec::new();
@@ -124,6 +141,9 @@ fn main() {
     };
     // The client's window closing ends `rosemary run`, but its server keeps
     // running and holds the profile lock; end it too.
+    if let Some(route) = gamemode {
+        cordial_rosemary::gamemode::unregister(route, child.id());
+    }
     sweep(&prefix);
     // Swept first: the server holds the same pipes open, and the pumps would
     // wait for it. The pipes close with the child, so these end; waiting for them is what
@@ -175,7 +195,24 @@ fn serve_devctl(path: &std::path::Path, pid: u32) {
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::UnixListener;
     let _ = std::fs::remove_file(path);
-    let Ok(listener) = UnixListener::bind(path) else {
+    // Through a directory descriptor when the real path is too long for a
+    // socket, as the protocol socket is: a Flatpak profile path overran it and
+    // the bind failed.
+    let bound = if cordial_protocol::socket::fits(path) {
+        UnixListener::bind(path)
+    } else {
+        path.parent()
+            .and_then(|dir| std::fs::File::open(dir).ok())
+            .ok_or_else(|| std::io::Error::other("no directory"))
+            .and_then(|dir| {
+                use std::os::fd::AsRawFd;
+                let name = path.file_name().unwrap_or_default();
+                let listener = UnixListener::bind(PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd())).join(name));
+                drop(dir);
+                listener
+            })
+    };
+    let Ok(listener) = bound else {
         eprintln!("cordial-rosemary: could not bind {}", path.display());
         return;
     };

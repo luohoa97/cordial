@@ -649,6 +649,35 @@ pub fn effective_runtime(stored: Option<&str>) -> Option<&str> {
     }
 }
 
+/// The `.app` to run for this profile: the installed build with the profile's
+/// FastFlags and asset overlay laid over a hard-linked copy, or the build itself
+/// when there is nothing to lay (ADR-071). A failure is narrated and the
+/// unstaged build is used, which plays without the flags rather than not at all.
+fn stage_client_files(app: &Path, profile_dir: &Path) -> PathBuf {
+    use cordial_plugins::mac_stage;
+    if std::env::var_os("CORDIAL_ROSEMARY_STAGE").is_some_and(|v| v == "0") {
+        println!("  shell: CORDIAL_ROSEMARY_STAGE=0, so FastFlags and asset overlays are not applied");
+        return app.to_path_buf();
+    }
+    let flags = mac_stage::resolve_flags(profile_dir);
+    let stage_root = profile_dir.join("rosemary").join("stage");
+    match mac_stage::stage(app, profile_dir, &stage_root, &flags, &mac_stage::overlay_root()) {
+        Ok(s) => {
+            if s.flags > 0 || s.overlaid > 0 {
+                println!("  shell: staged {} FastFlag(s) and {} overlay file(s) for the macOS client", s.flags, s.overlaid);
+            }
+            if s.overlay_skipped > 0 {
+                println!("  shell: {} overlay file(s) not under content/ were not applied", s.overlay_skipped);
+            }
+            s.app
+        }
+        Err(e) => {
+            println!("  shell: could not stage FastFlags and overlays for the macOS client ({e}); playing the installed build without them");
+            app.to_path_buf()
+        }
+    }
+}
+
 /// Whether Cordial (rosemary) can be started here: its runtime is installed and
 /// there is a Rosemary to run, or Cordial can download one (ADR-068). A Rosemary
 /// is the managed copy, one on `PATH`, or the file `CORDIAL_ROSEMARY` names.
@@ -676,6 +705,8 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
     }
     let runtime = rosemary_runtime_path()?;
     let profile_dir = claim.profile_dir().to_path_buf();
+    let staged = stage_client_files(app, &profile_dir);
+    let app = staged.as_path();
 
     let session = match cordial_shell::runtime_session::SessionDir::create(&profile_dir) {
         Ok(s) => Some(s),
@@ -900,6 +931,11 @@ fn apply_session_settings(command: &mut Command, config: &shell_config::ShellCon
     // Every runtime's window host reads these through `cordial-window-policy`.
     command.env("CORDIAL_THROTTLE", config.throttle.as_str());
     command.env("CORDIAL_POINTER_ACCEL", config.pointer_acceleration.as_str());
+    // Read by the Android client and by `cordial-rosemary`, which registers its
+    // client with gamemoded itself. Only a refusal is sent; absent means on.
+    if !config.gamemode {
+        command.env("CORDIAL_GAMEMODE", "0");
+    }
     if config.close_on_leave {
         command.env("CORDIAL_CLOSE_ON_LEAVE", "1");
     }
