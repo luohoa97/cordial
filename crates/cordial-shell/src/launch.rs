@@ -759,6 +759,11 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
     }
     apply_plugin_development(&mut command, &config);
     apply_session_settings(&mut command, &config);
+    // The fork's host window reads both (background slowdown, and whether a
+    // locked camera gets the desktop's accelerated motion), as Cordial's
+    // Android runtime does.
+    command.env("CORDIAL_THROTTLE", config.throttle.as_str());
+    command.env("CORDIAL_POINTER_ACCEL", config.pointer_acceleration.as_str());
     if std::env::var_os("ROSEMARY_MENU").is_none() {
         command.env("ROSEMARY_MENU", "none");
     }
