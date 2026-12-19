@@ -40,7 +40,6 @@ pkgbase = cordial
 	optdepends = android-tools: copy the Quest build off a headset for Play in VR
 	optdepends = bubblewrap: kernel sandbox for plugins
 	optdepends = deno: run plugins, which are all off until you allow one
-	optdepends = ffmpeg: gameplay recording
 	optdepends = gamemode: performance CPU governor while playing
 	optdepends = libpipewire: sound through PipeWire
 	optdepends = libpulse: sound through PulseAudio

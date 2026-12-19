@@ -64,7 +64,6 @@ optdepends=(
   'android-tools: copy the Quest build off a headset for Play in VR'
   'bubblewrap: kernel sandbox for plugins'
   'deno: run plugins, which are all off until you allow one'
-  'ffmpeg: gameplay recording'
   'gamemode: performance CPU governor while playing'
   'libpipewire: sound through PipeWire'
   'libpulse: sound through PulseAudio'
