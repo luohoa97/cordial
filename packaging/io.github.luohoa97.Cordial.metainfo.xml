@@ -78,6 +78,14 @@
       and is not this change. AppStream shows the newest entry as "what's new",
       so the important one is the top.
     -->
+    <release version="0.36.0" date="2026-12-20">
+      <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.36.0</url>
+      <description>
+        <p>
+          Cordial (rosemary) translates shaders before your first game and takes your pointer acceleration and background slowdown settings, web windows follow Roblox's theme, and the Android audio picker and recorder are removed.
+        </p>
+      </description>
+    </release>
     <release version="0.35.4" date="2026-12-19">
       <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.35.4</url>
       <description>
