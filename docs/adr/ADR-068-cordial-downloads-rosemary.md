@@ -78,6 +78,16 @@ it. The probe is deliberately conservative: a wrong "extract" costs seconds on
 each start, and a wrong "mount" is an AppImage that dies with a FUSE message.
 Extraction uses `$TMPDIR`, which is often memory.
 
+## aarch64 hosts (2026-12-19)
+
+The fork's releases carry x86_64 AppImages only, so `rosemary::PUBLISHED` lists
+x86_64 alone. On an ARM host Cordial neither offers nor downloads Rosemary: the
+Settings runtime picker shows a greyed "Cordial (rosemary, experimental)" row
+saying why, a stored rosemary choice means Cordial (android) for Play without
+being rewritten, and `ensure` refuses before any request. A Rosemary the user
+already has (`PATH` or `CORDIAL_ROSEMARY`) is still used. Adding
+`Arch::Aarch64` to `PUBLISHED` once a release ships one is the whole change.
+
 ## Not built, not measured
 
 - Nothing here has run against a real release, or launched the AppImage under

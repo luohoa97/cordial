@@ -28,7 +28,7 @@ pub fn checks(offline: bool) -> Vec<Check> {
         let setting = config.vr_openxr_runtime.as_deref();
         out.extend(doctor::vr(&cordial_shell::vr::Readiness::gather(setting), setting.is_some()));
     }
-    out.extend(rosemary(config.game_runtime.as_deref() == Some("rosemary")));
+    out.extend(rosemary(crate::launch::effective_runtime(config.game_runtime.as_deref()) == Some("rosemary")));
     out
 }
 
