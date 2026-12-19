@@ -1,6 +1,6 @@
 pkgbase = cordial
 	pkgdesc = Run Roblox's official Android build natively (downloaded on first run)
-	pkgver = 0.35.3
+	pkgver = 0.35.4
 	pkgrel = 1
 	url = https://github.com/luohoa97/cordial
 	install = cordial.install
@@ -50,7 +50,7 @@ pkgbase = cordial
 	optdepends = org.freedesktop.secrets: keep sign-ins in a keyring instead of a file
 	optdepends = vkbasalt: sharpening and anti-aliasing
 	options = !lto
-	source = git+https://github.com/luohoa97/cordial.git#tag=v0.35.3
+	source = git+https://github.com/luohoa97/cordial.git#tag=v0.35.4
 	source = git+https://github.com/minecraft-linux/mcpelauncher-linker.git
 	source = git+https://github.com/minecraft-linux/android_bionic.git
 	source = git+https://github.com/minecraft-linux/android_core.git
