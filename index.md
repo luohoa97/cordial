@@ -1,9 +1,12 @@
 ---
 title: "Cordial"
-description: "Roblox's Android client, running natively on Linux."
+description: "A Roblox launcher for Linux with two backends: Roblox's Android client, run natively, and the macOS client through Rosemary."
 ---
-Cordial loads Roblox's official Android x86-64 client directly on Linux, with
-no Android emulator or container. It is experimental, and Roblox does not
+Cordial is a Roblox launcher for Linux with two backends. **Cordial (android)**
+loads Roblox's official Android client directly, with no Android emulator or
+container. **Cordial (rosemary)** runs Roblox's macOS client through Rosemary
+([how](/cordial-rosemary)); it is experimental, opt-in and x86-64 only. Both
+share one window, one set of settings and one plugin system. Cordial is experimental, and Roblox does not
 support third-party clients, so test it with an account you would not mind
 losing.
 

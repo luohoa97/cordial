@@ -4,8 +4,10 @@ description: "Play Roblox's macOS client through Rosemary, which Cordial downloa
 icon: "apple"
 ---
 Cordial (rosemary) runs Roblox's macOS client on Rosemary, a program that loads
-macOS programs on Linux. Choose it under **Settings, Runtime, Game runtime**; it
-applies the next time you press Play. It is early: Settings greys out each
+macOS programs on Linux. It is the second backend next to Cordial (android),
+and it is off unless you choose it under **Settings → Runtime → Game runtime**;
+the choice applies the next time you press Play. It runs on x86-64 only: on an
+ARM machine the choice is greyed out and says so. It is early: Settings greys out each
 setting Cordial (rosemary) cannot use yet and says why. MangoHUD, shaders,
 plugins and quit when you leave a game apply to it; none of that has been
 watched working yet. Why: [ADR-071](https://github.com/luohoa97/cordial/blob/main/docs/adr/ADR-071-settings-apply-to-the-runtime-through-one-path.md).
@@ -36,7 +38,7 @@ on `PATH`, Cordial downloads nothing for it.
 Cordial's copy is an AppImage from the
 [luohoa97/rosemary](https://github.com/luohoa97/rosemary/releases) releases,
 kept under `~/.local/share/cordial/rosemary/<version>/`. The newest stable release
-for your CPU (x86_64 or aarch64) is fetched; the previous one is kept. It will not
+for your CPU is fetched (only x86_64 builds are published today); the previous one is kept. It will not
 replace a newer copy with an older release. `CORDIAL_ROSEMARY_REPO=owner/name`
 points Cordial at a different repository.
 
@@ -103,8 +105,9 @@ Why: [ADR-068](https://github.com/luohoa97/cordial/blob/main/docs/adr/ADR-068-co
 
 `cordial --doctor` lists which Rosemary was found.
 
-**Not measured:** none of this has run against a published release, because there
-is none yet. It was exercised against fixtures only.
+Rosemary is our fork of [microlift/rosemary](https://github.com/microlift/rosemary);
+signed releases while GitHub Actions is off are tracked in
+[rosemary#22](https://github.com/luohoa97/rosemary/issues/22) ([roadmap](https://github.com/luohoa97/cordial/blob/main/docs/ROADMAP.md)).
 
 ## Development control
 

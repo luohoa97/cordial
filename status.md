@@ -8,6 +8,10 @@ expecting rough edges. What changed release by release is on the
 [releases page](https://github.com/luohoa97/cordial/releases) and in
 [`CHANGELOG.md`](https://github.com/luohoa97/cordial/blob/main/CHANGELOG.md).
 
+This page is about Cordial (android), the default backend. Cordial (rosemary),
+which runs Roblox's macOS client, is experimental, x86-64 only and opt-in; see
+[Cordial (rosemary)](/cordial-rosemary) and the [roadmap](https://github.com/luohoa97/cordial/blob/main/docs/ROADMAP.md) for where it stands.
+
 ## What works
 
 "Works" means it was observed working, not that it is finished.
