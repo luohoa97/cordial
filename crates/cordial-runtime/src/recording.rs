@@ -1552,13 +1552,14 @@ mod tests {
         let tx = enc.tx.clone().unwrap();
         tx.send(vec![1; 32]).unwrap();
         drop(tx);
-        // Let the clock start, then a 0.3 s ramp in 10 ms pieces at real time.
+        // Let the clock start, then a 0.3 s ramp in one push. In pieces on a timer
+        // this also tested the machine's scheduler: a push more than 40 ms late is
+        // a pause to the tap, which fills it with silence, and a stalled CI runner
+        // was that late (#205). `record_tap_test.cpp` has the pieces and the
+        // pauses, at times of its own choosing.
         std::thread::sleep(Duration::from_millis(300));
         let ramp: Vec<f32> = (0..14_400).flat_map(|i| [i as f32 / 20_000.0, -(i as f32) / 20_000.0]).collect();
-        for piece in ramp.chunks(480 * 2) {
-            inject_samples(piece);
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        inject_samples(&ramp);
         std::thread::sleep(Duration::from_millis(300));
         close_encoding(enc).unwrap();
         unsafe { cordial_record_tap_enable(0) };
