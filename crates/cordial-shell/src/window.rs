@@ -404,6 +404,12 @@ pub fn build(
     // worth a button whether or not anything newer exists.
     let update_button = updater::header_button(&window, config.clone());
     host.header().pack_end(&update_button);
+    // Runtimes other than Android follow the same Auto update settings.
+    crate::runtime_update::on_launch(
+        window.upcast_ref(),
+        config.clone(),
+        crate::runtime_versions::updatable(config.clone(), (*config_path).clone()),
+    );
 
     // ADR-054, decision 4. Sober's build was just copied into Cordial's store
     // by the migration, and from here its updates move when Cordial's Updates
@@ -1243,17 +1249,6 @@ fn try_launch_tracked(
         else {
             return Outcome::NoBuild;
         };
-        // The managed Rosemary is checked for a newer release at most once a
-        // day, off to the side: this launch runs what is installed, the next
-        // one runs the update. Never waits, never reports (ADR-068).
-        std::thread::spawn(|| {
-            use cordial_update::rosemary::Update;
-            match cordial_update::rosemary::update_live(&cordial_update::provider::Cancel::new(), &mut |_| {}) {
-                Update::Updated(got) => println!("  shell: updated {}", got.summary()),
-                Update::Failed(why) => println!("  shell: Rosemary update check failed, keeping the installed copy: {why}"),
-                _ => {}
-            }
-        });
         return start_rosemary(window, join, lifecycle, &profile_name, &app);
     }
 

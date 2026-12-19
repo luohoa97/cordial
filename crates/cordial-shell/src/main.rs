@@ -44,6 +44,7 @@ mod profile_switcher;
 mod refresh_watch;
 mod report;
 mod roblox_versions;
+mod runtime_update;
 mod runtime_versions;
 mod root_warning;
 mod settings;
