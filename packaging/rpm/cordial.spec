@@ -134,9 +134,11 @@ Requires:       libwayland-egl.so.1()(64bit)
 Requires:       libxkbcommon.so.0()(64bit)
 Requires:       libEGL.so.1()(64bit)
 Requires:       libGLESv2.so.2()(64bit)
-# native/pipewire_backend.cpp dlopens libpipewire-0.3.so.0. Without it there is
-# no sound and nothing says so.
-Requires:       libpipewire-0.3.so.0()(64bit)
+# Audio backends are dlopen'd and independent (ADR-023), so none is required;
+# the client logs which one it picked. PipeWire is the default recommendation.
+Recommends:     libpipewire-0.3.so.0()(64bit)
+Suggests:       libpulse.so.0()(64bit)
+Suggests:       libasound.so.2()(64bit)
 Requires:       hicolor-icon-theme
 
 # **No `deno` dependency, and that is not an oversight.** Plugins are Deno
