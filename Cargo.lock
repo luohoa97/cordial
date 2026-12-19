@@ -422,6 +422,7 @@ dependencies = [
  "cordial-runtime-link",
  "cordial-update",
  "cordial-webview-core",
+ "cordial-window-policy",
  "gdk4-wayland",
  "gtk4",
  "libadwaita",

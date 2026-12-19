@@ -97,33 +97,12 @@ pub fn title() -> String {
     format!("{} {}", crate::branding::current().name(), crate::version::full())
 }
 
-/// How much of a monitor to leave for whatever else is on it.
-///
-/// Wayland has no way to ask for a work area — a panel is just another client,
-/// so `gdk_monitor_get_geometry` is the whole of what GDK can tell anyone and
-/// there is no `get_workarea` to pair with it. The space a desktop shell
-/// reserves therefore has to be allowed for rather than read. GNOME's top bar
-/// is 37 logical pixels at scale 1; this is roughly twice that, so a window
-/// clamped by [`fit_within`] still has somewhere to sit rather than being
-/// placed with its bottom edge past the end of the screen.
-const MONITOR_ALLOWANCE: i32 = 96;
-
 /// Clamp a requested window size to something that fits on one monitor.
 ///
-/// Kept pure and separate from the GDK lookups so the arithmetic is testable
-/// without a display. The bug it exists for: on a dual-head desktop measuring
-/// 5360x1440 in total — a 3440x1440 monitor with a 1920x1200 one beside it —
-/// the window ran off the edge of the first screen, because nothing in this
-/// file had ever asked how big a screen was. Sizes here are logical pixels,
-/// which is what both `gdk_monitor_get_geometry` and
-/// `gtk_window_set_default_size` speak, so no scale factor enters into it.
+/// The arithmetic is `cordial_window_policy::fit_within`, shared with
+/// Rosemary's host; the bug it exists for and its floors are documented there.
 fn fit_within(requested: (i32, i32), monitor: (i32, i32)) -> (i32, i32) {
-    // The floors matter more than they look: a monitor smaller than the
-    // allowance would otherwise produce a zero or negative size, and GTK
-    // treats that as "no default size at all" rather than as an error.
-    let max_w = (monitor.0 - MONITOR_ALLOWANCE).max(320);
-    let max_h = (monitor.1 - MONITOR_ALLOWANCE).max(240);
-    (requested.0.min(max_w), requested.1.min(max_h))
+    cordial_window_policy::fit_within(requested, monitor)
 }
 
 /// The geometry of every monitor GDK currently lists.
@@ -2441,7 +2420,7 @@ impl HostWindow {
 /// is the editor or a dialog being drawn through it and wants the usual
 /// cut-out for the editor's own rectangle.
 fn claims_whole_window(dialog_up: bool, canvas_in_input_region: bool, see_through: bool) -> bool {
-    dialog_up || (canvas_in_input_region && !see_through)
+    cordial_window_policy::claims_whole_window(dialog_up, canvas_in_input_region, see_through)
 }
 
 /// The parent surface's input region: everything except the canvas, plus the
