@@ -17,8 +17,8 @@
 # said 0.7.0 against a 0.12.1 PKGBUILD, and cordial-git's said
 # `0.7.0.r0.gbdad524` against a PKGBUILD saying `0.6.0.r108.g9d9c980`.
 #
-# It went unnoticed because the only consumer was `release.yml`, which overrides
-# `pkgver` from the tag via `CORDIAL_PKGBUILD_TAG` rather than trusting the file.
+# It went unnoticed because the only consumer was `release.yml`, which sets
+# `pkgver` from the tag rather than trusting the file.
 # The override kept CI green while the file rotted. **Chaotic-AUR has no such
 # override**: it shallow-clones the repository it is given and builds what is
 # there, so a stale `pkgver` ships a stale client to everyone who installs from
@@ -94,7 +94,7 @@ jobs:
           set -euo pipefail
           useradd --create-home builder
           chown -R builder:builder "$GITHUB_WORKSPACE"
-          for p in cordial cordial-git; do
+          for p in cordial cordial-git cordial-bin; do
             d="$GITHUB_WORKSPACE/packaging/aur/$p"
             if ! runuser -u builder -- sh -c "cd '$d' && makepkg --printsrcinfo" > /tmp/$p.srcinfo; then
               echo "::error::makepkg could not parse $p/PKGBUILD"; exit 1

@@ -1,9 +1,8 @@
 # Build Cordial's own pacman repository and hand it to flatpak.yml to publish.
 #
 # The Arch analogue of apt.yml and yum.yml: a repo-add database at a stable
-# URL a user points pacman.conf at, not an AUR submission -- AUR sign-ups are
-# currently closed, which is exactly the gap this repository exists to cover
-# rather than wait out. See docs/design/pacman-repository.md for the fuller
+# URL a user points pacman.conf at, not an AUR submission. The AUR packages are
+# pushed by hand. See docs/design/pacman-repository.md for the fuller
 # picture, including Chaotic-AUR as a separate, third route that needs no
 # AUR account either.
 #

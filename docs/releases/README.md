@@ -23,7 +23,7 @@ name. That check earned its keep; nothing else would have noticed.
 | `Cargo.lock` | Holds all five workspace crates' versions. `cargo update --workspace` rewrites them; `cargo metadata` alone does **not**. |
 | `docs/releases/vX.Y.Z.md` | The notes. |
 | `packaging/aur/cordial/PKGBUILD` (`pkgver`) | Its `source=` pins `#tag=v$pkgver`, so a stale value publishes the wrong release. |
-| `packaging/aur/cordial/.SRCINFO` (`pkgver` **and** the `source =` line) | Hand-maintained deliberately — there is no `makepkg` on the development host. Two lines, not one. See [PUBLISHING.md](../../packaging/aur/PUBLISHING.md). |
+| `packaging/aur/cordial/.SRCINFO` (`pkgver` **and** the `source =` line) | Two lines, not one. Generate it with `makepkg --printsrcinfo`; see [PUBLISHING.md](../../packaging/aur/PUBLISHING.md). |
 | `packaging/io.github.luohoa97.Cordial.metainfo.xml` | AppStream shows the newest `<release>` as "what's new", so the top entry is the one that is read. |
 
 `CHANGELOG.md` is **not** in this list. It stops at 0.6.0 by design; everything
@@ -54,7 +54,7 @@ it needs a `v*` policy added there first.
 
    `packaging/aur/cordial-bin/` is bumped *after* the release exists, in its own
    commit (`Bump cordial-bin to 0.20.1` was one), because its PKGBUILD pins the
-   release asset's URL and sha256 and neither exists until CI has built the
+   release asset's sha256, which does not exist until CI has built the
    package.
 4. Watch `Native packages`, `Flatpak` and `Publish Arch packaging` on the tag.
    The three publishers should run for the tag and skip for `main`. The Flatpak
