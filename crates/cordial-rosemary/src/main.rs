@@ -2,7 +2,7 @@
 //! process playing Roblox's macOS client. See the library for what is and is
 //! not implemented.
 
-use cordial_rosemary::{acceptable_join_url, appimage_environment, find_rosemary, managed_appimage, managed_root, run_arguments, run_environment, sweep, Rosemary, ROSEMARY_ENV};
+use cordial_rosemary::{acceptable_join_url, appimage_environment, find_rosemary, launch_target, managed_appimage, managed_root, run_arguments, run_environment, sweep, Rosemary, ROSEMARY_ENV};
 use std::path::PathBuf;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
@@ -66,7 +66,7 @@ fn main() {
         Err(e) => fail(4, &format!("could not listen in {}: {e}", dir.display())),
     };
 
-    let mut command = Command::new(&rosemary);
+    let mut command = Command::new(launch_target(&rosemary, &|p| p.exists()));
     command.args(run_arguments(&app, join_url.as_deref())).stdin(Stdio::null());
     for (k, v) in run_environment(&prefix).into_iter().chain(appimage_environment(&rosemary, &|p| p.exists())) {
         command.env(k, v);
