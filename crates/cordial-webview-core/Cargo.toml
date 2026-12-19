@@ -1,0 +1,13 @@
+[package]
+name = "cordial-webview-core"
+description = "The parts of Roblox's web window that need no GTK, shared by every runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json = "1"

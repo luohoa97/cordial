@@ -98,6 +98,7 @@ percent-encoding = "2"
 # Fedora 44 and nothing older. At 4.12 the base can be Ubuntu 24.04, whose
 # glibc 2.39 is exactly the floor `packaging/check-glibc-floor.sh` declares.
 # See ADR-032.
+cordial-webview-core = { path = "../cordial-webview-core" }
 gtk4 = { version = "0.11", features = ["v4_12"] }
 # Getting `libroblox.so` out of the APK. On a split build it is inside
 # `split_config.x86_64.apk` rather than `base.apk`, so the shell has to open a

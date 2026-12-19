@@ -901,6 +901,10 @@ pub struct ShellConfig {
     /// next Play. Anything else falls back to Android.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub game_runtime: Option<String>,
+    /// The kept macOS build Cordial (rosemary) runs instead of the newest, as an
+    /// upload key. Absent follows the newest. Machine-wide like `game_runtime`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rosemary_build: Option<String>,
     /// The base64 minisign public key the Marketplace section checks
     /// `marketplace_index_dir`'s signature against.
     ///
@@ -964,6 +968,7 @@ impl Default for ShellConfig {
             marketplace_index_dir: None,
             vr_openxr_runtime: None,
             game_runtime: None,
+            rosemary_build: None,
             marketplace_public_key: None,
             multi_instance_warning_seen: false,
         }

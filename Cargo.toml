@@ -14,6 +14,7 @@ members = [
     "crates/cordial-window-policy",
     "crates/cordial-runtime-core",
     "crates/cordial-rosemary",
+    "crates/cordial-webview-core",
 ]
 
 [workspace.package]

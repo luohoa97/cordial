@@ -1237,9 +1237,9 @@ fn try_launch_tracked(
             return Outcome::NoBuild;
         }
         let root = cordial_update::store::macos_root();
-        let Some(app) = cordial_update::mac::install::kept(&root)
-            .last()
-            .and_then(|upload| cordial_update::mac::install::installed_app(&root, upload))
+        let pinned = config.borrow().rosemary_build.clone();
+        let Some(app) = cordial_update::mac::install::playable(&root, pinned.as_deref())
+            .and_then(|upload| cordial_update::mac::install::installed_app(&root, &upload))
         else {
             return Outcome::NoBuild;
         };

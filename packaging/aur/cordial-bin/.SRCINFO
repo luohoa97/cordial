@@ -1,6 +1,6 @@
 pkgbase = cordial-bin
 	pkgdesc = Roblox's official Android build, run natively on Linux -- Cordial ships no Roblox code and fetches a signature-verified one (prebuilt)
-	pkgver = 0.34.0
+	pkgver = 0.35.3
 	pkgrel = 1
 	url = https://github.com/luohoa97/cordial
 	install = cordial-bin.install
@@ -28,7 +28,7 @@ pkgbase = cordial-bin
 	conflicts = cordial-git
 	options = !strip
 	options = !debug
-	source = cordial-0.34.0.pkg.tar.zst::https://github.com/luohoa97/cordial/releases/download/v0.34.0/cordial-0.34.0.r0.gfe20025-1-x86_64.pkg.tar.zst
-	sha256sums = d1a72ea80a2ee936ae129c904b9f3274eeba1bb5f0d4c0467dc3c6e575dc8f88
+	source = cordial-0.35.3.pkg.tar.zst::https://github.com/luohoa97/cordial/releases/download/v0.35.3/cordial-0.35.3.r0.g7160192-1-x86_64.pkg.tar.zst
+	sha256sums = c1468cc59e7c1ba6d9442f7b4379331e2b5d725f226d918d077cd2bcfa5a0439
 
 pkgname = cordial-bin
