@@ -132,3 +132,24 @@ fn live_install_keeps_a_verified_build_and_reuses_it() {
         "the archive is not kept"
     );
 }
+
+fn fake_kept(root: &Path, upload: &str) {
+    let exe = root.join(upload).join(APP_NAME).join(EXECUTABLE);
+    std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    std::fs::write(&exe, b"x").unwrap();
+    std::fs::write(root.join(upload).join(MARKER), b"").unwrap();
+}
+
+#[test]
+fn playable_follows_the_pin_and_falls_back_to_the_newest_kept() {
+    let root = tmp("playable");
+    let (old, new) = ("version-aaaaaaaaaaaaaaaa", "version-bbbbbbbbbbbbbbbb");
+    fake_kept(&root, old);
+    // Distinct filed times: `kept` orders by directory mtime.
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    fake_kept(&root, new);
+    assert_eq!(playable(&root, None).as_deref(), Some(new));
+    assert_eq!(playable(&root, Some(old)).as_deref(), Some(old), "a kept pin wins over the newer build");
+    assert_eq!(playable(&root, Some("version-cccccccccccccccc")).as_deref(), Some(new), "a pin that is gone follows Latest");
+    assert_eq!(playable(&tmp("empty"), Some(old)), None);
+}

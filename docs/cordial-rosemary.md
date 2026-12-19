@@ -35,6 +35,14 @@ for your CPU (x86_64 or aarch64) is fetched; the previous one is kept. It will n
 replace a newer copy with an older release. `CORDIAL_ROSEMARY_REPO=owner/name`
 points Cordial at a different repository.
 
+## Roblox builds
+
+Roblox serves only its current macOS build, so Cordial keeps each one you
+download. On the Version page, pick a kept build to pin Play to it; **Latest**
+follows the newest kept build again. Removing a pinned build clears the pin.
+Roblox's test channels refuse anonymous requests (HTTP 401, measured on
+2026-12-18), so Cordial cannot offer them.
+
 ## Updates
 
 When Cordial's own copy is in use, Play checks the releases list at most once a

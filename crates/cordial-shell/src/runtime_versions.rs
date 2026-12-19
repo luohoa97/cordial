@@ -341,9 +341,8 @@ fn start(state: &Rc<Section>) {
 /// Cordial (rosemary): Roblox's macOS client run by Rosemary (ADR-066).
 ///
 /// Roblox serves only its current Player, so rolling back means keeping what
-/// was fetched. Play runs the newest kept build; older ones are listed so they
-/// can be removed, and say so rather than offering a button that would run
-/// something else.
+/// was fetched. Play runs the pinned kept build, or the newest when none is
+/// pinned.
 struct Rosemary {
     config: Rc<RefCell<ShellConfig>>,
     config_path: PathBuf,
@@ -365,22 +364,28 @@ impl Runtime for Rosemary {
     fn builds(&self) -> Vec<Build> {
         let root = cordial_update::store::macos_root();
         let kept = cordial_update::mac::install::kept(&root);
+        let (pinned, playing) = {
+            let c = self.config.borrow();
+            (c.rosemary_build.clone(), c.game_runtime.as_deref() == Some("rosemary"))
+        };
+        let used = cordial_update::mac::install::playable(&root, pinned.as_deref());
         let newest = kept.last().cloned();
-        let playing = self.config.borrow().game_runtime.as_deref() == Some("rosemary");
         kept.iter()
             .rev()
             .map(|upload| {
-                let is_newest = newest.as_ref() == Some(upload);
+                let is_used = used.as_ref() == Some(upload);
+                let subtitle = match (is_used, pinned.as_deref() == Some(upload.as_str()), newest.as_ref() == Some(upload)) {
+                    (true, true, _) => "Pinned · used when you press Play with Cordial (rosemary)",
+                    (true, false, _) => "Latest · used when you press Play with Cordial (rosemary)",
+                    (false, _, true) => "Newest kept. Not used while another build is pinned.",
+                    _ => "Kept. Use it to pin Play to this build.",
+                };
                 Build {
                     id: upload.clone(),
                     title: format!("Roblox macOS {upload}"),
-                    subtitle: if is_newest {
-                        "Latest · used when you press Play with Cordial (rosemary)".into()
-                    } else {
-                        "Kept. Play runs the newest build, so this one is not used.".into()
-                    },
-                    active: is_newest && playing,
-                    playable: false,
+                    subtitle: subtitle.into(),
+                    active: is_used && playing,
+                    playable: true,
                     removable: Ok(()),
                 }
             })
@@ -400,16 +405,33 @@ impl Runtime for Rosemary {
     }
 
     fn choose(&self, build: Option<&str>) -> Result<(), String> {
-        if build.is_some() {
-            return Err("Play runs the newest build".into());
+        if let Some(id) = build {
+            let root = cordial_update::store::macos_root();
+            if cordial_update::mac::install::installed_app(&root, id).is_none() {
+                return Err("that build is no longer kept".into());
+            }
         }
-        self.config.borrow_mut().game_runtime = Some("rosemary".into());
+        {
+            let mut config = self.config.borrow_mut();
+            config.rosemary_build = build.map(str::to_string);
+            config.game_runtime = Some("rosemary".into());
+        }
         crate::shell_config::save(&self.config_path, &self.config.borrow()).map_err(|e| e.to_string())
     }
 
     fn remove(&self, id: &str) -> Result<(), String> {
         let root = cordial_update::store::macos_root();
-        cordial_update::mac::install::remove(&root, id).map_err(|e| e.to_string())
+        cordial_update::mac::install::remove(&root, id).map_err(|e| e.to_string())?;
+        // A pin to a build that is gone would silently mean Latest; say so by
+        // clearing it.
+        let cleared = {
+            let mut config = self.config.borrow_mut();
+            (config.rosemary_build.as_deref() == Some(id)).then(|| config.rosemary_build = None).is_some()
+        };
+        if cleared {
+            crate::shell_config::save(&self.config_path, &self.config.borrow()).map_err(|e| e.to_string())?;
+        }
+        Ok(())
     }
 
     fn download_title(&self) -> Option<String> {
