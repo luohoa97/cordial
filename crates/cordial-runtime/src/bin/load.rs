@@ -1258,7 +1258,7 @@ fn wire_refresh_rate(lib: linker::Library) {
                 if let Some(hz) = current {
                     // The engine takes the rate as information and still runs
                     // at 60; "Display refresh" is the scheduler target set to
-                    // it (`flags::frame_rate_limit_flags_for`). Recorded
+                    // it (`flags::display_refresh_flags`). Recorded
                     // before the re-apply below so the document it builds
                     // already carries it, and requested here because the
                     // launch-time document was built before any rate was known.

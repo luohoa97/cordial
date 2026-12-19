@@ -64,8 +64,8 @@ impl Throttle {
     }
 }
 
-// `TitleBar` and `FrameRateLimit` came from `cordial-shell`, where they are also
-// the types behind two Settings rows, so they live here with the methods those
+// `TitleBar` came from `cordial-shell`, where it is also
+// the type behind a Settings row, so it lives here with the methods those
 // rows use (`index`, `from_index`, `LABELS`, `row_label`): pure data, no GTK.
 // The wire type and the row type are deliberately one type. An inherent method
 // cannot be added to a type re-exported from another crate, and a second copy
@@ -123,109 +123,6 @@ impl TitleBar {
     }
 }
 
-/// The Frame rate limit row: what `DFIntTaskSchedulerTargetFps` is held at.
-///
-/// Display refresh sets nothing, which is the engine's own behaviour. A number
-/// sets the flag to it, and `cordial_runtime::flag_reapply` puts it back after
-/// each of the engine's own settings refreshes, which would otherwise revert it
-/// to Roblox's value a couple of minutes in (ADR-051). The row is live: the
-/// choice reaches a running client as a `settings.set` and is applied at
-/// once (ADR-044).
-///
-/// **Separate from `PresentMode`, not a replacement for it.** `fastflags.md`
-/// documents these as two levers -- Frame pacing is
-/// `VkSwapchainCreateInfoKHR::presentMode`, this is the engine's own
-/// scheduler target -- and `PresentMode::default()` has been `Mailbox`
-/// since before this row existed. What was missing was a way to raise the
-/// *engine's* own cap and have it stay raised.
-///
-/// **There is no "Unlimited".** An earlier draft sent 9999, a number nothing
-/// had been measured near. Rows stop at 480 because a number has to be written
-/// down to be offered, not because 480 is where the engine stops.
-///
-/// **The old ceiling of 240 was hearsay, and a user asked for it to go.** A
-/// contributor reported that raising the engine's frame-rate settings to 1000
-/// on a 144 Hz monitor still held at 240 (FPS Flex pull request; never
-/// reproduced here, this project has no monitor that fast). 360 and 480 are
-/// offered so that someone with a display that fast can find out; whether the
-/// engine honours them is `INFERRED` until one of them reports. A number
-/// outside the rows still works through `flags.json` or `CORDIAL_FRAME_RATE_LIMIT`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum FrameRateLimit {
-    /// Sets nothing. The engine's own default, and what every Cordial before
-    /// this row shipped.
-    #[default]
-    Display,
-    Cap90,
-    Cap120,
-    Cap144,
-    Cap165,
-    /// `unlimited` is what a pre-release build wrote here, when the row had one;
-    /// a config that names it still has to load, and 240 is where the engine
-    /// stops anyway.
-    #[serde(alias = "unlimited")]
-    Cap240,
-    Cap360,
-    Cap480,
-}
-
-impl FrameRateLimit {
-    pub const ALL: [FrameRateLimit; 8] = [
-        FrameRateLimit::Display,
-        FrameRateLimit::Cap90,
-        FrameRateLimit::Cap120,
-        FrameRateLimit::Cap144,
-        FrameRateLimit::Cap165,
-        FrameRateLimit::Cap240,
-        FrameRateLimit::Cap360,
-        FrameRateLimit::Cap480,
-    ];
-
-    /// Order matches the `AdwComboRow` model in `settings.rs`, as
-    /// `PresentMode::index` does.
-    pub fn index(self) -> u32 {
-        Self::ALL.iter().position(|c| *c == self).unwrap_or(0) as u32
-    }
-
-    pub fn from_index(index: u32) -> Self {
-        Self::ALL.get(index as usize).copied().unwrap_or_default()
-    }
-
-    /// The word `cordial_runtime::flags::FrameRateLimit::parse` takes, out of
-    /// `CORDIAL_FRAME_RATE_LIMIT` at launch and as `settings.set` afterwards,
-    /// so a choice has one spelling either way.
-    pub fn as_env(self) -> &'static str {
-        match self {
-            FrameRateLimit::Display => "display",
-            FrameRateLimit::Cap90 => "90",
-            FrameRateLimit::Cap120 => "120",
-            FrameRateLimit::Cap144 => "144",
-            FrameRateLimit::Cap165 => "165",
-            FrameRateLimit::Cap240 => "240",
-            FrameRateLimit::Cap360 => "360",
-            FrameRateLimit::Cap480 => "480",
-        }
-    }
-
-    pub fn parse(word: &str) -> Option<Self> {
-        Self::ALL.iter().copied().find(|c| c.as_env() == word)
-    }
-
-    pub fn row_label(self) -> &'static str {
-        match self {
-            FrameRateLimit::Display => "Display refresh",
-            FrameRateLimit::Cap90 => "90 fps",
-            FrameRateLimit::Cap120 => "120 fps",
-            FrameRateLimit::Cap144 => "144 fps",
-            FrameRateLimit::Cap165 => "165 fps",
-            FrameRateLimit::Cap240 => "240 fps",
-            FrameRateLimit::Cap360 => "360 fps",
-            FrameRateLimit::Cap480 => "480 fps",
-        }
-    }
-}
-
 /// One setting a running client can change. Adding a variant here is the whole
 /// of "making a setting live" on the wire; the client must also read it from a
 /// place that can change (see `cordial_runtime::live_settings`).
@@ -241,11 +138,6 @@ pub enum Update {
     Gamepad(bool),
     /// The game window's header bar.
     TitleBar(TitleBar),
-    /// What `DFIntTaskSchedulerTargetFps` is held at, in the words
-    /// `CORDIAL_FRAME_RATE_LIMIT` uses. The client stores it and tells the
-    /// engine, through the same re-apply that keeps a flag in force after the
-    /// engine's own settings refresh (ADR-051).
-    FrameRateLimit(FrameRateLimit),
 }
 
 /// A title-bar choice in the words `CORDIAL_TITLE_BAR` and `shell.json` use.
@@ -269,7 +161,7 @@ pub fn parse_title_bar(word: &str) -> Option<TitleBar> {
 }
 
 /// The keys [`Update`] can carry, which are also the `shell.json` field names.
-pub const KEYS: [&str; 8] = [
+pub const KEYS: [&str; 7] = [
     "pointer_acceleration",
     "throttle",
     "close_on_leave",
@@ -277,7 +169,6 @@ pub const KEYS: [&str; 8] = [
     "gamemode",
     "gamepad",
     "title_bar",
-    "frame_rate_limit",
 ];
 
 impl Update {
@@ -290,7 +181,6 @@ impl Update {
             Update::Gamemode(_) => "gamemode",
             Update::Gamepad(_) => "gamepad",
             Update::TitleBar(_) => "title_bar",
-            Update::FrameRateLimit(_) => "frame_rate_limit",
         }
     }
 
@@ -302,7 +192,6 @@ impl Update {
                 Value::from(*b)
             }
             Update::TitleBar(t) => Value::from(title_bar_word(*t)),
-            Update::FrameRateLimit(l) => Value::from(l.as_env()),
         }
     }
 
@@ -326,11 +215,6 @@ impl Update {
             "title_bar" => {
                 value.as_str().and_then(parse_title_bar).map(Update::TitleBar).ok_or_else(bad)
             }
-            "frame_rate_limit" => value
-                .as_str()
-                .and_then(FrameRateLimit::parse)
-                .map(Update::FrameRateLimit)
-                .ok_or_else(bad),
             _ => Err(format!("{key}: not a live setting")),
         }
     }
@@ -396,7 +280,6 @@ mod tests {
             Update::Gamemode(false),
             Update::Gamepad(false),
             Update::TitleBar(TitleBar::Hidden),
-            Update::FrameRateLimit(FrameRateLimit::Cap144),
         ]
     }
 
