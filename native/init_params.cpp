@@ -2822,8 +2822,8 @@ extern "C" void cordial_set_touchscreen_present(int present) {
 // against a mangled `U cordial::...` at the call site. That is the second half
 // of the same latent link failure the declarations near `Configuration`
 // describe -- `ui_mode_night_bits` has had it since it was written and only
-// escaped notice because its one caller is dead code that `--gc-sections`
-// throws away. The linkage specification is the smallest honest fix; splitting
+// escaped notice because its one caller was dead code that `--gc-sections`
+// threw away. The linkage specification is the smallest honest fix; splitting
 // the surrounding block would move a dozen unrelated entry points.
 extern "C++" {
 namespace cordial {

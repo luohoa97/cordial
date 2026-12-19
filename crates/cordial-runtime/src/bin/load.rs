@@ -2951,14 +2951,10 @@ fn main() -> ExitCode {
                         // cache directory and the early post, all three being
                         // the right answer at the wrong moment.
                         //
-                        // Read from libadwaita's style manager, so from
-                        // `org.freedesktop.appearance`'s `color-scheme`. Logged
-                        // because "dark mode does not work" is three different
-                        // failures and this line separates them.
-                        // No `libadwaita::is_initialized()` here: that call
-                        // panics when GTK is not up, and at this point it is
-                        // not. It was in the first version of this line and
-                        // took the process down twice.
+                        // Roblox also asks `SystemThemeProtocol` for it, once
+                        // the app is up (#128). Logged because "dark mode does
+                        // not work" is three different failures and this line
+                        // separates them.
                         let dark = cordial_shell::prefers_dark();
                         println!("  uiMode: night={}", if dark { "yes" } else { "no" });
                         linker::game_activity::set_ui_mode_night(if dark { 1 } else { 0 });

@@ -26,6 +26,7 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -97,11 +98,22 @@ std::shared_ptr<String> jstr(const char* v) {
 
 /// `java.lang.ClassLoader`
 ///
-/// Roblox resolves classes by name at runtime rather than only through
-/// `FindClass`, so it asks the current `Class` for its loader and calls
-/// `loadClass`. Both resolve to the same place: whatever libjnivm has registered.
+/// A native thread has no Java loader of its own, so the engine keeps the one
+/// `Class.getClassLoader` gives it at startup and looks up every app class it
+/// needs later through `loadClass`. With that first call unanswered, all of those
+/// lookups failed, and Roblox hid the Mode and theme rows of Device Preferences
+/// because it never found `SystemThemeProtocol` (#128).
 class ClassLoader : public Object {
 public:
+    static std::shared_ptr<ClassLoader> getClassLoader(ENV* env, Object*) {
+        auto loader = std::make_shared<ClassLoader>();
+        to_jni(env, loader);
+        return loader;
+    }
+
+    /// Only classes Cordial registered with a C++ type. `GetClass` invents any
+    /// name it does not know, and an invented class answers every call with zero,
+    /// so the rest throw as Java does: the engine then logs which class it missed.
     static std::shared_ptr<jnivm::Class> loadClass(ENV* env, Object*, std::shared_ptr<String> name) {
         if (!name) {
             return nullptr;
@@ -114,12 +126,20 @@ public:
                 ch = '/';
             }
         }
-        return env->GetClass(path.c_str());
+        auto vm = env->GetVM();
+        std::lock_guard<std::mutex> lock(vm->mtx);
+        for (auto& [type, known] : vm->typecheck) {
+            if (known && known->getName() == path) {
+                return known;
+            }
+        }
+        throw std::runtime_error("java.lang.ClassNotFoundException: " + *name);
     }
 
     static void Register(ENV* env) {
         env->GetClass<ClassLoader>("java/lang/ClassLoader");
         auto c = env->GetClass("java/lang/ClassLoader");
+        env->GetClass("java/lang/Class")->HookInstanceFunction(env, "getClassLoader", &ClassLoader::getClassLoader);
         c->HookInstanceFunction(env, "loadClass", &ClassLoader::loadClass);
         c->HookInstanceFunction(env, "findClass", &ClassLoader::loadClass);
     }
