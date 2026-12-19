@@ -1566,6 +1566,7 @@ impl HostWindow {
                         );
                     }
 
+                    super::input::note_pointer_input();
                     super::input::pass_mouse_move_delta(
                         cx as f32,
                         cy as f32,

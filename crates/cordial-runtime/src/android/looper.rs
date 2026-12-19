@@ -828,6 +828,10 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
     // this used to be read once here, which would have made a live change do
     // nothing while the setting page said it had applied.
     let mut policy = super::input::throttle_policy();
+    // The keepalive gate as of last tick, so `CORDIAL_INSTR` can log the
+    // throttle engaging/releasing once per transition (issue #240) instead
+    // of leaving it to be inferred from present counts.
+    let mut keepalive_gate: Option<bool> = None;
     let mut motion = false;
     // `touch-on`/`touch-off` and `look-on`/`look-off` isolate the two halves
     // `motion-on` drives together, to find which one the idle throttle
@@ -1402,7 +1406,21 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                 None => super::backend_visible(),
             };
             policy = super::input::throttle_policy();
-            if super::input::keepalive_wanted(policy, observed, visible) {
+            let wanted = super::input::keepalive_wanted(policy, observed, visible);
+            if instr {
+                if let Some(line) = super::input::throttle_gate_transition(
+                    keepalive_gate,
+                    wanted,
+                    policy,
+                    observed,
+                    visible,
+                    super::input::since_last_pointer_input(),
+                ) {
+                    eprintln!("[instr] t={:5.1}s {line}", start.elapsed().as_secs_f64());
+                }
+            }
+            keepalive_gate = Some(wanted);
+            if wanted {
                 super::input::idle_keepalive();
             }
             // Gamepads, from the host's joydev nodes. **On unless

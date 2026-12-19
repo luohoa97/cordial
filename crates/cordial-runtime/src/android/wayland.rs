@@ -4916,6 +4916,7 @@ impl WaylandWindow {
         // moved. The `NativeInputInterface` path is the one that moves anything
         // here anyway — see `input.rs`'s note on why `nativePassMouseMove`
         // rather than `onTouchEventNative` is what the interface reads.
+        super::input::note_pointer_input();
         super::input::pass_mouse_move_delta(x, y, dx, dy);
     }
 
