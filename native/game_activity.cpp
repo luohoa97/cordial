@@ -138,16 +138,11 @@ public:
     }
 };
 
-/// `android.content.res.Configuration`
-///
-/// Likewise empty: the native side reads configuration through
-/// `AConfiguration_*` rather than this object's fields.
-class Configuration : public Object {
-public:
-    static void Register(ENV* env) {
-        env->GetClass<Configuration>("android/content/res/Configuration");
-    }
-};
+/// The `android.content.res.Configuration` handed to `initializeNativeCode`,
+/// defined in `init_params.cpp`. This file used to define its own empty
+/// `cordial::Configuration`: two layouts under one name, so the field reads
+/// registered for the full one ran off the end of the empty one.
+std::shared_ptr<Object> make_configuration(ENV* env);
 
 /// `com.google.androidgamesdk.GameActivity`, as an object to pass as `thiz`.
 class GameActivity : public Object {
@@ -777,7 +772,6 @@ void register_game_activity_classes(ENV* env) {
     Insets::Declare(env);
     ClassLoader::Register(env);
     AssetManager::Register(env);
-    Configuration::Register(env);
     GameActivity::Register(env);
     MotionEvent::Register(env);
     KeyEvent::Register(env);
@@ -899,7 +893,7 @@ long cordial_game_activity_init(void* fn, const char* internal_path, const char*
     try {
         auto activity = std::make_shared<cordial::GameActivity>();
         auto assets = std::make_shared<cordial::AssetManager>();
-        auto config = std::make_shared<cordial::Configuration>();
+        auto config = cordial::make_configuration(env);
 
         auto internal = cordial::jstr(internal_path);
         auto obb = cordial::jstr(obb_path);
