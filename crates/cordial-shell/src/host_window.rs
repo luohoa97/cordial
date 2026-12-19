@@ -375,6 +375,10 @@ pub struct HostWindow {
     /// So the "no window size" line is printed once per episode rather than
     /// every pump. See [`HostWindow::refresh_opaque_region`].
     opaque_unsized: std::cell::Cell<bool>,
+    /// Window and surface sizes the regions were last written for, so a resize
+    /// that leaves the canvas alone still rewrites them. See
+    /// [`cordial_window_policy::region_sizes_changed`].
+    region_sizes: std::cell::Cell<Option<cordial_window_policy::RegionSizes>>,
     /// The canvas rectangle in surface coordinates, as last given to
     /// [`HostWindow::set_canvas_cutout`]. Remembered so the input region can be
     /// rebuilt when the *editor* moves, without waiting for the next geometry
@@ -1133,6 +1137,7 @@ impl HostWindow {
             editor_active_multiline: std::cell::Cell::new(false),
             canvas_see_through: std::cell::Cell::new(false),
             opaque_unsized: std::cell::Cell::new(false),
+            region_sizes: std::cell::Cell::new(None),
             canvas_rect: std::cell::Cell::new(None),
             dialog_up: std::cell::Cell::new(false),
             canvas_in_input_region: std::cell::Cell::new(false),
@@ -2078,6 +2083,26 @@ impl HostWindow {
                 break;
             }
         }
+        self.refresh_regions_on_resize();
+    }
+
+    /// Rewrite both regions when the window or surface changed size.
+    ///
+    /// The canvas cut-out only moves with the canvas, but GDK resends the last
+    /// opaque region on every configure, so a shrink leaves a stale one that
+    /// paints the header's corner and a strip beside it black.
+    fn refresh_regions_on_resize(&self) {
+        let Some(surface) = self.window.surface() else { return };
+        let now = cordial_window_policy::RegionSizes {
+            window: (self.window.width(), self.window.height()),
+            surface: (surface.width(), surface.height()),
+        };
+        if !cordial_window_policy::region_sizes_changed(self.region_sizes.get(), now) {
+            return;
+        }
+        self.region_sizes.set(Some(now));
+        self.refresh_opaque_region();
+        self.refresh_input_region();
     }
 
     /// Iterate until the window actually exists on the compositor and has been

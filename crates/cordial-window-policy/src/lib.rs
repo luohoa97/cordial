@@ -63,6 +63,26 @@ pub fn claims_whole_window(dialog_up: bool, canvas_in_input_region: bool, see_th
     dialog_up || (canvas_in_input_region && !see_through)
 }
 
+/// The sizes the host's opaque and input regions were last written for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RegionSizes {
+    pub window: (i32, i32),
+    pub surface: (i32, i32),
+}
+
+/// Whether the regions want writing again because the window or its surface
+/// changed size.
+///
+/// GDK resends the last opaque region with every configure, so a shrinking
+/// drag leaves the compositor holding one sized for the previous, wider
+/// window: its corner squares sit past the new right edge, the real corner
+/// is claimed opaque, and the buffer's transparent pixels there show as black.
+/// Regions written only when the canvas moves miss this, because the canvas
+/// can keep its size while the window around it does not.
+pub fn region_sizes_changed(last: Option<RegionSizes>, now: RegionSizes) -> bool {
+    last != Some(now)
+}
+
 /// GDK modifier bits, as a GTK key handler reports them.
 pub mod gdk_state {
     pub const SHIFT: u32 = 1 << 0;
@@ -100,6 +120,16 @@ pub fn host_chord(keyval: u32, state: u32) -> Option<HostChord> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn regions_are_rewritten_when_only_the_window_shrinks() {
+        use super::{region_sizes_changed, RegionSizes};
+        let wide = RegionSizes { window: (700, 500), surface: (740, 540) };
+        let narrow = RegionSizes { window: (581, 500), surface: (621, 540) };
+        assert!(region_sizes_changed(None, wide));
+        assert!(!region_sizes_changed(Some(wide), wide));
+        assert!(region_sizes_changed(Some(wide), narrow));
+    }
+
     use super::*;
     use gdk_state::*;
 
