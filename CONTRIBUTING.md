@@ -33,8 +33,8 @@ means:
 - **Two pull requests for the same thing**: say so in the description and
   leave the choice to the maintainer. Do not carry a second implementation
   inside an unrelated change.
-- Check [`docs/NEXT.md`](docs/NEXT.md) and the open issues first. The
-  "Roadmap / help wanted" issue lists what is most useful right now.
+- Check [`docs/NEXT.md`](docs/NEXT.md), the open issues and the
+  [roadmap](docs/ROADMAP.md) first. They list what is most useful right now.
 
 ## The one rule
 

@@ -268,7 +268,8 @@ the ones that were reversed, are written down in [`docs/adr/`](docs/adr).
 
 ## Contributing
 
-[`CONTRIBUTING.md`](CONTRIBUTING.md). Bugs and feature requests go on
+[`CONTRIBUTING.md`](CONTRIBUTING.md); what to work on is in the
+[roadmap](docs/ROADMAP.md). Bugs and feature requests go on
 [GitHub](https://github.com/luohoa97/cordial/issues/new/choose), not Discord —
 every template needs a Diagnostics block from the main menu's **Report a
 Problem** or `cordial --diagnostics`, and the bug templates want its **Save
