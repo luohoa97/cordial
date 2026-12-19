@@ -35,18 +35,23 @@ pub enum Observed {
 /// (`servicemanagement::NOTICE` there; the two are separate repositories).
 const LOGIN_ITEM_NOTICE: &str = "rosemary-login-item:";
 
-/// The one login item Roblox's own setting drives: its menu bar helper. Any
-/// other identifier is some other program's business and is not Cordial's to
-/// act on, which also keeps a game that prints this line for another name from
-/// touching the switch.
-const ROBLOX_LOGIN_ITEM: &str = "com.roblox.RobloxPlayer.MenuBar";
+/// The login items Roblox's own settings drive: the app itself
+/// (`mainAppService`, behind "Launch at login", measured on the laptop
+/// 2026-12-19) and its menu bar helper. Any other identifier is some other
+/// program's business and is not Cordial's to act on, which also keeps a game
+/// that prints this line for another name from touching the switch.
+const ROBLOX_LOGIN_ITEMS: [&str; 2] = ["com.roblox.RobloxPlayer", "com.roblox.RobloxPlayer.MenuBar"];
 
 /// `enabled`/`disabled` from a login item notice for Roblox's own item.
 pub fn login_item(line: &str) -> Option<bool> {
     let rest = line.strip_prefix(LOGIN_ITEM_NOTICE)?.trim();
-    match rest.split_once(' ')? {
-        ("enabled", ROBLOX_LOGIN_ITEM) => Some(true),
-        ("disabled", ROBLOX_LOGIN_ITEM) => Some(false),
+    let (state, id) = rest.split_once(' ')?;
+    if !ROBLOX_LOGIN_ITEMS.contains(&id) {
+        return None;
+    }
+    match state {
+        "enabled" => Some(true),
+        "disabled" => Some(false),
         _ => None,
     }
 }
@@ -107,6 +112,9 @@ mod tests {
         let off = "rosemary-login-item: disabled com.roblox.RobloxPlayer.MenuBar";
         assert_eq!(p.feed(on, 0), Some(Observed::LoginItem(true)));
         assert_eq!(p.feed(off, 0), Some(Observed::LoginItem(false)));
+        // "Launch at login" drives the app itself.
+        assert_eq!(p.feed("rosemary-login-item: enabled com.roblox.RobloxPlayer", 0), Some(Observed::LoginItem(true)));
+        assert_eq!(p.feed("rosemary-login-item: disabled com.roblox.RobloxPlayer", 0), Some(Observed::LoginItem(false)));
     }
 
     #[test]

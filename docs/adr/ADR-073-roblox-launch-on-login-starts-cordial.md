@@ -5,6 +5,11 @@
 
 ## What the client does
 
+**Measured on the laptop, 2026-12-19 (supersedes the first paragraph below):**
+Settings > Device Preferences > "Launch at login" drives
+`com.roblox.RobloxPlayer`, the app itself through `+mainAppService`, and
+"Show in menu bar" registers nothing. Both identifiers are acted on.
+
 Observed in the strings of the macOS Player `0.751.0.7511587` (not
 disassembled): its login item is the bundled menu bar helper,
 `com.roblox.RobloxPlayer.MenuBar`, registered with
@@ -19,7 +24,7 @@ tray helper that opens `roblox://` links. It does not start the game.
    back what `register` did. A change is also printed as
    `rosemary-login-item: <enabled|disabled> <id>`.
 2. `cordial-rosemary` already reads the client's output for `game.joined`. It
-   now also reads that line, for Roblox's own identifier only, and calls
+   now also reads that line, for Roblox's own identifiers only, and calls
    `cordial-autostart`.
 3. `cordial-autostart` is runtime-agnostic and starts **Cordial**, never a
    runtime, so settings, plugins and the session wrapper apply: an XDG autostart
