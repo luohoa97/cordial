@@ -301,21 +301,21 @@ dependencies = [
 
 [[package]]
 name = "cordial-guest"
-version = "0.35.3"
+version = "0.35.4"
 dependencies = [
  "cmake",
 ]
 
 [[package]]
 name = "cordial-linker-sys"
-version = "0.35.3"
+version = "0.35.4"
 dependencies = [
  "cmake",
 ]
 
 [[package]]
 name = "cordial-plugin-host"
-version = "0.35.3"
+version = "0.35.4"
 dependencies = [
  "cordial-plugins",
  "serde_json",
@@ -323,7 +323,7 @@ dependencies = [
 
 [[package]]
 name = "cordial-plugins"
-version = "0.35.3"
+version = "0.35.4"
 dependencies = [
  "base64 0.23.1",
  "blake2",
@@ -349,7 +349,7 @@ dependencies = [
 
 [[package]]
 name = "cordial-rosemary"
-version = "0.35.3"
+version = "0.35.4"
 dependencies = [
  "cordial-protocol",
  "cordial-runtime-core",
@@ -359,7 +359,7 @@ dependencies = [
 
 [[package]]
 name = "cordial-runtime"
-version = "0.35.3"
+version = "0.35.4"
 dependencies = [
  "cordial-guest",
  "cordial-linker-sys",
@@ -383,7 +383,7 @@ dependencies = [
 
 [[package]]
 name = "cordial-runtime-core"
-version = "0.35.3"
+version = "0.35.4"
 dependencies = [
  "cordial-protocol",
  "serde_json",
@@ -391,7 +391,7 @@ dependencies = [
 
 [[package]]
 name = "cordial-runtime-link"
-version = "0.35.3"
+version = "0.35.4"
 dependencies = [
  "cordial-protocol",
  "rustix",
@@ -400,7 +400,7 @@ dependencies = [
 
 [[package]]
 name = "cordial-session"
-version = "0.35.3"
+version = "0.35.4"
 dependencies = [
  "cordial-plugin-host",
  "cordial-plugins",
@@ -414,7 +414,7 @@ dependencies = [
 
 [[package]]
 name = "cordial-shell"
-version = "0.35.3"
+version = "0.35.4"
 dependencies = [
  "cordial-linker-sys",
  "cordial-plugins",
@@ -440,7 +440,7 @@ dependencies = [
 
 [[package]]
 name = "cordial-update"
-version = "0.35.3"
+version = "0.35.4"
 dependencies = [
  "cordial-plugins",
  "http",
@@ -457,7 +457,7 @@ dependencies = [
 
 [[package]]
 name = "cordial-webview-core"
-version = "0.35.3"
+version = "0.35.4"
 dependencies = [
  "serde_json",
 ]
