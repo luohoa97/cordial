@@ -2753,12 +2753,14 @@ fn main() -> ExitCode {
                         // and a temporary one under the cache directory, so
                         // being handed one of the two is being handed neither.
                         //
-                        // Defaults to `files,cache` for that reason.
+                        // Defaults to `files,cache` for that reason, plus
+                        // `baseurl`, which is not a directory but has the same
+                        // deadline; its own comment is in the list below.
                         // `CORDIAL_EARLY_DIRS=off` is the control; `all` (or
-                        // `1`) moves all four; a comma-separated subset of
-                        // `files`, `cache`, `external`, `base` picks them
-                        // individually, which is how the attribution above was
-                        // made.
+                        // `1`) makes every call; a comma-separated subset of
+                        // `baseurl`, `files`, `cache`, `external`, `base` picks
+                        // them individually, which is how the attribution above
+                        // was made.
                         //
                         // The earlier note here claimed 25 runs with only
                         // `cache` early produced a store and that `cache` was
@@ -2798,7 +2800,7 @@ fn main() -> ExitCode {
                         // bridge, so a first launch into an empty asset cache
                         // has no `cacert.pem` to link at all.
                         let which = std::env::var("CORDIAL_EARLY_DIRS")
-                            .unwrap_or_else(|_| "files,cache".to_string());
+                            .unwrap_or_else(|_| "files,cache,baseurl".to_string());
                         if which != "off" && which != "0" {
                             let want = |k: &str| {
                                 which == "1" || which == "all"
@@ -2811,6 +2813,20 @@ fn main() -> ExitCode {
                                 println!("  could not create {external}: {e}");
                             }
                             let early: &[(&str, Vec<&str>)] = &[
+                                // The engine names its local store after the
+                                // site, and before it knows the site that is
+                                // `_appStorage.json`. It loads the store once,
+                                // inside `initializeNativeCode`, so this must
+                                // come first: set any later, it loads the
+                                // wrong file and then saves it over
+                                // `appStorage.json`, losing everything there.
+                                // The second string is the API origin, as
+                                // mocktail passes it; the site given twice
+                                // stops a join with "Signing in is required".
+                                (
+                                    "nativeSetBaseUrl",
+                                    vec!["https://www.roblox.com/", "https://api.roblox.com/"],
+                                ),
                                 ("nativeSetFilesDirectory", vec![files.as_str()]),
                                 ("nativeSetCacheDirectory", vec![cache.as_str()]),
                                 ("nativeSetExternalDirectory", vec![external.as_str()]),
@@ -3345,23 +3361,10 @@ fn main() -> ExitCode {
                                                 // an empty value and logged no
                                                 // `ClientRunInfo` at all.
                                                 vec![std::env::var("CORDIAL_CHANNEL").unwrap_or_else(|_| "production".into()).leak()],
-                                                // `nativeSetBaseUrl` is exported
-                                                // and still not called. The dex
-                                                // settles its prototype --
-                                                // `(Ljava/lang/String;Ljava/lang/
-                                                // String;)V`, which is why an
-                                                // earlier one-string guess killed
-                                                // the process -- but calling it
-                                                // with the same origin twice makes
-                                                // the engine stop considering
-                                                // itself signed in: the deeplink
-                                                // join then refuses with "Signing
-                                                // in is required before a join can
-                                                // proceed". So the second argument
-                                                // is not a second copy of the
-                                                // first, and until somebody knows
-                                                // what it is, not calling this is
-                                                // better than calling it wrong.
+                                                // `nativeSetBaseUrl` is not here
+                                                // because this is too late for it.
+                                                // See the `CORDIAL_EARLY_DIRS`
+                                                // block above.
                                             ),
                                         ];
                                         if let Some(f) = lib.symbol(
@@ -4379,11 +4382,10 @@ fn main() -> ExitCode {
                                         //
                                         // Note that the whole
                                         // `[FLog::ClientRunInfo]` block follows
-                                        // it here as it does on Android, except
-                                        // that `The base url is` prints empty --
-                                        // the post body runs before Cordial has
-                                        // told the engine its base URL, which is
-                                        // a difference nobody has chased.
+                                        // it here as it does on Android. `The
+                                        // base url is` printed empty until
+                                        // `nativeSetBaseUrl` moved ahead of
+                                        // `initializeNativeCode`.
                                         if let Some(ms) = std::env::var("CORDIAL_POST_BEFORE_BRIDGE")
                                             .ok()
                                             .and_then(|v| v.parse::<u64>().ok())
