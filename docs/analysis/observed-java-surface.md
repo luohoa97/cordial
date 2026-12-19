@@ -52,10 +52,8 @@ had to be answered before the next became visible at all.
 | `video/MediaCodecInfoUtils` | no codecs — `libmediandk` is stubbed |
 | `universalapp/logging/LoggingProtocol` | process uptime |
 
-Outstanding on the startup path: `java/lang/ClassLoader` (`loadClass`, `findClass`)
-and `Class.getClassLoader`, which Roblox uses to resolve classes by name at
-runtime; and the `promptNativePurchase` overloads, which are not on any path that
-matters yet.
+Outstanding on the startup path: the `promptNativePurchase` overloads, which are
+not on any path that matters yet.
 
 ### A note on descriptors
 

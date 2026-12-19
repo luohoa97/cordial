@@ -1329,6 +1329,37 @@ public:
     }
 };
 
+/// The desktop's dark/light preference, defined in `init_params.cpp`.
+jint ui_mode_night_bits();
+
+/// `com.roblox.universalapp.systemtheme.SystemThemeProtocol`
+///
+/// Whether the platform has a light/dark setting, and what it is. Without this
+/// class Roblox hides the Mode and theme rows of Device Preferences (#128). The
+/// engine finds it through `ClassLoader.loadClass`, not `FindClass`.
+///
+/// The int is `Enum.SystemThemeValue` from Roblox's public API dump: error 0,
+/// light 1, dark 2, systemLight 3, systemDark 4. The `system` pair, because this
+/// is the desktop's preference and not a choice made inside Roblox.
+class SystemThemeProtocol : public Object {
+public:
+    static jboolean isSystemThemeAvailable(ENV*, Class*) {
+        trace_identity("isSystemThemeAvailable");
+        return true;
+    }
+    static jint getSystemTheme(ENV*, Class*) {
+        trace_identity("getSystemTheme");
+        return ui_mode_night_bits() == 0x20 ? 4 : 3;
+    }
+
+    static void Register(ENV* env) {
+        const char* name = "com/roblox/universalapp/systemtheme/SystemThemeProtocol";
+        auto c = env->GetClass<SystemThemeProtocol>(name);
+        c->Hook(env, "isSystemThemeAvailable", &SystemThemeProtocol::isSystemThemeAvailable);
+        c->Hook(env, "getSystemTheme", &SystemThemeProtocol::getSystemTheme);
+    }
+};
+
 /// `com.roblox.engine.jni.user.NativeUserJavaInterface`
 ///
 /// Who is signed in, answered from the identity above once a login has
@@ -2183,6 +2214,7 @@ extern "C" void cordial_register_android_classes(void* env_ptr) {
     cordial::NativeGLJavaInterface::Register(env);
     cordial::NativeLocaleJavaInterface::Register(env);
     cordial::NativeUserJavaInterface::Register(env);
+    cordial::SystemThemeProtocol::Register(env);
     cordial::LoggingProtocol::Register(env);
     cordial::SessionReporterJavaInterface::Register(env);
     cordial::VideoCodecCapability::Register(env);

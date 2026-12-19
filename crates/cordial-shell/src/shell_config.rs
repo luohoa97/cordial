@@ -64,7 +64,7 @@ impl AppearanceScheme {
         let scheme = match self {
             AppearanceScheme::Light => libadwaita::ColorScheme::ForceLight,
             AppearanceScheme::Dark => libadwaita::ColorScheme::ForceDark,
-            AppearanceScheme::System => system_scheme(portal_colour_scheme()),
+            AppearanceScheme::System => system_scheme(cordial_shell::portal_colour_scheme()),
         };
         libadwaita::StyleManager::default().set_color_scheme(scheme);
     }
@@ -75,17 +75,6 @@ impl Default for AppearanceScheme {
         AppearanceScheme::System
     }
 }
-
-/// How long to wait for the settings portal before deciding nobody is there.
-///
-/// ADR-002 budgets the shell's first paint in milliseconds and this call sits in
-/// front of it, so the number is a compromise rather than a safety margin: on a
-/// session with a portal the reply comes back in about a millisecond and this is
-/// never reached, and on one without it the bus refuses immediately rather than
-/// hanging. What it actually bounds is the case in between — a portal that is
-/// starting, or wedged — where half a second of default theming is a better
-/// outcome than a launcher that appears to have failed to start.
-const PORTAL_TIMEOUT_MS: i32 = 500;
 
 /// What `System` has to resolve to right now, given what the desktop said.
 ///
@@ -115,48 +104,6 @@ fn system_scheme(portal: Option<u32>) -> libadwaita::ColorScheme {
         Some(_) => libadwaita::ColorScheme::Default,
         None => libadwaita::ColorScheme::ForceDark,
     }
-}
-
-/// The desktop's `org.freedesktop.appearance color-scheme`, asked for directly.
-///
-/// Only the *presence* of an answer is used — see [`system_scheme`] — so this
-/// deliberately does not interpret the value it returns. `ReadOne` first because
-/// it is what current portals implement, then `Read`, which older ones offer and
-/// which boxes the value one variant deeper; either shape is unwrapped by
-/// following `v` down until something that is not a variant comes out.
-///
-/// Through `gio`: the shell already holds a GDBus connection through GTK, so
-/// this portal query reuses it. The shared secret backend uses `zbus` separately.
-fn portal_colour_scheme() -> Option<u32> {
-    use libadwaita::gtk::gio;
-    use libadwaita::gtk::glib::prelude::*;
-
-    let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).ok()?;
-    let arguments = ("org.freedesktop.appearance", "color-scheme").to_variant();
-
-    for method in ["ReadOne", "Read"] {
-        let Ok(reply) = bus.call_sync(
-            Some("org.freedesktop.portal.Desktop"),
-            "/org/freedesktop/portal/desktop",
-            "org.freedesktop.portal.Settings",
-            method,
-            Some(&arguments),
-            None,
-            gio::DBusCallFlags::NONE,
-            PORTAL_TIMEOUT_MS,
-            gio::Cancellable::NONE,
-        ) else {
-            continue;
-        };
-        let mut value = reply.child_value(0);
-        while let Some(inner) = value.as_variant() {
-            value = inner;
-        }
-        if let Some(scheme) = value.get::<u32>() {
-            return Some(scheme);
-        }
-    }
-    None
 }
 
 /// When Cordial stops holding the engine at full rate.
