@@ -273,8 +273,9 @@ time before the keys existed; their "The key" sections are current.
 
 `cordial`, `cordial-bin` and `cordial-git` on the AUR are maintained by
 `taxin-404` and co-maintained by `LimesKey`. They are meant to mirror
-`packaging/aur/`, and nothing pushes them automatically: on 2026-12-18 all three
-were still at 0.34.2. `packaging/aur/PUBLISHING.md` is the procedure.
+`packaging/aur/`, and nothing pushes them automatically. On 2026-12-18 all three
+were updated to match it at 0.35.3. `packaging/aur/PUBLISHING.md` is the
+procedure.
 
 ## Per-profile network egress (ADR-016), and what is still missing
 

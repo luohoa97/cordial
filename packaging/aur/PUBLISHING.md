@@ -13,8 +13,8 @@ to mirror it: change a file here first, then copy it over.
 one of the three can be installed.
 
 `taxin-404` maintains the AUR packages and `LimesKey` co-maintains them. On
-2026-12-18 they were still at 0.34.2. No workflow pushes to the AUR: one of the
-two does it by hand, with their own SSH key.
+2026-12-18 all three were updated to match this directory at 0.35.3. No workflow
+pushes to the AUR: one of the two does it by hand, with their own SSH key.
 
 ## At each release
 
@@ -88,5 +88,5 @@ names. Skip the `grep` for `cordial-git`: it follows `main`, so `SKIP` is right
 there.
 
 The AUR asks for a `LICENSE` in each repository, covering the packaging files
-and not Cordial. It is 0BSD and is not kept here. On 2026-12-18 `cordial-git`
-had none: copy the one from `cordial` and `git add` it at the next push.
+and not Cordial. It is 0BSD and is not kept here. All three have had one since
+2026-12-18.
