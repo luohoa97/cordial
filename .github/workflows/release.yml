@@ -479,11 +479,11 @@ jobs:
         run: pacman -Syu --noconfirm --needed git
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Whole history and tags: off a tag the package is built from this
-          # checkout, and pkgver() runs `git describe --tags` on it.
+          # Whole history: off a tag, makepkg clones this checkout as its
+          # source.
           fetch-depth: 0
           submodules: false
-      - name: Install the PKGBUILD's own depends() and makedepends()
+      - name: Install what the PKGBUILD depends on
         # Read out of packaging/aur/cordial/PKGBUILD by sourcing it rather
         # than copied into this file, for the same reason the .rpm job uses
         # `dnf builddep` instead of a hand-written package list: one place to
@@ -496,7 +496,7 @@ jobs:
         run: |
           set -euo pipefail
           mapfile -t pkgs < <(
-            bash -c 'source packaging/aur/cordial/PKGBUILD; printf "%s\n" "${depends[@]}" "${makedepends[@]}"' \
+            bash -c 'source packaging/aur/cordial/PKGBUILD; printf "%s\n" "${depends[@]}" "${makedepends[@]}" "${checkdepends[@]}"' \
               | sed -E 's/[<>=].*$//'
           )
           pacman -Syu --needed --noconfirm git "${pkgs[@]}"
@@ -504,25 +504,28 @@ jobs:
         # makepkg refuses to run as root, and the container is root by
         # default -- the same requirement mocktail's own packages.yml states
         # and works around the same way.
-        env:
-          # CI always builds the tag actually being released, or, off a tag,
-          # HEAD of main -- see packaging/aur/cordial/PKGBUILD's own comment
-          # on why this variable exists: the committed PKGBUILD's pkgver is
-          # bumped by hand at each release the way PUBLISHING.md already
-          # documents for .SRCINFO, and CI should not depend on that having
-          # happened yet.
-          CORDIAL_PKGBUILD_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'main' }}
         shell: bash
         run: |
           set -euo pipefail
-          # Off a tag, build the commit under test rather than `main`'s.
-          # A named branch, because makepkg mirror-clones the source and a
-          # detached HEAD is not a ref the mirror carries.
-          source=""
-          if [[ "$GITHUB_REF" != refs/tags/v* ]]; then
+          pkgbuild="$GITHUB_WORKSPACE/packaging/aur/cordial/PKGBUILD"
+          # The PKGBUILD pins the last release. Edited here, in the checkout,
+          # rather than through variables the PKGBUILD reads, so the file AUR
+          # users review names one fixed source. Its checksum is the last
+          # release's, which is not what is being built here.
+          sed -i "s/^sha256sums=('[^']*'/sha256sums=('SKIP'/" "$pkgbuild"
+          grep -q "^sha256sums=('SKIP'" "$pkgbuild"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            # A no-op unless the bump was forgotten, which
+            # publish-arch-packaging.yml refuses on its own.
+            sed -i "s|^pkgver=.*|pkgver=${GITHUB_REF_NAME#v}|" "$pkgbuild"
+          else
+            # Build the commit under test. A named branch, because makepkg
+            # mirror-clones the source and a detached HEAD is not a ref the
+            # mirror carries.
             git config --global --add safe.directory "$GITHUB_WORKSPACE"
             git -C "$GITHUB_WORKSPACE" branch -f ci-under-test HEAD
-            source="git+file://$GITHUB_WORKSPACE#branch=ci-under-test"
+            sed -i "s|git+\$url.git#tag=v\$pkgver|cordial::git+file://$GITHUB_WORKSPACE#branch=ci-under-test|" "$pkgbuild"
+            grep -q 'branch=ci-under-test' "$pkgbuild"
           fi
           quick=()
           if [ "$QUICK" = true ]; then quick=(--nocheck); fi
@@ -531,8 +534,7 @@ jobs:
           # the one name Actions guarantees points at the checkout, whatever
           # the container job happens to mount it at.
           chown -R builder:builder "$GITHUB_WORKSPACE"
-          runuser -u builder -- env CORDIAL_PKGBUILD_TAG="$CORDIAL_PKGBUILD_TAG" \
-            CORDIAL_PKGBUILD_SOURCE="$source" \
+          runuser -u builder -- \
             makepkg --dir "$GITHUB_WORKSPACE/packaging/aur/cordial" \
               --noconfirm --cleanbuild --force "${quick[@]}"
           install -d dist/arch

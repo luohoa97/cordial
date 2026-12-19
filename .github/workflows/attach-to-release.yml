@@ -183,6 +183,21 @@ jobs:
                   exit 1
               fi
           fi
+          # **A published file is never replaced by a different one.** The AUR's
+          # cordial-bin pins the Arch package's sha256, so new bytes under an
+          # old name fail every install of it. Builds are not reproducible, so
+          # repeating a whole run, or moving a tag, would do exactly that.
+          # Re-running only this job uploads the same bytes and still works.
+          published=$(gh release view "$GITHUB_REF_NAME" --json assets \
+              --jq '.assets[] | "\(.name) \(.digest)"')
+          for f in "${files[@]}"; do
+              old=$(awk -v n="${f##*/}" '$1 == n { print $2 }' <<< "$published")
+              if [ -n "$old" ] && [ "$old" != "sha256:$(sha256sum "$f" | cut -d' ' -f1)" ]; then
+                  echo "error: ${f##*/} is already published with other contents." >&2
+                  echo "error: release a new version, or delete that asset first if nothing pins it yet." >&2
+                  exit 1
+              fi
+          done
           gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
           # Kept for the signing step below, which must sign exactly the
           # files that were attached and not whatever a second `find` turns up.

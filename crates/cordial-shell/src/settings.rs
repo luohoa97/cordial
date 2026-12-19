@@ -3048,7 +3048,7 @@ fn build_plugins_page(
     //
     // **Shown only when it is missing**, because a row that is always there
     // asking you to download something is noise on every other machine. Arch
-    // packages `deno` and Cordial depends on it there; Fedora and Debian have
+    // packages `deno`, as an optional dependency of Cordial; Fedora and Debian have
     // no such package, and inside the Flatpak there is no host to install one
     // on at all -- so for most installs this row is the only route a plugin
     // has to ever run. See `cordial_update::deno`.
