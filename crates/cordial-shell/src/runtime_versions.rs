@@ -469,9 +469,30 @@ pub fn rosemary_download_job() -> DownloadJob {
         cordial_update::mac::install::install_player(&root, &version, cancel, &mut |done, total| {
             report(Progress::Fetching { file: "RobloxPlayer.zip".into(), done, total })
         })
-        .map(|installed| installed.upload)
         .map_err(|e| e.to_string())
+        .map(|installed| {
+            pretranslate_shaders(&installed.app);
+            installed.upload
+        })
     })
+}
+
+/// Have Rosemary translate the build's Metal shaders now, so the first game
+/// does not do it mid-frame. Never fails the install: the shaders are
+/// translated at use if this does not run, and an older Rosemary without the
+/// command just reports that it does not know it.
+fn pretranslate_shaders(app: &std::path::Path) {
+    use cordial_update::mac::shaders;
+    if !shaders::enabled() {
+        return;
+    }
+    let Some(rosemary) = cordial_update::rosemary::present_now() else {
+        return;
+    };
+    match shaders::pretranslate(&rosemary, app) {
+        Ok(summary) => println!("  shell: shaders translated ahead: {summary}"),
+        Err(why) => println!("  shell: shaders not translated ahead, the first game will do it: {why}"),
+    }
 }
 
 /// Cordial (android VR): Roblox's Meta Quest build, run under the translator in

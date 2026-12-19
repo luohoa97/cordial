@@ -43,6 +43,15 @@ follows the newest kept build again. Removing a pinned build clears the pin.
 Roblox's test channels refuse anonymous requests (HTTP 401, measured on
 2026-12-18), so Cordial cannot offer them.
 
+### Shaders
+
+When a build is downloaded, Cordial runs `rosemary shaders` on it, which translates the
+client's Metal shader libraries into Rosemary's shader cache so the first game does not
+translate them while drawing. It needs a Rosemary that has the command; with an older
+one the step prints why it was skipped and the shaders are translated at use as before.
+Set `CORDIAL_SHADER_PRETRANSLATE=0` to skip it. It reads the downloaded app and writes
+only the shader cache.
+
 ## Updates
 
 When Cordial's own copy is in use, Play checks the releases list at most once a
