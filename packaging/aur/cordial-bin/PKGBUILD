@@ -29,7 +29,6 @@ depends=(
   # Found with dlopen or dlsym at run time, so namcap cannot see them.
   'fontconfig'
   'libglvnd'
-  'libpipewire'
   'libxkbcommon'
   'vulkan-icd-loader'
   'wayland'
@@ -44,6 +43,7 @@ optdepends=(
   'deno: run plugins, which are all off until you allow one'
   'ffmpeg: gameplay recording'
   'gamemode: performance CPU governor while playing'
+  'libpipewire: sound through PipeWire'
   'libpulse: sound through PulseAudio'
   'libx11: X11 session support'
   'libxinerama: choose a monitor under X11'

@@ -28,7 +28,6 @@ depends=(
   # Found with dlopen or dlsym at run time, so namcap cannot see them.
   'fontconfig'
   'libglvnd'
-  'libpipewire'
   'libxkbcommon'
   'vulkan-icd-loader'
   'wayland'
@@ -46,6 +45,7 @@ makedepends=(
   # Headers for the audio backends. Without them the build still succeeds, with
   # that backend compiled out and no sound from it.
   'alsa-lib'
+  'libpipewire'
   'libpulse'
 )
 # deno runs the plugin tests, which skip themselves without it. The rest are for
@@ -63,6 +63,7 @@ optdepends=(
   'deno: run plugins, which are all off until you allow one'
   'ffmpeg: gameplay recording'
   'gamemode: performance CPU governor while playing'
+  'libpipewire: sound through PipeWire'
   'libpulse: sound through PulseAudio'
   'libx11: X11 session support'
   'libxinerama: choose a monitor under X11'
