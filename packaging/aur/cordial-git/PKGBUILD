@@ -6,7 +6,7 @@
 # stay identical to packaging/aur/cordial/PKGBUILD.
 
 pkgname=cordial-git
-pkgver=0.35.3.r19.g82b4a28
+pkgver=0.35.4.r13.g7ec7c05
 pkgrel=1
 pkgdesc="Run Roblox's official Android build natively (downloaded on first run)"
 arch=('x86_64')
@@ -61,7 +61,6 @@ optdepends=(
   'android-tools: copy the Quest build off a headset for Play in VR'
   'bubblewrap: kernel sandbox for plugins'
   'deno: run plugins, which are all off until you allow one'
-  'ffmpeg: gameplay recording'
   'gamemode: performance CPU governor while playing'
   'libpipewire: sound through PipeWire'
   'libpulse: sound through PulseAudio'
