@@ -266,11 +266,12 @@ object passed to it immediately, before Cordial's own real screen/config values 
 | `android/os/LocaleList` | `size`, `get` | `()I`, `(I)Ljava/util/Locale;` |
 | `java/util/Locale` | `getLanguage, getScript, getCountry, getVariant` | all `()Ljava/lang/String;` |
 
-All return 0/""/empty-list defaults today. Likely low-impact: Cordial's own native config path
-(`android::config::set_screen`, per the loader) is the one the comment in `game_activity.cpp`
-documents as authoritative; this Java-side object is probably read once by AGDK's own C++ for a
-value it caches, and 0-valued defaults have not visibly broken anything downstream in this run.
-Not verified further — flagged as low-priority rather than cleared.
+**Correction: the fields did not read as 0.** A second, full `cordial::Configuration` in
+`native/init_params.cpp` had hooks for all eighteen fields under the same C++ name, so the engine
+read them past the end of the empty object: `uiMode` came back as 774863000 and `densityDpi` as 0
+in one run on 2026-12-19. There is one class now, and the engine is handed a filled-in one. No
+visible change was found from it. Its size is still the compiled 1280x720, because the window's is
+set after `initializeNativeCode`.
 
 ### 2i. `com/google/androidgamesdk/gametextinput/{State,InputConnection}` — implemented since
 

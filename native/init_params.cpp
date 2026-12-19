@@ -612,8 +612,8 @@ public:
 // declared `cordial::cordial::ui_mode_night_bits` -- a different function from
 // the `cordial::ui_mode_night_bits` defined at the bottom, and one nothing
 // anywhere defines. It never became a link error because `Configuration::Create`
-// has no callers at all and `--gc-sections` discards the reference before the
-// linker looks at it; adding a second function the same way, called from
+// had no callers then and `--gc-sections` discarded the reference before the
+// linker looked at it; adding a second function the same way, called from
 // `PlatformParams::Create`, which *is* live, is what surfaced it.
 
 /// The desktop's dark/light preference as `Configuration.uiMode` night bits.
@@ -680,15 +680,9 @@ public:
     /// the inconsistency the `kSource*`/`kToolType*` pairing in
     /// `game_activity.cpp` exists to avoid.
     ///
-    /// **This reaches nothing today, and saying so is the point.**
-    /// `Configuration::Create` below has no callers anywhere in the tree --
-    /// only `Register` does -- so no instance of this class is ever built from
-    /// it. The object the engine is actually handed at `initializeNativeCode`
-    /// is a *different* `cordial::Configuration`, the empty one in
-    /// `native/game_activity.cpp`, which has no fields at all. So this is a
-    /// hardcoded answer made honest in a builder nothing runs, not a fix; the
-    /// field it keeps consistent with is `isTouchDevice`, which is measured
-    /// being read and does reach the engine.
+    /// The engine reads this once, inside `initializeNativeCode`. Whether the
+    /// seat has reported its touchscreen by then is untested; `isTouchDevice`
+    /// is the field measured to matter.
     jint touchscreen = kTouchscreenNoTouch;
     jint keyboard = kKeyboardQwerty;
     jint keyboardHidden = kKeyboardHiddenNo;
@@ -2151,6 +2145,10 @@ static void hook_activity_resources(ENV* env, const char* klass) {
     }
 }
 
+std::shared_ptr<Object> make_configuration(ENV* env) {
+    return Configuration::Create(env, g_width, g_height);
+}
+
 void register_init_params_classes(ENV* env) {
     JavaLocale::Register(env);
     LocaleList::Register(env);
@@ -2172,8 +2170,6 @@ void register_init_params_classes(ENV* env) {
     DeviceUtils::Register(env);
     WindowInsetsCompatType::Register(env);
     AndroidActivity::Register(env);
-    // These classes are registered by register_game_activity_classes, which runs
-    // first; only the descriptor-correct hook belongs here.
     if (auto cfg = env->GetClass("android/content/res/Configuration")) {
         cfg->HookInstanceFunction(env, "getLocales", &configuration_get_locales);
     }
