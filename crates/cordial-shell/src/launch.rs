@@ -498,17 +498,6 @@ pub fn spawn(
         command.env("CORDIAL_GAMEPAD", "0");
     }
 
-    // Recording, and **only when it is on**: the client records nothing unless
-    // `CORDIAL_RECORD` says so, and `1` means the default folder (ADR-059).
-    if config.record_session {
-        command.env("CORDIAL_RECORD", "1");
-    }
-    // Sound is the game's own, and it applies to a hotkey recording as much as to
-    // a whole-session one, so it is set whether or not the session switch is on.
-    if config.record_audio {
-        command.env("CORDIAL_RECORD_AUDIO", "game");
-    }
-
     // Close on leave, and **only when it is on**. The client's own gate wants
     // one of "1", "true" or "yes" and reads everything else as off, so the
     // absent case and the off case agree without this having to spell either.
@@ -551,33 +540,6 @@ pub fn spawn(
         if let Some(mode) = config.graphics_optimization_mode.performance_env() {
             command.env("CORDIAL_PERFORMANCE", mode);
         }
-    }
-
-    // The Audio row's chosen output sink, and **only when one was actually
-    // chosen** -- an absent variable is what tells the client to follow the
-    // session default and to keep following it when the default moves, which
-    // is the same argument `CORDIAL_GRAPHICS` makes just above about not
-    // silently outvoting a plugin.
-    //
-    // Without this line the setting is the exact failure this codebase keeps
-    // writing rules against: a control that saves the user's choice, reports
-    // success, and never acts. Everything on the far side of it -- three
-    // output paths in `native/`, the fallback when the device has gone, the
-    // picker -- was built and tested while nothing carried the value across
-    // the process boundary.
-    //
-    // `env_value()` answers `None` for unset *and* for whitespace, and the
-    // native reader treats an empty `CORDIAL_AUDIO_SINK` as unset, so the two
-    // ends agree even if one of them is given something odd.
-    if let Some(sink) = config.audio_output.env_value() {
-        command.env("CORDIAL_AUDIO_SINK", sink);
-    }
-    // The microphone, on the same terms: only when one was chosen, so that an
-    // unset variable keeps following the session's default source. It names a
-    // device and opens nothing -- the capture stream is created when Roblox
-    // starts recording, and not before.
-    if let Some(source) = config.audio_input.env_value() {
-        command.env("CORDIAL_AUDIO_SOURCE", source);
     }
 
     apply_layers(&mut command, &config, profile_name);

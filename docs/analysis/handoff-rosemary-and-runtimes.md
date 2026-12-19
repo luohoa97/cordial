@@ -29,8 +29,8 @@ Discord presence beyond "started", the VR runtime on a headset, and the
 Sign-in seeding from an Android profile into the macOS cookie jar (marked
 INFERRED in `rosemary_login.rs`).
 
-Not implemented for Cordial (rosemary): audio device choice, GameMode,
-controllers, recording, mouse acceleration, join links, a shader cache warmed at
+Not implemented for Cordial (rosemary): GameMode,
+controllers, mouse acceleration, join links, a shader cache warmed at
 install. Test channels cannot be offered: Roblox answers 401 to anonymous
 requests for them.
 

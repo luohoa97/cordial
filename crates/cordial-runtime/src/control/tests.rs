@@ -33,7 +33,7 @@ impl Fake {
 impl Backend for Fake {
     fn apply(&self, update: &Update) -> Option<String> {
         self.applied.lock().unwrap().push(update.clone());
-        matches!(update, Update::AudioOutput(_)).then(|| "nothing was playing".to_string())
+        matches!(update, Update::Gamemode(_)).then(|| "no daemon running".to_string())
     }
 
     fn current(&self) -> BTreeMap<String, Value> {
@@ -142,10 +142,10 @@ fn the_launchers_own_client_opens_asks_and_sets() {
     assert_eq!(est.values["throttle"], "visible");
 
     let reply = link
-        .settings_set(&[Update::Throttle(cordial_protocol::settings::Throttle::Off), Update::AudioOutput("sink".into())])
+        .settings_set(&[Update::Throttle(cordial_protocol::settings::Throttle::Off), Update::Gamemode(true)])
         .expect("both keys applied");
-    assert_eq!(reply.applied, vec!["audio_output", "throttle"]);
-    assert_eq!(reply.notes.get("audio_output").map(String::as_str), Some("nothing was playing"), "a caveat survives the trip");
+    assert_eq!(reply.applied, vec!["gamemode", "throttle"]);
+    assert_eq!(reply.notes.get("gamemode").map(String::as_str), Some("no daemon running"), "a caveat survives the trip");
     assert_eq!(fake.applied.lock().unwrap().len(), 2);
     assert_eq!(link.settings_get().unwrap().values["throttle"], "off", "get reports what set changed");
 }

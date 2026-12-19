@@ -25,8 +25,7 @@
 
 // This crate's 15 unsafe sites are not the ABI edge ADR-036 carves out for
 // `cordial-runtime`/`cordial-linker-sys`, but they are the same *kind* of
-// boundary in miniature: `audio_devices.rs` calls the one C ABI
-// `native/pipewire_backend.h` exposes, `profile.rs` takes the ADR-012 lock
+// boundary in miniature: `profile.rs` takes the ADR-012 lock
 // with `flock`/`fcntl`/`kill` on a raw fd and pid, and `host_window.rs` sets
 // an environment variable before GTK reads it, which `glib` marks unsafe
 // because `setenv` is not thread-safe against a concurrent `getenv`. None of

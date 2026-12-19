@@ -721,9 +721,7 @@ extern "C" fn vk_queue_present_khr(queue: *mut c_void, info: *const c_void) -> i
     // Once the present has been forwarded the image belongs to the driver and
     // reading it is a race.
     //
-    // A recording asks the same question every frame it wants one, and for the
-    // same reason this is the place to ask it (`recording`, ADR-059).
-    if super::capture::pending() || crate::recording::frame_due() {
+    if super::capture::pending() {
         take_capture(queue, info);
     }
     // SAFETY: resolved from the host loader for exactly this name.
@@ -811,22 +809,7 @@ fn take_capture(queue: *mut c_void, info: *const c_void) {
             >(gpdmp),
         )
     };
-    // The screenshot and the recording both read this present's image, so one
-    // present can serve a harness that asks for a still while recording.
     super::capture::capture(queue as u64, swapchain, image_index, gdpa, gpdmp, phys);
-    if crate::recording::frame_due() {
-        match super::capture::frame_target(queue as u64, swapchain, image_index, gdpa) {
-            Ok(target) => crate::recording::on_frame(queue as u64, target, gdpa, gpdmp, phys),
-            Err(e) => {
-                // Once: this is the engine's present, and a complaint per
-                // frame would bury the run at sixty lines a second.
-                static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-                if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                    println!("[record] cannot read the presented frame: {e}");
-                }
-            }
-        }
-    }
 }
 
 /// The capture for a frame that is never presented: an OpenXR engine hands

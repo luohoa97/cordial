@@ -51,10 +51,8 @@ titlebar, web view), **S** session track (PR 182, ADR-070), **NEW** proposed.
 | Text input editor | ADR-062 | N/A / unknown | macOS client draws its own text path; unmeasured | NEW (measure) |
 | Pointer lock, mouse accel | ADR-060 | missing / unknown | depends on the Rosemary window; `pointer_acceleration` unsupported | W |
 | Gamepad | ADR-064 | unknown | `gamepad` unsupported; whatever Rosemary/Wine does | NEW (measure) |
-| Audio device picker | ADR-023 | missing | `audio_output`/`audio_input` unsupported; Rosemary audio route unmeasured | NEW (measure) |
 | GameMode | `gamemode.rs` | missing | shell could request it for the child pid without runtime help | L |
 | MangoHud / vkBasalt / gamescope | `launch.rs:584-630` | missing | env set only on the Android spawn; Rosemary's graphics stack unmeasured | L |
-| Recording (F9) | ADR-059 | missing | swapchain read is Android-only; needs a compositor-side route | NEW |
 | VR | ADR-053 | N/A | Android-only by design | none |
 | MCP control surface | ADR-019 | missing | `devctl.rs` is Android-only; screenshots read Cordial's own swapchain, so Rosemary's window has none | NEW (needs window thread first) |
 | Crash page | `crash.rs` | works | used, with command line and tail | none |
@@ -75,9 +73,9 @@ titlebar, web view), **S** session track (PR 182, ADR-070), **NEW** proposed.
 ## Proposed new tracks
 
 - **Honest-UI** (small, shell only): label every unsupported row on Rosemary, stop advertising events, gate VR, hide Android pin rows. Can land independently.
-- **Measurement spike**: gamepad, text input, audio route, pointer lock and web sign-in, on a real Rosemary window. None of these have evidence either way.
+- **Measurement spike**: gamepad, text input, pointer lock and web sign-in, on a real Rosemary window. None of these have evidence either way.
 - **Rosemary events**: parse Rosemary's output into `game.joined` / `engine.version` so PR 182 has something to map.
-- **Recording and MCP** wait on the window thread: both read Cordial's own swapchain, which Rosemary does not use.
+- **MCP** waits on the window thread: it reads Cordial's own swapchain, which Rosemary does not use. Recording and the audio picker are not parity work: both were removed (ADR-072).
 
 ## Stale documents found
 
