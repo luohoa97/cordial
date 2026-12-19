@@ -126,7 +126,8 @@ chmod +x Cordial-*.AppImage
 ./Cordial-*.AppImage
 ```
 
-It carries GTK4, libadwaita and WebKitGTK. Delete the file to remove it;
+It carries GTK4, libadwaita and WebKitGTK, and uses your system's graphics
+drivers and the `libwayland-client` they link. Delete the file to remove it;
 profiles stay in `~/.local/share` until you delete them. It needs FUSE; if it
 refuses to start, run it with `--appimage-extract-and-run` to unpack to a
 temporary directory instead. Updates are manual.
