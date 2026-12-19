@@ -50,6 +50,19 @@ pub fn smallest_monitor(monitors: &[(i32, i32)]) -> Option<(i32, i32)> {
     monitors.iter().copied().min_by_key(|&(w, h)| (w, h))
 }
 
+/// Whether the toplevel's input region should cover the canvas too.
+///
+/// A dialog over the canvas is modal. On KWin and Hyprland the pointer lock is
+/// constrained on the toplevel and activates only where the pointer is inside
+/// that surface's input region, so while the lock path wants the canvas in the
+/// region the usual cut-out must go; the engine's subsurface keeps its own
+/// input region above the parent, so clicks still reach the game. Not while
+/// the canvas is see-through (an editor or dialog drawn through it), which
+/// wants the usual cut-out for the editor's own rectangle.
+pub fn claims_whole_window(dialog_up: bool, canvas_in_input_region: bool, see_through: bool) -> bool {
+    dialog_up || (canvas_in_input_region && !see_through)
+}
+
 /// GDK modifier bits, as a GTK key handler reports them.
 pub mod gdk_state {
     pub const SHIFT: u32 = 1 << 0;
@@ -108,6 +121,14 @@ mod tests {
         assert_eq!(fit_within((800, 600), small), (800, 600));
         assert_eq!(fit_within((800, 600), (100, 100)), (320.min(800), 240.min(600)));
         assert_eq!(smallest_monitor(&[]), None);
+    }
+
+    #[test]
+    fn the_toplevel_claims_the_canvas_for_a_dialog_or_a_toplevel_lock() {
+        assert!(claims_whole_window(true, false, false));
+        assert!(claims_whole_window(false, true, false));
+        assert!(!claims_whole_window(false, true, true), "an editor wants its cut-out");
+        assert!(!claims_whole_window(false, false, false));
     }
 
     #[test]

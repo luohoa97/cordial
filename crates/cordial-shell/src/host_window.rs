@@ -2420,7 +2420,7 @@ impl HostWindow {
 /// is the editor or a dialog being drawn through it and wants the usual
 /// cut-out for the editor's own rectangle.
 fn claims_whole_window(dialog_up: bool, canvas_in_input_region: bool, see_through: bool) -> bool {
-    dialog_up || (canvas_in_input_region && !see_through)
+    cordial_window_policy::claims_whole_window(dialog_up, canvas_in_input_region, see_through)
 }
 
 /// The parent surface's input region: everything except the canvas, plus the
