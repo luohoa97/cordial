@@ -225,9 +225,10 @@ fn a_newer_controller_supersedes_the_older_and_the_older_does_not_fight_back() {
     let (dir, server, _fake) = serve("supersede");
     let old = open(&dir.0, false).unwrap();
     let newer = open(&dir.0, true).unwrap();
-    wait_for("the old link to be told", || old.superseded());
+    // The close comes last, after the reader has recorded the goodbye.
+    wait_for("the old link to close", || !old.alive());
+    assert!(old.superseded());
     assert_eq!(old.bye().as_deref(), Some("superseded"));
-    assert!(!old.alive());
     assert!(newer.alive() && !newer.superseded());
     server.publish_engine_version("1".into());
     wait_for("the event on the newer link", || newer.snapshot().engine_version.is_some());

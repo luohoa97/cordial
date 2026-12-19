@@ -10,7 +10,9 @@ use cordial_protocol::conformance::{
     RuntimeOpts,
 };
 use cordial_protocol::msg::{self, caps, names, ClientIdent, Hello, HelloReply, RuntimeIdent};
-use cordial_protocol::{decode_line, encode_line, Code, DecodeError, Frame, LineReader, Negotiated, Next, Protocol, Reply};
+use cordial_protocol::{
+    decode_line, encode_line, Code, DecodeError, Frame, LineReader, Negotiated, Next, Protocol, Reply, MAX_LINE,
+};
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -241,6 +243,32 @@ fn a_runtime_that_survives_garbage_by_ignoring_it_is_caught() {
     let report = run_runtime(Flaws { tolerates_garbage: true, ..Flaws::default() }, opts());
     assert!(failed(&report, "not JSON closes the connection"), "{report}");
     assert!(failed(&report, "over 64 KiB closes the connection"), "{report}");
+}
+
+/// Delivers an over-length line and then reports a broken pipe, which is what
+/// the harness sees when the peer closes while it is still writing.
+struct ClosesMidLine(Box<dyn Write + Send>);
+
+impl Write for ClosesMidLine {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        let n = self.0.write(data)?;
+        if data.len() > MAX_LINE { Err(io::ErrorKind::BrokenPipe.into()) } else { Ok(n) }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
+
+#[test]
+fn a_close_before_the_whole_line_is_written_counts_as_a_close() {
+    for tolerates_garbage in [false, true] {
+        let rt = Runtime::new("org.example.reference", Flaws { tolerates_garbage, ..Flaws::default() });
+        let mut connect = rt.connector();
+        let mut connect = || connect().map(|l| Link::new(l.reader, ClosesMidLine(l.writer)));
+        let report = run_against_runtime(&mut connect, &opts());
+        assert_eq!(failed(&report, "over 64 KiB closes the connection"), tolerates_garbage, "{report}");
+    }
 }
 
 #[test]
