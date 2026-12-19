@@ -221,7 +221,36 @@ repro above stands on that directory faked into existence with an extra
 bwrap layer wrapped around the outside, purely for the test, and that
 scaffolding itself has not been ruled out as the cause. The path-bind defect
 this ADR set out to fix is fixed; the web view is a fix and a new, separate,
-still-open question, not a fix and a close.
+still-open question, not a fix and a close. (Cause found since: next section.)
+
+## libwayland-client is the host's (2026-12-18, #153)
+
+linuxdeploy's excludelist drops `libwayland-client.so.0` because Mesa breaks
+when an older copy is bundled. The closure step above copied Ubuntu 24.04's
+1.22 back in. Mesa 26's Vulkan and EGL drivers need newer symbols, such as
+`wl_display_create_queue_with_name`, so neither loaded and the game window
+stayed blank. The library is now on the never-bundle list, and the build fails
+if anything on that list is in the AppDir's `usr/lib`.
+
+Measured on Arch (Wayland 1.26.0, Mesa 26.3.2, RX 6800 XT) with the v0.35.3
+AppImage extracted, against a copy with only that file removed:
+
+| | as shipped | without it |
+|---|---|---|
+| `--doctor` | `VK_ERROR_INCOMPATIBLE_DRIVER` | RADV, Vulkan 1.4.363 |
+| Engine, 2 signed-out launches each | `Unable to create Vulkan instance`, `eglGetDisplay 300c` | `Vulkan Device: AMD Radeon RX 6800 XT` |
+| WebKitGTK's MiniBrowser, 2 runs each | aborts, `EGL_BAD_PARAMETER` | no abort |
+
+So the web view's abort had the same cause. Two things are still open there:
+nobody has looked at a drawn page, and on a host with no
+`/usr/lib/x86_64-linux-gnu`, such as Arch, AppRun binds nothing and
+`WebKitNetworkProcess` is not found. These runs faked that directory.
+
+`libwayland-egl`, `-cursor` and `-server` stay bundled, because GTK or
+WebKitGTK needs them and a host may lack one. That is safe: Mesa 26.3.2's
+Vulkan and EGL drivers do not link them. The cost of leaving out
+`libwayland-client` is that a host without it, such as the bare `ubuntu:24.04`
+container measured above, can no longer start the AppImage.
 
 ## What this does not do
 
