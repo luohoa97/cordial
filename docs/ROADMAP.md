@@ -19,7 +19,7 @@ Rosemary issues live in [luohoa97/rosemary](https://github.com/luohoa97/rosemary
 ## Next
 
 - [#238](https://github.com/luohoa97/cordial/issues/238) Land or close the split of #169 (#233 to #237).
-- [rosemary#20](https://github.com/luohoa97/rosemary/issues/20) Frame-time spikes and lower fps than Android.
+- [rosemary#20](https://github.com/luohoa97/rosemary/issues/20) Frame-time spikes. On one Intel iGPU it holds 60 fps like Android ([numbers](cordial-rosemary.md#performance)); other hardware is unmeasured.
 - [#241](https://github.com/luohoa97/cordial/issues/241) Super+H leaks a Left-GUI key press before minimising.
 - [#239](https://github.com/luohoa97/cordial/issues/239) Host audio devices in Roblox's in-game picker.
 - [#242](https://github.com/luohoa97/cordial/issues/242) AUR publishing off personal keys, and the checksums workflow setting.

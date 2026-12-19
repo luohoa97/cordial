@@ -54,6 +54,28 @@ one the step prints why it was skipped and the shaders are translated at use as 
 Set `CORDIAL_SHADER_PRETRANSLATE=0` to skip it. It reads the downloaded app and writes
 only the shader cache.
 
+## Performance
+
+Measured on one machine, an Intel Raptor Lake-P UHD iGPU on Mesa ANV, and
+nowhere else:
+
+| | Cordial (rosemary) | Cordial (android) |
+|---|---|---|
+| Frame rate at the same settings | steady 60 fps, 16.7 ms frame time in MangoHUD | 60 fps |
+| Pipeline compiling at join | 483 ms before, 27 ms with the prebuild; no compiles mid-game | not measured |
+
+On that machine the two runtimes are on par. Other GPUs and drivers are
+unmeasured, and so is anything past 60 fps. Cordial (rosemary) was about 30 fps
+at the same settings in [0.35.0](releases/v0.35.0.md); what changed is in the
+Rosemary fork (pipeline states kept from earlier games and compiled ahead of
+the join, shaders translated ahead of the first launch, slower presents while
+the window is in the background), not in Cordial.
+
+> [!NOTE]
+> The prebuild is on the fork's `cordial` branch. The newest published
+> Rosemary release, 0.5.20, has only the earlier compute-variant step, so
+> Cordial's managed copy does not get the prebuild until a release is cut.
+
 ## Updates
 
 When Cordial's own copy is in use, Play checks the releases list at most once a

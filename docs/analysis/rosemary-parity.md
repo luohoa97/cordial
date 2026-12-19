@@ -31,8 +31,8 @@ titlebar, web view), **S** session track (PR 182, ADR-070), **NEW** proposed.
 | Packaging | all formats | missing | nothing installs `cordial-rosemary` except the manifest | L |
 | FastFlags (flags.json, resolver, provenance) | ADR-005/013 | missing | no `flags.apply`; nothing writes `ClientAppSettings.json` (macOS path INFERRED, `macos-runtime.md`) | L (file write at launch) |
 | Flag re-apply | ADR-051 | missing / may be N/A | depends on whether macOS engine refreshes flags; unmeasured | L |
-| FPS unlock / frame limit | `frame_rate_limit` via flags | missing | key declared unsupported; needs FastFlag delivery first, plus the ~30 fps vs 60 perf gap | L |
-| Perf, shader pre-warm | ETC2, frame pacing | missing | Rosemary ~30 fps vs Android 60 (project notes) | L |
+| FPS unlock / frame limit | `frame_rate_limit` via flags | missing | key declared unsupported; needs FastFlag delivery first | L |
+| Perf, shader pre-warm | ETC2, frame pacing | partial | 60 fps on par with Android on one Intel iGPU (Mesa ANV); prebuild on the fork's `cordial` branch, not yet in a published release. See `docs/cordial-rosemary.md#performance` | L |
 | Deep links / join flow | `deeplink.rs`, `game_launch.rs` | missing | `join.clear()` drops the link; `spawn_rosemary` has no URL parameter | L (pass URL to the client) |
 | Browser account routing | ADR-035 | missing | bypassed on this path; user signs in inside the macOS client | L |
 | Profiles / lock / per-profile data | ADR-012 | partial | lock honoured, per-profile prefix `<profile>/rosemary/prefix` | L |
@@ -64,7 +64,7 @@ titlebar, web view), **S** session track (PR 182, ADR-070), **NEW** proposed.
 ## Top gaps by user impact
 
 1. **Joining a game from a link or the browser.** The link is dropped on the floor. For most players this is the way in.
-2. **FastFlags and the fps cap.** The editor accepts input and does nothing, and the cap is half the performance story.
+2. **FastFlags and the fps cap.** The editor accepts input and does nothing.
 3. **Window integration** (titlebar, fullscreen, embedding, web view). Rosemary is a stray window outside the launcher.
 4. **Silent no-ops everywhere.** Rows that save and ignore are worse than missing ones; ADR-066 promises "it does not pretend".
 5. **Not installable.** Packaging does not ship the binary; Play in VR ignores the picker.

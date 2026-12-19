@@ -91,12 +91,15 @@ recorder or your system's, and pick devices inside Roblox
 
 All of the above is about Cordial (android). Cordial (rosemary) is newer and
 less proven: it runs, and some settings are greyed out for it until they are
-wired up. Its open problems, mostly frame-time spikes and a lower frame rate
-than Android, are tracked in the
-[roadmap](docs/ROADMAP.md).
+wired up. On the one machine it has been measured on, it holds 60 fps at the
+same settings as Cordial (android); the numbers, the hardware and what is not
+yet in a published Rosemary release are in
+[`docs/cordial-rosemary.md`](docs/cordial-rosemary.md#performance). Remaining
+frame-time work is in the [roadmap](docs/ROADMAP.md).
 
-Frame-rate numbers are not quoted here because the two measurements in this
-repo contradict each other; see [`docs/status.md`](docs/status.md).
+Frame-rate numbers for Cordial (android) are not quoted here because the two
+measurements in this repo contradict each other; see
+[`docs/status.md`](docs/status.md).
 
 **Tested platforms.** Development happens on Fedora with GNOME and Mesa. There
 is no systematic test matrix — other compositors and GPU vendors are reported
