@@ -72,7 +72,7 @@ jobs:
           src_sum=$(git archive --format=tar "$TAG" | sha256sum | cut -d' ' -f1)
 
           cd packaging/aur
-          sed -i "s/^pkgver=.*/pkgver=$VERSION/; s/^pkgrel=.*/pkgrel=1/; s/^sha256sums=('[0-9a-f]*'\$/sha256sums=('$bin_sum')/" cordial-bin/PKGBUILD
+          sed -i "s/^pkgver=.*/pkgver=$VERSION/; s/^pkgrel=.*/pkgrel=1/; s/^sha256sums=('[0-9a-f]*')\$/sha256sums=('$bin_sum')/" cordial-bin/PKGBUILD
           sed -i "s/^pkgver=.*/pkgver=$VERSION/; s/^sha256sums=('[0-9a-f]\{64\}'/sha256sums=('$src_sum'/" cordial/PKGBUILD
           grep -q "$bin_sum" cordial-bin/PKGBUILD
           grep -q "$src_sum" cordial/PKGBUILD
