@@ -36,8 +36,6 @@ depends=(
   'vulkan-icd-loader'
   'wayland'
   'zlib'
-  # Runs every plugin, including the ones shipped in this package.
-  'deno'
   # Owns the icon directories.
   'hicolor-icon-theme'
 )
@@ -53,8 +51,10 @@ makedepends=(
   'alsa-lib'
   'libpulse'
 )
-# The VR mode's arm64 test image and Vulkan layout probes.
+# deno runs the plugin tests, which skip themselves without it. The rest are for
+# the VR mode's arm64 test image and Vulkan layout probes.
 checkdepends=(
+  'deno'
   'lld'
   'llvm'
   'vulkan-headers'
@@ -63,6 +63,7 @@ optdepends=(
   'alsa-lib: sound without a sound server'
   'android-tools: copy the Quest build off a headset for Play in VR'
   'bubblewrap: kernel sandbox for plugins'
+  'deno: run plugins, which are all off until you allow one'
   'ffmpeg: gameplay recording'
   'gamemode: performance CPU governor while playing'
   'libpulse: sound through PulseAudio'

@@ -34,8 +34,6 @@ depends=(
   'vulkan-icd-loader'
   'wayland'
   'zlib'
-  # Runs every plugin, including the ones shipped in this package.
-  'deno'
   # Owns the icon directories.
   'hicolor-icon-theme'
 )
@@ -43,6 +41,7 @@ optdepends=(
   'alsa-lib: sound without a sound server'
   'android-tools: copy the Quest build off a headset for Play in VR'
   'bubblewrap: kernel sandbox for plugins'
+  'deno: run plugins, which are all off until you allow one'
   'ffmpeg: gameplay recording'
   'gamemode: performance CPU governor while playing'
   'libpulse: sound through PulseAudio'
