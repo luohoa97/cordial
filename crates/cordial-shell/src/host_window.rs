@@ -379,6 +379,9 @@ pub struct HostWindow {
     /// that leaves the canvas alone still rewrites them. See
     /// [`cordial_window_policy::region_sizes_changed`].
     region_sizes: std::cell::Cell<Option<cordial_window_policy::RegionSizes>>,
+    /// When the sizes above last changed; the opaque claim is withheld until
+    /// [`RESIZE_SETTLE`] has passed.
+    resized_at: std::cell::Cell<Option<Instant>>,
     /// The canvas rectangle in surface coordinates, as last given to
     /// [`HostWindow::set_canvas_cutout`]. Remembered so the input region can be
     /// rebuilt when the *editor* moves, without waiting for the next geometry
@@ -590,6 +593,21 @@ fn intersect_rects(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> (i32, i3
     let bottom = (a.1 + a.3).min(b.1 + b.3);
     (x, y, (right - x).max(0), (bottom - y).max(0))
 }
+
+/// How long after the last size change the opaque claim stays withheld.
+///
+/// While a window is being dragged smaller, GDK keeps resending the previous,
+/// wider region and the compositor shows the buffer's transparent pixels as
+/// black outside the frame (measured 1 to 13 px beyond it beside the header).
+/// Claiming nothing costs a little overdraw for a moment.
+const RESIZE_SETTLE: Duration = Duration::from_millis(300);
+
+/// Slack kept inside every edge of the opaque claim.
+///
+/// Settled shrinks still left one or two black columns outside the frame, so
+/// the claim stops short of the edge. FIXME (ACCURACY): a constant standing in
+/// for whatever rounds the frame edge differently from the region.
+const OPAQUE_EDGE_INSET: i32 = 3;
 
 /// How far in from each edge the window's own corners are rounded.
 ///
@@ -1147,6 +1165,7 @@ impl HostWindow {
             canvas_see_through: std::cell::Cell::new(false),
             opaque_unsized: std::cell::Cell::new(false),
             region_sizes: std::cell::Cell::new(None),
+            resized_at: std::cell::Cell::new(None),
             canvas_rect: std::cell::Cell::new(None),
             dialog_up: std::cell::Cell::new(false),
             canvas_in_input_region: std::cell::Cell::new(false),
@@ -1961,6 +1980,16 @@ impl HostWindow {
             None => (ox, oy, ow, oh),
         };
 
+        if self.resized_at.get().is_some_and(|t| t.elapsed() < RESIZE_SETTLE) {
+            return Some(None);
+        }
+        let (ox, oy, ow, oh) = (
+            ox + OPAQUE_EDGE_INSET,
+            oy + OPAQUE_EDGE_INSET,
+            ow - OPAQUE_EDGE_INSET * 2,
+            oh - OPAQUE_EDGE_INSET * 2,
+        );
+
         // The corners are left out; see `corner_safe_rects`.
         let rects = corner_safe_rects(ox, oy, ow, oh, WINDOW_CORNER_RADIUS);
         let Some((fx, fy, fw, fh)) = rects.first().copied() else {
@@ -2124,9 +2153,15 @@ impl HostWindow {
             surface: (surface.width(), surface.height()),
         };
         if !cordial_window_policy::region_sizes_changed(self.region_sizes.get(), now) {
+            // Quiet again: write the claim that was withheld while it moved.
+            if self.resized_at.get().is_some_and(|t| t.elapsed() >= RESIZE_SETTLE) {
+                self.resized_at.set(None);
+                self.refresh_opaque_region();
+            }
             return;
         }
         self.region_sizes.set(Some(now));
+        self.resized_at.set(Some(Instant::now()));
         self.refresh_opaque_region();
         self.refresh_input_region();
     }
