@@ -38,7 +38,7 @@ use crate::Unreachable;
 use serde::Deserialize;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 /// The fork Cordial fetches from. Pinned in code; [`REPO_ENV`] overrides it.
 pub const DEFAULT_REPO: &str = "luohoa97/rosemary";
@@ -51,10 +51,6 @@ pub const APPIMAGE: &str = "Rosemary.AppImage";
 const CURRENT: &str = "current";
 const PREVIOUS: &str = "previous";
 const MARKER: &str = "verified.json";
-/// Unix seconds of the last time the releases list answered, beside `current`.
-const CHECKED: &str = ".update-checked";
-/// How long an answer stands before Play asks again.
-const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Far above any AppImage the CI makes and far below a full disk.
 const MAX_APPIMAGE: u64 = 2 * 1024 * 1024 * 1024;
@@ -806,97 +802,46 @@ pub fn ensure(
 
 // ---- keeping the managed copy current -----------------------------------------
 
-/// What an update check did. None of these stops Play: the installed copy is
-/// what runs whatever the answer.
-#[derive(Debug)]
-pub enum Update {
-    /// Not asked: disabled, nothing managed installed, or asked within a day.
-    Skipped,
-    /// Asked, and the installed release is the newest (or newer than any offered).
-    Current(String),
-    /// A newer release was fetched, verified and is now `current`.
-    Updated(Installed),
-    /// The network or the install failed; the installed copy is untouched.
-    Failed(String),
-}
-
 /// False when `CORDIAL_ROSEMARY_UPDATE` is `0`, `false`, `off` or `no`.
 pub fn update_enabled() -> bool {
     !std::env::var(UPDATE_ENV).is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no"))
 }
 
-fn unix(t: SystemTime) -> u64 {
-    t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
-}
-
-/// Whether the last answer from the releases list is a day old or missing. A
-/// timestamp in the future (a clock set back) counts as due rather than as
-/// a reason never to ask again.
-fn check_due(root: &Path, now: SystemTime) -> bool {
-    let last = std::fs::read_to_string(root.join(CHECKED)).ok().and_then(|t| t.trim().parse::<u64>().ok());
-    match last {
-        Some(t) => {
-            let now = unix(now);
-            t > now || now - t >= CHECK_EVERY.as_secs()
-        }
-        None => true,
-    }
-}
-
-fn record_check(root: &Path, now: SystemTime) {
-    let _ = write_pointer(root, CHECKED, &unix(now).to_string());
-}
-
-/// Look for a newer release of the managed Rosemary, at most once a day.
+/// The version of a newer stable release than the managed copy, asking only.
 ///
-/// Only an installed managed copy is updated: the first install belongs to the
-/// download job, and a copy on `PATH` or named by `CORDIAL_ROSEMARY` is the
-/// user's. The time is recorded whenever the releases list answered, whatever
-/// the answer, so a release that fails verification is retried tomorrow and
-/// not on every Play; a network failure records nothing and is retried at the
-/// next Play. [`fetch_latest`] only moves the `current` pointer after every
-/// check passed, so no failure here removes the working copy.
-pub fn update_if_due(
-    root: &Path,
-    repo: &str,
-    arch: Arch,
-    net: &dyn Net,
-    now: SystemTime,
-    cancel: &Cancel,
-    progress: &mut dyn FnMut(Progress),
-) -> Update {
-    if current_version(root).is_none() || !check_due(root, now) {
-        return Update::Skipped;
-    }
-    match fetch_latest(root, repo, arch, net, false, cancel, progress) {
-        Ok(i) if i.already_installed => {
-            record_check(root, now);
-            Update::Current(i.version)
-        }
-        Ok(i) => {
-            record_check(root, now);
-            Update::Updated(i)
-        }
-        Err(RosemaryError::Downgrade { installed, .. }) => {
-            record_check(root, now);
-            Update::Current(installed)
-        }
-        Err(e @ RosemaryError::Net(_)) => Update::Failed(e.to_string()),
-        Err(e) => {
-            record_check(root, now);
-            Update::Failed(e.to_string())
-        }
-    }
+/// Nothing is downloaded or moved, so whether to install is the caller's
+/// decision: the shell asks `UpdateSettings::plan`, the same policy Roblox
+/// builds follow, and never installs behind the user's back. `None` when
+/// nothing managed is installed (the first install belongs to the download
+/// job), when the installed copy is current, or newer than any release offered.
+pub fn newer_than_installed(root: &Path, repo: &str, arch: Arch, net: &dyn Net) -> Result<Option<String>, RosemaryError> {
+    let Some((_, installed)) = current_version(root).and_then(|v| Version::parse(&v).map(|p| (v, p))) else {
+        return Ok(None);
+    };
+    let listing = match net.get_text(&api_url(repo), MAX_SMALL) {
+        Ok(t) => t,
+        Err(Unreachable::Status { status: 404, .. }) => return Err(RosemaryError::NoRelease { repo: repo.to_string() }),
+        Err(e) => return Err(e.into()),
+    };
+    let release = select(&listing, arch, repo)?;
+    let offered = Version::parse(&release.version).expect("select only returns parsed versions");
+    Ok((offered > installed).then_some(release.version))
 }
 
-/// [`update_if_due`] with the real network, the pinned repository and the
-/// environment's say: what Play and the download job run.
-pub fn update_live(cancel: &Cancel, progress: &mut dyn FnMut(Progress)) -> Update {
-    let (true, true, Some(arch)) = (update_enabled(), fetchable(), Arch::host()) else { return Update::Skipped };
-    match repo() {
-        Ok(repo) => update_if_due(&root(), &repo, arch, &Http { quick: true }, SystemTime::now(), cancel, progress),
-        Err(e) => Update::Failed(e),
-    }
+/// [`newer_than_installed`] with the real network, the pinned repository and
+/// the environment's say. `Ok(None)` also covers a host with no published
+/// build and `CORDIAL_ROSEMARY_UPDATE=0`.
+pub fn check_live() -> Result<Option<String>, String> {
+    let (true, true, Some(arch)) = (update_enabled(), fetchable(), Arch::host()) else { return Ok(None) };
+    newer_than_installed(&root(), &repo()?, arch, &Http { quick: true }).map_err(|e| e.to_string())
+}
+
+/// Install the newest release over the managed copy, with every check the first
+/// download has. The previous version is kept and a failure leaves the working
+/// copy untouched. Call it only once the policy or the user has said yes.
+pub fn install_update_live(cancel: &Cancel, progress: &mut dyn FnMut(Progress)) -> Result<Installed, String> {
+    let arch = Arch::host().ok_or_else(|| RosemaryError::UnsupportedHost.to_string())?;
+    fetch_latest(&root(), &repo()?, arch, &Http { quick: false }, false, cancel, progress).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
