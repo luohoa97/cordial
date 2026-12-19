@@ -151,3 +151,16 @@ Roblox's value while the client is still starting. Keys the document does not
 contain keep your value for the whole run. Measured both directions inside one
 run with a control. The durable family is the one read once — so a startup flag
 is the *stronger* surface, not the weaker one, which is the opposite of how it
+
+## Update, 2026-12-19: the Frame rate limit row is gone
+
+Settings no longer offers a frame limit, on any runtime: Roblox's in-game Max
+Frame Rate covers it, and a fixed target is a `DFIntTaskSchedulerTargetFps`
+FastFlag, which this ADR's re-apply keeps in force as it does any user flag.
+`CORDIAL_FRAME_RATE_LIMIT`, `CordialFrameRateLimit` and the `frame_rate_limit`
+settings key are ignored (an older launcher's `settings.set` carrying it is
+reported as an unknown key, not refused). What stays is the display-refresh
+default above 60 Hz, now a layer below plugins and the user's file rather than
+above them, so any FastFlag overrides it. Whether it should stay at all, given
+the in-game setting, is `INFERRED` unanswered: nobody here has measured the
+in-game slider against a 120 Hz-plus output.

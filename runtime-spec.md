@@ -116,7 +116,7 @@ Error codes: `unsupported`, `invalid`, `failed`, `busy`, and `not_ready` for a r
 **Left out of version 1, so not specified yet:** `updates`, `doctor`, `session.vault`, `window`, `launch.join`, and a runtime-declared settings form. The first draft had each; each is added by an ADR and a minor bump when a second runtime needs it. The development control surface ([ADR-019](/adr/ADR-019-development-control-surface)) is **not** part of the protocol at all: it is a runtime's own affair, behind its own environment variable.
 
 - `settings` keys are the same words the launch environment uses (`throttle: "off"`, `pointer_acceleration: "unlocked"`), so one setting has one spelling at spawn and afterwards. Which keys are live is per runtime; [ADR-044](/adr/ADR-044-settings-reach-a-running-game) holds today's table for the built-in one. A Settings row for a key a runtime declares `unsupported` says so.
-- The resolved `flags.json` holds Roblox flag names only. Cordial's own pseudo-flags (`CordialGraphicsBackend`, `CordialFrameRateLimit`, `CordialDeviceProfile`) are stripped by the launcher and travel as typed `settings`.
+- The resolved `flags.json` holds Roblox flag names only. Cordial's own pseudo-flags (`CordialGraphicsBackend`, `CordialDeviceProfile`) are stripped by the launcher and travel as typed `settings`.
 - `assets.overlay.root` is an absolute directory the launcher has canonicalised, checked to sit inside a plugin's install directory, and confirmed to exist. The runtime treats it as read-only and confines its reads to it.
 
 ## 6. What stays in the launcher
