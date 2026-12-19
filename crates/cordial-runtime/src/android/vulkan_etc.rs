@@ -1,7 +1,7 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::{c_char, c_void, CStr};
 use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, RwLock};
 
 use super::etc_decode::{self, EtcFormat, Surface};
 use super::glcount;
@@ -41,10 +41,13 @@ const BUFFER_USAGE_TRANSFER_SRC: u32 = 0x1;
 const MEMORY_DEVICE_LOCAL: u32 = 0x1;
 const MEMORY_HOST_VISIBLE: u32 = 0x2;
 const MEMORY_HOST_COHERENT: u32 = 0x4;
+const MEMORY_HOST_CACHED: u32 = 0x8;
 const WHOLE_SIZE: u64 = u64::MAX;
 
 const STAGING_CHUNK: u64 = 8 << 20;
 const STAGING_ALIGN: u64 = 16;
+const MAX_POOLED_STAGING_BYTES: u64 = 64 << 20;
+const MAX_POOLED_CHUNK_BYTES: u64 = 16 << 20;
 
 pub fn disabled() -> bool {
     static OFF: OnceLock<bool> = OnceLock::new();
@@ -584,6 +587,7 @@ struct Dev {
     map_memory: extern "C" fn(usize, u64, u64, u64, u32, *mut *mut c_void) -> i32,
     copy_buffer_to_image: extern "C" fn(*mut c_void, u64, u64, i32, u32, *const c_void),
     memory_types: Vec<u32>,
+    chunk_pool: Mutex<Vec<Chunk>>,
 }
 
 static DEV: AtomicPtr<Dev> = AtomicPtr::new(std::ptr::null_mut());
@@ -623,6 +627,7 @@ pub fn device_created(pd: *mut c_void, device: *mut c_void) {
             map_memory: as_fn(get(c"vkMapMemory"))?,
             copy_buffer_to_image: as_fn(get(c"vkCmdCopyBufferToImage"))?,
             memory_types,
+            chunk_pool: Mutex::new(Vec::new()),
         })
     })();
     match dev {
@@ -649,19 +654,22 @@ fn active_device(device: usize) -> Option<&'static Dev> {
 
 fn forget_device() {
     let Some(dev) = active() else { return };
-    let cmds: Vec<CmdState> = {
-        let mut st = state();
-        st.images.clear();
-        st.buffers.clear();
-        st.mapped.clear();
-        st.cmd_pool.clear();
-        st.cmds.drain().map(|(_, c)| c).collect()
-    };
+    let st = state();
+    st.images.write().unwrap_or_else(|e| e.into_inner()).clear();
+    st.buffers.write().unwrap_or_else(|e| e.into_inner()).clear();
+    st.mapped.write().unwrap_or_else(|e| e.into_inner()).clear();
+    st.cmd_pool.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    let cmds: Vec<Arc<Mutex<CmdState>>> = st.cmds.lock().unwrap_or_else(|e| e.into_inner()).drain().map(|(_, c)| c).collect();
     LIVE_CMDS.store(0, Relaxed);
     LIVE_IMAGES.store(0, Relaxed);
     let n = cmds.len();
-    for c in cmds {
-        release_cmd(dev, c);
+    for cmd_arc in cmds {
+        let c = std::mem::take(&mut *cmd_arc.lock().unwrap_or_else(|e| e.into_inner()));
+        destroy_cmd_chunks(dev, c);
+    }
+    let pooled: Vec<Chunk> = std::mem::take(&mut *dev.chunk_pool.lock().unwrap_or_else(|e| e.into_inner()));
+    for chunk in pooled {
+        destroy_chunk(dev, chunk);
     }
     DEV.store(std::ptr::null_mut(), Release);
     trace(format_args!("device 0x{:x}: emulation state dropped, {n} command buffer(s) of staging freed", dev.device));
@@ -724,16 +732,16 @@ struct CmdState {
 
 #[derive(Default)]
 struct State {
-    images: HashMap<u64, EmuImage>,
-    buffers: HashMap<u64, (u64, u64)>,
-    mapped: HashMap<u64, (usize, u64, u64)>,
-    cmd_pool: HashMap<usize, u64>,
-    cmds: HashMap<usize, CmdState>,
+    images: RwLock<HashMap<u64, EmuImage>>,
+    buffers: RwLock<HashMap<u64, (u64, u64)>>,
+    mapped: RwLock<HashMap<u64, (usize, u64, u64)>>,
+    cmd_pool: Mutex<HashMap<usize, u64>>,
+    cmds: Mutex<HashMap<usize, Arc<Mutex<CmdState>>>>,
 }
 
-fn state() -> MutexGuard<'static, State> {
-    static STATE: OnceLock<Mutex<State>> = OnceLock::new();
-    STATE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+fn state() -> &'static State {
+    static STATE: OnceLock<State> = OnceLock::new();
+    STATE.get_or_init(Default::default)
 }
 
 static LIVE_CMDS: AtomicUsize = AtomicUsize::new(0);
@@ -744,7 +752,7 @@ fn is_emulated(image: u64) -> Option<EmuImage> {
     if LIVE_IMAGES.load(Relaxed) == 0 {
         return None;
     }
-    state().images.get(&image).copied()
+    state().images.read().unwrap_or_else(|e| e.into_inner()).get(&image).copied()
 }
 
 /// A `VkDeviceImageMemoryRequirements` and the `VkImageCreateInfo` it points at,
@@ -854,7 +862,7 @@ extern "C" fn create_image(device: *mut c_void, info: *const c_void, alloc: *con
     let rc = f(device, copy.as_ptr() as *const c_void, alloc, out);
     if rc == VK_SUCCESS && !out.is_null() {
         let image: u64 = rd(out as *const c_void, 0);
-        state().images.insert(
+        state().images.write().unwrap_or_else(|e| e.into_inner()).insert(
             image,
             EmuImage { format: kind, etc: format, substitute: sub, width: extent[0], height: extent[1] },
         );
@@ -868,7 +876,9 @@ extern "C" fn create_image(device: *mut c_void, info: *const c_void, alloc: *con
 }
 
 extern "C" fn destroy_image(device: *mut c_void, image: u64, alloc: *const c_void) {
-    if LIVE_IMAGES.load(Relaxed) != 0 && state().images.remove(&image).is_some() {
+    if LIVE_IMAGES.load(Relaxed) != 0
+        && state().images.write().unwrap_or_else(|e| e.into_inner()).remove(&image).is_some()
+    {
         LIVE_IMAGES.fetch_sub(1, Relaxed);
     }
     if let Some(f) = as_fn::<extern "C" fn(*mut c_void, u64, *const c_void)>(H_DESTROY_IMAGE.load(Relaxed)) {
@@ -925,45 +935,201 @@ fn hash(data: &[u8]) -> u64 {
     h
 }
 
+struct BandTask {
+    format: EtcFormat,
+    src_ptr: usize,
+    src_len: usize,
+    row_blocks: usize,
+    rows_of_blocks: usize,
+    dst_ptr: usize,
+    dst_len: usize,
+    width: usize,
+    height: usize,
+}
+
+struct DecodeBatch {
+    tasks: Vec<BandTask>,
+    next: AtomicUsize,
+    done: AtomicUsize,
+    first_err: Mutex<Option<String>>,
+    finish_mu: Mutex<()>,
+    finish_cv: Condvar,
+}
+
+struct DecodePool {
+    queue: Mutex<VecDeque<Arc<DecodeBatch>>>,
+    cv: Condvar,
+    worker_count: usize,
+}
+
+fn process_batch(batch: &DecodeBatch) {
+    let total = batch.tasks.len();
+    loop {
+        let idx = batch.next.fetch_add(1, Relaxed);
+        if idx >= total {
+            break;
+        }
+        let task = &batch.tasks[idx];
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let src = slice(task.src_ptr as *const c_void, task.src_len);
+            let dst = slice_mut(task.dst_ptr as *mut c_void, task.dst_len);
+            let surface = Surface {
+                data: src,
+                row_blocks: task.row_blocks,
+                rows_of_blocks: task.rows_of_blocks,
+            };
+            etc_decode::decode_region(task.format, &surface, task.width, task.height, dst)
+        }));
+        match res {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                let mut err = batch.first_err.lock().unwrap_or_else(|e| e.into_inner());
+                if err.is_none() {
+                    *err = Some(e);
+                }
+            }
+            Err(_) => {
+                let mut err = batch.first_err.lock().unwrap_or_else(|e| e.into_inner());
+                if err.is_none() {
+                    *err = Some("decode thread panicked".into());
+                }
+            }
+        }
+        if batch.done.fetch_add(1, Release) + 1 == total {
+            // Acquire the wait mutex before signaling so `wait_done` cannot miss
+            // the condition transition between checking `done` and sleeping.
+            let _guard = batch.finish_mu.lock().unwrap_or_else(|e| e.into_inner());
+            batch.finish_cv.notify_all();
+        }
+    }
+}
+
+fn decode_pool() -> &'static DecodePool {
+    static POOL: OnceLock<DecodePool> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+        let worker_count = threads.saturating_sub(1);
+        let pool = DecodePool {
+            queue: Mutex::new(VecDeque::new()),
+            cv: Condvar::new(),
+            worker_count,
+        };
+        pool
+    })
+}
+
+fn ensure_decode_workers() -> &'static DecodePool {
+    static STARTED: OnceLock<()> = OnceLock::new();
+    let pool = decode_pool();
+    STARTED.get_or_init(|| {
+        for i in 0..pool.worker_count {
+            let _ = std::thread::Builder::new().name(format!("etc-decode-{i}")).spawn(move || loop {
+                let batch = {
+                    let mut q = pool.queue.lock().unwrap_or_else(|e| e.into_inner());
+                    loop {
+                        if let Some(front) = q.front() {
+                            break Arc::clone(front);
+                        }
+                        q = pool.cv.wait(q).unwrap_or_else(|e| e.into_inner());
+                    }
+                };
+                process_batch(&batch);
+                let mut q = pool.queue.lock().unwrap_or_else(|e| e.into_inner());
+                if q.front().is_some_and(|front| Arc::ptr_eq(front, &batch))
+                    && batch.next.load(Relaxed) >= batch.tasks.len()
+                {
+                    q.pop_front();
+                }
+            });
+        }
+    });
+    pool
+}
+
 fn run_job(job: &Job, src: &[u8]) -> Result<(), String> {
+    if job.width == 0 || job.height == 0 || job.layers == 0 {
+        return Ok(());
+    }
     let dst = slice_mut(job.dst as *mut c_void, job.dst_len);
     let tb = job.format.texel_bytes();
     let bb = job.format.block_bytes();
     let per_layer = job.width * job.height * tb;
     let block_rows = job.height.div_ceil(4);
-    let threads = if job.width * job.height >= 256 * 256 {
-        std::thread::available_parallelism().map_or(1, |n| n.get()).min(8)
-    } else {
-        1
-    };
-    let band = block_rows.div_ceil(threads).max(1);
-    for (layer, out) in dst.chunks_mut(per_layer).take(job.layers).enumerate() {
-        let data = src.get(layer * job.layer_stride..).ok_or("layer outside the source")?;
-        if threads == 1 {
+    let total_texels = job.width * job.height * job.layers;
+    let parallel = total_texels >= 256 * 256;
+    let pool = if parallel { Some(ensure_decode_workers()) } else { None };
+    let worker_threads = pool.map_or(1, |p| p.worker_count + 1);
+    if worker_threads <= 1 {
+        for (layer, out) in dst.chunks_mut(per_layer).take(job.layers).enumerate() {
+            let data = src.get(layer * job.layer_stride..).ok_or("layer outside the source")?;
             let surface = Surface { data, row_blocks: job.row_blocks, rows_of_blocks: job.rows_of_blocks };
             etc_decode::decode_region(job.format, &surface, job.width, job.height, out)?;
-            continue;
         }
-        let results: Vec<Result<(), String>> = std::thread::scope(|s| {
-            let handles: Vec<_> = out
-                .chunks_mut(band * 4 * job.width * tb)
-                .enumerate()
-                .map(|(i, rows)| {
-                    let first = i * band;
-                    s.spawn(move || {
-                        let height = (job.height - first * 4).min(band * 4);
-                        let surface = Surface {
-                            data: data.get(first * job.row_blocks * bb..).ok_or("band outside the source")?,
-                            row_blocks: job.row_blocks,
-                            rows_of_blocks: job.rows_of_blocks.saturating_sub(first),
-                        };
-                        etc_decode::decode_region(job.format, &surface, job.width, height, rows)
-                    })
-                })
-                .collect();
-            handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("decode thread panicked".into()))).collect()
-        });
-        results.into_iter().collect::<Result<(), String>>()?;
+        return Ok(());
+    }
+    let bands_per_layer = if job.width * job.height >= 256 * 256 { worker_threads } else { 1 };
+    let band = block_rows.div_ceil(bands_per_layer).max(1);
+    let mut tasks = Vec::with_capacity(job.layers * bands_per_layer);
+    for (layer, out) in dst.chunks_mut(per_layer).take(job.layers).enumerate() {
+        let data = src.get(layer * job.layer_stride..).ok_or("layer outside the source")?;
+        for (i, rows) in out.chunks_mut(band * 4 * job.width * tb).enumerate() {
+            let first = i * band;
+            let height = (job.height - first * 4).min(band * 4);
+            let band_src = data.get(first * job.row_blocks * bb..).ok_or("band outside the source")?;
+            tasks.push(BandTask {
+                format: job.format,
+                src_ptr: band_src.as_ptr() as usize,
+                src_len: band_src.len(),
+                row_blocks: job.row_blocks,
+                rows_of_blocks: job.rows_of_blocks.saturating_sub(first),
+                dst_ptr: rows.as_mut_ptr() as usize,
+                dst_len: rows.len(),
+                width: job.width,
+                height,
+            });
+        }
+    }
+    if tasks.len() <= 1 {
+        for t in &tasks {
+            let band_src = slice(t.src_ptr as *const c_void, t.src_len);
+            let rows = slice_mut(t.dst_ptr as *mut c_void, t.dst_len);
+            let surface = Surface {
+                data: band_src,
+                row_blocks: t.row_blocks,
+                rows_of_blocks: t.rows_of_blocks,
+            };
+            etc_decode::decode_region(t.format, &surface, t.width, t.height, rows)?;
+        }
+        return Ok(());
+    }
+    let total = tasks.len();
+    let batch = Arc::new(DecodeBatch {
+        tasks,
+        next: AtomicUsize::new(0),
+        done: AtomicUsize::new(0),
+        first_err: Mutex::new(None),
+        finish_mu: Mutex::new(()),
+        finish_cv: Condvar::new(),
+    });
+    let pool = pool.expect("worker_threads > 1 guarantees pool");
+    {
+        let mut q = pool.queue.lock().unwrap_or_else(|e| e.into_inner());
+        q.push_back(Arc::clone(&batch));
+        pool.cv.notify_all();
+    }
+    process_batch(&batch);
+    {
+        let mut guard = batch.finish_mu.lock().unwrap_or_else(|e| e.into_inner());
+        while batch.done.load(Acquire) < total {
+            guard = batch.finish_cv.wait(guard).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+    {
+        let mut q = pool.queue.lock().unwrap_or_else(|e| e.into_inner());
+        q.retain(|b| !Arc::ptr_eq(b, &batch));
+    }
+    if let Some(e) = batch.first_err.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        return Err(e);
     }
     Ok(())
 }
@@ -986,12 +1152,55 @@ fn source_bytes(
     Ok(slice((ptr + (mem_offset - map_offset) as usize) as *const c_void, len))
 }
 
+fn copy_source_bytes(
+    mapped: &RwLock<HashMap<u64, (usize, u64, u64)>>,
+    memory: u64,
+    mem_offset: u64,
+    len: usize,
+    out: &mut Vec<u8>,
+) -> Result<(), String> {
+    let map = mapped.read().unwrap_or_else(|e| e.into_inner());
+    let src = source_bytes(&map, memory, mem_offset, len)?;
+    out.clear();
+    out.extend_from_slice(src);
+    Ok(())
+}
+
+fn select_staging_memory_type(memory_types: &[u32], type_bits: u32) -> Option<u32> {
+    let wanted = MEMORY_HOST_VISIBLE | MEMORY_HOST_COHERENT;
+    let pick = |require: u32, avoid: u32| {
+        memory_types
+            .iter()
+            .enumerate()
+            .find(|&(i, &f)| {
+                i < 32 && (type_bits & (1u32 << i)) != 0 && f & (wanted | require) == (wanted | require) && f & avoid == 0
+            })
+            .map(|(i, _)| i as u32)
+    };
+    // Prefer cached host RAM so sequential write-combined bursts aren't needed and
+    // any CPU readback stays off uncached WC pages.
+    pick(MEMORY_HOST_CACHED, MEMORY_DEVICE_LOCAL)
+        .or_else(|| pick(MEMORY_HOST_CACHED, 0))
+        .or_else(|| pick(0, MEMORY_DEVICE_LOCAL))
+        .or_else(|| pick(0, 0))
+}
+
 fn staging(dev: &Dev, cmd: &mut CmdState, len: u64) -> Result<(u64, u64, usize), String> {
     if let Some(c) = cmd.chunks.last_mut() {
         let at = c.used.div_ceil(STAGING_ALIGN) * STAGING_ALIGN;
         if at + len <= c.size {
             c.used = at + len;
             return Ok((c.buffer, at, c.mapped + at as usize));
+        }
+    }
+    {
+        let mut pool = dev.chunk_pool.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(idx) = pool.iter().rposition(|c| c.size >= len) {
+            let mut c = pool.swap_remove(idx);
+            c.used = len;
+            let res = (c.buffer, 0, c.mapped);
+            cmd.chunks.push(c);
+            return Ok(res);
         }
     }
     let size = len.max(STAGING_CHUNK);
@@ -1007,15 +1216,7 @@ fn staging(dev: &Dev, cmd: &mut CmdState, len: u64) -> Result<(u64, u64, usize),
     let mut req = [0u64; 3];
     (dev.buffer_requirements)(dev.device, buffer, &mut req);
     let bits = req[2] as u32;
-    let wanted = MEMORY_HOST_VISIBLE | MEMORY_HOST_COHERENT;
-    let pick = |avoid: u32| {
-        dev.memory_types
-            .iter()
-            .enumerate()
-            .find(|(i, &f)| bits & (1 << i) != 0 && f & wanted == wanted && f & avoid == 0)
-            .map(|(i, _)| i as u32)
-    };
-    let Some(type_index) = pick(MEMORY_DEVICE_LOCAL).or_else(|| pick(0)) else {
+    let Some(type_index) = select_staging_memory_type(&dev.memory_types, bits) else {
         (dev.destroy_buffer)(dev.device, buffer, std::ptr::null());
         return Err("no host-visible coherent memory type for staging".into());
     };
@@ -1041,10 +1242,28 @@ fn staging(dev: &Dev, cmd: &mut CmdState, len: u64) -> Result<(u64, u64, usize),
     Ok((buffer, 0, mapped as usize))
 }
 
-fn release_cmd(dev: &Dev, cmd: CmdState) {
+fn destroy_chunk(dev: &Dev, c: Chunk) {
+    (dev.destroy_buffer)(dev.device, c.buffer, std::ptr::null());
+    (dev.free_memory)(dev.device, c.memory, std::ptr::null());
+}
+
+fn destroy_cmd_chunks(dev: &Dev, cmd: CmdState) {
     for c in cmd.chunks {
-        (dev.destroy_buffer)(dev.device, c.buffer, std::ptr::null());
-        (dev.free_memory)(dev.device, c.memory, std::ptr::null());
+        destroy_chunk(dev, c);
+    }
+}
+
+fn release_cmd(dev: &Dev, cmd: CmdState) {
+    let mut pool = dev.chunk_pool.lock().unwrap_or_else(|e| e.into_inner());
+    let mut pooled_bytes: u64 = pool.iter().map(|c| c.size).sum();
+    for mut c in cmd.chunks {
+        if c.size <= MAX_POOLED_CHUNK_BYTES && pooled_bytes + c.size <= MAX_POOLED_STAGING_BYTES {
+            pooled_bytes += c.size;
+            c.used = 0;
+            pool.push(c);
+        } else {
+            destroy_chunk(dev, c);
+        }
     }
 }
 
@@ -1053,28 +1272,27 @@ fn release_cmds(cmds: &[usize]) {
         return;
     }
     let Some(dev) = active() else { return };
-    let mut released = Vec::new();
-    {
-        let mut st = state();
-        for c in cmds {
-            if let Some(s) = st.cmds.remove(c) {
-                released.push(s);
-            }
-        }
-    }
+    let released: Vec<Arc<Mutex<CmdState>>> = {
+        let mut cmds_map = state().cmds.lock().unwrap_or_else(|e| e.into_inner());
+        cmds.iter().filter_map(|c| cmds_map.remove(c)).collect()
+    };
     if released.is_empty() {
         return;
     }
     LIVE_CMDS.fetch_sub(released.len(), Relaxed);
-    let bytes: u64 = released.iter().flat_map(|c| c.chunks.iter()).map(|c| c.size).sum();
-    let regions: usize = released.iter().map(|c| c.pending.len()).sum();
+    let mut taken = Vec::with_capacity(released.len());
+    for cmd_arc in released {
+        taken.push(std::mem::take(&mut *cmd_arc.lock().unwrap_or_else(|e| e.into_inner())));
+    }
+    let bytes: u64 = taken.iter().flat_map(|c| c.chunks.iter()).map(|c| c.size).sum();
+    let regions: usize = taken.iter().map(|c| c.pending.len()).sum();
     trace(format_args!(
         "staging released: {} command buffer(s), {regions} region(s), {} KiB; {} still holding staging",
-        released.len(),
+        taken.len(),
         bytes / 1024,
         LIVE_CMDS.load(Relaxed)
     ));
-    for s in released {
+    for s in taken {
         release_cmd(dev, s);
     }
 }
@@ -1118,36 +1336,60 @@ fn emulate_copy(
     let src_len = (layers - 1) * layer_stride + last_layer;
     let dst_len = w * h * layers * fmt.texel_bytes();
 
-    let mut guard = state();
-    let st = &mut *guard;
-    let &(memory, bind_offset) =
-        st.buffers.get(&src_buffer).ok_or_else(|| format!("source buffer 0x{src_buffer:x} has no recorded binding"))?;
+    let st = state();
+    let &(memory, bind_offset) = st
+        .buffers
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&src_buffer)
+        .ok_or_else(|| format!("source buffer 0x{src_buffer:x} has no recorded binding"))?;
     let mem_offset = bind_offset + region.buffer_offset;
-    let entry = st.cmds.entry(cmd as usize).or_insert_with(|| {
-        LIVE_CMDS.fetch_add(1, Relaxed);
-        CmdState::default()
-    });
-    let (buffer, offset, dst) = staging(dev, entry, dst_len as u64)?;
-    let job = Job { format: fmt, row_blocks, rows_of_blocks, layer_stride, layers, width: w, height: h, dst, dst_len };
-    let note;
-    let (decoded, h64, note) = match source_bytes(&st.mapped, memory, mem_offset, src_len) {
-        Ok(bytes) => {
-            let t = std::time::Instant::now();
-            let hv = hash(bytes);
-            run_job(&job, bytes)?;
-            let us = t.elapsed().as_micros() as u64;
-            DECODE_US.fetch_add(us as usize, Relaxed);
-            note = format!("decoded at record in {us} us ({} ms total)", DECODE_US.load(Relaxed) / 1000);
-            (true, hv, note.as_str())
-        }
-        Err(e) => {
-            slice_mut(dst as *mut c_void, dst_len).fill(0);
-            unhandled(format_args!("source not readable at record time ({e}); will retry at submit"));
-            (false, 0, "deferred to submit")
-        }
+
+    std::thread_local! {
+        static SRC_BUF: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    let cmd_arc = {
+        let mut cmds = st.cmds.lock().unwrap_or_else(|e| e.into_inner());
+        Arc::clone(cmds.entry(cmd as usize).or_insert_with(|| {
+            LIVE_CMDS.fetch_add(1, Relaxed);
+            Arc::new(Mutex::new(CmdState::default()))
+        }))
     };
-    entry.pending.push(Pending { memory, mem_offset, len: src_len, hash: h64, decoded, job });
-    drop(guard);
+    let (buffer, offset, dst) = {
+        let mut cs = cmd_arc.lock().unwrap_or_else(|e| e.into_inner());
+        staging(dev, &mut cs, dst_len as u64)?
+    };
+    let job = Job { format: fmt, row_blocks, rows_of_blocks, layer_stride, layers, width: w, height: h, dst, dst_len };
+    let (decoded, h64, note) = SRC_BUF.with(|cell| -> Result<(bool, u64, std::borrow::Cow<'static, str>), String> {
+        let mut src_buf = cell.borrow_mut();
+        match copy_source_bytes(&st.mapped, memory, mem_offset, src_len, &mut src_buf) {
+            Ok(()) => {
+                let t = std::time::Instant::now();
+                let hv = hash(&src_buf);
+                run_job(&job, &src_buf)?;
+                let us = t.elapsed().as_micros() as u64;
+                DECODE_US.fetch_add(us as usize, Relaxed);
+                Ok((
+                    true,
+                    hv,
+                    std::borrow::Cow::Owned(format!(
+                        "decoded at record in {us} us ({} ms total)",
+                        DECODE_US.load(Relaxed) / 1000
+                    )),
+                ))
+            }
+            Err(e) => {
+                slice_mut(dst as *mut c_void, dst_len).fill(0);
+                unhandled(format_args!("source not readable at record time ({e}); will retry at submit"));
+                Ok((false, 0, std::borrow::Cow::Borrowed("deferred to submit")))
+            }
+        }
+    })?;
+    cmd_arc
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .pending
+        .push(Pending { memory, mem_offset, len: src_len, hash: h64, decoded, job });
     let out = BufferImageCopy { buffer_offset: offset, buffer_row_length: 0, buffer_image_height: 0, ..*region };
     (dev.copy_buffer_to_image)(cmd, buffer, image, layout, 1, &out as *const BufferImageCopy as *const c_void);
     glcount::ETC_REGION_DECODED.fetch_add(1, Relaxed);
@@ -1376,7 +1618,7 @@ extern "C" fn bind_buffer_memory(device: *mut c_void, buffer: u64, memory: u64, 
     };
     let rc = f(device, buffer, memory, offset);
     if rc == VK_SUCCESS && active_device(device as usize).is_some() {
-        state().buffers.insert(buffer, (memory, offset));
+        state().buffers.write().unwrap_or_else(|e| e.into_inner()).insert(buffer, (memory, offset));
     }
     rc
 }
@@ -1388,10 +1630,10 @@ extern "C" fn bind_buffer_memory2(device: *mut c_void, count: u32, infos: *const
     };
     let rc = f(device, count, infos);
     if rc == VK_SUCCESS && !infos.is_null() && active_device(device as usize).is_some() {
-        let mut st = state();
+        let mut buffers = state().buffers.write().unwrap_or_else(|e| e.into_inner());
         for i in 0..count as usize {
             let base = (infos as *const u8).wrapping_add(i * 40) as *const c_void;
-            st.buffers.insert(rd(base, 16), (rd(base, 24), rd(base, 32)));
+            buffers.insert(rd(base, 16), (rd(base, 24), rd(base, 32)));
         }
     }
     rc
@@ -1399,7 +1641,7 @@ extern "C" fn bind_buffer_memory2(device: *mut c_void, count: u32, infos: *const
 
 extern "C" fn destroy_buffer(device: *mut c_void, buffer: u64, alloc: *const c_void) {
     if active_device(device as usize).is_some() {
-        state().buffers.remove(&buffer);
+        state().buffers.write().unwrap_or_else(|e| e.into_inner()).remove(&buffer);
     }
     if let Some(f) = as_fn::<extern "C" fn(*mut c_void, u64, *const c_void)>(H_DESTROY_BUFFER.load(Relaxed)) {
         f(device, buffer, alloc);
@@ -1422,7 +1664,7 @@ extern "C" fn map_memory(
     let rc = f(device, memory, offset, size, flags, out);
     if rc == VK_SUCCESS && !out.is_null() && active_device(device as usize).is_some() {
         let p: usize = rd(out as *const c_void, 0);
-        state().mapped.insert(memory, (p, offset, size));
+        state().mapped.write().unwrap_or_else(|e| e.into_inner()).insert(memory, (p, offset, size));
     }
     rc
 }
@@ -1436,14 +1678,14 @@ extern "C" fn map_memory2(device: *mut c_void, info: *const c_void, out: *mut *m
     let rc = f(device, info, out);
     if rc == VK_SUCCESS && !info.is_null() && !out.is_null() && active_device(device as usize).is_some() {
         let p: usize = rd(out as *const c_void, 0);
-        state().mapped.insert(rd(info, 24), (p, rd(info, 32), rd(info, 40)));
+        state().mapped.write().unwrap_or_else(|e| e.into_inner()).insert(rd(info, 24), (p, rd(info, 32), rd(info, 40)));
     }
     rc
 }
 
 extern "C" fn unmap_memory(device: *mut c_void, memory: u64) {
     if active_device(device as usize).is_some() {
-        state().mapped.remove(&memory);
+        state().mapped.write().unwrap_or_else(|e| e.into_inner()).remove(&memory);
     }
     if let Some(f) = as_fn::<extern "C" fn(*mut c_void, u64)>(H_UNMAP_MEMORY.load(Relaxed)) {
         f(device, memory);
@@ -1452,7 +1694,7 @@ extern "C" fn unmap_memory(device: *mut c_void, memory: u64) {
 
 extern "C" fn free_memory(device: *mut c_void, memory: u64, alloc: *const c_void) {
     if active_device(device as usize).is_some() {
-        state().mapped.remove(&memory);
+        state().mapped.write().unwrap_or_else(|e| e.into_inner()).remove(&memory);
     }
     if let Some(f) = as_fn::<extern "C" fn(*mut c_void, u64, *const c_void)>(H_FREE_MEMORY.load(Relaxed)) {
         f(device, memory, alloc);
@@ -1463,15 +1705,24 @@ fn check_pending(cmds: impl Iterator<Item = usize>) {
     if LIVE_CMDS.load(Relaxed) == 0 {
         return;
     }
-    let mut st = state();
-    let st = &mut *st;
+    let st = state();
+    let cmd_arcs: Vec<Arc<Mutex<CmdState>>> = {
+        let map = st.cmds.lock().unwrap_or_else(|e| e.into_inner());
+        cmds.filter_map(|c| map.get(&c).cloned()).collect()
+    };
+    if cmd_arcs.is_empty() {
+        return;
+    }
     let (mut same, mut gone) = (0usize, 0usize);
-    for c in cmds {
-        let Some(cs) = st.cmds.get_mut(&c) else { continue };
-        for p in &mut cs.pending {
-            let bytes = match source_bytes(&st.mapped, p.memory, p.mem_offset, p.len) {
-                Ok(b) => b,
-                Err(e) => {
+    std::thread_local! {
+        static SUBMIT_BUF: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    SUBMIT_BUF.with(|cell| {
+        let mut src_buf = cell.borrow_mut();
+        for cmd_arc in cmd_arcs {
+            let mut cs = cmd_arc.lock().unwrap_or_else(|e| e.into_inner());
+            for p in &mut cs.pending {
+                if let Err(e) = copy_source_bytes(&st.mapped, p.memory, p.mem_offset, p.len, &mut src_buf) {
                     gone += 1;
                     if !p.decoded {
                         unhandled(format_args!("submit: deferred ETC region still unreadable ({e}); texels stay zero"));
@@ -1479,31 +1730,31 @@ fn check_pending(cmds: impl Iterator<Item = usize>) {
                     }
                     continue;
                 }
-            };
-            let h = hash(bytes);
-            if p.decoded && h == p.hash {
-                same += 1;
-                continue;
-            }
-            match run_job(&p.job, bytes) {
-                Ok(()) => {
-                    if p.decoded {
-                        glcount::ETC_LATE_WRITE.fetch_add(1, Relaxed);
-                    }
-                    trace(format_args!(
-                        "submit: ETC region re-decoded ({}), mem 0x{:x}+{} {} B",
-                        if p.decoded { "source changed after recording" } else { "deferred at record" },
-                        p.memory,
-                        p.mem_offset,
-                        p.len
-                    ));
-                    p.decoded = true;
-                    p.hash = h;
+                let h = hash(&src_buf);
+                if p.decoded && h == p.hash {
+                    same += 1;
+                    continue;
                 }
-                Err(e) => unhandled(format_args!("submit: decode failed: {e}")),
+                match run_job(&p.job, &src_buf) {
+                    Ok(()) => {
+                        if p.decoded {
+                            glcount::ETC_LATE_WRITE.fetch_add(1, Relaxed);
+                        }
+                        trace(format_args!(
+                            "submit: ETC region re-decoded ({}), mem 0x{:x}+{} {} B",
+                            if p.decoded { "source changed after recording" } else { "deferred at record" },
+                            p.memory,
+                            p.mem_offset,
+                            p.len
+                        ));
+                        p.decoded = true;
+                        p.hash = h;
+                    }
+                    Err(e) => unhandled(format_args!("submit: decode failed: {e}")),
+                }
             }
         }
-    }
+    });
     if same + gone > 0 {
         trace(format_args!(
             "submit: {same} ETC region(s) verified unchanged since recording, {gone} whose source was no longer mapped"
@@ -1559,9 +1810,9 @@ extern "C" fn allocate_command_buffers(device: *mut c_void, info: *const c_void,
     if rc == VK_SUCCESS && !info.is_null() && !out.is_null() && active_device(device as usize).is_some() {
         let pool: u64 = rd(info, 16);
         let n: u32 = rd(info, 28);
-        let mut st = state();
+        let mut cmd_pool = state().cmd_pool.lock().unwrap_or_else(|e| e.into_inner());
         for i in 0..n as usize {
-            st.cmd_pool.insert(rd(out as *const c_void, i * 8), pool);
+            cmd_pool.insert(rd(out as *const c_void, i * 8), pool);
         }
     }
     rc
@@ -1592,20 +1843,20 @@ extern "C" fn free_command_buffers(device: *mut c_void, pool: u64, count: u32, c
     if !cmds.is_null() && active_device(device as usize).is_some() {
         let list: Vec<usize> = (0..count as usize).map(|i| rd(cmds as *const c_void, i * 8)).collect();
         release_cmds(&list);
-        let mut st = state();
+        let mut cmd_pool = state().cmd_pool.lock().unwrap_or_else(|e| e.into_inner());
         for c in &list {
-            st.cmd_pool.remove(c);
+            cmd_pool.remove(c);
         }
     }
     f(device, pool, count, cmds);
 }
 
 fn cmds_of_pool(pool: u64, forget: bool) -> Vec<usize> {
-    let mut st = state();
-    let list: Vec<usize> = st.cmd_pool.iter().filter(|(_, &p)| p == pool).map(|(&c, _)| c).collect();
+    let mut cmd_pool = state().cmd_pool.lock().unwrap_or_else(|e| e.into_inner());
+    let list: Vec<usize> = cmd_pool.iter().filter(|(_, &p)| p == pool).map(|(&c, _)| c).collect();
     if forget {
         for c in &list {
-            st.cmd_pool.remove(c);
+            cmd_pool.remove(c);
         }
     }
     list
@@ -1878,5 +2129,52 @@ mod tests {
         data[4098] = 7;
         data[0] = 6;
         assert_ne!(before, hash(&data));
+    }
+
+    #[test]
+    fn staging_memory_type_prefers_host_cached_over_uncached_wc_and_device_local() {
+        let radv_polaris = [
+            MEMORY_DEVICE_LOCAL,
+            MEMORY_DEVICE_LOCAL,
+            MEMORY_HOST_VISIBLE | MEMORY_HOST_COHERENT,
+            MEMORY_DEVICE_LOCAL | MEMORY_HOST_VISIBLE | MEMORY_HOST_COHERENT,
+            MEMORY_DEVICE_LOCAL | MEMORY_HOST_VISIBLE | MEMORY_HOST_COHERENT,
+            MEMORY_HOST_VISIBLE | MEMORY_HOST_COHERENT | MEMORY_HOST_CACHED,
+            MEMORY_HOST_VISIBLE | MEMORY_HOST_COHERENT | MEMORY_HOST_CACHED,
+        ];
+        assert_eq!(select_staging_memory_type(&radv_polaris, 0b111_1111), Some(5));
+        assert_eq!(select_staging_memory_type(&radv_polaris, 0b101_1111), Some(6));
+        assert_eq!(select_staging_memory_type(&radv_polaris, 0b001_1111), Some(2));
+        assert_eq!(select_staging_memory_type(&radv_polaris, 0b001_1000), Some(3));
+        assert_eq!(select_staging_memory_type(&radv_polaris, 0b000_0011), None);
+    }
+
+    #[test]
+    fn parallel_run_job_matches_single_threaded_decode() {
+        let w = 256usize;
+        let h = 256usize;
+        let blocks = (w / 4) * (h / 4);
+        let mut src = vec![0u8; blocks * 16];
+        for (i, b) in src.iter_mut().enumerate() {
+            *b = ((i * 73) ^ (i >> 3)) as u8;
+        }
+        let mut expected = vec![0u8; w * h * 4];
+        let surface = Surface { data: &src, row_blocks: w / 4, rows_of_blocks: h / 4 };
+        etc_decode::decode_region(EtcFormat::Rgba8, &surface, w, h, &mut expected).unwrap();
+
+        let mut actual = vec![0u8; w * h * 4];
+        let job = Job {
+            format: EtcFormat::Rgba8,
+            row_blocks: w / 4,
+            rows_of_blocks: h / 4,
+            layer_stride: src.len(),
+            layers: 1,
+            width: w,
+            height: h,
+            dst: actual.as_mut_ptr() as usize,
+            dst_len: actual.len(),
+        };
+        run_job(&job, &src).unwrap();
+        assert_eq!(actual, expected);
     }
 }
