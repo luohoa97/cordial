@@ -466,6 +466,10 @@ pub struct WindowRequest {
     /// happen before a value reaches a `Set-Cookie` header; this field only
     /// carries the already-checked result.
     pub roblox_session_cookie: Option<String>,
+    /// `dark`, `light` or `system`, for the site's own `RBXThemeOverride`
+    /// cookie. The site otherwise keeps its theme in local storage, which this
+    /// window starts without, so every page opened light whatever Roblox used.
+    pub theme: Option<&'static str>,
     /// The `User-Agent` this window's `WebKitWebView` should send, or `None`
     /// to leave WebKitGTK's own default in place.
     ///
@@ -535,6 +539,17 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
                 }
             });
         }
+    }
+
+    if let (Some(theme), Some(cookies)) = (request.theme, network_session.cookie_manager()) {
+        // Not `HttpOnly`: the page's own script is what reads it.
+        let mut cookie = webkit6::soup::Cookie::new("RBXThemeOverride", theme, ".roblox.com", "/", -1);
+        cookie.set_secure(true);
+        cookies.add_cookie(&cookie, gtk4::gio::Cancellable::NONE, |result| {
+            if let Err(e) = result {
+                eprintln!("[webview] could not set the page theme: {e}");
+            }
+        });
     }
 
     // Registered unconditionally, whatever `policy` said about the opening

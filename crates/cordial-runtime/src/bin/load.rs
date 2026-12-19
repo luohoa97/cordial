@@ -1422,7 +1422,12 @@ fn install_webview_presenter() {
             // round trip. See `webview::roblox_session_cookie`'s own doc.
             let cookie =
                 cordial_runtime::webview::roblox_session_cookie(&cordial_runtime::profile::active());
-            let shell_request = cordial_runtime::webview::to_shell_request(&request, cookie);
+            let app_storage = cordial_runtime::profile::engine_data()
+                .join("files/appData/LocalStorage/appStorage.json");
+            let theme = cordial_runtime::webview::page_theme(
+                &std::fs::read_to_string(app_storage).unwrap_or_default(),
+            );
+            let shell_request = cordial_runtime::webview::to_shell_request(&request, cookie, theme);
             match cordial_shell::webview::open(window.window(), &shell_request) {
                 Some(dialog) => {
                     println!("[webview] presented an openWindow request");

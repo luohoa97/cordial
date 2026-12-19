@@ -1585,6 +1585,7 @@ pub fn connected() -> Option<bool> {
 pub fn to_shell_request(
     request: &OpenWindowRequest,
     roblox_session_cookie: Option<String>,
+    theme: &'static str,
 ) -> cordial_shell::webview::WindowRequest {
     cordial_shell::webview::WindowRequest {
         url: request.url.clone(),
@@ -1593,6 +1594,7 @@ pub fn to_shell_request(
         show_domain_as_title: request.show_domain_as_title,
         back_button_visible: request.back_button_visible,
         roblox_session_cookie,
+        theme: Some(theme),
         // Same string `setWebviewUserAgent` gives the engine (see
         // `load.rs`'s call, wired beside the other `NativeGLInterface`
         // natives) -- one source of truth in `user_agent()` above, so the
@@ -1604,6 +1606,27 @@ pub fn to_shell_request(
         // The one exception is a window that has to run with the native
         // bridge, which gets the Android hybrid shape of the same identity.
         user_agent: window_user_agent(request.native_bridge, user_agent()),
+    }
+}
+
+/// The theme a web window should use, from the text of Roblox's own
+/// `appStorage.json`: the Mode chosen on this device for the signed-in account,
+/// else the account's theme, else whatever the desktop uses.
+///
+/// Derived from mocktail's `ReadRobloxThemeCache`
+/// (`src/runtime/platform_cache_migration.cc`), Copyright 2026 komaruworld,
+/// Apache-2.0. It does not know the `system` pair, which is what Mode "System"
+/// saves.
+pub fn page_theme(app_storage: &str) -> &'static str {
+    use serde_json::Value;
+    let saved: Value = serde_json::from_str(app_storage).unwrap_or_default();
+    let modes: Value =
+        saved["DeviceLevelTheme"].as_str().and_then(|m| serde_json::from_str(m).ok()).unwrap_or_default();
+    let mode = saved["UserId"].as_str().and_then(|id| modes[id].as_str());
+    match mode.or(saved["AuthenticatedTheme"].as_str()) {
+        Some("dark" | "systemDark") => "dark",
+        Some("light" | "systemLight") => "light",
+        _ => "system",
     }
 }
 
@@ -2046,6 +2069,18 @@ mod tests {
         let outcome = dispatch_app_bridge(OPEN_CAPTCHA_VIEW, "garbage", |_| called = true);
         assert!(matches!(outcome, AppBridgeOutcome::Refused(_)), "{outcome:?}");
         assert!(!called);
+    }
+
+    #[test]
+    fn a_web_window_uses_the_mode_saved_for_the_signed_in_account() {
+        let saved = |mode: &str| {
+            format!(r#"{{"UserId":"7","AuthenticatedTheme":"dark","DeviceLevelTheme":"{{\"8\":\"dark\",\"7\":\"{mode}\"}}"}}"#)
+        };
+        assert_eq!(page_theme(&saved("light")), "light");
+        assert_eq!(page_theme(&saved("systemLight")), "light");
+        assert_eq!(page_theme(&saved("systemDark")), "dark");
+        assert_eq!(page_theme(r#"{"UserId":"7","AuthenticatedTheme":"dark"}"#), "dark");
+        assert_eq!(page_theme("not json"), "system");
     }
 
     #[test]
