@@ -93,7 +93,18 @@ pub enum Arch {
     Aarch64,
 }
 
+/// The architectures the fork's releases actually carry an AppImage for. The
+/// CI can build both, but the fork's Actions are off and the cloud builds are
+/// x86_64 only, so aarch64 is not here until a release ships one. Adding it is
+/// the whole change that turns Cordial (rosemary) on for ARM hosts.
+pub const PUBLISHED: &[Arch] = &[Arch::X86_64];
+
 impl Arch {
+    /// Whether releases carry a build for this architecture.
+    pub fn published(self) -> bool {
+        PUBLISHED.contains(&self)
+    }
+
     pub fn host() -> Option<Arch> {
         match std::env::consts::ARCH {
             "x86_64" => Some(Arch::X86_64),
@@ -355,10 +366,17 @@ pub fn present_now() -> Option<PathBuf> {
     present(std::env::var_os("CORDIAL_ROSEMARY").map(PathBuf::from).as_deref(), std::env::var_os("PATH").as_ref())
 }
 
-/// Whether Cordial would download Rosemary when asked: the host is one the CI
-/// builds for and the user has not pinned `CORDIAL_ROSEMARY` to something.
+/// Whether Cordial would download Rosemary when asked: releases carry a build
+/// for this host and the user has not pinned `CORDIAL_ROSEMARY` to something.
 pub fn fetchable() -> bool {
-    Arch::host().is_some() && std::env::var_os("CORDIAL_ROSEMARY").is_none_or(|v| v.is_empty())
+    Arch::host().is_some_and(Arch::published) && std::env::var_os("CORDIAL_ROSEMARY").is_none_or(|v| v.is_empty())
+}
+
+/// Why Rosemary cannot be downloaded for this host, when the reason is that no
+/// release carries a build for its architecture. `None` on a host that has one
+/// and on one Cordial does not know the architecture of.
+pub fn unpublished_host() -> Option<Arch> {
+    Arch::host().filter(|a| !a.published())
 }
 
 // ---- the release ---------------------------------------------------------------
@@ -756,6 +774,11 @@ fn kept(root: &Path, version: &str, offline: bool) -> Result<Installed, Rosemary
 /// [`ensure`] with the pinned repository and the real network: what the shell's
 /// download job runs when no Rosemary is present.
 pub fn ensure_live(cancel: &Cancel, progress: &mut dyn FnMut(Progress)) -> Result<Installed, String> {
+    // Refused before any request: an unpublished architecture would otherwise
+    // list the releases only to report that none of them has an asset.
+    if let Some(arch) = unpublished_host() {
+        return Err(RosemaryError::NoAsset { arch: arch.name(), tag: "any release".into() }.to_string());
+    }
     let repo = repo()?;
     ensure(&root(), &repo, &Http { quick: false }, cancel, progress).map_err(|e| e.to_string())
 }

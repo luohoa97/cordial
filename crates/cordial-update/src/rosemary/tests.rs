@@ -468,3 +468,21 @@ fn nothing_managed_installed_means_no_check() {
     assert!(matches!(update(&root, &net, t0()), Update::Skipped));
     assert!(net.asked.borrow().is_empty());
 }
+
+#[test]
+fn only_architectures_a_release_carries_are_published() {
+    assert!(Arch::X86_64.published());
+    assert!(!Arch::Aarch64.published());
+}
+
+#[test]
+fn an_unpublished_host_is_neither_fetchable_nor_unknown() {
+    // Whatever the host is, the two answers must agree.
+    match Arch::host() {
+        Some(a) if !a.published() => {
+            assert!(!fetchable());
+            assert_eq!(unpublished_host(), Some(a));
+        }
+        _ => assert_eq!(unpublished_host(), None),
+    }
+}

@@ -222,7 +222,8 @@ fn add_appearance_groups(page: &adw::PreferencesPage, config: Rc<RefCell<ShellCo
     // next to the shell and a Rosemary on PATH or in CORDIAL_ROSEMARY. A row that
     // offered a runtime Play would then refuse is worse than no row. The stored
     // value is applied at the next Play, and anything unknown falls back to Android.
-    if crate::launch::rosemary_launchable() || cordial_shell::vr::HOST_SUPPORTED {
+    let rosemary_unavailable = crate::launch::rosemary_unavailable_reason();
+    if crate::launch::rosemary_launchable() || rosemary_unavailable.is_some() || cordial_shell::vr::HOST_SUPPORTED {
         let runtime_group = adw::PreferencesGroup::builder().title("Runtime").build();
         // (stored value, label), in combo order. Android is stored as nothing.
         // A runtime is listed only when it can run here.
@@ -271,6 +272,15 @@ fn add_appearance_groups(page: &adw::PreferencesPage, config: Rc<RefCell<ShellCo
             });
         }
         runtime_group.add(&runtime_row);
+        // Listed but not selectable: a runtime that is missing for a reason
+        // the user can do nothing about is said so, rather than left out and
+        // asked about in Discord. The combo cannot grey one entry, so it is a
+        // row of its own.
+        if let Some(reason) = &rosemary_unavailable {
+            runtime_group.add(
+                &adw::ActionRow::builder().title("Cordial (rosemary, experimental)").subtitle(reason.as_str()).sensitive(false).build(),
+            );
+        }
         page.add(&runtime_group);
     }
 
@@ -3381,7 +3391,7 @@ pub fn build_preferences_window(
     config: Rc<RefCell<ShellConfig>>,
     config_path: Rc<PathBuf>,
 ) -> adw::PreferencesDialog {
-    let runtime_at_open = config.borrow().game_runtime.clone();
+    let runtime_at_open = crate::launch::effective_runtime(config.borrow().game_runtime.as_deref()).map(str::to_string);
     let window = adw::PreferencesDialog::builder()
         .title("Settings")
         .search_enabled(false)

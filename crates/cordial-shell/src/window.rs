@@ -1124,7 +1124,7 @@ fn launch_now_tracked(
                 );
             }
             window.present();
-            let rosemary = config.borrow().game_runtime.as_deref() == Some("rosemary");
+            let rosemary = crate::launch::effective_runtime(config.borrow().game_runtime.as_deref()) == Some("rosemary");
             let window = window.clone();
             let config = config.clone();
             let join = join.clone();
@@ -1228,7 +1228,7 @@ fn try_launch_tracked(
     // its own runtime. Never a download from the button; with nothing kept the
     // answer points at the Version page, where the download has progress and a
     // cancel.
-    if config.borrow().game_runtime.as_deref() == Some("rosemary") {
+    if crate::launch::effective_runtime(config.borrow().game_runtime.as_deref()) == Some("rosemary") {
         // No Rosemary to run it is the same answer as no build: the first-run
         // screen's download fetches both (ADR-068). Not when the user pinned
         // CORDIAL_ROSEMARY to a missing file: nothing would fetch, so the

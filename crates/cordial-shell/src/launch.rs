@@ -633,6 +633,32 @@ fn session_binary_path() -> Option<PathBuf> {
     std::env::var_os("PATH").and_then(|path| std::env::split_paths(&path).map(|d| d.join(NAME)).find(|c| c.is_file()))
 }
 
+/// The reason Cordial (rosemary) is shown greyed out instead of offered: its
+/// runtime is here but no release carries a Rosemary for this CPU, and the user
+/// has none of their own. Driven by the architectures the releases publish, so
+/// it disappears on its own once an aarch64 build ships.
+pub fn rosemary_unavailable_reason() -> Option<String> {
+    let arch = cordial_update::rosemary::unpublished_host()?;
+    if rosemary_runtime_path().is_err() || cordial_update::rosemary::present_now().is_some() {
+        return None;
+    }
+    let family = match arch {
+        cordial_update::rosemary::Arch::Aarch64 => "ARM",
+        cordial_update::rosemary::Arch::X86_64 => "x86-64",
+    };
+    Some(format!("Not available on {family} yet: there are no {} Rosemary builds.", arch.name()))
+}
+
+/// What Play and the picker treat the stored runtime as: a Cordial (rosemary)
+/// choice made where it cannot run (a config copied from an x86_64 machine)
+/// means Cordial (android), without rewriting the saved choice.
+pub fn effective_runtime(stored: Option<&str>) -> Option<&str> {
+    match stored {
+        Some("rosemary") if rosemary_unavailable_reason().is_some() => None,
+        other => other,
+    }
+}
+
 /// Whether Cordial (rosemary) can be started here: its runtime is installed and
 /// there is a Rosemary to run, or Cordial can download one (ADR-068). A Rosemary
 /// is the managed copy, one on `PATH`, or the file `CORDIAL_ROSEMARY` names.
