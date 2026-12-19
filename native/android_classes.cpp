@@ -12,6 +12,7 @@
 // one class reveals the next. See docs/analysis/observed-java-surface.md.
 
 #include <jnivm.h>
+#include "quote_interface.h"
 
 #include <cstdio>
 #include <sys/stat.h>
@@ -2209,6 +2210,7 @@ extern "C" void cordial_register_android_classes(void* env_ptr) {
         return;
     }
     cordial::StringBridge::Register(env);
+    cordial::register_quote_interface(env);
     cordial::DeviceStaticParams::Register(env);
     cordial::NativeTextBoxInfo::Register(env);
     cordial::NativeGLJavaInterface::Register(env);

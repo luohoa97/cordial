@@ -379,7 +379,7 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../third_party/libjnivm
 # (see its own header comment), so the Java audio surface builds identically
 # either way and reports an honestly empty device list on a tree that has no
 # backend behind it.
-add_library(cordial_jni_shim STATIC jni_shim.cpp android_classes.cpp game_activity.cpp init_params.cpp accessibility.cpp cookies.cpp audio_classes.cpp deeplink.cpp clipboard.cpp permissions_transport.cpp local_storage.cpp legacy_stdio.cpp platform_classes.cpp battery.cpp unanswered_classes.cpp)
+add_library(cordial_jni_shim STATIC jni_shim.cpp android_classes.cpp game_activity.cpp init_params.cpp accessibility.cpp cookies.cpp audio_classes.cpp deeplink.cpp clipboard.cpp permissions_transport.cpp local_storage.cpp legacy_stdio.cpp platform_classes.cpp battery.cpp unanswered_classes.cpp quote_interface.cpp)
 target_link_libraries(cordial_jni_shim PUBLIC jnivm)
 
 add_executable(cordial_permissions_transport_test EXCLUDE_FROM_ALL
@@ -391,5 +391,14 @@ add_custom_command(TARGET cordial_permissions_transport_test POST_BUILD
   COMMAND cordial_permissions_transport_test
   COMMENT "Running PermissionsProtocol response transport checks")
 add_dependencies(cordial_jni_shim cordial_permissions_transport_test)
+
+add_executable(cordial_quote_interface_test EXCLUDE_FROM_ALL
+  quote_interface.cpp quote_interface_test.cpp)
+target_compile_options(cordial_quote_interface_test PRIVATE -UNDEBUG)
+target_link_libraries(cordial_quote_interface_test PRIVATE jnivm)
+add_custom_command(TARGET cordial_quote_interface_test POST_BUILD
+  COMMAND cordial_quote_interface_test
+  COMMENT "Running NativeQuoteInterface reply checks")
+add_dependencies(cordial_jni_shim cordial_quote_interface_test)
 
 install(TARGETS cordial_jni_shim jnivm logger ARCHIVE DESTINATION lib)
