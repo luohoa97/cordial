@@ -158,6 +158,12 @@ fn tee(source: impl std::io::Read + Send + 'static, to_stderr: bool, server: Arc
             match seen {
                 Some(Observed::Joined(joined, session)) => server.publish_game_joined(joined, session),
                 Some(Observed::Left(left)) => server.publish_game_left(left),
+                // The shared autostart plumbing starts Cordial, not Rosemary,
+                // so the user's settings and plugins apply at the next login.
+                Some(Observed::LoginItem(enabled)) => match cordial_autostart::set(enabled) {
+                    Ok(done) => eprintln!("cordial-rosemary: launch on login {}: {done}", if enabled { "on" } else { "off" }),
+                    Err(why) => eprintln!("cordial-rosemary: launch on login could not be turned {}: {why}", if enabled { "on" } else { "off" }),
+                },
                 None => {}
             }
             raw.clear();
