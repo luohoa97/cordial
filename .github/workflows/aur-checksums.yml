@@ -1,0 +1,109 @@
+# Open a pull request that fills in the AUR checksums once a release's
+# packages exist.
+#
+# packaging/aur/PUBLISHING.md asked for this to be done by hand in a second
+# commit, and cordial-bin sat on 0.35.3 after 0.35.4 shipped because nobody did
+# it. cordial-bin cannot be written before the release (its checksum is of a
+# file the release builds), so this runs after "Native packages" finishes on a
+# tag and proposes the bump. It does not push to the AUR: that needs a
+# maintainer's SSH key, and stays manual.
+#
+# INFERRED: written without being run. The checksum method for the cordial
+# recipe (sha256 of `git archive`) was checked against v0.35.3's recorded
+# value; the PR step needs "Allow GitHub Actions to create pull requests".
+name: AUR checksums
+
+on:
+  workflow_run:
+    workflows: ['Native packages']
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to fill checksums for, e.g. v0.36.0'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  checksums:
+    name: Propose the AUR checksum bump
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       startsWith(github.event.workflow_run.head_branch, 'v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Work out which tag this is
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          RUN_TAG: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+          tag="${INPUT_TAG:-$RUN_TAG}"
+          case "$tag" in v[0-9]*) ;; *) echo "::error::'$tag' is not a version tag"; exit 1 ;; esac
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Rewrite both recipes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          # What the release page says it holds, so a replaced file is caught.
+          bin_sum=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" \
+            --jq '.assets[] | select(.name == "cordial-'"$VERSION"'-1-x86_64.pkg.tar.zst") | .digest' \
+            | sed 's/^sha256://')
+          [ -n "$bin_sum" ] || { echo "::error::no Arch package on $TAG yet"; exit 1; }
+          # makepkg's checksum for a git source is that of the tagged tree.
+          src_sum=$(git archive --format=tar "$TAG" | sha256sum | cut -d' ' -f1)
+
+          cd packaging/aur
+          sed -i "s/^pkgver=.*/pkgver=$VERSION/; s/^pkgrel=.*/pkgrel=1/; s/^sha256sums=('[0-9a-f]*'\$/sha256sums=('$bin_sum')/" cordial-bin/PKGBUILD
+          sed -i "s/^pkgver=.*/pkgver=$VERSION/; s/^sha256sums=('[0-9a-f]\{64\}'/sha256sums=('$src_sum'/" cordial/PKGBUILD
+          grep -q "$bin_sum" cordial-bin/PKGBUILD
+          grep -q "$src_sum" cordial/PKGBUILD
+
+      - name: Regenerate .SRCINFO on Arch
+        env:
+          WORKSPACE: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$WORKSPACE":/w archlinux:base-devel bash -ec '
+            useradd -m builder
+            chown -R builder /w
+            for p in cordial cordial-bin; do
+              su builder -c "cd /w/packaging/aur/$p && makepkg --printsrcinfo > .SRCINFO"
+            done
+            chown -R "$(stat -c %u /w)":"$(stat -c %g /w)" /w'
+
+      - name: Open the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet; then echo "Checksums already current."; exit 0; fi
+          branch="aur-checksums-$VERSION"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$branch"
+          git commit -am "AUR: checksums for $VERSION"
+          git push origin "$branch"
+          gh pr create --base main --head "$branch" \
+            --title "AUR: checksums for $VERSION" \
+            --body "Fills in the cordial and cordial-bin checksums for $TAG once its packages exist. Pushing to the AUR is still manual: packaging/aur/PUBLISHING.md."
