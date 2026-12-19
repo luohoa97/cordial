@@ -3535,9 +3535,9 @@ impl WaylandWindow {
                 LOCK_WANTED_BEFORE_RIGHT_DRAG.store(false, Ordering::Release);
                 SHIFT_DURING_RIGHT_DRAG.store(false, Ordering::Release);
             }
-            self.sync_pointer_lock();
+            self.sync_pointer_lock_inner(true);
         } else if android_button == super::input::BUTTON_TERTIARY {
-            self.sync_pointer_lock();
+            self.sync_pointer_lock_inner(true);
         }
     }
 
