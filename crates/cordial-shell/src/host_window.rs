@@ -23,6 +23,34 @@ use libadwaita::prelude::*;
 use std::ffi::c_void;
 use std::time::{Duration, Instant};
 
+/// Whether GTK's built-in Inspector (`Ctrl+Shift+I` / `Ctrl+Shift+D`) should be
+/// suppressed for Cordial windows, overridable via `CORDIAL_GTK_INSPECTOR=1`.
+pub fn should_disable_gtk_inspector(allow_env: Option<&str>) -> bool {
+    !allow_env.is_some_and(|v| !v.trim().is_empty() && v.trim() != "0")
+}
+
+/// Disable GTK's built-in interactive Inspector (`Ctrl+Shift+I` / `Ctrl+Shift+D`)
+/// on `window` so gameplay/chat shortcuts cannot open a debugger overlay.
+pub fn disable_gtk_inspector(window: &impl IsA<gtk::Window>) {
+    static ALLOW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let allow = *ALLOW.get_or_init(|| {
+        let env = std::env::var("CORDIAL_GTK_INSPECTOR").ok();
+        !should_disable_gtk_inspector(env.as_deref())
+    });
+    if allow {
+        return;
+    }
+    gtk::Window::set_interactive_debugging(false);
+    window.connect_enable_debugging(|win, _| {
+        // `GtkWindow::enable-debugging` is RUN_LAST without true-handled
+        // accumulation, so returning `true` alone still lets GTK's default class
+        // handler open `GtkInspectorWindow`; stop emission explicitly.
+        glib::signal_stop_emission_by_name(win, "enable-debugging");
+        gtk::Window::set_interactive_debugging(false);
+        true
+    });
+}
+
 /// The `xdg_toplevel` app_id this window carries, and X11's `WM_CLASS` before
 /// it. Must keep matching `StartupWMClass` in
 /// `packaging/io.github.luohoa97.Cordial.desktop` for the reasons in ADR-009 — GNOME
@@ -1111,6 +1139,7 @@ impl HostWindow {
             .default_height(h)
             .content(&toolbar)
             .build();
+        disable_gtk_inspector(&window);
         // Tells the launcher's startup watchdog that there is nothing to
         // report. Harmless in `cordial-run`, which never arms it.
         window.connect_map(|_| crate::startup_watch::mapped());
@@ -2969,5 +2998,28 @@ mod tests {
         let on = (anchor_height(true), anchor_height(false));
         assert_eq!(off, (0, 0));
         assert_eq!(on, (0, 1));
+    }
+
+    #[test]
+    fn gtk_inspector_is_disabled_unless_explicitly_requested() {
+        assert!(should_disable_gtk_inspector(None));
+        assert!(should_disable_gtk_inspector(Some("")));
+        assert!(should_disable_gtk_inspector(Some("0")));
+        assert!(!should_disable_gtk_inspector(Some("1")));
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run alone"]
+    fn enable_debugging_signal_is_suppressed_by_default() {
+        adw::init().unwrap();
+        let window = adw::Window::new();
+        disable_gtk_inspector(&window);
+        let before = gtk::Window::list_toplevels().len();
+        let _ = window.emit_enable_debugging(true);
+        assert_eq!(
+            gtk::Window::list_toplevels().len(),
+            before,
+            "GTK Inspector or prompt dialog must not open on enable-debugging"
+        );
     }
 }
