@@ -1647,11 +1647,10 @@ impl HostWindow {
     /// whether it was consumed, so the editor does not act on it too.
     ///
     /// The editor holds X focus while a box is focused, which means the engine's
-    /// own connection hears nothing. Three keys cannot wait for the box to blur:
+    /// own connection hears nothing. Two keys cannot wait for the box to blur:
     /// Escape, which is how the engine's `hideKeyboard` is reached from the
-    /// keyboard; F11, because fullscreen is this backend's own and the editor
-    /// would otherwise swallow it; and the recording hotkey (ADR-059), taken
-    /// before the engine hears it as everywhere else. Everything else stays with
+    /// keyboard, and F11, because fullscreen is this backend's own and the editor
+    /// would otherwise swallow it. Everything else stays with
     /// the widget -- the engine is not told a key was pressed in a text field,
     /// as Android's `EditText` consumes them.
     ///
@@ -1663,13 +1662,6 @@ impl HostWindow {
             if down {
                 self.set_fullscreen(!self.fullscreen.load(Ordering::Relaxed));
             }
-            return true;
-        }
-        if crate::recording::hotkey_event(
-            keycode as i32 - 8,
-            down,
-            meta & (super::input::META_CTRL_ON | super::input::META_ALT_ON) != 0,
-        ) {
             return true;
         }
         if keyval == 0xff1b {
@@ -1723,16 +1715,6 @@ impl HostWindow {
             if down {
                 self.set_fullscreen(!self.fullscreen.load(Ordering::Relaxed));
             }
-            return;
-        }
-
-        // The recording hotkey (ADR-059), taken before the engine hears it.
-        // `detail` is an X keycode; evdev's is eight lower.
-        if crate::recording::hotkey_event(
-            ev.detail as i32 - 8,
-            down,
-            meta & (super::input::META_CTRL_ON | super::input::META_ALT_ON) != 0,
-        ) {
             return;
         }
 

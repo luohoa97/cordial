@@ -54,8 +54,8 @@ nothing. That is the stub that reports success.
   in or out of it in the same change.
 - Still not done: GameMode registration from the session, FastFlags and the
   frame limit (a staged `ClientAppSettings.json`), asset overlays (a staged
-  bundle), audio device, and anything that needs Rosemary's window (pointer
-  acceleration, background slowdown, controllers, text entry, recording).
+  bundle), and anything that needs Rosemary's window (pointer
+  acceleration, background slowdown, controllers, text entry).
 
 ## Reopen when
 

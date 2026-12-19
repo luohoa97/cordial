@@ -416,7 +416,6 @@ dependencies = [
 name = "cordial-shell"
 version = "0.35.4"
 dependencies = [
- "cordial-linker-sys",
  "cordial-plugins",
  "cordial-protocol",
  "cordial-runtime-link",

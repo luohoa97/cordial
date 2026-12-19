@@ -236,25 +236,6 @@ void a_null_fell_back_pointer_is_allowed() {
     std::printf("ok: a_null_fell_back_pointer_is_allowed\n");
 }
 
-/// The shell's C ABI, checked for the two things that can be checked here.
-///
-/// **Deliberately does not enumerate.** Every other check in this binary runs
-/// with no daemon, no session and nothing audible possible, and it runs as a
-/// build step — so a check that connected to whatever PipeWire the machine
-/// doing the build happens to have would make the build depend on the
-/// developer's audio session, and would be the first thing here whose result
-/// varied by machine. What it can pin is the contract at the boundary: a null
-/// out-pointer is answered rather than dereferenced, and freeing nothing is
-/// not a crash. The live behaviour is `enumerate_devices`', and the invariant
-/// that matters about it — that listing devices opens no capture stream — is
-/// what `a_capture_stream_holds_nothing_until_it_is_opened` above pins.
-void the_shells_device_list_survives_being_asked_for_nothing() {
-    assert(cordial_audio_sinks(nullptr) == 0);
-    cordial_audio_sinks_free(nullptr, 0);
-    assert(cordial::audio::active_capture_streams() == 0);
-    std::printf("ok: the_shells_device_list_survives_being_asked_for_nothing\n");
-}
-
 /// The seam ADR-023 asked for: the caller no longer names a backend, and the
 /// factory always hands back something whose `open` can be called.
 ///
@@ -461,8 +442,6 @@ void choosing_a_microphone_opens_no_microphone() {
     assert(cordial::audio::configured_output_device().empty());
     ::unsetenv("CORDIAL_AUDIO_SOURCE");
 
-    assert(cordial_audio_sources(nullptr) == 0);
-    assert(cordial_audio_capture_streams() == 0);
     // Resolving "no choice" walks no registry and opens nothing.
     assert(cordial::audio::resolve_input_target("").empty());
     assert(cordial::audio::active_capture_streams() == 0);
@@ -490,7 +469,6 @@ int main() {
     an_empty_session_still_falls_back_rather_than_targeting_nothing();
     matching_is_exact_rather_than_by_prefix_or_description();
     a_null_fell_back_pointer_is_allowed();
-    the_shells_device_list_survives_being_asked_for_nothing();
     the_factory_always_returns_a_stream();
     the_host_backend_is_read_once();
     a_connection_that_failed_is_retried_once_the_wait_has_passed();
