@@ -115,7 +115,8 @@ fn ask(parent: &gtk::Window, title: &str, label: &str, version: &str, install: c
         .build();
     dialog.add_responses(&[("later", "Not now"), ("update", "Update")]);
     dialog.set_response_appearance("update", adw::ResponseAppearance::Suggested);
-    dialog.set_default_response(Some("update"));
+    // Not "update": Enter pressed on a dialog nobody asked for must not install.
+    dialog.set_default_response(Some("later"));
     dialog.set_close_response("later");
     let (title, parent_for_result) = (title.to_string(), parent.clone());
     let install = RefCell::new(Some(install));

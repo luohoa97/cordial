@@ -193,7 +193,24 @@ fn serve_devctl(path: &std::path::Path, pid: u32) {
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::UnixListener;
     let _ = std::fs::remove_file(path);
-    let Ok(listener) = UnixListener::bind(path) else {
+    // Through a directory descriptor when the real path is too long for a
+    // socket, as the protocol socket is: a Flatpak profile path overran it and
+    // the bind failed.
+    let bound = if cordial_protocol::socket::fits(path) {
+        UnixListener::bind(path)
+    } else {
+        path.parent()
+            .and_then(|dir| std::fs::File::open(dir).ok())
+            .ok_or_else(|| std::io::Error::other("no directory"))
+            .and_then(|dir| {
+                use std::os::fd::AsRawFd;
+                let name = path.file_name().unwrap_or_default();
+                let listener = UnixListener::bind(PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd())).join(name));
+                drop(dir);
+                listener
+            })
+    };
+    let Ok(listener) = bound else {
         eprintln!("cordial-rosemary: could not bind {}", path.display());
         return;
     };

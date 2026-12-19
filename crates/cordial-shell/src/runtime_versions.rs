@@ -326,7 +326,16 @@ fn runtime_row(state: &Rc<Section>, weak: &std::rc::Weak<Section>, line: &str) -
             crate::updater::on_worker(check, move |found| {
                 let Some(state) = weak.upgrade() else { return };
                 match found {
-                    Ok(version) => crate::runtime_update::set_pending(&title, version),
+                    Ok(version) => {
+                        // Said out loud: a check that finds nothing changed no
+                        // row, and a button that gives no answer looks broken.
+                        if version.is_none() {
+                            show_status(&state, "You're up to date", &format!("No newer {title} was found."));
+                        } else {
+                            state.status.set_visible(false);
+                        }
+                        crate::runtime_update::set_pending(&title, version);
+                    }
                     Err(why) => show_status(&state, "The update check failed", &why),
                 }
                 glib_idle(&state);
