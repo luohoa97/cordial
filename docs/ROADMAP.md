@@ -48,3 +48,16 @@ Rosemary issues live in [luohoa97/rosemary](https://github.com/luohoa97/rosemary
   cap is 240 fps). If it is the bottleneck, batch a frame's translated calls and
   submit them from a worker thread, DXVK-style, and skip redundant state. Low
   priority, behind rosemary#20. Owned by the community or LimesKey.
+
+## Ideas, inspired by Nightcap
+
+Written up in our own words after looking at what
+[Nightcap](https://github.com/CoderDayton/nightcap) (Apache-2.0) does for its
+users; nothing is copied from it. Owned by the community or LimesKey.
+
+- [#250](https://github.com/luohoa97/cordial/issues/250) FastFlags editor v2: descriptions, disable without deleting, presets, a text mode that refuses invalid JSON (good first issue).
+- [#251](https://github.com/luohoa97/cordial/issues/251) Plugin settings pages with full UI components under a plugin-name frame, safe because every outbound channel (network, Roblox API, Discord RPC text, writes outside the plugin folder, plugin-to-plugin messages) needs a permission granted at install. Replaces the old split with the preview-slot issue.
+- [#255](https://github.com/luohoa97/cordial/issues/255) Discord Rich Presence plugin: custom text, buttons, per-game templates, live preview. Builds on #251.
+- [#253](https://github.com/luohoa97/cordial/issues/253) A Settings control for where the session is stored. The keyring is already the default; what is missing is the control.
+- [#254](https://github.com/luohoa97/cordial/issues/254) Paste-a-link join box, and an opt-in preferred region (good first issue).
+- [#259](https://github.com/luohoa97/cordial/issues/259) Launch wrapper (`gamemoderun`, `prime-run`, `obs-gamecapture`) and custom environment variables, applied for every runtime.
