@@ -1,5 +1,5 @@
 pkgbase = cordial-git
-	pkgdesc = Run Roblox's official Android build natively; Roblox itself is downloaded on first run
+	pkgdesc = Run Roblox's official Android build natively (downloaded on first run)
 	pkgver = 0.35.3.r19.g82b4a28
 	pkgrel = 1
 	url = https://github.com/luohoa97/cordial
@@ -27,6 +27,7 @@ pkgbase = cordial-git
 	depends = libstdc++
 	depends = pango
 	depends = webkitgtk-6.0
+	depends = fontconfig
 	depends = libglvnd
 	depends = libpipewire
 	depends = libxkbcommon

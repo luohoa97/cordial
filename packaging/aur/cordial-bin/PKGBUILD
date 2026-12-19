@@ -9,7 +9,7 @@
 pkgname=cordial-bin
 pkgver=0.35.3
 pkgrel=1
-pkgdesc="Run Roblox's official Android build natively; Roblox itself is downloaded on first run (prebuilt)"
+pkgdesc="Run Roblox's official Android build natively (downloaded on first run)"
 arch=('x86_64')
 url="https://github.com/luohoa97/cordial"
 license=('GPL-3.0-or-later AND MIT AND Apache-2.0 AND 0BSD AND BSD-3-Clause')
@@ -26,7 +26,8 @@ depends=(
   'libstdc++'
   'pango'
   'webkitgtk-6.0'
-  # Opened with dlopen at run time, so namcap cannot see them.
+  # Found with dlopen or dlsym at run time, so namcap cannot see them.
+  'fontconfig'
   'libglvnd'
   'libpipewire'
   'libxkbcommon'
@@ -35,6 +36,7 @@ depends=(
   'zlib'
   # Runs every plugin, including the ones shipped in this package.
   'deno'
+  # Owns the icon directories.
   'hicolor-icon-theme'
 )
 optdepends=(
@@ -58,10 +60,7 @@ install="$pkgname.install"
 options=('!strip' '!debug')
 # 0.35.3 is the last release whose file name carries .r0.g<commit>; drop that
 # part from the URL at the next bump.
-#
-# The local name has $pkgver in it because AUR helpers keep downloads between
-# builds, and a shared name makes makepkg reuse the previous release's file.
-source=("cordial-$pkgver.pkg.tar.zst::$url/releases/download/v$pkgver/cordial-$pkgver.r0.g7160192-1-$CARCH.pkg.tar.zst")
+source=("$url/releases/download/v$pkgver/cordial-$pkgver.r0.g7160192-1-$CARCH.pkg.tar.zst")
 sha256sums=('c1468cc59e7c1ba6d9442f7b4379331e2b5d725f226d918d077cd2bcfa5a0439')
 
 package() {

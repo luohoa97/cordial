@@ -8,7 +8,7 @@
 pkgname=cordial-git
 pkgver=0.35.3.r19.g82b4a28
 pkgrel=1
-pkgdesc="Run Roblox's official Android build natively; Roblox itself is downloaded on first run"
+pkgdesc="Run Roblox's official Android build natively (downloaded on first run)"
 arch=('x86_64')
 url="https://github.com/luohoa97/cordial"
 license=('GPL-3.0-or-later AND MIT AND Apache-2.0 AND 0BSD AND BSD-3-Clause')
@@ -25,7 +25,8 @@ depends=(
   'libstdc++'
   'pango'
   'webkitgtk-6.0'
-  # Opened with dlopen at run time, so namcap cannot see them.
+  # Found with dlopen or dlsym at run time, so namcap cannot see them.
+  'fontconfig'
   'libglvnd'
   'libpipewire'
   'libxkbcommon'
@@ -34,6 +35,7 @@ depends=(
   'zlib'
   # Runs every plugin, including the ones shipped in this package.
   'deno'
+  # Owns the icon directories.
   'hicolor-icon-theme'
 )
 makedepends=(
@@ -122,7 +124,7 @@ prepare() {
 
   cd "$srcdir/cordial"
   export RUSTUP_TOOLCHAIN=stable
-  cargo fetch --locked --target "$(rustc --print host-tuple)"
+  cargo fetch --locked --target host-tuple
 }
 
 pkgver() {
@@ -149,7 +151,7 @@ check() {
   cargo test --frozen --release --workspace --features "$_features" -- \
     --skip secrets::tests::a_session_survives_the_round_trip_through_the_service \
     --skip secrets::tests::a_plaintext_store_is_adopted_and_destroyed \
-    --skip deep_link::tests::gio_reshapes_a_roblox_link_and_is_therefore_not_where_the_string_comes_from
+    --skip deep_link::tests::gio_reshapes_a_roblox_link
 }
 
 package() {

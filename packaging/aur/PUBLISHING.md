@@ -23,19 +23,25 @@ two does it by hand, with their own SSH key.
 
 ```bash
 cd packaging/aur/cordial
-sed -i 's/^pkgver=.*/pkgver=0.36.0/; s/^pkgrel=.*/pkgrel=1/' PKGBUILD
+sed -i "s/^pkgver=.*/pkgver=0.36.0/; s/^pkgrel=.*/pkgrel=1/; s/^sha256sums=('[^']*'/sha256sums=('SKIP'/" PKGBUILD
 makepkg --printsrcinfo > .SRCINFO
 ```
 
-`cordial-bin` goes in its own commit once the release page has the package,
-because its checksum does not exist before that:
+The `SKIP` is temporary: the checksum covers the tagged commit, and this file
+is in it. Once the release page has the Arch package, a second commit fills in
+both checksums, and **only that one goes to the AUR**:
 
 ```bash
 cd packaging/aur/cordial-bin
 sed -i 's/^pkgver=.*/pkgver=0.36.0/; s/^pkgrel=.*/pkgrel=1/' PKGBUILD
-updpkgsums                          # from pacman-contrib
-makepkg --printsrcinfo > .SRCINFO
+for p in cordial cordial-bin; do
+  (cd ../$p && updpkgsums && makepkg --printsrcinfo > .SRCINFO)   # pacman-contrib
+done
 ```
+
+`makepkg` then refuses a tag that was moved, which happened to `v0.14.0` and
+`v0.34.2`. Never move a tag or replace a release file after this commit: every
+install fails until the checksum is updated. Release a new version instead.
 
 Releases up to 0.35.3 have `.r0.g<commit>` in that file's name. Delete it from
 the URL at the first bump past 0.35.3.
@@ -71,7 +77,8 @@ separate checkout:
 ```bash
 git clone ssh://aur@aur.archlinux.org/cordial.git
 cp packaging/aur/cordial/{PKGBUILD,.SRCINFO,cordial.install} cordial/
-cd cordial
+cd cordial                          # leave the LICENSE that is already there
+grep "^sha256sums=('SKIP'" PKGBUILD # must print nothing
 git add PKGBUILD .SRCINFO cordial.install
 git commit -m "Update to 0.36.0" && git push
 ```

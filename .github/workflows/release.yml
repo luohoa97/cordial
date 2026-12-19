@@ -510,7 +510,10 @@ jobs:
           pkgbuild="$GITHUB_WORKSPACE/packaging/aur/cordial/PKGBUILD"
           # The PKGBUILD pins the last release. Edited here, in the checkout,
           # rather than through variables the PKGBUILD reads, so the file AUR
-          # users review names one fixed source.
+          # users review names one fixed source. Its checksum is the last
+          # release's, which is not what is being built here.
+          sed -i "s/^sha256sums=('[^']*'/sha256sums=('SKIP'/" "$pkgbuild"
+          grep -q "^sha256sums=('SKIP'" "$pkgbuild"
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             # A no-op unless the bump was forgotten, which
             # publish-arch-packaging.yml refuses on its own.

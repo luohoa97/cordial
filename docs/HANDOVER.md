@@ -175,7 +175,8 @@ accurate. The parts that matter to a new maintainer:
   back to a list of commit subjects. So the notes must exist before the tag.
 - **`packaging/aur/cordial-bin/` is bumped afterwards, in its own commit**,
   because its PKGBUILD pins the release asset's sha256, which does not exist
-  until CI has built the package. The commands are in
+  until CI has built the package. The same commit gives `cordial` the tag's
+  checksum, so never move a tag afterwards. The commands are in
   `packaging/aur/PUBLISHING.md`.
 - **Tagging is what publishes apt, dnf and pacman.** A push to `main` builds
   them and the publishers skip on purpose.

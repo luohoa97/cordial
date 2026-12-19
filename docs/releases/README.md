@@ -22,7 +22,7 @@ name. That check earned its keep; nothing else would have noticed.
 | `Cargo.toml` (`[workspace.package] version`) | The one true version. `crates/cordial-shell/src/version.rs` reads it, the window title shows it, `cordial-update` sends it in the User-Agent. A CI gate refuses a tag that disagrees with it. |
 | `Cargo.lock` | Holds all five workspace crates' versions. `cargo update --workspace` rewrites them; `cargo metadata` alone does **not**. |
 | `docs/releases/vX.Y.Z.md` | The notes. |
-| `packaging/aur/cordial/PKGBUILD` (`pkgver`) | Its `source=` pins `#tag=v$pkgver`, so a stale value publishes the wrong release. |
+| `packaging/aur/cordial/PKGBUILD` (`pkgver`, and the first checksum back to `SKIP`) | Its `source=` pins `#tag=v$pkgver`, so a stale value publishes the wrong release. |
 | `packaging/aur/cordial/.SRCINFO` (`pkgver` **and** the `source =` line) | Two lines, not one. Generate it with `makepkg --printsrcinfo`; see [PUBLISHING.md](../../packaging/aur/PUBLISHING.md). |
 | `packaging/io.github.luohoa97.Cordial.metainfo.xml` | AppStream shows the newest `<release>` as "what's new", so the top entry is the one that is read. |
 
@@ -55,7 +55,7 @@ it needs a `v*` policy added there first.
    `packaging/aur/cordial-bin/` is bumped *after* the release exists, in its own
    commit (`Bump cordial-bin to 0.20.1` was one), because its PKGBUILD pins the
    release asset's sha256, which does not exist until CI has built the
-   package.
+   package. That commit also fills in `cordial`'s checksum of the tag.
 4. Watch `Native packages`, `Flatpak` and `Publish Arch packaging` on the tag.
    The three publishers should run for the tag and skip for `main`. The Flatpak
    remote follows the push to `main` instead: a run whose commit carries a `v*`
@@ -72,7 +72,7 @@ If `Publish Arch packaging` does refuse a tag after the fact, fix `pkgver` on
 `main` and re-run it with `workflow_dispatch` and the tag as its input: it
 checks out the ref it is dispatched on, so a corrected `main` satisfies it
 without moving the tag. Moving a published tag is not the answer — workflows are
-usually still building against it.
+usually still building against it, and the AUR's checksums stop matching.
 
 ## The docs site lists releases by itself
 
