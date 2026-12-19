@@ -1,11 +1,10 @@
 ---
 title: "ADR-059: Recording is the swapchain read on a timer, handed to ffmpeg"
 ---
-**Status:** accepted
+**Status:** superseded by [ADR-072](https://github.com/luohoa97/cordial/blob/main/docs/adr/ADR-072-no-audio-picker-and-no-recorder.md) (2026-12-19); the recorder was removed. Kept for its measurements.
 **Date:** 2026-10-15
 **Extends:** [ADR-019](/adr/ADR-019-development-control-surface)
 **Related:** [ADR-001](/adr/ADR-001-in-process-hooking), [ADR-003](/adr/ADR-003-plugin-isolation), [ADR-007](/adr/ADR-007-host-resources-are-brokered), [ADR-023](/adr/ADR-023-host-audio-backends), [ADR-044](/adr/ADR-044-settings-reach-a-running-game)
-**User page:** [`docs/recording.md`](/recording)
 **Issue:** #33
 
 ## Context
