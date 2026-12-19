@@ -27,6 +27,10 @@ sed -i "s/^pkgver=.*/pkgver=0.36.0/; s/^pkgrel=.*/pkgrel=1/; s/^sha256sums=('[^'
 makepkg --printsrcinfo > .SRCINFO
 ```
 
+`aur-checksums.yml` opens a pull request that does the second commit for you
+after "Native packages" succeeds on a tag (`INFERRED`: not yet run on a real
+tag). The commands below are what it does, for when it fails.
+
 The `SKIP` is temporary: the checksum covers the tagged commit, and this file
 is in it. Once the release page has the Arch package, a second commit fills in
 both checksums, and **only that one goes to the AUR**:
@@ -42,9 +46,6 @@ done
 `makepkg` then refuses a tag that was moved, which happened to `v0.14.0` and
 `v0.34.2`. Never move a tag or replace a release file after this commit: every
 install fails until the checksum is updated. Release a new version instead.
-
-Releases up to 0.35.3 have `.r0.g<commit>` in that file's name. Delete it from
-the URL at the first bump past 0.35.3.
 
 `cordial-git` needs no bump for a release. `pkgver()` works the version out
 when it is built. Touch it only when the recipe changes.
