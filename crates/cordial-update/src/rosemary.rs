@@ -774,6 +774,11 @@ fn kept(root: &Path, version: &str, offline: bool) -> Result<Installed, Rosemary
 /// [`ensure`] with the pinned repository and the real network: what the shell's
 /// download job runs when no Rosemary is present.
 pub fn ensure_live(cancel: &Cancel, progress: &mut dyn FnMut(Progress)) -> Result<Installed, String> {
+    // Refused before any request: an unpublished architecture would otherwise
+    // list the releases only to report that none of them has an asset.
+    if let Some(arch) = unpublished_host() {
+        return Err(RosemaryError::NoAsset { arch: arch.name(), tag: "any release".into() }.to_string());
+    }
     let repo = repo()?;
     ensure(&root(), &repo, &Http { quick: false }, cancel, progress).map_err(|e| e.to_string())
 }
@@ -790,11 +795,6 @@ pub fn ensure(
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Installed, RosemaryError> {
     let arch = Arch::host().ok_or(RosemaryError::UnsupportedHost)?;
-    // Refused before any request: an unpublished architecture would otherwise
-    // list the releases only to report that none of them has an asset.
-    if !arch.published() {
-        return Err(RosemaryError::NoAsset { arch: arch.name(), tag: "any release".into() });
-    }
     match fetch_latest(root, repo, arch, net, false, cancel, progress) {
         Err(RosemaryError::Net(Unreachable::Transport { .. })) if current_version(root).is_some() => {
             let v = current_version(root).expect("checked");
