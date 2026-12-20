@@ -1072,11 +1072,16 @@ pub fn migrate_legacy_layout() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
         .unwrap_or_else(std::env::temp_dir)
         .join("cordial/instances/default");
-    let target = root().join("default");
+    move_legacy(&legacy, root().join("default"), a_client_is_running)
+}
+
+/// [`migrate_legacy_layout`] with its paths and its question passed in, so a
+/// test neither moves a real profile nor depends on whether a game is open.
+fn move_legacy(legacy: &Path, target: PathBuf, client_running: fn() -> bool) -> Option<PathBuf> {
     if !legacy.is_dir() || target.exists() {
         return None;
     }
-    if a_client_is_running() {
+    if client_running() {
         println!(
             "  profiles: leaving {} where it is; a client is still running against it (ADR-012)",
             legacy.display()
@@ -1086,7 +1091,7 @@ pub fn migrate_legacy_layout() -> Option<PathBuf> {
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent).ok()?;
     }
-    match std::fs::rename(&legacy, &target) {
+    match std::fs::rename(legacy, &target) {
         Ok(()) => {
             // The legacy directory was created with the old umask, so tighten it
             // on the way in rather than inheriting a world-readable cookie.
@@ -1797,5 +1802,94 @@ mod tests {
         assert!(record_last_roblox_version(&dir, "../etc").is_err());
         std::fs::write(dir.join(LAST_BUILD), "../../etc/passwd").unwrap();
         assert_eq!(last_roblox_version(&dir), None);
+    }
+
+    #[test]
+    fn clearing_stored_data_takes_the_two_directories_and_nothing_else() {
+        let (root, _g) = scratch("clear");
+        let profile = root.join("p");
+        for d in ["data/files", "data.clearing", "rosemary/prefix/drive", "rosemary/other"] {
+            std::fs::create_dir_all(profile.join(d)).unwrap();
+        }
+        std::fs::write(profile.join("data/files/a"), [0; 100]).unwrap();
+        std::fs::write(profile.join("rosemary/prefix/drive/b"), [0; 20]).unwrap();
+        // What an interrupted clear leaves behind. It must not block this one.
+        std::fs::write(profile.join("data.clearing/old"), "x").unwrap();
+        for kept in ["cookies", "flags.json", "rosemary/other/c"] {
+            std::fs::write(profile.join(kept), "keep").unwrap();
+        }
+
+        assert_eq!(clear_engine_data(&profile), Ok(120));
+
+        for gone in ["data", "data.clearing", "rosemary/prefix", "rosemary-prefix.clearing"] {
+            assert!(!profile.join(gone).exists(), "{gone} must be gone");
+        }
+        for kept in ["cookies", "flags.json", "rosemary/other/c"] {
+            assert_eq!(std::fs::read_to_string(profile.join(kept)).unwrap(), "keep", "{kept}");
+        }
+        assert_eq!(clear_engine_data(&profile), Ok(0), "nothing stored is not a failure");
+    }
+
+    /// The button says "this profile's data". A prefix shared through
+    /// `ROSEMARY_PREFIX`, or a `data` somebody linked to another disk, is not
+    /// this profile's to delete.
+    #[test]
+    fn clearing_stored_data_never_reaches_outside_the_profile() {
+        let (root, _g) = scratch("clear-outside");
+        let (profile, shared, disk) = (root.join("p"), root.join("shared"), root.join("disk"));
+        for d in [&profile, &shared, &disk] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(shared.join("system.reg"), "theirs").unwrap();
+        std::fs::write(disk.join("file"), "theirs").unwrap();
+        std::os::unix::fs::symlink(&disk, profile.join("data")).unwrap();
+
+        let previous = std::env::var_os("ROSEMARY_PREFIX");
+        std::env::set_var("ROSEMARY_PREFIX", &shared);
+        let cleared = clear_engine_data(&profile);
+        match previous {
+            Some(v) => std::env::set_var("ROSEMARY_PREFIX", v),
+            None => std::env::remove_var("ROSEMARY_PREFIX"),
+        }
+
+        cleared.unwrap();
+        assert!(!profile.join("data").exists(), "the link itself goes");
+        assert!(shared.join("system.reg").is_file(), "a shared prefix is not this profile's");
+        assert!(disk.join("file").is_file(), "what the link pointed at stays");
+    }
+
+    #[test]
+    fn a_legacy_profile_is_moved_whole_and_made_private() {
+        let (root, _g) = scratch("legacy");
+        let (legacy, target) = (root.join("instances/default"), root.join("profiles/default"));
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(legacy.join("cookies"), "session").unwrap();
+        std::fs::set_permissions(&legacy, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert_eq!(move_legacy(&legacy, target.clone(), || true), None, "not underneath a running client");
+        assert!(legacy.join("cookies").is_file() && !target.exists());
+
+        assert_eq!(move_legacy(&legacy, target.clone(), || false), Some(target.clone()));
+        assert!(!legacy.exists());
+        assert_eq!(std::fs::read_to_string(target.join("cookies")).unwrap(), "session");
+        let mode = std::fs::metadata(&target).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "the old umask must not follow the session in");
+
+        assert_eq!(move_legacy(&legacy, target, || false), None, "a second launch has nothing to do");
+    }
+
+    #[test]
+    fn a_legacy_profile_never_replaces_one_already_in_use() {
+        let (root, _g) = scratch("legacy-both");
+        let (legacy, target) = (root.join("instances/default"), root.join("profiles/default"));
+        // Empty, which is the case a bare `rename` would overwrite.
+        for d in [&legacy, &target] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(legacy.join("cookies"), "old").unwrap();
+
+        assert_eq!(move_legacy(&legacy, target.clone(), || false), None);
+        assert!(legacy.join("cookies").is_file(), "the old one is left where it was");
+        assert!(!target.join("cookies").exists());
     }
 }

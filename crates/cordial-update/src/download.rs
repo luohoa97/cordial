@@ -125,8 +125,6 @@
 //! takes a path this function only produces after the digest matches.
 
 use crate::http as _http;
-use crate::metered::Metered;
-use crate::settings::UpdateSettings;
 use crate::sha256::{Hasher, Sha256Hash};
 use crate::Unreachable;
 use std::fmt;
@@ -322,8 +320,6 @@ pub enum Refusal {
     /// this is the one a user actually meets.
     NoSource(String),
     NotHttps(String),
-    /// The settings and the connection between them say not now.
-    Blocked(String),
     Unreachable(Unreachable),
     TooLarge { url: String, limit: u64 },
     HashMismatch { url: String, expected: String, actual: String },
@@ -337,9 +333,6 @@ impl fmt::Display for Refusal {
             Refusal::NotHttps(url) => {
                 write!(f, "Cordial only downloads over https, and {url} is not.")
             }
-            // The reason is already a sentence, so a lead-in would only push the
-            // part somebody needs further along the line.
-            Refusal::Blocked(why) => f.write_str(why),
             Refusal::Unreachable(u) => write!(f, "{u}"),
             Refusal::TooLarge { url, limit } => {
                 write!(f, "The download from {url} was over {limit} bytes, so Cordial stopped it.")
@@ -367,23 +360,6 @@ impl From<Unreachable> for Refusal {
 
 /// How far along a download is: bytes so far, and the total if the server said.
 pub type Progress<'a> = &'a mut dyn FnMut(u64, Option<u64>);
-
-/// Fetch, if the settings and the connection allow it.
-///
-/// The gate is here rather than at the call site so that "the settings govern
-/// the download" is a property of the download rather than of whoever remembered
-/// to ask. [`fetch`] is still public, because a user pressing Update in the
-/// header bar has answered the question the settings exist to answer.
-pub fn fetch_automatically(
-    source: &Source,
-    into: &Path,
-    settings: UpdateSettings,
-    metered: Metered,
-    progress: Progress<'_>,
-) -> Result<PathBuf, Refusal> {
-    settings.may_download(metered).map_err(Refusal::Blocked)?;
-    fetch(source, into, progress)
-}
 
 pub fn fetch(source: &Source, into: &Path, progress: Progress<'_>) -> Result<PathBuf, Refusal> {
     fetch_with(source, into, Limits::default(), progress)
@@ -793,24 +769,6 @@ mod tests {
         std::env::remove_var(URL_ENV);
         assert!(matches!(e, Refusal::NoSource(_)), "{e}");
         assert!(e.to_string().contains(HASH_ENV), "{e}");
-    }
-
-    #[test]
-    fn settings_govern_the_download_rather_than_the_caller_remembering_to_ask() {
-        let dir = scratch("blocked");
-        let source =
-            Source::new("https://example.invalid/base.apk", Sha256Hash::of(b"")).unwrap();
-        let e = fetch_automatically(
-            &source,
-            &dir,
-            UpdateSettings::default(),
-            Metered::GuessYes,
-            &mut no_progress(),
-        )
-        .unwrap_err();
-        assert!(matches!(e, Refusal::Blocked(_)), "{e}");
-        // And no request was made at all: the refusal comes before the socket.
-        assert!(!dir.join("base.apk").exists());
     }
 
     #[test]

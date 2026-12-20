@@ -1385,9 +1385,10 @@ nothing here shows the missing cookie causes the 304.** But the ordering is now
 the right way round to test: build the web window, sign in through it, and see
 whether the cookie arrives on its own.
 
-`crates/cordial-runtime/src/browser_tracker.rs` is written and tested and
-**deliberately not called from anywhere**. Wiring in a request that returns 500
-would put a line in the log saying Cordial had done something it had not.
+A `browser_tracker.rs` that made this request was written and deliberately
+never called, because wiring in a request that returns 500 would put a line in
+the log saying Cordial had done something it had not. It has since been removed:
+§14 found the 304 gone without it.
 
 ## §14. The 304 no longer reproduces, and the device profile is not why
 

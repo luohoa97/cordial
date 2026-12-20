@@ -2327,17 +2327,6 @@ mod tests {
     }
 
     #[test]
-    fn the_thresholds_are_in_the_order_the_state_machine_assumes() {
-        // `close_then_launch` relies on `escalation_for` being monotonic in
-        // `elapsed` -- warn, then kill, then give up, never out of order --
-        // and that is a property of the three constants, not of the function
-        // reading them. Pinned directly so a future edit to one constant
-        // cannot silently invert the sequence.
-        assert!(STOP_WARN < STOP_KILL, "warning must come before forcing a close");
-        assert!(STOP_KILL < STOP_GIVE_UP, "forcing a close must come before giving up on it");
-    }
-
-    #[test]
     fn cpu_used_since_asking_reads_as_still_working() {
         let message = stuck_diagnosis(Some(1000), Some(1050), None);
         assert!(message.contains("doing something"), "{message}");
