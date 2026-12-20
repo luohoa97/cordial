@@ -3277,7 +3277,7 @@ pub mod game_activity {
     ///
     /// **This build ships no type-less connect**, so there is no way to announce
     /// a pad without naming a type, and no evidence available here says what the
-    /// ordinals are. See `android::gamepad::gamepad_type`.
+    /// ordinals are. See `android::gamepad::type_for`.
     ///
     /// # Safety
     ///

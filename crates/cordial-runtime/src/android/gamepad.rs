@@ -1,6 +1,10 @@
 //! Gamepads, from the host's joystick devices into `NativeInputInterface`.
 //!
-//! **This is off by default, and the reason is a blocker rather than caution.**
+//! **On by default since 0.13.0, with one integer still partly unknown.** The
+//! engine wants a `gamepadType` with every pad, and only PlayStation's value is
+//! established: a user with a DualShock 4 set 1 and Roblox drew PlayStation
+//! glyphs (#276). What follows is why it could not be read from anything here,
+//! and is still how the other values would be found. ADR-064.
 //!
 //! The six gamepad natives are real: `tools/dex_method.py` reads all six
 //! descriptors out of the shipping APK's dex, and `readelf --dyn-syms` finds all
@@ -22,9 +26,8 @@
 //! Reading that as "0 = unknown, 1 = PlayStation, 2 = Xbox" would be exactly the
 //! wrong-but-plausible conclusion AGENTS.md's opening rule is about, and the
 //! wrong outcome is already a live bug next door: Sober #1018 is
-//! *"Sober detects my PS4 controller as a XBOX one"*. So Cordial does not guess
-//! it on a user's behalf. Nothing here calls the connect native until somebody
-//! sets `CORDIAL_GAMEPAD=1`, and when they do they are told the type is unverified.
+//! *"Sober detects my PS4 controller as a XBOX one"*. (1 turned out to be
+//! PlayStation, which a pad settled and the guess did not. 2 is still a guess.)
 //!
 //! **The experiment that settles it, and what this module exists to make
 //! possible.** Because the glyph folders are per-type, the engine's own UI is a
@@ -119,7 +122,7 @@ use super::input;
 /// On by default since 0.13.0. `CORDIAL_GAMEPAD=0` turns it off.
 ///
 /// **This was off, and "off is the honest default while `gamepadType` is
-/// unestablished" was the reason. The ordinal is still unestablished; the
+/// unestablished" was the reason. PlayStation's was still unestablished when the
 /// judgement changed.** Refusing to guess kept Cordial from mislabelling a pad
 /// the way Sober #1018 does -- "Sober detects my PS4 controller as a XBOX one"
 /// -- and the cost of that refusal was no controller support of any kind. For a
@@ -135,9 +138,9 @@ use super::input;
 ///
 /// The parts that are not guesses: the host half reads real `/dev/input/js*`
 /// nodes and its decoding is unit-tested, and the six natives are all present
-/// in this build. The single unknown is which integer names which brand of
-/// glyph, `CORDIAL_GAMEPAD_TYPE` overrides it, and the launch log says so the
-/// first time a pad is seen rather than leaving a user to find out.
+/// in this build. The unknown is which integer names which brand of glyph, for
+/// every brand but PlayStation; `CORDIAL_GAMEPAD_TYPE` overrides it, and the
+/// launch log says so the first time such a pad is seen.
 fn enabled() -> bool {
     match SWITCH.load(Ordering::Relaxed) {
         SWITCH_ON => true,
@@ -286,30 +289,19 @@ fn probe() -> bool {
     *ON.get_or_init(|| std::env::var_os("CORDIAL_GAMEPAD_PROBE").is_some())
 }
 
-/// `CORDIAL_GAMEPAD_TYPE=N` — the argument nothing here can establish.
-///
-/// **Defaults to 0 and 0 is a guess.** The engine takes this as an
-/// `RBX::GamepadType`, which is a reflected enum whose ordinals are not readable
-/// from anything available here; 0 is chosen only because it is the value least
-/// likely to be a specific console, on the usual convention that an enum's zero
-/// is its unknown. That convention is not evidence, and a client that shows the
-/// wrong button glyphs is what being wrong here looks like.
-pub fn gamepad_type() -> i32 {
-    static TYPE: OnceLock<i32> = OnceLock::new();
+/// `CORDIAL_GAMEPAD_TYPE=N`, which wins over whatever the pad was recognised as.
+fn type_override() -> Option<i32> {
+    static TYPE: OnceLock<Option<i32>> = OnceLock::new();
     *TYPE.get_or_init(|| {
-        let Some(v) = std::env::var_os("CORDIAL_GAMEPAD_TYPE") else {
-            return 0;
-        };
-        match v.to_string_lossy().trim().parse::<i32>() {
-            Ok(n) => n,
-            _ => {
-                eprintln!(
-                    "[cordial] CORDIAL_GAMEPAD_TYPE={} is not a number; using 0",
-                    v.to_string_lossy()
-                );
-                0
-            }
+        let v = std::env::var_os("CORDIAL_GAMEPAD_TYPE")?;
+        let n = v.to_string_lossy().trim().parse().ok();
+        if n.is_none() {
+            eprintln!(
+                "[cordial] CORDIAL_GAMEPAD_TYPE={} is not a number; ignoring it",
+                v.to_string_lossy()
+            );
         }
+        n
     })
 }
 
@@ -487,6 +479,30 @@ impl Layout {
         self.axes.get(index as usize).copied().flatten()
     }
 
+    /// Correct what the capability masks cannot say: which pad this is.
+    ///
+    /// **`BTN_NORTH` is the top button on some pads and the left one on others.**
+    /// The kernel's rule is position, and Sony's and Nintendo's drivers follow it
+    /// (Triangle is `BTN_NORTH`, Square is `BTN_WEST`). `xpad` goes by letter
+    /// instead, and since `BTN_X` is the same number as `BTN_NORTH` its *left*
+    /// button arrives there, which is what [`btn_to_android`] expects. Android
+    /// makes the same exception, in its key layouts for these vendors. Without it
+    /// Square and Triangle were swapped (#276), and X and Y on a Switch pad.
+    fn apply_ids(&mut self, ids: &DeviceId) {
+        if vendor_family(ids.vendor).is_some() {
+            for key in self.buttons.iter_mut().flatten() {
+                *key = match *key {
+                    KEYCODE_BUTTON_X => KEYCODE_BUTTON_Y,
+                    KEYCODE_BUTTON_Y => KEYCODE_BUTTON_X,
+                    other => other,
+                };
+            }
+        }
+        for &(from, to) in quirk_for(ids).map_or(&[][..], |q| q.axes) {
+            self.remap_axis(from, Some(to));
+        }
+    }
+
     /// Give the axes the pad declares as `ABS_*` code `abs` the Android axis
     /// `to` (`None` to drop them). A code the pad does not declare is ignored.
     fn remap_axis(&mut self, abs: usize, to: Option<i32>) {
@@ -540,16 +556,21 @@ fn set_bits(mask: &str) -> Vec<usize> {
     bits
 }
 
+const KEYCODE_BUTTON_X: i32 = 99;
+const KEYCODE_BUTTON_Y: i32 = 100;
+
 /// Android `KEYCODE_BUTTON_*` for a Linux `BTN_*` code, or `None` for one with
-/// no entry here. The same mapping Android's generic key layout makes, and the
-/// one [`button_keycode`] spells positionally for a pad that declares them all.
+/// no entry here. X and Y are by letter, as `xpad` sends them; a pad that
+/// reports by position is corrected in [`Layout::apply_ids`]. The same mapping
+/// Android's generic key layout makes, and the one [`button_keycode`] spells
+/// positionally for a pad that declares them all.
 fn btn_to_android(code: usize) -> Option<i32> {
     Some(match code {
         0x130 => 96,  // BTN_SOUTH  -> BUTTON_A
         0x131 => 97,  // BTN_EAST   -> BUTTON_B
         0x132 => 98,  // BTN_C      -> BUTTON_C
-        0x133 => 99,  // BTN_NORTH  -> BUTTON_X
-        0x134 => 100, // BTN_WEST   -> BUTTON_Y
+        0x133 => KEYCODE_BUTTON_X, // BTN_NORTH, the same number as BTN_X
+        0x134 => KEYCODE_BUTTON_Y, // BTN_WEST, the same number as BTN_Y
         0x135 => 101, // BTN_Z      -> BUTTON_Z
         0x136 => 102, // BTN_TL     -> BUTTON_L1
         0x137 => 103, // BTN_TR     -> BUTTON_R1
@@ -750,10 +771,8 @@ fn read_layout(id: i32) -> Layout {
                 "[cordial] gamepad: js{id} ({:04x}:{:04x}) matches {}; using its axes",
                 ids.vendor, ids.product, quirk.name
             );
-            for &(from, to) in quirk.axes {
-                layout.remap_axis(from, Some(to));
-            }
         }
+        layout.apply_ids(&ids);
     }
     for &(from, to) in axis_overrides() {
         layout.remap_axis(from, to);
@@ -834,35 +853,32 @@ fn decode(buf: &[u8; JS_EVENT_LEN]) -> (u8, u8, i16) {
 /// disconnect carries no type, the engine is evidently keeping the type against
 /// that id from this call onwards.
 fn announce(id: i32, node: i32, n_buttons: u8, n_axes: u8, layout: &Layout) {
-    let family = device_name(node).as_deref().map(classify);
-    let ty = family.map_or_else(gamepad_type, type_for);
+    let family = family_of(read_device_id(node), device_name(node).as_deref());
+    let ty = type_for(family.unwrap_or(Family::Unrecognised));
     announce_as(id, node, n_buttons, n_axes, layout, ty);
 }
 
 fn announce_as(id: i32, node: i32, n_buttons: u8, n_axes: u8, layout: &Layout, ty: i32) {
     let name = device_name(node);
-    let family = name.as_deref().map(classify);
+    let family = family_of(read_device_id(node), name.as_deref()).unwrap_or(Family::Unrecognised);
     // Printed for every pad, because the sweep that establishes the ordinals
     // needs to know which pad produced which glyphs, and a photograph of a
     // screen does not record what was plugged in.
     eprintln!(
-        "[cordial] gamepad {id}: {} -> {:?}, announcing gamepadType={ty} (UNVERIFIED)",
+        "[cordial] gamepad {id}: {} -> {family:?}, announcing gamepadType={ty}",
         name.as_deref().unwrap_or("(no name in /sys)"),
-        family.unwrap_or(Family::Unrecognised)
     );
-    // **Once per process, and it exists because "(UNVERIFIED)" above tells a
-    // user nothing they can act on.** Gamepad support ships on from 0.13.0 with
-    // the type ordinal still unestablished, so the first person to meet wrong
-    // glyphs should meet the override in the same breath rather than finding it
-    // in a source comment. Sober #584 and #1810 are the same symptom on the
-    // neighbouring runtime; the buttons work there too.
-    {
+    // Once per process, and only for a pad whose type is still a guess: the
+    // first person to meet wrong glyphs should meet the override in the same
+    // breath rather than finding it in a source comment. Sober #584 and #1810
+    // are the same symptom on the neighbouring runtime.
+    if family != Family::PlayStation {
         static SAID: OnceLock<()> = OnceLock::new();
         SAID.get_or_init(|| {
             eprintln!(
                 "[cordial] gamepad: the button glyphs Roblox draws may show the wrong \
-                 controller brand. Which integer means which brand is not established \
-                 -- see docs/analysis or the README. The buttons themselves work. \
+                 controller brand. Only PlayStation's value is known; see \
+                 docs/controllers.md. The buttons themselves work. \
                  Override with CORDIAL_GAMEPAD_TYPE=<n>, or set CORDIAL_GAMEPAD=0 to \
                  turn gamepad support off. If you find the value that draws your pad's \
                  own glyphs, please report it: it settles this for everybody."
@@ -1000,12 +1016,25 @@ pub enum Family {
     Unrecognised,
 }
 
-/// Classify a joydev device name.
+/// The family a USB or Bluetooth vendor id settles on its own.
 ///
-/// Matching on substrings of the kernel's name rather than on USB ids, because
-/// the name is what `/sys` publishes as text and the ids would need an `ioctl`
-/// and therefore a `libc` dependency this module exists without -- the same
-/// reasoning as counting the init burst instead of calling `JSIOCGBUTTONS`.
+/// Asked before the name, because a DualShock 4 over Bluetooth is called only
+/// "Wireless Controller" (#276). These two are also the vendors whose drivers
+/// report the face buttons by position: see [`Layout::apply_ids`].
+fn vendor_family(vendor: u16) -> Option<Family> {
+    match vendor {
+        0x054c => Some(Family::PlayStation),
+        0x057e => Some(Family::Nintendo),
+        _ => None,
+    }
+}
+
+/// What the pad on `js{node}` is, or `None` if sysfs says nothing about it.
+fn family_of(ids: Option<DeviceId>, name: Option<&str>) -> Option<Family> {
+    ids.and_then(|i| vendor_family(i.vendor)).or_else(|| name.map(classify))
+}
+
+/// Classify a joydev device name, for a pad whose vendor does not settle it.
 ///
 /// The strings are the ones Linux's own drivers report: `xpad` names every Xbox
 /// pad with "X-Box" or "Xbox", `hid-playstation` and `hid-sony` report "Sony",
@@ -1042,26 +1071,15 @@ fn device_name(id: i32) -> Option<String> {
 
 /// The `gamepadType` to announce for a pad of this family.
 ///
-/// **Every entry is unknown and the function says so by returning the same
-/// fallback for all of them.** This is deliberately a table with nothing in it
-/// rather than a plausible guess: the ordinals of `RBX::GamepadType` are not
-/// readable from anything available here, and a table of invented numbers would
-/// look exactly like a table of established ones six months from now.
-///
-/// Filling it in is one session's work and needs no code change. With a pad
-/// plugged in, sweep `CORDIAL_GAMEPAD_TYPE=N` and photograph the button glyphs
-/// the engine draws; the N that draws this family's glyphs is this family's
-/// ordinal. The log line in [`announce`] names the family it detected, so the
-/// sweep's result can be attributed to a pad rather than to a guess.
+/// PlayStation is 1: reported from a DualShock 4, where 0 drew Xbox glyphs and 1
+/// drew PlayStation ones (#276). The rest send 0, which nothing establishes
+/// beyond that report; a number goes in here when a pad has shown what it draws,
+/// and not before.
 fn type_for(family: Family) -> i32 {
-    match family {
-        // Left as one arm on purpose. When the first ordinal is established,
-        // give it its own arm and leave the rest here -- a partially filled
-        // table is honest and a fully invented one is not.
-        Family::Xbox | Family::PlayStation | Family::Nintendo | Family::Unrecognised => {
-            gamepad_type()
-        }
-    }
+    type_override().unwrap_or(match family {
+        Family::PlayStation => 1,
+        Family::Xbox | Family::Nintendo | Family::Unrecognised => 0,
+    })
 }
 
 /// The first `BTN_JOYSTICK`, and the last `BTN_THUMBR`.
@@ -1477,10 +1495,10 @@ fn poll_probe() {
     if DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
         return;
     }
-    let ty = gamepad_type();
+    let ty = type_for(Family::Unrecognised);
     eprintln!(
         "[cordial] gamepad: CORDIAL_GAMEPAD_PROBE announcing a synthetic pad, \
-         gamepadType={ty}. The ordinals are UNVERIFIED -- compare the button \
+         gamepadType={ty}. Only 1, PlayStation, is established -- compare the button \
          glyphs the engine draws against rbxasset textures/ui/Controls/\
          {{DefaultController,PlayStationController,XboxController}} and sweep \
          CORDIAL_GAMEPAD_TYPE to find which N is which."
@@ -1497,7 +1515,7 @@ pub fn synthetic_connect(id: i32, requested_type: Option<i32>) {
         eprintln!("[cordial] gamepad: padconnect refused, the gamepad natives did not resolve");
         return;
     }
-    let ty = requested_type.unwrap_or_else(gamepad_type);
+    let ty = requested_type.unwrap_or_else(|| type_for(Family::Unrecognised));
     eprintln!("[cordial] gamepad: padconnect {id}, gamepadType={ty} (development control surface)");
     announce_as(id, 0, 15, 8, &Layout::standard(), ty);
 }
@@ -1825,9 +1843,8 @@ mod tests {
         let quirk = quirk_for(&sony(0x0111)).expect("hid-sony reports version 0x0111");
         let mut layout = Layout::from_capabilities("", "3003f");
         assert_eq!(layout.axes[2], Some(17), "before the entry, Z is a trigger");
-        for &(abs, android) in quirk.axes {
-            layout.remap_axis(abs, Some(android));
-        }
+        assert!(!quirk.axes.is_empty());
+        layout.apply_ids(&sony(0x0111));
         assert_eq!(
             layout.axes,
             [0, 1, 11, 17, 18, 14, 15, 16].map(Some),
@@ -1923,6 +1940,42 @@ mod tests {
         for on in ["1", "", "true", "yes", "off", "false", "no"] {
             assert!(enabled_for(Some(on)), "CORDIAL_GAMEPAD={on:?} should leave it on");
         }
+    }
+
+    /// Square is the left button and Triangle the top one, whatever the driver
+    /// calls them. The mask is hid-playstation's: every code from `BTN_SOUTH` to
+    /// `BTN_THUMBR` but `BTN_C` and `BTN_Z`. Control: the same mask with an Xbox
+    /// vendor keeps xpad's order.
+    #[test]
+    fn pads_that_report_by_position_have_x_on_the_left_and_y_on_top() {
+        use super::{DeviceId, Layout};
+        const NORTH: usize = 2; // joydev index, with BTN_C absent
+        const WEST: usize = 3;
+        let buttons = |vendor, product| {
+            let mut pad = Layout::from_capabilities("7fdb000000000000 0 0 0 0", "3003f");
+            pad.apply_ids(&DeviceId { vendor, product, version: 0x8100 });
+            assert_eq!(pad.buttons.len(), 13);
+            assert_eq!(pad.buttons[..2], [96, 97].map(Some), "A and B are the same on every pad");
+            (pad.buttons[WEST], pad.buttons[NORTH])
+        };
+        for (vendor, product) in [(0x054c, 0x09cc), (0x054c, 0x0ce6), (0x057e, 0x2009)] {
+            assert_eq!(buttons(vendor, product), (Some(99), Some(100)), "{vendor:04x}:{product:04x}");
+        }
+        assert_eq!(buttons(0x045e, 0x028e), (Some(100), Some(99)), "xpad sends X as BTN_NORTH");
+    }
+
+    /// #276: over Bluetooth the name says nothing, and the vendor does.
+    #[test]
+    fn a_dualshock_4_over_bluetooth_is_a_playstation_pad() {
+        use super::{family_of, type_for, DeviceId, Family};
+        let ids = |vendor| Some(DeviceId { vendor, product: 0x09cc, version: 0x8100 });
+        let name = Some("Wireless Controller");
+        assert_eq!(family_of(ids(0x054c), name), Some(Family::PlayStation));
+        assert_eq!(family_of(ids(0x1234), name), Some(Family::Unrecognised), "the name alone");
+        assert_eq!(family_of(None, Some("DualSense Wireless Controller")), Some(Family::PlayStation));
+        assert_eq!(family_of(None, None), None);
+        assert_eq!(type_for(Family::PlayStation), 1);
+        assert_eq!(type_for(Family::Xbox), 0);
     }
 
     /// The names Linux's own drivers report, classified.
