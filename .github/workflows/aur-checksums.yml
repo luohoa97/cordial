@@ -84,11 +84,14 @@ jobs:
           set -euo pipefail
           docker run --rm -v "$WORKSPACE":/w archlinux:base-devel bash -ec '
             useradd -m builder
+            # Read before the chown: afterwards it is builder, and the runner
+            # can no longer write .git. That failed the v0.36.1 run.
+            owner=$(stat -c %u:%g /w)
             chown -R builder /w
             for p in cordial cordial-bin; do
               su builder -c "cd /w/packaging/aur/$p && makepkg --printsrcinfo > .SRCINFO"
             done
-            chown -R "$(stat -c %u /w)":"$(stat -c %g /w)" /w'
+            chown -R "$owner" /w'
 
       - name: Open the pull request
         env:
