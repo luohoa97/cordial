@@ -28,6 +28,7 @@ pub mod bloxstrap_rpc;
 pub mod game_log;
 pub mod post_gate;
 pub mod gamemode;
+pub mod worker_nice;
 pub mod battery;
 pub mod client_settings;
 pub mod cookies;
