@@ -206,3 +206,21 @@ fn the_compositor_draws_the_game_windows_bar_where_it_can() {
     launcher.window().close();
     game.window().close();
 }
+
+/// A game window has one bar, and it is Cordial's or the desktop's. labwc set
+/// to let clients decorate offers the protocol and prefers not to use it, and
+/// the window came up with GTK's own bar, which the Title bar setting cannot
+/// reach (ADR-074).
+#[test]
+#[ignore = "requires a Wayland display; launch without CORDIAL_TITLE_BAR"]
+fn the_game_window_never_gets_gtks_own_bar() {
+    libadwaita::init().unwrap();
+    let game = HostWindow::with_canvas("Cordial one bar fixture", 640, 480);
+    game.present();
+    game.wait_until_mapped(Duration::from_secs(5)).unwrap();
+    spin(300);
+    assert_eq!(game.toolbar().reveals_top_bars(), !game.server_side());
+    assert!(!(game.server_side() && game.window().has_css_class("csd")), "GTK drew its own bar");
+    println!("bar drawn by: {}", if game.server_side() { "the compositor" } else { "Cordial" });
+    game.window().close();
+}

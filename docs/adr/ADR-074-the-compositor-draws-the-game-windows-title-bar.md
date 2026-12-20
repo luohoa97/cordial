@@ -12,9 +12,11 @@ is unchanged.
 
 The game window is then a `gtk::Window` and not an `adw::Window`, because the
 latter always decorates itself. "Offers" means the compositor advertises
-`org_kde_kwin_server_decoration_manager`. GTK 4.24 binds that protocol and not
-`zxdg_decoration_manager_v1`, so a compositor with only the latter keeps
-Cordial's bar. Elsewhere nothing changes.
+`org_kde_kwin_server_decoration_manager` and GTK would not draw its own bar on a
+plain window, which is how the compositor's default mode shows. GTK 4.24 binds
+that protocol and not `zxdg_decoration_manager_v1`, so a compositor with only the
+latter keeps Cordial's bar. So does one that drops the KDE protocol, which is
+deprecated. Elsewhere nothing changes.
 
 | Title bar setting | Compositor draws the bar | It does not |
 |---|---|---|
@@ -61,6 +63,11 @@ own window over the dimmed game, windowed and fullscreen, one run each. Closing 
 told the engine, raised the canvas, and the game took clicks again. Windowed, GTK
 presented no frame within 750 ms, so the canvas was not lowered at first. That
 does no harm here, because the page is not drawn in the window the canvas covers.
+
+labwc 0.20.3 offers the protocol and can be set to prefer clients' own bars.
+Asking only whether it was offered gave the game GTK's bar there, which the
+Title bar setting cannot reach. Asking GTK gives Cordial's bar, and labwc's when
+it is set to draw one (`the_game_window_never_gets_gtks_own_bar`).
 
 So the change is not limited to KWin. sway stops drawing two bars, and Hyprland
 shows the game as it shows other windows.

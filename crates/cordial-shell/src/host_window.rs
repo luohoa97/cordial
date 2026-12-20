@@ -2699,12 +2699,23 @@ fn kwin_shows_its_bar(server_side: bool, decorated: bool, fullscreen: bool) -> b
 /// Asks for KDE's protocol and not `zxdg_decoration_manager_v1`, because it is
 /// the one GTK 4 speaks: on a compositor offering only the latter GTK would
 /// decorate a plain window itself, with a bar the Title bar setting cannot
-/// restyle. `CORDIAL_SERVER_DECORATIONS=off` is the control, and the way back.
+/// restyle. Offering is not preferring: the protocol also carries a default
+/// mode, and where that says the client should decorate, GTK does. So this asks
+/// GTK what it would do, which a realized window shows by its `csd` class.
+/// `CORDIAL_SERVER_DECORATIONS=off` is the control, and the way back.
 fn compositor_draws_the_bar() -> bool {
     if matches!(std::env::var("CORDIAL_SERVER_DECORATIONS").as_deref(), Ok("off") | Ok("0")) {
         return false;
     }
-    compositor_offers("org_kde_kwin_server_decoration_manager")
+    compositor_offers("org_kde_kwin_server_decoration_manager") && !gtk_decorates_itself()
+}
+
+fn gtk_decorates_itself() -> bool {
+    let probe = gtk::Window::new();
+    gtk::prelude::WidgetExt::realize(&probe);
+    let own = probe.has_css_class("csd") || probe.has_css_class("solid-csd");
+    probe.destroy();
+    own
 }
 
 fn compositor_offers(global: &str) -> bool {
