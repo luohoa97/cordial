@@ -317,6 +317,8 @@ pub struct HostWindow {
     window: gtk::Window,
     /// Whether the compositor draws this window's title bar (ADR-074).
     server_side: bool,
+    /// ADR-056's strip. See [`install_visibility_anchor`].
+    anchor: gtk::Box,
     header: adw::HeaderBar,
     toolbar: adw::ToolbarView,
     /// The widget the content occupies. Its allocation — not the window's — is
@@ -816,11 +818,13 @@ impl HostWindow {
         let title_bar = crate::title_bar::TitleBar::from_env();
         // With no header bar the window carries the visibility anchor instead,
         // so the content still comes out the size the caller asked for.
-        let server_side = compositor_draws_the_bar();
+        // Not when it starts Hidden: with no bar to draw, all a plain window
+        // would do is lose the resize edges an `adw::Window` brings along.
+        let server_side = title_bar != crate::title_bar::TitleBar::Hidden && compositor_draws_the_bar();
         let chrome_height = if reveals_own_bar(server_side, title_bar, false) {
             header_height_hint()
         } else {
-            anchor_height(false)
+            anchor_height(kwin_shows_its_bar(server_side, title_bar.revealed(false), false))
         };
         // A `GtkDrawingArea` with no draw function paints nothing at all, so
         // what shows through is the themed window background — which is
@@ -849,6 +853,15 @@ impl HostWindow {
         host.toolbar.set_reveal_top_bars(reveals_own_bar(server_side, title_bar, false));
         host.window.set_decorated(!server_side || title_bar.revealed(false));
         host.title_bar.set(title_bar);
+        if server_side {
+            let anchor = host.anchor.clone();
+            let place = move |w: &gtk::Window| {
+                anchor.set_visible(anchor_height(kwin_shows_its_bar(true, w.is_decorated(), w.is_fullscreen())) > 0);
+            };
+            place(&host.window);
+            host.window.connect_decorated_notify(place.clone());
+            host.window.connect_fullscreened_notify(place);
+        }
         // A bar the compositor draws has an icon in it. `APP_ID` is not the
         // desktop file's name, so KWin found none and drew the Wayland logo.
         host.window.set_icon_name(Some(crate::branding::current().icon()));
@@ -1003,7 +1016,7 @@ impl HostWindow {
         let header = adw::HeaderBar::new();
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&header);
-        install_visibility_anchor(&toolbar);
+        let anchor = install_visibility_anchor(&toolbar);
         let overlay = gtk::Overlay::new();
         overlay.set_child(Some(content));
         let text_layer = gtk::Fixed::new();
@@ -1189,6 +1202,7 @@ impl HostWindow {
         HostWindow {
             window,
             server_side,
+            anchor,
             header,
             toolbar,
             content: content.as_ref().clone(),
@@ -2654,7 +2668,7 @@ fn anchor_height(top_bars_revealed: bool) -> i32 {
 /// source of truth. It paints black rather than the window's background: the
 /// background is near white under a light theme, and a white line under a game
 /// reads as a defect where a black one reads as the edge of the screen.
-fn install_visibility_anchor(toolbar: &adw::ToolbarView) {
+fn install_visibility_anchor(toolbar: &adw::ToolbarView) -> gtk::Box {
     let anchor = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     anchor.add_css_class("cordial-visibility-anchor");
     anchor.set_height_request(visibility_anchor_height(false));
@@ -2664,9 +2678,20 @@ fn install_visibility_anchor(toolbar: &adw::ToolbarView) {
     // Every writer of the reveal -- the fullscreen handler, the live
     // title-bar setting, `with_canvas` -- goes through the property, so one
     // notify keeps the strip right for all of them.
+    let strip = anchor.clone();
     toolbar.connect_reveal_top_bars_notify(move |t| {
-        anchor.set_visible(anchor_height(t.reveals_top_bars()) > 0);
+        strip.set_visible(anchor_height(t.reveals_top_bars()) > 0);
     });
+    anchor
+}
+
+/// Whether KWin is drawing a bar over the game window, which is when the strip
+/// is not needed: KWin goes on sending frames to a surface its own subsurface
+/// covers. sway was measured not to (ADR-056), so this asks for KWin by a
+/// protocol only it has. Not in fullscreen or with the bar hidden, where the
+/// game can be scanned out directly and that has not been measured. ADR-074.
+fn kwin_shows_its_bar(server_side: bool, decorated: bool, fullscreen: bool) -> bool {
+    server_side && decorated && !fullscreen && compositor_offers("org_kde_kwin_server_decoration_palette_manager")
 }
 
 /// Whether the compositor will draw the game window's title bar (ADR-074).
@@ -2679,14 +2704,16 @@ fn compositor_draws_the_bar() -> bool {
     if matches!(std::env::var("CORDIAL_SERVER_DECORATIONS").as_deref(), Ok("off") | Ok("0")) {
         return false;
     }
-    gtk::gdk::Display::default()
-        .and_then(|d| d.downcast::<gdk4_wayland::WaylandDisplay>().ok())
-        .is_some_and(|d| d.query_registry("org_kde_kwin_server_decoration_manager"))
+    compositor_offers("org_kde_kwin_server_decoration_manager")
 }
 
-/// Whether Cordial's own header bar shows. Never when the compositor draws one,
-/// which is also what keeps ADR-056's uncovered row in the window: the engine
-/// covers all of a surface whose title bar is outside it.
+fn compositor_offers(global: &str) -> bool {
+    gtk::gdk::Display::default()
+        .and_then(|d| d.downcast::<gdk4_wayland::WaylandDisplay>().ok())
+        .is_some_and(|d| d.query_registry(global))
+}
+
+/// Whether Cordial's own header bar shows. Never when the compositor draws one.
 const fn reveals_own_bar(server_side: bool, choice: crate::title_bar::TitleBar, fullscreen: bool) -> bool {
     !server_side && choice.revealed(fullscreen)
 }

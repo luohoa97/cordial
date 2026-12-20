@@ -16,7 +16,8 @@
 - With the bar hidden, use your desktop's window shortcuts to move or close the game, and the Cordial launcher to change this setting.
 - A direct `cordial-run` launch takes `CORDIAL_TITLE_BAR=hidden` for the same mode.
 - To keep Cordial's header bar on KDE Plasma, start Cordial with `CORDIAL_SERVER_DECORATIONS=off`.
-- Where your desktop draws the bar, web pages Roblox opens inside Cordial appear in a window of their own, and a game with the bar hidden cannot be resized by its edges. Use your desktop's resize shortcut.
+- Where your desktop draws the bar, web pages Roblox opens inside Cordial appear in a window of their own.
+- On KDE Plasma, a game started with Hidden can be resized by its edges. One switched to Hidden while running cannot until you start it again, and one started with Hidden shows Cordial's header bar if you switch it back.
 
 Only the game window does this. The launcher keeps its header bar, which holds its buttons. Why: [ADR-074](adr/ADR-074-the-compositor-draws-the-game-windows-title-bar.md).
 

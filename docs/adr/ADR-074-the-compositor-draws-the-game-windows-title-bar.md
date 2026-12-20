@@ -20,7 +20,8 @@ Cordial's bar. Elsewhere nothing changes.
 |---|---|---|
 | Default | The compositor's bar | Cordial's header bar |
 | Compact | The same as Default: the height is not ours | Cordial's, shorter |
-| Hidden | `set_decorated(false)` | The header bar is not revealed |
+| Hidden, from launch | An `adw::Window` with its bar not revealed | The same |
+| Hidden, chosen while running | `set_decorated(false)` | The header bar is not revealed |
 
 `CORDIAL_SERVER_DECORATIONS=off` restores the old window, and is the control.
 
@@ -31,7 +32,7 @@ out, Roblox 2.749.0.1427, one binary for both arms.
 
 - KWin's Breeze bar is 28 px. Cordial's is 46 px, and 40 px on Compact.
 - Default, Hidden, Default, fullscreen and back, live in one window: KWin's bar
-  goes and returns each time, and ADR-056's uncovered row is there throughout.
+  goes and returns each time.
   With the control set the same test fails at its first assertion.
 - In a real client, one run per arm, a synthetic text box was placed on the
   engine's box before and after fullscreen in both arms, and the engine was told
@@ -42,9 +43,22 @@ out, Roblox 2.749.0.1427, one binary for both arms.
 - **A web page is a separate window.** An `AdwDialog` floats inside an
   `adw::Window` and opens its own window over anything else. Its `closed`
   signal still fires, which is what raises the canvas again.
-- **Hidden loses resizing by the window's edge on KWin** (`INFERRED`: GTK adds no
-  resize border to a window it does not decorate, and KWin gives none to one
-  without a bar). An `adw::Window` carried its own.
+- **Switching to Hidden while running loses resizing by the edge on KWin**, until
+  the next launch. GTK gives an undecorated plain window no resize edges and
+  KWin gives a window without a bar none. Dragging the right edge by 80 px
+  widened a decorated plain window and an `adw::Window` by 80, and an
+  undecorated plain window by 0. So a game that starts Hidden is still an
+  `adw::Window`, and shows Cordial's bar if switched back.
+
+## ADR-056's uncovered row
+
+With the bar outside the surface the engine covers all of the surface, so the
+row would be there in an ordinary window too. It is not, on KWin with its bar
+showing: with `CORDIAL_VISIBILITY_ANCHOR=off` GTK went on presenting and the
+text editor appeared, 2 of 2 windowed and 2 of 2 fullscreen focuses, where sway
+and Mutter fail (ADR-056). The row stays in fullscreen and Hidden, where KWin
+may scan the game out directly, which a virtual output cannot show, and it stays
+on every other compositor.
 
 ## Not known
 
