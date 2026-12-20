@@ -279,11 +279,17 @@ for that test) — still open, and still cheap: needs one more fetch, not a devi
   siblings, so this part needed no change.
 - The engine cache is ABI-named — `~/.cache/cordial/lib/<abi>` — so two builds for two
   architectures against one home directory cannot overwrite each other.
-- `libbadcpu` is gated on `CMAKE_SYSTEM_PROCESSOR` in `native/CMakeLists.txt`, and its
-  `SIGILL` handler is installed only in the Roblox child process. It was **not** gated
+- `libbadcpu` is gated on `CMAKE_SYSTEM_PROCESSOR` in `native/CMakeLists.txt`. Nothing has
+  ever linked it, so the `SIGILL` handler this line used to describe did not exist
+  (*corrected 2026-12-19*, issue 174; see the last bullet). It was **not** gated
   until 2026-08-26, and this line claimed a Meson `host_machine.cpu_family()` check in a
   project that uses CMake. `cpuid.cpp` includes `<cpuid.h>`, which does not exist on
   aarch64, so it was the first thing an ARM build would have hit. Nothing links the
   archive today, so gating it cost nothing.
-- x86-64-v2 is the effective CPU floor. Below SSE4.1 the emulator cannot help enough and
-  the correct behaviour is a clear hardware-too-old message, not a crash.
+- The CPU floor is SSE4.1, and below it the client stops with a hardware-too-old message.
+  With SSE4.1 but not SSE4.2 or POPCNT, `old_cpu.rs` emulates `POPCNT` and `PCMPGTQ` from a
+  `SIGILL` handler (*2026-12-19*). In engine 2.749.0.1427 those are the only newer instructions
+  outside code that checks `cpuid`: 2,315 and 782 sites. `libbadcpu` was not used because it
+  lacks `PCMPGTQ`, and for a memory operand its `POPCNT` counts the bits of the address. The
+  engine's own `SIGILL` handler is remembered, not installed, and its signal masks never block
+  `SIGILL`. Rewriting the instructions once would be far faster, and ADR-001 rules it out.
