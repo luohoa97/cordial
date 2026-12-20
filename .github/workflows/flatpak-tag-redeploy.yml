@@ -1,0 +1,56 @@
+# Move the Flatpak `stable` channel when a release tag lands after its commit
+# has already been built on main.
+#
+# Stable is decided by the main-branch Flatpak run, and only if the run's
+# commit carries the tag when it reaches the release step. Tags are pushed
+# after the merge, so the main run has usually deployed already and carried the
+# previous stable forward; v0.36.1 stayed on 0.36.0 for that reason. The tag's
+# own Flatpak run builds and attaches but cannot deploy, because the
+# github-pages environment only admits main. So re-run the main run for the
+# tagged commit, which re-reads the tags and deploys.
+name: Flatpak stable on tag
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: flatpak-tag-redeploy-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  rerun:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Re-run the main Flatpak run for the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          sha=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/${GITHUB_REF_NAME}^{}" | cut -f1)
+          [ -n "$sha" ] || sha=$GITHUB_SHA
+          echo "tag $GITHUB_REF_NAME is commit $sha"
+          for _ in $(seq 1 90); do
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/flatpak.yml/runs?head_sha=$sha&event=push&branch=main" \
+                    --jq '.workflow_runs[0] | select(. != null) | "\(.id) \(.status)"' 2>/dev/null || true)
+            if [ -z "$run" ]; then
+              echo "::warning::no main Flatpak run for $sha; stable moves on the next main run of this commit"
+              exit 0
+            fi
+            id=${run% *}; status=${run#* }
+            if [ "$status" = completed ]; then
+              gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$id/rerun"
+              echo "re-ran main Flatpak run $id"
+              exit 0
+            fi
+            echo "run $id is $status; waiting"
+            sleep 60
+          done
+          echo "::error::main Flatpak run never finished"
+          exit 1
