@@ -48,23 +48,16 @@ OUT = os.environ.get("CORDIAL_HYPR_E2E_OUT", os.path.expanduser("~/.cache/cordia
 BOX = "cordial"
 BUTTON_SECONDARY = 2
 
-HYPR_CONF = """monitor=,1280x800@60,0x0,1
-misc {
-    disable_hyprland_logo = true
-    disable_splash_rendering = true
-}
-animations {
-    enabled = false
-}
-decoration {
-    blur { enabled = false }
-    shadow { enabled = false }
-}
-general {
-    border_size = 0
-    gaps_in = 0
-    gaps_out = 0
-}
+# Lua, because 0.57 ignores the older format and then tiles its own welcome
+# windows beside Cordial. 0.56.2 reads it too.
+HYPR_CONF = """hl.monitor({ output = "", mode = "1280x800@60", position = "0x0", scale = 1 })
+hl.config({
+    general = { border_size = 0, gaps_in = 0, gaps_out = 0 },
+    decoration = { blur = { enabled = false }, shadow = { enabled = false } },
+    animations = { enabled = false },
+    misc = { disable_hyprland_logo = true, disable_splash_rendering = true },
+    ecosystem = { no_update_news = true, no_donation_nag = true },
+})
 """
 
 
@@ -155,7 +148,7 @@ def start_stack():
         sys.exit(f"FAIL: {RT} is not empty; something else may be using it")
     os.makedirs(RT, mode=0o700, exist_ok=True)
     os.makedirs(OUT, exist_ok=True)
-    conf = os.path.join(OUT, "hypr.conf")
+    conf = os.path.join(OUT, "hypr.lua")
     with open(conf, "w") as fh:
         fh.write(HYPR_CONF)
     # KWin gets its own session bus: left on the real one it would register
@@ -187,7 +180,7 @@ def stop_stack():
             except OSError:
                 continue
             # Only ours: a Hyprland we started names our config, KWin our socket.
-            if (name == "Hyprland" and "hypr.conf" in argv and OUT in argv) or \
+            if (name == "Hyprland" and "hypr.lua" in argv and OUT in argv) or \
                (name == "kwin_wayland" and marker in argv and "--virtual" in argv):
                 os.kill(int(pid), 15)
     time.sleep(1)
@@ -227,6 +220,8 @@ def main():
         for sub in ("data", "cache", "config"):
             os.makedirs(f"{scratch}/{sub}", exist_ok=True)
         env.update(WAYLAND_DISPLAY=display, GDK_BACKEND="wayland", XDG_CURRENT_DESKTOP="Hyprland",
+                   # The outer session's, left in place, decides the lock surface.
+                   XDG_SESSION_DESKTOP="Hyprland",
                    HYPRLAND_INSTANCE_SIGNATURE=sig, CORDIAL_DEV_CONTROL="1", CORDIAL_TRACE_MOUSE="1",
                    XDG_DATA_HOME=f"{scratch}/data", XDG_CACHE_HOME=f"{scratch}/cache",
                    XDG_CONFIG_HOME=f"{scratch}/config")
@@ -457,7 +452,7 @@ def extra_gestures(case, dev, ptr, log_path):
     time.sleep(3)
     still = dev.lock()
     case.check("still locked after three quiet seconds", still.get("confirmed"), "true")
-    case.check("still held", still.get("held_for_lock"), "2")
+    case.check("still held", str(int(still.get("buttons", "0")) & BUTTON_SECONDARY), str(BUTTON_SECONDARY))
     ptr.cmd("rel 20 0", 0.1)
     ptr.cmd("up right", 0.6)
     got = engine_buttons(log_text(log_path)[mark:]).get(BUTTON_SECONDARY, [0, 0])
@@ -469,7 +464,8 @@ def extra_gestures(case, dev, ptr, log_path):
     ptr.cmd("down right", 0.5)
     ptr.cmd("click left", 0.4)
     ptr.cmd("rel 10 0", 0.1)
-    case.check("the right drag survived a left click", dev.lock().get("held_for_lock"), "2")
+    case.check("the right drag survived a left click",
+               str(int(dev.lock().get("buttons", "0")) & BUTTON_SECONDARY), str(BUTTON_SECONDARY))
     ptr.cmd("up right", 0.6)
     seen = engine_buttons(log_text(log_path)[mark:])
     case.check("the engine saw the left click whole", seen.get(1, [0, 0]), [1, 1])

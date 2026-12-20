@@ -3706,9 +3706,9 @@ static POINTER_ON_CANVAS: AtomicBool = AtomicBool::new(false);
 ///
 /// The canvas subsurface holds pointer focus while the pointer is over it, and
 /// [`POINTER_ON_CANVAS`] records that. But a confirmed lock that constrains the
-/// *toplevel* — KWin and Hyprland, see [`constrain_toplevel`] — moves pointer
-/// focus onto the parent window, so `POINTER_ON_CANVAS` reads false for as long
-/// as shift lock or first person holds the cursor. Gating a handler on the
+/// *toplevel* — KWin and Hyprland up to 0.56, see [`constrain_toplevel`] —
+/// moves pointer focus onto the parent window, so `POINTER_ON_CANVAS` reads
+/// false for as long as shift lock or first person holds the cursor. Gating a handler on the
 /// canvas alone therefore drops events that are plainly the engine's.
 ///
 /// **That has now cost three separate features, one per commit.** It dropped
@@ -4488,15 +4488,21 @@ fn drag_hold() -> std::sync::MutexGuard<'static, DragHold> {
 /// **Set only where the toplevel is the constrained surface.** The PR that
 /// added it showed, on Plasma, that leaving shift lock puts the cursor back at
 /// the canvas centre when the stored position is recentred while the lock is
-/// held and the hint is committed on release. That is now KWin and Hyprland
-/// (see [`constrain_toplevel`]). The recentre-on-release is `INFERRED` on
-/// Hyprland, because the run that settled the lock did not single that half
+/// held and the hint is committed on release. That is now KWin and Hyprland up
+/// to 0.56 (see [`constrain_toplevel`]). The recentre-on-release is `INFERRED`
+/// on Hyprland, because the run that settled the lock did not single that half
 /// out. On Mutter and sway the subsurface is constrained and the flag is never
 /// set, which is where [`engine_owns_lock`] is decided and tested.
 static ENGINE_OWNS_LOCK: AtomicBool = AtomicBool::new(false);
 
+/// Whether the lock has moved to the surface [`constrain_toplevel`] did not
+/// start with, and whether any lock has been confirmed this run. Only Hyprland
+/// sets the first; see [`WaylandWindow::lock_wants_the_other_surface`].
+static LOCK_SURFACE_SWITCHED: AtomicBool = AtomicBool::new(false);
+static LOCK_SURFACE_PROVEN: AtomicBool = AtomicBool::new(false);
+
 /// Whether this tick's lock is the engine's to recentre. `toplevel_lock` is
-/// `constrain_toplevel()`: true on KWin and Hyprland only, unless
+/// `constrain_toplevel()`: true on KWin and on Hyprland up to 0.56, unless
 /// `CORDIAL_POINTER_LOCK_SURFACE` says otherwise.
 ///
 /// A right-button drag Cordial started itself is not the engine's, and
@@ -4590,15 +4596,15 @@ fn drag_takes_the_lock(
 /// button come up the instant the right one went down, and heard nothing more
 /// about it until the physical release arrived (reproduced in a nested Hyprland
 /// 0.56.2, `tools/hyprland-drag-e2e.py`). A chord therefore takes no drag lock
-/// there, as before 0.26.0 -- the camera still turns, on a cursor that is free
-/// to leave the window, and the held button stays held. Elsewhere a lock leaves
+/// where the lock is on the toplevel, as before 0.26.0 -- the camera still
+/// turns, on a cursor that is free to leave the window, and the held button stays held. Elsewhere a lock leaves
 /// the buttons alone and nothing changes.
 ///
 /// Only the *taking* of the lock is refused. A lock already held when the second
 /// button goes down is kept, because dropping it mid-drag would be the same
 /// focus change.
-fn chord_defeats_drag_lock(hyprland: bool, held: i32) -> bool {
-    hyprland && held & !CAMERA_BUTTONS != 0
+fn chord_defeats_drag_lock(lock_moves_focus: bool, held: i32) -> bool {
+    lock_moves_focus && held & !CAMERA_BUTTONS != 0
 }
 
 /// Whether a held camera button may ask for the pointer lock on this compositor.
@@ -4695,6 +4701,7 @@ fn force_pointer_lock() -> bool {
 
 unsafe extern "C" fn locked_pointer_locked(_data: *mut c_void, _lp: *mut c_void) {
     POINTER_LOCK_ACTIVE.store(true, Ordering::Release);
+    LOCK_SURFACE_PROVEN.store(true, Ordering::Release);
     if let Some(w) = current() {
         *w.lock_requested_at.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *w.lock_inactive_since.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -5049,6 +5056,27 @@ impl WaylandWindow {
             .is_some_and(|at| at.elapsed() > std::time::Duration::from_secs(1))
     }
 
+    /// Whether this lock request is on the surface this Hyprland ignores.
+    ///
+    /// 0.56 answers only on the toplevel and 0.57 only on the canvas, at once in
+    /// both cases, so 200 ms of silence over the canvas is the answer. It stops
+    /// at the first `locked` of the run, and a surface the user named is kept.
+    fn lock_wants_the_other_surface(&self) -> bool {
+        static CHOSEN: OnceLock<bool> = OnceLock::new();
+        let chosen = *CHOSEN.get_or_init(|| {
+            matches!(std::env::var("CORDIAL_POINTER_LOCK_SURFACE").as_deref(), Ok("toplevel" | "canvas"))
+        });
+        on_hyprland()
+            && !chosen
+            && !LOCK_SURFACE_PROVEN.load(Ordering::Acquire)
+            && POINTER_ON_CANVAS.load(Ordering::Acquire)
+            && self
+                .lock_requested_at
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some_and(|at| at.elapsed() > std::time::Duration::from_millis(200))
+    }
+
     /// Take or release the pointer to match what the engine and the mouse are
     /// currently asking for. Called once per pump.
     fn sync_pointer_lock(&self) {
@@ -5226,14 +5254,20 @@ impl WaylandWindow {
         }
 
         let held = !self.locked_pointer.lock().unwrap_or_else(|e| e.into_inner()).is_null();
-        let lockable_here = !Self::constrain_toplevel() || POINTER_ON_CANVAS.load(Ordering::Acquire);
+        // On Hyprland always over the canvas, so that an unanswered request means
+        // the wrong surface and not a pointer that was elsewhere.
+        let lockable_here = !(Self::constrain_toplevel() || on_hyprland())
+            || POINTER_ON_CANVAS.load(Ordering::Acquire);
         // A drag with another button already down is not given the lock where
         // taking it would release that button. See `chord_defeats_drag_lock`.
         // The engine's own request and the forced one still are: they are not
         // a camera drag, and refusing them would strand first person.
         let chord = !engine_wants
             && !force_pointer_lock()
-            && chord_defeats_drag_lock(on_hyprland(), self.pointer_buttons.load(Ordering::Relaxed));
+            && chord_defeats_drag_lock(
+                on_hyprland() && Self::constrain_toplevel(),
+                self.pointer_buttons.load(Ordering::Relaxed),
+            );
         if chord && want && !held && super::input::trace_mouse() {
             static SAID: AtomicBool = AtomicBool::new(false);
             if !SAID.swap(true, Ordering::Relaxed) {
@@ -5274,6 +5308,23 @@ impl WaylandWindow {
             );
             self.release_pointer();
             *self.lock_inactive_since.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        } else if want && held && self.lock_wants_the_other_surface() {
+            // Released before the switch, so the position hint is in the old
+            // surface's coordinates. The next tick asks again.
+            self.release_pointer();
+            let toplevel = !Self::constrain_toplevel();
+            LOCK_SURFACE_SWITCHED.fetch_xor(true, Ordering::AcqRel);
+            self.host.0.set_canvas_in_input_region(toplevel);
+            if super::input::trace_mouse() {
+                eprintln!(
+                    "[cordial] pointer lock: no answer, trying the {}",
+                    if toplevel { "toplevel" } else { "canvas" }
+                );
+            }
+            // Back where it started: neither surface was answered.
+            if !LOCK_SURFACE_SWITCHED.load(Ordering::Acquire) {
+                report_lock_refused();
+            }
         }
 
         // A compositor may decline, and the protocol gives it no way to say so
@@ -5284,14 +5335,7 @@ impl WaylandWindow {
         if let Some(at) = *requested {
             if at.elapsed() > std::time::Duration::from_secs(1) {
                 *requested = None;
-                if !LOCK_REFUSAL_REPORTED.swap(true, Ordering::Relaxed) {
-                    eprintln!(
-                        "[android] wayland: asked the compositor to lock the pointer and it \
-                         never answered with `locked`. The lock is the compositor's decision \
-                         and it may decline; the cursor stays free and camera drags will run \
-                         off the edge of the window."
-                    );
-                }
+                report_lock_refused();
             }
         }
     }
@@ -5302,14 +5346,17 @@ impl WaylandWindow {
 /// on a constrained subsurface and then still lets the physical cursor leave it
 /// (KDE bug 463088), which is why the toplevel is constrained there at all --
 /// and the canvas being cut out of the toplevel's input region is why the
-/// constraint alone was not enough; see `lock_pointer`. Hyprland is here
-/// because it never answers `locked` for a constraint on a subsurface: the
-/// engine's canvas is a `wl_subsurface` (ADR-011) and Hyprland's
-/// pointer-constraints path is toplevel-first, the same gap Godot hit and the
-/// one `hyprwm/Hyprland#16311` exists to close. On the compositors that are
-/// neither, the subsurface is the surface that actually holds pointer focus
-/// over the canvas, and constraining anything else is a lock that is granted
-/// and never activates.
+/// constraint alone was not enough; see `lock_pointer`. Hyprland up to 0.56
+/// never answers `locked` for a constraint on a subsurface, which the engine's
+/// canvas is (ADR-011). On the compositors that are neither, the subsurface is
+/// the surface that actually holds pointer focus over the canvas, and
+/// constraining anything else is a lock that is granted and never activates.
+///
+/// **Hyprland 0.57 is one of those**: `hyprwm/Hyprland#16311` made it look the
+/// constraint up on the pointer's own surface, so the toplevel is now the one
+/// it never answers. The version cannot be read from inside a Flatpak, so
+/// Hyprland starts on the canvas and [`WaylandWindow::lock_wants_the_other_surface`]
+/// moves it when nothing answers. Measured both ways in ADR-060.
 ///
 /// This is also the gate for everything the toplevel lock needed beyond the
 /// constraint itself: the canvas in the input region, recentring the engine's
@@ -5328,9 +5375,8 @@ fn constrain_toplevel() -> bool {
             &var("CORDIAL_POINTER_LOCK_SURFACE"),
             &var("XDG_CURRENT_DESKTOP"),
             &var("XDG_SESSION_DESKTOP"),
-            on_hyprland(),
         )
-    })
+    }) ^ LOCK_SURFACE_SWITCHED.load(Ordering::Acquire)
 }
 
     fn lock_pointer(&self) {
@@ -5371,8 +5417,8 @@ fn constrain_toplevel() -> bool {
         // event pointer can be acknowledged as locked while the real cursor,
         // which GDK owns, stays free -- and it applies everywhere. Constraining
         // the **toplevel** is the half that is a KWin bug workaround, and it is
-        // now gated to the compositors that need it -- KWin and Hyprland --
-        // instead of imposed on every compositor.
+        // now gated to the compositors that need it -- KWin and Hyprland up to
+        // 0.56 -- instead of imposed on every compositor.
         //
         // `CORDIAL_POINTER_LOCK_SURFACE=toplevel|canvas` overrules the guess,
         // because a compositor list in a binary goes stale and the person
@@ -5558,6 +5604,17 @@ static LAST_POINTER_BUTTONS: AtomicI32 = AtomicI32::new(0);
 
 /// So a compositor that declines to lock says so once rather than every second.
 static LOCK_REFUSAL_REPORTED: AtomicBool = AtomicBool::new(false);
+
+fn report_lock_refused() {
+    if !LOCK_REFUSAL_REPORTED.swap(true, Ordering::Relaxed) {
+        eprintln!(
+            "[android] wayland: asked the compositor to lock the pointer and it \
+             never answered with `locked`. The lock is the compositor's decision \
+             and it may decline; the cursor stays free and camera drags will run \
+             off the edge of the window."
+        );
+    }
+}
 
 /// `wl_fixed_t` from a float — the inverse of [`fixed_to_f32`], and the only
 /// place this file sends one rather than receiving it.
