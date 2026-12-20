@@ -27,6 +27,7 @@
 #include <jnivm.h>
 
 #include "insets.h"
+#include "host_locale.h"
 #include <vector>
 #include <sys/statvfs.h>
 
@@ -955,14 +956,14 @@ public:
 /// `java.util.Locale`
 ///
 /// Reached as `configuration.getLocales().get(0)`. The engine reads all four
-/// components; script and variant are legitimately empty for a plain en-US.
+/// components; script and variant are legitimately empty for a POSIX locale.
 class JavaLocale : public Object {
 public:
-    std::shared_ptr<String> getLanguage(ENV*) { return S("en"); }
-    std::shared_ptr<String> getCountry(ENV*) { return S("US"); }
+    std::shared_ptr<String> getLanguage(ENV*) { return S(host_locale().language.c_str()); }
+    std::shared_ptr<String> getCountry(ENV*) { return S(host_locale().country.c_str()); }
     std::shared_ptr<String> getScript(ENV*) { return S(""); }
     std::shared_ptr<String> getVariant(ENV*) { return S(""); }
-    std::shared_ptr<String> toString(ENV*) { return S("en_US"); }
+    std::shared_ptr<String> toString(ENV*) { return S(host_locale().tag().c_str()); }
 
     static std::shared_ptr<JavaLocale> Create(ENV* env) {
         auto p = std::make_shared<JavaLocale>();
@@ -1576,8 +1577,8 @@ static bool trace_param_reads() {
     return on;
 }
 
-static void note_param_read(const char* klass, const char* field) {
-    fprintf(stderr, "[cordial] param read: %s.%s\n", klass, field);
+static void note_param_read(const char* klass, const char* field, const char* value = "") {
+    fprintf(stderr, "[cordial] param read: %s.%s%s%s\n", klass, field, *value ? " = " : "", value);
 }
 
 /// `com.roblox.engine.jni.model.DeviceParams`
@@ -1601,7 +1602,7 @@ public:
         auto p = std::make_shared<DeviceParams>();
         p->appBuildVariant = S("release");
         p->appVersion = S("");
-        p->country = S("US");
+        p->country = S(host_locale().country.c_str());
         p->deviceName = S("Cordial");
         p->deviceSku = S("cordial");
         p->manufacturer = S("Cordial");
@@ -1661,8 +1662,14 @@ public:
                 note_param_read("DeviceParams", "osVersion");
                 return o ? static_cast<DeviceParams*>(o)->osVersion : nullptr;
             });
+            c->HookInstanceGetterFunction(env, "country",
+                                          [](Object* o) -> std::shared_ptr<String> {
+                auto value = o ? static_cast<DeviceParams*>(o)->country : nullptr;
+                note_param_read("DeviceParams", "country", value ? value->c_str() : "null");
+                return value;
+            });
 #define F(name) c->HookInstance(env, #name, &DeviceParams::name)
-            F(appBuildVariant); F(appVersion); F(country); F(deviceSku);
+            F(appBuildVariant); F(appVersion); F(deviceSku);
             F(displayResolution); F(manufacturer); F(networkType);
             F(socModel); F(testDeviceName); F(cpu64Bit); F(isChrome); F(isLowRamDevice);
             F(deviceTotalMemoryMB); F(displayPhysicalWidthPixels); F(displayPhysicalHeightPixels);
@@ -2848,6 +2855,17 @@ jint ui_mode_night_bits() {
 }
 } // namespace cordial
 } // extern "C++"
+
+/// `AConfiguration`'s half of the host locale: two bytes each, not terminated,
+/// and zero for "not set", which is also where a three-letter language goes.
+/// `name` is a locale to parse instead of the host's, for the test.
+extern "C" void cordial_host_locale(const char* name, char language[2], char country[2]) {
+    const cordial::HostLocale l = name ? cordial::parse_locale(name) : cordial::host_locale();
+    memset(language, 0, 2);
+    memset(country, 0, 2);
+    if (l.language.size() == 2) memcpy(language, l.language.data(), 2);
+    if (l.country.size() == 2) memcpy(country, l.country.data(), 2);
+}
 
 extern "C" void cordial_set_display_size(int width, int height) {
     if (width > 0 && height > 0) {
