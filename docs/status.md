@@ -8,6 +8,10 @@ expecting rough edges. What changed release by release is on the
 [releases page](https://github.com/luohoa97/cordial/releases) and in
 [`CHANGELOG.md`](../CHANGELOG.md).
 
+This page is about Cordial (android), the default backend. Cordial (rosemary),
+which runs Roblox's macOS client, is experimental, x86-64 only and opt-in; see
+[Cordial (rosemary)](cordial-rosemary.md) and the [roadmap](ROADMAP.md) for where it stands.
+
 ## What works
 
 "Works" means it was observed working, not that it is finished.
@@ -53,8 +57,8 @@ expecting rough edges. What changed release by release is on the
 A flat 60 is the engine's own frame target, not a display lock. Measured
 2026-10-03 on a 240.001 Hz output with input driven the whole run: the engine
 was told the real rate and still held 59.9 presents a second until
-`DFIntTaskSchedulerTargetFps` was raised past 60. **Settings → General →
-Graphics → Frame rate limit** raises it ([fastflags.md](fastflags.md)); MAILBOX
+`DFIntTaskSchedulerTargetFps` was raised past 60. Cordial now holds it at the
+display's rate above 60 Hz, and a FastFlag can set it ([fastflags.md](fastflags.md)); MAILBOX
 and FIFO both clear 60 with it set. What that measurement did not cover, and
 the older records it replaces, are in
 [ADR-044](adr/ADR-044-settings-reach-a-running-game.md).

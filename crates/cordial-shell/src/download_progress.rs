@@ -203,9 +203,15 @@ impl Meter {
     }
 
     pub fn finish(&self, version: &str) {
+        self.finish_with(&format!("Installed Roblox {version}"));
+    }
+
+    /// Done, with a line of the caller's own, for a job that is not a Roblox
+    /// build such as a runtime update.
+    pub fn finish_with(&self, text: &str) {
         self.stop_pulsing();
         self.bar.set_fraction(1.0);
-        self.status.set_label(&format!("Installed Roblox {version}"));
+        self.status.set_label(text);
     }
 
     /// Stopped by the user. Not a failure, and deliberately not styled as one.

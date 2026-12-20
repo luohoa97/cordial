@@ -2,7 +2,7 @@
 //! process playing Roblox's macOS client. See the library for what is and is
 //! not implemented.
 
-use cordial_rosemary::{acceptable_join_url, appimage_environment, find_rosemary, managed_appimage, managed_root, run_arguments, run_environment, sweep, Rosemary, ROSEMARY_ENV};
+use cordial_rosemary::{acceptable_join_url, appimage_environment, find_rosemary, launch_target, managed_appimage, managed_root, run_arguments, run_environment, sweep, Rosemary, ROSEMARY_ENV};
 use std::path::PathBuf;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
@@ -66,7 +66,7 @@ fn main() {
         Err(e) => fail(4, &format!("could not listen in {}: {e}", dir.display())),
     };
 
-    let mut command = Command::new(&rosemary);
+    let mut command = Command::new(launch_target(&rosemary, &|p| p.exists()));
     command.args(run_arguments(&app, join_url.as_deref()));
     pipe_output(&mut command);
     for (k, v) in run_environment(&prefix).into_iter().chain(appimage_environment(&rosemary, &|p| p.exists())) {
@@ -78,6 +78,23 @@ fn main() {
             server.shut_down();
             fail(5, &format!("could not start {}: {e}", rosemary.display()))
         }
+    };
+
+    // Feral GameMode, as the Android runtime asks for it. Reported either way,
+    // because a request that fails quietly looks the same as one never made.
+    let gamemode = if cordial_rosemary::gamemode::enabled(std::env::var("CORDIAL_GAMEMODE").ok().as_deref()) {
+        match cordial_rosemary::gamemode::register(child.id()) {
+            Ok(route) => {
+                eprintln!("[gamemode] registered pid {} through {}", child.id(), route.label());
+                Some(route)
+            }
+            Err(why) => {
+                eprintln!("[gamemode] not registered: {why}");
+                None
+            }
+        }
+    } else {
+        None
     };
 
     let server = Arc::new(server);
@@ -125,6 +142,9 @@ fn main() {
     };
     // The client's window closing ends `rosemary run`, but its server keeps
     // running and holds the profile lock; end it too.
+    if let Some(route) = gamemode {
+        cordial_rosemary::gamemode::unregister(route, child.id());
+    }
     sweep(&prefix);
     // Swept first: the server holds the same pipes open, and the pumps would
     // wait for it. The pipes close with the child, so these end; waiting for them is what
@@ -190,7 +210,24 @@ fn serve_devctl(path: &std::path::Path, pid: u32) {
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::UnixListener;
     let _ = std::fs::remove_file(path);
-    let Ok(listener) = UnixListener::bind(path) else {
+    // Through a directory descriptor when the real path is too long for a
+    // socket, as the protocol socket is: a Flatpak profile path overran it and
+    // the bind failed.
+    let bound = if cordial_protocol::socket::fits(path) {
+        UnixListener::bind(path)
+    } else {
+        path.parent()
+            .and_then(|dir| std::fs::File::open(dir).ok())
+            .ok_or_else(|| std::io::Error::other("no directory"))
+            .and_then(|dir| {
+                use std::os::fd::AsRawFd;
+                let name = path.file_name().unwrap_or_default();
+                let listener = UnixListener::bind(PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd())).join(name));
+                drop(dir);
+                listener
+            })
+    };
+    let Ok(listener) = bound else {
         eprintln!("cordial-rosemary: could not bind {}", path.display());
         return;
     };

@@ -76,13 +76,51 @@ pub trait Runtime {
     /// step that pushes pages onto it; `done` asks the list to redraw once a
     /// build has arrived.
     fn acquire(&self, _dialog: &adw::PreferencesDialog, _done: Rc<dyn Fn()>) {}
+    /// Which version of the runtime itself is installed, as a line for its
+    /// section. `None` for a runtime that has no version of its own to show.
+    fn runtime_line(&self) -> Option<String> {
+        None
+    }
+    /// How to ask whether a newer release of the runtime exists. Only for a copy
+    /// Cordial manages: one the user supplied is theirs to update.
+    fn check_update(&self) -> Option<UpdateCheck> {
+        None
+    }
+    /// Installs the newest release, once the settings or the user said so.
+    fn update_job(&self) -> Option<DownloadJob> {
+        None
+    }
+}
+
+pub use crate::runtime_update::UpdateCheck;
+
+/// What the launch check needs of a runtime, owned so it can leave the main
+/// thread.
+pub struct UpdatableRuntime {
+    pub title: String,
+    pub label: String,
+    pub check: UpdateCheck,
+    pub install: DownloadJob,
+}
+
+/// Every runtime with something to update, for the check at launch.
+pub fn updatable(config: Rc<RefCell<ShellConfig>>, config_path: PathBuf) -> Vec<UpdatableRuntime> {
+    all(config, config_path)
+        .into_iter()
+        .filter(|r| r.detected())
+        .filter_map(|r| {
+            Some(UpdatableRuntime { title: r.title(), label: r.runtime_line()?, check: r.check_update()?, install: r.update_job()? })
+        })
+        .collect()
 }
 
 /// The expander rows for every runtime here, other than Android.
 pub fn sections(config: Rc<RefCell<ShellConfig>>, config_path: PathBuf) -> Vec<adw::ExpanderRow> {
-    let all: Vec<Rc<dyn Runtime>> =
-        vec![Rc::new(Rosemary { config: config.clone(), config_path: config_path.clone() }), Rc::new(AndroidVr { config, config_path })];
-    all.into_iter().filter(|r| r.detected()).map(section).collect()
+    all(config, config_path).into_iter().filter(|r| r.detected()).map(section).collect()
+}
+
+fn all(config: Rc<RefCell<ShellConfig>>, config_path: PathBuf) -> Vec<Rc<dyn Runtime>> {
+    vec![Rc::new(Rosemary { config: config.clone(), config_path: config_path.clone() }), Rc::new(AndroidVr { config, config_path })]
 }
 
 struct Section {
@@ -173,6 +211,10 @@ fn fill(state: &Rc<Section>) {
         add(state, &follow);
     }
 
+    if let Some(line) = state.runtime.runtime_line() {
+        add(state, &runtime_row(state, &weak, &line));
+    }
+
     if builds.is_empty() {
         let row = adw::ActionRow::builder().title("No builds kept yet").subtitle(state.runtime.empty_hint()).build();
         row.set_subtitle_lines(3);
@@ -258,6 +300,64 @@ fn fill(state: &Rc<Section>) {
     add(state, &state.status);
 }
 
+/// The runtime's own version, whether a newer release is waiting, and the two
+/// ways to act on that: ask again, and install it.
+fn runtime_row(state: &Rc<Section>, weak: &std::rc::Weak<Section>, line: &str) -> adw::ActionRow {
+    let title = state.runtime.title();
+    let pending = crate::runtime_update::pending(&title);
+    let row = adw::ActionRow::builder().title("Runtime").build();
+    row.set_subtitle_lines(3);
+    row.set_subtitle(&match &pending {
+        Some(v) => format!("{line}\nUpdate available: {v}"),
+        None => line.to_string(),
+    });
+    let busy = state.busy.borrow().is_some();
+    if let Some(check) = state.runtime.check_update() {
+        let button = gtk::Button::builder().label("Check").valign(gtk::Align::Center).css_classes(["flat"]).sensitive(!busy).build();
+        let (weak, check) = (weak.clone(), RefCell::new(Some(check)));
+        button.connect_clicked(move |button| {
+            let Some(state) = weak.upgrade() else { return };
+            // One question at a time; the row is rebuilt when the answer lands.
+            let Some(check) = check.borrow_mut().take() else { return };
+            button.set_sensitive(false);
+            button.set_label("Checking…");
+            let title = state.runtime.title();
+            let weak = Rc::downgrade(&state);
+            crate::updater::on_worker(check, move |found| {
+                let Some(state) = weak.upgrade() else { return };
+                match found {
+                    Ok(version) => {
+                        // Said out loud: a check that finds nothing changed no
+                        // row, and a button that gives no answer looks broken.
+                        if version.is_none() {
+                            show_status(&state, "You're up to date", &format!("No newer {title} was found."));
+                        } else {
+                            state.status.set_visible(false);
+                        }
+                        crate::runtime_update::set_pending(&title, version);
+                    }
+                    Err(why) => show_status(&state, "The update check failed", &why),
+                }
+                glib_idle(&state);
+            });
+        });
+        row.add_suffix(&button);
+    }
+    if pending.is_some() && !busy {
+        if let Some(job) = state.runtime.update_job() {
+            let button = gtk::Button::builder().label("Update").valign(gtk::Align::Center).css_classes(["suggested-action"]).build();
+            let (weak, job) = (weak.clone(), RefCell::new(Some(job)));
+            button.connect_clicked(move |_| {
+                if let (Some(state), Some(job)) = (weak.upgrade(), job.borrow_mut().take()) {
+                    start_job(&state, job, true);
+                }
+            });
+            row.add_suffix(&button);
+        }
+    }
+    row
+}
+
 /// Later, not now: the handler that asked runs inside a signal on a widget the
 /// repopulate removes.
 fn glib_idle(state: &Rc<Section>) {
@@ -308,6 +408,13 @@ fn connect_use(row: &adw::ActionRow, play: &gtk::Button, build: Option<String>, 
 }
 
 fn start(state: &Rc<Section>) {
+    start_job(state, state.runtime.download_job(), false);
+}
+
+/// Runs `job` with the section's meter. `runtime_update` is a runtime's own
+/// release rather than a build: it reports in its own words and clears the
+/// pending update when it lands.
+fn start_job(state: &Rc<Section>, job: DownloadJob, runtime_update: bool) {
     eprintln!("shell: download started for {}", state.runtime.title());
     let cancel = Arc::new(Cancel::new());
     *state.busy.borrow_mut() = Some(cancel.clone());
@@ -316,14 +423,17 @@ fn start(state: &Rc<Section>) {
     // Later, not now: this runs inside the click on a button `fill` removes.
     glib_idle(state);
 
-    let runtime = state.runtime.clone();
+    let title = state.runtime.title();
     let (meter, finished, weak) = (state.meter.clone(), state.meter.clone(), Rc::downgrade(state));
-    let job = runtime.download_job();
     crate::updater::on_worker_reporting(
         move |report: &dyn Fn(Progress)| job(report, &cancel),
         move |step| meter.step(&step),
         move |outcome: Result<String, String>| {
             match outcome {
+                Ok(id) if runtime_update => {
+                    crate::runtime_update::set_pending(&title, None);
+                    finished.finish_with(&id)
+                }
                 Ok(id) => finished.finish(&id),
                 Err(why) => {
                     eprintln!("shell: download failed: {why}");
@@ -441,6 +551,37 @@ impl Runtime for Rosemary {
     fn download_job(&self) -> DownloadJob {
         rosemary_download_job()
     }
+
+    fn runtime_line(&self) -> Option<String> {
+        let root = cordial_update::rosemary::root();
+        Some(match (cordial_update::rosemary::current_version(&root), cordial_update::rosemary::present_now()) {
+            (Some(v), _) => format!("Rosemary {v}"),
+            (None, Some(_)) => "A Rosemary from CORDIAL_ROSEMARY or PATH. Cordial does not update it.".into(),
+            (None, None) => return None,
+        })
+    }
+
+    fn check_update(&self) -> Option<UpdateCheck> {
+        // Only the copy Cordial manages, and only when no other Rosemary is
+        // named: that one is what runs, so updating this one would change nothing.
+        managed_rosemary().then(|| Box::new(cordial_update::rosemary::check_live) as UpdateCheck)
+    }
+
+    fn update_job(&self) -> Option<DownloadJob> {
+        managed_rosemary().then(|| {
+            Box::new(|report: &dyn Fn(Progress), cancel: &Cancel| {
+                cordial_update::rosemary::install_update_live(cancel, &mut |p| report(p))
+                    .map(|got| format!("Updated to Rosemary {}. The previous version is kept.", got.version))
+            }) as DownloadJob
+        })
+    }
+}
+
+/// Whether the Rosemary Play runs is the one Cordial installed and may update.
+fn managed_rosemary() -> bool {
+    let root = cordial_update::rosemary::root();
+    cordial_update::rosemary::current_version(&root).is_some()
+        && cordial_update::rosemary::present_now().as_deref() == cordial_update::rosemary::current_appimage(&root).as_deref()
 }
 
 /// The macOS build download, shared by the Version page and the first-run
@@ -454,24 +595,39 @@ pub fn rosemary_download_job() -> DownloadJob {
         if cordial_update::rosemary::present_now().is_none() && cordial_update::rosemary::fetchable() {
             let got = cordial_update::rosemary::ensure_live(cancel, &mut |p| report(p))?;
             println!("  shell: {}", got.summary());
-        } else {
-            // A managed copy is looked after here too, but never at the build's
-            // expense: whatever the check says, the download carries on.
-            match cordial_update::rosemary::update_live(cancel, &mut |p| report(p)) {
-                cordial_update::rosemary::Update::Updated(got) => println!("  shell: updated {}", got.summary()),
-                cordial_update::rosemary::Update::Failed(why) => println!("  shell: Rosemary update check failed, keeping the installed copy: {why}"),
-                _ => {}
-            }
         }
+        // A managed copy that is already installed is not touched here: updating
+        // it follows the update settings and has its own row.
         report(Progress::Asking { provider: "roblox" });
         let version = cordial_update::mac::latest_player().map_err(|e| e.to_string())?;
         let root = cordial_update::store::macos_root();
         cordial_update::mac::install::install_player(&root, &version, cancel, &mut |done, total| {
             report(Progress::Fetching { file: "RobloxPlayer.zip".into(), done, total })
         })
-        .map(|installed| installed.upload)
         .map_err(|e| e.to_string())
+        .map(|installed| {
+            pretranslate_shaders(&installed.app);
+            installed.upload
+        })
     })
+}
+
+/// Have Rosemary translate the build's Metal shaders now, so the first game
+/// does not do it mid-frame. Never fails the install: the shaders are
+/// translated at use if this does not run, and an older Rosemary without the
+/// command just reports that it does not know it.
+fn pretranslate_shaders(app: &std::path::Path) {
+    use cordial_update::mac::shaders;
+    if !shaders::enabled() {
+        return;
+    }
+    let Some(rosemary) = cordial_update::rosemary::present_now() else {
+        return;
+    };
+    match shaders::pretranslate(&rosemary, app) {
+        Ok(summary) => println!("  shell: shaders translated ahead: {summary}"),
+        Err(why) => println!("  shell: shaders not translated ahead, the first game will do it: {why}"),
+    }
 }
 
 /// Cordial (android VR): Roblox's Meta Quest build, run under the translator in

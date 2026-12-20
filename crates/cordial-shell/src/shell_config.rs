@@ -17,7 +17,6 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-pub use cordial_shell::frame_rate_limit::FrameRateLimit;
 pub use cordial_shell::title_bar::TitleBar;
 
 /// What appearance Cordial itself should use.
@@ -572,16 +571,6 @@ pub struct ShellConfig {
     /// upgrading gets a different feel than they had.
     #[serde(default)]
     pub present_mode: PresentMode,
-    /// How far `DFIntTaskSchedulerTargetFps` may be raised, and reasserted, on
-    /// top of the present mode above. See [`FrameRateLimit`] for the reasoning
-    /// and the reset it exists to survive.
-    ///
-    /// `#[serde(default)]` for the same reason `present_mode` carries it: a
-    /// `shell.json` written before this row existed has no such key, and it
-    /// must load as `Display` -- what every build before this one already
-    /// did -- rather than fail to parse.
-    #[serde(default)]
-    pub frame_rate_limit: FrameRateLimit,
     /// Whether Cordial reads `/dev/input/js*` and tells Roblox about pads.
     ///
     /// On by default. Off is a real setting rather than a debugging knob:
@@ -769,7 +758,6 @@ impl Default for ShellConfig {
             graphics: "automatic".to_string(),
             graphics_optimization_mode: GraphicsOptimization::default(),
             present_mode: PresentMode::default(),
-            frame_rate_limit: FrameRateLimit::default(),
             gamepad: true,
             close_on_leave: false,
             unpacked_plugins: Vec::new(),
@@ -1218,73 +1206,22 @@ mod tests {
         assert_eq!(parsed.present_mode, PresentMode::Mailbox);
     }
 
-    /// A fresh install sends nothing extra: the frame rate stays at the
-    /// engine's own default, which is what every Cordial before this row did.
+    /// The frame limit row is gone and Roblox's own Max Frame Rate decides. A
+    /// `shell.json` that still carries the key, in any spelling an earlier build
+    /// wrote, must load and have it ignored rather than fail to parse.
     #[test]
-    fn a_fresh_install_does_not_raise_the_frame_rate_cap() {
-        assert_eq!(ShellConfig::default().frame_rate_limit, FrameRateLimit::Display);
-        assert_eq!(FrameRateLimit::default().as_env(), "display");
-    }
-
-    /// The words on the wire and in `CORDIAL_FRAME_RATE_LIMIT`. This cannot
-    /// also assert that `cordial_runtime::flags::FrameRateLimit::parse` accepts
-    /// them: `cordial-shell` cannot depend on `cordial-runtime`, and that
-    /// crate's `the_shells_words_are_the_runtimes_words` test is the other half.
-    #[test]
-    fn every_choice_names_itself_to_the_client() {
-        for (mode, spelling) in [
-            (FrameRateLimit::Display, "display"),
-            (FrameRateLimit::Cap90, "90"),
-            (FrameRateLimit::Cap120, "120"),
-            (FrameRateLimit::Cap144, "144"),
-            (FrameRateLimit::Cap165, "165"),
-            (FrameRateLimit::Cap240, "240"),
-            (FrameRateLimit::Cap360, "360"),
-            (FrameRateLimit::Cap480, "480"),
-        ] {
-            assert_eq!(mode.as_env(), spelling);
-            assert_eq!(FrameRateLimit::parse(spelling), Some(mode));
+    fn a_config_that_still_has_the_removed_frame_rate_limit_key_loads() {
+        for old in [r#"{"frame_rate_limit":"cap240"}"#, r#"{"frame_rate_limit":"unlimited"}"#, r#"{"frame_rate_limit":"display"}"#] {
+            serde_json::from_str::<ShellConfig>(old).unwrap_or_else(|e| panic!("{old}: {e}"));
         }
-        assert_eq!(FrameRateLimit::parse("unlimited"), None, "there is no unlimited choice");
-        assert_eq!(FrameRateLimit::parse("9999"), None);
-        assert_eq!(FrameRateLimit::parse("1000"), None, "rows stop at 480");
-        assert_eq!(FrameRateLimit::parse(""), None);
     }
 
-    /// The combo model's positions and the enum must not drift apart.
+    /// A saved config no longer carries the removed key, so a downgrade does not
+    /// find a stale cap.
     #[test]
-    fn frame_rate_limit_survives_the_combo_row_round_trip() {
-        for mode in FrameRateLimit::ALL {
-            assert_eq!(FrameRateLimit::from_index(mode.index()), mode);
-        }
-        assert_eq!(FrameRateLimit::from_index(0), FrameRateLimit::Display, "Display is first and the default");
-        assert_eq!(FrameRateLimit::from_index(99), FrameRateLimit::Display, "out of range is the default");
-    }
-
-    /// A `shell.json` from before this row existed must still load, and must
-    /// read as `Display` rather than fail to parse or silently raise a cap.
-    #[test]
-    fn an_older_config_without_the_frame_rate_limit_key_keeps_the_cap_it_had() {
-        let older = r#"{"gamemode":true,"graphics":"automatic","mangohud":false}"#;
-        let parsed: ShellConfig = serde_json::from_str(older).expect("an older shell.json must load");
-        assert_eq!(parsed.frame_rate_limit, FrameRateLimit::Display);
-    }
-
-    #[test]
-    fn a_prerelease_config_that_says_unlimited_still_loads() {
-        let older = r#"{"frame_rate_limit":"unlimited"}"#;
-        let parsed: ShellConfig = serde_json::from_str(older).expect("must load");
-        assert_eq!(parsed.frame_rate_limit, FrameRateLimit::Cap240);
-    }
-
-    #[test]
-    fn the_choice_is_saved_under_its_lowercase_name() {
-        let mut config = ShellConfig::default();
-        config.frame_rate_limit = FrameRateLimit::Cap240;
-        let text = serde_json::to_string(&config).unwrap();
-        assert!(text.contains(r#""frame_rate_limit":"cap240""#), "{text}");
-        let back: ShellConfig = serde_json::from_str(&text).unwrap();
-        assert_eq!(back.frame_rate_limit, FrameRateLimit::Cap240);
+    fn a_saved_config_does_not_write_the_removed_key() {
+        let text = serde_json::to_string(&ShellConfig::default()).unwrap();
+        assert!(!text.contains("frame_rate_limit"), "{text}");
     }
 
     /// Everybody's `shell.json` predates the multi-instance warning, and a

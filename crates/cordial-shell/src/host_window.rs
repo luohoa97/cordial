@@ -23,6 +23,34 @@ use libadwaita::prelude::*;
 use std::ffi::c_void;
 use std::time::{Duration, Instant};
 
+/// Whether GTK's built-in Inspector (`Ctrl+Shift+I` / `Ctrl+Shift+D`) should be
+/// suppressed for Cordial windows, overridable via `CORDIAL_GTK_INSPECTOR=1`.
+pub fn should_disable_gtk_inspector(allow_env: Option<&str>) -> bool {
+    !allow_env.is_some_and(|v| !v.trim().is_empty() && v.trim() != "0")
+}
+
+/// Disable GTK's built-in interactive Inspector (`Ctrl+Shift+I` / `Ctrl+Shift+D`)
+/// on `window` so gameplay/chat shortcuts cannot open a debugger overlay.
+pub fn disable_gtk_inspector(window: &impl IsA<gtk::Window>) {
+    static ALLOW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let allow = *ALLOW.get_or_init(|| {
+        let env = std::env::var("CORDIAL_GTK_INSPECTOR").ok();
+        !should_disable_gtk_inspector(env.as_deref())
+    });
+    if allow {
+        return;
+    }
+    gtk::Window::set_interactive_debugging(false);
+    window.connect_enable_debugging(|win, _| {
+        // `GtkWindow::enable-debugging` is RUN_LAST without true-handled
+        // accumulation, so returning `true` alone still lets GTK's default class
+        // handler open `GtkInspectorWindow`; stop emission explicitly.
+        glib::signal_stop_emission_by_name(win, "enable-debugging");
+        gtk::Window::set_interactive_debugging(false);
+        true
+    });
+}
+
 /// The `xdg_toplevel` app_id this window carries, and X11's `WM_CLASS` before
 /// it. Must keep matching `StartupWMClass` in
 /// `packaging/io.github.luohoa97.Cordial.desktop` for the reasons in ADR-009 — GNOME
@@ -375,6 +403,13 @@ pub struct HostWindow {
     /// So the "no window size" line is printed once per episode rather than
     /// every pump. See [`HostWindow::refresh_opaque_region`].
     opaque_unsized: std::cell::Cell<bool>,
+    /// Window and surface sizes the regions were last written for, so a resize
+    /// that leaves the canvas alone still rewrites them. See
+    /// [`cordial_window_policy::region_sizes_changed`].
+    region_sizes: std::cell::Cell<Option<cordial_window_policy::RegionSizes>>,
+    /// When the sizes above last changed, until the regions are rewritten once
+    /// more after it has gone quiet.
+    resized_at: std::cell::Cell<Option<Instant>>,
     /// The canvas rectangle in surface coordinates, as last given to
     /// [`HostWindow::set_canvas_cutout`]. Remembered so the input region can be
     /// rebuilt when the *editor* moves, without waiting for the next geometry
@@ -577,6 +612,19 @@ fn opaque_bounds(
     }
     Some((dx.round() as i32, dy.round() as i32, window_w, window_h))
 }
+
+/// The overlap of two `(x, y, w, h)` rectangles, zero-sized when disjoint.
+fn intersect_rects(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
+    let x = a.0.max(b.0);
+    let y = a.1.max(b.1);
+    let right = (a.0 + a.2).min(b.0 + b.2);
+    let bottom = (a.1 + a.3).min(b.1 + b.3);
+    (x, y, (right - x).max(0), (bottom - y).max(0))
+}
+
+/// How long the window's size must stay put before its regions are rewritten
+/// a final time.
+const RESIZE_SETTLE: Duration = Duration::from_millis(300);
 
 /// How far in from each edge the window's own corners are rounded.
 ///
@@ -1111,6 +1159,7 @@ impl HostWindow {
             .default_height(h)
             .content(&toolbar)
             .build();
+        disable_gtk_inspector(&window);
         // Tells the launcher's startup watchdog that there is nothing to
         // report. Harmless in `cordial-run`, which never arms it.
         window.connect_map(|_| crate::startup_watch::mapped());
@@ -1133,6 +1182,8 @@ impl HostWindow {
             editor_active_multiline: std::cell::Cell::new(false),
             canvas_see_through: std::cell::Cell::new(false),
             opaque_unsized: std::cell::Cell::new(false),
+            region_sizes: std::cell::Cell::new(None),
+            resized_at: std::cell::Cell::new(None),
             canvas_rect: std::cell::Cell::new(None),
             dialog_up: std::cell::Cell::new(false),
             canvas_in_input_region: std::cell::Cell::new(false),
@@ -1930,6 +1981,23 @@ impl HostWindow {
             eprintln!("[shell] window size is back ({ww}x{wh}); opaque region rebuilt");
         }
 
+        // Never claim more than the toolbar view painted. The window's reported
+        // size can run ahead of what GTK has laid out while it shrinks, and a
+        // claim past the painted edge shows the buffer's transparent black
+        // beside the header's rounded corner.
+        let (ox, oy, ow, oh) = match self.toolbar.compute_bounds(&self.window) {
+            Some(b) => intersect_rects(
+                (ox, oy, ow, oh),
+                (
+                    (b.x() as f64 + dx).ceil() as i32,
+                    (b.y() as f64 + dy).ceil() as i32,
+                    b.width().floor() as i32,
+                    b.height().floor() as i32,
+                ),
+            ),
+            None => (ox, oy, ow, oh),
+        };
+
         // The corners are left out; see `corner_safe_rects`.
         let rects = corner_safe_rects(ox, oy, ow, oh, WINDOW_CORNER_RADIUS);
         let Some((fx, fy, fw, fh)) = rects.first().copied() else {
@@ -2078,6 +2146,35 @@ impl HostWindow {
                 break;
             }
         }
+        self.refresh_regions_on_resize();
+    }
+
+    /// Rewrite both regions when the window or surface changed size.
+    ///
+    /// The canvas cut-out only moves with the canvas, but GDK resends the last
+    /// opaque region on every configure, so a shrink leaves a stale one that
+    /// paints the header's corner and a strip beside it black.
+    fn refresh_regions_on_resize(&self) {
+        let Some(surface) = self.window.surface() else { return };
+        let now = cordial_window_policy::RegionSizes {
+            window: (self.window.width(), self.window.height()),
+            surface: (surface.width(), surface.height()),
+        };
+        if !cordial_window_policy::region_sizes_changed(self.region_sizes.get(), now) {
+            // After the last configure nothing else makes GDK send the region,
+            // so write it once more and damage the window to carry it.
+            if self.resized_at.get().is_some_and(|t| t.elapsed() >= RESIZE_SETTLE) {
+                self.resized_at.set(None);
+                self.refresh_opaque_region();
+                self.refresh_input_region();
+                self.queue_commit();
+            }
+            return;
+        }
+        self.region_sizes.set(Some(now));
+        self.resized_at.set(Some(Instant::now()));
+        self.refresh_opaque_region();
+        self.refresh_input_region();
     }
 
     /// Iterate until the window actually exists on the compositor and has been
@@ -2553,6 +2650,12 @@ fn header_height_hint() -> i32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn opaque_claim_stops_at_the_painted_edge() {
+        assert_eq!(super::intersect_rects((0, 0, 584, 500), (0, 0, 581, 500)), (0, 0, 581, 500));
+        assert_eq!(super::intersect_rects((0, 0, 10, 10), (20, 0, 10, 10)).2, 0);
+    }
+
     use super::*;
 
     /// A decimal comma reaching the engine is what overlapped the Home tiles
@@ -2969,5 +3072,28 @@ mod tests {
         let on = (anchor_height(true), anchor_height(false));
         assert_eq!(off, (0, 0));
         assert_eq!(on, (0, 1));
+    }
+
+    #[test]
+    fn gtk_inspector_is_disabled_unless_explicitly_requested() {
+        assert!(should_disable_gtk_inspector(None));
+        assert!(should_disable_gtk_inspector(Some("")));
+        assert!(should_disable_gtk_inspector(Some("0")));
+        assert!(!should_disable_gtk_inspector(Some("1")));
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run alone"]
+    fn enable_debugging_signal_is_suppressed_by_default() {
+        adw::init().unwrap();
+        let window = adw::Window::new();
+        disable_gtk_inspector(&window);
+        let before = gtk::Window::list_toplevels().len();
+        let _ = window.emit_enable_debugging(true);
+        assert_eq!(
+            gtk::Window::list_toplevels().len(),
+            before,
+            "GTK Inspector or prompt dialog must not open on enable-debugging"
+        );
     }
 }

@@ -20,6 +20,7 @@
 //! otherwise would be the stub that lies (AGENTS.md).
 
 pub mod events;
+pub mod gamemode;
 
 use cordial_protocol::msg::{ClientIdent, RuntimeIdent};
 use cordial_protocol::settings::{Applies, Update};
@@ -167,6 +168,58 @@ pub fn appimage_environment(rosemary: &Path, exists: &dyn Fn(&Path) -> bool) -> 
         return Vec::new();
     }
     vec![("APPIMAGE_EXTRACT_AND_RUN", "1".into())]
+}
+
+/// The directory an AppImage is unpacked into, beside the AppImage.
+pub const UNPACKED: &str = "squashfs-root";
+
+/// What to execute for `rosemary`. An AppImage that cannot mount itself (no
+/// FUSE: a Flatpak sandbox, a container) is unpacked once and its `AppRun`
+/// executed directly, so the runtime's mount path, which is what failed with
+/// "Cannot mount AppImage", is never reached and nothing is unpacked again on
+/// later starts. Anything else, or any failure to unpack, returns `rosemary`
+/// unchanged and [`appimage_environment`] remains the fallback.
+pub fn launch_target(rosemary: &Path, exists: &dyn Fn(&Path) -> bool) -> PathBuf {
+    if !is_appimage(rosemary) || fuse_usable(exists) {
+        return rosemary.to_path_buf();
+    }
+    unpack_once(rosemary).unwrap_or_else(|_| rosemary.to_path_buf())
+}
+
+/// Unpack `appimage` beside itself and return the `AppRun` inside. A previous
+/// unpacking is reused only if it is newer than the AppImage, so a replaced
+/// file is never run from stale contents.
+fn unpack_once(appimage: &Path) -> std::io::Result<PathBuf> {
+    let appimage = appimage.canonicalize()?;
+    let parent = appimage.parent().ok_or(std::io::ErrorKind::NotFound)?;
+    let target = parent.join(UNPACKED);
+    let app_run = target.join("AppRun");
+    let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified());
+    if matches!((modified(&app_run), modified(&appimage)), (Ok(unpacked), Ok(image)) if unpacked >= image) {
+        return Ok(app_run);
+    }
+    // The AppImage only ever unpacks into `./squashfs-root`, hence the scratch
+    // directory as its working directory. Moving it into place is the atomic
+    // step, so a start that races this one never sees half a tree.
+    let scratch = parent.join(format!(".unpack-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir(&scratch)?;
+    let result = (|| {
+        let status = std::process::Command::new(&appimage)
+            .arg("--appimage-extract")
+            .current_dir(&scratch)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()?;
+        if !status.success() || !scratch.join(UNPACKED).join("AppRun").is_file() {
+            return Err(std::io::Error::other("the AppImage did not unpack"));
+        }
+        let _ = std::fs::remove_dir_all(&target);
+        std::fs::rename(scratch.join(UNPACKED), &target)
+    })();
+    let _ = std::fs::remove_dir_all(&scratch);
+    result.map(|()| app_run)
 }
 
 /// The arguments for one run: `rosemary run <bundle> [<link>]`.
@@ -345,6 +398,28 @@ mod tests {
         for (pointer, found) in [("0.1.0\n", true), ("../evil", false), ("/etc/passwd", false), (".hidden", false), ("0.2.0", false), ("", false)] {
             std::fs::write(dir.join("current"), pointer).unwrap();
             assert_eq!(managed_appimage(&dir).is_some(), found, "{pointer:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_appimage_without_fuse_runs_from_its_unpacked_tree() {
+        let dir = std::env::temp_dir().join(format!("cordial-rose-unpack-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(UNPACKED)).unwrap();
+        let ai = dir.join("Rosemary.AppImage");
+        // Valid AppImage magic, but not executable, so unpacking it must fail.
+        std::fs::write(&ai, b"\x7fELF\x02\x01\x01\0AI\x02\0").unwrap();
+        let no_fuse: &dyn Fn(&Path) -> bool = &|_| false;
+        // No unpacked tree yet and the image cannot unpack: the AppImage itself.
+        assert_eq!(launch_target(&ai, no_fuse), ai);
+        // A tree at least as new as the image is used without running anything.
+        std::fs::write(dir.join(UNPACKED).join("AppRun"), b"").unwrap();
+        assert_eq!(launch_target(&ai, no_fuse), dir.canonicalize().unwrap().join(UNPACKED).join("AppRun"));
+        // With working FUSE the AppImage mounts itself and is left alone.
+        let with_fuse: &dyn Fn(&Path) -> bool = &|p| p.ends_with("fuse") || p.ends_with("libfuse.so.2") && p.starts_with("/usr/lib");
+        if !Path::new("/.flatpak-info").exists() {
+            assert_eq!(launch_target(&ai, with_fuse), ai);
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

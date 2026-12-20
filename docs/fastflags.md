@@ -92,7 +92,7 @@ Flags come from several sources and each owns its own file. From lowest preceden
 | Cordial's default | Built in | Only `FFlagUserLaunchedWithBloxstrap`, see the table below. |
 | Graphics optimisation | **Settings → General → Graphics** | The "more cores" and "fewer cores" choices set thread-count flags. Balanced sets none. |
 | Plugins | `<plugin>/flags.json`, alphabetical | A plugin switched off contributes nothing. |
-| Frame rate limit | **Settings → General → Graphics** | Sets `DFIntTaskSchedulerTargetFps`. Beats a plugin that sets the same flag. |
+| Display refresh | Built in | Sets `DFIntTaskSchedulerTargetFps` to your monitor's rate when it is above 60 Hz. A plugin or your flags beat it. |
 | Your flags | `<profile>/flags.json` | Always wins. |
 
 A plugin never writes to your file. Removing a plugin removes its flags, and when two layers set the same flag the log names both:
@@ -113,8 +113,7 @@ Besides Roblox's own flags, these names mean something to Cordial. The `Cordial`
 | Name | Values | What it does |
 |---|---|---|
 | `FFlagUserLaunchedWithBloxstrap` | `True` (default) | Tells games the launcher speaks BloxstrapRPC, which Discord presence needs. Set `"False"` to retract the claim; games can then tell they are not under a launcher that implements it. It is not an engine flag. That a game then answers yes is `INFERRED`. |
-| `DFIntTaskSchedulerTargetFps` | whole number | The engine's own frame target. **Settings → General → Graphics → Frame rate limit** sets it for you. |
-| `CordialFrameRateLimit` | `display`, or a number of fps | The Frame rate limit row, as a key a plugin can set. The row beats a plugin; your `flags.json` beats the row. |
+| `DFIntTaskSchedulerTargetFps` | whole number | The engine's own frame target. Cordial sets it to your monitor's rate above 60 Hz; your value here beats that. |
 | `CordialPresentMode` | `off`, `auto`, `mailbox`, `immediate`, `uncapped`, `fifo`, `fifo-relaxed` | Vulkan present mode. The **Frame pacing** row sets it. A mode the driver does not offer leaves the engine's own choice. |
 | `CordialGraphicsBackend` | `automatic`, `vulkan`, `gles` | Which graphics backend to offer the engine. The **Graphics** row beats a plugin's request. |
 | `CordialDeviceProfile` | `pc-windows-11`, `roblox-app`, `android-tablet`, `meta-quest` | Which device Cordial says it is. **Has no effect from `flags.json` today**; the Graphics optimisation row sets it, through `CORDIAL_DEVICE_PROFILE`. `INFERRED` from reading the code: nothing outside the flag module calls the reader. |
@@ -145,21 +144,12 @@ None of these is measured on this project's hardware, which is why Balanced, whi
 
 ## Raise the frame rate
 
-The Android client has no frame-rate row in its own menu, so there are two separate levers in Cordial's Settings.
+Cordial has no frame limit setting. Roblox's in-game **Max Frame Rate** decides, and above 60 Hz Cordial holds the engine's target at your monitor's rate, because the engine does not follow the display by itself. For a fixed target, set `DFIntTaskSchedulerTargetFps` in the FastFlags editor; your own flags beat Cordial's. A saved `CORDIAL_FRAME_RATE_LIMIT` or old `frame_rate_limit` setting is ignored.
 
-| What you want | Where |
-|---|---|
-| Stop drawing being pinned to your display's refresh | **Settings → General → Graphics → Frame pacing**. Mailbox is the default. The FPS Flex plugin pulls the same lever, so use one or the other. |
-| Raise the engine's own target frame rate and keep it there | **Settings → General → Graphics → Frame rate limit** |
-
-Neither replaces the other. Frame pacing on FIFO caps you at your panel's rate whatever the limit says. Frame pacing applies at the next launch.
-
-**Frame rate limit** offers Display refresh, or 90, 120, 144, 165, 240, 360 or 480. Display refresh holds the engine's target at your monitor's rate when that is above 60 Hz, and sets nothing on a 60 Hz monitor. A new cap takes effect in a running game at once. Going back to Display refresh from a cap takes up to two minutes on a 60 Hz monitor, because the engine does not unset a flag that Roblox's settings leave out.
-
-For a number the row does not offer, set `DFIntTaskSchedulerTargetFps` in the FastFlags editor; your own flags beat the row. Whether the engine honours a target above 240 has not been measured here: 360 and 480 are `INFERRED` to work until someone with a monitor that fast says otherwise.
+Drawing being pinned to your display's refresh is a separate lever: **Settings → General → Graphics → Frame pacing**. Mailbox is the default, and the FPS Flex plugin pulls the same one, so use one or the other. Frame pacing on FIFO caps you at your panel's rate whatever the target says, and applies at the next launch.
 
 > [!WARNING]
-> Do not pick a cap above your display's refresh. On a 60 Hz output a cap of 90 presented about 31 frames a second and 240 about 36, against 57 to 60 with nothing set. That is one headless environment, and on a fast monitor the opposite holds: on a 240 Hz output with an NVIDIA GPU, `DFIntTaskSchedulerTargetFps=240` presented 216-232 frames a second against a flat 59.9 with the engine's own target (measured 2026-10-03). A contributor reported that the engine stopped at 240 when asked for 1000; that was not reproduced, and 360 and 480 are offered so it can be checked.
+> Do not set a target above your display's refresh. On a 60 Hz output a cap of 90 presented about 31 frames a second and 240 about 36, against 57 to 60 with nothing set. That is one headless environment, and on a fast monitor the opposite holds: on a 240 Hz output with an NVIDIA GPU, `DFIntTaskSchedulerTargetFps=240` presented 216-232 frames a second against a flat 59.9 with the engine's own target (measured 2026-10-03). A contributor reported that the engine stopped at 240 when asked for 1000; that was not reproduced, and 360 and 480 are offered so it can be checked.
 
 ## Import a list from another launcher
 

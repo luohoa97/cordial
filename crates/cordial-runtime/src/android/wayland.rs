@@ -509,6 +509,47 @@ static RELATIVE_POINTER_INTERFACE: WlInterface = WlInterface {
     events: RELATIVE_POINTER_EVENTS.as_ptr(),
 };
 
+// ------------------------------------------------ wp_viewporter / wp_viewport
+//
+// Only to give the engine's surface a destination size, so a buffer the engine
+// has not yet redrawn at the new size cannot hang past the window's edge after
+// a shrink. Both interfaces are version 1; signatures follow viewporter.xml.
+
+static VIEWPORTER_METHODS: [WlMessage; 2] = [
+    WlMessage { name: c"destroy".as_ptr(), signature: c"".as_ptr(), types: NO_TYPES.0.as_ptr() },
+    WlMessage { name: c"get_viewport".as_ptr(), signature: c"no".as_ptr(), types: NO_TYPES.0.as_ptr() },
+];
+static VIEWPORTER_INTERFACE: WlInterface = WlInterface {
+    name: c"wp_viewporter".as_ptr(),
+    version: 1,
+    method_count: 2,
+    methods: VIEWPORTER_METHODS.as_ptr(),
+    event_count: 0,
+    events: std::ptr::null(),
+};
+static VIEWPORT_METHODS: [WlMessage; 3] = [
+    WlMessage { name: c"destroy".as_ptr(), signature: c"".as_ptr(), types: NO_TYPES.0.as_ptr() },
+    WlMessage { name: c"set_source".as_ptr(), signature: c"ffff".as_ptr(), types: NO_TYPES.0.as_ptr() },
+    WlMessage { name: c"set_destination".as_ptr(), signature: c"ii".as_ptr(), types: NO_TYPES.0.as_ptr() },
+];
+static VIEWPORT_INTERFACE: WlInterface = WlInterface {
+    name: c"wp_viewport".as_ptr(),
+    version: 1,
+    method_count: 3,
+    methods: VIEWPORT_METHODS.as_ptr(),
+    event_count: 0,
+    events: std::ptr::null(),
+};
+const VIEWPORTER_GET_VIEWPORT: u32 = 1;
+const VIEWPORT_SET_DESTINATION: u32 = 2;
+
+/// Off switch for the destination-size clamp, for a Mesa that makes its own
+/// `wp_viewport` on the surface (a second one is a protocol error).
+fn no_canvas_clamp() -> bool {
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OFF.get_or_init(|| std::env::var_os("CORDIAL_NO_CANVAS_CLAMP").is_some())
+}
+
 // ----------------------------------------------------- subsurface opcodes
 //
 // `wl_subcompositor`/`wl_subsurface` are core protocol, so their
@@ -1117,6 +1158,10 @@ pub struct WaylandWindow {
     subcompositor: *mut c_void,
     surface: *mut c_void,
     subsurface: *mut c_void,
+    /// `wp_viewport` on the engine's surface, or null without `wp_viewporter`.
+    viewport: *mut c_void,
+    /// Destination size last sent through `viewport`.
+    viewport_dest: Mutex<(i32, i32)>,
     /// GTK's own toplevel `wl_surface` — the subsurface's parent, and the
     /// surface `wl_keyboard`/`wl_pointer` report focus against for everything
     /// that is not the canvas.
@@ -1362,6 +1407,7 @@ struct Globals {
     seat: Option<(u32, u32)>,
     text_input_manager: Option<(u32, u32)>,
     pointer_constraints: Option<(u32, u32)>,
+    viewporter: Option<(u32, u32)>,
     relative_pointer_manager: Option<(u32, u32)>,
     /// Only whether it exists, never bound: GDK binds `wp_presentation` for the
     /// window's own frames, and the question here is whether GDK's frame
@@ -1391,6 +1437,7 @@ unsafe extern "C" fn registry_global(
         "zwp_text_input_manager_v3" => globals.text_input_manager = Some((name, version)),
         "zwp_pointer_constraints_v1" => globals.pointer_constraints = Some((name, version)),
         "zwp_relative_pointer_manager_v1" => globals.relative_pointer_manager = Some((name, version)),
+        "wp_viewporter" => globals.viewporter = Some((name, version)),
         "wp_presentation" => globals.presentation = true,
         _ => {}
     }
@@ -1720,6 +1767,29 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
     if subsurface.is_null() {
         return Err("wl_subcompositor.get_subsurface failed".into());
     }
+    let viewport = match globals.viewporter {
+        Some((name, ver)) if !no_canvas_clamp() => {
+            let viewporter = bind(name, 1, ver, &VIEWPORTER_INTERFACE, "wp_viewporter");
+            if viewporter.is_null() {
+                std::ptr::null_mut()
+            } else {
+                // SAFETY: `viewporter` and `surface` are live proxies and
+                // `get_viewport` is "no".
+                unsafe {
+                    (wl.marshal_flags)(
+                        viewporter,
+                        VIEWPORTER_GET_VIEWPORT,
+                        &VIEWPORT_INTERFACE,
+                        1,
+                        0,
+                        std::ptr::null_mut::<c_void>(),
+                        surface,
+                    )
+                }
+            }
+        }
+        _ => std::ptr::null_mut(),
+    };
     unsafe {
         // Desync is what makes the engine's own commits take effect when the
         // engine makes them. A subsurface is created *synchronised*, meaning
@@ -1917,6 +1987,8 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         subcompositor,
         surface,
         subsurface,
+        viewport,
+        viewport_dest: Mutex::new((0, 0)),
         parent_surface,
         seat,
         pointer,
@@ -2189,6 +2261,37 @@ impl WaylandWindow {
         }
     }
 
+    /// Show the engine's surface at the content area's size.
+    ///
+    /// After a shrink the engine keeps presenting a buffer of the old size
+    /// until it recreates its swapchain, 0.25 to 1 s later, and nothing clips a
+    /// subsurface to its parent: the stale buffer hung past the window's edge,
+    /// partly black. Measured on a 700 to 581 px drag, overshoot averaging
+    /// 15 px and peaking at 42.
+    ///
+    /// FIXME (ACCURACY): until the engine catches up the stale frame is scaled
+    /// to the new size rather than cropped, since the buffer's own size is not
+    /// known here. A few pixels of distortion for a few frames.
+    fn clamp_canvas_to_frame(&self, w: i32, h: i32) {
+        if self.viewport.is_null() || w <= 0 || h <= 0 {
+            return;
+        }
+        {
+            let mut last = self.viewport_dest.lock().unwrap_or_else(|e| e.into_inner());
+            if *last == (w, h) {
+                return;
+            }
+            *last = (w, h);
+        }
+        // SAFETY: `viewport` and `surface` are live proxies for the process's
+        // lifetime; `set_destination` is "ii" and `commit` takes nothing. The
+        // engine's subsurface is desynchronised, so the commit applies at once.
+        unsafe {
+            (self.wl.marshal_flags)(self.viewport, VIEWPORT_SET_DESTINATION, std::ptr::null(), 1, 0, w, h);
+            (self.wl.marshal_flags)(self.surface, WL_SURFACE_COMMIT, std::ptr::null(), 1, 0);
+        }
+    }
+
     /// Keep the canvas over the window's content area.
     ///
     /// GTK owns the layout, so this reads the content widget's allocation
@@ -2219,6 +2322,7 @@ impl WaylandWindow {
         // the symptom of that is a canvas that stops taking clicks with nothing
         // on screen to say why.
         self.host.0.set_canvas_cutout(x, y, w, h);
+        self.clamp_canvas_to_frame(w, h);
 
         // The other half of the same signal: a rectangle that came back after
         // there was none, and the size it came back with.

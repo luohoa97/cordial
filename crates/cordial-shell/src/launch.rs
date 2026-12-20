@@ -470,16 +470,6 @@ pub fn spawn(
         command.env("CORDIAL_PRESENT_MODE", mode);
     }
 
-    // The Frame rate limit row. Sent unconditionally, unlike the present-mode
-    // row just above -- there is no flag-layer entry a plugin contributes this
-    // key through that an absent variable would leave room for, so there is no
-    // "leave a plugin the floor" state to preserve the way `CORDIAL_GRAPHICS`
-    // and `CORDIAL_PRESENT_MODE` have to. This is the launch value: the row is
-    // live (ADR-044), and the settings socket changes it afterwards. Keeping
-    // the flag in force against the engine's own settings refresh is the
-    // client's job, not something to ask for here (ADR-051).
-    command.env("CORDIAL_FRAME_RATE_LIMIT", config.frame_rate_limit.as_env());
-
     // The Controllers switch, and **only when it is off**. `CORDIAL_GAMEPAD`
     // is an off switch on the client side -- absent means on, and only the
     // exact string "0" disables it -- so sending nothing is how "leave it on"
@@ -633,6 +623,61 @@ fn session_binary_path() -> Option<PathBuf> {
     std::env::var_os("PATH").and_then(|path| std::env::split_paths(&path).map(|d| d.join(NAME)).find(|c| c.is_file()))
 }
 
+/// The reason Cordial (rosemary) is shown greyed out instead of offered: its
+/// runtime is here but no release carries a Rosemary for this CPU, and the user
+/// has none of their own. Driven by the architectures the releases publish, so
+/// it disappears on its own once an aarch64 build ships.
+pub fn rosemary_unavailable_reason() -> Option<String> {
+    let arch = cordial_update::rosemary::unpublished_host()?;
+    if rosemary_runtime_path().is_err() || cordial_update::rosemary::present_now().is_some() {
+        return None;
+    }
+    let family = match arch {
+        cordial_update::rosemary::Arch::Aarch64 => "ARM",
+        cordial_update::rosemary::Arch::X86_64 => "x86-64",
+    };
+    Some(format!("Not available on {family} yet: there are no {} Rosemary builds.", arch.name()))
+}
+
+/// What Play and the picker treat the stored runtime as: a Cordial (rosemary)
+/// choice made where it cannot run (a config copied from an x86_64 machine)
+/// means Cordial (android), without rewriting the saved choice.
+pub fn effective_runtime(stored: Option<&str>) -> Option<&str> {
+    match stored {
+        Some("rosemary") if rosemary_unavailable_reason().is_some() => None,
+        other => other,
+    }
+}
+
+/// The `.app` to run for this profile: the installed build with the profile's
+/// FastFlags and asset overlay laid over a hard-linked copy, or the build itself
+/// when there is nothing to lay (ADR-071). A failure is narrated and the
+/// unstaged build is used, which plays without the flags rather than not at all.
+fn stage_client_files(app: &Path, profile_dir: &Path) -> PathBuf {
+    use cordial_plugins::mac_stage;
+    if std::env::var_os("CORDIAL_ROSEMARY_STAGE").is_some_and(|v| v == "0") {
+        println!("  shell: CORDIAL_ROSEMARY_STAGE=0, so FastFlags and asset overlays are not applied");
+        return app.to_path_buf();
+    }
+    let flags = mac_stage::resolve_flags(profile_dir);
+    let stage_root = profile_dir.join("rosemary").join("stage");
+    match mac_stage::stage(app, profile_dir, &stage_root, &flags, &mac_stage::overlay_root()) {
+        Ok(s) => {
+            if s.flags > 0 || s.overlaid > 0 {
+                println!("  shell: staged {} FastFlag(s) and {} overlay file(s) for the macOS client", s.flags, s.overlaid);
+            }
+            if s.overlay_skipped > 0 {
+                println!("  shell: {} overlay file(s) not under content/ were not applied", s.overlay_skipped);
+            }
+            s.app
+        }
+        Err(e) => {
+            println!("  shell: could not stage FastFlags and overlays for the macOS client ({e}); playing the installed build without them");
+            app.to_path_buf()
+        }
+    }
+}
+
 /// Whether Cordial (rosemary) can be started here: its runtime is installed and
 /// there is a Rosemary to run, or Cordial can download one (ADR-068). A Rosemary
 /// is the managed copy, one on `PATH`, or the file `CORDIAL_ROSEMARY` names.
@@ -660,6 +705,8 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
     }
     let runtime = rosemary_runtime_path()?;
     let profile_dir = claim.profile_dir().to_path_buf();
+    let staged = stage_client_files(app, &profile_dir);
+    let app = staged.as_path();
 
     let session = match cordial_shell::runtime_session::SessionDir::create(&profile_dir) {
         Ok(s) => Some(s),
@@ -884,6 +931,11 @@ fn apply_session_settings(command: &mut Command, config: &shell_config::ShellCon
     // Every runtime's window host reads these through `cordial-window-policy`.
     command.env("CORDIAL_THROTTLE", config.throttle.as_str());
     command.env("CORDIAL_POINTER_ACCEL", config.pointer_acceleration.as_str());
+    // Read by the Android client and by `cordial-rosemary`, which registers its
+    // client with gamemoded itself. Only a refusal is sent; absent means on.
+    if !config.gamemode {
+        command.env("CORDIAL_GAMEMODE", "0");
+    }
     if config.close_on_leave {
         command.env("CORDIAL_CLOSE_ON_LEAVE", "1");
     }

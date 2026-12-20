@@ -3,7 +3,7 @@
 
 use crate::events::Tracker;
 use cordial_plugin_host::{FlagEntry, HostEnv};
-use cordial_plugins::{enablement, flag_document, manifest};
+use cordial_plugins::{mac_stage, manifest};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -42,30 +42,10 @@ impl HostEnv for SessionEnv {
     /// reports is what a plugin or the user wrote, nothing about what the
     /// engine does with it.
     fn resolved_flags(&self) -> Vec<FlagEntry> {
-        let mut out: BTreeMap<String, FlagEntry> = BTreeMap::new();
-        let mut seen = std::collections::BTreeSet::new();
-        let mut layers: Vec<(String, PathBuf)> = Vec::new();
-        for root in self.plugin_dirs() {
-            for plugin in manifest::discover(&root) {
-                let id = plugin.manifest.id.clone();
-                // System first, and a user plugin may not shadow it
-                // (`flags.rs`'s rule, restated here because it is the same
-                // impersonation argument).
-                if !seen.insert(id.clone()) || !enablement::is_enabled(&self.profile, &id) {
-                    continue;
-                }
-                layers.push((format!("plugin:{id}"), plugin.dir.join("flags.json")));
-            }
-        }
-        layers.push(("user".into(), flag_document::path_in(&self.profile)));
-        for (source, path) in layers {
-            let Ok(text) = std::fs::read_to_string(&path) else { continue };
-            let Ok(values) = flag_document::parse(&text) else { continue };
-            for (key, value) in values {
-                out.insert(key.clone(), FlagEntry { key, value, source: source.clone() });
-            }
-        }
-        out.into_values().collect()
+        mac_stage::resolve_flags(&self.profile)
+            .into_iter()
+            .map(|r| FlagEntry { key: r.key, value: r.value, source: r.source })
+            .collect()
     }
 
     fn write_plugin_flags(&self, id: &str, values: &BTreeMap<String, String>) -> Result<(), String> {

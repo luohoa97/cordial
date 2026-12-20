@@ -15,6 +15,7 @@ mod extract;
 pub mod fetch;
 pub mod history;
 pub mod install;
+pub mod shaders;
 
 pub use extract::{extract_app, ExtractError};
 

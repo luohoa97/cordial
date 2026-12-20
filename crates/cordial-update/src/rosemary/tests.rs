@@ -390,14 +390,10 @@ fn base64_decoding_matches_the_encoder_and_refuses_junk() {
     assert!(b64_decode("a*b").is_none());
 }
 
-// ---- the daily update check -----------------------------------------------------
+// ---- the update check ------------------------------------------------------------
 
-fn update(root: &Path, net: &FakeNet, now: SystemTime) -> Update {
-    update_if_due(root, REPO, Arch::X86_64, net, now, &Cancel::new(), &mut |_| {})
-}
-
-fn t0() -> SystemTime {
-    UNIX_EPOCH + Duration::from_secs(1_800_000_000)
+fn newer(root: &Path, net: &FakeNet) -> Result<Option<String>, RosemaryError> {
+    newer_than_installed(root, REPO, Arch::X86_64, net)
 }
 
 fn installed_040(tag: &str) -> PathBuf {
@@ -407,64 +403,73 @@ fn installed_040(tag: &str) -> PathBuf {
 }
 
 #[test]
-fn a_newer_release_is_installed_and_the_old_one_kept_as_previous() {
+fn a_newer_release_is_reported_and_nothing_is_installed() {
     let root = installed_040("upd-newer");
     let net = net_with(&[good("0.5.1"), good("0.4.0")], &[], false);
-    let got = update(&root, &net, t0());
-    assert!(matches!(&got, Update::Updated(i) if i.version == "0.5.1"), "{got:?}");
+    assert_eq!(newer(&root, &net).unwrap().as_deref(), Some("0.5.1"));
+    assert_eq!(net.asked.borrow().as_slice(), [api_url(REPO)], "only the list is asked for");
+    assert_eq!(current_version(&root).as_deref(), Some("0.4.0"));
+    assert!(!root.join("0.5.1").exists());
+}
+
+#[test]
+fn the_same_or_an_older_release_is_not_an_update() {
+    let root = installed_040("upd-same");
+    assert_eq!(newer(&root, &net_with(&[good("0.4.0")], &[], false)).unwrap(), None);
+    assert_eq!(newer(&root, &net_with(&[good("0.3.0")], &[], false)).unwrap(), None);
+}
+
+#[test]
+fn installing_the_update_keeps_the_old_one_as_previous() {
+    let root = installed_040("upd-install");
+    let net = net_with(&[good("0.5.1"), good("0.4.0")], &[], false);
+    let got = run(&root, &net, false).unwrap();
+    assert_eq!(got.version, "0.5.1");
     assert_eq!(current_version(&root).as_deref(), Some("0.5.1"));
     assert_eq!(previous_version(&root).as_deref(), Some("0.4.0"));
-    assert!(!check_due(&root, t0() + Duration::from_secs(60)));
 }
 
 #[test]
-fn the_same_version_downloads_nothing_and_records_the_check() {
-    let root = installed_040("upd-same");
-    let net = net_with(&[good("0.4.0")], &[], false);
-    assert!(matches!(update(&root, &net, t0()), Update::Current(v) if v == "0.4.0"));
-    assert_eq!(net.asked.borrow().as_slice(), [api_url(REPO)], "only the list is asked for");
-    assert!(!check_due(&root, t0() + Duration::from_secs(3600)));
-    assert!(check_due(&root, t0() + CHECK_EVERY));
-}
-
-#[test]
-fn within_a_day_of_the_last_answer_nothing_is_asked() {
-    let root = installed_040("upd-within");
-    record_check(&root, t0());
-    let net = net_with(&[good("0.5.1")], &[], false);
-    assert!(matches!(update(&root, &net, t0() + Duration::from_secs(23 * 3600)), Update::Skipped));
-    assert!(net.asked.borrow().is_empty());
-    let after = update(&root, &net, t0() + Duration::from_secs(25 * 3600));
-    assert!(matches!(after, Update::Updated(_)), "{after:?}");
-}
-
-#[test]
-fn offline_keeps_the_installed_copy_and_is_asked_again_next_time() {
+fn offline_is_an_error_and_the_installed_copy_stays() {
     let root = installed_040("upd-offline");
-    let net = FakeNet::default();
-    assert!(matches!(update(&root, &net, t0()), Update::Failed(_)));
+    assert!(newer(&root, &FakeNet::default()).is_err());
     assert_eq!(current_version(&root).as_deref(), Some("0.4.0"));
-    assert!(check_due(&root, t0()), "a failed lookup records nothing");
 }
 
 #[test]
-fn a_failed_install_keeps_the_working_copy_and_is_not_retried_today() {
+fn a_failed_install_keeps_the_working_copy() {
     let root = installed_040("upd-badinstall");
     let mut net = net_with(&[good("0.5.1")], &[], false);
     let (image, _) = asset_names("0.5.1", Arch::X86_64);
     net.put(asset_url(REPO, "v0.5.1", &image), elf(0x3e, b"tampered"));
-    let got = update(&root, &net, t0());
-    assert!(matches!(got, Update::Failed(_)), "{got:?}");
+    assert!(run(&root, &net, false).is_err());
     assert_eq!(current_version(&root).as_deref(), Some("0.4.0"));
     assert!(current_appimage(&root).unwrap().is_file());
     assert!(!root.join("0.5.1").exists());
-    assert!(!check_due(&root, t0() + Duration::from_secs(60)));
 }
 
 #[test]
 fn nothing_managed_installed_means_no_check() {
     let root = tmp("upd-none");
     let net = net_with(&[good("0.5.1")], &[], false);
-    assert!(matches!(update(&root, &net, t0()), Update::Skipped));
+    assert_eq!(newer(&root, &net).unwrap(), None);
     assert!(net.asked.borrow().is_empty());
+}
+
+#[test]
+fn only_architectures_a_release_carries_are_published() {
+    assert!(Arch::X86_64.published());
+    assert!(!Arch::Aarch64.published());
+}
+
+#[test]
+fn an_unpublished_host_is_neither_fetchable_nor_unknown() {
+    // Whatever the host is, the two answers must agree.
+    match Arch::host() {
+        Some(a) if !a.published() => {
+            assert!(!fetchable());
+            assert_eq!(unpublished_host(), Some(a));
+        }
+        _ => assert_eq!(unpublished_host(), None),
+    }
 }

@@ -200,6 +200,7 @@ fn starting_dialog_with(
         })
         .child(&content)
         .build();
+    cordial_shell::host_window::disable_gtk_inspector(&dialog);
 
     // Stop the pulse whenever the dialog goes, however it goes -- closed here
     // when the client is up, or closed by the early-exit path when it is not.
@@ -404,6 +405,12 @@ pub fn build(
     // worth a button whether or not anything newer exists.
     let update_button = updater::header_button(&window, config.clone());
     host.header().pack_end(&update_button);
+    // Runtimes other than Android follow the same Auto update settings.
+    crate::runtime_update::on_launch(
+        window.upcast_ref(),
+        config.clone(),
+        crate::runtime_versions::updatable(config.clone(), (*config_path).clone()),
+    );
 
     // ADR-054, decision 4. Sober's build was just copied into Cordial's store
     // by the migration, and from here its updates move when Cordial's Updates
@@ -1124,7 +1131,7 @@ fn launch_now_tracked(
                 );
             }
             window.present();
-            let rosemary = config.borrow().game_runtime.as_deref() == Some("rosemary");
+            let rosemary = crate::launch::effective_runtime(config.borrow().game_runtime.as_deref()) == Some("rosemary");
             let window = window.clone();
             let config = config.clone();
             let join = join.clone();
@@ -1228,7 +1235,7 @@ fn try_launch_tracked(
     // its own runtime. Never a download from the button; with nothing kept the
     // answer points at the Version page, where the download has progress and a
     // cancel.
-    if config.borrow().game_runtime.as_deref() == Some("rosemary") {
+    if crate::launch::effective_runtime(config.borrow().game_runtime.as_deref()) == Some("rosemary") {
         // No Rosemary to run it is the same answer as no build: the first-run
         // screen's download fetches both (ADR-068). Not when the user pinned
         // CORDIAL_ROSEMARY to a missing file: nothing would fetch, so the
@@ -1243,17 +1250,6 @@ fn try_launch_tracked(
         else {
             return Outcome::NoBuild;
         };
-        // The managed Rosemary is checked for a newer release at most once a
-        // day, off to the side: this launch runs what is installed, the next
-        // one runs the update. Never waits, never reports (ADR-068).
-        std::thread::spawn(|| {
-            use cordial_update::rosemary::Update;
-            match cordial_update::rosemary::update_live(&cordial_update::provider::Cancel::new(), &mut |_| {}) {
-                Update::Updated(got) => println!("  shell: updated {}", got.summary()),
-                Update::Failed(why) => println!("  shell: Rosemary update check failed, keeping the installed copy: {why}"),
-                _ => {}
-            }
-        });
         return start_rosemary(window, join, lifecycle, &profile_name, &app);
     }
 

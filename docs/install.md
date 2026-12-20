@@ -1,6 +1,6 @@
 # Installing Cordial
 
-<!-- description: Install Cordial from a Flatpak, AppImage, deb, rpm, Arch package, Nix or source, and get Roblox's Android build into it. -->
+<!-- description: Install Cordial from a Flatpak, AppImage, deb, rpm, Arch package, Nix or source, and get a Roblox build into it. -->
 <!-- icon: download -->
 
 **Use the Flatpak unless you have a reason not to.** It is sandboxed, updates in
@@ -18,12 +18,17 @@ problems reported with the other formats come from those libraries differing.
   ([ADR-062](adr/ADR-062-the-x11-editor-is-an-override-redirect-window.md)),
   which has been tried under openbox, xfwm4, icewm and Xwayland, and not under
   KWin, Mutter's X11 mode or a tiling window manager.
-- **Roblox's official Android client, which you supply.** Cordial ships no
-  Roblox code, APK or assets.
+- **A Roblox client.** Cordial ships no Roblox code, APK or assets. Cordial
+  (android) uses Roblox's official Android build, which Cordial fetches or you
+  supply (below). Cordial (rosemary) uses the macOS client, which Cordial
+  downloads for you when you press Play with it chosen
+  ([Cordial (rosemary)](cordial-rosemary.md)). It needs an x86-64 machine; on
+  ARM the choice is greyed out in Settings.
 
-### Getting Roblox's build
+### Getting Roblox's Android build
 
-On first run, press **Download Roblox**. Cordial fetches the newest build from a
+On first run, press **Download Roblox**; later, the same button is in
+**Settings → Version**, under Cordial (android). Cordial fetches the newest build from a
 mirror, checks that Roblox's own signing certificate signed it, and keeps its own
 copy in `~/.local/share/cordial/builds/` (in the Flatpak,
 `~/.var/app/io.github.luohoa97.Cordial/data/cordial/builds/`). Why:
@@ -32,12 +37,12 @@ copy in `~/.local/share/cordial/builds/` (in the Flatpak,
 [ADR-054](adr/ADR-054-cordial-owns-its-roblox-builds.md).
 
 - **Sober is installed:** the first-run screen also offers **Copy Sober's
-  build**, and **Settings → Roblox** has an **Import from Sober** row while Sober
+  build**, and **Settings → Version** has an **Import from Sober** row while Sober
   holds a build Cordial does not. Either copies the files into Cordial's own
   store after the same signature check. Cordial does not change Sober's files
   and does not follow its updates: from then on the build changes when you
   update it in Cordial (**Settings → Updates**), not when Sober updates.
-- **You have your own APK:** **Settings → Roblox → Import from a file** copies
+- **You have your own APK:** **Settings → Version → Import from a file** copies
   it into the store the same way. Keep `base.apk` and `split_config.x86_64.apk`
   in one folder: on a split build the engine is in the split, and Cordial says
   which file it looked for if it finds none. In the Flatpak the file chooser may
@@ -54,7 +59,7 @@ copy in `~/.local/share/cordial/builds/` (in the Flatpak,
 Each profile runs the newest build in the store (**Latest**) or one version you
 pinned on **Settings → Version**. The store keeps the newest build, the one
 before it, any build a profile is pinned to and any a client is running; an
-update removes the rest. **Settings → Roblox** lists what is kept, where each
+update removes the rest. **Settings → Version** lists what is kept, where each
 build came from, how much disk it takes and which profiles use it, and removes a
 build that nothing needs.
 
