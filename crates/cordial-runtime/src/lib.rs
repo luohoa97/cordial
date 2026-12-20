@@ -71,6 +71,7 @@ pub mod identity;
 pub mod control;
 pub mod linking;
 pub mod live_settings;
+pub mod old_cpu;
 pub mod permissions;
 pub mod plugin_host;
 pub mod profile;

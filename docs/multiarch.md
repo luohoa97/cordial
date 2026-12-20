@@ -10,7 +10,7 @@ translation layer, and none is planned
 
 | Host | Phone build | State |
 |---|---|---|
-| x86-64 | `lib/x86_64/` from the APK | Supported. x86-64-v2 (SSE4.1) is the effective CPU floor |
+| x86-64 | `lib/x86_64/` from the APK | Supported. Needs SSE4.1; see [older processors](#older-x86-64-processors) |
 | aarch64 | `lib/arm64-v8a/` from the APK | Packages are published; **untested on real ARM64 hardware** |
 | Anything else | | Not supported |
 
@@ -24,6 +24,21 @@ two architectures sharing one home directory and one version number would meet
 in one directory. Cordial refuses a build whose engine differs from the one kept
 under that version, by name, rather than overwriting it (INFERRED for two
 architectures; not tried).
+
+## Older x86-64 processors
+
+Roblox's x86-64 build expects SSE4.2 and POPCNT. Intel's 45 nm Core 2
+processors (the Q8400, for example) have SSE4.1 and neither of those, so Cordial
+emulates the two missing instructions. `cordial-run` says so as it starts, on the
+line that begins `cpu:`. Nothing needs turning on.
+
+Expect it to be slower: each emulated instruction costs about two microseconds
+instead of a fraction of a nanosecond. **It has only been run under emulation
+of such a processor, not on a real one**, and how well a game plays is untested.
+
+Without SSE4.1 (65 nm Core 2, AMD before Bulldozer) Roblox cannot run, and Cordial
+stops with a message that says so. Why:
+[ADR-043](adr/ADR-043-the-roblox-build-is-the-binarys-architecture.md).
 
 ## aarch64
 

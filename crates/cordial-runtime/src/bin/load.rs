@@ -2208,6 +2208,11 @@ fn main() -> ExitCode {
         }
     }
 
+    if let Err(why) = cordial_runtime::old_cpu::install() {
+        eprintln!("error: {why}");
+        return ExitCode::FAILURE;
+    }
+
     println!("\ninitialising bionic linker...");
     linker::init();
 
