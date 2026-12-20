@@ -426,11 +426,6 @@ fn serve_connection(shared: &Shared, backend: &dyn Backend, stream: UnixStream) 
     let opened = Instant::now();
     let mut conn = Conn { shaken: None, refused: false };
 
-    let send = |frame: Frame| -> bool {
-        let mut w = writer.lock().unwrap_or_else(|e| e.into_inner());
-        w.write_all(encode_line(&frame).as_bytes()).and_then(|()| w.flush()).is_ok()
-    };
-
     loop {
         let line = match lines.next_line() {
             Ok(Next::Line(l)) => l,
@@ -459,17 +454,23 @@ fn serve_connection(shared: &Shared, backend: &dyn Backend, stream: UnixStream) 
         match frame {
             Frame::Request(req) => {
                 let (reply, handshook) = conn.handle(shared, backend, &req);
-                if !send(Frame::Reply(reply)) {
-                    break;
-                }
-                if let Some(live) = handshook {
-                    // Attached only after the reply is on the wire, so the pump
-                    // cannot put an event ahead of the handshake's own answer.
-                    unshaken.shaken();
-                    let _ = lines.get_ref().set_read_timeout(None);
-                    if let Some(s) = &mut conn.shaken {
-                        s.generation = shared.attach(writer.clone(), live);
+                // Attached before the reply is written, with the writer held, so
+                // the pump cannot put an event ahead of the handshake's answer
+                // and a newer controller cannot be attached first and then
+                // replaced by this one: the old one would never be told.
+                let sent = {
+                    let mut w = writer.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(live) = handshook {
+                        unshaken.shaken();
+                        let _ = lines.get_ref().set_read_timeout(None);
+                        if let Some(s) = &mut conn.shaken {
+                            s.generation = shared.attach(writer.clone(), live);
+                        }
                     }
+                    w.write_all(encode_line(&Frame::Reply(reply)).as_bytes()).and_then(|()| w.flush()).is_ok()
+                };
+                if !sent {
+                    break;
                 }
                 if conn.refused {
                     break;
