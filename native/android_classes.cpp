@@ -13,6 +13,7 @@
 
 #include <jnivm.h>
 #include "quote_interface.h"
+#include "host_locale.h"
 
 #include <cstdio>
 #include <sys/stat.h>
@@ -1296,20 +1297,8 @@ public:
 class NativeLocaleJavaInterface : public Object {
 public:
     static std::shared_ptr<String> systemLocale() {
-        // Android wants a BCP-47-ish tag. POSIX gives "en_AU.UTF-8"; take the
-        // language and region and drop the encoding.
-        const char* raw = getenv("LC_ALL");
-        if (!raw || !*raw) raw = getenv("LC_MESSAGES");
-        if (!raw || !*raw) raw = getenv("LANG");
-        if (!raw || !*raw) return str("en_us");
-
-        std::string tag(raw);
-        if (auto dot = tag.find('.'); dot != std::string::npos) {
-            tag.resize(dot);
-        }
-        if (tag.empty() || tag == "C" || tag == "POSIX") {
-            return str("en_us");
-        }
+        // Lower case throughout, unlike `java.util.Locale`: `en_ca`.
+        std::string tag = host_locale().tag();
         for (auto& ch : tag) {
             ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
         }

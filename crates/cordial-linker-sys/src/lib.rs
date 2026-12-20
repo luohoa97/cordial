@@ -632,6 +632,7 @@ pub mod game_activity {
             n: usize,
         ) -> c_int;
         fn cordial_set_display_size(width: c_int, height: c_int);
+        fn cordial_host_locale(name: *const c_char, language: *mut u8, country: *mut u8);
         fn cordial_set_display_physical_mm(width_mm: c_int, height_mm: c_int);
         fn cordial_set_ui_mode_night(night: c_int);
         fn cordial_get_fint(
@@ -1894,6 +1895,22 @@ pub mod game_activity {
     pub fn set_ui_mode_night(night: i32) {
         // SAFETY: stores an int into an atomic on the C++ side; no ownership.
         unsafe { cordial_set_ui_mode_night(night as c_int) }
+    }
+
+    /// The host's language and country, two letters each and zeros for "not set".
+    /// `name` parses that locale name instead.
+    pub fn host_locale(name: Option<&std::ffi::CStr>) -> ([u8; 2], [u8; 2]) {
+        let (mut language, mut country) = ([0; 2], [0; 2]);
+        // SAFETY: the name is null or NUL-terminated and only read, and each
+        // buffer is the two bytes the C side writes.
+        unsafe {
+            cordial_host_locale(
+                name.map_or(std::ptr::null(), std::ffi::CStr::as_ptr),
+                language.as_mut_ptr(),
+                country.as_mut_ptr(),
+            )
+        }
+        (language, country)
     }
 
     pub fn set_display_size(width: i32, height: i32) {
