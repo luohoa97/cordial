@@ -25,7 +25,11 @@ those and not after.
    it from the pump, and the reloader writes `DynamicFastVariableReloader
    finished flag fetch` (or `Skipping flag cache write: ...` in a session on
    another channel) when it is done. `game_log::poll` notes it; a worker thread
-   waits 250 ms, so a burst is one apply, and never applies twice within 2 s. A
+   applies at once when the line lands, and never applies twice within 2 s. Each
+   refresh-triggered apply is followed by exactly one confirmation apply after
+   that gap, in case the engine overwrites the early one (an overwrite later than
+   that would hold until the next refresh); a refresh line or live request landing in between
+   takes the confirmation's slot instead, and a confirmation never chains. A
    failed fetch (`Could not fetch settings`) applies nothing and triggers nothing.
 3. **A timer is only a net.** A client that has gone 150 s without ever seeing a
    refresh line re-applies on that interval; one line seen turns it off for good.
@@ -163,3 +167,28 @@ default above 60 Hz, now a layer below plugins and the user's file rather than
 above them, so any FastFlag overrides it. Whether it should stay at all, given
 the in-game setting, is `INFERRED` unanswered: nobody here has measured the
 in-game slider against a 120 Hz-plus output.
+
+## Update, 2026-12-20: the re-apply follows the line at once, confirmed once
+
+The 250 ms wait costs frames. The engine's refresh, about 118 s after joining in
+every recorded run, puts `DFIntTaskSchedulerTargetFps` back to 60, and until the
+re-apply lands every frame takes ~17 ms: about 16 frames, 0.28 s. `MEASURED` in
+Phantom Forces' menu and free camera with the target set to 240. The runs were too
+short to see the later refreshes; that each one does the same is `INFERRED`.
+
+The apply now follows the refresh line at once. What the wait was for, room for the
+engine to finish its own bookkeeping, is covered by exactly one confirming apply
+2 s later. That covers an overwrite within those 2 s; a later one would hold until
+the next refresh, as before. A refresh line or live request in between takes the
+confirmation's slot, a confirmation never chains, and none follows a live change or
+the fallback timer.
+
+`MEASURED`, before / after, two runs each, interleaved:
+
+| | all cores | two cores |
+|---|---|---|
+| frames over 12 ms at the refresh | 16, 16 / 1, 1 | 16, 16 / 1, 1 |
+| time lost to them, ms | 199, 208 / 15, 14 | 199, 202 / 11, 23 |
+
+The target held after all four refreshes, so no early apply was overwritten.
+Frames over 25 ms did not change: this removes a short dip, not a freeze.
