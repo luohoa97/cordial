@@ -95,7 +95,7 @@ source=(
 )
 # The first covers the commit the tag names, so a moved tag fails here. It can
 # only be written after tagging, because this file is in that commit.
-sha256sums=('9eb3bac3edad4f0db792690840154ed4db3f7ca91a1d419193ccb5c9063c3c08'
+sha256sums=('837767b14bc1d18d004bb0b9ceea7818808d67ee6632bfa958e7d768b6a528f4'
             'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
             'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
