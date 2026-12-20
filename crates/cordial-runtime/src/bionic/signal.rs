@@ -22,6 +22,9 @@
 //! assuming a layout.
 
 use std::ffi::{c_int, c_void};
+use std::sync::{Mutex, PoisonError};
+
+use libc::SIGILL;
 
 /// bionic's `sigset_t` on LP64.
 type BionicSigset = u64;
@@ -59,6 +62,9 @@ fn to_glibc(mask: BionicSigset, out: &mut [u8; GLIBC_SIGSET_BYTES]) {
     let p = out.as_mut_ptr() as *mut c_void;
     // SAFETY: `out` is at least as large as glibc's sigset_t.
     unsafe { sigemptyset(p) };
+    // Never block the signal `old_cpu` emulates instructions from: the kernel
+    // kills a thread that faults with it blocked.
+    let mask = if crate::old_cpu::emulating() { mask & !(1 << (SIGILL - 1)) } else { mask };
     for sig in 1..=MAX_SIGNAL {
         if mask & (1u64 << (sig - 1)) != 0 {
             // SAFETY: `p` is an initialised glibc set; `sig` is in range.
@@ -233,6 +239,18 @@ fn sigaction_translated(sig: c_int, act: Option<&BionicSigaction>, want_old: boo
     (rc, (want_old && rc == 0).then(|| sigaction_from_glibc(&old_buf)))
 }
 
+/// What the engine asked for on `SIGILL` while `old_cpu` holds it, in glibc's
+/// layout. Zero is the default action.
+static ENGINE_SIGILL: Mutex<[u8; GLIBC_SIGACTION_BYTES]> = Mutex::new([0; GLIBC_SIGACTION_BYTES]);
+
+/// Give `SIGILL` to whatever the engine last installed for it. Called from the
+/// signal handler, for an instruction `old_cpu` does not emulate.
+pub fn hand_back_sigill() {
+    let wanted = ENGINE_SIGILL.lock().unwrap_or_else(PoisonError::into_inner);
+    // SAFETY: the buffer exceeds glibc's struct sigaction.
+    unsafe { sigaction(SIGILL, wanted.as_ptr() as *const c_void, std::ptr::null_mut()) };
+}
+
 extern "C" fn b_sigaction(
     sig: c_int,
     act: *const BionicSigaction,
@@ -241,13 +259,40 @@ extern "C" fn b_sigaction(
     // SAFETY: bionic's contract is null or a pointer to its 32-byte struct
     // sigaction, valid for the call.
     let act = unsafe { act.as_ref() };
-    let (rc, previous) = sigaction_translated(sig, act, !old.is_null());
+    let (rc, previous) = if sig == SIGILL && crate::old_cpu::emulating() {
+        let mut held = ENGINE_SIGILL.lock().unwrap_or_else(PoisonError::into_inner);
+        let previous = sigaction_from_glibc(&held);
+        if let Some(act) = act {
+            *held = sigaction_to_glibc(act);
+        }
+        (0, (!old.is_null()).then_some(previous))
+    } else {
+        sigaction_translated(sig, act, !old.is_null())
+    };
     if let Some(previous) = previous {
         // SAFETY: `old` is non-null (that is what `want_old` was) and is
         // bionic's 32-byte struct, which is where the previous action goes.
         unsafe { old.write(previous) };
     }
     rc
+}
+
+/// `signal(3)`, only so that it cannot take `SIGILL` around [`b_sigaction`].
+extern "C" fn b_signal(sig: c_int, handler: *mut c_void) -> *mut c_void {
+    if sig != SIGILL || !crate::old_cpu::emulating() {
+        // SAFETY: the same arguments, for a function both libcs agree on.
+        return unsafe { libc::signal(sig, handler as usize) as *mut c_void };
+    }
+    let act = BionicSigaction {
+        sa_flags: libc::SA_RESTART,
+        _pad: 0,
+        sa_handler: handler,
+        sa_mask: 0,
+        sa_restorer: std::ptr::null_mut(),
+    };
+    let mut old = BionicSigaction { sa_handler: std::ptr::null_mut(), ..act };
+    b_sigaction(sig, &act, &mut old);
+    old.sa_handler
 }
 
 pub fn overrides() -> Vec<(&'static str, *mut c_void)> {
@@ -265,6 +310,7 @@ pub fn overrides() -> Vec<(&'static str, *mut c_void)> {
         f!("sigprocmask", b_sigprocmask),
         f!("pthread_sigmask", b_pthread_sigmask),
         f!("sigaction", b_sigaction),
+        f!("signal", b_signal),
     ]
 }
 
