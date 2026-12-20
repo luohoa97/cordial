@@ -201,6 +201,11 @@ env:
                                      governor and priority for this process.
                                      On by default; a machine without gamemoded
                                      says so once and carries on
+  CORDIAL_WORKER_NICE=<n>            lower Roblox's RBX Worker threads by n (0
+                                     to 10) so Main gets a core first on a machine
+                                     with few. Off by default: on two cores it
+                                     traded fewer long freezes for more short
+                                     hitches. Restart the client to undo it
   CORDIAL_COUNT_GL=1                 count eglCreateWindowSurface/MakeCurrent/
                                      SwapBuffers/glClear/Draw*/CompileShader
                                      calls and report them after --run
@@ -2037,6 +2042,10 @@ fn main() -> ExitCode {
     // compiles and the asset cache warms — the part of a launch most obviously
     // bound by a CPU that has not been asked to hurry yet.
     cordial_runtime::gamemode::register();
+
+    // The same idea at thread grain, off unless CORDIAL_WORKER_NICE is set. It
+    // waits before its first pass, so the engine has created workers by then.
+    cordial_runtime::worker_nice::start();
 
     // Before the table is built, because `symtab::build` consults the same
     // selection to decide whether `libaaudio.so` exists at all, and a reader
