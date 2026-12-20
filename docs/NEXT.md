@@ -22,6 +22,33 @@ This file is the handover. It says what is blocking, how to work on it, and —
 the part worth reading even if you are in a hurry — **what has already been
 ruled out**.
 
+## #109: the startup crash is a locale that is not installed, 2026-12-19
+
+Reproduced on demand, official 0.27.0 and Roblox 2.742.0.1059:
+`LANG=en_US.UTF-8 LC_TIME=ru_RU.UTF-8` on a host without `ru_RU` gives the five
+reported frames exactly (`0x61dc1e8`, `0x24f50d9`, `0x22fe070`, `0x22fdf03`,
+`0x22fddc2`). A missing `LANG` does the same.
+
+While the app bridge initialises, the engine calls `newlocale(LC_ALL_MASK, "")`.
+bionic always answers; glibc returns null when any `LC_*` names a locale that is
+not installed. The engine's init then stops before it builds the app's
+controllers, and `StartLuaAppDM` calls one of them through a null pointer. That
+libc++ turns the null into a C++ exception is `INFERRED`.
+
+`bionic_newlocale` now answers `""` with C.UTF-8, as bionic does and as the
+arm64 guest already did. With the same missing locale, 3 of 3 launches reached
+Landing with it and 0 of 3 without it.
+
+**Ruled out:** a decimal comma (`ru_RU`, `de_DE`, `fi_FI` and `tr_TR` all start
+when they are installed), the GPU, and FastFlags (both switches on the crashing
+path have the same value in a healthy launch).
+
+Roblox 2.746.0.1266, the build in #143, crashes the same way: 2 of 2 launches
+without the fix, 0 of 2 with it. 2.749.0.1427 reached Landing with the locale
+missing even without the fix, so a launch crash there needs its own evidence.
+That the reporters' locales were missing is `INFERRED`: nobody has
+posted `locale` output.
+
 ## Cold builds use ccache and sccache when installed, 2026-11-09
 
 Cargo's `target/` makes the edit loop cheap and everything else expensive: a
