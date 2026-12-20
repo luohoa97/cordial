@@ -38,8 +38,38 @@ out, Roblox 2.749.0.1427, one binary for both arms.
   engine's box before and after fullscreen in both arms, and the engine was told
   1600x999 in fullscreen and its windowed size again afterwards.
 
+The same binary on sway 1.12, Hyprland 0.57.2 (in a window on a virtual KWin)
+and Mutter 51.2, headless. `title_bar_window.rs` passes on KWin, sway (tiled and
+floating) and Hyprland, and with the control set fails on sway at its first
+assertion.
+
+| | Change on | Change off |
+|---|---|---|
+| sway | sway's bar only, game 1596x970 | sway's bar over Cordial's, 1596x925 |
+| Hyprland | no bar, Hyprland's border, 1558x957 | Cordial's bar, 1558x912 |
+| Mutter | does not advertise the protocol: Cordial's bar, size back after fullscreen | not run |
+
+- On sway the old window lost Cordial's bar on leaving fullscreen, 2 of 2 runs
+  (the game came back 971 high and not 925). With the change it came back the
+  size it left, 2 of 2.
+- The text editor was on screen windowed, fullscreen and windowed again on sway
+  and Hyprland. On Mutter, which grim cannot photograph, only its reported
+  position was read.
+
+A signed-in client on the nested KWin opened a real page (Report history) in its
+own window over the dimmed game, windowed and fullscreen, one run each. Closing it
+told the engine, raised the canvas, and the game took clicks again. Windowed, GTK
+presented no frame within 750 ms, so the canvas was not lowered at first. That
+does no harm here, because the page is not drawn in the window the canvas covers.
+
+So the change is not limited to KWin. sway stops drawing two bars, and Hyprland
+shows the game as it shows other windows.
+
 ## What it costs
 
+- **Hyprland has no title bar, so Default there has no close button.**
+- **sway keeps its bar on a tiled window set to Hidden.** It did before this
+  change too. On a floating window Hidden removes it (29 px).
 - **A web page is a separate window.** An `AdwDialog` floats inside an
   `adw::Window` and opens its own window over anything else. Its `closed`
   signal still fires, which is what raises the canvas again.
@@ -62,11 +92,6 @@ on every other compositor.
 
 ## Not known
 
-- sway and Hyprland advertise the same protocol, so they take this path, with
-  whatever bar or border they draw. Not run on either. Hyprland draws no title
-  bar, so Default there has no close button.
-- GNOME does not advertise it and keeps the header bar. `INFERRED` from the
-  fallback measured with the control; not run on Mutter for this change.
-- The in-app web view itself over a lowered canvas. The dialog was tested with a
-  label in it.
+- GNOME Shell itself. Mutter was run alone; that the Shell behaves the same is
+  `INFERRED`.
 - X11 is untouched: that runtime has its own native window.
