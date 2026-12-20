@@ -157,10 +157,7 @@ fn executable(path: &Path) -> Result<(), String> {
 
 /// A `Refusal` in the words a person reads, since this one reaches Settings.
 fn describe(refusal: Refusal) -> String {
-    match refusal {
-        Refusal::NoSource(why) | Refusal::NotHttps(why) => why,
-        other => format!("{other:?}"),
-    }
+    refusal.to_string()
 }
 
 #[cfg(test)]
@@ -266,5 +263,23 @@ mod tests {
         assert!(text.contains(VERSION), "got: {text}");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// This printed the enum's `Debug` form, so a download that failed its
+    /// checksum told Settings `HashMismatch { url: "...", ... }`.
+    #[test]
+    fn a_refusal_reaches_settings_as_a_sentence() {
+        let url = "https://example.invalid/deno.zip".to_string();
+        let refusals = [
+            Refusal::HashMismatch { url: url.clone(), expected: "aa".into(), actual: "bb".into() },
+            Refusal::TooLarge { url: url.clone(), limit: 1 },
+            Refusal::NotHttps(url),
+            Refusal::Io { path: "/x".into(), why: "No space left on device".into() },
+        ];
+        for refusal in refusals {
+            let debug = format!("{refusal:?}");
+            let shown = describe(refusal);
+            assert!(shown.contains(' ') && !shown.contains('{') && shown != debug, "{shown}");
+        }
     }
 }

@@ -899,3 +899,88 @@ fn crc32_continue(prev: u32, data: &[u8]) -> u32 {
     }
     c ^ 0xffff_ffff
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The published check values, so the checksums are held to the standards
+    /// rather than to themselves.
+    #[test]
+    fn the_checksums_are_the_standard_ones() {
+        assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
+        assert_eq!(crc32_continue(crc32(b"1234"), b"56789"), 0xcbf4_3926);
+        assert_eq!(adler32(b"Wikipedia"), 0x11e6_0398);
+    }
+
+    /// Split a PNG into its chunks, checking each one's length and CRC.
+    fn chunks(png: &[u8]) -> Vec<(&[u8], &[u8])> {
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        let (mut rest, mut out) = (&png[8..], Vec::new());
+        while !rest.is_empty() {
+            let n = u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize;
+            assert_eq!(rest[8 + n..12 + n], crc32(&rest[4..8 + n]).to_be_bytes());
+            out.push((&rest[4..8], &rest[8..8 + n]));
+            rest = &rest[12 + n..];
+        }
+        out
+    }
+
+    /// Undo a zlib stream of stored blocks.
+    fn unstore(z: &[u8]) -> Vec<u8> {
+        assert_eq!(u16::from_be_bytes([z[0], z[1]]) % 31, 0, "zlib header check");
+        let (mut i, mut out) = (2, Vec::new());
+        loop {
+            let last = z[i];
+            assert!(last <= 1, "not a stored block");
+            let n = u16::from_le_bytes([z[i + 1], z[i + 2]]);
+            assert_eq!(!n, u16::from_le_bytes([z[i + 3], z[i + 4]]));
+            out.extend_from_slice(&z[i + 5..][..n as usize]);
+            i += 5 + n as usize;
+            if last == 1 {
+                break;
+            }
+        }
+        assert_eq!(z[i..], adler32(&out).to_be_bytes(), "the checksum ends the stream");
+        out
+    }
+
+    /// Both channel orders must give the same picture, at a size past the
+    /// 65,535 bytes one stored block holds, which every real frame is.
+    #[test]
+    fn a_frame_larger_than_one_block_is_written_with_its_colours_right() {
+        let (w, h) = (200u32, 120u32);
+        let rgb = |x: u32, y: u32| [x as u8, y as u8, 200];
+        let mut want = Vec::new();
+        let (mut rgba, mut bgra) = (Vec::new(), Vec::new());
+        for y in 0..h {
+            want.push(0);
+            for x in 0..w {
+                let [r, g, b] = rgb(x, y);
+                want.extend_from_slice(&[r, g, b]);
+                rgba.extend_from_slice(&[r, g, b, 7]);
+                bgra.extend_from_slice(&[b, g, r, 7]);
+            }
+        }
+        assert!(want.len() > 65535);
+
+        let path = std::env::temp_dir().join(format!("cordial-capture-{}.png", std::process::id()));
+        let path = path.to_str().unwrap();
+        for (format, pixels) in [(37, &rgba), (43, &rgba), (44, &bgra), (50, &bgra)] {
+            write_png(path, w, h, pixels, format).unwrap();
+            let png = std::fs::read(path).unwrap();
+            let parts = chunks(&png);
+            assert_eq!(parts.iter().map(|p| p.0).collect::<Vec<_>>(), [b"IHDR", b"IDAT", b"IEND"]);
+            assert_eq!(parts[0].1, [0, 0, 0, 200, 0, 0, 0, 120, 8, 2, 0, 0, 0]);
+            assert!(unstore(parts[1].1) == want, "format {format} changed the picture");
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn an_unknown_format_is_refused_and_writes_nothing() {
+        let path = std::env::temp_dir().join(format!("cordial-capture-bad-{}.png", std::process::id()));
+        assert!(write_png(path.to_str().unwrap(), 1, 1, &[0; 4], 64).is_err());
+        assert!(!path.exists());
+    }
+}
