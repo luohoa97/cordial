@@ -1647,6 +1647,9 @@ game; see CONTRIBUTING.md), and it needs
 
 ## Open: the gamepad-ordinal probe ran; the pre-login shell is not a readout of `gamepadType`, 2026-08-30
 
+**Partly answered 2026-12-20:** 1 is PlayStation, from a user's DualShock 4 in a
+game (#276, ADR-064). The other values are still open.
+
 `android/gamepad.rs`'s module comment proposes settling `RBX::GamepadType`'s
 ordinals by announcing `CORDIAL_GAMEPAD_PROBE=1 CORDIAL_GAMEPAD_TYPE=N` and
 reading the button glyphs the engine draws. That probe was run — no code

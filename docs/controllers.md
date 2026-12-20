@@ -1,12 +1,14 @@
 # Controllers
 
-<!-- description: Controllers work out of the box, but the on-screen button prompts may show the wrong brand. -->
+<!-- description: Controllers work out of the box. PlayStation pads show PlayStation prompts; a Switch pad shows Xbox ones. -->
 <!-- icon: gamepad -->
 
 Controller support is on by default. Cordial reads your pad from `/dev/input/js*` and passes its buttons and sticks to Roblox, and that part is tested. Switch it off with **Settings → General → Controllers**, which applies to a running game, or start a direct `cordial-run` with `CORDIAL_GAMEPAD=0`.
 
 > [!WARNING]
-> **The button prompts may name the wrong brand.** Roblox ships separate glyph sets for PlayStation, Xbox and a generic pad, and picks one with an integer whose meaning is not published anywhere we can read. Cordial sends a value that may be the wrong one. If it is, you see the wrong brand of prompt and every button still works. Sober has the same fault: [#584](https://github.com/vinegarhq/sober/issues/584) and [#1810](https://github.com/vinegarhq/sober/issues/1810).
+> **The button prompts may name the wrong brand.** A PlayStation pad gets PlayStation prompts. Every other pad gets Xbox ones, because PlayStation's is the only value of Roblox's we know. A Switch pad's prompts therefore go by position: the prompt for **X** means the left button, which is labelled **Y** on the pad.
+
+Up to 0.36.1, PlayStation pads got Xbox prompts too, and Square and Triangle were swapped, as were X and Y on a Switch pad ([#276](https://github.com/luohoa97/cordial/issues/276)). The fix follows the Linux drivers and Android's key layouts; it has not been tried on a pad since.
 
 ## In the Flatpak
 
@@ -24,16 +26,16 @@ Checked: `flatpak run --device=input` makes `/dev/input` appear in the sandbox. 
 
 ## If the glyphs look wrong
 
-Try other values, then press a button on the pad. Roblox is reported (a user report, not a measurement) to change its glyph set when an input is used, not when the pad connects.
+Set the value yourself, then press a button on the pad. `1` is PlayStation and `0` draws Xbox prompts; both are from a user report. Roblox is also reported to change its glyph set when an input is used, not when the pad connects.
 
 ```bash
-CORDIAL_GAMEPAD_TYPE=1 cordial      # then 2, 3, ...
+CORDIAL_GAMEPAD_TYPE=1 cordial      # PlayStation; try 2, 3, ... for others
 ```
 
 Cordial prints the value it used at launch, once, the first time it sees a pad.
 
 > [!TIP]
-> If you find the value that draws your controller's own glyphs, [open an issue](https://github.com/luohoa97/cordial/issues) with the pad model and the number. That settles it for everyone, and it is the one thing that cannot be worked out without a controller in front of the engine.
+> If you find the value that draws a Switch controller's own glyphs, or a generic pad's, [open an issue](https://github.com/luohoa97/cordial/issues) with the pad model and the number. That settles it for everyone, and it is the one thing that cannot be worked out without a controller in front of the engine.
 
 ## If a stick or button does the wrong thing
 
