@@ -9,11 +9,13 @@
 
 /// Which surface a pointer lock should be requested on.
 ///
-/// A lock on the canvas subsurface is the default, but KWin and Hyprland only
-/// behave with one on the toplevel, so those pick it. `chosen` is the user's
-/// override (`toplevel` or `canvas`); `hyprland` is whether
-/// `HYPRLAND_INSTANCE_SIGNATURE` is set. Returns true for the toplevel.
-pub fn lock_on_toplevel(chosen: &str, desktop: &str, session: &str, hyprland: bool) -> bool {
+/// A lock on the canvas subsurface is the default, but KWin only behaves with
+/// one on the toplevel, so it picks that. `chosen` is the user's override
+/// (`toplevel` or `canvas`). Returns true for the toplevel.
+///
+/// Hyprland changed sides in 0.57 and is not decided here: the Android window
+/// starts on the canvas and tries the toplevel when nothing answers (ADR-060).
+pub fn lock_on_toplevel(chosen: &str, desktop: &str, session: &str) -> bool {
     match chosen {
         "toplevel" => return true,
         "canvas" => return false,
@@ -23,7 +25,7 @@ pub fn lock_on_toplevel(chosen: &str, desktop: &str, session: &str, hyprland: bo
         let (d, s) = (desktop.to_ascii_lowercase(), session.to_ascii_lowercase());
         d.contains(what) || s.contains(what)
     };
-    named("kde") || named("plasma") || named("hyprland") || hyprland
+    named("kde") || named("plasma")
 }
 
 /// How much of a monitor to leave for whatever else is on it.
@@ -135,12 +137,12 @@ mod tests {
 
     #[test]
     fn the_lock_surface_follows_the_desktop_unless_overruled() {
-        assert!(lock_on_toplevel("", "KDE", "", false));
-        assert!(lock_on_toplevel("", "", "plasma", false));
-        assert!(lock_on_toplevel("", "", "", true));
-        assert!(!lock_on_toplevel("", "GNOME", "gnome", false));
-        assert!(lock_on_toplevel("toplevel", "GNOME", "", false));
-        assert!(!lock_on_toplevel("canvas", "KDE", "", true));
+        assert!(lock_on_toplevel("", "KDE", ""));
+        assert!(lock_on_toplevel("", "", "plasma"));
+        assert!(!lock_on_toplevel("", "Hyprland", "hyprland"));
+        assert!(!lock_on_toplevel("", "GNOME", "gnome"));
+        assert!(lock_on_toplevel("toplevel", "GNOME", ""));
+        assert!(!lock_on_toplevel("canvas", "KDE", ""));
     }
 
     #[test]
