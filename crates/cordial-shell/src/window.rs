@@ -383,7 +383,7 @@ pub fn build(
     // context the window is acting in, rather than an action on it.
     host.header().pack_start(&profile_button);
 
-    let window = host.window().clone();
+    let window = host.window().clone().downcast::<adw::Window>().expect("the launcher draws its own bar");
     // `HostWindow` is deliberately application-less — the runtime has no
     // `GApplication` — so the shell binary attaches its own here, which is
     // what makes the window keep `app` alive and quit with it.

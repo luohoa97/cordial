@@ -75,6 +75,8 @@ run() {
     for name in $("$bin" --ignored --list 2>/dev/null | sed -n 's/: test$//p' | grep -E "$2"); do
         extra=()
         case $name in
+            # Weston draws no title bars for its clients; this one wants KWin.
+            the_compositor_draws_*) continue ;;
             *disabled_routing*) extra=(CORDIAL_BROWSER_ACCOUNT_ROUTING=0) ;;
             hidden_title_bar*) extra=(CORDIAL_TITLE_BAR=hidden) ;;
         esac

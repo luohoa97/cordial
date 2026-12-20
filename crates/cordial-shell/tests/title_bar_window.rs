@@ -127,3 +127,75 @@ fn the_window_keeps_one_row_the_engine_does_not_cover_when_no_bar_shows() {
     println!("visibility anchor: bar {bar}, content {h_bar} / {h_hidden} / {h_back}, window {}", game.window().height());
     game.window().close();
 }
+
+/// Where the compositor draws title bars, the game window lets it (ADR-074):
+/// the window carries no bar of its own in any mode, Hidden asks the compositor
+/// for none, and the row ADR-056 needs is there throughout because the bar is
+/// outside the surface. The launcher keeps its own bar, which holds controls.
+///
+/// The window's height is the reading that says the *compositor* acted, and not
+/// only that Cordial asked: KWin fits its bar inside the same frame, so the
+/// surface grows by the bar when the bar goes.
+#[test]
+#[ignore = "requires a compositor that draws title bars (KWin); launch without CORDIAL_TITLE_BAR"]
+fn the_compositor_draws_the_game_windows_bar_where_it_can() {
+    libadwaita::init().unwrap();
+    assert_eq!(TitleBar::from_env(), TitleBar::Default, "launch this test without CORDIAL_TITLE_BAR");
+    let launcher = HostWindow::new("Cordial launcher fixture", 640, 480, &gtk4::Box::new(gtk4::Orientation::Vertical, 0));
+    let game = HostWindow::with_canvas("Cordial server-side bar fixture", 640, 480);
+    launcher.present();
+    game.present();
+    launcher.wait_until_mapped(Duration::from_secs(5)).unwrap();
+    game.wait_until_mapped(Duration::from_secs(5)).unwrap();
+    spin(600);
+
+    assert!(!launcher.server_side() && launcher.toolbar().reveals_top_bars());
+    assert!(game.server_side(), "this compositor does not offer to draw title bars");
+
+    let row_kept = |when: &str| {
+        assert!(!game.toolbar().reveals_top_bars(), "{when}: no second bar inside the window");
+        let (x, y, w, h) = game.content_rect().unwrap();
+        assert_eq!((x, y), (0, 0), "{when}: the canvas starts at the surface's own corner");
+        assert_eq!((w, h + 1), (game.window().width(), game.window().height()), "{when}: one uncovered row");
+        game.window().height()
+    };
+    let with_bar = row_kept("default");
+
+    game.set_title_bar(TitleBar::Hidden);
+    spin(600);
+    assert!(!game.window().is_decorated());
+    let hidden = row_kept("hidden");
+    assert!(hidden > with_bar, "the compositor took its bar away: {with_bar} then {hidden}");
+
+    game.set_title_bar(TitleBar::Default);
+    spin(600);
+    assert_eq!(row_kept("default again"), with_bar);
+
+    game.set_fullscreen(true);
+    spin(800);
+    assert!(game.window().is_fullscreen());
+    row_kept("fullscreen");
+    game.set_fullscreen(false);
+    spin(800);
+    assert_eq!(row_kept("after fullscreen"), with_bar);
+
+    // An `AdwDialog` has nowhere to float inside a plain window, so a web page
+    // is a window of its own here. Its `closed` is what raises the canvas again
+    // (`webview_dialog_closed`), so that has to fire in this form too.
+    let closed = std::rc::Rc::new(std::cell::Cell::new(false));
+    let dialog = libadwaita::Dialog::builder().title("page").child(&gtk4::Label::new(Some("page"))).build();
+    let seen = closed.clone();
+    dialog.connect_closed(move |_| seen.set(true));
+    dialog.present(Some(game.window()));
+    spin(600);
+    let own = dialog.root().and_downcast::<gtk4::Window>().expect("the dialog is in a window");
+    assert!(&own != game.window() && own.is_mapped());
+    assert_eq!(own.transient_for().as_ref(), Some(game.window()), "it stays above the game");
+    dialog.close();
+    spin(600);
+    assert!(closed.get(), "closing it is still reported");
+
+    println!("server-side bar: {} px, window {with_bar} / hidden {hidden}", hidden - with_bar);
+    launcher.window().close();
+    game.window().close();
+}

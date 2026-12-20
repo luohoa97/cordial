@@ -312,7 +312,7 @@ fn add_appearance_groups(page: &adw::PreferencesPage, config: Rc<RefCell<ShellCo
     }
     bar_row.set_subtitle("Hidden removes the title bar without fullscreen.");
     bar_row.add_suffix(&detail(
-        "Hidden also removes the window controls. Use your desktop's window shortcuts to move or close the game.",
+        "Hidden also removes the window controls. Use your desktop's window shortcuts to move or close the game. Where your desktop draws the title bar, as KDE Plasma does, Compact is the same as Default.",
     ));
     window_group.add(&bar_row);
     page.add(&window_group);
