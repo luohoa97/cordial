@@ -300,6 +300,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "cordial-autostart"
+version = "0.36.1"
+dependencies = [
+ "zbus",
+]
+
+[[package]]
 name = "cordial-guest"
 version = "0.36.1"
 dependencies = [
@@ -351,6 +358,7 @@ dependencies = [
 name = "cordial-rosemary"
 version = "0.36.1"
 dependencies = [
+ "cordial-autostart",
  "cordial-protocol",
  "cordial-runtime-core",
  "cordial-update",

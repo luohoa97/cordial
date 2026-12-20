@@ -67,7 +67,8 @@ fn main() {
     };
 
     let mut command = Command::new(launch_target(&rosemary, &|p| p.exists()));
-    command.args(run_arguments(&app, join_url.as_deref())).stdin(Stdio::null());
+    command.args(run_arguments(&app, join_url.as_deref()));
+    pipe_output(&mut command);
     for (k, v) in run_environment(&prefix).into_iter().chain(appimage_environment(&rosemary, &|p| p.exists())) {
         command.env(k, v);
     }
@@ -178,11 +179,25 @@ fn tee(source: impl std::io::Read + Send + 'static, to_stderr: bool, server: Arc
             match seen {
                 Some(Observed::Joined(joined, session)) => server.publish_game_joined(joined, session),
                 Some(Observed::Left(left)) => server.publish_game_left(left),
+                // The shared autostart plumbing starts Cordial, not Rosemary,
+                // so the user's settings and plugins apply at the next login.
+                Some(Observed::LoginItem(enabled)) => match cordial_autostart::set(enabled) {
+                    Ok(done) => eprintln!("cordial-rosemary: launch on login {}: {done}", if enabled { "on" } else { "off" }),
+                    Err(why) => eprintln!("cordial-rosemary: launch on login could not be turned {}: {why}", if enabled { "on" } else { "off" }),
+                },
                 None => {}
             }
             raw.clear();
         }
     })
+}
+
+/// Rosemary's output goes through `tee`, which both copies it on and reads the
+/// join, leave and login item lines out of it. Left to inherit, the pipes were
+/// never made, `child.stdout.take()` found nothing, and none of those lines
+/// were ever seen.
+fn pipe_output(command: &mut Command) {
+    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
 }
 
 fn dev_control_enabled() -> bool {
@@ -233,4 +248,22 @@ fn serve_devctl(path: &std::path::Path, pid: u32) {
             let _ = out.write_all(reply.as_bytes());
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+
+    #[test]
+    fn the_clients_output_is_piped_to_be_read() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "echo 'rosemary-login-item: enabled com.roblox.RobloxPlayer' >&2"]);
+        pipe_output(&mut command);
+        let mut child = command.spawn().unwrap();
+        let mut text = String::new();
+        child.stderr.take().expect("stderr must be piped").read_to_string(&mut text).unwrap();
+        child.wait().unwrap();
+        assert_eq!(cordial_rosemary::events::login_item(text.trim_end()), Some(true));
+    }
 }
