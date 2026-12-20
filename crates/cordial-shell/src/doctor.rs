@@ -1171,6 +1171,7 @@ mod tests {
         assert!(!uses_x11(false, true), "a Wayland session with nothing forced");
         assert!(uses_x11(true, true), "CORDIAL_X11 forces X11 over a compositor");
         assert!(uses_x11(false, false), "no compositor leaves X11");
+        assert!(uses_x11(true, false), "forcing X11 with no compositor is still X11");
     }
 
     #[test]

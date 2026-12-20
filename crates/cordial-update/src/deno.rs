@@ -158,7 +158,7 @@ fn executable(path: &Path) -> Result<(), String> {
 /// A `Refusal` in the words a person reads, since this one reaches Settings.
 fn describe(refusal: Refusal) -> String {
     match refusal {
-        Refusal::NoSource(why) | Refusal::NotHttps(why) | Refusal::Blocked(why) => why,
+        Refusal::NoSource(why) | Refusal::NotHttps(why) => why,
         other => format!("{other:?}"),
     }
 }

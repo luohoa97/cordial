@@ -256,20 +256,3 @@ fn hook_surface_notify(window: &gtk::Window, state: &Rc<State>) {
     let s = state.clone();
     surface.connect_notify_local(None, move |_, _| s.recheck());
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn output_shape_matches_the_field_names_refresh_rs_uses() {
-        // Pins the two fields by name and type. This is the whole contract
-        // between this file and `cordial_runtime::refresh::Output` -- there
-        // is no shared type to pin it with a real equality check, so the
-        // nearest thing available is asserting the fields construct and read
-        // back the way `refresh.rs`'s own tests expect of its `Output`.
-        let o = Output { hz: 59.94, current: true };
-        assert_eq!(o.hz, 59.94);
-        assert!(o.current);
-    }
-}

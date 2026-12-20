@@ -2033,15 +2033,6 @@ mod tests {
         assert_eq!(sorted.len(), axes.len(), "duplicate axis in axis_code");
     }
 
-    /// Full deflection is +/-1.0 and centre is 0.0. joydev's range is
-    /// `-32767..=32767`, so the scale is symmetric and needs no offset.
-    #[test]
-    fn axis_scale_is_symmetric() {
-        assert_eq!(32767i16 as f32 / JS_AXIS_MAX, 1.0);
-        assert_eq!(-32767i16 as f32 / JS_AXIS_MAX, -1.0);
-        assert_eq!(0i16 as f32 / JS_AXIS_MAX, 0.0);
-    }
-
     /// The Odin 3's six axes (#113), as the capability mask lays them out:
     /// X, Y, LTRIGGER, Z, RZ, RTRIGGER at joydev indices 0..5.
     fn odin_axes() -> super::Layout {

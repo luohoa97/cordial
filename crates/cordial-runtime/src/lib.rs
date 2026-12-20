@@ -29,7 +29,6 @@ pub mod game_log;
 pub mod post_gate;
 pub mod gamemode;
 pub mod battery;
-pub mod browser_tracker;
 pub mod client_settings;
 pub mod cookies;
 pub mod deeplink;

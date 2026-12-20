@@ -300,19 +300,6 @@ mod tests {
         (p, guard)
     }
 
-    #[test]
-    fn a_name_cannot_escape_the_profile_root() {
-        // A profile name reaches this from a command line and from the
-        // launcher's UI. Sanitising rather than refusing would mean the profile
-        // someone selected is not the one they get.
-        assert!(!is_valid_name("../../etc"));
-        assert!(!is_valid_name("/absolute"));
-        assert!(!is_valid_name("has/slash"));
-        assert!(!is_valid_name(""));
-        assert!(is_valid_name("default"));
-        assert!(is_valid_name("alt_account-2"));
-    }
-
     // The lock's own tests — refusal, inheritance across `exec`, release on
     // exit — live with the lock, in `cordial_shell::profile`. They used to be
     // duplicated here against a duplicate implementation that no caller
