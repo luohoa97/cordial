@@ -2603,6 +2603,19 @@ pub fn pass_mouse_move_delta(x: f32, y: f32, dx: f32, dy: f32) {
     send_mouse_move(x, y, dx, dy);
 }
 
+/// When `nativePassMouseMove` last reached the engine, whoever sent it.
+///
+/// The keepalive's and the new-game seed's hovers count, because the engine's
+/// idle throttle answers to the call landing and not to a hand on the mouse
+/// (see [`idle_keepalive`]).
+static LAST_MOUSE_MOVE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+/// How long since the engine was last sent a mouse move, or `None` if it never
+/// has been.
+pub fn since_last_mouse_move() -> Option<std::time::Duration> {
+    LAST_MOUSE_MOVE.lock().unwrap_or_else(|e| e.into_inner()).map(|t| t.elapsed())
+}
+
 /// The native call alone, for the one caller whose position is not a pointer
 /// anybody saw: [`seed_pointer_on`]'s window centre.
 fn send_mouse_move(x: f32, y: f32, dx: f32, dy: f32) {
@@ -2613,6 +2626,7 @@ fn send_mouse_move(x: f32, y: f32, dx: f32, dy: f32) {
     }
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
     let r = unsafe { cordial_linker_sys::game_activity::pass_mouse_move(f, x, y, dx, dy) };
+    *LAST_MOUSE_MOVE.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
     if trace_mouse() {
         eprintln!("[cordial] nativePassMouseMove(x={x}, y={y}, dx={dx}, dy={dy}) -> {r:?}");
     }

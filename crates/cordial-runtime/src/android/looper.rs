@@ -778,6 +778,7 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
     let start = std::time::Instant::now();
     let mut tick = start;
     let (mut p0, mut q0, mut i0) = (0u64, 0u64, 0u64);
+    let mut throttle = ThrottleWatch::default();
     let mut iters: u64 = 0;
     // `CORDIAL_SCRIPT=60:fullscreen,90:windowed,120:motion-off` -- a timeline of
     // things a human would otherwise have to do by hand, so that one launch
@@ -1295,6 +1296,14 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                 super::wayland::instr_toplevel_state(),
                 policy,
             );
+            if let Some(line) = throttle.observe(
+                (p - p0) as f64 / dt,
+                super::input::since_last_mouse_move(),
+                super::backend_focused(),
+                super::backend_visible(),
+            ) {
+                eprintln!("[instr] t={:5.1}s {line}", start.elapsed().as_secs_f64());
+            }
             // Who is doing the polling the line above only counts. See
             // `census`: the global rate cannot tell the engine's own zero-timeout
             // loop from an undrained descriptor of ours.
@@ -2072,6 +2081,81 @@ fn health_line(drawn: u64, secs: f64, total: u64, pacing: Option<&str>) -> Strin
     )
 }
 
+/// Says when the engine's idle throttle engages and releases (#240).
+///
+/// Scored on the measured present rate and not on a timer since the last mouse
+/// move. The collapse comes about thirteen seconds into an idle launch but
+/// within about a second of a steady stream of moves stopping
+/// ([`super::input::idle_keepalive`]), so a timer would print times that never
+/// happened.
+///
+/// That the rate fell *because* of the throttle is `INFERRED`: the engine does
+/// not say so. The line carries the rate and the gap so a reader can judge.
+#[derive(Default)]
+struct ThrottleWatch {
+    engaged: bool,
+    /// Consecutive samples at the throttled rate, and their summed rate.
+    slow: u32,
+    slow_rate: f64,
+    /// The gap since the last mouse move when the first of them was taken.
+    gap: Option<std::time::Duration>,
+}
+
+impl ThrottleWatch {
+    /// The throttle holds 1.0/s, which a one-second sample reads as 0, 1 or 2.
+    const THROTTLED_RATE: f64 = 3.0;
+    /// One slow second is a loading hitch; three in a row is a state.
+    const SAMPLES: u32 = 3;
+
+    /// Feed one sample; a line comes back only when the state changed.
+    fn observe(
+        &mut self,
+        rate: f64,
+        since_move: Option<std::time::Duration>,
+        focused: Option<bool>,
+        visible: Option<bool>,
+    ) -> Option<String> {
+        let window = format!("focused={focused:?} visible={visible:?}");
+        if rate > Self::THROTTLED_RATE {
+            self.slow = 0;
+            self.slow_rate = 0.0;
+            return std::mem::take(&mut self.engaged)
+                .then(|| format!("throttle: released, {rate:.1} presents/s ({window})"));
+        }
+        if self.engaged {
+            return None;
+        }
+        // Slow while moves are arriving is a slow client, not an idle one.
+        if since_move.is_some_and(|d| d < std::time::Duration::from_secs(1)) {
+            self.slow = 0;
+            self.slow_rate = 0.0;
+            return None;
+        }
+        // No presents at all is a stall, which the pump reports separately, or
+        // one sample falling between two throttled presents.
+        if rate == 0.0 {
+            return None;
+        }
+        if self.slow == 0 {
+            self.gap = since_move;
+        }
+        self.slow += 1;
+        self.slow_rate += rate;
+        if self.slow < Self::SAMPLES {
+            return None;
+        }
+        self.engaged = true;
+        let gap = match self.gap {
+            Some(d) => format!("after {:.1}s without a mouse move", d.as_secs_f64()),
+            None => "with no mouse move sent yet".to_string(),
+        };
+        Some(format!(
+            "throttle: engaged {gap}, {:.1} presents/s ({window})",
+            self.slow_rate / f64::from(self.slow)
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     // Only the tests close a descriptor, so the binding lives with them rather
@@ -2097,6 +2181,53 @@ mod tests {
             health_line(0, 30.0, 0, None),
             "[cordial] health: 0 presents in 30s (0.0/s), 0 total -- nothing was drawn"
         );
+    }
+
+    #[test]
+    fn the_throttle_watch_speaks_once_per_transition() {
+        let gap = |s: f64| Some(std::time::Duration::from_secs_f64(s));
+        let on = Some(true);
+        let mut w = ThrottleWatch::default();
+        // #240's own case: a focused, visible window nobody is touching.
+        assert_eq!(w.observe(60.0, gap(12.0), on, on), None);
+        assert_eq!(w.observe(1.0, gap(13.0), on, on), None);
+        assert_eq!(w.observe(1.0, gap(14.0), on, on), None);
+        assert_eq!(
+            w.observe(1.0, gap(15.0), on, on).as_deref(),
+            Some(
+                "throttle: engaged after 13.0s without a mouse move, 1.0 presents/s \
+                 (focused=Some(true) visible=Some(true))"
+            )
+        );
+        for s in 16..60 {
+            assert_eq!(w.observe(1.0, gap(f64::from(s)), on, on), None, "a line per tick");
+        }
+        assert_eq!(
+            w.observe(58.0, gap(0.1), on, on).as_deref(),
+            Some("throttle: released, 58.0 presents/s (focused=Some(true) visible=Some(true))")
+        );
+        assert_eq!(w.observe(60.0, gap(0.1), on, on), None);
+    }
+
+    #[test]
+    fn the_throttle_watch_ignores_hitches_stalls_and_slow_clients() {
+        let gap = Some(std::time::Duration::from_secs(20));
+        let moving = Some(std::time::Duration::from_millis(10));
+        let mut w = ThrottleWatch::default();
+        // A two-second hitch.
+        for rate in [1.0, 1.0, 60.0, 1.0, 1.0, 60.0] {
+            assert_eq!(w.observe(rate, gap, None, None), None);
+        }
+        // Presents stopped altogether.
+        for _ in 0..10 {
+            assert_eq!(w.observe(0.0, gap, None, None), None);
+        }
+        assert_eq!(w.observe(1.0, gap, None, None), None);
+        assert_eq!(w.observe(60.0, gap, None, None), None);
+        // Drawing at one a second with the mouse moving.
+        for _ in 0..10 {
+            assert_eq!(w.observe(1.0, moving, None, None), None);
+        }
     }
 
     #[test]
