@@ -1931,82 +1931,6 @@ pub fn keepalive_wanted(policy: ThrottleWhen, focused: Option<bool>, visible: Op
     }
 }
 
-/// When a genuine pointer move last reached [`pass_mouse_move`] (or a locked
-/// pointer's relative-motion path, which calls [`note_pointer_input`]
-/// directly). Deliberately not updated by [`idle_keepalive`]'s zero-delta
-/// resends: those are Cordial talking to itself, and counting them would make
-/// every throttle log line claim the user had just moved the mouse.
-static LAST_POINTER_INPUT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
-
-pub fn note_pointer_input() {
-    *LAST_POINTER_INPUT.lock().unwrap_or_else(|e| e.into_inner()) =
-        Some(std::time::Instant::now());
-}
-
-/// How long since the last genuine pointer move, or `None` if none has been
-/// seen yet this run.
-pub fn since_last_pointer_input() -> Option<std::time::Duration> {
-    LAST_POINTER_INPUT
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .map(|t| t.elapsed())
-}
-
-fn throttle_policy_name(policy: ThrottleWhen) -> &'static str {
-    match policy {
-        ThrottleWhen::Visible => "visible",
-        ThrottleWhen::Unfocused => "unfocused",
-        ThrottleWhen::Off => "off",
-    }
-}
-
-/// One log line for a keepalive-gate transition, or `None` when the gate has
-/// not changed (including the first observation, which is a starting state,
-/// not a transition).
-///
-/// **What "engaged" means here, precisely.** The idle throttle itself lives
-/// inside the engine; Cordial cannot observe the moment it engages, only the
-/// moment it stops defeating it. So "engaged" is the gate closing -- the
-/// keepalive stops, and the engine's own throttle is free to drop presents
-/// to 1.0/s once its idle window passes -- and "released" is the gate
-/// opening again. The line says so rather than claiming to have measured
-/// the engine, which is the distinction AGENTS.md's present-count rule
-/// exists to protect. Pure, like [`keepalive_wanted`], so the wording and
-/// the once-per-transition property are testable without a window.
-pub fn throttle_gate_transition(
-    previous: Option<bool>,
-    wanted: bool,
-    policy: ThrottleWhen,
-    focused: Option<bool>,
-    visible: Option<bool>,
-    since_pointer: Option<std::time::Duration>,
-) -> Option<String> {
-    if previous != Some(!wanted) {
-        return None;
-    }
-    let pointer = match since_pointer {
-        Some(d) => format!("last pointer move {:.1}s ago", d.as_secs_f64()),
-        None => "no pointer move seen yet".to_string(),
-    };
-    let policy = throttle_policy_name(policy);
-    Some(if wanted {
-        format!(
-            "throttle: released (keepalive gate open: focused={focused:?}, \
-             visible={visible:?}, policy={policy}; {pointer})"
-        )
-    } else {
-        let reason = match policy {
-            "unfocused" => "window unfocused",
-            "visible" => "window not visible",
-            _ => "keepalive gate closed",
-        };
-        format!(
-            "throttle: engaged (keepalive gate closed: {reason}, \
-             policy={policy}; {pointer})"
-        )
-    })
-}
-
 pub fn idle_keepalive() {
     let any_held = !KEYS_HELD.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
     if !any_held {
@@ -2656,7 +2580,6 @@ fn resolve_mouse_delta(pending: Option<(f32, f32)>, from_position_diff: (f32, f3
 /// later report with no matching relative sample falls back to subtracting
 /// from it.
 pub fn pass_mouse_move(x: f32, y: f32) {
-    note_pointer_input();
     let from_position_diff = mouse_delta(x, y);
     let (dx, dy) = resolve_mouse_delta(take_pending_unlocked_delta(), from_position_diff);
     pass_mouse_move_delta(x, y, dx, dy);
@@ -2680,6 +2603,19 @@ pub fn pass_mouse_move_delta(x: f32, y: f32, dx: f32, dy: f32) {
     send_mouse_move(x, y, dx, dy);
 }
 
+/// When `nativePassMouseMove` last reached the engine, whoever sent it.
+///
+/// The keepalive's and the new-game seed's hovers count, because the engine's
+/// idle throttle answers to the call landing and not to a hand on the mouse
+/// (see [`idle_keepalive`]).
+static LAST_MOUSE_MOVE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+/// How long since the engine was last sent a mouse move, or `None` if it never
+/// has been.
+pub fn since_last_mouse_move() -> Option<std::time::Duration> {
+    LAST_MOUSE_MOVE.lock().unwrap_or_else(|e| e.into_inner()).map(|t| t.elapsed())
+}
+
 /// The native call alone, for the one caller whose position is not a pointer
 /// anybody saw: [`seed_pointer_on`]'s window centre.
 fn send_mouse_move(x: f32, y: f32, dx: f32, dy: f32) {
@@ -2690,6 +2626,7 @@ fn send_mouse_move(x: f32, y: f32, dx: f32, dy: f32) {
     }
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
     let r = unsafe { cordial_linker_sys::game_activity::pass_mouse_move(f, x, y, dx, dy) };
+    *LAST_MOUSE_MOVE.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
     if trace_mouse() {
         eprintln!("[cordial] nativePassMouseMove(x={x}, y={y}, dx={dx}, dy={dy}) -> {r:?}");
     }
@@ -4056,60 +3993,6 @@ mod tests {
         // the behaviour it has always had rather than throttling itself.
         assert!(keepalive_wanted(Visible, None, None));
         assert!(keepalive_wanted(Unfocused, None, None));
-    }
-
-    /// Once per transition, never per tick, and the first observation is a
-    /// starting state rather than a transition worth a line.
-    #[test]
-    fn the_throttle_gate_logs_only_on_transitions() {
-        use ThrottleWhen::*;
-        let idle = Some(std::time::Duration::from_secs(13));
-        assert_eq!(
-            throttle_gate_transition(None, true, Visible, Some(true), Some(true), idle),
-            None
-        );
-        assert_eq!(
-            throttle_gate_transition(Some(true), true, Visible, Some(true), Some(true), idle),
-            None
-        );
-        assert_eq!(
-            throttle_gate_transition(Some(false), false, Visible, Some(false), Some(false), idle),
-            None
-        );
-        let engaged = throttle_gate_transition(
-            Some(true),
-            false,
-            Visible,
-            Some(false),
-            Some(false),
-            idle,
-        )
-        .expect("a closing gate is a transition");
-        assert!(engaged.contains("throttle: engaged"), "{engaged}");
-        assert!(engaged.contains("window not visible"), "{engaged}");
-        assert!(engaged.contains("last pointer move 13.0s ago"), "{engaged}");
-        let engaged = throttle_gate_transition(
-            Some(true),
-            false,
-            Unfocused,
-            Some(false),
-            Some(true),
-            None,
-        )
-        .expect("a closing gate is a transition");
-        assert!(engaged.contains("window unfocused"), "{engaged}");
-        assert!(engaged.contains("no pointer move seen yet"), "{engaged}");
-        let released = throttle_gate_transition(
-            Some(false),
-            true,
-            Visible,
-            Some(true),
-            Some(false),
-            Some(std::time::Duration::from_millis(200)),
-        )
-        .expect("an opening gate is a transition");
-        assert!(released.contains("throttle: released"), "{released}");
-        assert!(released.contains("last pointer move 0.2s ago"), "{released}");
     }
 
     #[test]
