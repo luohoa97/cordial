@@ -168,7 +168,8 @@
           "adr/ADR-064-a-gamepad-axis-call-is-a-stick-not-an-axis",
           "adr/ADR-065-the-late-post-waits-for-the-first-render-step",
           "adr/ADR-067-compiler-caches-are-launchers-not-a-build-requirement",
-          "adr/ADR-069-ci-spends-its-runners-on-commits-that-still-matter"
+          "adr/ADR-069-ci-spends-its-runners-on-commits-that-still-matter",
+          "adr/ADR-074-the-compositor-draws-the-game-windows-title-bar"
         ]
       }
     ]

@@ -211,7 +211,6 @@ use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use libadwaita as adw;
 use gtk4::prelude::GtkWindowExt;
 
 // ------------------------------------------------------------- wire layout
@@ -3364,7 +3363,7 @@ impl WaylandWindow {
         (g.width, g.height, g.format)
     }
 
-    /// The `adw::Window` `HostWindowCell` wraps.
+    /// The window `HostWindowCell` wraps.
     ///
     /// Two callers were both blocked on this and neither invented a second
     /// way to reach the window: `load.rs`'s `wire_refresh_rate` names it in
@@ -3377,7 +3376,7 @@ impl WaylandWindow {
     /// everything that reaches this window runs on the thread that called
     /// `open`, and both callers above only ever do so from inside a
     /// `glib::MainContext` closure that main thread itself runs.
-    pub fn window(&self) -> &adw::Window {
+    pub fn window(&self) -> &gtk4::Window {
         self.host.0.window()
     }
 
