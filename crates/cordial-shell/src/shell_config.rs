@@ -659,6 +659,16 @@ pub struct ShellConfig {
     /// somebody has since edited would be the wrong failure to introduce.
     #[serde(default)]
     pub vkbasalt: bool,
+    /// A program to start the client behind, as typed (`prime-run`,
+    /// `gamemoderun`, `obs-gamecapture -v`). Split into words and passed to
+    /// `Command::arg`, never to a shell; see `launch_wrapper`. Empty is no
+    /// wrapper.
+    #[serde(default)]
+    pub launch_wrapper: String,
+    /// `NAME=value` words added to the client's environment, as typed. The
+    /// names Cordial sets for correctness are refused (`launch_wrapper`).
+    #[serde(default)]
+    pub launch_env: String,
     /// The accelerator that toggles fullscreen, in GTK's own syntax.
     ///
     /// Configurable rather than hardcoded because F11 is not reachable on every
@@ -764,6 +774,8 @@ impl Default for ShellConfig {
             carry_launch_ticket: false,
             mangohud: false,
             vkbasalt: false,
+            launch_wrapper: String::new(),
+            launch_env: String::new(),
             fullscreen_accel: default_fullscreen_accel(),
             marketplace_index_dir: None,
             vr_openxr_runtime: None,
@@ -907,7 +919,15 @@ pub fn save(path: &Path, config: &ShellConfig) -> std::io::Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     let text = serde_json::to_string_pretty(config).expect("ShellConfig always serialises");
-    std::fs::write(path, text)
+    // Beside it and renamed over it, never written in place: `fs::write`
+    // truncates first, so a full disk or a kill mid-write left a cut-off file,
+    // `load` read that as "use the defaults", and the next save made it so.
+    let tmp = path.with_extension("json.new");
+    if let Err(e) = std::fs::write(&tmp, text) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    std::fs::rename(&tmp, path)
 }
 
 #[cfg(test)]
@@ -1241,5 +1261,25 @@ mod tests {
         let p = scratch("multi-instance.json");
         save(&p, &ShellConfig { multi_instance_warning_seen: true, ..Default::default() }).unwrap();
         assert!(load(&p).multi_instance_warning_seen);
+    }
+
+    /// Needs a directory on a small filesystem it may fill, so it does not run
+    /// by default: `unshare -rm` and a 64 KiB tmpfs is enough, see the commit.
+    #[test]
+    #[ignore = "fills the filesystem under CORDIAL_TEST_FULL_FS_DIR"]
+    fn a_save_on_a_full_disk_keeps_the_previous_settings() {
+        use std::io::Write;
+        let dir = PathBuf::from(std::env::var("CORDIAL_TEST_FULL_FS_DIR").expect("set CORDIAL_TEST_FULL_FS_DIR"));
+        let p = dir.join("shell.json");
+        save(&p, &ShellConfig { profile: "mine".into(), gamemode: false, ..Default::default() }).unwrap();
+        let mut filler = std::fs::File::create(dir.join("filler")).unwrap();
+        while filler.write_all(&[0u8; 4096]).is_ok() {}
+        drop(filler);
+
+        let bigger = ShellConfig { profile: "mine".into(), unpacked_plugins: vec!["x".repeat(16 * 1024)], ..Default::default() };
+        assert!(save(&p, &bigger).is_err(), "the disk is full, so the save has to fail");
+        let after = load_file(&p);
+        assert_eq!(after.profile, "mine", "the settings that were on disk are gone");
+        assert!(!after.gamemode);
     }
 }

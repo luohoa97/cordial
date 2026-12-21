@@ -958,10 +958,16 @@ impl HostWindow {
             .unwrap_or_else(|e| e.into_inner())
             .buttons;
 
-        let no_drag_lock = std::env::var_os("CORDIAL_NO_DRAG_LOCK").is_some();
-        let force = std::env::var_os("CORDIAL_FORCE_POINTER_LOCK").is_some();
+        // Read once: this runs twice per input pump, and `var_os` scans the
+        // whole environment under its lock each time. `wayland.rs` caches the
+        // same three.
+        static SWITCHES: std::sync::OnceLock<(bool, bool, bool)> = std::sync::OnceLock::new();
+        let &(no_drag_lock, force, no_pointer_lock) = SWITCHES.get_or_init(|| {
+            let on = |name| std::env::var_os(name).is_some();
+            (on("CORDIAL_NO_DRAG_LOCK"), on("CORDIAL_FORCE_POINTER_LOCK"), on("CORDIAL_NO_POINTER_LOCK"))
+        });
 
-        if std::env::var_os("CORDIAL_NO_POINTER_LOCK").is_some() {
+        if no_pointer_lock {
             self.release_pointer_lock();
             return;
         }
@@ -1101,7 +1107,7 @@ impl HostWindow {
             let mut state = self.pointer_lock.lock().unwrap_or_else(|e| e.into_inner());
             state.ignore_next_warp = false;
             if super::input::trace_mouse() {
-                eprintln!("[cordial] X11 pointer lock: discarded {purged} motion event(s) queued before the grab");
+                tracing::trace!(target: "input::mouse", "X11 pointer lock: discarded {purged} motion event(s) queued before the grab");
             }
         }
 
@@ -1118,8 +1124,8 @@ impl HostWindow {
         super::input::forget_pending_unlocked_delta();
 
         if super::input::trace_mouse() {
-            eprintln!(
-                "[cordial] X11 pointer lock acquired at ({}, {})",
+            tracing::trace!(target: "input::mouse",
+                "X11 pointer lock acquired at ({}, {})",
                 centre.0,
                 centre.1
             );
@@ -1176,7 +1182,7 @@ impl HostWindow {
         super::input::forget_pending_unlocked_delta();
 
         if super::input::trace_mouse() {
-            eprintln!("[cordial] X11 pointer lock released");
+            tracing::trace!(target: "input::mouse", "X11 pointer lock released");
         }
     }
 
@@ -1560,8 +1566,8 @@ impl HostWindow {
                     drop(state);
 
                     if super::input::trace_mouse() {
-                        eprintln!(
-                            "[cordial] X11 pointer lock: motion at ({}, {}) -> delta ({dx}, {dy}), re-warping to ({cx}, {cy})",
+                        tracing::trace!(target: "input::mouse",
+                            "X11 pointer lock: motion at ({}, {}) -> delta ({dx}, {dy}), re-warping to ({cx}, {cy})",
                             ev.x, ev.y
                         );
                     }
@@ -1721,8 +1727,8 @@ impl HostWindow {
         if super::input::trace_text() {
             // `text=` is a length unless `CORDIAL_TRACE_TEXT_SHOW_PASSWORDS=1`:
             // one character at a time is still a password, printed slowly.
-            eprintln!(
-                "[cordial] key {} keysym={keysym:#x} text={} keycode={:?} focus={:?}",
+            tracing::trace!(target: "input::text",
+                "key {} keysym={keysym:#x} text={} keycode={:?} focus={:?}",
                 if down { "down" } else { "up" },
                 super::input::redacted(typed_text),
                 keysym_to_android(keysym),
@@ -1926,7 +1932,7 @@ impl HostWindow {
                             pass_key_event(false, x_keycode - 8, 0);
                         }
                         if super::input::trace_mouse() || super::input::trace_text() {
-                            eprintln!("[cordial] X11 focus out: released keys still held");
+                            tracing::trace!(target: "input::text", "X11 focus out: released keys still held");
                         }
                     }
                 }

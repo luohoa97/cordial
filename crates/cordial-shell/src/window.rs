@@ -281,6 +281,30 @@ pub fn build(
     // (ADR-053, decision 7): the launcher stays one button.
     column.append(&chooser_widget);
     column.append(&switcher.note);
+    // A link or place ID somebody was sent. One row under the button, because
+    // the other way to start a join is a browser click and a link from a chat
+    // has nowhere to go (#254). It only calls `win.join`, which is defined next
+    // to `win.launch` and ends in it: this is a way to fill the pending join,
+    // not a second launcher.
+    let join_row = adw::EntryRow::builder()
+        .title("Join a link or place ID")
+        .show_apply_button(true)
+        .build();
+    join_row.connect_apply(|row| {
+        // Cleared only when the join was accepted, so a refused paste can be
+        // corrected in place rather than retyped.
+        let text = row.text().to_string();
+        if crate::deep_link::from_pasted(&text).is_ok() {
+            row.set_text("");
+        }
+        let _ = row.activate_action("win.join", Some(&text.to_variant()));
+    });
+    let join_list = gtk::ListBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .css_classes(["boxed-list"])
+        .build();
+    join_list.append(&join_row);
+    column.append(&join_list);
 
     let clamp = adw::Clamp::builder().maximum_size(360).child(&column).build();
     clamp.set_margin_top(24);
@@ -591,6 +615,46 @@ pub fn build(
         });
     }
 
+    // Join what was pasted into the launcher's join row.
+    //
+    // **Parsed by `deep_link::from_pasted`, queued as a pending join, and
+    // started through `win.launch`**, so a pasted link takes the same path as a
+    // desktop one from `activate_roblox` onwards, for both runtimes, and nothing
+    // here builds a command. A refusal is said in a toast and in the log; the
+    // log names the place and whether a private server code rode along, and
+    // never the code or the pasted text. A named action rather than a closure on
+    // the row so that `CORDIAL_SHELL_PRESENT=join=...` can drive exactly what
+    // the row does. Plugins have no route to window actions, so the join box is
+    // not something one can use (ADR-003, ADR-007).
+    let join_action = gtk::gio::SimpleAction::new("join", Some(glib::VariantTy::STRING));
+    {
+        let window = window.clone();
+        let toasts = toasts.clone();
+        let join = join.clone();
+        join_action.connect_activate(move |_, text| {
+            let text = text.and_then(|t| t.str()).unwrap_or_default();
+            match crate::deep_link::from_pasted(text) {
+                Ok(pasted) => {
+                    match pasted.place_id {
+                        Some(place) => println!(
+                            "  shell: join box: place {place}{}",
+                            if pasted.private_server { " with a private server code" } else { "" }
+                        ),
+                        None => println!("  shell: join box: a Roblox link"),
+                    }
+                    join.queue(pasted.url);
+                    let _ = WidgetExt::activate_action(&window, "win.launch", None);
+                }
+                Err(why) => {
+                    println!("  shell: join box refused: {why}");
+                    let toast = adw::Toast::new(&format!("Not joined: {why}."));
+                    toast.set_use_markup(false);
+                    toasts.add_toast(toast);
+                }
+            }
+        });
+    }
+
     // "Play in VR", as an action: the same call Settings → VR's button makes,
     // reachable by name, so the page does not hold the window's internals and
     // there is still one launch path.
@@ -677,6 +741,7 @@ pub fn build(
     actions.add_action(&about_action);
     actions.add_action(&report_action);
     actions.add_action(&launch_action);
+    actions.add_action(&join_action);
     actions.add_action(&launch_vr_action);
     actions.add_action(&settings_action);
     actions.add_action(&profile_action);
@@ -943,7 +1008,7 @@ fn persist_window_size(config: &Rc<RefCell<ShellConfig>>, window: &adw::Window) 
     }
 }
 
-/// `CORDIAL_SHELL_PRESENT=settings,settings=updates,update,report,about,launch,launch-vr,maximise,fullscreen`
+/// `CORDIAL_SHELL_PRESENT=settings,settings=updates,update,report,about,launch,launch-vr,join=<text>,maximise,fullscreen`
 /// opens those windows at startup and puts the launcher into those states.
 ///
 /// A test seam, and it exists because there is no other way to photograph these
@@ -994,6 +1059,10 @@ fn open_on_start(window: &adw::Window, update_button: &gtk::Button) {
                 }
                 "launch-vr" => {
                     let _ = window.activate_action("win.launch-vr", None);
+                }
+                // What the join row does with a paste, for the same reason.
+                "join" => {
+                    let _ = window.activate_action("win.join", Some(&page.to_variant()));
                 }
                 // Same seam, for the same reason, one property further: a
                 // window-state round trip cannot be checked without putting the

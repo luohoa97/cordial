@@ -375,7 +375,7 @@ def main():
             WAYLAND_DISPLAY=display,
             GDK_BACKEND="wayland",
             CORDIAL_DEV_CONTROL="1",
-            CORDIAL_TRACE_TEXT="1",
+            CORDIAL_LOG="info,engine=debug,input::text=trace",
             # The readback. Safe here and nowhere else: this harness types its
             # own known strings into a search box and never touches a sign-in
             # field. It also puts the clipboard in the log, so the log stays in
@@ -1919,7 +1919,7 @@ def main_x11(args):
         env = dict(os.environ)
         for k in ("WAYLAND_DISPLAY", "XDG_SESSION_TYPE", "GDK_BACKEND"):
             env.pop(k, None)
-        env.update(DISPLAY=xs.display, CORDIAL_X11="1", CORDIAL_DEV_CONTROL="1", CORDIAL_TRACE_TEXT="1",
+        env.update(DISPLAY=xs.display, CORDIAL_X11="1", CORDIAL_DEV_CONTROL="1", CORDIAL_LOG="info,engine=debug,input::text=trace",
                    CORDIAL_TRACE_TEXT_SHOW_PASSWORDS="1",
                    XDG_DATA_HOME=f"{xdg_root}/data", XDG_CACHE_HOME=f"{xdg_root}/cache",
                    XDG_CONFIG_HOME=f"{xdg_root}/config")

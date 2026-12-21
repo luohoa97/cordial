@@ -102,17 +102,19 @@ pub fn function_overrides() -> Vec<(&'static str, *mut c_void)> {
     // OpenSL ES. Data symbols, so a missing one fails the DT_NEEDED walk rather
     // than the first audio call — see `opensles_overrides`.
     v.extend(opensles_overrides());
-    // `pthread_create`, forwarded untouched unless `CORDIAL_TRACE_THREADS=1` —
+    // `pthread_create`, forwarded untouched unless `linker::threads` is traced —
     // see `thread_overrides` and `native/thread_trace.cpp`.
     v.extend(thread_overrides());
-    if std::env::var_os("CORDIAL_TRACE_PATHS").is_some() {
+    // The C++ wrappers keep their own bool rather than asking the filter on
+    // every `stat`, so the answer is pushed in once here.
+    if tracing::enabled!(target: "linker::paths", tracing::Level::TRACE) {
         extern "C" {
             fn cordial_set_path_trace(on: c_int);
         }
         // SAFETY: sets one bool in system_paths.cpp.
         unsafe { cordial_set_path_trace(1) };
     }
-    if std::env::var_os("CORDIAL_TRACE_THREADS").is_some() {
+    if tracing::enabled!(target: "linker::threads", tracing::Level::TRACE) {
         extern "C" {
             fn cordial_set_thread_trace(on: c_int);
         }
@@ -551,8 +553,8 @@ extern "C" fn system_property_get(name: *const c_char, value: *mut c_char) -> c_
     let key = unsafe { cstr(name) };
     let found = property_value(&key);
 
-    // `CORDIAL_TRACE_PROPS=1` names every property the engine asks for and what
-    // it was told.
+    // `CORDIAL_LOG=linker::props=trace` names every property the engine asks
+    // for and what it was told.
     //
     // An unknown key returns the empty string, and an empty string handed to
     // something that then builds a path out of it is indistinguishable from a
@@ -560,12 +562,11 @@ extern "C" fn system_property_get(name: *const c_char, value: *mut c_char) -> c_
     // construction on exactly that shape -- three `stat("")` in a row -- and
     // system properties are one of the few things readable that early on
     // Android and absent here. See docs/analysis/flag-init.md §26.
-    if std::env::var_os("CORDIAL_TRACE_PROPS").is_some() {
-        eprintln!(
-            "[props] {key} = {}",
-            if found.is_empty() { "<empty, not in table>" } else { found }
-        );
-    }
+    tracing::trace!(
+        target: "linker::props",
+        "{key} = {}",
+        if found.is_empty() { "<empty, not in table>" } else { found }
+    );
 
     // The reply is at most PROP_VALUE_MAX bytes, NUL included, so the helper's
     // own length check is satisfied by the buffer the ABI promises. It writes

@@ -271,44 +271,6 @@ impl Instance {
 /// stderr line printed at the same instant is whichever thread took the lock
 /// first. Within one stream the order is exact, which is what matters: a panic
 /// message and the lines that led to it are both on stderr.
-/// Local wall-clock to the millisecond, in the same shape `native/liblog.cpp`
-/// uses, so a reader can sort both together.
-fn stamp() -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    let secs = now.as_secs();
-    let ms = now.subsec_millis();
-    // Local offset via `localtime`, not UTC: the reader is comparing this
-    // against when they pressed something.
-    // Plain arithmetic on the local offset rather than a date library: this
-    // runs on every line the runtime prints and must not allocate more than
-    // the string it returns.
-    let offset: i64 = gtk4::glib::DateTime::now_local()
-        // `utc_offset` is a `TimeSpan`, microseconds, not a bare integer.
-        .map(|d: gtk4::glib::DateTime| d.utc_offset().0 / 1_000_000)
-        .unwrap_or(0);
-    let local = secs as i64 + offset;
-    let secs_today = local.rem_euclid(86_400);
-    let (h, m, sec) = (secs_today / 3600, (secs_today % 3600) / 60, secs_today % 60);
-    format!("{h:02}:{m:02}:{sec:02}.{ms:03}")
-}
-
-/// Whether a line already begins with a `HH:MM:SS` stamp.
-///
-/// `liblog` stamps its own output, and doubling it would be worse than not
-/// stamping at all -- a reader who sees two clocks stops trusting either.
-fn already_stamped(line: &str) -> bool {
-    let b = line.as_bytes();
-    b.len() >= 8
-        && b[0].is_ascii_digit()
-        && b[1].is_ascii_digit()
-        && b[2] == b':'
-        && b[3].is_ascii_digit()
-        && b[4].is_ascii_digit()
-        && b[5] == b':'
-}
-
 fn pump(reader: impl std::io::Read + Send + 'static, tail: Tail, to_stderr: bool) {
     std::thread::spawn(move || {
         for line in BufReader::new(reader).lines() {
@@ -329,8 +291,8 @@ fn pump(reader: impl std::io::Read + Send + 'static, tail: Tail, to_stderr: bool
             //
             // A line that already carries a stamp is left alone -- `liblog`'s
             // own output arrives pre-stamped and two clocks on one line is
-            // worse than none. The check is the cheap one: a digit pair, a
-            // colon, and the shape of a time.
+            // worse than none.
+            use cordial_shell::session_log::{already_stamped, stamp};
             let line = if already_stamped(&line) { line } else { format!("{} {line}", stamp()) };
             if to_stderr {
                 let mut out = std::io::stderr().lock();
@@ -378,7 +340,12 @@ pub fn spawn(
     let loader = loader_path()?;
     let run = request.run_seconds.unwrap_or(DEFAULT_RUN_SECONDS).to_string();
 
-    let mut command = Command::new(&loader);
+    // Read before anything is started, so a wrapper that is not installed stops
+    // the launch here with its name (issue #259).
+    let config = shell_config::load(&shell_config::path());
+    let extras = crate::launch_wrapper::resolve(&config)?;
+
+    let mut command = extras.command(&loader);
     command
         .arg("--lib-dir")
         .arg(&build.lib_dir)
@@ -465,13 +432,13 @@ pub fn spawn(
     // its header bar and its monitor fitting are all bypassed -- is now the
     // runtime's own default rather than something this call site enforces.
 
-    // Read from disk here rather than handed in, and that is a compromise
-    // worth naming: the caller in `window.rs` already holds a live
-    // `ShellConfig`, so this is a second read of the same thing. It is correct
-    // today only because the settings window persists every toggle the moment
-    // it is made, so the file is what the user last chose. Give this function a
-    // `&ShellConfig` the next time `window.rs` is open for editing.
-    let config = shell_config::load(&shell_config::path());
+    // `config` is read from disk at the top of this function rather than handed
+    // in, and that is a compromise worth naming: the caller in `window.rs`
+    // already holds a live `ShellConfig`, so this is a second read of the same
+    // thing. It is correct today only because the settings window persists every
+    // toggle the moment it is made, so the file is what the user last chose.
+    // Give this function a `&ShellConfig` the next time `window.rs` is open for
+    // editing.
 
     // Feral GameMode: performance governor, raised priority, GPU performance
     // profile, screensaver inhibited, for as long as the client runs. The
@@ -574,6 +541,7 @@ pub fn spawn(
     }
 
     apply_layers(&mut command, &config, profile_name);
+    extras.apply_env(&mut command);
 
     // Piped rather than inherited, and echoed straight back out by `pump`, so
     // a shell started from a terminal still narrates the load the way it always
@@ -606,7 +574,8 @@ pub fn spawn(
 
     claim.hand_to(&mut command);
 
-    let command_line = describe(&loader, &build.lib_dir, &build.apk, &run, request.join_url, request.vr.is_some());
+    let command_line = extras.prefix()
+        + &describe(&loader, &build.lib_dir, &build.apk, &run, request.join_url, request.vr.is_some());
     let mut child = command
         .spawn()
         .map_err(|e| format!("Could not start {}: {e}\n\n{command_line}", loader.display()))?;
@@ -754,6 +723,8 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
         return Err(refusal.to_string());
     }
     let runtime = rosemary_runtime_path()?;
+    let config = shell_config::load(&shell_config::path());
+    let extras = crate::launch_wrapper::resolve(&config)?;
     let profile_dir = claim.profile_dir().to_path_buf();
     let staged = stage_client_files(app, &profile_dir);
     let app = staged.as_path();
@@ -785,7 +756,13 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
             if let Some(s) = &session {
                 c.arg("--session-dir").arg(&s.dir);
             }
-            c.arg("--").arg(&runtime).arg("--app").arg(app).arg("--profile-dir").arg(&profile_dir);
+            // The wrapper goes around the runtime, inside the session, and not
+            // around `cordial-session`: a preloaded capture library has no
+            // business in the process that hosts the plugins, and the session
+            // already starts whatever follows `--` as the game. The wrapper
+            // must `exec` the runtime (they all do) so the session's stop and
+            // the profile lock reach it.
+            c.arg("--").args(&extras.wrapper).arg(&runtime).arg("--app").arg(app).arg("--profile-dir").arg(&profile_dir);
             if let Some(url) = join_url {
                 c.arg("--join-url").arg(url);
             }
@@ -793,7 +770,7 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
         }
         None => {
             println!("  shell: cordial-session was not found, so plugins will not run in this game");
-            let mut c = Command::new(&runtime);
+            let mut c = extras.command(&runtime);
             c.arg("--app").arg(app).arg("--profile-dir").arg(&profile_dir);
             if let Some(url) = join_url {
                 c.arg("--join-url").arg(url);
@@ -804,7 +781,6 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
             c
         }
     };
-    let config = shell_config::load(&shell_config::path());
     if let Some(name) = profile_dir.file_name().and_then(|n| n.to_str()) {
         apply_layers(&mut command, &config, name);
     }
@@ -849,10 +825,12 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
     } else {
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
     }
+    // Last, so a user's `ROSEMARY_MENU=...` beats the defaults above.
+    extras.apply_env(&mut command);
     claim.hand_to(&mut command);
 
     let join = join_url.map(|u| format!(" --join-url {u}")).unwrap_or_default();
-    let command_line = format!("{} --app {} --profile-dir {}{join}", runtime.display(), app.display(), profile_dir.display());
+    let command_line = format!("{}{} --app {} --profile-dir {}{join}", extras.prefix(), runtime.display(), app.display(), profile_dir.display());
     let mut child = command
         .spawn()
         .map_err(|e| format!("Could not start {}: {e}\n\n{command_line}", runtime.display()))?;

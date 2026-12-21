@@ -129,7 +129,7 @@ fn resolve<'a>(
 /// Never fails the launch: a client that starts with the wrong glyphs is more
 /// useful than one that refuses to start because a font was missing. If nothing
 /// can be linked the redirect is still armed, so the engine's lookups land in a
-/// directory Cordial controls and show up in `CORDIAL_TRACE_PATHS=1` as a miss
+/// directory Cordial controls and show up under `linker::paths` tracing as a miss
 /// there — which is a far better diagnostic than a miss in a `/system` that
 /// cannot exist.
 pub fn install() -> PathBuf {

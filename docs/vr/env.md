@@ -55,8 +55,8 @@ of them. `cordial-run --help` lists the translator's own beside the rest.
 | `CORDIAL_GUEST_TRACE_EXEC=1` | Every call that makes guest memory executable or touches executable memory (§9.10). |
 | `CORDIAL_GUEST_TRACE_THREADS=1` | A line per guest thread created. |
 | `CORDIAL_GUEST_TRACE_SVC=1` | With `--jni-onload`, every stub call from `JNI_OnLoad` on. |
-| `CORDIAL_TRACE_DLSYM=1` | Not new; now also covers the guest's `dlopen`/`dlsym`. |
-| `CORDIAL_TRACE_AUDIO=1` | Not new; now also counts non-silent frames and the slowest callback of the guest's AAudio streams. |
+| `CORDIAL_LOG=linker::dlsym=trace` | Not new; now also covers the guest's `dlopen`/`dlsym`. |
+| `CORDIAL_LOG=audio=trace` | Not new; now also counts non-silent frames and the slowest callback of the guest's AAudio streams. |
 | `CORDIAL_TIME_CTORS=1` | Times `libroblox.so`'s constructors apart from linking, on the native path; needs `patches/0003`. |
 
 ## Tests and tools

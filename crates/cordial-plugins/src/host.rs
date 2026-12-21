@@ -22,6 +22,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::sync::{Arc, Mutex};
 
+/// The longest request line a plugin may send, newline included. Four times
+/// the 1 MiB `settings.set` accepts (`settings::MAX_BYTES`), so no request the
+/// broker would take comes near it.
+pub const MAX_REQUEST_LINE: u64 = 4 * 1024 * 1024;
+
 /// A plugin's stdin, shareable across threads.
 ///
 /// A real host runs one thread per plugin, blocking on that plugin's own
@@ -304,10 +309,19 @@ impl Plugin {
     }
 
     /// Read one request from the plugin. `None` at end of stream.
+    ///
+    /// Capped at [`MAX_REQUEST_LINE`]: a bare `read_line` keeps growing its
+    /// buffer until a newline arrives, so a plugin holding no capability at all
+    /// could write without one and grow the client until the OOM killer picked
+    /// something. Over the cap is an error, which ends the serving loop.
     pub fn next_request(&mut self) -> Option<Result<Request, String>> {
+        use std::io::Read;
         let mut line = String::new();
-        match self.stdout.read_line(&mut line) {
+        match (&mut self.stdout).take(MAX_REQUEST_LINE + 1).read_line(&mut line) {
             Ok(0) => None,
+            Ok(n) if n as u64 > MAX_REQUEST_LINE => {
+                Some(Err(format!("a request line ran past {MAX_REQUEST_LINE} bytes")))
+            }
             Ok(_) => Some(serde_json::from_str(line.trim()).map_err(|e| e.to_string())),
             Err(e) => Some(Err(e.to_string())),
         }
@@ -916,6 +930,36 @@ mod tests {
         let joined = logs.join("\n");
         assert!(joined.contains("push: cross-thread/proof"), "got:\n{joined}");
         assert!(joined.contains(r#""from":"another thread""#), "got:\n{joined}");
+    }
+
+    /// A plugin is a process the user installed, not one they audited, and the
+    /// host reading its stdout lives in the client. Peak RSS is process-wide,
+    /// so this is only meaningful run on its own (`--exact`).
+    #[test]
+    fn a_line_with_no_end_is_refused_without_being_buffered_whole() {
+        if std::process::Command::new("deno").arg("--version").output().is_err() {
+            eprintln!("skipping: deno is not installed");
+            return;
+        }
+        let peak = || {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap();
+            let line = status.lines().find(|l| l.starts_with("VmHWM:")).unwrap().to_string();
+            line.split_whitespace().nth(1).unwrap().parse::<u64>().unwrap() / 1024
+        };
+        let entry = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/endless_line.ts");
+        let mut plugin = Plugin::spawn("endless-line", &entry).expect("deno should start");
+        let before = peak();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let got = plugin.next_request();
+            plugin.kill();
+            let _ = tx.send(got.map(|r| r.is_err()));
+        });
+        let got = rx.recv_timeout(std::time::Duration::from_secs(30));
+        let grew = peak().saturating_sub(before);
+        println!("peak RSS grew by {grew} MiB");
+        assert_eq!(got, Ok(Some(true)), "next_request should refuse the line, not keep reading it");
+        assert!(grew < 64, "the host buffered {grew} MiB of one line");
     }
 
     #[test]

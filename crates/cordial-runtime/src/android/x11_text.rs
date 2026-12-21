@@ -230,8 +230,8 @@ fn update_overlay(d: &Driver, generation: u32, revision: u64, text: &str, caret:
         },
     };
     if super::input::trace_text() {
-        eprintln!(
-            "[cordial] text editor placed from {} x={} y={} w={} h={} xAlign={} yAlign={} \
+        tracing::trace!(target: "input::text",
+            "text editor placed from {} x={} y={} w={} h={} xAlign={} yAlign={} \
              multiline={} textInputType={} fontSize={} (x11)",
             placed.source(),
             info.x, info.y, info.width, info.height, info.x_alignment, info.y_alignment,

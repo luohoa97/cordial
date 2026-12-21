@@ -76,6 +76,7 @@
 #include <vector>
 #include <unordered_map>
 
+#include "cordial_log.h"
 #include "permissions_transport.h"
 
 namespace cordial {
@@ -136,8 +137,9 @@ Subscription& subscription_for(const std::string& message_id) {
     return *slot;
 }
 
+// `CORDIAL_LOG=clipboard=trace`.
 bool trace() {
-    return getenv("CORDIAL_TRACE_CLIPBOARD") != nullptr;
+    return cordial_log_enabled(CORDIAL_LOG_TRACE, "clipboard");
 }
 
 } // namespace
@@ -180,7 +182,7 @@ public:
         const std::string json =
             payload ? static_cast<const std::string&>(*payload) : std::string();
         if (trace()) {
-            fprintf(stderr, "[messagebus] %s published %zu bytes%s\n",
+            cordial_logf(CORDIAL_LOG_TRACE, "clipboard", "messagebus: %s published %zu bytes%s",
                     (cb && !cb->message_id.empty()) ? cb->message_id.c_str() : "(unknown id)",
                     json.size(), (cb && cb->sink) ? "" : " and nothing is listening");
         }
@@ -265,7 +267,7 @@ public:
             answered = h->sink(json.c_str(), out, sizeof out) != 0;
         }
         if (trace()) {
-            fprintf(stderr, "[messagebus] request %s: %zu bytes in, %s\n",
+            cordial_logf(CORDIAL_LOG_TRACE, "clipboard", "messagebus: request %s: %zu bytes in, %s",
                     (h && !h->method_id.empty()) ? h->method_id.c_str() : "(unknown)",
                     json.size(), answered ? "answered" : "no handler");
         }

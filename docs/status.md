@@ -78,10 +78,11 @@ From the [0.23.2 release notes](releases/v0.23.2.md), the newest list:
   a live one.
 - **Movement keys sometimes stop working after joining a game**
   ([#29](https://github.com/luohoa97/cordial/issues/29)). Respawning or re-joining
-  brings them back. To report it, start Cordial with `CORDIAL_TRACE_KEYS=1`,
-  press W in the stuck state, and paste the `[cordial] key` lines from the
-  terminal: `flatpak run --env=CORDIAL_TRACE_KEYS=1 io.github.luohoa97.Cordial`,
-  or `CORDIAL_TRACE_KEYS=1 cordial` for a native install. `result=ok` on
+  brings them back. To report it, start Cordial with
+  `CORDIAL_LOG=info,input::keys=trace`, press W in the stuck state, and paste
+  the `input::keys` lines from the terminal:
+  `flatpak run --env=CORDIAL_LOG=info,input::keys=trace io.github.luohoa97.Cordial`,
+  or `CORDIAL_LOG=info,input::keys=trace cordial` for a native install. `result=ok` on
   `path=native` means the key reached the engine; `result=gated` means Cordial
   dropped it because the window had no keyboard focus. Every key is printed,
   including ones typed into a password box, so trim the paste to the W lines.

@@ -14,6 +14,7 @@
 
 pub mod accessibility;
 pub mod asset;
+pub mod bc_encode;
 pub mod capture;
 pub mod clipboard;
 pub mod config;

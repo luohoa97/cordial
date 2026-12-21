@@ -228,6 +228,10 @@ runtime cannot use yet are greyed out with the reason. Launcher-level settings
 mouse acceleration, plugins) apply to every runtime; why:
 [ADR-071](docs/adr/ADR-071-settings-apply-to-the-runtime-through-one-path.md).
 
+**Join from a link.** Paste a roblox.com game link, a private server link or a
+place ID into the launcher's join row
+([`docs/join-box.md`](docs/join-box.md)).
+
 **VR (experimental, x86-64).** Settings → VR → Play in VR runs the Meta Quest build of Roblox,
 copied from your own headset, through an OpenXR runtime such as WiVRn. It also
 appears as **Cordial (android VR)** in the runtime picker. See
@@ -256,6 +260,8 @@ Flatpak extension, the generated config's path and its toggle key are all in
 **MangoHUD**, a frame rate and load overlay, is a Settings switch offered once
 MangoHud's Vulkan layer is installed. Install routes and what it shows:
 [`docs/mangohud.md`](docs/mangohud.md).
+
+**A launch wrapper** such as `prime-run` or `obs-gamecapture`, and your own environment variables, are in Settings, General, Launch command: [`docs/launch-wrapper.md`](docs/launch-wrapper.md).
 
 **PartyDeck and gamescope.** Several windows side by side, one profile each,
 started with `cordial --profile P1 --play`: [`docs/partydeck.md`](docs/partydeck.md).
@@ -325,7 +331,8 @@ and merges. Rosemary issues are in
 [GitHub](https://github.com/luohoa97/cordial/issues/new/choose), not Discord —
 every template needs a Diagnostics block from the main menu's **Report a
 Problem** or `cordial --diagnostics`, and the bug templates want its **Save
-logs…** archive attached. Security issues go through
+logs…** archive attached. The last ten sessions' logs are also kept, redacted,
+in `~/.local/state/cordial/logs/`. Security issues go through
 [a private advisory](https://github.com/luohoa97/cordial/security/advisories/new).
 
 Questions and help: [Discord](https://discord.gg/qJzU3Xfr9b).

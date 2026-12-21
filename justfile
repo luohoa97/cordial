@@ -439,7 +439,7 @@ mcp *args:
 
 # `just client` with text-entry tracing, which is the one wanted most often
 client-text *args:
-    @CORDIAL_TRACE_TEXT=1 just client {{ args }}
+    @CORDIAL_LOG=info,engine=debug,input::text=trace just client {{ args }}
 
 # What a new APK needs that the stub table lacks: just symbols --lib-dir DIR
 symbols lib_dir:

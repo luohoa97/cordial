@@ -783,8 +783,8 @@ fn read_layout(id: i32) -> Layout {
         eprintln!("[cordial] gamepad: js{id}: CORDIAL_GAMEPAD_AXES applied");
     }
     if input::trace_gamepad() {
-        eprintln!(
-            "[cordial] gamepad: js{id} buttons {:?} axes {:?} (Android codes by joydev index)",
+        tracing::trace!(target: "input::gamepad",
+            "js{id} buttons {:?} axes {:?} (Android codes by joydev index)",
             layout.buttons, layout.axes
         );
     }
@@ -1148,8 +1148,8 @@ fn is_a_controller(id: i32) -> bool {
                 // asking why their unusual pad is ignored.
                 if input::trace_gamepad() {
                     let name = device_name(id);
-                    eprintln!(
-                        "[cordial] gamepad: /dev/input/js{id} ({}) declares no joystick or \
+                    tracing::trace!(target: "input::gamepad",
+                        "/dev/input/js{id} ({}) declares no joystick or \
                          gamepad button, so it is not a controller; ignoring it",
                         name.as_deref().unwrap_or("no name in /sys")
                     );
@@ -1460,7 +1460,7 @@ pub fn poll() {
             if let Some(file) = open_pad(node) {
                 let id = free_slot(&pads);
                 if input::trace_gamepad() {
-                    eprintln!("[cordial] gamepad: opened /dev/input/js{node} as device {id}");
+                    tracing::trace!(target: "input::gamepad", "opened /dev/input/js{node} as device {id}");
                 }
                 pads.push(Pad {
                     id,
@@ -1491,7 +1491,7 @@ pub fn poll() {
         pads.retain(|p| p.id != id);
         input::deliver_gamepad_disconnect(id);
         if input::trace_gamepad() {
-            eprintln!("[cordial] gamepad: /dev/input/js{} went away", node.unwrap_or(id));
+            tracing::trace!(target: "input::gamepad", "/dev/input/js{} went away", node.unwrap_or(id));
         }
     }
     PAD_COUNT.store(pads.len(), std::sync::atomic::Ordering::Release);

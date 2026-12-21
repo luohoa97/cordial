@@ -270,13 +270,13 @@ pub fn deliver_mouse(
     if no_agdk_touch() {
         return;
     }
-    // `CORDIAL_TRACE_MOUSE` shows the AGDK half of a click as well as the
+    // `input::mouse` tracing shows the AGDK half of a click as well as the
     // `nativePassMouseButton` half. `super::trace` is the general switch that
     // aborts the engine, so until now the action sequence a held button chord
     // produced could not be read at all.
     if trace_mouse() && action != ACTION_MOVE && action != ACTION_HOVER_MOVE {
-        eprintln!(
-            "[cordial] onTouchEventNative(action={action}, buttons={button_state}, \
+        tracing::trace!(target: "input::mouse",
+            "onTouchEventNative(action={action}, buttons={button_state}, \
              action_button={action_button})"
         );
     }
@@ -832,7 +832,7 @@ pub fn touch_cancel(handle: i64, surface: (i32, i32), time_ms: i64) {
 /// `NativeInputInterface` is the one this project measured the Lua interface
 /// actually hit-testing against for a click. **Which of the two moves a finger
 /// on this build has not been measured** -- nobody here has a touchscreen -- so
-/// both are driven and `CORDIAL_TRACE_TOUCH=1` prints what each was told and
+/// both are driven and `CORDIAL_LOG=input::touch=trace` prints what each was told and
 /// what it answered, which is the reading that settles it in one session.
 fn dispatch_touch(
     handle: i64,
@@ -847,13 +847,13 @@ fn dispatch_touch(
         // compositor and this side disagreeing about what is down, and all
         // three are dropped rather than guessed at.
         if trace_touch() {
-            eprintln!("[cordial] touch {what} for an unknown contact; dropped");
+            tracing::trace!(target: "input::touch", "touch {what} for an unknown contact; dropped");
         }
         return;
     };
     if handle != 0 && !no_agdk_touch() {
         if trace_touch() {
-            eprintln!("[cordial] onTouchEventNative(action={:#x}) ...", d.action);
+            tracing::trace!(target: "input::touch", "onTouchEventNative(action={:#x}) ...", d.action);
         }
         match cordial_linker_sys::game_activity::touch_multi(
             handle,
@@ -864,8 +864,8 @@ fn dispatch_touch(
         ) {
             Ok(Some(consumed)) => {
                 if trace_touch() {
-                    eprintln!(
-                        "[cordial] onTouchEventNative(action={:#x}, contacts={}) -> {consumed}",
+                    tracing::trace!(target: "input::touch",
+                        "onTouchEventNative(action={:#x}, contacts={}) -> {consumed}",
                         d.action,
                         d.contacts.len()
                     );
@@ -893,7 +893,7 @@ fn dispatch_touch(
         // Before the call as well as after it, so that a crash inside the
         // native still leaves the line that names it as the log's last.
         if trace_touch() {
-            eprintln!("[cordial] nativePassInput(id={}, action={action}) ...", contact.id);
+            tracing::trace!(target: "input::touch", "nativePassInput(id={}, action={action}) ...", contact.id);
         }
         // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
         let r = unsafe { cordial_linker_sys::game_activity::pass_input(
@@ -906,8 +906,8 @@ fn dispatch_touch(
             h,
         ) };
         if trace_touch() {
-            eprintln!(
-                "[cordial] nativePassInput(id={}, x={}, y={}, action={action}, w={w}, h={h}) \
+            tracing::trace!(target: "input::touch",
+                "nativePassInput(id={}, x={}, y={}, action={action}, w={w}, h={h}) \
                  -> {r:?}",
                 contact.id, contact.x, contact.y
             );
@@ -934,16 +934,16 @@ pub fn no_touch() -> bool {
     *ON.get_or_init(|| std::env::var_os("CORDIAL_NO_TOUCH").is_some())
 }
 
-/// `CORDIAL_TRACE_TOUCH=1` -- every contact, both calls, and what each
-/// answered.
+/// `CORDIAL_LOG=input::touch=trace` -- every contact, both calls, and what
+/// each answered.
 ///
-/// Its own switch rather than riding on `CORDIAL_TRACE_MOUSE`, because the
+/// Its own target rather than riding on `input::mouse`, because the
 /// question a touch trace answers is which of the two paths carried the
 /// gesture, and on a machine with both a touchscreen and a mouse a shared
-/// switch would bury exactly that.
+/// target would bury exactly that.
 pub fn trace_touch() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("CORDIAL_TRACE_TOUCH").is_some())
+    *ON.get_or_init(|| tracing::enabled!(target: "input::touch", tracing::Level::TRACE))
 }
 
 /// Deliver one AGDK key event, the `KeyEvent` synthesis both backends drive.
@@ -1179,7 +1179,7 @@ pub fn deliver_gamepad_connect(id: i32, gamepad_type: i32) {
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
     let r = unsafe { cordial_linker_sys::game_activity::gamepad_connect(f, id, gamepad_type) };
     if trace_gamepad() {
-        eprintln!("[cordial] nativeGamepadConnect(id={id}, type={gamepad_type}) -> {r:?}");
+        tracing::trace!(target: "input::gamepad", "nativeGamepadConnect(id={id}, type={gamepad_type}) -> {r:?}");
     }
 }
 
@@ -1192,7 +1192,7 @@ pub fn deliver_gamepad_disconnect(id: i32) {
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
     let r = unsafe { cordial_linker_sys::game_activity::gamepad_disconnect(f, id) };
     if trace_gamepad() {
-        eprintln!("[cordial] nativeGamepadDisconnect(id={id}) -> {r:?}");
+        tracing::trace!(target: "input::gamepad", "nativeGamepadDisconnect(id={id}) -> {r:?}");
     }
 }
 
@@ -1237,8 +1237,8 @@ pub fn deliver_gamepad_button(id: i32, key_code: i32, action: i32) {
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
     let r = unsafe { cordial_linker_sys::game_activity::gamepad_button(f, id, key_code, value) };
     if trace_gamepad() {
-        eprintln!(
-            "[cordial] nativeGamepadButton(id={id}, key={key_code}, action={action}, \
+        tracing::trace!(target: "input::gamepad",
+            "nativeGamepadButton(id={id}, key={key_code}, action={action}, \
              value={value}) -> {r:?}"
         );
     }
@@ -1253,7 +1253,7 @@ pub fn deliver_gamepad_axis(id: i32, axis: i32, x: f32, y: f32, z: f32) {
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
     let r = unsafe { cordial_linker_sys::game_activity::gamepad_axis(f, id, axis, x, y, z) };
     if trace_gamepad() {
-        eprintln!("[cordial] nativeGamepadAxis(id={id}, axis={axis}, {x}, {y}, {z}) -> {r:?}");
+        tracing::trace!(target: "input::gamepad", "nativeGamepadAxis(id={id}, axis={axis}, {x}, {y}, {z}) -> {r:?}");
     }
 }
 
@@ -1268,8 +1268,8 @@ pub fn deliver_gamepad_supported_key(id: i32, key_code: i32, supported: bool, ga
         f, id, key_code, supported, gamepad_type,
     ) };
     if trace_gamepad() {
-        eprintln!(
-            "[cordial] nativeSetGamepadSupportedKey(id={id}, key={key_code}, \
+        tracing::trace!(target: "input::gamepad",
+            "nativeSetGamepadSupportedKey(id={id}, key={key_code}, \
              supported={supported}, type={gamepad_type}) -> {r:?}"
         );
     }
@@ -1292,19 +1292,19 @@ pub fn deliver_gamepad_supported_motion(
         f, id, axis, source, supported, gamepad_type,
     ) };
     if trace_gamepad() {
-        eprintln!(
-            "[cordial] nativeSetGamepadSupportedMotion(id={id}, axis={axis}, source={source}, \
+        tracing::trace!(target: "input::gamepad",
+            "nativeSetGamepadSupportedMotion(id={id}, axis={axis}, source={source}, \
              supported={supported}, type={gamepad_type}) -> {r:?}"
         );
     }
 }
 
-/// `CORDIAL_TRACE_GAMEPAD=1`. Its own switch rather than riding on
-/// `CORDIAL_TRACE_MOUSE`, because a pad at rest still emits a steady trickle of
+/// `CORDIAL_LOG=input::gamepad=trace`. Its own target rather than riding on
+/// `input::mouse`, because a pad at rest still emits a steady trickle of
 /// axis noise and mixing that into the mouse trace would bury it.
 pub fn trace_gamepad() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("CORDIAL_TRACE_GAMEPAD").is_some())
+    *ON.get_or_init(|| tracing::enabled!(target: "input::gamepad", tracing::Level::TRACE))
 }
 
 /// `NativeInputInterface.nativeGetMainWindowIsMouseLockedCenter()Z`, resolved
@@ -1418,7 +1418,7 @@ pub fn engine_wants_pointer_lock() -> Option<bool> {
                 let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
                 if *last != Some(v) {
                     *last = Some(v);
-                    eprintln!("[cordial] nativeGetMainWindowIsMouseLockedCenter() -> {v}");
+                    tracing::trace!(target: "input::mouse", "nativeGetMainWindowIsMouseLockedCenter() -> {v}");
                 }
             }
             Some(v)
@@ -1485,7 +1485,7 @@ pub fn report_keyboard_state(current_geometry: (i32, i32)) {
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
     let r = unsafe { cordial_linker_sys::game_activity::update_keyboard_size(f, false, 0, h, w, 0) };
     if trace_text() {
-        eprintln!("[cordial] updateKeyboardSize(visible=false, x=0, y={h}, w={w}, h=0) -> {r:?}");
+        tracing::trace!(target: "input::text", "updateKeyboardSize(visible=false, x=0, y={h}, w={w}, h=0) -> {r:?}");
     }
 }
 
@@ -1686,8 +1686,8 @@ pub fn pass_key_event(down: bool, evdev_code: i32, modifiers: i32) {
             emit_key_trace("native", down, Some(evdev_code), None, modifiers, "suppressed");
         }
         if trace_text() {
-            eprintln!(
-                "[cordial] pass_key_event suppressed: code={evdev_code} down={down} \
+            tracing::trace!(target: "input::text",
+                "pass_key_event suppressed: code={evdev_code} down={down} \
                  (a text box has focus and would eat this)"
             );
         }
@@ -1697,8 +1697,8 @@ pub fn pass_key_event(down: bool, evdev_code: i32, modifiers: i32) {
         remember_forwarded_press(evdev_code);
     }
     if trace_text() && release_of_a_forwarded_press && would_suppress {
-        eprintln!(
-            "[cordial] pass_key_event code={evdev_code} up: forwarded anyway, \
+        tracing::trace!(target: "input::text",
+            "pass_key_event code={evdev_code} up: forwarded anyway, \
              its press reached the engine before the box took focus"
         );
     }
@@ -1730,8 +1730,8 @@ pub fn pass_key_event(down: bool, evdev_code: i32, modifiers: i32) {
     // keys?" could not be answered from a driven run. `super::trace` is no use
     // for it: that is `CORDIAL_TRACE=1`, which aborts the engine.
     if trace_text() {
-        eprintln!(
-            "[cordial] pass_key_event down={down} code={key_code} mods={modifiers:#x} \
+        tracing::trace!(target: "input::text",
+            "pass_key_event down={down} code={key_code} mods={modifiers:#x} \
              focus={:?} gen={}",
             cordial_linker_sys::game_activity::focused_textbox(),
             cordial_linker_sys::game_activity::textbox_generation(),
@@ -2181,8 +2181,8 @@ pub fn return_pressed(which: i64) {
     let synthetic = which == cordial_linker_sys::game_activity::SYNTHETIC_TEXTBOX_HANDLE;
     if trace_text() {
         let spec = cordial_linker_sys::game_activity::focused_textbox_info();
-        eprintln!(
-            "[cordial] return pressed #{n} handle={which}{} multiline={} returnKeyType={} \
+        tracing::trace!(target: "input::text",
+            "return pressed #{n} handle={which}{} multiline={} returnKeyType={} \
              manualFocusRelease={}",
             if synthetic { " (synthetic)" } else { "" },
             spec.map_or(-1, |i| i.multiline),
@@ -2192,7 +2192,7 @@ pub fn return_pressed(which: i64) {
     }
     if synthetic {
         if trace_text() {
-            eprintln!("[cordial] nativeReturnPressedFromOnScreenKeyboard not sent: synthetic box");
+            tracing::trace!(target: "input::text", "nativeReturnPressedFromOnScreenKeyboard not sent: synthetic box");
         }
         return;
     }
@@ -2204,7 +2204,7 @@ pub fn return_pressed(which: i64) {
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded; `which` is the handle `showKeyboard` issued for the focused box.
     let r = unsafe { cordial_linker_sys::game_activity::return_pressed(f, which) };
     if trace_text() {
-        eprintln!("[cordial] nativeReturnPressedFromOnScreenKeyboard({which}) -> {r:?}");
+        tracing::trace!(target: "input::text", "nativeReturnPressedFromOnScreenKeyboard({which}) -> {r:?}");
     }
     // **Then the final text, as the soft keyboard's action listener sends it.**
     //
@@ -2231,7 +2231,7 @@ pub fn return_pressed(which: i64) {
             // SAFETY: `pass` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded; `which` is the handle `showKeyboard` issued for the focused box.
             let p = unsafe { cordial_linker_sys::game_activity::pass_text(pass, which, &text, true, caret) };
             if trace_text() {
-                eprintln!("[cordial] nativePassText({which}, <{} bytes>, finished=true) -> {p:?}", text.len());
+                tracing::trace!(target: "input::text", "nativePassText({which}, <{} bytes>, finished=true) -> {p:?}", text.len());
             }
         }
     }
@@ -2317,7 +2317,7 @@ pub fn editor_consumes_enter(down: bool, evdev: i32) -> bool {
             emit_key_trace("wayland", down, Some(evdev), None, 0, "withheld: the editor owns Enter");
         }
         if trace_text() {
-            eprintln!("[cordial] Enter code={evdev} down={down} withheld from the engine: the editor owns it");
+            tracing::trace!(target: "input::text", "Enter code={evdev} down={down} withheld from the engine: the editor owns it");
         }
     }
     consumed
@@ -2336,7 +2336,7 @@ pub fn pass_text(which: i64, text: &str, cursor: i32) {
         // SAFETY: `sync` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
         if let Err(e) = unsafe { cordial_linker_sys::game_activity::sync_textbox(sync, text, cursor) } {
             if trace_text() {
-                eprintln!("[cordial] syncTextbox failed: {e}");
+                tracing::trace!(target: "input::text", "syncTextbox failed: {e}");
             }
         }
     }
@@ -2397,15 +2397,15 @@ pub fn pass_text(which: i64, text: &str, cursor: i32) {
         // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
         if let Err(e) = unsafe { cordial_linker_sys::game_activity::pass_text(f, which, text, flag, cursor) } {
             if trace_text() {
-                eprintln!("[cordial] passText failed: {e}");
+                tracing::trace!(target: "input::text", "passText failed: {e}");
             }
         }
     }
     if trace_text() {
         // The size, not the text. See `trace_text_contents` — this line used to
         // print a password in full on every keystroke of it.
-        eprintln!(
-            "[cordial] text -> {} caret={cursor} sync={} passText={}",
+        tracing::trace!(target: "input::text",
+            "text -> {} caret={cursor} sync={} passText={}",
             redacted(text),
             !sync.is_null(),
             !f.is_null()
@@ -2714,7 +2714,7 @@ fn send_mouse_move(x: f32, y: f32, dx: f32, dy: f32) {
     let r = unsafe { cordial_linker_sys::game_activity::pass_mouse_move(f, x, y, dx, dy) };
     LAST_MOUSE_MOVE_MS.store(super::looper::clock_ms().saturating_add(1), Ordering::Relaxed);
     if trace_mouse() {
-        eprintln!("[cordial] nativePassMouseMove(x={x}, y={y}, dx={dx}, dy={dy}) -> {r:?}");
+        tracing::trace!(target: "input::mouse", "nativePassMouseMove(x={x}, y={y}, dx={dx}, dy={dy}) -> {r:?}");
     }
 }
 
@@ -2739,8 +2739,8 @@ pub fn pass_mouse_button(x: f32, y: f32, down: bool, android_button: i32) {
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
     let r = unsafe { cordial_linker_sys::game_activity::pass_mouse_button(f, x, y, down, button) };
     if trace_mouse() {
-        eprintln!(
-            "[cordial] nativePassMouseButton(x={x}, y={y}, down={down}, \
+        tracing::trace!(target: "input::mouse",
+            "nativePassMouseButton(x={x}, y={y}, down={down}, \
              android={android_button}, roblox={button}) -> {r:?}"
         );
     }
@@ -2789,8 +2789,8 @@ pub fn wheel(handle: i64, x: f32, y: f32, hscroll: f32, vscroll: f32, event_time
         // answered. Which of the two paths ran matters as much as the numbers:
         // "the wheel does nothing" has two quite different causes, and this
         // line tells them apart without a debugger.
-        eprintln!(
-            "[cordial] nativePassMouseWheel(x={x}, y={y}, delta={v}) -> {passed:?}; \
+        tracing::trace!(target: "input::wheel",
+            "nativePassMouseWheel(x={x}, y={y}, delta={v}) -> {passed:?}; \
              AGDK ACTION_SCROLL h={h} v={v} handle={handle}"
         );
     }
@@ -2821,10 +2821,10 @@ fn wheel_scale() -> f32 {
     })
 }
 
-/// `CORDIAL_TRACE_WHEEL=1`. Its own switch for the same reason
-/// `CORDIAL_TRACE_TEXT` has one: the question is what Cordial *sent*, and the
+/// `CORDIAL_LOG=input::wheel=trace`. Its own target for the same reason
+/// `input::text` has one: the question is what Cordial *sent*, and the
 /// general trace is documented as ABI-unsafe and aborts the engine.
-/// `CORDIAL_TRACE_MOUSE=1` — every pointer call Cordial makes into the engine.
+/// `CORDIAL_LOG=input::mouse=trace` — every pointer call Cordial makes into the engine.
 ///
 /// Added because hovering a game card shows a Play button on Sober and does not
 /// here, and nothing could say whether the hover events were arriving at all.
@@ -2840,17 +2840,17 @@ fn wheel_scale() -> f32 {
 /// inference is the first thing to doubt.
 pub fn trace_mouse() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("CORDIAL_TRACE_MOUSE").is_some())
+    *ON.get_or_init(|| tracing::enabled!(target: "input::mouse", tracing::Level::TRACE))
 }
 
 pub fn trace_wheel() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("CORDIAL_TRACE_WHEEL").is_some())
+    *ON.get_or_init(|| tracing::enabled!(target: "input::wheel", tracing::Level::TRACE))
 }
 
-/// `CORDIAL_TRACE_TEXT=1`. Text entry is the one path where the interesting
-/// question is what the host *saw*, not what the engine did, so it gets its own
-/// switch rather than riding on the general trace — which is documented as
+/// `CORDIAL_LOG=input::text=trace`. Text entry is the one path where the
+/// interesting question is what the host *saw*, not what the engine did, so it
+/// gets its own target rather than riding on the general trace — which is documented as
 /// ABI-unsafe and aborts the engine.
 /// `CORDIAL_NO_AGDK_TOUCH=1` — deliver pointer input only through Roblox's own
 /// `NativeInputInterface`, not also through AGDK's `onTouchEventNative`.
@@ -2867,7 +2867,7 @@ fn no_agdk_touch() -> bool {
 /// `CORDIAL_NO_PASS_INPUT=1` -- touch goes only through AGDK's
 /// `onTouchEventNative`, not also through `nativePassInput`. With
 /// `CORDIAL_NO_AGDK_TOUCH=1` for the other arm, three runs under
-/// `CORDIAL_TRACE_TOUCH=1` say which native a touchscreen crash is in (#36).
+/// `CORDIAL_LOG=input::touch=trace` say which native a touchscreen crash is in (#36).
 fn no_pass_input() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("CORDIAL_NO_PASS_INPUT").is_some())
@@ -2970,13 +2970,13 @@ pub fn keyboard_report_enabled() -> bool {
 
 pub fn trace_text() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("CORDIAL_TRACE_TEXT").is_some())
+    *ON.get_or_init(|| tracing::enabled!(target: "input::text", tracing::Level::TRACE))
 }
 
-/// `CORDIAL_TRACE_KEYS=1` -- one line for every key Cordial hands to the engine,
+/// `CORDIAL_LOG=input::keys=trace` -- one line for every key Cordial hands to the engine,
 /// and one for every key it withholds.
 ///
-/// Its own switch rather than more of `CORDIAL_TRACE_TEXT`, because that one is
+/// Its own target rather than more of `input::text`, because that one is
 /// a text-entry trace and prints the editor's focus beside a key rather than
 /// what became of it, and the native call's result only ever went to
 /// `super::trace`, which is `CORDIAL_TRACE=1` and aborts the engine. Written for
@@ -2989,10 +2989,10 @@ pub fn trace_text() -> bool {
 /// attaching one to an issue.
 pub fn trace_keys() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("CORDIAL_TRACE_KEYS").is_some())
+    *ON.get_or_init(|| tracing::enabled!(target: "input::keys", tracing::Level::TRACE))
 }
 
-/// One `CORDIAL_TRACE_KEYS` line. Pure, so the format is tested rather than
+/// One `input::keys` line. Pure, so the format is tested rather than
 /// remembered: a reporter's paste is only evidence if the fields mean the same
 /// thing in every line.
 ///
@@ -3015,7 +3015,7 @@ fn key_trace_line(
     let n = |v: Option<i32>| v.map_or_else(|| "-".to_string(), |v| v.to_string());
     let held: Vec<String> = held.iter().map(|c| c.to_string()).collect();
     format!(
-        "[cordial] key path={path} down={} evdev={} android={} mods={mods:#x} \
+        "key path={path} down={} evdev={} android={} mods={mods:#x} \
          result={result} held=[{}] t={t_ms}",
         down as u8,
         n(evdev),
@@ -3024,16 +3024,16 @@ fn key_trace_line(
     )
 }
 
-/// Print one key line if `CORDIAL_TRACE_KEYS` is set. Callers check
+/// Print one key line if `input::keys` is traced. Callers check
 /// [`trace_keys`] first so that building `result` costs nothing when it is off.
 fn emit_key_trace(path: &str, down: bool, evdev: Option<i32>, android: Option<i32>, mods: i32, result: &str) {
     static T0: OnceLock<std::time::Instant> = OnceLock::new();
     let t = T0.get_or_init(std::time::Instant::now).elapsed().as_millis();
     let held = KEYS_HELD.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    eprintln!("{}", key_trace_line(path, down, evdev, android, mods, result, &held, t));
+    tracing::trace!(target: "input::keys", "{}", key_trace_line(path, down, evdev, android, mods, result, &held, t));
 }
 
-/// A key the Wayland focus gate dropped, for `CORDIAL_TRACE_KEYS`. Public
+/// A key the Wayland focus gate dropped, for `input::keys`. Public
 /// because the gate lives in `wayland.rs`, where nothing else is told.
 pub fn trace_gated_key(down: bool, evdev: i32) {
     if trace_keys() {
@@ -3320,8 +3320,8 @@ fn reseed_if_needed(buf: &mut TextField) {
             // ever changes, this line is how anyone finds out. `showkb_len` is
             // the branch that does the work, and it is correct -- a box
             // refocused with content in it reports that content's length.
-            eprintln!(
-                "[cordial] textbox reseed gen={generation} ime_gen={} ime_len={} showkb_len={}",
+            tracing::trace!(target: "input::text",
+                "textbox reseed gen={generation} ime_gen={} ime_len={} showkb_len={}",
                 cordial_linker_sys::game_activity::ime_state_generation(),
                 cordial_linker_sys::game_activity::ime_state_text().chars().count(),
                 cordial_linker_sys::game_activity::textbox_text().chars().count(),
@@ -3673,7 +3673,7 @@ pub fn apply_engine_text() -> bool {
     let (text, arrived_under) = cordial_linker_sys::game_activity::engine_text();
     if arrived_under != cordial_linker_sys::game_activity::textbox_generation() {
         if trace_text() {
-            eprintln!("[cordial] engine text dropped: it was for a previous box");
+            tracing::trace!(target: "input::text", "engine text dropped: it was for a previous box");
         }
         return false;
     }
@@ -3686,7 +3686,7 @@ pub fn apply_engine_text() -> bool {
     // rather than left to swallow a genuine push of the same text later.
     if echo_guard(|g| g.consume_echo(&text, std::time::Instant::now())) {
         if trace_text() {
-            eprintln!("[cordial] engine text is an echo of what was sent, ignored");
+            tracing::trace!(target: "input::text", "engine text is an echo of what was sent, ignored");
         }
         return false;
     }
@@ -3696,8 +3696,8 @@ pub fn apply_engine_text() -> bool {
     let caret = caret_after_engine_text(&buf.text, buf.caret, &text);
     if trace_text() {
         // Lengths only; see `trace_text_contents`.
-        eprintln!(
-            "[cordial] engine text applied: {} -> {} chars, caret {} -> {caret}",
+        tracing::trace!(target: "input::text",
+            "engine text applied: {} -> {} chars, caret {} -> {caret}",
             buf.text.chars().count(),
             text.chars().count(),
             buf.caret
@@ -3797,7 +3797,7 @@ pub fn script_click(handle: i64, x: f32, y: f32, now_ms: i64) {
 /// As a finger it is a contact *dragging*, and a `move` for a contact that is
 /// not down does nothing at all. That is not a gap: a finger has no hover, so
 /// the tracker has no contact to move and drops it (loudly under
-/// `CORDIAL_TRACE_TOUCH=1`). An MCP `click`, which pushes a move and then a
+/// `CORDIAL_LOG=input::touch=trace`). An MCP `click`, which pushes a move and then a
 /// press and a release, still works -- the move is discarded and the press
 /// starts the contact.
 pub fn script_move(handle: i64, x: f32, y: f32, now_ms: i64) {
@@ -3828,8 +3828,8 @@ pub fn script_button(handle: i64, x: f32, y: f32, down: bool, android_button: i3
         }
         SyntheticDevice::Finger => {
             if trace_touch() {
-                eprintln!(
-                    "[cordial] scripted button {android_button:#x} has no meaning to a finger; \
+                tracing::trace!(target: "input::touch",
+                    "scripted button {android_button:#x} has no meaning to a finger; \
                      dropped"
                 );
             }
@@ -3868,7 +3868,7 @@ pub fn script_type(handle: i64, text: &str, now_ms: i64) -> usize {
                 delivered += 1;
             }
         } else if trace_text() {
-            eprintln!("[cordial] script type: no focused textbox");
+            tracing::trace!(target: "input::text", "script type: no focused textbox");
         }
         if let (Some(keycode), Some(evdev)) = (keysym_to_android(keysym), evdev) {
             deliver_key(handle, false, keycode, evdev + 8, 0, 0, c as i32, t + 30, t);
@@ -4678,12 +4678,12 @@ mod tests {
     fn a_key_trace_line_names_every_field() {
         assert_eq!(
             key_trace_line("native", true, Some(17), None, 0, "ok", &[17, 42], 1250),
-            "[cordial] key path=native down=1 evdev=17 android=- mods=0x0 \
+            "key path=native down=1 evdev=17 android=- mods=0x0 \
              result=ok held=[17,42] t=1250"
         );
         assert_eq!(
             key_trace_line("agdk", false, None, Some(51), 0x1, "err:no handle", &[], 0),
-            "[cordial] key path=agdk down=0 evdev=- android=51 mods=0x1 \
+            "key path=agdk down=0 evdev=- android=51 mods=0x1 \
              result=err:no handle held=[] t=0"
         );
     }

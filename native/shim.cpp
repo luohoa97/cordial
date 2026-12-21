@@ -13,6 +13,8 @@
 #include <string>
 #include <unordered_map>
 
+#include "cordial_log.h"
+
 extern "C" {
 
 void cordial_linker_init() {
@@ -35,7 +37,7 @@ void cordial_linker_update_ld_library_path(const char* path) {
 }
 
 void* cordial_linker_dlopen(const char* filename, int flags) {
-    // `CORDIAL_TRACE_DLOPEN=1` reports every request and how long it took.
+    // `CORDIAL_LOG=linker::dlopen=trace` reports every request and how long it took.
     //
     // Roblox reaches several subsystems this way rather than through DT_NEEDED
     // — Vulkan is the known one — so this is the only place that shows which
@@ -43,7 +45,7 @@ void* cordial_linker_dlopen(const char* filename, int flags) {
     // promptly. FMOD's Android output prefers AAudio and falls back to OpenSL
     // ES; if that fallback depends on `dlopen("libaaudio.so")` failing fast,
     // a slow or hanging miss would be a real bug rather than a cosmetic one.
-    static const bool trace = getenv("CORDIAL_TRACE_DLOPEN") != nullptr;
+    static const bool trace = cordial_log_enabled(CORDIAL_LOG_TRACE, "linker::dlopen");
     if (!trace) {
         return linker::dlopen(filename, flags);
     }
@@ -52,7 +54,7 @@ void* cordial_linker_dlopen(const char* filename, int flags) {
     auto us = std::chrono::duration_cast<std::chrono::microseconds>(
                   std::chrono::steady_clock::now() - start)
                   .count();
-    fprintf(stderr, "[cordial] dlopen(%s) -> %s in %lldus\n", filename ? filename : "(null)",
+    cordial_logf(CORDIAL_LOG_TRACE, "linker::dlopen", "dlopen(%s) -> %s in %lldus", filename ? filename : "(null)",
             h ? "ok" : "NULL", (long long)us);
     return h;
 }

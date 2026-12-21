@@ -1286,7 +1286,12 @@ fn guest_call_raw(rt: &Arc<Runtime>, pc: u64, ints: &[u64], vecs: &[[u64; 2]], s
             (*jb).leave();
             if hr & HALT_FAULT != 0 {
                 let f = (*jb).fault.borrow_mut().take();
-                let ctx = capture_fault(raw, bounds);
+                let mut ctx = capture_fault(raw, bounds);
+                // dynarmic has moved the PC past an exception by the time it
+                // halts, so the Jit's PC names the next instruction.
+                if let Some(Fault::Exception { pc, .. }) = f {
+                    ctx.pc = pc;
+                }
                 LAST_FAULT.with(|l| l.borrow_mut().push(ctx));
                 return Err(f.expect("halted for a fault without recording one"));
             }
@@ -1308,7 +1313,7 @@ pub fn set_trace(on: bool) {
     TRACE.store(on, Ordering::Relaxed);
 }
 
-fn dump_svc_ring(rt: &Runtime) {
+pub(crate) fn dump_svc_ring(rt: &Runtime) {
     SVC_RING.with(|r| {
         let r = r.borrow();
         for i in 0..64 {

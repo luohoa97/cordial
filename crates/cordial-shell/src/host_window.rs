@@ -2375,17 +2375,17 @@ impl HostWindow {
         // surface, the same reasoning `set_engine_stacking`'s own log gives
         // for staying off the per-frame path. Elapsed time on a *successful*
         // paint is still worth having when actively chasing this, so it goes
-        // out under `CORDIAL_TRACE_TEXT` -- already the opt-in for text-entry
+        // out under `input::text` -- already the opt-in for text-entry
         // tracing and already read by this same focus/blur path on the
         // engine side (`android_classes.cpp`'s `showKeyboard`), rather than a
-        // new variable for one more line in the same feature.
+        // new target for one more line in the same feature.
         if !painted.get() {
             eprintln!(
                 "[shell] repaint_now: no GTK frame landed within 40ms (waited {:?}); the engine restack went out anyway and may show a frame of the wrong layer",
                 started.elapsed()
             );
-        } else if std::env::var_os("CORDIAL_TRACE_TEXT").is_some() {
-            eprintln!("[shell] repaint_now: painted after {:?}", started.elapsed());
+        } else {
+            tracing::trace!(target: "input::text", "repaint_now: painted after {:?}", started.elapsed());
         }
     }
 

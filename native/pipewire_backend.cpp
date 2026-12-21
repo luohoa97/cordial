@@ -31,6 +31,7 @@
 // ...) are real, exported, and therefore looked up by name.
 
 #include "pipewire_backend.h"
+#include "cordial_log.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -481,12 +482,12 @@ uint32_t fill_pcm(std::deque<PendingBuffer>& pending, uint8_t* dst, uint32_t wan
 
 namespace {
 
-/// `CORDIAL_TRACE_AUDIO=1` prints a running tally every second: buffers
+/// `CORDIAL_LOG=audio=trace` prints a running tally every second: buffers
 /// enqueued, buffers drained, and how many frames were silence-padded for
 /// lack of a fed queue. Off by default — this is a diagnostic for chasing a
 /// stalled or underrunning stream, not routine output.
 bool trace_audio_enabled() {
-    static const bool enabled = std::getenv("CORDIAL_TRACE_AUDIO") != nullptr;
+    static const bool enabled = cordial_log_enabled(CORDIAL_LOG_TRACE, "audio");
     return enabled;
 }
 
@@ -504,7 +505,7 @@ struct PlaybackStream::Impl {
     uint32_t enqueued_index = 0;
     uint64_t underrun_frames = 0; // diagnostic counter, not surfaced through the OpenSL API
 
-    // CORDIAL_TRACE_AUDIO=1 bookkeeping only; untouched otherwise.
+    // `audio` trace bookkeeping only; untouched otherwise.
     uint64_t trace_process_cycles = 0;
     uint64_t trace_drains = 0;
     std::chrono::steady_clock::time_point trace_last_report{};
@@ -575,9 +576,9 @@ struct PlaybackStream::Impl {
             auto now = std::chrono::steady_clock::now();
             if (now - trace_last_report >= std::chrono::seconds(1)) {
                 trace_last_report = now;
-                std::fprintf(stderr,
-                    "D/Cordial-OpenSLES         audio trace: %llu buffers enqueued, %llu process "
-                    "cycles, %llu drained, %llu underrun frames padded with silence\n",
+                cordial_logf(CORDIAL_LOG_TRACE, "audio",
+                    "PipeWire stream trace: %llu buffers enqueued, %llu process "
+                    "cycles, %llu drained, %llu underrun frames padded with silence",
                     static_cast<unsigned long long>(enqueued_index),
                     static_cast<unsigned long long>(trace_process_cycles),
                     static_cast<unsigned long long>(trace_drains),
