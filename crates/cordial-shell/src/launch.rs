@@ -136,11 +136,24 @@ fn redact(line: &str) -> Option<&'static str> {
 
 /// Every client this process has spawned, so that a terminating signal can end
 /// them (see [`stop_clients`]). Filled by the two `spawn`s below, which every
-/// launch goes through.
-static STARTED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+/// launch goes through. The flag says the pid leads its own process group.
+static STARTED: Mutex<Vec<(u32, bool)>> = Mutex::new(Vec::new());
 
-fn remember_client(child: &Child) {
-    STARTED.lock().unwrap_or_else(|e| e.into_inner()).push(child.id());
+fn remember_client(child: &Child, own_group: bool) {
+    STARTED.lock().unwrap_or_else(|e| e.into_inner()).push((child.id(), own_group));
+}
+
+/// Start the client as the leader of a process group of its own, so that
+/// [`stop_clients`] can signal the whole group rather than one pid. With a
+/// launch wrapper (ADR-071) the pid `spawn` returns is the wrapper's, and one
+/// that keeps the game as its child instead of `exec`ing it -- a shell script
+/// without `exec`, `strace -f` -- took the `SIGTERM` itself while the game ran
+/// on holding the profile lock for another 15 to 20 seconds (#270). Stdin is
+/// closed because a background group reading the terminal would be stopped by
+/// `SIGTTIN`; nothing the client runs reads it.
+fn in_own_group(command: &mut Command) {
+    std::os::unix::process::CommandExt::process_group(command, 0);
+    command.stdin(Stdio::null());
 }
 
 /// Ask every client this shell started and that is still running to stop, with
@@ -155,16 +168,21 @@ fn remember_client(child: &Child) {
 /// lock with nobody able to stop it (issue #270).
 ///
 /// A pid is only signalled while it is still this process's own child, because
-/// the list is never pruned and a long-gone client's pid can be reused.
+/// the list is never pruned and a long-gone client's pid can be reused. A
+/// client started in its own group is signalled as a group, so a launch wrapper
+/// and everything it started get the request. The detached session (ADR-070)
+/// is not: it stops its runtime through the control protocol, and a `SIGTERM`
+/// sent to the runtime beside that would race it.
 pub fn stop_clients() -> usize {
     let me = std::process::id();
     let pids = STARTED.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let mut signalled = 0;
-    for pid in pids {
+    for (pid, own_group) in pids {
         let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { continue };
         if live_child_of(&stat, me) {
             // SAFETY: `kill` takes two integers and touches no memory of ours.
-            if unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) } == 0 {
+            let target = if own_group { -(pid as libc::pid_t) } else { pid as libc::pid_t };
+            if unsafe { libc::kill(target, libc::SIGTERM) } == 0 {
                 signalled += 1;
             }
         }
@@ -573,13 +591,14 @@ pub fn spawn(
     };
 
     claim.hand_to(&mut command);
+    in_own_group(&mut command);
 
     let command_line = extras.prefix()
         + &describe(&loader, &build.lib_dir, &build.apk, &run, request.join_url, request.vr.is_some());
     let mut child = command
         .spawn()
         .map_err(|e| format!("Could not start {}: {e}\n\n{command_line}", loader.display()))?;
-    remember_client(&child);
+    remember_client(&child, true);
 
     let tail: Tail = Arc::new(Mutex::new(VecDeque::with_capacity(KEPT_LINES)));
     // The same buffer the crash page reads, so the log export's "last client
@@ -828,13 +847,16 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
     // Last, so a user's `ROSEMARY_MENU=...` beats the defaults above.
     extras.apply_env(&mut command);
     claim.hand_to(&mut command);
+    if !detached {
+        in_own_group(&mut command);
+    }
 
     let join = join_url.map(|u| format!(" --join-url {u}")).unwrap_or_default();
     let command_line = format!("{}{} --app {} --profile-dir {}{join}", extras.prefix(), runtime.display(), app.display(), profile_dir.display());
     let mut child = command
         .spawn()
         .map_err(|e| format!("Could not start {}: {e}\n\n{command_line}", runtime.display()))?;
-    remember_client(&child);
+    remember_client(&child, !detached);
 
     let tail: Tail = Arc::new(Mutex::new(VecDeque::with_capacity(KEPT_LINES)));
     cordial_shell::session_log::set_last_client(tail.clone(), &command_line);
@@ -1407,15 +1429,47 @@ fn describe(loader: &Path, lib_dir: &Path, apk: &Path, run: &str, join_url: Opti
 
 #[cfg(test)]
 mod tests {
+    /// The two tests below share `STARTED`; one asserts nothing live is left.
+    static SIGNALS: Mutex<()> = Mutex::new(());
+
     #[test]
     fn a_terminating_signal_stops_the_clients_this_process_started() {
+        let _serial = SIGNALS.lock().unwrap_or_else(|e| e.into_inner());
         let mut child = Command::new("sleep").arg("30").spawn().expect("sleep starts");
-        remember_client(&child);
+        remember_client(&child, false);
         assert!(stop_clients() >= 1);
         let status = child.wait().expect("sleep is reaped");
         assert_eq!(std::os::unix::process::ExitStatusExt::signal(&status), Some(libc::SIGTERM));
         // Reaped, so its pid is no longer ours to signal.
         assert_eq!(stop_clients(), 0);
+    }
+
+    /// A wrapper that keeps the game as its child: `sh` waits on `sleep`, as a
+    /// script without `exec` waits on `cordial-run`. Signalling the `sh` alone
+    /// left the `sleep` running; the group reaches it.
+    #[test]
+    fn a_wrapper_that_keeps_the_game_as_a_child_does_not_shield_it() {
+        let _serial = SIGNALS.lock().unwrap_or_else(|e| e.into_inner());
+        use std::io::BufRead;
+        let mut command = Command::new("sh");
+        command.args(["-c", "sleep 30 & echo $!; wait"]).stdout(Stdio::piped());
+        in_own_group(&mut command);
+        let mut wrapper = command.spawn().expect("sh starts");
+        let mut line = String::new();
+        std::io::BufReader::new(wrapper.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        let game: u32 = line.trim().parse().expect("sh printed the sleep's pid");
+        remember_client(&wrapper, true);
+        assert!(stop_clients() >= 1);
+        wrapper.wait().expect("sh is reaped");
+        let gone = (0..50).any(|_| {
+            let alive = std::fs::read_to_string(format!("/proc/{game}/stat"))
+                .is_ok_and(|s| !s.rsplit_once(')').is_some_and(|(_, r)| r.trim_start().starts_with('Z')));
+            if alive {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            !alive
+        });
+        assert!(gone, "the wrapper's child {game} outlived the group signal");
     }
 
     #[test]
