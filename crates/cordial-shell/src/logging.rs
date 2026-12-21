@@ -1,0 +1,148 @@
+//! The one log subscriber, and the one filter, `CORDIAL_LOG` (ADR-075).
+//!
+//! `cordial-shell` and `cordial-run` both call [`init`] first thing. A line is
+//! `2026-12-21T13:37:52.580-05:00  INFO audio: message` on stderr: the stamp
+//! `native/liblog.cpp` used to write and the launcher's session file writes,
+//! so [`already_stamped`] lets it through the launcher's pump untouched.
+
+use tracing_subscriber::fmt::{format::Writer, time::FormatTime};
+use tracing_subscriber::EnvFilter;
+
+/// The filter when `CORDIAL_LOG` is unset. `engine=debug` keeps the engine's
+/// DEBUG lines, which `liblog`'s default printed: two of them are the proof
+/// that the flag provider registered (see the comment on `level_of` in
+/// `native/liblog.cpp`).
+pub const DEFAULT_FILTER: &str = "info,engine=debug";
+
+/// Variables ADR-075 removed, and the filter that does their job now.
+const REMOVED: &[(&str, &str)] = &[
+    ("CORDIAL_TRACE_TEXT", "input::text=trace"),
+    ("CORDIAL_TRACE_KEYS", "input::keys=trace"),
+    ("CORDIAL_TRACE_MOUSE", "input::mouse=trace"),
+    ("CORDIAL_TRACE_WHEEL", "input::wheel=trace"),
+    ("CORDIAL_TRACE_TOUCH", "input::touch=trace"),
+    ("CORDIAL_TRACE_GAMEPAD", "input::gamepad=trace"),
+    ("CORDIAL_TRACE_PATHS", "linker::paths=trace"),
+    ("CORDIAL_TRACE_THREADS", "linker::threads=trace"),
+    ("CORDIAL_TRACE_DLSYM", "linker::dlsym=trace"),
+    ("CORDIAL_TRACE_DLOPEN", "linker::dlopen=trace"),
+    ("CORDIAL_TRACE_PROPS", "linker::props=trace"),
+    ("CORDIAL_TRACE_AUDIO", "audio=trace"),
+    ("CORDIAL_TRACE_ASSETS", "assets=trace"),
+    ("CORDIAL_TRACE_BRIDGE", "bridge=trace"),
+    ("CORDIAL_TRACE_LOCAL_STORAGE", "local_storage=trace"),
+    ("CORDIAL_TRACE_IDENTITY", "identity=trace"),
+    ("CORDIAL_TRACE_PARAM_READS", "param_reads=trace"),
+    ("CORDIAL_TRACE_CLIPBOARD", "clipboard=trace"),
+    ("CORDIAL_TRACE_PRESENCE", "presence=trace"),
+    ("CORDIAL_LOG_LEVEL", "engine=<level>"),
+];
+
+/// Local wall-clock as RFC 3339 with milliseconds and the UTC offset,
+/// `2026-12-21T14:03:22.123-05:00`.
+///
+/// `localtime_r` rather than `tracing-subscriber`'s `LocalTime`: that needs
+/// the `time` crate's local offset, which it refuses to report in a
+/// multi-threaded process.
+pub fn stamp() -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let t = now.as_secs() as libc::time_t;
+    // SAFETY: `tm` is plain data, and `localtime_r` writes only into it.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    if unsafe { libc::localtime_r(&t, &mut tm) }.is_null() {
+        return "????-??-??T??:??:??.???".into();
+    }
+    let off = tm.tm_gmtoff / 60;
+    let sign = if off < 0 { '-' } else { '+' };
+    let off = off.abs();
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}{sign}{:02}:{:02}",
+        tm.tm_year + 1900,
+        tm.tm_mon + 1,
+        tm.tm_mday,
+        tm.tm_hour,
+        tm.tm_min,
+        tm.tm_sec,
+        now.subsec_millis(),
+        off / 60,
+        off % 60
+    )
+}
+
+/// Whether a line already begins with an RFC 3339 stamp. Doubling it would be
+/// worse than not stamping at all -- a reader who sees two clocks stops
+/// trusting either.
+pub fn already_stamped(line: &str) -> bool {
+    let b = line.as_bytes();
+    b.len() >= 19
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b[10] == b'T'
+        && b[13] == b':'
+        && b[16] == b':'
+        && [0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18].iter().all(|&i| b[i].is_ascii_digit())
+}
+
+struct LocalClock;
+
+impl FormatTime for LocalClock {
+    fn format_time(&self, w: &mut Writer<'_>) -> std::fmt::Result {
+        w.write_str(&stamp())
+    }
+}
+
+/// Install the subscriber, reading `CORDIAL_LOG`. Call once, before anything
+/// logs; a second call does nothing. In the launcher, call it after
+/// `session_log::install`, so colour is decided on the teed stream and no
+/// escape codes reach the session file.
+pub fn init() {
+    let wanted = std::env::var("CORDIAL_LOG").ok().filter(|v| !v.trim().is_empty());
+    let (filter, bad) = match wanted.as_deref().map(EnvFilter::try_new) {
+        Some(Ok(filter)) => (filter, None),
+        Some(Err(e)) => (EnvFilter::new(DEFAULT_FILTER), Some(e)),
+        None => (EnvFilter::new(DEFAULT_FILTER), None),
+    };
+    let ansi = std::io::IsTerminal::is_terminal(&std::io::stderr());
+    let installed = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_timer(LocalClock)
+        .with_writer(std::io::stderr)
+        .with_ansi(ansi)
+        .try_init()
+        .is_ok();
+    if !installed {
+        return;
+    }
+    if let Some(e) = bad {
+        tracing::warn!(target: "cordial", "CORDIAL_LOG is not a valid filter ({e}); using {DEFAULT_FILTER}");
+    }
+    for (old, new) in REMOVED {
+        if std::env::var_os(old).is_some() {
+            tracing::warn!(target: "cordial", "{old} no longer does anything; use CORDIAL_LOG={new} (ADR-075)");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stamp_is_rfc3339_and_is_recognised_as_one() {
+        let now = stamp();
+        assert_eq!(now.len(), 29, "{now}");
+        assert!(already_stamped(&format!("{now}  INFO audio: backend")), "{now}");
+        assert!(!already_stamped("14:03:22.123 I/Roblox hi"));
+        assert!(!already_stamped("[cordial] health: 1 presents"));
+        assert!(!already_stamped("2026-12-21 something"));
+    }
+
+    #[test]
+    fn every_replacement_filter_parses() {
+        for (old, new) in REMOVED {
+            let new = new.replace("<level>", "debug");
+            assert!(EnvFilter::try_new(&new).is_ok(), "{old} -> {new}");
+        }
+        assert!(EnvFilter::try_new(DEFAULT_FILTER).is_ok());
+    }
+}

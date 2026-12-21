@@ -134,31 +134,7 @@ fn open_session_file() -> std::io::Result<SessionFile> {
     Ok(SessionFile { path, file, written })
 }
 
-/// Local wall-clock as RFC 3339 with milliseconds and the UTC offset,
-/// `2026-12-21T14:03:22.123-05:00`: the shape `native/liblog.cpp` writes.
-pub fn stamp() -> String {
-    let Ok(now) = gtk4::glib::DateTime::now_local() else { return "????-??-??T??:??:??.???".into() };
-    format!(
-        "{}.{:03}{}",
-        now.format("%Y-%m-%dT%H:%M:%S").unwrap_or_default(),
-        now.microsecond() / 1000,
-        now.format("%:z").unwrap_or_default()
-    )
-}
-
-/// Whether a line already begins with an RFC 3339 stamp, as `liblog` writes.
-/// Doubling it would be worse than not stamping at all -- a reader who sees
-/// two clocks stops trusting either.
-pub fn already_stamped(line: &str) -> bool {
-    let b = line.as_bytes();
-    b.len() >= 19
-        && b[4] == b'-'
-        && b[7] == b'-'
-        && b[10] == b'T'
-        && b[13] == b':'
-        && b[16] == b':'
-        && [0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18].iter().all(|&i| b[i].is_ascii_digit())
-}
+pub use crate::logging::{already_stamped, stamp};
 
 fn redactor() -> &'static crate::log_export::Redactor {
     static REDACTOR: OnceLock<crate::log_export::Redactor> = OnceLock::new();
@@ -368,19 +344,6 @@ mod tests {
         push(&ring, 3, &"x".repeat(MAX_LINE * 2));
         let last = ring.lock().unwrap().back().cloned().unwrap();
         assert!(last.len() < MAX_LINE + 32 && last.ends_with("(line cut)"), "{}", last.len());
-    }
-
-    #[test]
-    fn a_stamp_is_rfc3339_and_is_recognised_as_one() {
-        let now = stamp();
-        // 2026-12-21T14:03:22.123-05:00
-        assert_eq!(now.len(), 29, "{now}");
-        assert!(already_stamped(&format!("{now} [cordial] app ready: Startup")), "{now}");
-        assert!(already_stamped("2026-12-21T14:03:22.123+00:00 I/Roblox hi"));
-        // The old liblog shape, an engine line with no clock, and a date alone.
-        assert!(!already_stamped("14:03:22.123 I/Roblox hi"));
-        assert!(!already_stamped("[cordial] health: 1 presents"));
-        assert!(!already_stamped("2026-12-21 something"));
     }
 
     #[test]
