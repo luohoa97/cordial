@@ -325,7 +325,8 @@ and merges. Rosemary issues are in
 [GitHub](https://github.com/luohoa97/cordial/issues/new/choose), not Discord —
 every template needs a Diagnostics block from the main menu's **Report a
 Problem** or `cordial --diagnostics`, and the bug templates want its **Save
-logs…** archive attached. Security issues go through
+logs…** archive attached. The last ten sessions' logs are also kept, redacted,
+in `~/.local/state/cordial/logs/`. Security issues go through
 [a private advisory](https://github.com/luohoa97/cordial/security/advisories/new).
 
 Questions and help: [Discord](https://discord.gg/qJzU3Xfr9b).

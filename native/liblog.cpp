@@ -106,10 +106,14 @@ int minimum_priority() {
 /// both stamp theirs, which is why an engine-phase comparison was possible
 /// between those two and not with us.
 ///
-/// ISO-8601 with a `T` and milliseconds, matching the engine's own FLog lines
-/// so a reader can sort the two together. Local time rather than UTC because
-/// the audience is somebody comparing a log against when they pressed a
-/// button; the engine's own lines carry `Z` and are distinguishable.
+/// RFC 3339 with milliseconds and the UTC offset, `2026-12-21T14:03:22.123-05:00`,
+/// matching the engine's own FLog lines so a reader can sort the two together.
+/// Local time rather than UTC because the audience is somebody comparing a log
+/// against when they pressed a button; the offset keeps it unambiguous, and
+/// the engine's own lines carry `Z` and are distinguishable. This comment said
+/// ISO 8601 for months while the code wrote a bare `HH:MM:SS.mmm`, which loses
+/// the day in any session that crosses midnight. The launcher's
+/// `session_log::already_stamped` recognises this exact shape.
 ///
 /// Built with `localtime_r` and `snprintf` rather than `std::format` or
 /// `put_time`: this runs on every log line, including inside the engine's
@@ -122,18 +126,24 @@ static void stamp(char* out, size_t n) {
     std::time_t t = static_cast<std::time_t>(secs.count());
     struct tm tmv {};
     if (!localtime_r(&t, &tmv)) {
-        snprintf(out, n, "??:??:??.???");
+        snprintf(out, n, "????-??-??T??:??:??.???");
         return;
     }
-    snprintf(out, n, "%02d:%02d:%02d.%03d", tmv.tm_hour, tmv.tm_min, tmv.tm_sec,
-             static_cast<int>(ms.count()));
+    long off = tmv.tm_gmtoff / 60;
+    char sign = off < 0 ? '-' : '+';
+    if (off < 0) {
+        off = -off;
+    }
+    snprintf(out, n, "%04d-%02d-%02dT%02d:%02d:%02d.%03d%c%02ld:%02ld", tmv.tm_year + 1900,
+             tmv.tm_mon + 1, tmv.tm_mday, tmv.tm_hour, tmv.tm_min, tmv.tm_sec,
+             static_cast<int>(ms.count()), sign, off / 60, off % 60);
 }
 
 void emit(int prio, const char* tag, const char* text) {
     if (prio < minimum_priority()) {
         return;
     }
-    char ts[16];
+    char ts[40];
     stamp(ts, sizeof(ts));
     fprintf(stderr, "%s %c/%-24s %s\n", ts, priority_letter(prio), tag ? tag : "(no tag)",
             text ? text : "(null)");

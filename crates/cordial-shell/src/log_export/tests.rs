@@ -158,9 +158,9 @@ fn engine_logs_are_the_newest_last_logs_and_a_long_one_is_cut_to_its_end() {
 
     let big = dir.path().join("big.log");
     let line = "0123456789abcdef0123456789abcdef\n";
-    std::fs::write(&big, line.repeat((ENGINE_LOG_BYTES as usize / line.len()) + 100)).unwrap();
+    std::fs::write(&big, line.repeat((LOG_BYTES as usize / line.len()) + 100)).unwrap();
     let (text, cut) = read_tail(&big).unwrap();
-    assert!(cut && text.len() as u64 <= ENGINE_LOG_BYTES && text.starts_with("0123"), "{} {cut}", text.len());
+    assert!(cut && text.len() as u64 <= LOG_BYTES && text.starts_with("0123"), "{} {cut}", text.len());
 }
 
 #[test]
@@ -179,12 +179,16 @@ fn the_coredump_note_says_how_to_look_and_never_offers_a_core() {
 fn sample() -> Inputs {
     Inputs {
         diagnostics: "Cordial   0.27.0 (0814e2d)\nRoblox    2.737.0.1 (fetched by Cordial)\n".into(),
-        launcher: vec![
-            "10:00:00.000   shell: starting Roblox on AliceMain".into(),
-            "10:00:01.000   [cookies] roblox.com: saved 3 domain(s), 412 bytes to /home/alice/x".into(),
-            "10:00:02.000 [cordial] key down keysym=0x61 text=\"hunter2\" keycode=Some(29)".into(),
-            "10:00:03.000 launching roblox-player:1+launchmode:play+gameinfo:SYNTHETIC-NOT-A-TICKET+launchtime:1".into(),
-        ],
+        launcher: vec![LogFile {
+            label: "launcher",
+            name: "cordial-20261008T100000.log".into(),
+            text: "2026-10-08T10:00:00.000+00:00   shell: starting Roblox on AliceMain\n\
+                   2026-10-08T10:00:01.000+00:00   [cookies] roblox.com: saved 3 domain(s), 412 bytes to /home/alice/x\n\
+                   2026-10-08T10:00:02.000+00:00 [cordial] key down keysym=0x61 text=\"hunter2\" keycode=Some(29)\n\
+                   2026-10-08T10:00:03.000+00:00 launching roblox-player:1+launchmode:play+gameinfo:SYNTHETIC-NOT-A-TICKET+launchtime:1\n"
+                .into(),
+            cut: false,
+        }],
         client: Some((
             vec![
                 ".ROBLOSECURITY=super-secret-value; path=/".into(),
@@ -193,7 +197,7 @@ fn sample() -> Inputs {
             "/usr/bin/cordial-run --profile AliceMain --run 30".into(),
         )),
         health: vec!["10:00:30.000 [cordial] health: 1061 presents in 31s (34.2/s), 1061 total".into()],
-        engine: vec![EngineLog {
+        engine: vec![LogFile {
             label: "phone",
             name: "2.737.0.1_20261008T000000Z_Player_abcde_last.log".into(),
             text: "[FLog::Network] connected https://apis.roblox.com/x?token=abc123\nhi BlockyBuilder99 userid:1826805362 username:BlockyBuilder99\n"
@@ -214,7 +218,7 @@ fn the_archive_lists_what_it_should_and_nothing_secret_survives_in_any_of_it() {
         [
             "README.txt",
             "diagnostics.txt",
-            "launcher.log",
+            "launcher/cordial-20261008T100000.log",
             "client-output.log",
             "health.log",
             "engine/phone-2.737.0.1_20261008T000000Z_Player_abcde_last.log",
