@@ -1,6 +1,6 @@
 # ADR-065: The late post waits for the engine's first render step
 
-**Status:** superseded by [ADR-066](ADR-066-the-late-post-waits-for-the-home-page-on-a-slow-network.md)
+**Status:** accepted, amended by [ADR-076](ADR-076-the-late-post-waits-for-the-home-page-on-a-slow-network.md) for signed-in launches with no link
 **Date:** 2026-10-16
 **Related:** [ADR-001](ADR-001-in-process-hooking.md), [ADR-003](ADR-003-plugin-isolation.md)
 **Issue:** #92
