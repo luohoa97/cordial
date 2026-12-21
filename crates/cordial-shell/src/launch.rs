@@ -134,6 +134,55 @@ fn redact(line: &str) -> Option<&'static str> {
     None
 }
 
+/// Every client this process has spawned, so that a terminating signal can end
+/// them (see [`stop_clients`]). Filled by the two `spawn`s below, which every
+/// launch goes through.
+static STARTED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+fn remember_client(child: &Child) {
+    STARTED.lock().unwrap_or_else(|e| e.into_inner()).push(child.id());
+}
+
+/// Ask every client this shell started and that is still running to stop, with
+/// `SIGTERM`, which `cordial-run` and `cordial-session` both turn into their
+/// ordinary clean stop. Returns how many were signalled.
+///
+/// Called when the shell itself is sent `SIGTERM`, `SIGINT` or `SIGHUP`
+/// (logout, `kill`, `systemctl stop`). That is not the window closing: closing
+/// the window leaves the game running on purpose (ADR-031, ADR-070), but a
+/// signalled shell has no window left to come back to, nothing yet reattaches a
+/// later launcher to a detached session, and the game would hold the profile
+/// lock with nobody able to stop it (issue #270).
+///
+/// A pid is only signalled while it is still this process's own child, because
+/// the list is never pruned and a long-gone client's pid can be reused.
+pub fn stop_clients() -> usize {
+    let me = std::process::id();
+    let pids = STARTED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let mut signalled = 0;
+    for pid in pids {
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { continue };
+        if live_child_of(&stat, me) {
+            // SAFETY: `kill` takes two integers and touches no memory of ours.
+            if unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) } == 0 {
+                signalled += 1;
+            }
+        }
+    }
+    signalled
+}
+
+/// Whether a `/proc/<pid>/stat` line is a process whose parent is `parent` and
+/// that has not already exited. The name field can hold spaces and brackets, so
+/// the fields are counted from the last `)`.
+fn live_child_of(stat: &str, parent: u32) -> bool {
+    let Some(rest) = stat.rsplit_once(')').map(|(_, r)| r) else { return false };
+    let mut fields = rest.split_whitespace();
+    let state = fields.next();
+    let ppid = fields.next().and_then(|p| p.parse::<u32>().ok());
+    state != Some("Z") && ppid == Some(parent)
+}
+
 /// A client this launcher started.
 pub struct Instance {
     child: Child,
@@ -561,6 +610,7 @@ pub fn spawn(
     let mut child = command
         .spawn()
         .map_err(|e| format!("Could not start {}: {e}\n\n{command_line}", loader.display()))?;
+    remember_client(&child);
 
     let tail: Tail = Arc::new(Mutex::new(VecDeque::with_capacity(KEPT_LINES)));
     // The same buffer the crash page reads, so the log export's "last client
@@ -806,6 +856,7 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
     let mut child = command
         .spawn()
         .map_err(|e| format!("Could not start {}: {e}\n\n{command_line}", runtime.display()))?;
+    remember_client(&child);
 
     let tail: Tail = Arc::new(Mutex::new(VecDeque::with_capacity(KEPT_LINES)));
     cordial_shell::session_log::set_last_client(tail.clone(), &command_line);
@@ -1378,6 +1429,24 @@ fn describe(loader: &Path, lib_dir: &Path, apk: &Path, run: &str, join_url: Opti
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_terminating_signal_stops_the_clients_this_process_started() {
+        let mut child = Command::new("sleep").arg("30").spawn().expect("sleep starts");
+        remember_client(&child);
+        assert!(stop_clients() >= 1);
+        let status = child.wait().expect("sleep is reaped");
+        assert_eq!(std::os::unix::process::ExitStatusExt::signal(&status), Some(libc::SIGTERM));
+        // Reaped, so its pid is no longer ours to signal.
+        assert_eq!(stop_clients(), 0);
+    }
+
+    #[test]
+    fn stat_lines_with_awkward_names_still_give_the_parent() {
+        assert!(live_child_of("42 (a) b) S 7 42 42 0", 7));
+        assert!(!live_child_of("42 (x) Z 7 42 42 0", 7));
+        assert!(!live_child_of("42 (x) S 8 42 42 0", 7));
+    }
+
 
     /// The layer branch in the install hints has to follow the Flatpak runtime.
     /// GNOME 50 loads VulkanLayer 25.08; a runtime bump must revisit both.

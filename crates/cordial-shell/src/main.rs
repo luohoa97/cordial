@@ -334,6 +334,31 @@ fn main() -> libadwaita::glib::ExitCode {
         });
     }
 
+    // A shell that is signalled has no window to come back to, so the games it
+    // started are asked to stop with it (issue #270; `launch::stop_clients` says
+    // why closing the window is different). The flag is polled on the GTK loop
+    // because a signal handler can do nothing else safely. The conditional
+    // shutdown is registered first so that a second signal ends a shell too
+    // wedged to run the poll, which a plain handler would have made unkillable
+    // by anything short of SIGKILL.
+    {
+        let signalled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+            let _ = signal_hook::flag::register_conditional_shutdown(signal, 1, signalled.clone());
+            let _ = signal_hook::flag::register(signal, signalled.clone());
+        }
+        let app = app.clone();
+        libadwaita::glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+            if !signalled.load(std::sync::atomic::Ordering::SeqCst) {
+                return libadwaita::glib::ControlFlow::Continue;
+            }
+            let stopped = launch::stop_clients();
+            println!("  shell: terminated by a signal; asked {stopped} client(s) to stop, quitting");
+            app.quit();
+            libadwaita::glib::ControlFlow::Break
+        });
+    }
+
     let code = app.run();
     // What a game started from the command line failed at, if it did: a launcher
     // that could not start the client says so on stderr and exits with it, where
