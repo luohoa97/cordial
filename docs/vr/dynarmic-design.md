@@ -632,12 +632,17 @@ checked under gdb, `sigaction(SIGSEGV)` names
 `std::sys::pal::unix::stack_overflow::imp::signal_handler` at the first
 `cg_jit_new` and `Dynarmic::Backend::(anonymous namespace)::SigHandler::SigAction`
 at exit. Nothing else is needed while the guest's own `sigaction` stays virtual
-(§4). `crates/cordial-guest/tests/m3.rs` checks the three outcomes in child
+(§4). `crates/cordial-guest/tests/m3.rs` checks four outcomes in child
 processes after a Jit exists: a host null dereference and a guest wild pointer
 (faulting in translated code) both end in SIGSEGV as before, dynarmic adding an
 `Unhandled SIGSEGV at rip` line; a stack overflow on the thread whose alternate
 signal stack dynarmic replaced is still named by Rust ("has overflowed its
-stack") and aborts.
+stack") and aborts; and a guest branch to an unmapped address is a
+`NoExecuteFault` naming the guest PC, LR and last stub calls, because
+`MemoryReadCode` checks the address against `/proc/self/maps` first. Before
+that check it was the same bare `Unhandled SIGSEGV at rip`, with the host rip
+inside `MemoryReadCode`, which is all the Quest JNI_OnLoad crash in #154
+printed.
 
 **Not done, and known:**
 
