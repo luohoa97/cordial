@@ -224,7 +224,7 @@ mod census {
             let name = std::fs::read_to_string(format!("/proc/self/task/{tid}/comm"))
                 .unwrap_or_default();
             out.push_str(&format!(
-                "[instr] poll tid={tid} ({}) {rate:.0}/s timeout[block={} zero={} 1-9={} 10+={}] \
+                "poll tid={tid} ({}) {rate:.0}/s timeout[block={} zero={} 1-9={} 10+={}] \
                  ret[empty={} wake={} cb={} ident={} unclaimed={} lastfd={}] epoll_wait~{}ns\n",
                 name.trim(),
                 s.t_block.load(Ordering::Relaxed),
@@ -242,7 +242,7 @@ mod census {
         }
         let over = OVERFLOW.load(Ordering::Relaxed);
         if over != 0 {
-            out.push_str(&format!("[instr] poll census table full; {over} calls unattributed\n"));
+            out.push_str(&format!("poll census table full; {over} calls unattributed\n"));
         }
         out
     }
@@ -401,17 +401,6 @@ struct Registration {
 
 /// Push whatever the watchdog just printed out of the buffer.
 ///
-/// Rust's stdout is line-buffered only when it is a terminal. Every harness in
-/// this repository redirects it to a file or a pipe, which makes it block-
-/// buffered, and every harness then ends the run with `kill -9` -- which throws
-/// the buffer away. A watchdog whose whole purpose is to report the state of a
-/// client that is about to be killed has to flush, and this one silently did
-/// not: two runs were read as "the recovery never fired" when it may well have.
-fn flush_stdout() {
-    use std::io::Write;
-    let _ = std::io::stdout().flush();
-}
-
 /// What to try when the engine stops presenting during startup, installed by
 /// whoever holds the library handle. See [`RECOVERY_MAX_PRESENTS`].
 pub static STARTUP_RECOVERY: OnceLock<Box<dyn Fn() -> Result<(), String> + Send + Sync>> =
@@ -870,7 +859,7 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
 
     while deadline.is_none_or(|d| std::time::Instant::now() < d) {
         if let Some(why) = asked_to_stop() {
-            println!("[android] ending the run: {why}");
+            tracing::info!(target: "looper", "ending the run: {why}");
             break;
         }
         iters += 1;
@@ -878,7 +867,7 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             let t = start.elapsed().as_secs_f64();
             while script.last().is_some_and(|(at, _)| t >= *at) {
                 let (_, action) = script.pop().expect("just peeked");
-                eprintln!("[instr] t={t:5.1}s script: {action}");
+                tracing::info!(target: "instr", "t={t:5.1}s script: {action}");
                 match action.as_str() {
                     "fullscreen" => super::backend_set_fullscreen(true),
                     "windowed" => super::backend_set_fullscreen(false),
@@ -1020,7 +1009,7 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                         if let Some(handle) = game_activity_handle {
                             let text = &action["type:".len()..];
                             let n = super::input::script_type(handle, text, (t * 1000.0) as i64);
-                            eprintln!("[instr] typed {n}/{} characters into a focused box", text.chars().count());
+                            tracing::info!(target: "instr", "typed {n}/{} characters into a focused box", text.chars().count());
                         }
                     }
                     // `paste` and `copy:some text` — the two halves of the
@@ -1034,19 +1023,19 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                     "paste" => {
                         if let Some(handle) = game_activity_handle {
                             match super::clipboard::paste_into_engine(handle) {
-                                Ok(0) => eprintln!("[instr] paste: no box has focus"),
-                                Ok(n) => eprintln!("[instr] pasted {n} characters into a focused box"),
-                                Err(e) => eprintln!("[instr] paste failed: {e}"),
+                                Ok(0) => tracing::info!(target: "instr", "paste: no box has focus"),
+                                Ok(n) => tracing::info!(target: "instr", "pasted {n} characters into a focused box"),
+                                Err(e) => tracing::info!(target: "instr", "paste failed: {e}"),
                             }
                         }
                     }
                     _ if action.starts_with("copy:") => {
                         match super::clipboard::publish_probe(&action["copy:".len()..]) {
-                            Ok(()) => eprintln!("[instr] published a setClipboardText on the bus"),
-                            Err(e) => eprintln!("[instr] publishing setClipboardText failed: {e}"),
+                            Ok(()) => tracing::info!(target: "instr", "published a setClipboardText on the bus"),
+                            Err(e) => tracing::info!(target: "instr", "publishing setClipboardText failed: {e}"),
                         }
                     }
-                    other => eprintln!("[instr] unknown script action {other}"),
+                    other => tracing::info!(target: "instr", "unknown script action {other}"),
                 }
             }
             if motion {
@@ -1147,11 +1136,11 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             let now = super::glcount::QUEUE_PRESENT.load(Ordering::Relaxed);
             let secs = heartbeat_at.elapsed().as_secs_f64();
             let drawn = now.saturating_sub(heartbeat_presents);
-            println!(
+            tracing::info!(
+                target: "health",
                 "{}",
                 health_line(drawn, secs, now, super::frame_pacing::summary().as_deref())
             );
-            flush_stdout();
             heartbeat_at = std::time::Instant::now();
             heartbeat_presents = now;
         }
@@ -1210,12 +1199,12 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             if *RECOVERY_DEBUG.get_or_init(|| std::env::var_os("CORDIAL_RECOVERY_DEBUG").is_some())
                 && stall_since.elapsed().as_millis() % 5000 < 40
             {
-                println!(
-                    "[recovery-debug] presents={now} tried={recovery_tried} armed={} stalled={:.1}s",
+                tracing::info!(
+                    target: "looper",
+                    "presents={now} tried={recovery_tried} armed={} stalled={:.1}s",
                     STARTUP_RECOVERY.get().is_some(),
                     stall_since.elapsed().as_secs_f64()
                 );
-                flush_stdout();
             }
             if startup_retry_enabled()
                 && !recovery_tried
@@ -1224,8 +1213,9 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             {
                 recovery_tried = true;
                 if let Some(retry) = STARTUP_RECOVERY.get() {
-                    println!(
-                        "[android] the engine has drawn {now} frames and stopped; \
+                    tracing::warn!(
+                        target: "looper",
+                        "the engine has drawn {now} frames and stopped; \
                          CORDIAL_STARTUP_RETRY is on, so asking the app bridge to start the Lua \
                          app again. Expect this to be the last line: the call does not return."
                     );
@@ -1234,31 +1224,30 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                     // making progress -- then the announcement is the only
                     // evidence there will be, and a buffered one dies with the
                     // process.
-                    flush_stdout();
                     match retry() {
-                        Ok(()) => println!("[android] app bridge retried"),
-                        Err(e) => println!("[android] app bridge retry failed: {e}"),
+                        Ok(()) => tracing::info!(target: "looper", "app bridge retried"),
+                        Err(e) => tracing::warn!(target: "looper", "app bridge retry failed: {e}"),
                     }
                 } else {
-                    println!(
-                        "[android] the engine stopped during startup and no recovery is armed; \
+                    tracing::warn!(
+                        target: "looper",
+                        "the engine stopped during startup and no recovery is armed; \
                          nothing to retry."
                     );
                 }
-                flush_stdout();
             }
             if now > 0
                 && !stall_reported
                 && stall_since.elapsed() >= std::time::Duration::from_secs(5)
             {
                 stall_reported = true;
-                println!(
-                    "[android] the engine has presented nothing for {:.0}s after {now} frames; {}. The pump is still running, so this is not the idle throttle. Take a backtrace -- `just mcp` then cordial_backtrace, or `lldb -p {} -b -o 'thread backtrace all -c 16'`.",
+                tracing::warn!(
+                    target: "looper",
+                    "the engine has presented nothing for {:.0}s after {now} frames; {}. The pump is still running, so this is not the idle throttle. Take a backtrace -- `just mcp` then cordial_backtrace, or `lldb -p {} -b -o 'thread backtrace all -c 16'`.",
                     stall_since.elapsed().as_secs_f64(),
                     super::backend_instr_geometry(),
                     std::process::id(),
                 );
-                flush_stdout();
             }
         }
         // The join watchdog. A join Cordial started and the engine never
@@ -1279,8 +1268,9 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             && join_started.elapsed() >= join_timeout()
         {
             join_reported = true;
-            println!(
-                "[android] a join was requested {:.0}s ago and the engine has not reported a \
+            tracing::warn!(
+                target: "looper",
+                "a join was requested {:.0}s ago and the engine has not reported a \
                  loaded place. It may still be connecting -- this is a timeout, not a failure. \
                  If the window is showing the app shell rather than a place, the join did not \
                  take. Set CORDIAL_JOIN_TIMEOUT to change how long this waits.",
@@ -1292,16 +1282,18 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             tick = std::time::Instant::now();
             let p = super::glcount::QUEUE_PRESENT.load(Ordering::Relaxed);
             let q = POLLS.load(Ordering::Relaxed);
-            eprintln!(
-                "[instr] t={:5.1}s presents/s={:6.1} looperpolls/s={:9.0} pumps/s={:6.0} {}",
+            tracing::info!(
+                target: "instr",
+                "t={:5.1}s presents/s={:6.1} looperpolls/s={:9.0} pumps/s={:6.0} {}",
                 start.elapsed().as_secs_f64(),
                 (p - p0) as f64 / dt,
                 (q - q0) as f64 / dt,
                 (iters - i0) as f64 / dt,
                 super::backend_instr_geometry(),
             );
-            eprintln!(
-                "[instr] t={:5.1}s focus={:?} visible={:?} toplevel={} policy={:?}",
+            tracing::info!(
+                target: "instr",
+                "t={:5.1}s focus={:?} visible={:?} toplevel={} policy={:?}",
                 start.elapsed().as_secs_f64(),
                 super::backend_focused(),
                 super::backend_visible(),
@@ -1314,12 +1306,14 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                 super::backend_focused(),
                 super::backend_visible(),
             ) {
-                eprintln!("[instr] t={:5.1}s {line}", start.elapsed().as_secs_f64());
+                tracing::info!(target: "instr", "t={:5.1}s {line}", start.elapsed().as_secs_f64());
             }
             // Who is doing the polling the line above only counts. See
             // `census`: the global rate cannot tell the engine's own zero-timeout
             // loop from an undrained descriptor of ours.
-            eprint!("{}", census::report(dt));
+            for line in census::report(dt).lines() {
+                tracing::info!(target: "instr", "{line}");
+            }
             p0 = p;
             q0 = q;
             i0 = iters;
@@ -1377,8 +1371,9 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                 redraw_requested = false;
                 super::input::deliver_surface_redraw(handle);
                 if instr {
-                    eprintln!(
-                        "[instr] t={:5.1}s onSurfaceRedrawNeededNative sent",
+                    tracing::info!(
+                        target: "instr",
+                        "t={:5.1}s onSurfaceRedrawNeededNative sent",
                         start.elapsed().as_secs_f64()
                     );
                 }
@@ -1391,11 +1386,12 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             if let Some(now) = observed {
                 if focus_reported != Some(now) {
                     if let Err(e) = cordial_linker_sys::game_activity::window_focus(handle, now) {
-                        eprintln!("[android] onWindowFocusChangedNative({now}) failed: {e}");
+                        tracing::warn!(target: "looper", "onWindowFocusChangedNative({now}) failed: {e}");
                     }
                     if instr {
-                        eprintln!(
-                            "[instr] t={:5.1}s focus -> {now}",
+                        tracing::info!(
+                            target: "instr",
+                            "t={:5.1}s focus -> {now}",
                             start.elapsed().as_secs_f64()
                         );
                     }
@@ -1632,8 +1628,8 @@ fn teardown(handle: i64) {
             // trace line during teardown even with tracing off elsewhere,
             // since it is the difference between "the engine did not flush"
             // and "Cordial never asked it to".
-            Ok(None) => eprintln!("[android] {name}: not registered"),
-            Err(e) => eprintln!("[android] {name} failed: {e}"),
+            Ok(None) => tracing::warn!(target: "looper", "{name}: not registered"),
+            Err(e) => tracing::warn!(target: "looper", "{name} failed: {e}"),
         }
     }
 
@@ -1664,8 +1660,9 @@ fn teardown(handle: i64) {
             .name("teardown-watchdog".into())
             .spawn(move || {
                 watch_teardown(&finished, limit, || {
-                    eprintln!(
-                        "[android] the engine's shutdown sequence has not returned after {}s; \
+                    tracing::error!(
+                        target: "looper",
+                        "the engine's shutdown sequence has not returned after {}s; \
                          exiting without it, with status {TEARDOWN_TIMEOUT_EXIT} (issue #52). \
                          Cookies were saved before it started.",
                         limit.as_secs()
@@ -1691,8 +1688,9 @@ fn teardown(handle: i64) {
         // absent while this text claimed it. When this fires, say plainly that
         // a stuck sequence now needs a signal or a kill.
         if let Err(e) = watchdog {
-            eprintln!(
-                "[android] teardown-watchdog could not start ({e}); the engine's shutdown \
+            tracing::warn!(
+                target: "looper",
+                "teardown-watchdog could not start ({e}); the engine's shutdown \
                  sequence is unbounded in this process and a stuck one will need killing"
             );
         }
@@ -1859,8 +1857,9 @@ extern "C" fn looper_add_fd(
     // from" is exactly what a report about a starved or spinning loop needs.
     // The census can then be read against it -- an ident that never comes back
     // is a descriptor the engine is waiting on and Cordial never feeds.
-    println!(
-        "[android] ALooper_addFd(fd={fd}, ident={ident}, events={events}, callback={})",
+    tracing::debug!(
+        target: "looper",
+        "ALooper_addFd(fd={fd}, ident={ident}, events={events}, callback={})",
         if callback.is_some() { "yes" } else { "no" },
     );
     let Some(l) = as_looper(looper) else {
@@ -1959,8 +1958,9 @@ fn block_forever() -> bool {
     *ON.get_or_init(|| {
         let on = matches!(std::env::var("CORDIAL_LOOPER_BLOCK").as_deref(), Ok("1") | Ok("on"));
         if on {
-            println!(
-                "[looper] CORDIAL_LOOPER_BLOCK=1: an infinite ALooper_pollOnce will sleep with no \
+            tracing::warn!(
+                target: "looper",
+                "CORDIAL_LOOPER_BLOCK=1: an infinite ALooper_pollOnce will sleep with no \
                  ceiling, as it did before 2026-08-23. If a wakeup is lost the window freezes for \
                  good rather than for one frame. This is the control, not a setting to run with."
             );

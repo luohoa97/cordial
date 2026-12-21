@@ -663,7 +663,7 @@ unsafe extern "C" fn seat_capabilities(_data: *mut c_void, seat: *mut c_void, ca
     // glass, so anything still down is cancelled. A contact nothing ever closes
     // is a finger the engine believes is held for the rest of the session.
     else if previous & WL_SEAT_CAPABILITY_TOUCH != 0 {
-        eprintln!("[android] wayland: the seat withdrew its touch capability");
+        tracing::info!(target: "wayland", "the seat withdrew its touch capability");
         let (cw, ch, _) = w.geometry();
         super::input::touch_cancel(w.active_handle.load(Ordering::Relaxed), (cw, ch), w.now_ms());
     }
@@ -1574,8 +1574,9 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         // workaround for a compositor it was not running, in a report about
         // something else entirely. The reason is the one in the comment above,
         // and it is not specific to any compositor.
-        eprintln!(
-            "[android] wayland: pointer capture uses GDK's own wl_pointer on the GTK \
+        tracing::debug!(
+            target: "wayland",
+            "pointer capture uses GDK's own wl_pointer on the GTK \
              toplevel; locking any other pointer object is acknowledged while leaving the \
              desktop cursor free"
         );
@@ -1652,8 +1653,9 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
     let text_input_manager_global = globals.text_input_manager;
     let presentation_reported = globals.presentation;
     if text_input_manager_global.is_none() {
-        eprintln!(
-            "[android] wayland: compositor advertises no zwp_text_input_manager_v3; \
+        tracing::info!(
+            target: "wayland",
+            "compositor advertises no zwp_text_input_manager_v3; \
              text entry will not have IME composition (see ADR-011)"
         );
     }
@@ -1805,7 +1807,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
     host.queue_commit();
     host.pump();
 
-    println!("[android] wayland: canvas {cw}x{ch} at ({cx},{cy}) as a subsurface of the libadwaita window");
+    tracing::info!(target: "wayland", "canvas {cw}x{ch} at ({cx},{cy}) as a subsurface of the libadwaita window");
 
     // ---- wl_seat: pointer + keyboard. Cordial takes input from the seat
     // directly rather than through GTK, because what the engine wants is
@@ -1827,7 +1829,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
             (wl.marshal_flags)(seat, WL_SEAT_GET_POINTER, wl.pointer_interface, 1, 0, std::ptr::null_mut::<c_void>())
         }
     } else {
-        eprintln!("[android] wayland: the seat advertises no pointer; running without one");
+        tracing::warn!(target: "wayland", "the seat advertises no pointer; running without one");
         std::ptr::null_mut()
     };
     let keyboard = if caps & WL_SEAT_CAPABILITY_KEYBOARD != 0 {
@@ -1835,7 +1837,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
             (wl.marshal_flags)(seat, WL_SEAT_GET_KEYBOARD, wl.keyboard_interface, 1, 0, std::ptr::null_mut::<c_void>())
         }
     } else {
-        eprintln!("[android] wayland: the seat advertises no keyboard; running without one");
+        tracing::warn!(target: "wayland", "the seat advertises no keyboard; running without one");
         std::ptr::null_mut()
     };
     // The frame-watching pointer, Hyprland only and only when the drag lock is
@@ -1877,9 +1879,9 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         // exercised and broken -- which is the ambiguity that made the keyboard
         // take days.
         if super::input::no_touch() {
-            eprintln!("[android] wayland: CORDIAL_NO_TOUCH=1; not asking the seat for a touchscreen");
+            tracing::info!(target: "wayland", "CORDIAL_NO_TOUCH=1; not asking the seat for a touchscreen");
         } else {
-            eprintln!("[android] wayland: the seat advertises no touchscreen; running without one");
+            tracing::debug!(target: "wayland", "the seat advertises no touchscreen; running without one");
         }
         std::ptr::null_mut()
     };
@@ -1922,14 +1924,16 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         }
         _ => {
             if capture_pointer.is_null() {
-                eprintln!(
-                    "[android] wayland: GDK exposed no wl_pointer for its default seat; \
+                tracing::warn!(
+                    target: "wayland",
+                    "GDK exposed no wl_pointer for its default seat; \
                      pointer capture is disabled rather than attaching a false lock to \
                      Cordial's secondary pointer"
                 );
             } else {
-                eprintln!(
-                    "[android] wayland: this compositor advertises no \
+                tracing::warn!(
+                    target: "wayland",
+                    "this compositor advertises no \
                      zwp_pointer_constraints_v1/zwp_relative_pointer_manager_v1 pair; \
                      the pointer cannot be captured, so first person and camera drags \
                      will let the cursor leave the window"
@@ -1972,7 +1976,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
             // GLES-only host without `libwayland-egl.so.1` (unlikely, but not
             // impossible on a minimal install) still gets a working Vulkan
             // path this way.
-            eprintln!("[android] wayland: {e}; GLES window surfaces will not be available");
+            tracing::warn!(target: "wayland", "{e}; GLES window surfaces will not be available");
             None
         }
     };
@@ -2105,8 +2109,9 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
                 std::ptr::null_mut(),
             );
             FRAME_WATCH_ACTIVE.store(true, Ordering::Release);
-            println!(
-                "[android] wayland: Hyprland takes the camera button away when the pointer lock \
+            tracing::info!(
+                target: "wayland",
+                "Hyprland takes the camera button away when the pointer lock \
                  activates and never reports its release; a version-5 pointer is watching for \
                  the frame that does, so right-drag can hold the lock"
             );
@@ -2116,7 +2121,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         }
         if !touch.is_null() {
             (host.wl.add_listener)(touch, &TOUCH_LISTENER as *const TouchListener as *const c_void, std::ptr::null_mut());
-            println!("[android] wayland: the seat has a touchscreen; wl_touch bound");
+            tracing::info!(target: "wayland", "the seat has a touchscreen; wl_touch bound");
         }
         if !host.relative_pointer.is_null() {
             (host.wl.add_listener)(
@@ -2155,16 +2160,16 @@ impl WaylandWindow {
         // TEMPORARY INSTRUMENTATION -- not for commit. `CORDIAL_INSTR=1`.
         //
         // The early return below is the thing issue #7 needs measured, and
-        // until now it was silent: the existing `[instr] surface_resized` lines
+        // until now it was silent: the existing `instr: surface_resized` lines
         // sit *after* it, so "apply_resize was never called with the fullscreen
         // size" and "it was called and returned without doing anything" looked
         // identical in a log. Those want opposite fixes.
         if instr_on() {
-            eprintln!("[instr] apply_resize(entry) requested {width}x{height}");
+            tracing::info!(target: "instr", "apply_resize(entry) requested {width}x{height}");
         }
         if width <= 0 || height <= 0 {
             if instr_on() {
-                eprintln!("[instr] apply_resize(reject) non-positive {width}x{height}");
+                tracing::info!(target: "instr", "apply_resize(reject) non-positive {width}x{height}");
             }
             return;
         }
@@ -2172,16 +2177,18 @@ impl WaylandWindow {
             let mut g = self.buffers.lock().unwrap_or_else(|e| e.into_inner());
             if g.width == width && g.height == height {
                 if instr_on() {
-                    eprintln!(
-                        "[instr] apply_resize(early-return) already {}x{}; geometry() stays stale",
+                    tracing::info!(
+                        target: "instr",
+                        "apply_resize(early-return) already {}x{}; geometry() stays stale",
                         g.width, g.height
                     );
                 }
                 return;
             }
             if instr_on() {
-                eprintln!(
-                    "[instr] apply_resize(accept) {}x{} -> {width}x{height}",
+                tracing::info!(
+                    target: "instr",
+                    "apply_resize(accept) {}x{} -> {width}x{height}",
                     g.width, g.height
                 );
             }
@@ -2208,7 +2215,7 @@ impl WaylandWindow {
         }
         let handle = self.active_handle.load(Ordering::Relaxed);
         if instr_on() {
-            eprintln!("[instr] surface_resized -> {width}x{height}");
+            tracing::info!(target: "instr", "surface_resized -> {width}x{height}");
         }
         if handle != 0 {
             if let Err(e) = cordial_linker_sys::game_activity::surface_resized(handle, format, width, height) {
@@ -2216,7 +2223,7 @@ impl WaylandWindow {
             }
         }
         if instr_on() {
-            eprintln!("[instr] surface_resized {width}x{height} returned");
+            tracing::info!(target: "instr", "surface_resized {width}x{height} returned");
         }
         // Nudge the engine to repaint *now*, because a resized surface it has
         // not drawn into yet is visible, not merely stale.
@@ -2257,7 +2264,7 @@ impl WaylandWindow {
                 Err(e) => super::trace(format_args!("wayland: redraw nudge failed: {e}")),
             }
             if instr_on() {
-                eprintln!("[instr] redraw_needed sent after {width}x{height}");
+                tracing::info!(target: "instr", "redraw_needed sent after {width}x{height}");
             }
         }
     }
@@ -2313,7 +2320,7 @@ impl WaylandWindow {
             // fullscreen does, this line is the difference and it is worth more
             // than another round of theorising about which call was missed.
             if !NO_CONTENT_RECT.swap(true, Ordering::Relaxed) {
-                println!("[android] wayland: no content rectangle to place the canvas by");
+                tracing::warn!(target: "wayland", "no content rectangle to place the canvas by");
             }
             return;
         };
@@ -2328,7 +2335,7 @@ impl WaylandWindow {
         // The other half of the same signal: a rectangle that came back after
         // there was none, and the size it came back with.
         if NO_CONTENT_RECT.swap(false, Ordering::Relaxed) {
-            println!("[android] wayland: content rectangle is back, {w}x{h} at ({x}, {y})");
+            tracing::debug!(target: "wayland", "content rectangle is back, {w}x{h} at ({x}, {y})");
         }
         let moved = {
             let mut placed = self.placed_at.lock().unwrap_or_else(|e| e.into_inner());
@@ -2364,7 +2371,7 @@ impl WaylandWindow {
             INSTR_SET_POSITIONS.fetch_add(1, Ordering::Relaxed);
             INSTR_QUEUE_COMMITS.fetch_add(1, Ordering::Relaxed);
             if instr_on() {
-                eprintln!("[instr] set_position({x}, {y}) size={w}x{h}");
+                tracing::info!(target: "instr", "set_position({x}, {y}) size={w}x{h}");
             }
             // SAFETY: `self.subsurface` is a live proxy for the process's
             // lifetime and `set_position`'s signature is "ii".
@@ -3107,8 +3114,9 @@ impl WaylandWindow {
                 // keeps the old order: transparent, repaint, then restack.
                 let prepared = self.host.0.is_probe_armed();
                 if prepared {
-                    println!(
-                        "[android] wayland: GTK committed a frame ({}); lowering the canvas",
+                    tracing::debug!(
+                        target: "wayland",
+                        "GTK committed a frame ({}); lowering the canvas",
                         self.host.0.present_probe_report()
                     );
                     self.host.0.disarm_present_probe(false);
@@ -3122,8 +3130,9 @@ impl WaylandWindow {
                 // retried once a second for as long as the box has focus, and a
                 // line each time would bury everything else in the log.
                 if attempt == 1 || attempt % 10 == 0 {
-                    println!(
-                        "[android] wayland: GTK committed no frame within {} ms of being asked (attempt {attempt}; {report}); the canvas stays above the window so the game stays visible, and the editor cannot be seen until GTK presents. GSK_RENDERER=cairo takes GTK off the GL path if that is the cause",
+                    tracing::warn!(
+                        target: "wayland",
+                        "GTK committed no frame within {} ms of being asked (attempt {attempt}; {report}); the canvas stays above the window so the game stays visible, and the editor cannot be seen until GTK presents. GSK_RENDERER=cairo takes GTK off the GL path if that is the cause",
                         cordial_shell::stacking_gate::CONFIRM_TIMEOUT.as_millis(),
                     );
                 }
@@ -3323,8 +3332,9 @@ impl WaylandWindow {
         if above {
             self.host.0.set_canvas_see_through(false);
         }
-        println!(
-            "[android] wayland: engine subsurface placed {} the host window (web-view dialogs open: {})",
+        tracing::debug!(
+            target: "wayland",
+            "engine subsurface placed {} the host window (web-view dialogs open: {})",
             if above { "above" } else { "below" },
             self.open_web_view_dialogs.load(Ordering::SeqCst),
         );
@@ -3895,8 +3905,9 @@ unsafe extern "C" fn pointer_button(
     if state == 1 {
         let stale = drag_hold().press(android_button);
         if stale != 0 {
-            eprintln!(
-                "[android] wayland: a camera button was pressed that was still believed held \
+            tracing::debug!(
+                target: "wayland",
+                "a camera button was pressed that was still believed held \
                  after the compositor released it for the lock; ending that drag first"
             );
             w.dispatch_pointer_button(stale, false);
@@ -4241,7 +4252,7 @@ impl WaylandWindow {
             )
         };
         if touch.is_null() {
-            eprintln!("[android] wayland: wl_seat.get_touch returned nothing");
+            tracing::warn!(target: "wayland", "wl_seat.get_touch returned nothing");
             return;
         }
         // SAFETY: `touch` is the proxy just created, and `TOUCH_LISTENER` is a
@@ -4256,7 +4267,7 @@ impl WaylandWindow {
             (self.wl.flush)(self.display);
         }
         self.touch.store(touch, Ordering::Relaxed);
-        println!("[android] wayland: a touchscreen appeared on the seat; wl_touch bound");
+        tracing::info!(target: "wayland", "a touchscreen appeared on the seat; wl_touch bound");
     }
 }
 
@@ -4694,8 +4705,9 @@ fn force_pointer_lock() -> bool {
     *ON.get_or_init(|| {
         let on = std::env::var_os("CORDIAL_FORCE_POINTER_LOCK").is_some();
         if on {
-            eprintln!(
-                "[android] wayland: CORDIAL_FORCE_POINTER_LOCK=1 — the pointer will be \
+            tracing::info!(
+                target: "wayland",
+                "CORDIAL_FORCE_POINTER_LOCK=1 — the pointer will be \
                  captured as soon as it is over the canvas, with no button held. Escape \
                  releases it."
             );
@@ -5157,8 +5169,9 @@ impl WaylandWindow {
                 AWAIT_ENGINE_UNLOCK_AFTER_RIGHT_DRAG.store(false, Ordering::Release);
                 RIGHT_DRAG_LATCH_SINCE.store(0, Ordering::Relaxed);
                 ignoring = false;
-                eprintln!(
-                    "[android] wayland: the engine has wanted the pointer for a second \
+                tracing::info!(
+                    target: "wayland",
+                    "the engine has wanted the pointer for a second \
                      since a right-button drag ended, which is longer than a leftover \
                      from the drag lasts. Treating it as a real request and capturing. \
                      If the camera stuck for that second, this is why."
@@ -5338,8 +5351,9 @@ impl WaylandWindow {
             // Gated on the pointer being over the canvas so that being
             // alt-tabbed away -- where deactivation is correct and expected --
             // does not churn a destroy and a create every second.
-            println!(
-                "[cordial] pointer lock: deactivated and not restored; asking again"
+            tracing::debug!(
+                target: "wayland",
+                "pointer lock: deactivated and not restored; asking again"
             );
             self.release_pointer();
             *self.lock_inactive_since.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -5642,8 +5656,9 @@ static LOCK_REFUSAL_REPORTED: AtomicBool = AtomicBool::new(false);
 
 fn report_lock_refused() {
     if !LOCK_REFUSAL_REPORTED.swap(true, Ordering::Relaxed) {
-        eprintln!(
-            "[android] wayland: asked the compositor to lock the pointer and it \
+        tracing::warn!(
+            target: "wayland",
+            "asked the compositor to lock the pointer and it \
              never answered with `locked`. The lock is the compositor's decision \
              and it may decline; the cursor stays free and camera drags will run \
              off the edge of the window."
@@ -5841,14 +5856,16 @@ unsafe extern "C" fn keyboard_enter(
         } else {
             "GTK's current toplevel surface"
         };
-        println!(
-            "[android] wayland: keyboard enter named {which} {surface:p}, not the toplevel \
+        tracing::debug!(
+            target: "wayland",
+            "keyboard enter named {which} {surface:p}, not the toplevel \
              captured at start-up ({:p}); accepted",
             w.parent_surface
         );
     }
-    println!(
-        "[android] wayland: keyboard enter on {surface:p}{} (the window's own surface is {:p})",
+    tracing::debug!(
+        target: "wayland",
+        "keyboard enter on {surface:p}{} (the window's own surface is {:p})",
         if ours { "" } else { " -- NOT the engine window; keys stay gated" },
         w.parent_surface
     );
@@ -5932,8 +5949,9 @@ fn hold_keys_unfocused() -> bool {
     *HOLD.get_or_init(|| {
         let on = std::env::var_os("CORDIAL_HOLD_KEYS_UNFOCUSED").is_some();
         if on {
-            println!(
-                "[android] wayland: CORDIAL_HOLD_KEYS_UNFOCUSED is set; keys held when the window \
+            tracing::info!(
+                target: "wayland",
+                "CORDIAL_HOLD_KEYS_UNFOCUSED is set; keys held when the window \
                  loses focus stay held, so a character keeps walking while you are away. Unset it \
                  if movement keys stop responding after alt-tabbing."
             );
@@ -5978,7 +5996,7 @@ unsafe extern "C" fn keyboard_leave(_data: *mut c_void, _kb: *mut c_void, _seria
         }
     }
     KEYBOARD_FOCUSED.store(false, Ordering::Release);
-    println!("[android] wayland: keyboard leave; keys are gated until the next enter");
+    tracing::debug!(target: "wayland", "keyboard leave; keys are gated until the next enter");
     // **And forget the surface `enter` named, or the gate above undoes
     // itself.** `reconcile_keyboard_focus` re-asserts focus from
     // `LAST_ENTERED_SURFACE` whenever `KEYBOARD_FOCUSED` is false — which is
@@ -6269,8 +6287,9 @@ impl WaylandWindow {
                 // reason typing failed, when the key had in fact reached the
                 // engine and been withheld from a focused box by design.
                 if first {
-                    eprintln!(
-                        "[android] wayland: key {evdev_key} (Android {keycode}) has no activity \
+                    tracing::debug!(
+                        target: "wayland",
+                        "key {evdev_key} (Android {keycode}) has no activity \
                          handle, so AGDK's onKey{}Native did not see it; it still goes to \
                          nativePassKeyEvent. Not reported again for this key.",
                         if down { "Down" } else { "Up" }
@@ -6952,7 +6971,7 @@ pub fn instr_geometry() -> String {
 pub fn instr_close_window() {
     use gtk4::prelude::GtkWindowExt;
     if let Some(w) = current() {
-        println!("[instr] closing the window");
+        tracing::info!(target: "instr", "closing the window");
         w.host.0.window().close();
     }
 }
@@ -7020,7 +7039,7 @@ impl WaylandWindow {
         // A live title-bar change, applied here because this is the GTK thread.
         if let Some(choice) = take_pending_title_bar() {
             self.host.0.set_title_bar(choice);
-            println!("[cordial] title bar: now {choice:?}");
+            tracing::info!(target: "wayland", "title bar: now {choice:?}");
         }
         let pump_started = std::time::Instant::now();
         self.host.0.pump();
@@ -7162,8 +7181,9 @@ impl WaylandWindow {
             // string in whichever table declared it.
             unsafe { CStr::from_ptr((*interface).name) }.to_string_lossy().into_owned()
         };
-        eprintln!(
-            "[android] wayland: the display connection is dead (errno {err}); \
+        tracing::error!(
+            target: "wayland",
+            "the display connection is dead (errno {err}); \
              compositor error on {name}#{id}, code {code}. \
              The compositor's own description of it is on stderr just above this line."
         );
@@ -7323,7 +7343,7 @@ pub fn window_closed() -> bool {
         // Say it plainly. A client that ends because its window closed and one
         // that ends because a timer expired look identical from outside, and
         // the difference is the whole of what was just fixed.
-        println!("[android] wayland: the window was closed; shutting the engine down");
+        tracing::info!(target: "wayland", "the window was closed; shutting the engine down");
         return true;
     }
     false

@@ -43,6 +43,24 @@ from memory. Each replaces a variable that is gone:
 | `assets`, `bridge`, `local_storage`, `identity`, `param_reads`, `clipboard`, `presence` | trace | `CORDIAL_TRACE_ASSETS`, `_BRIDGE`, `_LOCAL_STORAGE`, `_IDENTITY`, `_PARAM_READS`, `_CLIPBOARD`, `_PRESENCE` |
 | `engine` | Android priority mapped: V trace, D debug, I info, W warn, E and F error | `CORDIAL_LOG_LEVEL` |
 
+These targets replace no variable. Their lines were untargeted prints:
+
+| Target | What it covers |
+|---|---|
+| `startup` | the bring-up calls into the engine, in order |
+| `flags` | client settings and FastFlag delivery |
+| `linker`, `jni` | loading `libroblox.so`, symbol resolution, `JNI_OnLoad` |
+| `vulkan`, `wayland`, `window`, `display`, `looper` | graphics, windowing, refresh rate, the main loop |
+| `health` | the `[cordial] health:` line every 30 seconds |
+| `webview`, `deeplink`, `cookies`, `battery`, `plugins`, `profile`, `disk` | the subsystem each names |
+| `instr`, `stats` | what `CORDIAL_INSTR` and `CORDIAL_COUNT_GL` print |
+| `cordial` | refusals to start, and the logger itself |
+
+A step that succeeds is DEBUG and a step that fails is WARN or ERROR, so in a
+default log a step that is not mentioned did not fail. `CORDIAL_LOG=debug`
+brings the narration back. A changed switch is INFO, because a reader needs to
+know the run was not a default one.
+
 The old names are removed, not aliased. A variable that is still set does
 nothing, and `cordial-run` says so once at startup, naming the filter that
 replaces it. The launcher does not repeat it: it hands its environment to the
@@ -87,8 +105,10 @@ multi-threaded process unless built with a flag its authors call unsound.
 
 ## Not done here
 
-The ~1,450 untargeted prints keep going straight to stdout and stderr, stamped
-by the launcher's pump, with no level. Converting them is incremental, file by
-file. `CORDIAL_JNI_QUIET`, `CORDIAL_STUB_QUIET`, `CORDIAL_ANDROID_TRACE`,
+The remaining untargeted prints keep going straight to stdout and stderr,
+stamped by the launcher's pump, with no level. Converting them is incremental,
+file by file. `load.rs`, `webview.rs`, `looper.rs`, `vulkan.rs` and `wayland.rs`
+in the runtime are done, except `load.rs`'s arm64 guest path and the output of
+commands that print and exit. `CORDIAL_JNI_QUIET`, `CORDIAL_STUB_QUIET`, `CORDIAL_ANDROID_TRACE`,
 `CORDIAL_INSTR` and the guest's `CORDIAL_GUEST_*` switches are not folded in
 yet.

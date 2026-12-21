@@ -142,6 +142,11 @@ fn keyed_hits(line: &str) -> Vec<Hit> {
             i += 1;
         }
         let ident = &line[s..i];
+        // `input::text: ` is a log target (ADR-075), not a key: read as one, it
+        // cost every text-entry line its first word.
+        if line[..i].ends_with("input::text") && line[i..].starts_with(": ") {
+            continue;
+        }
         let Some(kind) = classify(ident) else { continue };
         let lower = ident.to_ascii_lowercase();
 

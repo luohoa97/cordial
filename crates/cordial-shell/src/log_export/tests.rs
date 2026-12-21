@@ -97,6 +97,16 @@ fn typed_text_is_withheld_but_its_length_is_kept() {
 }
 
 #[test]
+fn the_text_entry_target_is_not_a_key_and_text_inside_the_message_still_is() {
+    let r = redactor();
+    let line = "DEBUG input::text: InputConnection registered with the engine";
+    assert_eq!(r.redact_line(line), line);
+    for typed in ["TRACE input::text: box text=\"swordfish\"", "TRACE input::text: text: swordfish"] {
+        assert!(!r.redact_line(typed).contains("swordfish"), "{typed}");
+    }
+}
+
+#[test]
 fn chat_channels_and_session_narration_are_replaced_whole() {
     let r = redactor();
     assert_eq!(

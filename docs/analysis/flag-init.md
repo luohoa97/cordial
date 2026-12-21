@@ -3091,6 +3091,10 @@ needs a retry no matter what the gate turns out to be.
 ## setup — and that is coherent but does not help, and going further is not
 ## coherent at all
 
+*(2026-12-21: `CORDIAL_DEFER_CTORS` and `CORDIAL_DEFER_PAST_SETTINGS` were
+removed from `load.rs`, this section having settled what they asked. The
+linker patch stays, for `CORDIAL_TIME_CTORS`.)*
+
 Cordial owns its loader (`third_party/mcpelauncher-linker`, vendored), and
 `do_dlopen` (`bionic/linker/linker.cpp:2178`) already does its work in two
 separable steps: `find_library` maps and relocates the object, and only then,
@@ -3576,6 +3580,9 @@ Twenty-one candidates died against the wrong question. This is the first one
 aimed at the right one.
 
 ## §32. The self-path hypothesis is wrong — measured, not one route eliminated by assumption but all three tried
+
+*(2026-12-21: `CORDIAL_ANDROID_LIBPATH` was removed from `load.rs`, the
+hypothesis it tested being retracted here.)*
 
 §31 named three ways native code can ask "where am I" before `JNI_OnLoad` and
 said to establish which one the engine reads before patching one and hoping.

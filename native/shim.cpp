@@ -100,20 +100,6 @@ void cordial_linker_run_deferred_ctors(void* handle) {
     }
 }
 
-// docs/analysis/flag-init.md §31: overrides what dladdr() reports for a
-// loaded library's own path, called between defer_next_ctors and
-// run_deferred_ctors above so the override is visible to constructor-time
-// code. Nothing is reopened; this is metadata only.
-extern "C" __attribute__((weak)) void mcpelauncher_set_realpath(void* handle, const char* path);
-
-void cordial_linker_set_realpath(void* handle, const char* path) {
-    if (mcpelauncher_set_realpath) {
-        mcpelauncher_set_realpath(handle, path);
-        return;
-    }
-    fprintf(stderr, "[linker] realpath override unavailable: patches/0004 is not applied\n");
-}
-
 // docs/vr/dynarmic-design.md §2: linking the Quest build's arm64 objects into
 // an x86-64 process for the translator to run. `patches/0006`, which
 // crates/cordial-linker-sys/build.rs applies (patches/apply.rs); weak for the
