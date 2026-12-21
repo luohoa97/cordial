@@ -18,6 +18,18 @@ game stay up. A Flatpak launcher quitting may still take the sandbox's processes
 with it (see "Whether a detached session survives" below), and a relaunched
 launcher does not yet reattach to a game that is still running.
 
+**A signalled launcher is not a closed one (2026-12-21, issue #270):** closing
+the window, restarting or crashing the launcher still leaves the game running,
+as decision 3 says. But `SIGTERM`, `SIGINT` and `SIGHUP` to the shell (logout,
+`kill`, `systemctl stop`) now end the games it started: it sends each one
+`SIGTERM`, which `cordial-run` and `cordial-session` both turn into their normal
+stop, and quits. Until a relaunched launcher reattaches to a running session, a
+game left behind by a launcher that was deliberately terminated holds the
+profile lock with nothing able to stop it. A crash or `SIGKILL` cannot run this
+and still leaves the game up. Measured for Android; the Rosemary path is
+**INFERRED** (the shell signals `cordial-session`, whose own `SIGTERM` handling
+was run against a stub runtime).
+
 **Not built:** Android does not go through the session; the wrapper has not been
 exercised live in the shell beyond its own tests.
 **Amends:** [ADR-055](ADR-055-the-launcher-and-the-runtime-are-two-programs.md) decision 2 (*where* the plugin host moves) and its "launcher crash" paragraph. [ADR-031](ADR-031-the-launcher-outlives-its-window.md)'s remaining open item (the piped stdout) is closed by this design instead of by the log-file sketch it left.

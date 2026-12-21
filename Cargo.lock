@@ -449,6 +449,7 @@ dependencies = [
  "percent-encoding",
  "serde",
  "serde_json",
+ "signal-hook",
  "tempfile",
  "tracing",
  "tracing-subscriber",

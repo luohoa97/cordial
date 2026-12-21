@@ -59,6 +59,8 @@ libc = "0.2"
 # `cordial-run`. `tracing-log` bridges the `log` records ureq and rustls emit.
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "env-filter", "ansi", "tracing-log"] }
+# Terminating signals reach the shell as a flag the GTK loop polls (main.rs).
+signal-hook = { version = "0.3", default-features = false }
 cordial-plugins = { path = "../cordial-plugins" }
 # The live-settings wire: the message types, the codec and the bounded line
 # reader the launcher uses to talk to a running client (ADR-044, ADR-055). This
