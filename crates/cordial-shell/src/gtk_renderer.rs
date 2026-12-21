@@ -98,8 +98,8 @@ impl Decision {
 /// NVIDIA's own driver, as opposed to Mesa's NVK on the same card: NVK reports
 /// the same vendor id and brings Mesa's window-system code, which is not what
 /// the cores stop in. A driver that does not name itself is taken to be
-/// NVIDIA's, because the wrong guess that way costs a title bar drawn in
-/// software and the other way costs the client.
+/// NVIDIA's, because the wrong guess that way costs a title bar and web windows
+/// drawn in software and the other way costs the client.
 fn nvidias_own_driver(d: &Device) -> bool {
     crate::nvidia::is_nvidia(d.vendor_id)
         && d.kind != Kind::Cpu

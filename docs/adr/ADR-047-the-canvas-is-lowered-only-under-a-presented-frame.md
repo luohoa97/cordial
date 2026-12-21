@@ -156,5 +156,11 @@ drawing the header bar on the CPU did not cost the game frames. Starting the
 window un-maximised, GTK on Vulkan died in 0 of 8, so the window's state
 matters; why is not known.
 
+Web windows are GTK windows in the same process, so they are on cairo too.
+Measured 2026-12-21 on an RX 6800 XT, not on NVIDIA, with WebKitGTK 2.54.5 in
+a private KWin through the `webauthn_probe` example: Roblox's login page drew
+the same on both renderers, and a full-window WebGL page took 55% of a core on
+cairo against 18% on Vulkan (one run each).
+
 INFERRED: that the fault is the driver's rather than GTK's, that other driver
 series crash the same way (only 620.70.06 was seen), and that NVK does not.
