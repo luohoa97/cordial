@@ -17,7 +17,7 @@
 //! them into the keysym/button/text vocabulary this module speaks.
 
 use std::ffi::{c_ulong, c_void};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 // --------------------------------------------------------- Android vocabulary
@@ -1750,6 +1750,7 @@ pub fn pass_key_event(down: bool, evdev_code: i32, modifiers: i32) {
 /// This exists for [`idle_keepalive`] — see that function for what it is
 /// tracking held keys *for*.
 static KEYS_HELD: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+static KEYS_HELD_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 /// Codes whose press was forwarded to the engine and whose release has not
 /// been yet.
@@ -1796,6 +1797,7 @@ fn track_key_held(down: bool, evdev_code: i32) {
     } else {
         held.retain(|&c| c != evdev_code);
     }
+    KEYS_HELD_COUNT.store(held.len(), Ordering::Release);
 }
 
 /// Send a zero-delta `nativePassMouseMove` while a key is held, so the engine's
@@ -1932,8 +1934,17 @@ pub fn keepalive_wanted(policy: ThrottleWhen, focused: Option<bool>, visible: Op
 }
 
 pub fn idle_keepalive() {
-    let any_held = !KEYS_HELD.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
-    if !any_held {
+    if KEYS_HELD_COUNT.load(Ordering::Acquire) == 0 {
+        return;
+    }
+    // Engine idle throttling triggers after ~13 seconds without pointer input;
+    // a 10 Hz keepalive prevents throttling while keys are held without firing
+    // zero-delta JNI calls on every pump wakeup.
+    const KEEPALIVE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+    if since_last_mouse_move().is_some_and(|since| since < KEEPALIVE_INTERVAL) {
+        return;
+    }
+    if KEYS_HELD.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
         return;
     }
     if let Some((x, y)) = mouse_last_position() {
@@ -2459,6 +2470,7 @@ fn pointer_seen_at() -> Option<(f32, f32)> {
 /// — two `f32`s in one atomic word — is about the storage and not about what
 /// the pair means.
 static PENDING_UNLOCKED_DELTA: AtomicU64 = AtomicU64::new(NO_MOUSE_POSITION);
+static PENDING_UNLOCKED_DELTA_SINCE_MS: AtomicU64 = AtomicU64::new(0);
 
 /// Forget the last reported pointer position, so the next move reports a zero
 /// delta rather than the distance from wherever the pointer was before.
@@ -2501,6 +2513,7 @@ pub fn reset_mouse_delta() {
 /// shared-global race this file's tests already go out of their way to avoid.
 pub fn forget_pending_unlocked_delta() {
     PENDING_UNLOCKED_DELTA.store(NO_MOUSE_POSITION, Ordering::Release);
+    PENDING_UNLOCKED_DELTA_SINCE_MS.store(0, Ordering::Release);
 }
 
 /// Split a new absolute position into itself and the movement since the last
@@ -2531,6 +2544,37 @@ pub fn accumulate_unlocked_delta(dx: f32, dy: f32) {
     let (px, py) =
         if previous == NO_MOUSE_POSITION { (0.0, 0.0) } else { unpack_mouse_position(previous) };
     PENDING_UNLOCKED_DELTA.store(pack_mouse_position(px + dx, py + dy), Ordering::Release);
+    // Start the staleness clock unless this sample is the trailing half of an
+    // absolute report that has already gone out. A compositor that writes
+    // `wl_pointer.motion` before `relative_motion` (KWin and Mutter do) has had
+    // that movement sent through the position-difference fallback already, so
+    // flushing its relative twin 8 ms later would send it a second time. The
+    // sample still waits for the next absolute report, as it always did. The
+    // case the flush exists for, a pointer pinned at a screen edge, produces
+    // relative samples with no motion beside them, which do start the clock.
+    let now_ms = super::looper::clock_ms().saturating_add(1);
+    let trails = relative_trails_motion(LAST_POINTER_MOTION_MS.load(Ordering::Relaxed), now_ms);
+    if PENDING_UNLOCKED_DELTA_SINCE_MS.load(Ordering::Acquire) == 0 && !trails {
+        PENDING_UNLOCKED_DELTA_SINCE_MS.store(now_ms, Ordering::Release);
+    }
+}
+
+/// When `wl_pointer.motion` last arrived, on [`super::looper::clock_ms`] plus
+/// one so that `0` means never.
+static LAST_POINTER_MOTION_MS: AtomicU64 = AtomicU64::new(0);
+
+/// Record a `wl_pointer.motion`, whatever becomes of it afterwards.
+pub fn note_pointer_motion() {
+    LAST_POINTER_MOTION_MS.store(super::looper::clock_ms().saturating_add(1), Ordering::Relaxed);
+}
+
+/// How close to a `wl_pointer.motion` a `relative_motion` has to land to count
+/// as the same physical sample. Both are written in one compositor frame and
+/// read in one dispatch, so a millisecond of clock resolution plus one of slack.
+const TRAILING_WINDOW_MS: u64 = 2;
+
+fn relative_trails_motion(motion_ms: u64, now_ms: u64) -> bool {
+    motion_ms != 0 && now_ms.saturating_sub(motion_ms) <= TRAILING_WINDOW_MS
 }
 
 /// Take whatever accelerated delta has accumulated since the last absolute
@@ -2545,7 +2589,35 @@ pub fn accumulate_unlocked_delta(dx: f32, dy: f32) {
 /// something better to offer.
 fn take_pending_unlocked_delta() -> Option<(f32, f32)> {
     let previous = PENDING_UNLOCKED_DELTA.swap(NO_MOUSE_POSITION, Ordering::AcqRel);
+    PENDING_UNLOCKED_DELTA_SINCE_MS.store(0, Ordering::Release);
     (previous != NO_MOUSE_POSITION).then(|| unpack_mouse_position(previous))
+}
+
+fn stale_unlocked_delta_due(since_ms: u64, now_ms: u64, max_age_ms: u64) -> bool {
+    since_ms != 0 && now_ms.saturating_sub(since_ms) >= max_age_ms
+}
+
+/// Flush an unlocked relative-motion delta when no `wl_pointer.motion` has
+/// drained it within `max_age_ms` (for example, when an unlocked pointer is
+/// pinned against a screen edge during camera rotation and `wl_pointer.motion`
+/// stops firing). Leaves `MOUSE_LAST` intact so the next real absolute report
+/// keeps its baseline.
+///
+/// A sample that trailed a motion is not on the clock at all; see
+/// [`accumulate_unlocked_delta`]. When such a sample is followed by more
+/// relative-only ones, it is flushed with them, which sends that one sample
+/// twice. That is one sample at the moment the pointer reaches the edge.
+pub fn flush_stale_unlocked_delta(x: f32, y: f32, max_age_ms: u64) -> bool {
+    let since_ms = PENDING_UNLOCKED_DELTA_SINCE_MS.load(Ordering::Acquire);
+    let now_ms = super::looper::clock_ms().saturating_add(1);
+    if !stale_unlocked_delta_due(since_ms, now_ms, max_age_ms) {
+        return false;
+    }
+    let Some((dx, dy)) = take_pending_unlocked_delta() else {
+        return false;
+    };
+    pass_mouse_move_delta(x, y, dx, dy);
+    true
 }
 
 /// Which delta an absolute position report should carry: the desktop's own
@@ -2608,12 +2680,26 @@ pub fn pass_mouse_move_delta(x: f32, y: f32, dx: f32, dy: f32) {
 /// The keepalive's and the new-game seed's hovers count, because the engine's
 /// idle throttle answers to the call landing and not to a hand on the mouse
 /// (see [`idle_keepalive`]).
-static LAST_MOUSE_MOVE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+///
+/// Milliseconds on [`super::looper::clock_ms`], plus one so that `0` can mean
+/// "never". An atomic rather than a `Mutex<Option<Instant>>` because every mouse
+/// move writes it, and the pump reads it on every wakeup.
+static LAST_MOUSE_MOVE_MS: AtomicU64 = AtomicU64::new(0);
+
+/// Whether the player has moved the mouse within `window`, or is holding a key.
+pub fn recently_active(window: std::time::Duration) -> bool {
+    KEYS_HELD_COUNT.load(Ordering::Acquire) > 0
+        || since_last_mouse_move().is_some_and(|since| since < window)
+}
 
 /// How long since the engine was last sent a mouse move, or `None` if it never
 /// has been.
 pub fn since_last_mouse_move() -> Option<std::time::Duration> {
-    LAST_MOUSE_MOVE.lock().unwrap_or_else(|e| e.into_inner()).map(|t| t.elapsed())
+    let last = LAST_MOUSE_MOVE_MS.load(Ordering::Relaxed);
+    (last != 0).then(|| {
+        let now = super::looper::clock_ms().saturating_add(1);
+        std::time::Duration::from_millis(now.saturating_sub(last))
+    })
 }
 
 /// The native call alone, for the one caller whose position is not a pointer
@@ -2626,7 +2712,7 @@ fn send_mouse_move(x: f32, y: f32, dx: f32, dy: f32) {
     }
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
     let r = unsafe { cordial_linker_sys::game_activity::pass_mouse_move(f, x, y, dx, dy) };
-    *LAST_MOUSE_MOVE.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
+    LAST_MOUSE_MOVE_MS.store(super::looper::clock_ms().saturating_add(1), Ordering::Relaxed);
     if trace_mouse() {
         eprintln!("[cordial] nativePassMouseMove(x={x}, y={y}, dx={dx}, dy={dy}) -> {r:?}");
     }
@@ -4717,5 +4803,25 @@ mod tests {
         pass_mouse_move_delta(10.0, 20.0, 0.0, 0.0);
         assert_eq!(pointer_seen_at(), Some((10.0, 20.0)), "a real move still is");
         POINTER_SEEN_AT.store(saved, Ordering::Release);
+    }
+
+    #[test]
+    fn a_relative_sample_beside_its_motion_does_not_start_the_flush_clock() {
+        // Same frame, either side of a millisecond boundary.
+        assert!(relative_trails_motion(100, 100));
+        assert!(relative_trails_motion(100, 102));
+        // A relative sample with no motion near it: the pinned-at-the-edge case.
+        assert!(!relative_trails_motion(100, 103));
+        assert!(!relative_trails_motion(100, 150));
+        // No motion has ever arrived.
+        assert!(!relative_trails_motion(0, 5));
+    }
+
+    #[test]
+    fn stale_unlocked_delta_triggers_only_after_max_age() {
+        assert!(!super::stale_unlocked_delta_due(0, 100, 8));
+        assert!(!super::stale_unlocked_delta_due(100, 105, 8));
+        assert!(super::stale_unlocked_delta_due(100, 108, 8));
+        assert!(super::stale_unlocked_delta_due(100, 150, 8));
     }
 }
