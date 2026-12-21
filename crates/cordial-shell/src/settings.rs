@@ -503,7 +503,16 @@ pub(crate) fn build_build_row(
             let blocked = install::updates_blocked().is_some();
             download.set_sensitive(!blocked);
             import_file.set_sensitive(!blocked);
-            sober_row.set_visible(cordial_update::provider::import::sober_offer(&entries).is_some());
+            // Off the GTK thread, hidden until it answers: `sober_offer` streams
+            // Sober's 116 MB engine past a version scanner, which blocked
+            // opening Settings for about half a second whenever Sober is
+            // installed (about 0.4 ms when it is not).
+            sober_row.set_visible(false);
+            let sober_row = sober_row.clone();
+            crate::updater::on_worker(
+                || cordial_update::provider::import::sober_offer(&cordial_update::store::list()).is_some(),
+                move |offered| sober_row.set_visible(offered),
+            );
             import_sober.set_sensitive(!blocked);
             // The list of what is kept changes when this row's answer does.
             on_changed();
