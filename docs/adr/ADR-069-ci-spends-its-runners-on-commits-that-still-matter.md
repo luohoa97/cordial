@@ -78,7 +78,36 @@ a crate lands between the two, and where is not measured. Debuginfo at level 3
 takes seconds. The 16-minute .rpm spent 9 of them downloading dependencies from
 a slow mirror, against 1.5 in the other run.
 
+### 2026-12-21: work done twice, or for nobody
+
+| what | before | after |
+|---|---|---|
+| `test`, recompiling before the display tests, x86-64 / aarch64 | 60 s / 42 s | under 0.4 s |
+| Flatpak, from compiled to exported, x86-64 | 89 to 121 s, 3 runs | 5 and 7 s |
+| Flatpak, from compiled to exported, aarch64 | 86 to 95 s, 3 runs | 8 and 8 s |
+| packaging jobs, checkout with submodules | 23 to 35 s | 15 to 23 s |
+| .rpm payload at level 19, 312 MB binary, desktop | 151 and 159 s | 53 and 109 s |
+
+The recompile was `cordial-shell/build.rs`: it watched `.git/packed-refs`, which
+a fresh shallow checkout lacks, and its own `git status` rewrote the index it
+also watches. Fixing one without the other still recompiled. Whole jobs vary by
+minutes between runs, so the job totals prove little.
+
+The Flatpak is stripped directly instead of having its symbols extracted into an
+extension nobody is given. `cordial-rosemary` and `cordial-session` came out
+with the same code, data and build ID as main's. The .rpm compresses on every
+core, for a file 0.01% larger; a pull request builds it at level 3, so level 19
+on a runner is not measured yet.
+
 ## Alternatives
+
+**Packages without debug information.** They are stripped anyway, but rustc then
+generates different code: the .deb's `cordial-rosemary` grew 0.2%, where three
+commits on main gave identical bytes. On pull requests alone it saved nothing
+that showed over the noise.
+
+**Linking the tests with lld.** Compiling them took as long, and the
+default-feature build went from 16 to 24 s to 41 to 49 s.
 
 **A prebuilt toolchain image.** It would save the 30 to 80 seconds of `dnf
 install`, and somebody would have to rebuild and publish it. The one long stall

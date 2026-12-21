@@ -290,7 +290,7 @@ jobs:
       # fallback to an old package into a legible failure.
       - name: Install flatpak
         run: |
-          sudo add-apt-repository -y ppa:flatpak/stable
+          sudo add-apt-repository -y --no-update ppa:flatpak/stable
           sudo apt-get update
           sudo apt-get install -y flatpak flatpak-builder ostree
           flatpak --version
@@ -445,7 +445,14 @@ jobs:
             args+=(--gpg-homedir="${{ steps.gpg.outputs.gpghome }}"
                    --gpg-sign="${{ secrets.FLATPAK_GPG_KEY_ID }}")
           fi
-          flatpak-builder "${args[@]}" build "$MANIFEST"
+          # Stripped here rather than by flatpak-builder's default, which first
+          # spends a minute and a half compressing the symbols into the debug
+          # extension that is dropped below. In a copy of the manifest, beside
+          # it for its relative paths: editing the tracked file would stamp the
+          # build `-dirty`, and a local build should keep its symbols.
+          sed 's/^build-options:$/&\n  strip: true/' "$MANIFEST" > packaging/ci-manifest.yml
+          grep -A1 '^build-options:$' packaging/ci-manifest.yml | grep -qx '  strip: true'
+          flatpak-builder "${args[@]}" build packaging/ci-manifest.yml
           # Nothing deletes the runner's own SDKs to make room for this; if it
           # ever runs out, this is the number to look at.
           df -h /
@@ -456,7 +463,7 @@ jobs:
       # 5.2 MB. flatpak-builder splits that into a .Debug extension, and
       # publishing it would put roughly 325 MB of symbols into a Pages site with
       # a 1 GB limit and a 100 MB per-file limit, to be downloaded by every user
-      # who never asked for them. The symbols stay in the build artefacts and in
+      # who never asked for them. The symbols stay in
       # a local `packaging/build-flatpak.sh`; they do not go on the remote.
       - name: Drop the debug extension from the published repository
         run: |
