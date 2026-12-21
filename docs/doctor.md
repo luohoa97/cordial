@@ -32,7 +32,7 @@ one line with a level, and anything that is not `ok` says what to do about it.
 | Wayland or X11 | The game opens on X11 when `WAYLAND_DISPLAY` is unset or `CORDIAL_X11` is set. X11 is a `warn` because it is the rougher backend |
 | The GPU | Vendor, device and driver, from asking Vulkan rather than the files on disk. A machine whose only Vulkan device is a CPU renderer (llvmpipe) is a `warn`: Vulkan works and the GPU is not used for it. Roblox skips that device and draws with OpenGL ES instead, which is fast only if OpenGL reaches the GPU |
 | NVIDIA | Only when Vulkan lists an NVIDIA GPU: the driver series, whether a Flatpak's GL extension matches the host driver, and whether `nvidia-drm` has `modeset` on. See below |
-| Other host pieces | Vulkan driver files, sound sockets (PipeWire or PulseAudio), a keyring, GameMode when the setting is on, and whether the website's Play button opens Cordial |
+| Other host pieces | Vulkan driver files, sound sockets (PipeWire or PulseAudio), whether the keyring can be used (a locked one is a `warn`), GameMode when the setting is on, and whether the website's Play button opens Cordial (a Flatpak cannot check that, and gives the host commands instead) |
 | Deno | Needed by plugins that run code. Only a note when absent |
 | Disk space | Where Roblox's files and the profiles live |
 | Profile locks | A count: `2 of 3 profiles are open`, never which |

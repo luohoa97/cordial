@@ -532,6 +532,45 @@ pub fn newest_engine_logs(dir: &Path) -> Vec<PathBuf> {
     all.into_iter().take(ENGINE_LOGS).map(|(_, p, _)| p).collect()
 }
 
+/// The macOS client's logs, out of the profile's Rosemary prefix.
+///
+/// The client writes to `/Users/<user>/Library/Logs/Roblox` and the prefix holds
+/// the guest's `/` as `root/`. Not `rosemary_login::prefix_for`:
+/// `cordial-rosemary` sets `ROSEMARY_PREFIX` itself, so this is where it is.
+/// A file that resolves anywhere but its own place (a symlink on the way) is
+/// left out, so the archive cannot be made to carry some other file.
+fn mac_logs(profile_dir: &Path) -> Vec<PathBuf> {
+    let prefix = profile_dir.join("rosemary/prefix");
+    let (Ok(real), Some(home)) = (prefix.canonicalize(), crate::rosemary_login::prefix_home(&prefix)) else {
+        return Vec::new();
+    };
+    newest_engine_logs(&home.join("Library/Logs/Roblox"))
+        .into_iter()
+        .filter(|p| {
+            p.is_file()
+                && p.strip_prefix(&prefix).is_ok_and(|rest| p.canonicalize().is_ok_and(|c| c == real.join(rest)))
+        })
+        .collect()
+}
+
+/// The newest engine logs a profile has, from every runtime it has been played in.
+fn engine_logs(profile_dir: &Path) -> Vec<LogFile> {
+    let found = [
+        ("phone", newest_engine_logs(&crate::freeze_recovery::logs_dir(profile_dir, Build::Phone))),
+        ("quest", newest_engine_logs(&crate::freeze_recovery::logs_dir(profile_dir, Build::Quest))),
+        ("mac", mac_logs(profile_dir)),
+    ];
+    let mut engine = Vec::new();
+    for (label, paths) in found {
+        for path in paths {
+            let Ok((text, cut)) = read_tail(&path) else { continue };
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("engine.log").to_string();
+            engine.push(LogFile { label, name, text, cut });
+        }
+    }
+    engine
+}
+
 /// The last [`LOG_BYTES`] of a file, from a line boundary.
 fn read_tail(path: &Path) -> std::io::Result<(String, bool)> {
     let mut file = std::fs::File::open(path)?;
@@ -718,17 +757,7 @@ fn coredump_listing() -> Result<String, String> {
 
 /// Read everything the archive holds from this session and the profile.
 pub fn gather(profile: &str, diagnostics: String) -> Inputs {
-    let mut engine = Vec::new();
-    if let Ok(dir) = crate::profile::dir(profile) {
-        for (label, build) in [("phone", Build::Phone), ("quest", Build::Quest)] {
-            let logs = crate::freeze_recovery::logs_dir(&dir, build);
-            for path in newest_engine_logs(&logs) {
-                let Ok((text, cut)) = read_tail(&path) else { continue };
-                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("engine.log").to_string();
-                engine.push(LogFile { label, name, text, cut });
-            }
-        }
-    }
+    let engine = crate::profile::dir(profile).map(|d| engine_logs(&d)).unwrap_or_default();
     let mut launcher = Vec::new();
     if let Some(dir) = crate::session_log::logs_dir() {
         for path in crate::session_log::session_files(&dir).into_iter().take(SESSION_LOGS) {

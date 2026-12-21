@@ -124,6 +124,8 @@ Set `CORDIAL_ROSEMARY_UPDATE=0` to turn the check off. A Rosemary named by
   usually in memory.
 
 `cordial --doctor` lists which Rosemary was found.
+`cordial --diagnostics` names the runtime and the macOS build, and **Report a
+Problem → Save logs…** includes the client's own logs from the profile's prefix.
 
 Rosemary is our fork of [microlift/rosemary](https://github.com/microlift/rosemary);
 signed releases while GitHub Actions is off are tracked in
