@@ -2737,12 +2737,18 @@ fn kwin_shows_its_bar(server_side: bool, decorated: bool, fullscreen: bool) -> b
 /// restyle. Offering is not preferring: the protocol also carries a default
 /// mode, and where that says the client should decorate, GTK does. So this asks
 /// GTK what it would do, which a realized window shows by its `csd` class.
+///
+/// Hyprland offers, prefers to, and then draws no bar. Taking it at its word
+/// left the game with no close button and no setting that brought one back, so
+/// it is asked for by a protocol only it has, and gets Cordial's bar.
 /// `CORDIAL_SERVER_DECORATIONS=off` is the control, and the way back.
 fn compositor_draws_the_bar() -> bool {
     if matches!(std::env::var("CORDIAL_SERVER_DECORATIONS").as_deref(), Ok("off") | Ok("0")) {
         return false;
     }
-    compositor_offers("org_kde_kwin_server_decoration_manager") && !gtk_decorates_itself()
+    compositor_offers("org_kde_kwin_server_decoration_manager")
+        && !compositor_offers("hyprland_toplevel_export_manager_v1")
+        && !gtk_decorates_itself()
 }
 
 fn gtk_decorates_itself() -> bool {
