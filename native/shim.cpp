@@ -87,7 +87,7 @@ void cordial_linker_defer_next_ctors(int defer) {
         mcpelauncher_defer_next_ctors(defer);
         return;
     }
-    fprintf(stderr, "[linker] constructor deferral unavailable: patches/0003 is not applied\n");
+    cordial_logf(CORDIAL_LOG_WARN, "linker", "constructor deferral unavailable: patches/0003 is not applied");
 }
 
 int cordial_linker_defer_available() {

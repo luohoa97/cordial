@@ -246,9 +246,9 @@ public:
     void bootstrapTheApp(ENV*) {
         auto fn = cordial::bootstrap_callback();
         if (!fn) {
-            fprintf(stderr,
-                    "[roblox] bootstrapTheApp: no bootstrap installed; the engine "
-                    "will report onFlagsFailed\n");
+            cordial_logf(CORDIAL_LOG_WARN, "startup",
+                    "bootstrapTheApp: no bootstrap installed; the engine "
+                    "will report onFlagsFailed");
             return;
         }
         fn();
@@ -1097,11 +1097,10 @@ int cordial_game_activity_start(long handle, int width, int height, int format,
         // -- see the survey script's header on its two dead NUDGE arms. A
         // harness can grep this line to prove the switch engaged rather than
         // assuming it from the environment it thinks it set.
-        std::printf("  agdk natives: state=%s focus=%s surface=%s\n",
+        cordial_logf(CORDIAL_LOG_DEBUG, "startup", "agdk natives: state=%s focus=%s surface=%s",
                     skip_agdk_state() ? "skipped" : "on",
                     skip_agdk_focus() ? "skipped" : "on",
                     skip_agdk_surface() ? "skipped" : "on");
-        std::fflush(stdout);
 
         // Lifecycle first: the engine builds its renderer on resume and ignores a
         // surface that arrives before it is ready for one.

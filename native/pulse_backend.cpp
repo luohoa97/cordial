@@ -59,6 +59,7 @@
 // takes.
 
 #include "pipewire_backend.h"
+#include "cordial_log.h"
 
 #include <atomic>
 #include <cstdio>
@@ -116,9 +117,9 @@ const Pulse* pulse() {
     static const Pulse* table = [] () -> const Pulse* {
         void* lib = ::dlopen("libpulse.so.0", RTLD_LAZY | RTLD_LOCAL);
         if (!lib) {
-            std::fprintf(stderr,
-                "I/Cordial-Pulse           libpulse.so.0 is not on this machine; the PulseAudio "
-                "backend is unavailable.\n");
+            cordial_logf(CORDIAL_LOG_INFO, "audio",
+                "libpulse.so.0 is not on this machine; the PulseAudio "
+                "backend is unavailable.");
             return nullptr;
         }
         auto* t = new Pulse{};
@@ -126,9 +127,9 @@ const Pulse* pulse() {
         auto need = [&] (auto& slot, const char* name) {
             void* sym = ::dlsym(lib, name);
             if (!sym) {
-                std::fprintf(stderr,
-                    "E/Cordial-Pulse           libpulse.so.0 has no %s; refusing to use a "
-                    "half-resolved backend.\n", name);
+                cordial_logf(CORDIAL_LOG_ERROR, "audio",
+                    "libpulse.so.0 has no %s; refusing to use a "
+                    "half-resolved backend.", name);
                 ok = false;
                 return;
             }
@@ -324,9 +325,9 @@ bool PulseStream::open(uint32_t, bool, const char* node_description,
         if (st == PA_CONTEXT_READY) break;
         if (st == PA_CONTEXT_FAILED || st == PA_CONTEXT_TERMINATED) {
             pa->mainloop_unlock(loop_);
-            std::fprintf(stderr,
-                "I/Cordial-Pulse           no PulseAudio server answered; this backend is "
-                "unavailable for this run.\n");
+            cordial_logf(CORDIAL_LOG_INFO, "audio",
+                "no PulseAudio server answered; this backend is "
+                "unavailable for this run.");
             close();
             return false;
         }
@@ -371,9 +372,9 @@ bool PulseStream::open(uint32_t, bool, const char* node_description,
     }
     pa->mainloop_unlock(loop_);
 
-    std::fprintf(stderr,
-        "I/Cordial-Pulse           opened %u Hz, %u channel(s), PCM_FLOAT, %u frames per burst, "
-        "on %s.\n", rate_, channels_, burst_.load(std::memory_order_relaxed),
+    cordial_logf(CORDIAL_LOG_INFO, "audio",
+        "opened %u Hz, %u channel(s), PCM_FLOAT, %u frames per burst, "
+        "on %s.", rate_, channels_, burst_.load(std::memory_order_relaxed),
         sink ? sink : "the server's default sink");
     return true;
 }

@@ -250,9 +250,9 @@ static DeviceIdentity device_identity() {
         // in `flags.rs`: this translation unit is the one that actually
         // reaches the engine, so a value it did not understand has to be
         // visible from a run of the client alone.
-        fprintf(stderr,
-                "[cordial] CORDIAL_DEVICE_PROFILE=\"%s\" is not a device profile; using "
-                "pc-windows-11. Known: roblox-app, android-tablet, pc-windows-11, meta-quest\n",
+        cordial_logf(CORDIAL_LOG_WARN, "cordial",
+                "CORDIAL_DEVICE_PROFILE=\"%s\" is not a device profile; using "
+                "pc-windows-11. Known: roblox-app, android-tablet, pc-windows-11, meta-quest",
                 e);
         return DeviceIdentity::PcWindows11;
     }();
@@ -1273,11 +1273,11 @@ class NativeHelper : public Object {
 public:
     static void onFlagsFailed(ENV*, Object*) {
         cordial_note_flags_failed();
-        fprintf(stderr,
-            "[roblox] flags: engine reported onFlagsFailed (the flag data did "
+        cordial_logf(CORDIAL_LOG_INFO, "roblox",
+            "flags: engine reported onFlagsFailed (the flag data did "
             "load, and this blocks neither startup nor the content store — "
             "what the verdict actually tests is still unknown; see "
-            "docs/analysis/flag-init.md)\n");
+            "docs/analysis/flag-init.md)");
     }
     /// The buffer is the flag cache the engine hands back for the app to keep.
     /// On Android that is where `flag_cache.dat` comes from — Sober's log writes
@@ -1291,11 +1291,11 @@ public:
     /// called. `tools/hook_descriptors.py` is what found it, and this was one of
     /// only two such hooks left in the tree.
     static void onFlagsLoaded(ENV*, Object*, std::shared_ptr<jnivm::ByteBuffer> buf) {
-        fprintf(stderr, "[roblox] flags loaded (%lld bytes)\n",
+        cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "flags loaded (%lld bytes)",
                 buf ? static_cast<long long>(buf->capacity) : -1LL);
     }
     static void onAppReady(ENV*, Object*, std::shared_ptr<String> s) {
-        fprintf(stderr, "[roblox] app ready: %s\n", s ? s->c_str() : "");
+        cordial_logf(CORDIAL_LOG_INFO, "roblox", "app ready: %s", s ? s->c_str() : "");
         if (s && std::string(s->c_str()) == "Home") cordial_note_home_ready();
     }
 
@@ -1322,11 +1322,11 @@ public:
     // question, only an announcement, and the honest response to an
     // announcement is to have received it.
     static void onExperienceStart(ENV*, Object*) {
-        fprintf(stderr, "[roblox] experience start\n");
+        cordial_logf(CORDIAL_LOG_INFO, "roblox", "experience start");
         cordial_note_experience_start();
     }
     static void onGameLoaded(ENV*, Object*, jlong place_id) {
-        fprintf(stderr, "[roblox] game loaded: place %lld\n",
+        cordial_logf(CORDIAL_LOG_INFO, "roblox", "game loaded: place %lld",
                 static_cast<long long>(place_id));
         // The same counter `gameLoadedCallback` bumps, for the join watchdog.
         // Both callbacks mean the join completed and different builds have been
@@ -1338,12 +1338,12 @@ public:
     /// counted rather than printed. A log line is a file somebody pastes into
     /// an issue.
     static void onDidLogInReceived(ENV*, Object*, std::shared_ptr<String> s) {
-        fprintf(stderr, "[roblox] logged in (%zu bytes, not shown)\n",
+        cordial_logf(CORDIAL_LOG_INFO, "roblox", "logged in (%zu bytes, not shown)",
                 s ? s->length() : 0u);
     }
     static void onScreenOrientationChanged(ENV*, Object*, jint orientation,
                                            jboolean locked) {
-        fprintf(stderr, "[roblox] orientation %d (locked: %s)\n",
+        cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "orientation %d (locked: %s)",
                 static_cast<int>(orientation), locked ? "yes" : "no");
     }
 
@@ -1366,45 +1366,45 @@ public:
     /// established**; it is answered because an unanswered callback next to the
     /// one we are investigating is a variable nobody should be leaving in.
     static void onEngineInitialized(ENV*, Object*) {
-        fprintf(stderr, "[roblox] engine initialised\n");
+        cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "engine initialised");
     }
     static void onDidLogOutReceived(ENV*, Object*) {
-        fprintf(stderr, "[roblox] logged out\n");
+        cordial_logf(CORDIAL_LOG_INFO, "roblox", "logged out");
     }
     static void onDidSwitchAccountReceived(ENV*, Object*) {
-        fprintf(stderr, "[roblox] account switched\n");
+        cordial_logf(CORDIAL_LOG_INFO, "roblox", "account switched");
     }
     static void onLuaAppDidReturn(ENV*, Object*) {
-        fprintf(stderr, "[roblox] lua app returned\n");
+        cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "lua app returned");
     }
     static void onRestartLuaApp(ENV*, Object*) {
-        fprintf(stderr, "[roblox] lua app restart requested\n");
+        cordial_logf(CORDIAL_LOG_INFO, "roblox", "lua app restart requested");
     }
     static void onScanQrCode(ENV*, Object*) {
-        fprintf(stderr, "[roblox] QR scan requested (Cordial has no camera yet)\n");
+        cordial_logf(CORDIAL_LOG_WARN, "roblox", "QR scan requested (Cordial has no camera yet)");
     }
     /// Counted, not printed, for the same reason as `onDidLogInReceived`: this
     /// carries a sign-up identifier and log files end up in issues.
     static void onDidSignUp(ENV*, Object*, std::shared_ptr<String> s) {
-        fprintf(stderr, "[roblox] signed up (%zu bytes, not shown)\n",
+        cordial_logf(CORDIAL_LOG_INFO, "roblox", "signed up (%zu bytes, not shown)",
                 s ? s->length() : 0u);
     }
     static void onGameStreamingStatusChanged(ENV*, Object*, std::shared_ptr<String> s) {
-        fprintf(stderr, "[roblox] game streaming status: %s\n", s ? s->c_str() : "");
+        cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "game streaming status: %s", s ? s->c_str() : "");
     }
     static void onScreenshotReady(ENV*, Object*, std::shared_ptr<String> s) {
-        fprintf(stderr, "[roblox] screenshot ready: %s\n", s ? s->c_str() : "");
+        cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "screenshot ready: %s", s ? s->c_str() : "");
     }
     static void onMotionEventListening(ENV*, Object*, std::shared_ptr<String> s) {
-        fprintf(stderr, "[roblox] motion event listening: %s\n", s ? s->c_str() : "");
+        cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "motion event listening: %s", s ? s->c_str() : "");
     }
     static void onExperienceStop(ENV*, Object*, jdouble seconds) {
-        fprintf(stderr, "[roblox] experience stop (%.3f s)\n",
+        cordial_logf(CORDIAL_LOG_INFO, "roblox", "experience stop (%.3f s)",
                 static_cast<double>(seconds));
     }
     static void setAppUpgradeStatus(ENV*, Object*, jint status, jint flags,
                                     std::shared_ptr<String> a, std::shared_ptr<String> b) {
-        fprintf(stderr, "[roblox] app upgrade status %d/%d %s %s\n",
+        cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "app upgrade status %d/%d %s %s",
                 static_cast<int>(status), static_cast<int>(flags),
                 a ? a->c_str() : "", b ? b->c_str() : "");
     }
@@ -1477,7 +1477,7 @@ public:
             // Reporting zero would be the lie that is suspected of causing this
             // in the first place, so say nothing is known by failing loudly in
             // the log rather than quietly claiming a full disk.
-            fprintf(stderr, "[roblox] getAllocatableBytes: statvfs failed\n");
+            cordial_logf(CORDIAL_LOG_WARN, "disk", "getAllocatableBytes: statvfs failed");
             return 0;
         }
         auto bytes = static_cast<jlong>(vfs.f_bavail) * static_cast<jlong>(vfs.f_frsize);
@@ -1740,9 +1740,9 @@ public:
                 if (parsed > 0.0f && parsed <= 8.0f) {
                     scale = parsed;
                 } else {
-                    fprintf(stderr,
-                            "[android] CORDIAL_DPI_SCALE=%s is not a scale between 0 and 8;"
-                            " using 1.0\n", v);
+                    cordial_logf(CORDIAL_LOG_WARN, "display",
+                            "CORDIAL_DPI_SCALE=%s is not a scale between 0 and 8;"
+                            " using 1.0", v);
                 }
             }
             p->dpiScale = scale;
@@ -1842,8 +1842,8 @@ public:
         // be seen to agree; `CORDIAL_PLATFORM_NAME` shows up here too.
         const char* platform_name();  // native/android_classes.cpp
         std::string ua = build_user_agent();
-        fprintf(stderr,
-                "[cordial] device identity: %s (isTablet=%s, platform=%s, User-Agent: %s)\n",
+        cordial_logf(CORDIAL_LOG_INFO, "startup",
+                "device identity: %s (isTablet=%s, platform=%s, User-Agent: %s)",
                 device_identity_label(),
                 device_identity() == DeviceIdentity::AndroidTablet ? "true" : "false",
                 platform_name(), ua.c_str());
@@ -1962,7 +1962,7 @@ public:
         p->appUserId = identity_user_id();
         p->isUnder13 = identity_is_under13();
         p->membershipType = identity_membership_type();
-        fprintf(stderr, "[cordial] app start as %s\n",
+        cordial_logf(CORDIAL_LOG_INFO, "startup", "app start as %s",
                 identity_known() ? "a signed-in user" : "nobody signed in");
         p->vrContext = AndroidActivity::Create(env);
         to_jni(env, p);
@@ -2035,7 +2035,7 @@ public:
     jint joinRequestType = 0;
     jboolean isUnder13 = false;
 
-#define READ(name) fprintf(stderr, "[cordial] StartGameParams read: %s\n", #name)
+#define READ(name) cordial_logf(CORDIAL_LOG_DEBUG, "startup", "StartGameParams read: %s", #name)
     std::shared_ptr<String> get_accessCode(ENV*) { READ(accessCode); return accessCode; }
     std::shared_ptr<String> get_callId(ENV*) { READ(callId); return callId; }
     std::shared_ptr<String> get_eventId(ENV*) { READ(eventId); return eventId; }
@@ -2840,10 +2840,9 @@ bool host_has_touchscreen() {
     // got as far as looking" are different runs and both report false.
     static std::once_flag said;
     std::call_once(said, [reported] {
-        printf("[android] host touchscreen: %s (%s)\n", reported > 0 ? "yes" : "no",
+        cordial_logf(CORDIAL_LOG_INFO, "input", "host touchscreen: %s (%s)", reported > 0 ? "yes" : "no",
                reported < 0 ? "no display backend reported a seat"
                             : "reported by the display backend");
-        fflush(stdout);
     });
     return reported > 0;
 }

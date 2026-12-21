@@ -103,6 +103,7 @@
 #include <vector>
 
 #include "aaudio.h"
+#include "cordial_log.h"
 #include "pipewire_backend.h"
 
 namespace cordial {
@@ -437,9 +438,9 @@ public:
         static bool announced = false;
         if (!announced) {
             announced = true;
-            std::fprintf(stderr,
-                "I/Cordial-Audio           AudioManager.getDevices(0x%X) called by the engine; "
-                "answering with %zu of %zu PipeWire device(s), default first.\n",
+            cordial_logf(CORDIAL_LOG_DEBUG, "audio",
+                "AudioManager.getDevices(0x%X) called by the engine; "
+                "answering with %zu of %zu PipeWire device(s), default first.",
                 flags, chosen.size(), devices.size());
         }
         return out;
@@ -458,9 +459,9 @@ public:
         static bool announced = false;
         if (!announced) {
             announced = true;
-            std::fprintf(stderr,
-                "I/Cordial-Audio           AudioManager.getCommunicationDevice called by the "
-                "engine.\n");
+            cordial_logf(CORDIAL_LOG_DEBUG, "audio",
+                "AudioManager.getCommunicationDevice called by the "
+                "engine.");
         }
         for (const audio::DeviceInfo& d : audio::enumerate_devices()) {
             if (d.is_source && d.is_default) return make_device_info(d);
@@ -544,9 +545,9 @@ public:
         // recorder that could go on to open the microphone, and a log that
         // shows one of them and hides the rest is a log nobody can count with.
         // Constructing one opens nothing; only `startRecording` does.
-        std::fprintf(stderr,
-            "I/Cordial-Audio           android.media.AudioRecord constructed (%d Hz, "
-            "channelConfig 0x%X, format %d); no capture stream until startRecording.\n",
+        cordial_logf(CORDIAL_LOG_DEBUG, "audio",
+            "android.media.AudioRecord constructed (%d Hz, "
+            "channelConfig 0x%X, format %d); no capture stream until startRecording.",
             sampleRateInHz, channelConfig, audioFormat);
         r->sampleRate = sampleRateInHz > 0 ? sampleRateInHz : DEFAULT_SAMPLE_RATE;
         r->channelCount = channelConfig == 0x0c ? 2 : 1;
@@ -555,10 +556,10 @@ public:
             // Reported now, at construction, rather than by producing silence
             // later. `getState()` staying UNINITIALIZED is how AudioRecord
             // says this, and every caller checks it before recording.
-            std::fprintf(stderr,
-                "E/Cordial-Audio           AudioRecord asked for encoding %d; only "
+            cordial_logf(CORDIAL_LOG_ERROR, "audio",
+                "AudioRecord asked for encoding %d; only "
                 "ENCODING_PCM_16BIT (2) is supported, so this recorder reports "
-                "STATE_UNINITIALIZED and will not open the microphone.\n", audioFormat);
+                "STATE_UNINITIALIZED and will not open the microphone.", audioFormat);
             r->sampleRate = 0; // makes getState() report UNINITIALIZED, below
         }
         return r;
@@ -618,10 +619,10 @@ public:
             // behind it is the "stub that lies" this project keeps finding the
             // cost of: the caller would sit reading zero bytes forever with
             // nothing to explain why.
-            std::fprintf(stderr,
-                "E/Cordial-Audio           AudioRecord.startRecording could not open a "
+            cordial_logf(CORDIAL_LOG_ERROR, "audio",
+                "AudioRecord.startRecording could not open a "
                 "capture stream; staying stopped rather than reporting a recording that "
-                "is not happening.\n");
+                "is not happening.");
             return;
         }
         r->recordState.store(RECORDSTATE_RECORDING);
@@ -804,10 +805,10 @@ public:
         static bool said = false;
         if (!said) {
             said = true;
-            std::fprintf(stderr,
-                "I/Cordial-Audio           WebRtcAudioManager.init reports %s: WebRtcAudioTrack "
+            cordial_logf(CORDIAL_LOG_DEBUG, "audio",
+                "WebRtcAudioManager.init reports %s: WebRtcAudioTrack "
                 "implements the downlink and WebRtcAudioRecord implements the uplink, so a voice "
-                "session can both send and receive.\n", cached ? "success" : "failure");
+                "session can both send and receive.", cached ? "success" : "failure");
         }
         return cached;
     }
@@ -937,10 +938,10 @@ bool cache_audio_parameters(ENV* env, Object* self, jlong native_audio_manager) 
     void* fn = find_registered_native(env, "org/webrtc/voiceengine/WebRtcAudioManager",
                                        "nativeCacheAudioParameters");
     if (!fn) {
-        std::fprintf(stderr,
-            "W/Cordial-Audio           WebRtcAudioManager.init: nativeCacheAudioParameters was "
+        cordial_logf(CORDIAL_LOG_WARN, "audio",
+            "WebRtcAudioManager.init: nativeCacheAudioParameters was "
             "never registered by the engine; its own audio device module will not have these "
-            "figures cached, and init() is told so rather than reporting success anyway.\n");
+            "figures cached, and init() is told so rather than reporting success anyway.");
         return false;
     }
     using CacheFn = void (*)(JNIEnv*, jobject, jint, jint, jint, jboolean, jboolean, jboolean,
@@ -1067,9 +1068,9 @@ public:
     static jint initRecording(ENV* env, Object* self, jint sample_rate, jint num_channels) {
         auto* r = as(self);
         if (!r || sample_rate <= 0 || num_channels <= 0) {
-            std::fprintf(stderr,
-                "E/Cordial-Audio           WebRtcAudioRecord.initRecording(%d Hz, %d ch): "
-                "refusing an impossible format.\n", sample_rate, num_channels);
+            cordial_logf(CORDIAL_LOG_ERROR, "audio",
+                "WebRtcAudioRecord.initRecording(%d Hz, %d ch): "
+                "refusing an impossible format.", sample_rate, num_channels);
             return -1;
         }
         // Below this point, a live `recording` means `run_pump` may right now
@@ -1082,21 +1083,21 @@ public:
         // time without an intervening `stopRecording`; there is nothing here
         // to migrate a running recording onto a new format, only a refusal.
         if (r->recording.load()) {
-            std::fprintf(stderr,
-                "E/Cordial-Audio           WebRtcAudioRecord.initRecording(%d Hz, %d ch): called "
+            cordial_logf(CORDIAL_LOG_ERROR, "audio",
+                "WebRtcAudioRecord.initRecording(%d Hz, %d ch): called "
                 "while already recording; reallocating recordBuffer now would free memory the "
-                "pump thread may be reading, so refusing rather than risking a use-after-free.\n",
+                "pump thread may be reading, so refusing rather than risking a use-after-free.",
                 sample_rate, num_channels);
             return -1;
         }
         void* cache_fn = find_registered_native(
             env, "org/webrtc/voiceengine/WebRtcAudioRecord", "nativeCacheDirectBufferAddress");
         if (!cache_fn) {
-            std::fprintf(stderr,
-                "E/Cordial-Audio           WebRtcAudioRecord.initRecording: "
+            cordial_logf(CORDIAL_LOG_ERROR, "audio",
+                "WebRtcAudioRecord.initRecording: "
                 "nativeCacheDirectBufferAddress was never registered by the engine, so there is "
                 "nobody on the other end of a buffer this would hand over; refusing rather than "
-                "opening a microphone nothing will ever read from.\n");
+                "opening a microphone nothing will ever read from.");
             return -1;
         }
         r->sampleRate = static_cast<uint32_t>(sample_rate);
@@ -1117,9 +1118,9 @@ public:
         using CacheFn = void (*)(JNIEnv*, jobject, jobject, jlong);
         reinterpret_cast<CacheFn>(cache_fn)(jni, thiz, jbuf, r->nativeAudioRecord);
 
-        std::fprintf(stderr,
-            "I/Cordial-Audio           WebRtcAudioRecord.initRecording(%d Hz, %d ch): %u byte "
-            "buffer cached with the engine; no capture stream until startRecording.\n",
+        cordial_logf(CORDIAL_LOG_DEBUG, "audio",
+            "WebRtcAudioRecord.initRecording(%d Hz, %d ch): %u byte "
+            "buffer cached with the engine; no capture stream until startRecording.",
             sample_rate, num_channels, r->bufferBytes);
         return static_cast<jint>(r->bufferBytes);
     }
@@ -1131,19 +1132,19 @@ public:
     static jboolean startRecording(ENV* env, Object* self) {
         auto* r = as(self);
         if (!r || !r->recordBuffer) {
-            std::fprintf(stderr,
-                "W/Cordial-Audio           WebRtcAudioRecord.startRecording called before a "
-                "successful initRecording; refusing.\n");
+            cordial_logf(CORDIAL_LOG_WARN, "audio",
+                "WebRtcAudioRecord.startRecording called before a "
+                "successful initRecording; refusing.");
             return false;
         }
         if (r->recording.load()) return true;
         void* data_fn = find_registered_native(
             env, "org/webrtc/voiceengine/WebRtcAudioRecord", "nativeDataIsRecorded");
         if (!data_fn) {
-            std::fprintf(stderr,
-                "E/Cordial-Audio           WebRtcAudioRecord.startRecording: nativeDataIsRecorded "
+            cordial_logf(CORDIAL_LOG_ERROR, "audio",
+                "WebRtcAudioRecord.startRecording: nativeDataIsRecorded "
                 "was never registered by the engine; there is nowhere to deliver samples, so "
-                "refusing rather than opening a microphone that would record into nothing.\n");
+                "refusing rather than opening a microphone that would record into nothing.");
             return false;
         }
         // Read at the moment recording starts rather than cached, so
@@ -1152,10 +1153,10 @@ public:
         // reasoning `AudioRecord::startRecording` above already applies.
         r->targetNode = source_node_name_for_recording();
         if (!r->capture.open(r->sampleRate, r->channels, r->targetNode)) {
-            std::fprintf(stderr,
-                "E/Cordial-Audio           WebRtcAudioRecord.startRecording could not open a "
+            cordial_logf(CORDIAL_LOG_ERROR, "audio",
+                "WebRtcAudioRecord.startRecording could not open a "
                 "capture stream; staying stopped rather than reporting a recording that is not "
-                "happening.\n");
+                "happening.");
             return false;
         }
         r->recording.store(true);
@@ -1164,9 +1165,9 @@ public:
         // object it reads `recordBuffer`/`nativeAudioRecord` off.
         auto self_ref = std::static_pointer_cast<WebRtcAudioRecord>(r->shared_from_this());
         r->pump = std::thread([self_ref, data_fn] { self_ref->run_pump(data_fn); });
-        std::fprintf(stderr,
-            "I/Cordial-Audio           WebRtcAudioRecord.startRecording: microphone opened at "
-            "%u Hz, %u channel(s).\n", r->sampleRate, r->channels);
+        cordial_logf(CORDIAL_LOG_INFO, "audio",
+            "WebRtcAudioRecord.startRecording: microphone opened at "
+            "%u Hz, %u channel(s).", r->sampleRate, r->channels);
         return true;
     }
 
@@ -1249,8 +1250,8 @@ public:
         if (pump.joinable()) pump.join();
         capture.close(); // idempotent; covers a stop before any start
         if (was_recording) {
-            std::fprintf(stderr,
-                "I/Cordial-Audio           WebRtcAudioRecord: microphone closed.\n");
+            cordial_logf(CORDIAL_LOG_INFO, "audio",
+                "WebRtcAudioRecord: microphone closed.");
         }
     }
 
@@ -1297,9 +1298,9 @@ private:
         // it for the identical problem on the playback side.
         auto* thread_env = cordial::process_env();
         if (!thread_env) {
-            std::fprintf(stderr,
-                "E/Cordial-Audio           WebRtcAudioRecord pump: could not attach to the "
-                "process JavaVM; recording stops here.\n");
+            cordial_logf(CORDIAL_LOG_ERROR, "audio",
+                "WebRtcAudioRecord pump: could not attach to the "
+                "process JavaVM; recording stops here.");
             return; // `closer` clears `recording` and closes `capture` here.
         }
         JNIEnv* jni = thread_env->GetJNIEnv();
@@ -1452,19 +1453,19 @@ public:
                              jdouble buffer_size_factor) {
         auto* t = as(self);
         if (!t || sample_rate <= 0 || num_channels <= 0) {
-            std::fprintf(stderr,
-                "E/Cordial-Audio           WebRtcAudioTrack.initPlayout(%d Hz, %d ch): refusing "
-                "an impossible format.\n", sample_rate, num_channels);
+            cordial_logf(CORDIAL_LOG_ERROR, "audio",
+                "WebRtcAudioTrack.initPlayout(%d Hz, %d ch): refusing "
+                "an impossible format.", sample_rate, num_channels);
             return -1;
         }
         void* cache_fn = find_registered_native(
             env, "org/webrtc/voiceengine/WebRtcAudioTrack", "nativeCacheDirectBufferAddress");
         if (!cache_fn) {
-            std::fprintf(stderr,
-                "E/Cordial-Audio           WebRtcAudioTrack.initPlayout: "
+            cordial_logf(CORDIAL_LOG_ERROR, "audio",
+                "WebRtcAudioTrack.initPlayout: "
                 "nativeCacheDirectBufferAddress was never registered by the engine, so there is "
                 "nobody on the other end of a buffer this would hand over; refusing rather than "
-                "caching one nothing will ever fill.\n");
+                "caching one nothing will ever fill.");
             return -1;
         }
         t->sampleRate = static_cast<uint32_t>(sample_rate);
@@ -1487,9 +1488,9 @@ public:
         using CacheFn = void (*)(JNIEnv*, jobject, jobject, jlong);
         reinterpret_cast<CacheFn>(cache_fn)(jni, thiz, jbuf, t->nativeAudioTrack);
 
-        std::fprintf(stderr,
-            "I/Cordial-Audio           WebRtcAudioTrack.initPlayout(%d Hz, %d ch, factor=%.2f): "
-            "%u byte buffer cached with the engine.\n", sample_rate, num_channels, factor,
+        cordial_logf(CORDIAL_LOG_DEBUG, "audio",
+            "WebRtcAudioTrack.initPlayout(%d Hz, %d ch, factor=%.2f): "
+            "%u byte buffer cached with the engine.", sample_rate, num_channels, factor,
             t->bufferBytes);
         return static_cast<jint>(t->bufferBytes);
     }
@@ -1502,27 +1503,27 @@ public:
     static jboolean startPlayout(ENV* env, Object* self) {
         auto* t = as(self);
         if (!t || !t->playoutBuffer) {
-            std::fprintf(stderr,
-                "W/Cordial-Audio           WebRtcAudioTrack.startPlayout called before a "
-                "successful initPlayout; refusing.\n");
+            cordial_logf(CORDIAL_LOG_WARN, "audio",
+                "WebRtcAudioTrack.startPlayout called before a "
+                "successful initPlayout; refusing.");
             return false;
         }
         if (t->playing.load()) return true;
         void* pull_fn = find_registered_native(
             env, "org/webrtc/voiceengine/WebRtcAudioTrack", "nativeGetPlayoutData");
         if (!pull_fn) {
-            std::fprintf(stderr,
-                "E/Cordial-Audio           WebRtcAudioTrack.startPlayout: nativeGetPlayoutData "
+            cordial_logf(CORDIAL_LOG_ERROR, "audio",
+                "WebRtcAudioTrack.startPlayout: nativeGetPlayoutData "
                 "was never registered by the engine; there is nothing to pull data from, so "
-                "refusing rather than opening a stream that would play silence forever.\n");
+                "refusing rather than opening a stream that would play silence forever.");
             return false;
         }
         if (!t->stream.open(t->sampleRate, t->channels, /*bits_per_sample=*/16,
                             /*container_bits=*/16, /*big_endian=*/false,
                             /*max_pending_buffers=*/4, audio::configured_output_device())) {
-            std::fprintf(stderr,
-                "E/Cordial-Audio           WebRtcAudioTrack.startPlayout: PipeWire refused a "
-                "%u Hz, %u channel S16 stream.\n", t->sampleRate, t->channels);
+            cordial_logf(CORDIAL_LOG_ERROR, "audio",
+                "WebRtcAudioTrack.startPlayout: PipeWire refused a "
+                "%u Hz, %u channel S16 stream.", t->sampleRate, t->channels);
             return false;
         }
         t->stream.set_drain_callback(&WebRtcAudioTrack::drained, t);
@@ -1539,9 +1540,9 @@ public:
         // explicit `Destroy()` this file controls the timing of.
         auto self_ref = std::static_pointer_cast<WebRtcAudioTrack>(t->shared_from_this());
         t->pump = std::thread([self_ref, pull_fn] { self_ref->run_pump(pull_fn); });
-        std::fprintf(stderr,
-            "I/Cordial-Audio           WebRtcAudioTrack.startPlayout: pulling playout data at "
-            "%u Hz, %u channel(s).\n", t->sampleRate, t->channels);
+        cordial_logf(CORDIAL_LOG_DEBUG, "audio",
+            "WebRtcAudioTrack.startPlayout: pulling playout data at "
+            "%u Hz, %u channel(s).", t->sampleRate, t->channels);
         return true;
     }
 
@@ -1662,7 +1663,7 @@ public:
             std::lock_guard<std::mutex> guard(lock_);
             owned_.clear();
         }
-        std::fprintf(stderr, "I/Cordial-Audio           WebRtcAudioTrack: playout stream closed.\n");
+        cordial_logf(CORDIAL_LOG_DEBUG, "audio", "WebRtcAudioTrack: playout stream closed.");
     }
 
     ~WebRtcAudioTrack() { stop(); }
@@ -1709,9 +1710,9 @@ private:
                     std::lock_guard<std::mutex> guard(self->lock_);
                     self->owned_.clear();
                 }
-                std::fprintf(stderr,
-                    "I/Cordial-Audio           WebRtcAudioTrack: playout stream closed (pump "
-                    "exited without stop() -- see run_pump's own comment).\n");
+                cordial_logf(CORDIAL_LOG_DEBUG, "audio",
+                    "WebRtcAudioTrack: playout stream closed (pump "
+                    "exited without stop() -- see run_pump's own comment).");
             }
         } closer{this};
 
@@ -1722,9 +1723,9 @@ private:
         // `GetEnv` for exactly this situation.
         auto* thread_env = cordial::process_env();
         if (!thread_env) {
-            std::fprintf(stderr,
-                "E/Cordial-Audio           WebRtcAudioTrack pump: could not attach to the "
-                "process JavaVM; playout stops here.\n");
+            cordial_logf(CORDIAL_LOG_ERROR, "audio",
+                "WebRtcAudioTrack pump: could not attach to the "
+                "process JavaVM; playout stops here.");
             return; // `closer` clears `open_`/`playing` and closes `stream` here.
         }
         JNIEnv* jni = thread_env->GetJNIEnv();
@@ -1762,9 +1763,9 @@ private:
             } else {
                 const uint64_t n = ++dropped;
                 if ((n & (n - 1)) == 0) {
-                    std::fprintf(stderr,
-                        "W/Cordial-Audio           WebRtcAudioTrack pump: no room after 500 ms, "
-                        "dropped %llu buffer(s) so far -- the playback stream is not draining.\n",
+                    cordial_logf(CORDIAL_LOG_WARN, "audio",
+                        "WebRtcAudioTrack pump: no room after 500 ms, "
+                        "dropped %llu buffer(s) so far -- the playback stream is not draining.",
                         static_cast<unsigned long long>(n));
                 }
             }
@@ -1805,19 +1806,19 @@ private:
 void audio_selftest() {
     if (!std::getenv("CORDIAL_AUDIO_SELFTEST")) return;
     std::vector<audio::DeviceInfo> devices = audio::enumerate_devices();
-    std::fprintf(stderr,
-        "I/Cordial-Audio           selftest: PipeWire reports %zu audio device(s).\n",
+    cordial_logf(CORDIAL_LOG_INFO, "audio",
+        "selftest: PipeWire reports %zu audio device(s).",
         devices.size());
     for (const audio::DeviceInfo& d : devices) {
         auto info = make_device_info(d);
-        std::fprintf(stderr,
-            "I/Cordial-Audio           selftest:   id=%d %s%s type=%d productName='%s'\n",
+        cordial_logf(CORDIAL_LOG_INFO, "audio",
+            "selftest:   id=%d %s%s type=%d productName='%s'",
             info->id, d.is_source ? "input " : "output", d.is_default ? " (host default)" : "",
             info->type, info->productName.c_str());
     }
-    std::fprintf(stderr,
-        "I/Cordial-Audio           selftest: capture streams open = %u (must be 0: listing "
-        "microphones does not use one).\n", audio::active_capture_streams());
+    cordial_logf(CORDIAL_LOG_INFO, "audio",
+        "selftest: capture streams open = %u (must be 0: listing "
+        "microphones does not use one).", audio::active_capture_streams());
 }
 
 
@@ -1917,12 +1918,12 @@ public:
     static jboolean supportsAAudio(jnivm::ENV*, jnivm::Class*) {
         if (!cordial_audio_backend_is_aaudio()) return JNI_FALSE;
         if (!audio::host_backend_available()) {
-            std::fprintf(stderr,
-                "W/Cordial-FMOD            AAudio is selected but no PipeWire session is "
+            cordial_logf(CORDIAL_LOG_WARN, "audio",
+                "AAudio is selected but no PipeWire session is "
                 "reachable; answering supportsAAudio() false so FMOD keeps its "
                 "AudioDevice fallback. Claiming AAudio here would cost all audio, not just "
                 "the low-latency path -- FMOD does not fall back once a stream it opened "
-                "through AAudio refuses.\n");
+                "through AAudio refuses.");
             return JNI_FALSE;
         }
         return JNI_TRUE;
@@ -1966,16 +1967,16 @@ public:
     /// than as the mechanism: if a future build passes them in another order,
     /// this refuses instead of opening a stream at 2 Hz.
     jboolean init(jnivm::ENV*, jint channels, jint rate, jint buffer_frames, jint buffer_count) {
-        std::fprintf(stderr,
-            "I/Cordial-FMOD            AudioDevice.init(channels=%d, rate=%d, frames=%d, "
-            "buffers=%d)\n", channels, rate, buffer_frames, buffer_count);
+        cordial_logf(CORDIAL_LOG_DEBUG, "audio",
+            "AudioDevice.init(channels=%d, rate=%d, frames=%d, "
+            "buffers=%d)", channels, rate, buffer_frames, buffer_count);
 
         if (rate < 8000 || rate > 192000 || channels < 1 || channels > 8) {
-            std::fprintf(stderr,
-                "E/Cordial-FMOD            AudioDevice.init: refusing (channels=%d, rate=%d). "
+            cordial_logf(CORDIAL_LOG_ERROR, "audio",
+                "AudioDevice.init: refusing (channels=%d, rate=%d). "
                 "The argument order measured on 2026-08-06 was (channels, rate, frames, "
                 "buffers); this build appears to pass something else. Reporting failure rather "
-                "than opening a stream at a guessed format.\n", channels, rate);
+                "than opening a stream at a guessed format.", channels, rate);
             return JNI_FALSE;
         }
 
@@ -2004,9 +2005,9 @@ public:
         // the session's own default sink, followed live.
         if (!stream_.open(static_cast<uint32_t>(rate), static_cast<uint32_t>(channels),
                           16, 16, false, depth, audio::configured_output_device())) {
-            std::fprintf(stderr,
-                "E/Cordial-FMOD            AudioDevice.init: PipeWire refused a %d Hz, %d "
-                "channel S16 stream; reporting failure to FMOD.\n", rate, channels);
+            cordial_logf(CORDIAL_LOG_ERROR, "audio",
+                "AudioDevice.init: PipeWire refused a %d Hz, %d "
+                "channel S16 stream; reporting failure to FMOD.", rate, channels);
             return JNI_FALSE;
         }
         // Registered before the stream is activated, so there is no window in
@@ -2020,9 +2021,9 @@ public:
         std::lock_guard<std::mutex> guard(lock_);
         pending_depth_ = depth;
         open_ = true;
-        std::fprintf(stderr,
-            "I/Cordial-FMOD            AudioDevice.init: PipeWire playback open at %d Hz, %d "
-            "channel(s), S16.\n", rate, channels);
+        cordial_logf(CORDIAL_LOG_DEBUG, "audio",
+            "AudioDevice.init: PipeWire playback open at %d Hz, %d "
+            "channel(s), S16.", rate, channels);
         return JNI_TRUE;
     }
 
@@ -2061,9 +2062,9 @@ public:
                 static std::atomic<uint64_t> dropped{0};
                 const uint64_t n_dropped = ++dropped;
                 if ((n_dropped & (n_dropped - 1)) == 0) {
-                    std::fprintf(stderr,
-                        "W/Cordial-FMOD            AudioDevice.write: no room after 500 ms, "
-                        "dropped %llu buffer(s) so far — the playback stream is not draining.\n",
+                    cordial_logf(CORDIAL_LOG_WARN, "audio",
+                        "AudioDevice.write: no room after 500 ms, "
+                        "dropped %llu buffer(s) so far — the playback stream is not draining.",
                         static_cast<unsigned long long>(n_dropped));
                 }
                 return;
@@ -2127,7 +2128,7 @@ public:
             std::lock_guard<std::mutex> guard(lock_);
             owned_.clear();
         }
-        std::fprintf(stderr, "I/Cordial-FMOD            AudioDevice.close: playback stream closed.\n");
+        cordial_logf(CORDIAL_LOG_DEBUG, "audio", "AudioDevice.close: playback stream closed.");
     }
 
     static void Register(jnivm::ENV* env) {
