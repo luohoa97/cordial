@@ -161,7 +161,7 @@ pub fn machine(inputs: &Inputs) -> Vec<Check> {
     if inputs.gamemode {
         out.push(gamemode(bus.as_ref()));
     }
-    out.push(browser_handler());
+    out.push(browser_handler(env.in_flatpak));
     out.push(deno());
     out.extend(disk());
     out.push(profile_locks(&profile::list(), profile::is_held));
@@ -882,9 +882,10 @@ pub fn keyring(bus: Option<&zbus::blocking::Connection>) -> Check {
             "Your sign-in will be kept in a plain file, and notifications and GameMode will not work. \
              Run Cordial from inside your desktop session.",
         ),
-        Some(bus) if bus_has(bus, "org.freedesktop.secrets") => {
-            check(Level::Ok, "a keyring (Secret Service) is available for your sign-in", "")
-        }
+        Some(bus) if bus_has(bus, "org.freedesktop.secrets") => keyring_check(
+            &std::env::var(crate::secrets::SETTING).unwrap_or_default(),
+            crate::secrets::usable,
+        ),
         Some(_) => check(
             Level::Warn,
             "no keyring (Secret Service) in this session",
@@ -892,6 +893,36 @@ pub fn keyring(bus: Option<&zbus::blocking::Connection>) -> Check {
              gnome-keyring or KeePassXC's Secret Service if you want it in a keyring.",
         ),
     }
+}
+
+/// A service on the bus is not a keyring Cordial can use: with automatic login
+/// the collection stays locked and the session goes to a file, while this line
+/// said "available". `usable` reads `Locked` and never unlocks, so it cannot
+/// raise a prompt, and it gives up after two seconds.
+fn keyring_check(requested: &str, usable: impl FnOnce() -> Result<(), String>) -> Check {
+    if !matches!(requested, "" | "auto" | "keyring") {
+        return check(
+            Level::Info,
+            "your sign-in is kept in a plain file, because CORDIAL_SECRET_STORE asks for that",
+            "",
+        );
+    }
+    let Err(why) = usable() else {
+        return check(Level::Ok, "a keyring (Secret Service) is available for your sign-in", "");
+    };
+    let until = if requested == "keyring" {
+        "CORDIAL_SECRET_STORE=keyring, so your sign-in is not saved until the keyring can be used."
+    } else {
+        "Your sign-in is kept in a 0600 file in the profile until the keyring can be used."
+    };
+    check(
+        Level::Warn,
+        format!("the keyring cannot be used: {why}"),
+        format!(
+            "{until}\nIf it is locked, unlock it in your keyring manager (Seahorse, KWalletManager or \
+             KeePassXC). With automatic login it stays locked until you do."
+        ),
+    )
 }
 
 pub fn gamemode(bus: Option<&zbus::blocking::Connection>) -> Check {
@@ -913,7 +944,7 @@ pub fn gamemode(bus: Option<&zbus::blocking::Connection>) -> Check {
 ///
 /// `xdg-mime` when it is installed, since it knows each desktop's own lookup
 /// order; otherwise the user's `mimeapps.list`.
-fn browser_handler() -> Check {
+fn browser_handler(in_flatpak: bool) -> Check {
     let answer = std::process::Command::new("xdg-mime")
         .args(["query", "default", "x-scheme-handler/roblox-player"])
         .output()
@@ -921,10 +952,21 @@ fn browser_handler() -> Check {
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
         .or_else(|| user_default("x-scheme-handler/roblox-player"));
-    handler_check(answer.as_deref())
+    handler_check(in_flatpak, answer.as_deref())
 }
 
-fn handler_check(answer: Option<&str>) -> Check {
+fn handler_check(in_flatpak: bool, answer: Option<&str>) -> Check {
+    // The sandbox has its own config directory and no view of the host's
+    // mimeapps.list, so any answer from in here would be about the sandbox.
+    if in_flatpak {
+        return check(
+            Level::Info,
+            "the website's Play button cannot be checked from inside the Flatpak sandbox",
+            "On the host, `xdg-mime query default x-scheme-handler/roblox-player` shows what it opens, and \
+             `xdg-mime default io.github.luohoa97.Cordial.desktop x-scheme-handler/roblox-player \
+             x-scheme-handler/roblox` sets it to Cordial.",
+        );
+    }
     const FIX: &str = "Installing Cordial from a package registers it. From a source build, copy \
                        packaging/io.github.luohoa97.Cordial.desktop to ~/.local/share/applications/ and run \
                        `xdg-mime default io.github.luohoa97.Cordial.desktop x-scheme-handler/roblox-player x-scheme-handler/roblox`.";
@@ -1568,12 +1610,32 @@ mod tests {
         assert_eq!(default_in(text, "x-scheme-handler/roblox-player").as_deref(), Some("b.desktop"));
         assert_eq!(default_in(text, "x-scheme-handler/roblox"), None);
 
-        assert_eq!(handler_check(Some(DESKTOP_ID)).level, Level::Ok);
-        let other = handler_check(Some("org.vinegarhq.Sober.desktop"));
+        assert_eq!(handler_check(false, Some(DESKTOP_ID)).level, Level::Ok);
+        let other = handler_check(false, Some("org.vinegarhq.Sober.desktop"));
         assert_eq!(other.level, Level::Warn);
         assert!(other.what.contains("Sober"), "{other:?}");
-        assert_eq!(handler_check(None).level, Level::Warn);
-        assert_eq!(handler_check(Some("")).level, Level::Warn);
+        assert_eq!(handler_check(false, None).level, Level::Warn);
+        assert_eq!(handler_check(false, Some("")).level, Level::Warn);
+    }
+
+    #[test]
+    fn a_flatpak_is_not_told_that_nothing_opens_the_play_button() {
+        let c = handler_check(true, None);
+        assert_eq!(c.level, Level::Info, "{c:?}");
+        assert!(c.fix.contains("xdg-mime default io.github.luohoa97.Cordial.desktop"), "{c:?}");
+    }
+
+    #[test]
+    fn a_locked_keyring_is_a_warning_that_names_the_file() {
+        let locked = || Err("the desktop keyring is locked".to_string());
+        let c = keyring_check("", locked);
+        assert_eq!(c.level, Level::Warn, "{c:?}");
+        assert!(c.what.contains("locked") && c.fix.contains("0600 file"), "{c:?}");
+        let strict = keyring_check("keyring", locked);
+        assert!(strict.fix.contains("not saved") && !strict.fix.contains("0600"), "{strict:?}");
+        assert_eq!(keyring_check("auto", || Ok(())).level, Level::Ok);
+        // Asked for the file: say so, and do not ask the bus anything.
+        assert_eq!(keyring_check("file", || panic!("probed")).level, Level::Info);
     }
 
     #[test]
