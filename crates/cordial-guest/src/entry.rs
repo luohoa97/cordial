@@ -157,6 +157,10 @@ extern "C" fn cg_host_entry_dispatch(index: u64, regs: *mut EntryRegs) {
             for c in last_fault_context() {
                 eprintln!("  guest pc {:#x} lr {:#x} sp {:#x} frames {:x?}", c.pc, c.lr, c.sp, c.frames);
             }
+            // Which stubs ran last: a wild PC is usually a pointer one of
+            // them handed back, a null from dlsym or a JNI lookup.
+            eprintln!("cordial-guest: last stub calls on this thread, oldest first:");
+            crate::jit::dump_svc_ring(&rt);
             std::process::abort();
         }
     }
