@@ -3,9 +3,11 @@
 //!
 //! The archive came over the network and its signature has not been checked yet
 //! when it is unpacked, so the entry names are treated as hostile: absolute
-//! paths, `..` and a symlink that points out of the tree are refused, not
-//! normalised. A `.app` legitimately contains symlinks (framework versions), so
-//! they are created, but only when their target stays inside the bundle.
+//! paths, `..`, a symlink that points out of the tree and a name that passes
+//! through a symlink the archive already made are refused, not normalised. A
+//! `.app` may contain symlinks (framework versions), so they are created, but
+//! only when their target stays inside the bundle. Roblox's own Player archive
+//! had none when this was checked (2026-12-21, 2,978 files).
 
 use std::fmt;
 use std::io;
@@ -67,6 +69,23 @@ fn link_stays_inside(link: &Path, target: &Path) -> bool {
     true
 }
 
+/// Whether any part of `rel` under `root` is already a symlink.
+///
+/// [`link_stays_inside`] counts depth by name, and that is only true while
+/// every directory on the way is a real one. Once the archive has made a link
+/// (`A.app/d -> .`), a later name can walk through it (`A.app/d/esc -> ../..`
+/// lands at `A.app/esc`, one level shallower than it counted) and a file under
+/// that lands outside `into`. A real bundle stores its files under their real
+/// directories and its links as links, so nothing legitimate is written through
+/// one.
+fn through_symlink(root: &Path, rel: &Path) -> bool {
+    let mut at = root.to_path_buf();
+    rel.components().any(|c| {
+        at.push(c);
+        at.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink())
+    })
+}
+
 /// Unpack `zip` into `into` and return the path of the single `.app` at its top.
 pub fn extract_app(zip: &Path, into: &Path) -> Result<PathBuf, ExtractError> {
     let mut archive = zip::ZipArchive::new(std::fs::File::open(zip)?).map_err(|e| ExtractError::Zip(e.to_string()))?;
@@ -76,7 +95,7 @@ pub fn extract_app(zip: &Path, into: &Path) -> Result<PathBuf, ExtractError> {
         let mut entry = archive.by_index(i).map_err(|e| ExtractError::Zip(e.to_string()))?;
         let name = entry.name().to_string();
         let rel = PathBuf::from(&name);
-        if !contained(&rel) {
+        if !contained(&rel) || through_symlink(into, &rel) {
             return Err(ExtractError::Escapes(name));
         }
         if let Some(Component::Normal(top)) = rel.components().next() {
@@ -181,6 +200,29 @@ mod tests {
             let _ = std::fs::remove_dir_all(p);
         }
         let _ = std::fs::remove_file(z);
+    }
+
+    #[test]
+    fn a_file_cannot_be_written_through_a_symlink_the_archive_made() {
+        // Each link passes the lexical check on its own: `d` points at its own
+        // directory, so `A.app/d/esc -> ../..` counts as depth 2 minus 2. On
+        // disk `A.app/d` is `A.app`, the link lands at `A.app/esc`, and `../..`
+        // from there is the parent of the extraction root.
+        let z = zip_of(&[
+            ("A.app/d", b".", 0o120755),
+            ("A.app/d/esc", b"../..", 0o120755),
+            ("A.app/esc/pwned", b"written outside", 0o100644),
+        ]);
+        let d = scratch("through-link");
+        let outside = d.parent().unwrap().join("pwned");
+        let _ = std::fs::remove_file(&outside);
+        let result = extract_app(&z, &d);
+        let escaped = outside.exists();
+        let _ = std::fs::remove_file(&outside);
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_file(z);
+        assert!(!escaped, "an entry was written to {}", outside.display());
+        assert!(matches!(result, Err(ExtractError::Escapes(_))), "{result:?}");
     }
 
     #[test]
