@@ -267,7 +267,7 @@ pub fn request_apply() {
 /// runs from here and a live request made before now is not repeated.
 pub fn start(hooks: Hooks) {
     if !enabled() {
-        println!("  [reapply] CORDIAL_NO_FLAG_REDELIVERY is set: overrides are not re-applied after the engine's settings refresh");
+        tracing::info!(target: "flags", "CORDIAL_NO_FLAG_REDELIVERY is set: overrides are not re-applied after the engine's settings refresh");
         return;
     }
     static STARTED: std::sync::Once = std::sync::Once::new();
@@ -311,20 +311,15 @@ fn run_once(reason: Reason, hooks: &Hooks) {
         Ok(Some(doc)) => doc,
         Ok(None) => return,
         Err(why) => {
-            println!("  [reapply] {}: not re-applied: {why}", reason.describe());
+            tracing::warn!(target: "flags", "{}: not re-applied: {why}", reason.describe());
             return;
         }
     };
     let t = Instant::now();
     let outcome = (hooks.call)(&doc.body);
     let call = t.elapsed();
-    let result = match outcome {
-        Ok(code) => format!("nativeInitClientSettings -> {code}"),
-        Err(e) => format!("nativeInitClientSettings failed: {e}"),
-    };
-    println!(
-        "  [reapply] {}: {result} ({} override(s), {} bytes; base {}, load {} ms, merge {} ms, call {} ms)",
-        reason.describe(),
+    let cost = format!(
+        "({} override(s), {} bytes; base {}, load {} ms, merge {} ms, call {} ms)",
         doc.overrides,
         doc.body.len(),
         doc.source,
@@ -332,6 +327,14 @@ fn run_once(reason: Reason, hooks: &Hooks) {
         doc.merge.as_millis(),
         call.as_millis(),
     );
+    match outcome {
+        Ok(code) => {
+            tracing::debug!(target: "flags", "re-applied {}: nativeInitClientSettings -> {code} {cost}", reason.describe())
+        }
+        Err(e) => {
+            tracing::warn!(target: "flags", "re-apply {}: nativeInitClientSettings failed: {e} {cost}", reason.describe())
+        }
+    }
 }
 
 #[cfg(test)]

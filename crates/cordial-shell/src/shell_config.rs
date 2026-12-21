@@ -815,7 +815,7 @@ fn load_file(path: &Path) -> ShellConfig {
     match serde_json::from_str(&text) {
         Ok(config) => config,
         Err(e) => {
-            println!("  shell: {} is not usable ({e}); using defaults", path.display());
+            tracing::warn!(target: "settings", "{} is not usable ({e}); using defaults", path.display());
             ShellConfig::default()
         }
     }

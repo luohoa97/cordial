@@ -296,8 +296,9 @@ fn type_override() -> Option<i32> {
         let v = std::env::var_os("CORDIAL_GAMEPAD_TYPE")?;
         let n = v.to_string_lossy().trim().parse().ok();
         if n.is_none() {
-            eprintln!(
-                "[cordial] CORDIAL_GAMEPAD_TYPE={} is not a number; ignoring it",
+            tracing::warn!(
+                target: "input::gamepad",
+                "CORDIAL_GAMEPAD_TYPE={} is not a number; ignoring it",
                 v.to_string_lossy()
             );
         }
@@ -745,8 +746,9 @@ fn axis_overrides() -> &'static [(usize, Option<i32>)] {
         match parse_axis_overrides(&spec.to_string_lossy()) {
             Ok(v) => v,
             Err(e) => {
-                eprintln!(
-                    "[cordial] CORDIAL_GAMEPAD_AXES={} ignored: {e}. It is abs=android pairs, \
+                tracing::warn!(
+                    target: "input::gamepad",
+                    "CORDIAL_GAMEPAD_AXES={} ignored: {e}. It is abs=android pairs, \
                      for example z=rz,rz=z; see docs/controllers.md",
                     spec.to_string_lossy()
                 );
@@ -769,8 +771,9 @@ fn read_layout(id: i32) -> Layout {
     // table was consulted.
     if let Some(ids) = read_device_id(id) {
         if let Some(quirk) = quirk_for(&ids) {
-            eprintln!(
-                "[cordial] gamepad: js{id} ({:04x}:{:04x}) matches {}; using its axes",
+            tracing::info!(
+                target: "input::gamepad",
+                "js{id} ({:04x}:{:04x}) matches {}; using its axes",
                 ids.vendor, ids.product, quirk.name
             );
         }
@@ -780,7 +783,7 @@ fn read_layout(id: i32) -> Layout {
         layout.remap_axis(from, to);
     }
     if !axis_overrides().is_empty() {
-        eprintln!("[cordial] gamepad: js{id}: CORDIAL_GAMEPAD_AXES applied");
+        tracing::info!(target: "input::gamepad", "js{id}: CORDIAL_GAMEPAD_AXES applied");
     }
     if input::trace_gamepad() {
         tracing::trace!(target: "input::gamepad",
@@ -866,8 +869,9 @@ fn announce_as(id: i32, node: i32, n_buttons: u8, n_axes: u8, layout: &Layout, t
     // Printed for every pad, because the sweep that establishes the ordinals
     // needs to know which pad produced which glyphs, and a photograph of a
     // screen does not record what was plugged in.
-    eprintln!(
-        "[cordial] gamepad {id}: {} -> {family:?}, announcing gamepadType={ty}",
+    tracing::info!(
+        target: "input::gamepad",
+        "gamepad {id}: {} -> {family:?}, announcing gamepadType={ty}",
         name.as_deref().unwrap_or("(no name in /sys)"),
     );
     // Once per process, and only for a pad whose type is still a guess: the
@@ -877,8 +881,9 @@ fn announce_as(id: i32, node: i32, n_buttons: u8, n_axes: u8, layout: &Layout, t
     if family != Family::PlayStation {
         static SAID: OnceLock<()> = OnceLock::new();
         SAID.get_or_init(|| {
-            eprintln!(
-                "[cordial] gamepad: the button glyphs Roblox draws may show the wrong \
+            tracing::info!(
+                target: "input::gamepad",
+                "the button glyphs Roblox draws may show the wrong \
                  controller brand. Only PlayStation's value is known; see \
                  docs/controllers.md. The buttons themselves work. \
                  Override with CORDIAL_GAMEPAD_TYPE=<n>, or set CORDIAL_GAMEPAD=0 to \
@@ -1305,8 +1310,9 @@ fn drain(pad: &mut Pad) -> bool {
         // would otherwise repeat every tick the pad is touched.
         static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            eprintln!(
-                "[cordial] gamepad: /dev/input/js{} sent events without an init burst; \
+            tracing::warn!(
+                target: "input::gamepad",
+                "/dev/input/js{} sent events without an init burst; \
                  its shape is unknown so nothing is being forwarded",
                 pad.node
             );
@@ -1408,8 +1414,9 @@ pub fn poll() {
             );
             PAD_COUNT.store(pads.len(), std::sync::atomic::Ordering::Release);
             if n > 0 {
-                eprintln!(
-                    "[cordial] gamepad: switched off; {n} controller(s) disconnected from the engine"
+                tracing::info!(
+                    target: "input::gamepad",
+                    "switched off; {n} controller(s) disconnected from the engine"
                 );
             }
         }
@@ -1509,8 +1516,9 @@ fn poll_probe() {
         return;
     }
     let ty = type_for(Family::Unrecognised);
-    eprintln!(
-        "[cordial] gamepad: CORDIAL_GAMEPAD_PROBE announcing a synthetic pad, \
+    tracing::info!(
+        target: "input::gamepad",
+        "CORDIAL_GAMEPAD_PROBE announcing a synthetic pad, \
          gamepadType={ty}. Only 1, PlayStation, is established -- compare the button \
          glyphs the engine draws against rbxasset textures/ui/Controls/\
          {{DefaultController,PlayStationController,XboxController}} and sweep \
@@ -1525,11 +1533,11 @@ fn poll_probe() {
 /// to be about.
 pub fn synthetic_connect(id: i32, requested_type: Option<i32>) {
     if !input::gamepad_natives_ready() {
-        eprintln!("[cordial] gamepad: padconnect refused, the gamepad natives did not resolve");
+        tracing::warn!(target: "input::gamepad", "padconnect refused, the gamepad natives did not resolve");
         return;
     }
     let ty = requested_type.unwrap_or_else(|| type_for(Family::Unrecognised));
-    eprintln!("[cordial] gamepad: padconnect {id}, gamepadType={ty} (development control surface)");
+    tracing::info!(target: "input::gamepad", "padconnect {id}, gamepadType={ty} (development control surface)");
     announce_as(id, 0, 15, 8, &Layout::standard(), ty);
 }
 

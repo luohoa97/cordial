@@ -182,7 +182,7 @@ pub fn current() -> Metered {
     match query() {
         Ok(m) => m,
         Err(why) => {
-            println!("[update] treating the connection as metered: {why}");
+            tracing::info!(target: "update", "treating the connection as metered: {why}");
             Metered::Unknown
         }
     }

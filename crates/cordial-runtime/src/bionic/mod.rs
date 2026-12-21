@@ -620,11 +620,11 @@ extern "C" fn bionic_sysconf(name: c_int) -> i64 {
         // SAFETY: `glibc` came from the generated table and is a valid selector.
         Sysconf::Host(glibc) => unsafe { sysconf(glibc) },
         Sysconf::Unsupported(sym) => {
-            eprintln!("[bionic] sysconf({sym}) has no glibc equivalent; returning -1");
+            tracing::warn!(target: "linker", "sysconf({sym}) has no glibc equivalent; returning -1");
             -1
         }
         Sysconf::Unknown => {
-            eprintln!("[bionic] sysconf({name}) is not a selector bionic defines; returning -1");
+            tracing::warn!(target: "linker", "sysconf({name}) is not a selector bionic defines; returning -1");
             -1
         }
     }

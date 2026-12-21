@@ -18,12 +18,14 @@ name = "cordial-session"
 path = "src/main.rs"
 
 [dependencies]
+cordial-log = { path = "../cordial-log" }
 cordial-plugin-host = { path = "../cordial-plugin-host" }
 cordial-plugins = { path = "../cordial-plugins" }
 cordial-protocol = { path = "../cordial-protocol" }
 cordial-runtime-core = { path = "../cordial-runtime-core" }
 cordial-runtime-link = { path = "../cordial-runtime-link" }
 serde_json = "1"
+tracing = "0.1"
 signal-hook = { version = "0.3", default-features = false }
 
 [dev-dependencies]

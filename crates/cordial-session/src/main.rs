@@ -12,6 +12,9 @@ fn fail(code: i32, why: &str) -> ! {
 }
 
 fn main() {
+    // The plugin host and this crate log through `tracing`; without a subscriber
+    // every one of their lines would be dropped.
+    cordial_log::init(false);
     let mut profile: Option<PathBuf> = None;
     let mut expect_id = None;
     let mut exit_record = None;

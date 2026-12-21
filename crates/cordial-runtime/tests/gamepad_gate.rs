@@ -108,6 +108,7 @@ fn poll_in_child(vars: &[(&str, &str)]) -> String {
     // the off case a false pass, and now an inherited `=0` would make the
     // on case a false failure.
     cmd.env_remove("CORDIAL_GAMEPAD");
+    cmd.env_remove("CORDIAL_LOG");
     cmd.env_remove("CORDIAL_GAMEPAD_PROBE");
     cmd.env_remove("CORDIAL_GAMEPAD_TYPE");
     for (k, v) in vars {
@@ -198,6 +199,8 @@ fn poll_child_hook() {
     if std::env::var_os("CORDIAL_GAMEPAD_POLL_CHILD").is_none() {
         return;
     }
+    // What `cordial-run` does first; without it every line below is dropped.
+    cordial_shell::logging::init(false);
     // `poll()` returns before the probe unless the gate is armed -- which is the
     // property the first test in this file exists to protect, so arming it here
     // is deliberate rather than a workaround.

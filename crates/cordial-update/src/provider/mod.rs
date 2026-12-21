@@ -709,13 +709,13 @@ fn after_filing(store: &crate::install::Store, version: &str, slot: &Path) {
             .max_by(|a, b| crate::store::compare(&a.version, &b.version));
         if let Some(entry) = newest {
             if let Err(e) = crate::store::point_current_at(slot, &entry.dir) {
-                println!("[update] could not point {} at Roblox {}: {e}", slot.display(), entry.version);
+                tracing::warn!(target: "update", "could not point {} at Roblox {}: {e}", slot.display(), entry.version);
             }
         }
     }
     let dropped = crate::store::gc_in(&store.root, &store.protect, crate::store::SPARE);
     if !dropped.is_empty() {
-        println!("[update] filed Roblox {version}; removed builds nothing uses: {}", dropped.join(", "));
+        tracing::info!(target: "update", "filed Roblox {version}; removed builds nothing uses: {}", dropped.join(", "));
     }
 }
 

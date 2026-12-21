@@ -112,8 +112,9 @@ fn worker() -> &'static Worker {
             .name("cordial-secrets".to_string())
             .spawn(move || serve(rx));
         if let Err(e) = &spawned {
-            println!(
-                "  [secrets] no thread for the secret service ({e}); sessions will not be saved"
+            tracing::warn!(
+                target: "secrets",
+                "no thread for the secret service ({e}); sessions will not be saved"
             );
         }
         Mutex::new(tx)

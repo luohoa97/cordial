@@ -299,7 +299,7 @@ fn unmute_waylands_own_errors() {
         false,
         |_domain, _level, message| {
             if message.contains(": error ") || message.contains("has no event") {
-                eprintln!("[wayland] {message}");
+                tracing::warn!(target: "wayland", "{message}");
             }
         },
     );
@@ -2048,14 +2048,15 @@ impl HostWindow {
             // costs a little overdraw for as long as the window has no size,
             // which is a state that does not last.
             if !self.opaque_unsized.replace(true) {
-                eprintln!(
-                    "[shell] no window size to build an opaque region from (window {ww}x{wh}, surface {sw}x{sh}); claiming nothing until it has one"
+                tracing::debug!(
+                    target: "window",
+                    "no window size to build an opaque region from (window {ww}x{wh}, surface {sw}x{sh}); claiming nothing until it has one"
                 );
             }
             return Some(None);
         };
         if self.opaque_unsized.replace(false) {
-            eprintln!("[shell] window size is back ({ww}x{wh}); opaque region rebuilt");
+            tracing::debug!(target: "window", "window size is back ({ww}x{wh}); opaque region rebuilt");
         }
 
         // Never claim more than the toolbar view painted. The window's reported
@@ -2380,8 +2381,9 @@ impl HostWindow {
         // engine side (`android_classes.cpp`'s `showKeyboard`), rather than a
         // new target for one more line in the same feature.
         if !painted.get() {
-            eprintln!(
-                "[shell] repaint_now: no GTK frame landed within 40ms (waited {:?}); the engine restack went out anyway and may show a frame of the wrong layer",
+            tracing::debug!(
+                target: "window",
+                "repaint_now: no GTK frame landed within 40ms (waited {:?}); the engine restack went out anyway and may show a frame of the wrong layer",
                 started.elapsed()
             );
         } else {

@@ -705,14 +705,14 @@ pub enum Outcome {
 /// then never crosses into the engine at all, and there is one link in play
 /// rather than two that could disagree about which place was clicked.
 pub fn deliver(lib: linker::Library, url: &JoinUrl) -> Outcome {
-    println!("[deeplink] delivering {}", url.describe());
+    tracing::info!(target: "deeplink", "delivering {}", url.describe());
 
     // `CORDIAL_DEEPLINK_NO_TRANSLATE=1` is the control for the translation, the
     // way `CORDIAL_DEEPLINK_NO_PUBLISH=1` is the control for the publish: same
     // link, same launch, the rewrite suppressed, and the desktop link goes to
     // the engine as it arrived.
     let translated = if std::env::var_os("CORDIAL_DEEPLINK_NO_TRANSLATE").is_some() {
-        println!("[deeplink] not translating (CORDIAL_DEEPLINK_NO_TRANSLATE)");
+        tracing::info!(target: "deeplink", "not translating (CORDIAL_DEEPLINK_NO_TRANSLATE)");
         Translated::AsIs
     } else {
         translate(url)
@@ -720,14 +720,15 @@ pub fn deliver(lib: linker::Library, url: &JoinUrl) -> Outcome {
     let url = match &translated {
         Translated::AsIs => url,
         Translated::To { url: rewritten, dropped } => {
-            println!("[deeplink] translated the desktop link to {}", rewritten.describe());
+            tracing::debug!(target: "deeplink", "translated the desktop link to {}", rewritten.describe());
             if !dropped.is_empty() {
                 // Named rather than silently discarded. A link that joins the
                 // right place and behaves differently from the click is the
                 // failure this line exists to explain, and the parameter that
                 // explains it is always in this list.
-                println!(
-                    "[deeplink] its launcher URL also carried {}, which Cordial does not carry \
+                tracing::debug!(
+                    target: "deeplink",
+                    "its launcher URL also carried {}, which Cordial does not carry \
                      across",
                     dropped.join(", ")
                 );
@@ -735,7 +736,7 @@ pub fn deliver(lib: linker::Library, url: &JoinUrl) -> Outcome {
             rewritten
         }
         Translated::Refused(why) => {
-            println!("[deeplink] not translating this link: {why}");
+            tracing::warn!(target: "deeplink", "not translating this link: {why}");
             url
         }
     };
@@ -750,8 +751,9 @@ pub fn deliver(lib: linker::Library, url: &JoinUrl) -> Outcome {
     // with a `roblox-player://` link still in hand means the translation above
     // declined it, and the click is not going to reach an experience.
     if url.scheme() == "roblox-player" {
-        println!(
-            "[deeplink] warning: this engine's own link pattern (FStringGameLaunchLinkURL) \
+        tracing::warn!(
+            target: "deeplink",
+            "this engine's own link pattern (FStringGameLaunchLinkURL) \
              matches roblox:// and robloxmobile:// only, so a roblox-player:// link is not \
              expected to reach an experience"
         );
@@ -772,8 +774,8 @@ pub fn deliver(lib: linker::Library, url: &JoinUrl) -> Outcome {
         if let Some(f) = lib.symbol(&sym) {
             // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
             match unsafe { linker::game_activity::protocol_init(f, class) } {
-                Ok(()) => println!("[deeplink] {tag}.init ok"),
-                Err(e) => println!("[deeplink] {tag}.init failed: {e}"),
+                Ok(()) => tracing::debug!(target: "deeplink", "{tag}.init ok"),
+                Err(e) => tracing::warn!(target: "deeplink", "{tag}.init failed: {e}"),
             }
         }
 
@@ -782,18 +784,18 @@ pub fn deliver(lib: linker::Library, url: &JoinUrl) -> Outcome {
             class.replace('/', "_")
         );
         let Some(f) = lib.symbol(&sym) else {
-            println!("[deeplink] {tag}.maybeHandleColdStartProtocolLaunch is not exported");
+            tracing::warn!(target: "deeplink", "{tag}.maybeHandleColdStartProtocolLaunch is not exported");
             continue;
         };
         any_surface = true;
         // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
         match unsafe { linker::game_activity::cold_start_protocol_launch(f, class, url.expose()) } {
             Ok(true) => {
-                println!("[deeplink] {tag} took the link");
+                tracing::debug!(target: "deeplink", "{tag} took the link");
                 return Outcome::Claimed(tag);
             }
-            Ok(false) => println!("[deeplink] {tag} did not claim this link"),
-            Err(e) => println!("[deeplink] {tag} failed: {e}"),
+            Ok(false) => tracing::debug!(target: "deeplink", "{tag} did not claim this link"),
+            Err(e) => tracing::warn!(target: "deeplink", "{tag} failed: {e}"),
         }
     }
 
@@ -824,7 +826,7 @@ pub fn deliver(lib: linker::Library, url: &JoinUrl) -> Outcome {
         if lib.symbol("Java_com_roblox_universalapp_messagebus_MessageBus_publishRaw").is_some() {
             any_surface = true;
         } else {
-            println!("[deeplink] MessageBus.publishRaw is not exported by this build");
+            tracing::warn!(target: "deeplink", "MessageBus.publishRaw is not exported by this build");
         }
     } else if publish_url(lib, url, "cold start") {
         any_surface = true;
@@ -836,8 +838,9 @@ pub fn deliver(lib: linker::Library, url: &JoinUrl) -> Outcome {
 
     if hold {
         arm(lib, url, Stage::AwaitingSignIn);
-        println!(
-            "[deeplink] held until the app shell has signed in; it is published then (#151)"
+        tracing::info!(
+            target: "deeplink",
+            "held until the app shell has signed in; it is published then (#151)"
         );
         return Outcome::Held;
     }
@@ -847,7 +850,7 @@ pub fn deliver(lib: linker::Library, url: &JoinUrl) -> Outcome {
     // the answer does not exist yet at this point in the sequence; [`tick`]
     // reports it once `APP_READY` arrives.
     arm(lib, url, Stage::Published);
-    println!("[deeplink] handed to the engine; the app shell will act on it when it starts");
+    tracing::debug!(target: "deeplink", "handed to the engine; the app shell will act on it when it starts");
     Outcome::Published
 }
 
@@ -919,8 +922,9 @@ pub fn tick() {
     if stage == Stage::AwaitingSignIn {
         if !SIGNED_IN.load(std::sync::atomic::Ordering::Acquire) {
             if !SAID_WAITING.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                println!(
-                    "[deeplink] the app shell is up and not yet signed in; the link waits for \
+                tracing::info!(
+                    target: "deeplink",
+                    "the app shell is up and not yet signed in; the link waits for \
                      the sign-in"
                 );
             }
@@ -946,14 +950,16 @@ pub fn tick() {
         match payload {
             Some(Ok(payload)) => {
                 if publish_game_launch(lib, &payload) {
-                    println!(
-                        "[deeplink] signed in; published {GAME_LAUNCH} for the place (#151)"
+                    tracing::debug!(
+                        target: "deeplink",
+                        "signed in; published {GAME_LAUNCH} for the place (#151)"
                     );
                     return;
                 }
             }
-            Some(Err(why)) => println!(
-                "[deeplink] not publishing {GAME_LAUNCH} directly: {why}; publishing the link \
+            Some(Err(why)) => tracing::info!(
+                target: "deeplink",
+                "not publishing {GAME_LAUNCH} directly: {why}; publishing the link \
                  instead"
             ),
             None => {}
@@ -971,25 +977,29 @@ pub fn tick() {
     // minted, so it is diagnostic output rather than something every launch
     // should print.
     if std::env::var_os("CORDIAL_DEEPLINK_PROBE").is_some() {
-        println!("[deeplink] (app ready) {GAME_LAUNCH} is: {launched:?}");
+        tracing::info!(target: "deeplink", "(app ready) {GAME_LAUNCH} is: {launched:?}");
     }
     if launched.is_none() && crate::game_launch::arrived() {
-        println!(
-            "[deeplink] the app shell asked to launch an experience; the link reached the engine \
+        tracing::info!(
+            target: "deeplink",
+            "the app shell asked to launch an experience; the link reached the engine \
              (Game.launch went to the app-bridge subscriber, so the bus holds no copy to read back)"
         );
         return;
     }
     match (launched, cold_start_flag(lib)) {
-        (Some(_), _) => println!(
-            "[deeplink] the app shell asked to launch an experience; the link reached the engine"
+        (Some(_), _) => tracing::info!(
+            target: "deeplink",
+            "the app shell asked to launch an experience; the link reached the engine"
         ),
-        (None, Some(true)) => println!(
-            "[deeplink] the engine registered a deep link, but has not asked to launch an \
+        (None, Some(true)) => tracing::warn!(
+            target: "deeplink",
+            "the engine registered a deep link, but has not asked to launch an \
              experience"
         ),
-        (None, _) => println!(
-            "[deeplink] the app shell is up and nothing asked to launch an experience — this \
+        (None, _) => tracing::warn!(
+            target: "deeplink",
+            "the app shell is up and nothing asked to launch an experience — this \
              link did not reach an experience. Signing in is required before a join can proceed"
         ),
     }
@@ -1064,14 +1074,14 @@ fn join_attempt_id() -> Result<String, String> {
 fn publish_game_launch(lib: linker::Library, payload: &str) -> bool {
     let Some(publish) = lib.symbol("Java_com_roblox_universalapp_messagebus_MessageBus_publishRaw")
     else {
-        println!("[deeplink] MessageBus.publishRaw is not exported by this build");
+        tracing::warn!(target: "deeplink", "MessageBus.publishRaw is not exported by this build");
         return false;
     };
     // SAFETY: `publish` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
     match unsafe { linker::game_activity::call_static_strings(publish, BUS, &[GAME_LAUNCH, payload]) } {
         Ok(()) => true,
         Err(e) => {
-            println!("[deeplink] publishing {GAME_LAUNCH} failed: {e}");
+            tracing::warn!(target: "deeplink", "publishing {GAME_LAUNCH} failed: {e}");
             false
         }
     }
@@ -1183,10 +1193,11 @@ pub fn publish_hybrid_game_launch(launch: &HybridLaunch<'_>) -> Result<(), Strin
     let (url, carried, dropped) = hybrid_launch_url(launch);
     let joined = validate(&url)
         .map_err(|e| format!("the built link is not one Cordial takes: {e}"))?;
-    println!("[deeplink] live hybrid launch: carrying {}", carried.join(", "));
+    tracing::debug!(target: "deeplink", "live hybrid launch: carrying {}", carried.join(", "));
     if !dropped.is_empty() {
-        println!(
-            "[deeplink] live hybrid launch: dropping {} (not in the shape a URL query value \
+        tracing::debug!(
+            target: "deeplink",
+            "live hybrid launch: dropping {} (not in the shape a URL query value \
              may safely carry unescaped)",
             dropped.join(", ")
         );
@@ -1242,7 +1253,7 @@ fn hybrid_launch_url(launch: &HybridLaunch<'_>) -> (String, Vec<&'static str>, V
 fn publish_url(lib: linker::Library, url: &JoinUrl, phase: &str) -> bool {
     let Some(publish) = lib.symbol("Java_com_roblox_universalapp_messagebus_MessageBus_publishRaw")
     else {
-        println!("[deeplink] MessageBus.publishRaw is not exported by this build");
+        tracing::warn!(target: "deeplink", "MessageBus.publishRaw is not exported by this build");
         return false;
     };
     let last = lib.symbol("Java_com_roblox_universalapp_messagebus_MessageBus_getLastRaw");
@@ -1257,29 +1268,31 @@ fn publish_url(lib: linker::Library, url: &JoinUrl, phase: &str) -> bool {
     let verbose = std::env::var_os("CORDIAL_DEEPLINK_PROBE").is_some();
     if verbose {
         let before = last.and_then(|f| read_last(f, GAME_LAUNCH));
-        println!("[deeplink] ({phase}) {GAME_LAUNCH} before publishing: {before:?}");
-        println!(
-            "[deeplink] ({phase}) isColdStartDeeplinkToGame before publishing: {:?}",
+        tracing::info!(target: "deeplink", "({phase}) {GAME_LAUNCH} before publishing: {before:?}");
+        tracing::info!(
+            target: "deeplink",
+            "({phase}) isColdStartDeeplinkToGame before publishing: {:?}",
             cold_start_flag(lib)
         );
     }
 
     if std::env::var_os("CORDIAL_DEEPLINK_NO_PUBLISH").is_some() {
-        println!("[deeplink] ({phase}) not publishing (CORDIAL_DEEPLINK_NO_PUBLISH)");
+        tracing::info!(target: "deeplink", "({phase}) not publishing (CORDIAL_DEEPLINK_NO_PUBLISH)");
         return true;
     }
     // SAFETY: `publish` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
     match unsafe { linker::game_activity::call_static_strings(publish, BUS, &[DETECT_URL, &payload]) } {
-        Ok(()) => println!("[deeplink] ({phase}) published {DETECT_URL}"),
+        Ok(()) => tracing::debug!(target: "deeplink", "({phase}) published {DETECT_URL}"),
         Err(e) => {
-            println!("[deeplink] ({phase}) publishing {DETECT_URL} failed: {e}");
+            tracing::warn!(target: "deeplink", "({phase}) publishing {DETECT_URL} failed: {e}");
             return false;
         }
     }
     if verbose {
         if let Some(f) = last {
-            println!(
-                "[deeplink] ({phase}) {GAME_LAUNCH} after publishing: {:?}",
+            tracing::info!(
+                target: "deeplink",
+                "({phase}) {GAME_LAUNCH} after publishing: {:?}",
                 read_last(f, GAME_LAUNCH)
             );
         }
@@ -1295,7 +1308,7 @@ fn read_last(f: *mut std::ffi::c_void, id: &str) -> Option<String> {
         Ok(v) if v.is_empty() => None,
         Ok(v) => Some(v),
         Err(e) => {
-            println!("[deeplink] getLastRaw({id}) failed: {e}");
+            tracing::warn!(target: "deeplink", "getLastRaw({id}) failed: {e}");
             None
         }
     }
@@ -1364,23 +1377,23 @@ fn probe(lib: linker::Library) {
     let prefix = format!("Java_{}_", LINKING.replace('/', "_"));
     for name in GETTERS {
         match lib.symbol(&format!("{prefix}{name}")) {
-            None => println!("[deeplink probe] {name}: not exported"),
+            None => tracing::info!(target: "deeplink", "{name}: not exported"),
             // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
             Some(f) => match unsafe { linker::game_activity::call_static_ret_string(f, LINKING) } {
-                Ok(v) => println!("[deeplink probe] {name} -> {v:?}"),
-                Err(e) => println!("[deeplink probe] {name} failed: {e}"),
+                Ok(v) => tracing::info!(target: "deeplink", "{name} -> {v:?}"),
+                Err(e) => tracing::info!(target: "deeplink", "{name} failed: {e}"),
             },
         }
     }
     match lib.symbol("Java_com_roblox_universalapp_experience_JNIExperienceProtocol_getLaunchId") {
-        None => println!("[deeplink probe] JNIExperienceProtocol.getLaunchId: not exported"),
+        None => tracing::info!(target: "deeplink", "JNIExperienceProtocol.getLaunchId: not exported"),
         // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
         Some(f) => match unsafe { linker::game_activity::call_static_ret_string(
             f,
             "com/roblox/universalapp/experience/JNIExperienceProtocol",
         ) } {
-            Ok(v) => println!("[deeplink probe] JNIExperienceProtocol.getLaunchId -> {v:?}"),
-            Err(e) => println!("[deeplink probe] JNIExperienceProtocol.getLaunchId failed: {e}"),
+            Ok(v) => tracing::info!(target: "deeplink", "JNIExperienceProtocol.getLaunchId -> {v:?}"),
+            Err(e) => tracing::info!(target: "deeplink", "JNIExperienceProtocol.getLaunchId failed: {e}"),
         },
     }
 }

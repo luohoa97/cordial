@@ -68,19 +68,19 @@ impl Report {
 
     pub fn print(&self) {
         for v in &self.moved {
-            println!("  migration: moved {v} to the data directory");
+            tracing::info!(target: "update", "moved {v} to the data directory");
         }
         for (v, source) in &self.filed {
-            println!("  migration: filed Roblox {v} ({})", source.as_str());
+            tracing::info!(target: "update", "filed Roblox {v} ({})", source.as_str());
         }
         for p in &self.pinned_profiles {
-            println!("  migration: pinned profile {p} to the file chosen in Settings");
+            tracing::info!(target: "update", "pinned profile {p} to the file chosen in Settings");
         }
         if self.cleared_settings_apk {
-            println!("  migration: cleared the APK path saved in Settings");
+            tracing::info!(target: "update", "cleared the APK path saved in Settings");
         }
         for f in &self.failures {
-            println!("  migration: {f}");
+            tracing::warn!(target: "update", "{f}");
         }
     }
 }
@@ -271,7 +271,7 @@ fn repoint_slot(slot: &Path, store_root: &Path) {
         .max_by(|a, b| store::compare(&a.version, &b.version));
     if let Some(entry) = newest {
         if let Err(e) = store::point_current_at(slot, &entry.dir) {
-            println!("  migration: could not point {} at Roblox {}: {e}", slot.display(), entry.version);
+            tracing::warn!(target: "update", "could not point {} at Roblox {}: {e}", slot.display(), entry.version);
         }
     }
 }

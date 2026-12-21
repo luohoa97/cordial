@@ -198,7 +198,12 @@ const SETTING: &str = "CORDIAL_SECRET_STORE";
 pub fn configured(fallback_file: &Path) -> Store {
     let requested = std::env::var(SETTING).unwrap_or_default();
     let (store, line) = decide(&requested, fallback_file, usable);
-    println!("{line}");
+    // Asked for the keyring and not given it, so nothing will be saved.
+    if matches!(store, Store::None) {
+        tracing::warn!(target: "secrets", "{line}");
+    } else {
+        tracing::info!(target: "secrets", "{line}");
+    }
     store
 }
 
@@ -220,28 +225,28 @@ fn decide(
         "file" => (
             Store::File,
             format!(
-                "  [secrets] {SETTING}=file: the session is kept in plaintext at {}, by request",
+                "{SETTING}=file: the session is kept in plaintext at {}, by request",
                 fallback_file.display()
             ),
         ),
         "keyring" | "auto" | "" => match probe() {
             Ok(()) => (
                 Store::Keyring,
-                "  [secrets] the session is kept in the desktop secret service \
+                "the session is kept in the desktop secret service \
                  (org.freedesktop.secrets); nothing is written to the profile"
                     .to_string(),
             ),
             Err(why) if requested == "keyring" => (
                 Store::None,
                 format!(
-                    "  [secrets] {SETTING}=keyring, and {why}. This session will not be saved; \
+                    "{SETTING}=keyring, and {why}. This session will not be saved; \
                      you will sign in again next launch."
                 ),
             ),
             Err(why) => (
                 Store::File,
                 format!(
-                    "  [secrets] {why}, so the session falls back to a 0600 file at {}. \
+                    "{why}, so the session falls back to a 0600 file at {}. \
                      Anything that can read your files can take the account. \
                      Set {SETTING}=keyring to refuse this and stay signed out instead.",
                     fallback_file.display()
@@ -251,7 +256,7 @@ fn decide(
         other => (
             Store::File,
             format!(
-                "  [secrets] {SETTING}={other:?} is not one of auto, keyring, file; \
+                "{SETTING}={other:?} is not one of auto, keyring, file; \
                  treating it as file, which keeps the session in plaintext at {}",
                 fallback_file.display()
             ),
@@ -280,8 +285,9 @@ pub fn load(store: Store, dir: &Path, kind: Kind) -> Option<String> {
         Store::None => {
             let path = dir.join(kind.name());
             if path.exists() {
-                println!(
-                    "  [secrets] {} is present in plaintext at {} and is being ignored, \
+                tracing::warn!(
+                    target: "secrets",
+                    "{} is present in plaintext at {} and is being ignored, \
                      because {SETTING}=keyring. Delete it if you no longer want it there.",
                     kind.name(),
                     path.display()
@@ -304,8 +310,9 @@ pub fn load(store: Store, dir: &Path, kind: Kind) -> Option<String> {
             match read_keyring(&attributes(dir, kind)) {
                 Ok(body) => body,
                 Err(why) => {
-                    println!(
-                        "  [secrets] {}: not read back ({why}); signed out",
+                    tracing::warn!(
+                        target: "secrets",
+                        "{}: not read back ({why}); signed out",
                         kind.name()
                     );
                     None

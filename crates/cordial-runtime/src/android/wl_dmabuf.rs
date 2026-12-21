@@ -187,15 +187,17 @@ pub fn withhold_vulkan() -> bool {
         let offers = compositor_offers_dmabuf();
         let withhold = withholds_vulkan(wayland, automatic, offers, forced);
         if withhold {
-            eprintln!(
-                "[android] vulkan: withheld: the compositor advertises no zwp_linux_dmabuf_v1, so a \
+            tracing::warn!(
+                target: "vulkan",
+                "withheld: the compositor advertises no zwp_linux_dmabuf_v1, so a \
                  hardware Vulkan device cannot present to it (Mesa answers VK_ERROR_SURFACE_LOST_KHR) \
                  and the engine mishandles that at startup (issue #63); using OpenGL ES instead. \
                  {FORCE_ENV}=1 keeps Vulkan."
             );
         } else if offers == Some(false) {
-            eprintln!(
-                "[android] vulkan: the compositor advertises no zwp_linux_dmabuf_v1; Vulkan is kept \
+            tracing::warn!(
+                target: "vulkan",
+                "the compositor advertises no zwp_linux_dmabuf_v1; Vulkan is kept \
                  as requested, and a hardware device will report VK_ERROR_SURFACE_LOST_KHR (issue #63)"
             );
         }

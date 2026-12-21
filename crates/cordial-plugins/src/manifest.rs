@@ -258,13 +258,13 @@ pub fn discover_unpacked() -> Vec<Plugin> {
     for dir in unpacked_dirs() {
         let path = dir.join("plugin.json");
         match std::fs::read_to_string(&path) {
-            Err(e) => println!("  plugin: unpacked {} could not be read ({e})", path.display()),
+            Err(e) => tracing::warn!(target: "plugins", "plugin: unpacked {} could not be read ({e})", path.display()),
             Ok(text) => match parse(&text, &dir) {
                 Ok(p) => {
-                    println!("  plugin {}: loaded unpacked from {}", p.manifest.id, dir.display());
+                    tracing::info!(target: "plugins", "plugin {}: loaded unpacked from {}", p.manifest.id, dir.display());
                     found.push(p);
                 }
-                Err(e) => println!("  plugin: unpacked {} is unusable ({e})", path.display()),
+                Err(e) => tracing::warn!(target: "plugins", "plugin: unpacked {} is unusable ({e})", path.display()),
             },
         }
     }
@@ -431,8 +431,9 @@ pub fn discover(root: &Path) -> Vec<Plugin> {
         match parse(&text, &dir) {
             Ok(p) => {
                 if !seen_ids.insert(p.manifest.id.clone()) {
-                    println!(
-                        "  plugin: {} claims id {:?}, already used by another plugin directory; skipping",
+                    tracing::warn!(
+                        target: "plugins",
+                        "plugin: {} claims id {:?}, already used by another plugin directory; skipping",
                         path.display(),
                         p.manifest.id
                     );
@@ -440,7 +441,7 @@ pub fn discover(root: &Path) -> Vec<Plugin> {
                 }
                 found.push(p)
             }
-            Err(e) => println!("  plugin: {} is not loadable ({e})", path.display()),
+            Err(e) => tracing::warn!(target: "plugins", "plugin: {} is not loadable ({e})", path.display()),
         }
     }
     found

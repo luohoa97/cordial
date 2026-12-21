@@ -1656,7 +1656,7 @@ def run_x11(case, dev, xs, log_path, args):
     def x1():
         print("\n-- X1. the editor started on this display")
         case.check("the log says the X11 text editor started",
-                   "[android] X11 text editor: a GTK window" in log(), editor_on)
+                   "X11 text editor: a GTK window" in log(), editor_on)
         case.check("the engine is on the X11 backend",
                    "display backend: X11 (forced by CORDIAL_X11" in log(), True)
 

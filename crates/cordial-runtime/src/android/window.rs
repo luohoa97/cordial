@@ -461,14 +461,14 @@ fn placement(win_w: c_int, win_h: c_int) -> Placement {
             p.y = y;
             return p;
         }
-        eprintln!("[android] CORDIAL_WINDOW_POS={pos:?} is not <x>,<y>; ignoring");
+        tracing::warn!(target: "window", "CORDIAL_WINDOW_POS={pos:?} is not <x>,<y>; ignoring");
     }
 
     let Ok(want) = std::env::var("CORDIAL_MONITOR") else {
         return p;
     };
     let Ok(want) = want.trim().parse::<usize>() else {
-        eprintln!("[android] CORDIAL_MONITOR must be a number; ignoring");
+        tracing::warn!(target: "window", "CORDIAL_MONITOR must be a number; ignoring");
         return p;
     };
 
@@ -486,7 +486,7 @@ fn placement(win_w: c_int, win_h: c_int) -> Placement {
     unsafe {
         let lib = dlopen(c"libXinerama.so.1".as_ptr(), RTLD_NOW);
         if lib.is_null() {
-            eprintln!("[android] CORDIAL_MONITOR needs libXinerama; ignoring");
+            tracing::warn!(target: "window", "CORDIAL_MONITOR needs libXinerama; ignoring");
             return p;
         }
         let query = dlsym(lib, c"XineramaQueryScreens".as_ptr());
@@ -510,8 +510,9 @@ fn placement(win_w: c_int, win_h: c_int) -> Placement {
         let m = match list.get(want) {
             Some(m) => m,
             None => {
-                eprintln!(
-                    "[android] CORDIAL_MONITOR={want} but only {n} monitor(s); using the first"
+                tracing::warn!(
+                    target: "window",
+                    "CORDIAL_MONITOR={want} but only {n} monitor(s); using the first"
                 );
                 &list[0]
             }
@@ -579,8 +580,9 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
         _ => false,
     };
     if !detectable_autorepeat {
-        println!(
-            "[android] X11: detectable auto-repeat is not in use; pairing a release with the \
+        tracing::debug!(
+            target: "window",
+            "X11: detectable auto-repeat is not in use; pairing a release with the \
              press that follows it instead, so a held key is not read as many taps"
         );
     }
@@ -593,8 +595,9 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
     // screen" is a user-visible complaint, and this line is what separates
     // "Cordial computed the wrong position" from "the window manager ignored
     // the one it was given".
-    println!(
-        "[android] window placement: {}x{} at {},{}{}",
+    tracing::debug!(
+        target: "window",
+        "window placement: {}x{} at {},{}{}",
         place.width, place.height, place.x, place.y,
         if place.fullscreen { " (fullscreen)" } else { "" }
     );
@@ -705,9 +708,9 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
                 );
                 if cursor != 0 {
                     (xlib.define_cursor)(display, w, cursor);
-                    eprintln!("[cordial] host cursor hidden over the client window");
+                    tracing::debug!(target: "window", "host cursor hidden over the client window");
                 } else {
-                    eprintln!("[cordial] could not create a blank cursor; host pointer stays visible");
+                    tracing::warn!(target: "window", "could not create a blank cursor; host pointer stays visible");
                 }
                 // The cursor holds its own reference to the pixmap contents, so
                 // the pixmap is freed now rather than leaked for the process.
@@ -1047,7 +1050,7 @@ impl HostWindow {
             // pointer is a real failure of the lock the user asked for, and
             // burying it behind a trace flag nobody has set by default is
             // exactly the kind of silent stub AGENTS.md rules out.
-            eprintln!("[cordial] X11 pointer lock was refused (XGrabPointer={result})");
+            tracing::warn!(target: "window", "X11 pointer lock was refused (XGrabPointer={result})");
             return;
         }
 
@@ -1968,7 +1971,7 @@ impl HostWindow {
                         // `CORDIAL_NO_CLOSE_EXIT` decides whether it ends the
                         // run, the same as a Wayland close.
                         if !WINDOW_CLOSED.swap(true, Ordering::AcqRel) {
-                            println!("[android] X11: the window manager asked the window to close");
+                            tracing::info!(target: "window", "X11: the window manager asked the window to close");
                         }
                     }
                 }

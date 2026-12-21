@@ -161,7 +161,7 @@ pub fn install() -> PathBuf {
     }
 
     if std::env::var_os("CORDIAL_ANDROID_TRACE").is_some() {
-        println!("[android] /system served from {} ({linked} fonts)", root.display());
+        tracing::debug!(target: "fonts", "/system served from {} ({linked} fonts)", root.display());
     }
 
     if let Ok(c) = CString::new(root.to_string_lossy().as_bytes()) {

@@ -57,8 +57,9 @@ pub fn load(path: &Path) -> BTreeMap<String, bool> {
             // Says what actually happens rather than what this used to do.
             // "Every plugin as enabled" would send somebody whose fps-flex did
             // not start looking at a file that is not the reason.
-            println!(
-                "  plugins: {} is not usable ({e}); no opinions recorded, so each plugin \
+            tracing::warn!(
+                target: "plugins",
+                "{} is not usable ({e}); no opinions recorded, so each plugin \
                  falls back to its own default",
                 path.display()
             );

@@ -636,17 +636,18 @@ pub fn build(
             match crate::deep_link::from_pasted(text) {
                 Ok(pasted) => {
                     match pasted.place_id {
-                        Some(place) => println!(
-                            "  shell: join box: place {place}{}",
+                        Some(place) => tracing::debug!(
+                            target: "launch",
+                            "join box: place {place}{}",
                             if pasted.private_server { " with a private server code" } else { "" }
                         ),
-                        None => println!("  shell: join box: a Roblox link"),
+                        None => tracing::debug!(target: "launch", "join box: a Roblox link"),
                     }
                     join.queue(pasted.url);
                     let _ = WidgetExt::activate_action(&window, "win.launch", None);
                 }
                 Err(why) => {
-                    println!("  shell: join box refused: {why}");
+                    tracing::warn!(target: "launch", "join box refused: {why}");
                     let toast = adw::Toast::new(&format!("Not joined: {why}."));
                     toast.set_use_markup(false);
                     toasts.add_toast(toast);
@@ -962,7 +963,7 @@ fn persist_fullscreen(config: &Rc<RefCell<ShellConfig>>, window: &adw::Window) {
     let mut state = window_state::load(&dir, window_state::Which::Launcher);
     state.fullscreen = window.is_fullscreen();
     if let Err(e) = window_state::save(&dir, window_state::Which::Launcher, &state) {
-        println!("  shell: could not save fullscreen state for {name:?}: {e}");
+        tracing::warn!(target: "window", "could not save fullscreen state for {name:?}: {e}");
     }
 }
 
@@ -982,7 +983,7 @@ fn persist_maximised(config: &Rc<RefCell<ShellConfig>>, window: &adw::Window) {
     let mut state = window_state::load(&dir, window_state::Which::Launcher);
     state.maximised = window.is_maximized();
     if let Err(e) = window_state::save(&dir, window_state::Which::Launcher, &state) {
-        println!("  shell: could not save maximised state for {name:?}: {e}");
+        tracing::warn!(target: "window", "could not save maximised state for {name:?}: {e}");
     }
 }
 
@@ -1004,7 +1005,7 @@ fn persist_window_size(config: &Rc<RefCell<ShellConfig>>, window: &adw::Window) 
     state.width = Some(window.default_width());
     state.height = Some(window.default_height());
     if let Err(e) = window_state::save(&dir, window_state::Which::Launcher, &state) {
-        println!("  shell: could not save window size for {name:?}: {e}");
+        tracing::warn!(target: "window", "could not save window size for {name:?}: {e}");
     }
 }
 
@@ -1074,7 +1075,7 @@ fn open_on_start(window: &adw::Window, update_button: &gtk::Button) {
                 }
                 // Read by Settings → VR itself, once that page exists.
                 "vr-pull" => {}
-                other => println!("  shell: CORDIAL_SHELL_PRESENT does not know {other:?}"),
+                other => tracing::warn!(target: "window", "CORDIAL_SHELL_PRESENT does not know {other:?}"),
             }
         }
     });
@@ -1438,7 +1439,7 @@ fn start_attempt(
         if let Some(version) = entry.file_name().and_then(|n| n.to_str()) {
             if let Ok(dir) = profile::dir(profile_name) {
                 if let Err(e) = profile::record_last_roblox_version(&dir, version) {
-                    println!("  shell: could not record the build {profile_name:?} last ran: {e}");
+                    tracing::warn!(target: "launch", "could not record the build {profile_name:?} last ran: {e}");
                 }
             }
         }
@@ -1566,8 +1567,9 @@ fn start_attempt(
         if freeze.stopped.get() {
             match freeze_recovery::after_freeze(attempt.restarts) {
                 freeze_recovery::Next::Restart { attempt: n, of } => {
-                    println!(
-                        "  shell: {} Launching attempt {n} of {of}.",
+                    tracing::warn!(
+                        target: "launch",
+                        "{} Launching attempt {n} of {of}.",
                         freeze_recovery::status_line(n, of)
                     );
                     let (url, store, vr) = relaunch.clone();
@@ -1598,8 +1600,9 @@ fn start_attempt(
                     }
                 }
                 freeze_recovery::Next::GiveUp => {
-                    println!(
-                        "  shell: the client froze at startup {} times; giving up",
+                    tracing::error!(
+                        target: "launch",
+                        "the client froze at startup {} times; giving up",
                         attempt.restarts + 1
                     );
                     window.present();
@@ -1636,7 +1639,7 @@ fn start_attempt(
                 // Nobody is looking at a window that was never shown. What the
                 // crash page would have quoted goes to stderr instead, and the
                 // exit status says it was not a clean exit.
-                println!("  shell: the client {status}");
+                tracing::warn!(target: "launch", "the client {status}");
                 eprintln!("cordial: the game {status}\n{output}");
                 crate::cli::set_status(status.code().map_or(1, |c| c.clamp(1, 255) as u8));
                 window.close();
@@ -1645,7 +1648,7 @@ fn start_attempt(
                 }
             }
             ExitPresentation::Crash => {
-                println!("  shell: the client {status}; showing the crash page");
+                tracing::warn!(target: "launch", "the client {status}; showing the crash page");
                 window.present();
                 crash::present(
                     &window,
@@ -1656,7 +1659,7 @@ fn start_attempt(
                 );
             }
             ExitPresentation::Close => {
-                println!("  shell: the client exited cleanly ({status}); no crash page");
+                tracing::info!(target: "launch", "the client exited cleanly ({status}); no crash page");
                 // A browser launch never mapped its picker, but the registered
                 // window still counts as an application window after this
                 // callback releases its hold. Close only the final clean
@@ -1673,7 +1676,7 @@ fn start_attempt(
                 }
             }
             ExitPresentation::Keep => {
-                println!("  shell: the client exited cleanly ({status}); no crash page");
+                tracing::info!(target: "launch", "the client exited cleanly ({status}); no crash page");
             }
         }
     });
@@ -1782,18 +1785,18 @@ fn start_rosemary(
             join.peek().is_some(),
         ) {
             ExitPresentation::Crash => {
-                println!("  shell: the macOS client {status}; showing the crash page");
+                tracing::warn!(target: "launch", "the macOS client {status}; showing the crash page");
                 window.present();
                 crash::present(&window, &status, &instance.command_line, &output, crash::pinned_hint(false, started_at.elapsed()));
             }
             ExitPresentation::Close => {
-                println!("  shell: the macOS client exited cleanly ({status})");
+                tracing::info!(target: "launch", "the macOS client exited cleanly ({status})");
                 window.close();
                 if let Some(app) = window.application() {
                     app.quit();
                 }
             }
-            ExitPresentation::Keep => println!("  shell: the macOS client exited cleanly ({status})"),
+            ExitPresentation::Keep => tracing::info!(target: "launch", "the macOS client exited cleanly ({status})"),
         }
     });
     Outcome::Started
@@ -1837,8 +1840,9 @@ fn watch_for_freeze(
             return glib::ControlFlow::Break;
         }
         if supervisor.timed_out() {
-            println!(
-                "  shell: no finalize in the client's log after {}s; not watching for a freeze (#92)",
+            tracing::debug!(
+                target: "launch",
+                "no finalize in the client's log after {}s; not watching for a freeze (#92)",
                 freeze_recovery::WATCH_FOR.as_secs()
             );
             return glib::ControlFlow::Break;
@@ -1846,14 +1850,16 @@ fn watch_for_freeze(
         match supervisor.poll() {
             freeze_recovery::Verdict::Undecided => glib::ControlFlow::Continue,
             freeze_recovery::Verdict::Healthy => {
-                println!(
-                    "  shell: the client (pid {pid}) got past its first finalize; not a startup freeze (#92)"
+                tracing::debug!(
+                    target: "launch",
+                    "the client (pid {pid}) got past its first finalize; not a startup freeze (#92)"
                 );
                 glib::ControlFlow::Break
             }
             freeze_recovery::Verdict::Frozen => {
-                println!(
-                    "  shell: the client (pid {pid}) logged `Forcing finalize` with no render view \
+                tracing::warn!(
+                    target: "launch",
+                    "the client (pid {pid}) logged `Forcing finalize` with no render view \
                      released and no controller teardown for {}s: stuck starting (#92); stopping it",
                     freeze_recovery::FROZEN_AFTER.as_secs()
                 );
@@ -1863,12 +1869,12 @@ fn watch_for_freeze(
                         let exited = state.exited.clone();
                         glib::timeout_add_local_once(FREEZE_KILL_AFTER, move || {
                             if !exited.get() {
-                                println!("  shell: the stuck client (pid {pid}) ignored SIGTERM; killing it");
+                                tracing::warn!(target: "launch", "the stuck client (pid {pid}) ignored SIGTERM; killing it");
                                 let _ = freeze_recovery::kill(pid);
                             }
                         });
                     }
-                    Err(e) => println!("  shell: could not stop the stuck client: {e}"),
+                    Err(e) => tracing::warn!(target: "launch", "could not stop the stuck client: {e}"),
                 }
                 glib::ControlFlow::Break
             }
@@ -2063,8 +2069,9 @@ fn close_then_launch(
                 Escalation::KeepWaiting => {}
                 Escalation::Warn => {
                     let diagnosis = stuck_diagnosis(started_cpu, holder.cpu_ticks(), holder.wchan().as_deref());
-                    println!(
-                        "  shell: process {} still stopping after {}s: {diagnosis}",
+                    tracing::warn!(
+                        target: "launch",
+                        "process {} still stopping after {}s: {diagnosis}",
                         holder.pid,
                         waited.get().as_secs()
                     );
@@ -2074,8 +2081,9 @@ fn close_then_launch(
                     )));
                 }
                 Escalation::Kill => {
-                    println!(
-                        "  shell: process {} has not stopped after {}s; forcing it closed",
+                    tracing::warn!(
+                        target: "launch",
+                        "process {} has not stopped after {}s; forcing it closed",
                         holder.pid,
                         waited.get().as_secs()
                     );

@@ -329,8 +329,9 @@ impl X11Editor {
             key_forward,
             scale: Cell::new(1),
         };
-        eprintln!(
-            "[x11-editor] ready: compositing {} ({}), engine window {engine:#x}",
+        tracing::debug!(
+            target: "input::text",
+            "X11 editor: ready: compositing {} ({}), engine window {engine:#x}",
             if composited { "on" } else { "off" },
             if composited { "the editor is transparent over the box" } else { "the editor is opaque over the box" },
         );
@@ -590,7 +591,7 @@ impl X11Editor {
                 let mut st = self.st.borrow_mut();
                 st.refocused += 1;
                 if st.refocused <= 3 {
-                    eprintln!("[x11-editor] took keyboard focus from {holder:#x} for the box");
+                    tracing::debug!(target: "input::text", "X11 editor: took keyboard focus from {holder:#x} for the box");
                 }
             } else {
                 // Somebody else's window has focus: the user left. Hide rather
@@ -639,7 +640,7 @@ impl X11Editor {
             was
         };
         if was {
-            eprintln!("[x11-editor] hidden: focus is not on the game window");
+            tracing::debug!(target: "input::text", "X11 editor: hidden: focus is not on the game window");
             self.hide(true);
         }
     }

@@ -293,8 +293,9 @@ pub fn start_all() -> usize {
     for plugin in manifest::discover(&manifest::plugin_root()) {
         let id = plugin.manifest.id.clone();
         if found.iter().any(|p| p.manifest.id == id) {
-            println!(
-                "  plugin {id}: a built-in already has this id, so the copy at {} is not used",
+            tracing::info!(
+                target: "plugins",
+                "plugin {id}: a built-in already has this id, so the copy at {} is not used",
                 plugin.dir.display()
             );
             continue;
@@ -302,7 +303,7 @@ pub fn start_all() -> usize {
         found.push(plugin);
     }
     if builtin > 0 {
-        println!("  plugins: {builtin} built-in, {} installed", found.len() - builtin);
+        tracing::info!(target: "plugins", "{builtin} built-in, {} installed", found.len() - builtin);
     }
     // Folders named by Developer mode, each one a plugin being worked on where
     // it lives rather than copied into the root first. Appended rather than
@@ -324,8 +325,9 @@ pub fn start_all() -> usize {
     for plugin in manifest::discover_unpacked() {
         let id = plugin.manifest.id.clone();
         if found.iter().any(|p| p.manifest.id == id) {
-            println!(
-                "  plugin {id}: an installed plugin already has this id, so the unpacked copy \
+            tracing::info!(
+                target: "plugins",
+                "plugin {id}: an installed plugin already has this id, so the unpacked copy \
                  at {} is not used",
                 plugin.dir.display()
             );
@@ -371,7 +373,7 @@ pub fn start_all() -> usize {
         // grants, the same as before this change, or turning this bug off
         // would quietly turn a different one on.
         if !enabled_in_profile(&profile, &id) {
-            println!("  plugin {id}: disabled in Settings, not started");
+            tracing::debug!(target: "plugins", "plugin {id}: disabled in Settings, not started");
             continue;
         }
 
@@ -382,7 +384,7 @@ pub fn start_all() -> usize {
         // its author looking for a permission that was never involved.
         // ADR-021: code is a property read off the manifest, not a category.
         if !plugin.has_code() {
-            println!("  plugin {id}: data only, nothing to start");
+            tracing::debug!(target: "plugins", "plugin {id}: data only, nothing to start");
             continue;
         }
 
@@ -394,10 +396,10 @@ pub fn start_all() -> usize {
             plugin.requested.iter().filter(|c| !granted.contains(c)).copied().collect();
         if !withheld.is_empty() {
             let names: Vec<_> = withheld.iter().map(|c| c.name()).collect();
-            println!("  plugin {id}: not granted {}", names.join(", "));
+            tracing::debug!(target: "plugins", "plugin {id}: not granted {}", names.join(", "));
         }
         if granted.is_empty() {
-            println!("  plugin {id}: no capabilities granted, not started");
+            tracing::info!(target: "plugins", "plugin {id}: no capabilities granted, not started");
             continue;
         }
 
@@ -418,11 +420,11 @@ pub fn start_all() -> usize {
         };
         let outcome =
             spawn_one(&plugin, granted.clone(), granted, unpacked, &grants_path, &health_path, &store, &shared);
-        if settle(&shared, &want, outcome, unpacked, std::time::Instant::now(), &|line| println!("{line}")) {
+        if settle(&shared, &want, outcome, unpacked, std::time::Instant::now(), &log_waiting) {
             started += 1;
         }
     }
-    announce_waiting(&shared, &|line| println!("{line}"));
+    announce_waiting(&shared, &log_waiting);
     started
 }
 
@@ -459,7 +461,7 @@ fn settle(
         }
         Spawn::Failed { kind, detail } => {
             if unpacked {
-                say(&format!("  plugin {id}: {detail}"));
+                say(&format!("plugin {id}: {detail}"));
                 return false;
             }
             let mut map = shared.blocked.lock().unwrap_or_else(|e| e.into_inner());
@@ -467,19 +469,25 @@ fn settle(
             match kind {
                 BlockKind::RuntimeMissing => {}
                 BlockKind::Permanent => say(&format!(
-                    "  plugin {id}: {detail}; not retrying until its files or grant change"
+                    "plugin {id}: {detail}; not retrying until its files or grant change"
                 )),
                 BlockKind::Transient => {
-                    say(&format!("  plugin {id}: {detail}; retrying in {}s", blocked.wait().as_secs()))
+                    say(&format!("plugin {id}: {detail}; retrying in {}s", blocked.wait().as_secs()))
                 }
                 BlockKind::NeedsApproval => say(&format!(
-                    "  plugin {id}: {detail}; not running it until that is approved in Settings or its files change"
+                    "plugin {id}: {detail}; not running it until that is approved in Settings or its files change"
                 )),
             }
             map.insert(id, BlockedEntry { blocked, announced: false });
             false
         }
     }
+}
+
+/// Where [`settle`] and [`announce_waiting`] report: both only ever say that a
+/// plugin is not running.
+fn log_waiting(line: &str) {
+    tracing::warn!(target: "plugins", "{line}");
 }
 
 /// Name every plugin currently waiting for Deno, once, when the set gains a
@@ -508,7 +516,7 @@ fn announce_waiting(shared: &Shared, say: &dyn Fn(&str)) {
         "Install your distribution's `deno` package, or from https://deno.com"
     };
     say(&format!(
-        "  plugins waiting for Deno (plugins are Deno programs, ADR-008): {}. {how}; they start by themselves within a few seconds of it appearing, no restart needed.",
+        "plugins waiting for Deno (plugins are Deno programs, ADR-008): {}. {how}; they start by themselves within a few seconds of it appearing, no restart needed.",
         ids.join(", ")
     ));
 }
@@ -636,7 +644,7 @@ fn spawn_one(
                 .name(format!("plugin:{id}"))
                 .spawn(move || serve(proc, broker, store, shared, plugin_dir, declared, grants_path))
                 .ok();
-            println!("  plugin {id}: started");
+            tracing::debug!(target: "plugins", "plugin {id}: started");
             // **Clearing matters as much as recording.** A warning left
             // behind after the thing is fixed teaches people to ignore
             // warnings, which costs more than the one it was pointing at.
@@ -770,7 +778,7 @@ fn enabled_in_profile(profile_dir: &std::path::Path, id: &str) -> bool {
 /// first.
 pub fn start_reconciler() {
     if std::env::var("CORDIAL_PLUGIN_RECONCILE").as_deref() == Ok("0") {
-        println!("  plugins: hot-swap reconciler disabled (CORDIAL_PLUGIN_RECONCILE=0)");
+        tracing::info!(target: "plugins", "hot-swap reconciler disabled (CORDIAL_PLUGIN_RECONCILE=0)");
         return;
     }
     // A poll, not `inotify`. `refresh_grant` above already established the
@@ -829,7 +837,7 @@ fn reconcile_tick(
             spawn: &|plugin, effective, tracked| {
                 spawn_one(plugin, effective, tracked, false, grants_path, health_path, store, shared)
             },
-            say: &|line| println!("{line}"),
+            say: &log_waiting,
             now: &std::time::Instant::now,
             health: &|id, message| {
                 let _ = match message {
@@ -1082,7 +1090,7 @@ fn stop_one(id: &str, shared: &Shared, why: &str) -> bool {
         shared.stopping.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
         return true;
     };
-    println!("  plugin {id}: {why}, stopping");
+    tracing::info!(target: "plugins", "plugin {id}: {why}, stopping");
     shared.stopping.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string());
     kill_process_group(pid);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
@@ -1093,7 +1101,7 @@ fn stop_one(id: &str, shared: &Shared, why: &str) -> bool {
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    println!("  plugin {id}: still tearing down after 2s; retrying next tick");
+    tracing::warn!(target: "plugins", "plugin {id}: still tearing down after 2s; retrying next tick");
     false
 }
 
@@ -1130,7 +1138,7 @@ fn serve(
         let req = match req {
             Ok(r) => r,
             Err(e) => {
-                println!("  plugin {id}: sent something unreadable ({e})");
+                tracing::warn!(target: "plugins", "plugin {id}: sent something unreadable ({e})");
                 break;
             }
         };
@@ -1145,7 +1153,7 @@ fn serve(
             if let Some(cap) = Capability::parse(capability) {
                 if denied_already.insert(cap) {
                     if let Err(e) = denials::record(&denials_path, &id, cap) {
-                        println!("  plugin {id}: could not record the {capability} denial: {e}");
+                        tracing::warn!(target: "plugins", "plugin {id}: could not record the {capability} denial: {e}");
                     }
                 }
             }
@@ -1331,7 +1339,9 @@ fn dispatch(
         }
         "log.write" => {
             let msg = req.params.get("message").and_then(|v| v.as_str()).unwrap_or("");
-            println!("  [{id}] {msg}");
+            for line in msg.lines() {
+                tracing::info!(target: "plugins", "[{id}] {line}");
+            }
             append_plugin_log(store.profile_dir(), id, msg);
             Response::Ok { id: req.id, result: serde_json::Value::Null }
         }
@@ -1472,14 +1482,14 @@ fn dispatch(
 }
 
 /// Append one `log.write` line to a file in the plugin's own profile, beside
-/// the `println!` in the arm above.
+/// the log line in the arm above.
 ///
 /// **Not a logging subsystem, and deliberately not one.** There is no
 /// rotation, no level filtering, and no cap on how large `plugin.log` grows —
 /// adding any of that is the scope this function exists to avoid taking on.
 /// It exists to close one specific gap AGENTS.md keeps finding here: a
-/// packaged or Flatpak launch has no terminal for `println!` to reach, so a
-/// plugin whose only way to report what it did was stdout had, in practice,
+/// packaged or Flatpak launch has no terminal for a log line to reach, so a
+/// plugin whose only way to report what it did was one had, in practice,
 /// no way to report anything at all. A single append-only file a user can
 /// open is the whole fix; anything more belongs to a later change that has
 /// actually been asked for.
@@ -1487,7 +1497,7 @@ fn dispatch(
 /// Best effort. A plugin must not stop running because its log file could not
 /// be opened — that would make logging load-bearing for the thing it is
 /// meant to be a diagnostic for — so a failure here is silent and the
-/// `println!` above remains this file's real belt-and-braces.
+/// log line above remains this file's real belt-and-braces.
 fn append_plugin_log(profile_dir: &Path, id: &str, message: &str) {
     use std::io::Write;
     let Ok(mut file) =
@@ -1559,7 +1569,7 @@ pub fn publish_core(name: &'static str, payload: serde_json::Value) -> Delivered
     // own writes it.
     env().mirror_core_event(name, &payload);
     let Some(needed) = core_events::capability_for(name) else {
-        println!("  plugin core event {name:?} is not in the capability table, so nobody receives it");
+        tracing::warn!(target: "plugins", "plugin core event {name:?} is not in the capability table, so nobody receives it");
         return Delivered::default();
     };
     let event = CoreEvent::new(name, payload);
@@ -2604,7 +2614,7 @@ mod tests {
 
     #[test]
     fn a_log_line_is_appended_for_a_terminal_that_is_not_there_to_read_it() {
-        // `println!` is invisible on a packaged or Flatpak launch with no
+        // Stderr is invisible on a packaged or Flatpak launch with no
         // terminal attached — this pins the file that exists so a plugin's
         // own report of what it did survives that launch too.
         let dir = scratch_profile("plugin-log");
