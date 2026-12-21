@@ -372,7 +372,7 @@ host and say so.
 | Change | Where | Gate | Evidence | Label |
 |---|---|---|---|---|
 | Identity line for the device the engine builds its logical device on, printed for every vendor: name, vendor, device id, and for NVIDIA the decoded driver version and the kernel module's | `vulkan.rs` `announce_physical_device` | none (all vendors) | needed by every report; the crash page reads it | observation |
-| Advisory for driver series 535 and 550 | `nvidia::driver_advisory`, printed with `[android] vulkan: NVIDIA advisory:` | vendor NVIDIA and driver major in {535, 550} | cause 1, maintainer-confirmed | `INFERRED` that it applies to Cordial |
+| Advisory for driver series 535 and 550 | `nvidia::driver_advisory`, printed with `NVIDIA advisory:` | vendor NVIDIA and driver major in {535, 550} | cause 1, maintainer-confirmed | `INFERRED` that it applies to Cordial |
 | Retry of the present-modes query on `VK_ERROR_UNKNOWN`, `INITIALIZATION_FAILED`, `SURFACE_LOST` | `vulkan.rs` `vk_get_physical_device_surface_present_modes_khr`, `nvidia::retry` | vendor NVIDIA of the queried physical device | cause 2, four independent workaround reports | `INFERRED` that it helps |
 | `Graphics` row in `cordial --diagnostics` | `diagnostics.rs`, `nvidia::graphics_line` | reads the kernel module, not Vulkan | cause 3 | observation |
 | Flatpak GL-extension mismatch sentence on the crash page | `crash.rs`, `nvidia::flatpak_gl_here().advice()` | Flatpak and an NVIDIA module and no matching extension | cause 3, documented Flatpak behaviour | mount layout `INFERRED` |

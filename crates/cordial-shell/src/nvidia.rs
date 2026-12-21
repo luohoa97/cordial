@@ -217,7 +217,7 @@ pub fn gate(real_vendor_id: u32, real_packed_driver: u32, over: Option<VendorOve
 /// [`vendor_from_identity_line`] so they cannot drift apart.
 pub fn identity_line(name: &str, real_vendor_id: u32, device_id: u32, g: &Gate) -> String {
     let mut line = format!(
-        "[android] vulkan: physical device \"{name}\" vendor 0x{real_vendor_id:04x} device 0x{device_id:04x}"
+        "physical device \"{name}\" vendor 0x{real_vendor_id:04x} device 0x{device_id:04x}"
     );
     if g.overridden {
         line.push_str(&format!(
@@ -233,7 +233,7 @@ pub fn identity_line(name: &str, real_vendor_id: u32, device_id: u32, g: &Gate) 
 
 /// The vendor id the gate used, read back out of an [`identity_line`].
 pub fn vendor_from_identity_line(line: &str) -> Option<u32> {
-    let rest = line.split("[android] vulkan: physical device ").nth(1)?;
+    let rest = line.split("physical device \"").nth(1)?;
     // A test override, when there is one, is what the runtime gated on.
     if let Some(after) = rest.split(" -- gating as vendor 0x").nth(1) {
         let hex: String = after.chars().take_while(|c| c.is_ascii_hexdigit()).collect();
@@ -246,11 +246,11 @@ pub fn vendor_from_identity_line(line: &str) -> Option<u32> {
 
 /// The line the client prints when the advisory applies. Its own marker so the
 /// launcher does not have to re-derive the driver series from text.
-pub const ADVISORY_MARKER: &str = "[android] vulkan: NVIDIA advisory:";
+pub const ADVISORY_MARKER: &str = "NVIDIA advisory:";
 
 /// The line the client prints when the present-modes retry gave up.
 pub const PRESENT_MODES_GAVE_UP_MARKER: &str =
-    "[android] vulkan: NVIDIA present-modes query still failing";
+    "NVIDIA present-modes query still failing";
 
 /// What the engine itself prints when that same call fails, from Sober #171 and
 /// #289 (`[FLog::Graphics] VULKAN ERROR: vkGetPhysicalDeviceSurfacePresentModesKHR(...)

@@ -424,10 +424,6 @@ pub(crate) fn is_roblox_flag(key: &str) -> bool {
 /// [`crate::flag_reapply`] hands the engine the document again right after each
 /// refresh, so a `DF*` override holds for the whole run (ADR-051).
 ///
-/// `CORDIAL_EXPERIMENT_RESETTLE_MS` in `bin/load.rs` is the hook the
-/// second-call measurement was run with. It is deliberately not wired to
-/// anything a user can press.
-///
 /// **Established since:** a later fetch does revert an override a second time --
 /// the engine's log shows the reloader finishing at about 120, 241 and 362
 /// seconds, signed in or out. Whether the reloader merges or replaces is still

@@ -521,7 +521,7 @@ fn asset_folder(apk: &Option<String>) -> String {
             dir.join("content").to_string_lossy().into_owned()
         }
         Err(e) => {
-            println!("  asset extraction failed ({e}); using the APK path");
+            tracing::warn!(target: "assets", "asset extraction failed ({e}); using the APK path");
             apk.clone()
         }
     }
@@ -576,7 +576,7 @@ fn enter_run_dir(opt: &mut Options) {
 
     let root = cordial_runtime::profile::engine_root().join("run");
     if let Err(e) = std::fs::create_dir_all(root.join("exe")) {
-        println!("  could not create {}: {e}", root.display());
+        tracing::warn!(target: "startup", "could not create {}: {e}", root.display());
         return;
     }
 
@@ -611,7 +611,7 @@ fn enter_run_dir(opt: &mut Options) {
     link_ca(files_root.join("files/exe/cacert.pem"));
 
     if let Err(e) = std::env::set_current_dir(&root) {
-        println!("  could not enter {}: {e}", root.display());
+        tracing::warn!(target: "startup", "could not enter {}: {e}", root.display());
     }
 }
 
@@ -730,8 +730,9 @@ fn wait_for_settings_delivery(bootstrap_installed: bool) {
             // the state this function exists to prevent, and AGENTS.md's
             // rule about a stub that lies applies just as much to a wait
             // that gives up without saying so.
-            println!(
-                "  bootstrapTheApp: still no client settings after {timeout:?}; \
+            tracing::debug!(
+                target: "startup",
+                "bootstrapTheApp: still no client settings after {timeout:?}; \
                  continuing without having waited for them"
             );
             return;
@@ -764,7 +765,7 @@ fn call_globals(lib: &linker::Library, when: &str) {
     // than to the settings handshake, which is worth far more than another
     // variation of the handshake.
     if std::env::var_os("CORDIAL_NO_GLOBAL_INIT").is_some() {
-        println!("  globals NOT called ({when}, CORDIAL_NO_GLOBAL_INIT)");
+        tracing::info!(target: "startup", "globals NOT called ({when}, CORDIAL_NO_GLOBAL_INIT)");
         return;
     }
     for name in [
@@ -773,11 +774,11 @@ fn call_globals(lib: &linker::Library, when: &str) {
     ] {
         let short = name.rsplit('_').next().unwrap_or(name);
         match lib.symbol(name) {
-            None => println!("  {name} not exported"),
+            None => tracing::warn!(target: "startup", "{name} not exported"),
             // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
             Some(f) => match unsafe { linker::game_activity::appbridge_call_bare(f) } {
-                Ok(()) => println!("  {short} ok ({when})"),
-                Err(e) => println!("  {short} failed ({when}): {e}"),
+                Ok(()) => tracing::debug!(target: "startup", "{short} ok ({when})"),
+                Err(e) => tracing::warn!(target: "startup", "{short} failed ({when}): {e}"),
             },
         }
     }
@@ -785,17 +786,17 @@ fn call_globals(lib: &linker::Library, when: &str) {
 
 extern "C" fn run_bootstrap() {
     let Some(plan) = BOOTSTRAP.get() else {
-        eprintln!("  bootstrapTheApp: nothing planned");
+        tracing::debug!(target: "startup", "bootstrapTheApp: nothing planned");
         return;
     };
     // The engine calls `bootstrapTheApp` twice per launch -- the trace shows two
     // `Call Member Function ... bootstrapTheApp ()V` -- and delivering on both
     // registered two flag providers where Sober registers one. Deliver once.
     if BOOTSTRAP_RAN.swap(true, std::sync::atomic::Ordering::SeqCst) {
-        println!("  bootstrapTheApp: already delivered");
+        tracing::debug!(target: "startup", "bootstrapTheApp: already delivered");
         return;
     }
-    println!("  bootstrapTheApp: delivering settings and flags");
+    tracing::debug!(target: "startup", "bootstrapTheApp: delivering settings and flags");
 
     // Preloaded overrides first, because "preloaded" is a claim about ordering:
     // the engine reads them inside `getFlags`, which is upstream of the verdict.
@@ -831,11 +832,12 @@ extern "C" fn run_bootstrap() {
                 plan.preload_native as *mut std::ffi::c_void,
                 &body,
             ) } {
-                Ok(()) => println!(
-                    "    nativePreloadFlagOverrides ok ({shape}, {} bytes)",
+                Ok(()) => tracing::debug!(
+                    target: "flags",
+                    "nativePreloadFlagOverrides ok ({shape}, {} bytes)",
                     body.len()
                 ),
-                Err(e) => println!("    nativePreloadFlagOverrides failed: {e}"),
+                Err(e) => tracing::warn!(target: "flags", "nativePreloadFlagOverrides failed: {e}"),
             }
         }
     }
@@ -849,7 +851,7 @@ extern "C" fn run_bootstrap() {
     // it is shown to do something.
     if plan.cached_native != 0 && std::env::var_os("CORDIAL_CACHED_SETTINGS").is_some() {
         match std::fs::read(&plan.cache_file) {
-            Err(e) => println!("    cached settings: no {} ({e})", plan.cache_file),
+            Err(e) => tracing::debug!(target: "flags", "cached settings: no {} ({e})", plan.cache_file),
             Ok(bytes) => {
                 let when = std::fs::metadata(&plan.cache_file)
                     .and_then(|m| m.modified())
@@ -890,11 +892,12 @@ extern "C" fn run_bootstrap() {
                     when,
                     flag,
                 ) } {
-                    Ok(code) => println!(
-                        "    nativeInitClientSettingsCachedCompressed ({} bytes, [{a1}|{a2}|{a3}], when {when}, flag {flag}) -> {code}",
+                    Ok(code) => tracing::debug!(
+                        target: "flags",
+                        "nativeInitClientSettingsCachedCompressed ({} bytes, [{a1}|{a2}|{a3}], when {when}, flag {flag}) -> {code}",
                         bytes.len()
                     ),
-                    Err(e) => println!("    cached settings failed: {e}"),
+                    Err(e) => tracing::warn!(target: "flags", "cached settings failed: {e}"),
                 }
             }
         }
@@ -908,8 +911,9 @@ extern "C" fn run_bootstrap() {
     // the document that produced ten resolved flags out of a hundred and
     // thirty-nine was a bad `--client-settings` path, a fetch that never
     // connected, or a fetch that connected and was refused. This is that line.
-    println!(
-        "  client settings: {} bytes ({})",
+    tracing::info!(
+        target: "flags",
+        "client settings: {} bytes ({})",
         plan.settings.len(),
         plan.settings_source
     );
@@ -939,8 +943,9 @@ extern "C" fn run_bootstrap() {
     // `else` just as much as to a function returning success: the engine
     // proceeds on an answer that is not true.
     if plan.settings_native == 0 {
-        println!(
-            "  nativeInitClientSettings is NOT EXPORTED by this libroblox.so, so its \
+        tracing::error!(
+            target: "flags",
+            "nativeInitClientSettings is NOT EXPORTED by this libroblox.so, so its \
              flags cannot be delivered and the engine will abort with \"Can't initialize \
              the TaskScheduler before flags have been loaded\". This is a Roblox build \
              Cordial does not know how to start."
@@ -951,8 +956,9 @@ extern "C" fn run_bootstrap() {
         // resolving, and `readelf` is what AGENTS.md already prescribes for a
         // missing symbol -- the only thing added here is not making somebody
         // work out which file to point it at.
-        println!(
-            "  please report this line, the engine version above, and the output of:\n\
+        tracing::error!(
+            target: "flags",
+            "please report this line, the engine version above, and the output of:\n\
              \x20   readelf --dyn-syms -W {} | grep -i initclientsettings",
             plan.library
         );
@@ -969,72 +975,12 @@ extern "C" fn run_bootstrap() {
             "",
             "",
         ) } {
-            Ok(code) => println!("    nativeInitClientSettings -> {code}"),
-            Err(e) => println!("    nativeInitClientSettings failed: {e}"),
+            Ok(code) => tracing::info!(target: "flags", "nativeInitClientSettings -> {code}"),
+            Err(e) => tracing::error!(target: "flags", "nativeInitClientSettings failed: {e}"),
         }
         // The delivery attempt is over, one way or the other -- this is the
-        // signal `wait_for_settings_delivery` blocks on. Set here, before the
-        // optional resettle experiment below, because that is unrelated extra
-        // work and nothing should wait on it.
+        // signal `wait_for_settings_delivery` blocks on.
         SETTINGS_DELIVERED.store(true, std::sync::atomic::Ordering::SeqCst);
-
-        // `CORDIAL_EXPERIMENT_RESETTLE_MS=30000` — re-call
-        // `nativeInitClientSettings` that many milliseconds into the run, with
-        // the flag document re-read from disk.
-        //
-        // **This exists to answer one question and is not a feature.** A
-        // FastFlags page that applied to the running client is the obvious
-        // thing to want, and whether the engine will take a second settings
-        // document at all has never been tested here -- so the honest order is
-        // to find out before building a button that claims to do it.
-        //
-        // The question is narrower than it looks, because `client_settings`
-        // already measured what happens to the two families over a run:
-        // Roblox's own reloader lands at 1.6-2.3 s and reapplies Roblox's
-        // document over the top, so a `DF*` key Roblox ships is reverted
-        // within seconds however it was set, while `FFlag`/`FInt`/`FString`
-        // are read once at startup and are *not* reverted. The experiment
-        // answered the first question (a second document is taken). The shape
-        // worry has since been answered too: `flag_reapply` below hands the
-        // document over again after each of the engine's own refreshes, so the
-        // dynamic family sticks (ADR-051). This hook stays as the one-shot probe.
-        //
-        // Off by default and deliberately not wired to anything a user can
-        // press. Shipping an inference as a default is a mistake this file has
-        // made before.
-        if let Some(ms) = std::env::var("CORDIAL_EXPERIMENT_RESETTLE_MS")
-            .ok()
-            .and_then(|v| v.parse::<u64>().ok())
-        {
-            // Crossed as an integer because a raw pointer is not `Send`. It
-            // points at an exported symbol in a library that stays loaded for
-            // the life of the process, so it is valid for as long as anything
-            // here could use it.
-            let native = plan.settings_native as usize;
-            std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(ms));
-                // Re-read from disk: `load` goes through `apply_overrides`,
-                // which calls `flags::collect`, which reads the profile's
-                // `flags.json` afresh. That is what makes this a test of
-                // applying an edit made *while the client was running*.
-                let settings = cordial_runtime::client_settings::load(None).unwrap_or_default();
-                println!(
-                    "  [experiment] re-calling nativeInitClientSettings after {ms} ms \
-                     ({} bytes)",
-                    settings.len()
-                );
-                // SAFETY: `native as *mut std::ffi::c_void` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-                match unsafe { linker::game_activity::init_client_settings(
-                    native as *mut std::ffi::c_void,
-                    &settings,
-                    "",
-                    "",
-                ) } {
-                    Ok(code) => println!("  [experiment] second nativeInitClientSettings -> {code}"),
-                    Err(e) => println!("  [experiment] second nativeInitClientSettings failed: {e}"),
-                }
-            });
-        }
 
         // Keep the profile's flag overrides in force after the engine's own
         // settings refresh (ADR-051). The engine refetches Roblox's document
@@ -1045,8 +991,7 @@ extern "C" fn run_bootstrap() {
         // launch call above has been answered, because that call is the first
         // apply and the worker's timing runs from it.
         //
-        // The call is made from the worker's own thread, as the resettle
-        // experiment above makes it from its thread; neither is the pump.
+        // The call is made from the worker's own thread, not the pump.
         // `CORDIAL_NO_FLAG_REDELIVERY=1` withdraws it, which is the control a
         // measurement needs.
         {
@@ -1103,8 +1048,8 @@ extern "C" fn run_bootstrap() {
         match unsafe { linker::game_activity::post_client_settings_loaded(
             plan.post_native as *mut std::ffi::c_void,
         ) } {
-            Ok(()) => println!("    postClientSettingsLoadedInitialization3 ok"),
-            Err(e) => println!("    postClientSettingsLoadedInitialization3 failed: {e}"),
+            Ok(()) => tracing::debug!(target: "startup", "postClientSettingsLoadedInitialization3 ok"),
+            Err(e) => tracing::warn!(target: "startup", "postClientSettingsLoadedInitialization3 failed: {e}"),
         }
     }
     if plan.flags_native == 0 {
@@ -1112,7 +1057,7 @@ extern "C" fn run_bootstrap() {
         // asserts on -- but a build missing this exports a different flag
         // surface than the one Cordial was written against, and knowing that
         // costs one line.
-        println!("  nativeInitializeNativeFlags is not exported by this build; no flag names sent");
+        tracing::warn!(target: "flags", "nativeInitializeNativeFlags is not exported by this build; no flag names sent");
     }
     if plan.flags_native != 0 {
         // SAFETY: `plan.flags_native as *mut std::ffi::c...` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
@@ -1120,8 +1065,8 @@ extern "C" fn run_bootstrap() {
             plan.flags_native as *mut std::ffi::c_void,
             &plan.flag_names,
         ) } {
-            Ok(()) => println!("    flags initialised"),
-            Err(e) => println!("    flag init failed: {e}"),
+            Ok(()) => tracing::debug!(target: "flags", "flags initialised"),
+            Err(e) => tracing::warn!(target: "flags", "flag init failed: {e}"),
         }
     }
 }
@@ -1139,7 +1084,7 @@ fn requested_resolution() -> (u32, u32) {
             return (w, h);
         }
     }
-    println!("  CORDIAL_RESOLUTION={v:?} is not <w>x<h> within reason; using 1280x720");
+    tracing::warn!(target: "window", "CORDIAL_RESOLUTION={v:?} is not <w>x<h> within reason; using 1280x720");
     (1280, 720)
 }
 
@@ -1234,14 +1179,8 @@ fn wire_refresh_rate(lib: linker::Library) {
     let current_native = lib.symbol(
         "Java_com_roblox_engine_jni_NativeGLInterface_nativePassCurrentDisplayRefreshRate",
     );
-    println!(
-        "  refresh: nativePassSupportedRefreshRates {}",
-        if supported_native.is_some() { "resolved" } else { "NOT exported" }
-    );
-    println!(
-        "  refresh: nativePassCurrentDisplayRefreshRate {}",
-        if current_native.is_some() { "resolved" } else { "NOT exported" }
-    );
+    report_native("nativePassSupportedRefreshRates", supported_native.is_some(), "the engine will not learn the refresh rate");
+    report_native("nativePassCurrentDisplayRefreshRate", current_native.is_some(), "the engine will not learn the refresh rate");
     let (Some(supported_native), Some(current_native)) = (supported_native, current_native) else {
         return;
     };
@@ -1256,12 +1195,12 @@ fn wire_refresh_rate(lib: linker::Library) {
             let outputs = refresh_outputs();
             let supported = cordial_runtime::refresh::supported_from(&outputs);
             if supported.is_empty() {
-                println!("  refresh: no plausible output to report yet");
+                tracing::debug!(target: "display", "no plausible output to report yet");
             } else {
                 // SAFETY: `supported_native` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
                 match unsafe { linker::game_activity::pass_supported_refresh_rates(supported_native, &supported) } {
-                    Ok(()) => println!("  refresh: nativePassSupportedRefreshRates {supported:?}"),
-                    Err(e) => println!("  refresh: nativePassSupportedRefreshRates failed: {e}"),
+                    Ok(()) => tracing::info!(target: "display", "nativePassSupportedRefreshRates {supported:?}"),
+                    Err(e) => tracing::warn!(target: "display", "nativePassSupportedRefreshRates failed: {e}"),
                 }
             }
             // `refresh_outputs` now marks the monitor the engine's window is
@@ -1285,8 +1224,8 @@ fn wire_refresh_rate(lib: linker::Library) {
                     cordial_runtime::flag_reapply::request_apply();
                     // SAFETY: `current_native` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
                     match unsafe { linker::game_activity::pass_current_refresh_rate(current_native, hz) } {
-                        Ok(()) => println!("  refresh: nativePassCurrentDisplayRefreshRate {hz}"),
-                        Err(e) => println!("  refresh: nativePassCurrentDisplayRefreshRate failed: {e}"),
+                        Ok(()) => tracing::info!(target: "display", "nativePassCurrentDisplayRefreshRate {hz}"),
+                        Err(e) => tracing::warn!(target: "display", "nativePassCurrentDisplayRefreshRate failed: {e}"),
                     }
                 }
             }
@@ -1328,14 +1267,8 @@ fn wire_battery_reporting(lib: linker::Library) {
         lib.symbol("Java_com_roblox_engine_jni_NativeGLInterface_reportBatteryStateChanged");
     let status_native =
         lib.symbol("Java_com_roblox_engine_jni_NativeGLInterface_reportBatteryStatus");
-    println!(
-        "  battery: reportBatteryStateChanged {}",
-        if state_changed_native.is_some() { "resolved" } else { "NOT exported" }
-    );
-    println!(
-        "  battery: reportBatteryStatus {}",
-        if status_native.is_some() { "resolved" } else { "NOT exported" }
-    );
+    report_native("reportBatteryStateChanged", state_changed_native.is_some(), "Roblox will not see the battery");
+    report_native("reportBatteryStatus", status_native.is_some(), "Roblox will not see the battery");
     let (Some(state_changed_native), Some(status_native)) = (state_changed_native, status_native)
     else {
         return;
@@ -1358,16 +1291,17 @@ fn wire_battery_reporting(lib: linker::Library) {
                         plugged,
                     ) } {
                         Ok(()) => {
-                            println!("  battery: reportBatteryStateChanged({status}, {plugged})")
+                            tracing::debug!(target: "battery", "reportBatteryStateChanged({status}, {plugged})")
                         }
-                        Err(e) => println!("  battery: reportBatteryStateChanged failed: {e}"),
+                        Err(e) => tracing::warn!(target: "battery", "reportBatteryStateChanged failed: {e}"),
                     }
                 }
                 // No battery present — see `battery::state_changed_args`'s own
                 // doc for why that skips the call rather than inventing a
                 // reading for a battery that does not exist.
-                None => println!(
-                    "  battery: no present battery; reportBatteryStateChanged skipped"
+                None => tracing::debug!(
+                    target: "battery",
+                    "no present battery; reportBatteryStateChanged skipped"
                 ),
             }
 
@@ -1391,8 +1325,8 @@ fn wire_battery_reporting(lib: linker::Library) {
             };
             // SAFETY: `status_native` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
             match unsafe { linker::game_activity::report_battery_status(status_native, &fields) } {
-                Ok(()) => println!("  battery: reportBatteryStatus {fields:?}"),
-                Err(e) => println!("  battery: reportBatteryStatus failed: {e}"),
+                Ok(()) => tracing::debug!(target: "battery", "reportBatteryStatus {fields:?}"),
+                Err(e) => tracing::warn!(target: "battery", "reportBatteryStatus failed: {e}"),
             }
         }
         last.set(Some(reading));
@@ -1431,8 +1365,9 @@ fn install_webview_presenter() {
     cordial_runtime::webview::set_presenter(|request| {
         gtk4::glib::MainContext::default().invoke(move || {
             let Some(window) = cordial_runtime::android::wayland::current() else {
-                println!(
-                    "[webview] presenter ran with no Wayland host window open; nothing to attach \
+                tracing::warn!(
+                    target: "webview",
+                    "presenter ran with no Wayland host window open; nothing to attach \
                      the web window to"
                 );
                 return;
@@ -1451,7 +1386,7 @@ fn install_webview_presenter() {
             let shell_request = cordial_runtime::webview::to_shell_request(&request, cookie, theme);
             match cordial_shell::webview::open(window.window(), &shell_request) {
                 Some(dialog) => {
-                    println!("[webview] presented an openWindow request");
+                    tracing::debug!(target: "webview", "presented an openWindow request");
                     // The engine's subsurface sits above the host window's
                     // own content by default (see
                     // `android::wayland`'s module doc, "A web-view dialog is
@@ -1496,8 +1431,9 @@ fn install_webview_presenter() {
                         cordial_runtime::webview::report_window_closed();
                     });
                 }
-                None => println!(
-                    "[webview] openWindow request was refused by policy before it could be presented"
+                None => tracing::warn!(
+                    target: "webview",
+                    "openWindow request was refused by policy before it could be presented"
                 ),
             }
         });
@@ -1525,7 +1461,7 @@ fn install_webview_presenter() {
             cordial_shell::webview::close_current();
         });
     });
-    println!("  webview: presenter installed; an openWindow request will now be attached to the host window");
+    tracing::debug!(target: "webview", "presenter installed; an openWindow request will now be attached to the host window");
 
     // Said here, at startup, rather than left for the first `openWindow` to
     // discover. The presenter attaches an `AdwDialog` to the GTK host window,
@@ -1552,8 +1488,9 @@ fn install_webview_presenter() {
     // AGENTS.md's rule against a stub that lies applies to a diagnostic too --
     // reporting the gap up front is what keeps it findable.
     if cordial_runtime::android::wayland::current().is_none() {
-        println!(
-            "  webview: WARNING -- there is no Wayland host window, so nothing can be attached \
+        tracing::warn!(
+            target: "webview",
+            "there is no Wayland host window, so nothing can be attached \
              to and every openWindow (Join, sign-in, Robux) will be dropped. This run is on the \
              X11 backend -- either CORDIAL_X11 is set, there is no WAYLAND_DISPLAY to use, or this is \
              inside gamescope, whose Wayland server cannot host the engine's surface. \
@@ -1584,15 +1521,16 @@ fn install_webview_presenter() {
 /// credentials in its query string.
 #[cfg(not(feature = "webview"))]
 fn install_webview_presenter() {
-    println!(
-        "  webview: built without the `webview` feature (needs webkitgtk6.0-devel); \
+    tracing::info!(
+        target: "webview",
+        "built without the `webview` feature (needs webkitgtk6.0-devel); \
          openWindow will open in your browser instead of an in-app window -- see \
          `just build toolbox` for the embedded one"
     );
     cordial_runtime::webview::set_presenter(|request| {
         match cordial_plugins::urlopen::open(&request.url) {
-            Ok(()) => println!("  webview: openWindow handed to the browser"),
-            Err(e) => println!("  webview: openWindow could not be opened: {e}"),
+            Ok(()) => tracing::info!(target: "webview", "openWindow handed to the browser"),
+            Err(e) => tracing::warn!(target: "webview", "openWindow could not be opened: {e}"),
         }
     });
     // There is no dialog for a `closeWindow` message to close -- `openWindow`
@@ -1600,8 +1538,9 @@ fn install_webview_presenter() {
     // no business closing. Said plainly rather than left silent, the same
     // reason the presenter above prints instead of just opening.
     cordial_runtime::webview::set_close_handler(|| {
-        println!(
-            "  webview: closeWindow arrived, but this build has no in-app window to close -- \
+        tracing::info!(
+            target: "webview",
+            "closeWindow arrived, but this build has no in-app window to close -- \
              openWindow already went to your browser"
         );
     });
@@ -1752,6 +1691,16 @@ fn free_bytes(path: &std::path::Path) -> Option<u64> {
         .map(|kb| kb * 1024)
 }
 
+/// Say whether this build exports an optional native, and what a player loses
+/// if it does not. A warning only then: a missing one is a feature gone.
+fn report_native(name: &str, exported: bool, lost: &str) {
+    if exported {
+        tracing::debug!(target: "startup", "{name} resolved");
+    } else {
+        tracing::warn!(target: "startup", "{name} is not exported by this build; {lost}");
+    }
+}
+
 /// Say so, loudly, when the disk is nearly full.
 ///
 /// **A game that dies because it could not write is the least self-explanatory
@@ -1767,7 +1716,7 @@ fn free_bytes(path: &std::path::Path) -> Option<u64> {
 fn report_disk(where_: &std::path::Path, when: DiskMoment) {
     let Some(free) = free_bytes(where_) else { return };
     if let Some(line) = disk_warning(free, when, where_) {
-        println!("{line}");
+        tracing::warn!(target: "disk", "{line}");
     }
 }
 
@@ -1784,17 +1733,17 @@ fn disk_warning(free: u64, when: DiskMoment, where_: &std::path::Path) -> Option
     let at = where_.display();
     match when {
         DiskMoment::BeforeLaunch if free < CRITICAL => Some(format!(
-            "\n  *** {mb} MB free on {at}. Roblox writes its storage, logs and asset cache \
+            "{mb} MB free on {at}. Roblox writes its storage, logs and asset cache \
              here, and at this little space it will probably fail in a way that does not \
-             mention the disk. ***\n"
+             mention the disk"
         )),
         DiskMoment::BeforeLaunch if free < LOW => Some(format!(
-            "  warning: {mb} MB free on {at}; Roblox writes its storage and asset cache here"
+            "{mb} MB free on {at}; Roblox writes its storage and asset cache here"
         )),
         DiskMoment::AfterExit if free < CRITICAL => Some(format!(
-            "\n  *** the client stopped with only {mb} MB free on {at}. A failed write is the \
+            "the client stopped with only {mb} MB free on {at}. A failed write is the \
              most likely cause: the engine does not report a full disk, it fails somewhere \
-             unrelated to it. ***"
+             unrelated to it"
         )),
         _ => None,
     }
@@ -1843,7 +1792,7 @@ fn main() -> ExitCode {
             match cordial_runtime::headless::exec_nested() {
                 Ok(never) => match never {},
                 Err(msg) => {
-                    eprintln!("error: {msg}");
+                    tracing::error!(target: "cordial", "{msg}");
                     return ExitCode::from(2);
                 }
             }
@@ -1878,7 +1827,7 @@ fn main() -> ExitCode {
     let _claim = match claim_profile(&opt) {
         Ok(claim) => claim,
         Err(refusal) => {
-            eprintln!("error: {refusal}");
+            tracing::error!(target: "cordial", "{refusal}");
             return ExitCode::from(3);
         }
     };
@@ -1888,7 +1837,7 @@ fn main() -> ExitCode {
     let _in_use = match hold_build(&opt.lib_dir) {
         Ok(held) => held,
         Err(why) => {
-            eprintln!("error: {why}");
+            tracing::error!(target: "cordial", "{why}");
             return ExitCode::from(4);
         }
     };
@@ -1912,7 +1861,7 @@ fn main() -> ExitCode {
     if let Err(refusal) =
         cordial_shell::network::ensure_launchable(&cordial_runtime::profile::active())
     {
-        eprintln!("error: {refusal}");
+        tracing::error!(target: "cordial", "{refusal}");
         return ExitCode::FAILURE;
     }
 
@@ -1936,9 +1885,9 @@ fn main() -> ExitCode {
 
     if let Some(apk) = &opt.apk {
         match cordial_runtime::android::asset::set_apk(std::path::Path::new(apk)) {
-            Ok(()) => println!("assets: {apk}"),
+            Ok(()) => tracing::info!(target: "assets", "APK {apk}"),
             Err(e) => {
-                eprintln!("bad --apk: {e}");
+                tracing::error!(target: "assets", "bad --apk: {e}");
                 return ExitCode::FAILURE;
             }
         }
@@ -1957,19 +1906,19 @@ fn main() -> ExitCode {
         // texture pack can take effect at all.
         let n = cordial_runtime::plugin_host::register_static_overlays();
         if n > 0 {
-            println!("  {n} plugin asset overlay(s) registered");
+            tracing::info!(target: "assets", "{n} plugin asset overlay(s) registered");
         }
         if cordial_runtime::android::asset::start_watcher() {
-            println!("  overlay: watching for changes (CORDIAL_OVERLAY_WATCH)");
+            tracing::info!(target: "assets", "watching for changes (CORDIAL_OVERLAY_WATCH)");
         }
     }
     // Held the profile's lock since `claim_profile` above, and nothing has
     // opened engine storage yet: the one moment a move of it is safe.
     if cordial_runtime::profile::build() == cordial_runtime::profile::Build::Quest {
         match cordial_shell::profile::migrate_quest_storage(&cordial_runtime::profile::active()) {
-            Ok(true) => println!("profiles: moved this profile's earlier Quest storage into quest/ (ADR-053)"),
+            Ok(true) => tracing::info!(target: "profile", "moved this profile's earlier Quest storage into quest/ (ADR-053)"),
             Ok(false) => {}
-            Err(e) => println!("profiles: could not move earlier Quest storage into quest/ ({e}); starting fresh beside it"),
+            Err(e) => tracing::warn!(target: "profile", "could not move earlier Quest storage into quest/ ({e}); starting fresh beside it"),
         }
     }
     enter_run_dir(&mut opt);
@@ -2085,9 +2034,9 @@ fn main() -> ExitCode {
     #[cfg(not(all(feature = "vr", target_arch = "x86_64")))]
     let guest_lib: Option<linker::Library> = None;
 
-    let (lib, defer_ctors, android_libpath, time_ctors, elapsed) = 'link: {
+    let (lib, time_ctors, elapsed) = 'link: {
     if let Some(lib) = guest_lib {
-        break 'link (lib, false, false, false, std::time::Duration::ZERO);
+        break 'link (lib, false, std::time::Duration::ZERO);
     }
     // Ask the engine what it imports rather than trusting the checked-in list.
     // `docs/analysis/undefined-symbols.tsv` still generates the stubs, but it is
@@ -2097,9 +2046,10 @@ fn main() -> ExitCode {
     let (imports, unreadable) =
         cordial_runtime::elf::undefined_symbols_in_dir(std::path::Path::new(&opt.lib_dir));
     for (path, why) in &unreadable {
-        println!("  warning: could not read imports from {path}: {why}");
+        tracing::warn!(target: "linker", "could not read imports from {path}: {why}");
     }
-    println!(
+    tracing::debug!(
+        target: "linker",
         "engine imports: {} symbols across {}",
         imports.len(),
         opt.lib_dir
@@ -2116,15 +2066,17 @@ fn main() -> ExitCode {
     table.unprovidable.retain(|u| !siblings.contains(&u.symbol));
     let answered_by_siblings = before - table.unprovidable.len();
     if answered_by_siblings > 0 {
-        println!(
-            "  {answered_by_siblings} more imports are exported by other libraries in {}, \
+        tracing::debug!(
+            target: "linker",
+            "{answered_by_siblings} more imports are exported by other libraries in {}, \
              which the linker searches",
             opt.lib_dir
         );
     }
     let totals = table.totals();
 
-    println!(
+    tracing::debug!(
+        target: "linker",
         "symbol table: {} cordial, {} host, {} stub, {} total across {} libraries",
         totals.cordial,
         totals.host,
@@ -2133,17 +2085,29 @@ fn main() -> ExitCode {
         table.libraries.len()
     );
     for (lib, s) in &table.stats {
-        println!(
-            "  {lib:<20} cordial={:<4} host={:<5} stub={}",
+        tracing::debug!(
+            target: "linker",
+            "{lib:<20} cordial={:<4} host={:<5} stub={}",
             s.cordial, s.host, s.stub
         );
     }
     for missing in &table.missing_host_libs {
-        println!("  warning: host {missing} unavailable; its symbols are stubbed");
+        tracing::warn!(target: "linker", "host {missing} unavailable; its symbols are stubbed");
     }
 
     // Both of these are empty on a build whose imports the checked-in list
-    // already covers, so anything printed here is news.
+    // already covers, so anything printed here is news. One line each while the
+    // load can go on: a healthy build has twenty of the first and four of the
+    // second, and a warning on every launch is one nobody reads.
+    if !table.beyond_stub_table.is_empty() {
+        let names: Vec<&str> = table.beyond_stub_table.iter().map(|(symbol, _)| symbol.as_str()).collect();
+        tracing::info!(
+            target: "linker",
+            "{} imports are not in docs/analysis/undefined-symbols.tsv and are answered anyway: {}",
+            names.len(),
+            names.join(", ")
+        );
+    }
     for (symbol, library) in &table.beyond_stub_table {
         // Cordial's own implementations reach this list too when the TSV
         // predates them, and "from the host" would then misname the answer.
@@ -2153,42 +2117,31 @@ fn main() -> ExitCode {
                 .any(|e| e.symbol == symbol.as_str() && e.source == symtab::Source::Cordial)
         });
         let whence = if by_cordial { "implemented by Cordial" } else { "resolved from the host" };
-        println!(
-            "  note: {symbol} is not in docs/analysis/undefined-symbols.tsv; \
-             {whence} under {library}"
+        tracing::debug!(target: "linker", "{symbol}: {whence} under {library}");
+    }
+    let (weak, strong): (Vec<_>, Vec<_>) = table
+        .unprovidable
+        .iter()
+        .partition(|u| u.binding == cordial_runtime::elf::Binding::Weak);
+    if !weak.is_empty() {
+        let names: Vec<&str> = weak.iter().map(|u| u.symbol.as_str()).collect();
+        tracing::info!(
+            target: "linker",
+            "{} weak imports have no answer and resolve to zero, which the load allows: {}",
+            names.len(),
+            names.join(", ")
         );
     }
-    if !table.unprovidable.is_empty() {
-        let strong = table
-            .unprovidable
-            .iter()
-            .filter(|u| u.binding == cordial_runtime::elf::Binding::Strong)
-            .count();
-        let n = table.unprovidable.len();
-        println!(
-            "  {n} {} the engine imports cannot be answered by Cordial, the host, or a stub:",
-            if n == 1 { "symbol" } else { "symbols" }
+    for u in &strong {
+        tracing::error!(target: "linker", "nothing answers {}: {}", u.symbol, u.why);
+    }
+    if !strong.is_empty() {
+        tracing::error!(
+            target: "linker",
+            "the load will fail on the first of these {} symbols. This is a Roblox build needing \
+             something Cordial does not have; see .github/ISSUE_TEMPLATE/roblox_update.yml",
+            strong.len()
         );
-        for u in &table.unprovidable {
-            let weak = if u.binding == cordial_runtime::elf::Binding::Weak {
-                " (weak, so resolved to zero)"
-            } else {
-                ""
-            };
-            println!("    {}{weak} -- {}", u.symbol, u.why);
-        }
-        match strong {
-            0 => println!("  all of them are weak, so the load proceeds without them"),
-            1 => println!(
-                "  the load will fail on it. This is a Roblox build needing something \
-                 Cordial does not have; see .github/ISSUE_TEMPLATE/roblox_update.yml"
-            ),
-            n => println!(
-                "  the load will fail on the first of the {n} that are not weak. This is a \
-                 Roblox build needing something Cordial does not have; \
-                 see .github/ISSUE_TEMPLATE/roblox_update.yml"
-            ),
-        }
     }
 
     if opt.verbose {
@@ -2235,11 +2188,11 @@ fn main() -> ExitCode {
     }
 
     if let Err(why) = cordial_runtime::old_cpu::install() {
-        eprintln!("error: {why}");
+        tracing::error!(target: "cordial", "{why}");
         return ExitCode::FAILURE;
     }
 
-    println!("\ninitialising bionic linker...");
+    tracing::debug!(target: "linker", "initialising bionic linker...");
     linker::init();
 
     for (name, entries) in &table.libraries {
@@ -2248,51 +2201,31 @@ fn main() -> ExitCode {
             .map(|e| (e.symbol.to_string(), e.address))
             .collect();
         if let Err(e) = linker::register(name, &symbols) {
-            eprintln!("failed to register {name}: {e}");
+            tracing::error!(target: "linker", "failed to register {name}: {e}");
             return ExitCode::FAILURE;
         }
     }
-    println!("registered {} virtual libraries", table.libraries.len());
+    tracing::debug!(target: "linker", "registered {} virtual libraries", table.libraries.len());
 
     if let Err(e) = linker::set_library_path(&opt.lib_dir) {
-        eprintln!("bad --lib-dir: {e}");
+        tracing::error!(target: "linker", "bad --lib-dir: {e}");
         return ExitCode::FAILURE;
     }
-    println!("search path: {}", opt.lib_dir);
+    tracing::debug!(target: "linker", "search path: {}", opt.lib_dir);
 
-    println!("\nloading {} ...", opt.library);
+    tracing::debug!(target: "linker", "loading {} ...", opt.library);
 
-    // EXPERIMENTAL, cordial-agent-defer: see docs/analysis/flag-init.md §26.
-    // `RbxStorage::init` runs during libroblox.so's own ELF constructors —
-    // before Cordial has told the engine any directory — fails on an empty
-    // path, and memoises that failure permanently (a lazy singleton). This
-    // asks the linker to hold the constructors back so a minimal directory
-    // setup can run first; `defer_next_ctors` is consumed by the very next
-    // `dlopen`, and `run_deferred_ctors` below runs whatever it postponed.
-    // Off by default. Not part of the ordinary load path.
-    let defer_ctors = std::env::var_os("CORDIAL_DEFER_CTORS").is_some();
-    // EXPERIMENTAL, cordial-android-libpath: see docs/analysis/flag-init.md
-    // §31. Sober's engine mapped `libroblox.so` from an authentic Android
-    // install path with zero altered bytes; Cordial maps the identical engine
-    // from a cache directory shaped like nothing Android ever produces. This
-    // overrides what `dladdr()` reports for the library's own load address —
-    // the one form of self-location available before `JNI_OnLoad`, since the
-    // failing `stat("")` calls run during ELF construction, strictly earlier
-    // — to test whether the engine derives its private data directory from
-    // it. Also needs constructors deferred, for the same reason as above: the
-    // override has to be in place before whatever reads it runs.
-    let android_libpath = std::env::var_os("CORDIAL_ANDROID_LIBPATH").is_some();
-    // `CORDIAL_TIME_CTORS=1`: the same deferral, used only to put a clock
-    // around the constructors on their own, since `dlopen` otherwise times
+    // `CORDIAL_TIME_CTORS=1`: hold the constructors back and run them right
+    // after, to put a clock around them on their own, since `dlopen` otherwise times
     // linking and construction as one. It is the native half of the M3
     // comparison in docs/vr/dynarmic-design.md §9.2 (the translator's half
     // is `--guest-arm64`'s own timing line), and needs patches/0003.
-    let time_ctors = std::env::var_os("CORDIAL_TIME_CTORS").is_some() && !defer_ctors && !android_libpath;
+    let time_ctors = std::env::var_os("CORDIAL_TIME_CTORS").is_some();
     if time_ctors && !linker::defer_available() {
-        eprintln!("CORDIAL_TIME_CTORS needs patches/0003, which this loader was built without");
+        tracing::error!(target: "linker", "CORDIAL_TIME_CTORS needs patches/0003, which this loader was built without");
         return ExitCode::FAILURE;
     }
-    if defer_ctors || android_libpath || time_ctors {
+    if time_ctors {
         linker::defer_next_ctors(true);
     }
 
@@ -2303,20 +2236,25 @@ fn main() -> ExitCode {
     let lib = match result {
         Ok(lib) => lib,
         Err(e) => {
-            eprintln!("\nLOAD FAILED after {:.0?}: {e}", elapsed);
+            tracing::error!(target: "linker", "LOAD FAILED after {:.0?}: {e}", elapsed);
             stubs::report();
             return ExitCode::FAILURE;
         }
     };
-    (lib, defer_ctors, android_libpath, time_ctors, elapsed)
+    (lib, time_ctors, elapsed)
     };
 
     let (code_base, code_size) = lib.code_region();
-    println!("\nLOADED in {:.0?}", elapsed);
+    tracing::info!(
+        target: "linker",
+        "LOADED in {elapsed:.0?}: base {:#x}, code {code_base:#x} + {code_size} bytes ({:.1} MB)",
+        lib.base(),
+        code_size as f64 / (1024.0 * 1024.0)
+    );
     let ctors_started = Instant::now();
     if time_ctors {
         linker::run_deferred_ctors(lib);
-        println!("TIMING constructors: {:.3?}", ctors_started.elapsed());
+        tracing::info!(target: "linker", "TIMING constructors: {:.3?}", ctors_started.elapsed());
     }
 
     // **Here, and only here.** A build in the keyed store records which Cordial
@@ -2330,195 +2268,31 @@ fn main() -> ExitCode {
     if let Some(entry) = cordial_update::store::entry_at(std::path::Path::new(&opt.lib_dir)) {
         let _ = cordial_update::store::record_loaded_by(&entry, env!("CARGO_PKG_VERSION"));
     }
-    println!("  base       {:#x}", lib.base());
-    println!(
-        "  code       {code_base:#x} + {code_size} bytes ({:.1} MB)",
-        code_size as f64 / (1024.0 * 1024.0)
-    );
-
-    if android_libpath {
-        // Sober's own mapping, for shape reference (flag-init.md §31):
-        //   /data/app/~~<hash>/com.roblox.client-<hash>/lib/x86_64/libroblox.so
-        // The exact hashes are meaningless to the derivation this is testing
-        // — only the directory shape (a `~~`-prefixed app id, a
-        // package-name-plus-hash directory, then `lib/x86_64/`) can matter,
-        // since that is all a string-walk from the tail could look for.
-        let synthetic = std::env::var("CORDIAL_ANDROID_LIBPATH_VALUE").unwrap_or_else(|_| {
-            "/data/app/~~cordialAAAAAAAAAAAAAA==/com.roblox.client-cordialBBBBBBBBBBBB==\
-             /lib/x86_64/libroblox.so"
-                .to_string()
-        });
-        linker::set_realpath(lib, &synthetic);
-        println!("\ncordial-android-libpath: soinfo realpath overridden to {synthetic}");
-        if !defer_ctors {
-            // Nobody else will run the deferred constructors in this case;
-            // do it right after the override, so the override is the only
-            // variable this changes relative to the ordinary load path.
-            println!("cordial-android-libpath: running the deferred constructors now");
-            linker::run_deferred_ctors(lib);
-            println!("cordial-android-libpath: constructors returned without crashing");
-        }
-    }
-
-    // EXPERIMENTAL, cordial-agent-defer, continued. Constructors have not
-    // run yet if `defer_ctors`: `libroblox.so`'s own global state, including
-    // whatever `RbxStorage::init` reads, does not exist. This calls exactly
-    // the four `NativeSettingsInterface` directory setters `--game-activity`
-    // otherwise calls only after a window and JNI_OnLoad, then runs the
-    // constructors that were held back. It does not touch JNI_OnLoad or any
-    // other bring-up step; those still happen later, unchanged, once this
-    // block returns.
-    if defer_ctors {
-        println!("\ncordial-agent-defer: constructors deferred for {}", opt.library);
-        let Some(vm) = linker::jni::create_vm() else {
-            eprintln!("cordial-agent-defer: could not create a JavaVM to call the setters with");
-            return ExitCode::FAILURE;
-        };
-        println!("cordial-agent-defer: JavaVM at {vm:p} (Cordial's own jnivm; libroblox.so's constructors have not run)");
-
-        let root = cordial_runtime::profile::engine_data().display().to_string();
-        let files = format!("{root}/files");
-        let cache = format!("{root}/cache");
-        let external = format!("{root}/external");
-        for d in [&files, &cache, &external] {
-            if let Err(e) = std::fs::create_dir_all(d) {
-                println!("  could not create {d}: {e}");
-            }
-        }
-        // Same tree `--game-activity` creates before RbxStorage is expected
-        // to look for it — see the comment at its other call site for why
-        // each of these exists and where the list came from.
-        for base in [root.as_str(), "."] {
-            for rel in [
-                "files", "cache", "shared_prefs", "rbx-storage", "appData",
-                "appData/LocalStorage", "appData/rbx-storage", "appData/ClientSettings",
-                "files/appData", "files/appData/LocalStorage", "files/appData/OTAPatchBackups",
-                "files/appData/rbx-storage", "cache/ContentProvider_2", "cache/rbx-storage",
-                "cache/sounds",
-                // The external-storage tree. mocktail creates these three and
-                // Cordial did not, which made this an incomplete adoption of a
-                // list that was otherwise copied wholesale -- see the other
-                // call site for what the rest are for.
-                "sdcard/Android/data/com.roblox.client",
-                "sdcard/Android/data/com.roblox.client/files",
-                "sdcard/Android/data/com.roblox.client/cache",
-            ] {
-                let _ = std::fs::create_dir_all(format!("{base}/{rel}"));
-            }
-        }
-
-        const SETTINGS: &str = "com/roblox/engine/jni/NativeSettingsInterface";
-        let dirs: &[(&str, Vec<&str>)] = &[
-            (
-                "Java_com_roblox_engine_jni_NativeSettingsInterface_nativeSetFilesDirectory",
-                vec![files.as_str()],
-            ),
-            (
-                "Java_com_roblox_engine_jni_NativeSettingsInterface_nativeSetCacheDirectory",
-                vec![cache.as_str()],
-            ),
-            (
-                "Java_com_roblox_engine_jni_NativeSettingsInterface_nativeSetExternalDirectory",
-                vec![external.as_str()],
-            ),
-            (
-                "Java_com_roblox_engine_jni_NativeSettingsInterface_nativeSetBaseDataDirectories",
-                vec![files.as_str(), cache.as_str()],
-            ),
-        ];
-        for (name, args) in dirs {
-            match lib.symbol(name) {
-                None => println!("  {name} not exported (pre-ctors)"),
-                // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-                Some(f) => match unsafe { linker::game_activity::call_static_strings(f, SETTINGS, args) } {
-                    Ok(()) => println!(
-                        "  {} ok (pre-ctors)",
-                        name.rsplit('_').next().unwrap_or(name)
-                    ),
-                    Err(e) => println!("  {name} failed (pre-ctors): {e}"),
-                },
-            }
-        }
-
-        // EXPERIMENTAL, cordial-agent-defer, second step: `CORDIAL_DEFER_PAST_SETTINGS=1`
-        // additionally delivers client settings and flags before running the
-        // deferred constructors, bypassing `bootstrapTheApp`'s normal
-        // callback route entirely (that route needs `initializeNativeCode`,
-        // which needs constructors already run — so it cannot be reached
-        // this early). Tests the actual ordering hypothesis directly: on
-        // Android, `flagLoaded` succeeds at 0.4158s, strictly after
-        // `nativeInitClientSettings` at 0.3752s (docs/analysis/flag-init.md
-        // §26.1) — this asks whether matching that order, rather than
-        // merely setting directories, is what storage needs.
-        if std::env::var_os("CORDIAL_DEFER_PAST_SETTINGS").is_some() {
-            const FLAG_NAMES: &str = include_str!("../native-flag-names.txt");
-            let settings_json =
-                cordial_runtime::client_settings::load(opt.client_settings.as_deref())
-                    .unwrap_or_default();
-            println!(
-                "cordial-agent-defer: fetched {} bytes of client settings (pre-ctors)",
-                settings_json.len()
-            );
-            if let Some(f) = lib.symbol(
-                "Java_com_roblox_engine_jni_NativeGLInterface_nativeInitClientSettings",
-            ) {
-                // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-                match unsafe { linker::game_activity::init_client_settings(f, &settings_json, "", "") } {
-                    Ok(code) => println!("  nativeInitClientSettings -> {code} (pre-ctors)"),
-                    Err(e) => println!("  nativeInitClientSettings failed (pre-ctors): {e}"),
-                }
-            } else {
-                println!("  nativeInitClientSettings not exported (pre-ctors)");
-            }
-            if let Some(f) = lib.symbol(
-                "Java_com_roblox_client_flags_FlagJniInterface_nativeInitializeNativeFlags",
-            ) {
-                // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-                match unsafe { linker::game_activity::init_flags(f, FLAG_NAMES) } {
-                    Ok(()) => println!("  flags initialised (pre-ctors)"),
-                    Err(e) => println!("  flag init failed (pre-ctors): {e}"),
-                }
-            } else {
-                println!("  nativeInitializeNativeFlags not exported (pre-ctors)");
-            }
-        }
-
-        println!("cordial-agent-defer: running the deferred constructors now");
-        linker::run_deferred_ctors(lib);
-        println!("cordial-agent-defer: constructors returned without crashing");
-    }
-
     match lib.symbol("JNI_OnLoad") {
-        Some(p) => println!("  JNI_OnLoad {p:p}"),
-        None => println!("  JNI_OnLoad not found"),
+        Some(p) => tracing::debug!(target: "jni", "JNI_OnLoad {p:p}"),
+        None => tracing::warn!(target: "jni", "JNI_OnLoad not found"),
     }
 
     if opt.jni_onload {
         if let Some(p) = lib.symbol("JNI_OnLoad") {
-            // EXPERIMENTAL, cordial-agent-defer: the defer block above already
-            // created the process JavaVM (it needed one to call the directory
-            // setters), so `create_vm()` here correctly reports "one already
-            // exists" rather than failing. `linker::jni::call_on_load` reaches
-            // for the global VM itself and does not need this pointer, so
-            // reusing it changes nothing about what JNI_OnLoad is called with.
             let vm = match linker::jni::create_vm() {
                 Some(vm) => vm,
-                None if defer_ctors => std::ptr::null_mut(),
                 None => {
-                    eprintln!("could not create a JavaVM");
+                    tracing::error!(target: "jni", "could not create a JavaVM");
                     return ExitCode::FAILURE;
                 }
             };
-            println!("\nJavaVM at {vm:p}; calling JNI_OnLoad");
+            tracing::debug!(target: "jni", "JavaVM at {vm:p}; calling JNI_OnLoad");
 
             let onload_started = Instant::now();
             // SAFETY: `p` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
             match unsafe { linker::jni::call_on_load(p) } {
                 // JNI versions are 0x000M_000m; 0x00010006 is JNI_VERSION_1_6.
                 Ok(rc) => {
-                    println!("JNI_OnLoad returned {rc:#x} = JNI {}.{}", rc >> 16, rc & 0xffff);
+                    tracing::debug!(target: "jni", "JNI_OnLoad returned {rc:#x} = JNI {}.{}", rc >> 16, rc & 0xffff);
                     if time_ctors {
-                        println!(
+                        tracing::info!(
+                            target: "linker",
                             "TIMING first constructor to JNI_OnLoad returning: {:.3?} (JNI_OnLoad {:.3?})",
                             ctors_started.elapsed(),
                             onload_started.elapsed()
@@ -2526,10 +2300,11 @@ fn main() -> ExitCode {
                     }
                 }
                 Err(e) => {
-                    println!("JNI_OnLoad failed: {e}");
-                    println!(
-                        "\n  Roblox expects the Android bring-up sequence, not a bare \
-                         JNI_OnLoad:\n  a JavaVM, then \
+                    tracing::error!(target: "jni", "JNI_OnLoad failed: {e}");
+                    tracing::error!(
+                        target: "jni",
+                        "Roblox expects the Android bring-up sequence, not a bare \
+                         JNI_OnLoad: a JavaVM, then \
                          GameActivity.initializeNativeCode called from Java with a real \
                          Activity. See docs/framework-api-inventory.md §3.3."
                     );
@@ -2543,7 +2318,7 @@ fn main() -> ExitCode {
                     // not extend GameActivity. Driving both bring-ups at once
                     // creates AGDK's game thread, which then reads app-bridge
                     // state that only Cordial's calling thread ever touched.
-                    println!("\nskipping AGDK; driving the app bridge alone");
+                    tracing::info!(target: "startup", "skipping AGDK; driving the app bridge alone");
                     None
                 } else {
                     lib.symbol(
@@ -2557,7 +2332,7 @@ fn main() -> ExitCode {
                         rw, rh, &cordial_shell::host_window::title(),
                     ) {
                         Err(e) => {
-                                        println!("  no window: {e}");
+                                        tracing::error!(target: "window", "no window: {e}");
                                         WINDOW_FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
                                     }
                         Ok(w) => {
@@ -2603,7 +2378,7 @@ fn main() -> ExitCode {
                                     "Java_com_roblox_engine_jni_NativeGLInterface_{name}"
                                 );
                                 let Some(f) = lib.symbol(&sym) else {
-                                    println!("  {name} not exported");
+                                    tracing::warn!(target: "startup", "{name} not exported");
                                     continue;
                                 };
                                 let r = match run {
@@ -2619,11 +2394,11 @@ fn main() -> ExitCode {
                                     _ => unsafe { linker::game_activity::appbridge_call_bare(f) },
                                 };
                                 match r {
-                                    Ok(()) => println!("  {name} ok"),
-                                    Err(e) => println!("  {name} failed: {e}"),
+                                    Ok(()) => tracing::debug!(target: "startup", "{name} ok"),
+                                    Err(e) => tracing::warn!(target: "startup", "{name} failed: {e}"),
                                 }
                             }
-                            println!("  pumping for {}s", opt.run_seconds);
+                            tracing::debug!(target: "startup", "pumping for {}s", opt.run_seconds);
                             // No AGDK handle on this path — it drives the app
                             // bridge directly and never calls
                             // initializeNativeCode, so onTouchEventNative etc.
@@ -2643,7 +2418,7 @@ fn main() -> ExitCode {
                 // `cordial_game_activity_start`'s comment), and no GameActivity
                 // native exists in that libroblox.so to register.
                 match (native, opt.app_bridge) {
-                    (None, false) if !skip_agdk => eprintln!("  initializeNativeCode is not exported"),
+                    (None, false) if !skip_agdk => tracing::error!(target: "startup", "initializeNativeCode is not exported"),
                     (None, false) => {}
                     (f, _) => {
                         // `initStorageManagerNativeV3` takes *two different*
@@ -2670,7 +2445,7 @@ fn main() -> ExitCode {
                         let cache = format!("{root}/cache");
                         for d in [&files, &cache] {
                             if let Err(e) = std::fs::create_dir_all(d) {
-                                println!("  could not create {d}: {e}");
+                                tracing::warn!(target: "startup", "could not create {d}: {e}");
                             }
                         }
                         // Android's framework prepares the UI thread's looper
@@ -2679,7 +2454,7 @@ fn main() -> ExitCode {
                         // ALooper_forThread returns null. Nothing else prepares
                         // one here.
                         if !cordial_runtime::android::looper::prepare_for_current_thread() {
-                            eprintln!("  could not prepare a looper for this thread");
+                            tracing::error!(target: "startup", "could not prepare a looper for this thread");
                             return ExitCode::FAILURE;
                         }
 
@@ -2741,9 +2516,9 @@ fn main() -> ExitCode {
                                 f, &settings, "", "",
                             ) } {
                                 Ok(code) => {
-                                    println!("  early client settings ({} bytes) -> {code}", settings.len())
+                                    tracing::debug!(target: "flags", "early client settings ({} bytes) -> {code}", settings.len())
                                 }
-                                Err(e) => println!("  early client settings failed: {e}"),
+                                Err(e) => tracing::warn!(target: "flags", "early client settings failed: {e}"),
                             }
 
                             // `CORDIAL_SETTLE_MS=5000` holds here before
@@ -2760,7 +2535,7 @@ fn main() -> ExitCode {
                                 .ok()
                                 .and_then(|v| v.parse::<u64>().ok())
                             {
-                                println!("  settling for {ms} ms before initializeNativeCode");
+                                tracing::info!(target: "startup", "settling for {ms} ms before initializeNativeCode");
                                 std::thread::sleep(std::time::Duration::from_millis(ms));
                             }
                         }
@@ -2853,7 +2628,7 @@ fn main() -> ExitCode {
                                 "com/roblox/engine/jni/NativeSettingsInterface";
                             let external = format!("{root}/external");
                             if let Err(e) = std::fs::create_dir_all(&external) {
-                                println!("  could not create {external}: {e}");
+                                tracing::warn!(target: "startup", "could not create {external}: {e}");
                             }
                             let early: &[(&str, Vec<&str>)] = &[
                                 // The engine names its local store after the
@@ -2899,8 +2674,9 @@ fn main() -> ExitCode {
                                     && !std::path::Path::new(&format!("{files}/exe/cacert.pem"))
                                         .exists()
                                 {
-                                    println!(
-                                        "  nativeSetFilesDirectory NOT set early: no {files}/exe/cacert.pem, and early would break HTTPS"
+                                    tracing::debug!(
+                                        target: "startup",
+                                        "nativeSetFilesDirectory NOT set early: no {files}/exe/cacert.pem, and early would break HTTPS"
                                     );
                                     continue;
                                 }
@@ -2908,13 +2684,13 @@ fn main() -> ExitCode {
                                     "Java_com_roblox_engine_jni_NativeSettingsInterface_{name}"
                                 );
                                 match lib.symbol(&sym) {
-                                    None => println!("  {name} not exported (early)"),
+                                    None => tracing::warn!(target: "startup", "{name} not exported (early)"),
                                     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
                                     Some(f) => match unsafe { linker::game_activity::call_static_strings(
                                         f, SETTINGS, args,
                                     ) } {
-                                        Ok(()) => println!("  {name} ok (early)"),
-                                        Err(e) => println!("  {name} failed (early): {e}"),
+                                        Ok(()) => tracing::debug!(target: "startup", "{name} ok (early)"),
+                                        Err(e) => tracing::warn!(target: "startup", "{name} failed (early): {e}"),
                                     },
                                 }
                             }
@@ -2991,9 +2767,9 @@ fn main() -> ExitCode {
                             };
                             let _ = BOOTSTRAP.set(plan);
                             linker::game_activity::set_bootstrap(Some(run_bootstrap));
-                            println!("  bootstrapTheApp installed");
+                            tracing::debug!(target: "startup", "bootstrapTheApp installed");
                         } else {
-                            println!("  bootstrapTheApp NOT installed (CORDIAL_NO_BOOTSTRAP)");
+                            tracing::info!(target: "startup", "bootstrapTheApp NOT installed (CORDIAL_NO_BOOTSTRAP)");
                         }
 
                         // **Before `initializeNativeCode`, not after it.**
@@ -3015,7 +2791,7 @@ fn main() -> ExitCode {
                         // not work" is three different failures and this line
                         // separates them.
                         let dark = cordial_shell::prefers_dark();
-                        println!("  uiMode: night={}", if dark { "yes" } else { "no" });
+                        tracing::debug!(target: "startup", "uiMode: night={}", if dark { "yes" } else { "no" });
                         linker::game_activity::set_ui_mode_night(if dark { 1 } else { 0 });
 
                         // Without GameActivity nothing calls `bootstrapTheApp`
@@ -3028,12 +2804,12 @@ fn main() -> ExitCode {
                         // AGDK call below either refuses or is skipped for.
                         let initialized = match f {
                             Some(f) if !opt.app_bridge => {
-                                println!("\ncalling GameActivity.initializeNativeCode");
+                                tracing::debug!(target: "startup", "calling GameActivity.initializeNativeCode");
                                 // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
                                 unsafe { linker::game_activity::initialize(f, &files, &files, &files) }
                             }
                             _ => {
-                                println!("\napp bridge: no GameActivity; delivering settings from this thread");
+                                tracing::debug!(target: "startup", "app bridge: no GameActivity; delivering settings from this thread");
                                 if bootstrap_installed {
                                     run_bootstrap();
                                 }
@@ -3042,7 +2818,7 @@ fn main() -> ExitCode {
                         };
                         match initialized {
                             Ok(handle) => {
-                                println!("  native handle {handle:#x}");
+                                tracing::debug!(target: "startup", "native handle {handle:#x}");
 
                                 // The engine renders into an ANativeWindow, so
                                 // there has to be a real one before the surface
@@ -3052,13 +2828,13 @@ fn main() -> ExitCode {
                                     rw, rh, &cordial_shell::host_window::title(),
                                 ) {
                                     Err(e) => {
-                                        println!("  no window: {e}");
+                                        tracing::error!(target: "window", "no window: {e}");
                                         WINDOW_FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
                                     }
                                     Ok(w) => {
                                         let (width, height, format) = w.geometry();
                                         cordial_runtime::android::config::set_screen(width, height);
-                                        println!("  window {width}x{height}");
+                                        tracing::info!(target: "window", "window {width}x{height}");
 
                                         // Everything from here on calls into
                                         // the engine on the assumption it
@@ -3253,9 +3029,9 @@ fn main() -> ExitCode {
                                             std::env::set_var("CORDIAL_ENGINE_VERSION", &engine_ver);
                                         }
                                         if engine_ver.is_empty() {
-                                            println!("  engine version not readable from libroblox.so; not setting one");
+                                            tracing::warn!(target: "startup", "engine version not readable from libroblox.so; not setting one");
                                         } else {
-                                            println!("  engine version {engine_ver} (read from the binary)");
+                                            tracing::info!(target: "startup", "engine version {engine_ver} (read from the binary)");
                                         }
                                         // The preferences file. `INFERRED`: no
                                         // capture line names it, unlike the app
@@ -3413,8 +3189,8 @@ fn main() -> ExitCode {
                                             match unsafe { linker::game_activity::set_device_info(
                                                 f, width, height,
                                             ) } {
-                                                Ok(()) => println!("  device info set"),
-                                                Err(e) => println!("  nativeSetDeviceInfo failed: {e}"),
+                                                Ok(()) => tracing::debug!(target: "startup", "device info set"),
+                                                Err(e) => tracing::warn!(target: "startup", "nativeSetDeviceInfo failed: {e}"),
                                             }
                                         }
 
@@ -3443,41 +3219,43 @@ fn main() -> ExitCode {
                                             match unsafe { linker::game_activity::init_storage_manager(
                                                 f, &files, &cache,
                                             ) } {
-                                                Ok(()) => println!("  storage manager initialised"),
-                                                Err(e) => println!("  initStorageManagerNativeV3 failed: {e}"),
+                                                Ok(()) => tracing::debug!(target: "startup", "storage manager initialised"),
+                                                Err(e) => tracing::warn!(target: "startup", "initStorageManagerNativeV3 failed: {e}"),
                                             }
                                         } else {
-                                            println!("  initStorageManagerNativeV3 not exported");
+                                            tracing::warn!(target: "startup", "initStorageManagerNativeV3 not exported");
                                         }
 
                                         for (name, cls, args) in dirs2 {
                                             match lib.symbol(name) {
-                                                None => println!("  {name} not exported"),
+                                                None => tracing::warn!(target: "startup", "{name} not exported"),
                                                 // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
                                                 Some(f) => match unsafe { linker::game_activity::call_static_strings(
                                                     f, cls, args,
                                                 ) } {
-                                                    Ok(()) => println!(
-                                                        "  {} ok",
+                                                    Ok(()) => tracing::debug!(
+                                                        target: "startup",
+                                                        "{} ok",
                                                         name.rsplit('_').next().unwrap_or(name)
                                                     ),
-                                                    Err(e) => println!("  {name} failed: {e}"),
+                                                    Err(e) => tracing::warn!(target: "startup", "{name} failed: {e}"),
                                                 },
                                             }
                                         }
 
                                         for (name, args) in dirs {
                                             match lib.symbol(name) {
-                                                None => println!("  {name} not exported"),
+                                                None => tracing::warn!(target: "startup", "{name} not exported"),
                                                 // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
                                                 Some(f) => match unsafe { linker::game_activity::call_static_strings(
                                                     f, SETTINGS, args,
                                                 ) } {
-                                                    Ok(()) => println!(
-                                                        "  {} ok",
+                                                    Ok(()) => tracing::debug!(
+                                                        target: "startup",
+                                                        "{} ok",
                                                         name.rsplit('_').next().unwrap_or(name)
                                                     ),
-                                                    Err(e) => println!("  {name} failed: {e}"),
+                                                    Err(e) => tracing::warn!(target: "startup", "{name} failed: {e}"),
                                                 },
                                             }
                                         }
@@ -3509,15 +3287,17 @@ fn main() -> ExitCode {
                                         // this file already makes, cannot be
                                         // too late for it.
                                         match cordial_runtime::webview::user_agent() {
-                                            None => println!(
-                                                "  webview: could not read the User-Agent back from \
+                                            None => tracing::warn!(
+                                                target: "webview",
+                                                "could not read the User-Agent back from \
                                                  native/init_params.cpp; not calling setWebviewUserAgent"
                                             ),
                                             Some(ua) => match lib.symbol(
                                                 "Java_com_roblox_engine_jni_NativeGLInterface_setWebviewUserAgent",
                                             ) {
-                                                None => println!(
-                                                    "  webview: setWebviewUserAgent not exported by this build"
+                                                None => tracing::warn!(
+                                                    target: "webview",
+                                                    "setWebviewUserAgent not exported by this build"
                                                 ),
                                                 // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
                                                 Some(f) => match unsafe { linker::game_activity::call_static_strings(
@@ -3525,9 +3305,10 @@ fn main() -> ExitCode {
                                                     "com/roblox/engine/jni/NativeGLInterface",
                                                     &[ua.as_str()],
                                                 ) } {
-                                                    Ok(()) => println!("  webview: setWebviewUserAgent ok"),
-                                                    Err(e) => println!(
-                                                        "  webview: setWebviewUserAgent failed: {e}"
+                                                    Ok(()) => tracing::debug!(target: "webview", "setWebviewUserAgent ok"),
+                                                    Err(e) => tracing::warn!(
+                                                        target: "webview",
+                                                        "setWebviewUserAgent failed: {e}"
                                                     ),
                                                 },
                                             },
@@ -3560,8 +3341,9 @@ fn main() -> ExitCode {
                                             match lib.symbol(
                                                 "Java_com_roblox_engine_jni_NativeSettingsInterface_nativeSetMultipleCookies",
                                             ) {
-                                                None => println!(
-                                                    "  [cookies] nativeSetMultipleCookies not exported; a saved session cannot be restored"
+                                                None => tracing::warn!(
+                                                    target: "cookies",
+                                                    "[cookies] nativeSetMultipleCookies not exported; a saved session cannot be restored"
                                                 ),
                                                 // SAFETY: the symbol resolved
                                                 // under its own name, so it is
@@ -3574,8 +3356,9 @@ fn main() -> ExitCode {
                                             match lib.symbol(
                                                 "Java_com_roblox_engine_jni_NativeSettingsInterface_nativeGetCookiesForDomain",
                                             ) {
-                                                None => println!(
-                                                    "  [cookies] nativeGetCookiesForDomain not exported; a session cannot be saved"
+                                                None => tracing::warn!(
+                                                    target: "cookies",
+                                                    "[cookies] nativeGetCookiesForDomain not exported; a session cannot be saved"
                                                 ),
                                                 // SAFETY: as above.
                                                 Some(f) => unsafe {
@@ -3593,20 +3376,21 @@ fn main() -> ExitCode {
                                             match lib.symbol(
                                                 "Java_com_roblox_universalapp_cookie_JNICookieProtocol_updateOnSetCookieHandler",
                                             ) {
-                                                None => println!(
-                                                    "  [cookies] updateOnSetCookieHandler not exported; cookie changes will not be noticed"
+                                                None => tracing::warn!(
+                                                    target: "cookies",
+                                                    "[cookies] updateOnSetCookieHandler not exported; cookie changes will not be noticed"
                                                 ),
                                                 // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
                                                 Some(f) => match unsafe { linker::game_activity::cookies_register_handler(
                                                     f,
                                                     cordial_runtime::cookies::observe_host,
                                                 ) } {
-                                                    Ok(()) => println!("  [cookies] OnSetCookieHandler registered"),
-                                                    Err(e) => println!("  [cookies] updateOnSetCookieHandler failed: {e}"),
+                                                    Ok(()) => tracing::debug!(target: "cookies", "[cookies] OnSetCookieHandler registered"),
+                                                    Err(e) => tracing::warn!(target: "cookies", "[cookies] updateOnSetCookieHandler failed: {e}"),
                                                 },
                                             }
                                         } else {
-                                            println!("  [cookies] persistence off (CORDIAL_SKIP_COOKIES)");
+                                            tracing::info!(target: "cookies", "[cookies] persistence off (CORDIAL_SKIP_COOKIES)");
                                         }
 
                                         let files = files.clone();
@@ -3629,13 +3413,14 @@ fn main() -> ExitCode {
                                         ];
                                         for (name, run) in steps {
                                             match lib.symbol(name) {
-                                                None => println!("  {name} not exported"),
+                                                None => tracing::warn!(target: "startup", "{name} not exported"),
                                                 Some(f) => match run(f) {
-                                                    Ok(()) => println!(
-                                                        "  {} ok",
+                                                    Ok(()) => tracing::debug!(
+                                                        target: "startup",
+                                                        "{} ok",
                                                         name.rsplit('_').next().unwrap_or(name)
                                                     ),
-                                                    Err(e) => println!("  {name} failed: {e}"),
+                                                    Err(e) => tracing::warn!(target: "startup", "{name} failed: {e}"),
                                                 },
                                             }
                                         }
@@ -3704,11 +3489,11 @@ fn main() -> ExitCode {
                                         match lib.symbol(
                                             "Java_com_roblox_protocols_localstorageplatforminterface_generated_ILocalStorageHandlerCore_setPlatformImpl",
                                         ) {
-                                            None => println!("  setPlatformImpl not exported"),
+                                            None => tracing::warn!(target: "startup", "setPlatformImpl not exported"),
                                             Some(f) => match local_storage_set_platform_impl(f) {
-                                                Ok(()) => println!("  setPlatformImpl ok"),
+                                                Ok(()) => tracing::debug!(target: "startup", "setPlatformImpl ok"),
                                                 Err(e) => {
-                                                    println!("  setPlatformImpl failed: {e}")
+                                                    tracing::warn!(target: "startup", "setPlatformImpl failed: {e}")
                                                 }
                                             },
                                         }
@@ -3730,8 +3515,8 @@ fn main() -> ExitCode {
                                                 width,
                                                 height,
                                             ) } {
-                                                Ok(()) => println!("  init params set"),
-                                                Err(e) => println!("  init params failed: {e}"),
+                                                Ok(()) => tracing::debug!(target: "startup", "init params set"),
+                                                Err(e) => tracing::warn!(target: "startup", "init params failed: {e}"),
                                             }
                                         }
 
@@ -3755,13 +3540,14 @@ fn main() -> ExitCode {
                                             "Java_com_roblox_engine_jni_NativeInputInterface_nativeUpdateScreenOrientation",
                                         ) {
                                             match update_screen_orientation(f, width, height) {
-                                                Ok(()) => println!("  screen orientation set"),
-                                                Err(e) => println!(
-                                                    "  nativeUpdateScreenOrientation failed: {e}"
+                                                Ok(()) => tracing::debug!(target: "startup", "screen orientation set"),
+                                                Err(e) => tracing::warn!(
+                                                    target: "startup",
+                                                    "nativeUpdateScreenOrientation failed: {e}"
                                                 ),
                                             }
                                         } else {
-                                            println!("  nativeUpdateScreenOrientation not exported");
+                                            tracing::warn!(target: "startup", "nativeUpdateScreenOrientation not exported");
                                         }
 
                                         // Client settings BEFORE the flag
@@ -3804,7 +3590,7 @@ fn main() -> ExitCode {
                                             .load(std::sync::atomic::Ordering::SeqCst)
                                             || std::env::var_os("CORDIAL_LATE_SETTINGS").is_some();
                                         if already {
-                                            println!("  settings and flags already delivered by bootstrapTheApp");
+                                            tracing::debug!(target: "flags", "settings and flags already delivered by bootstrapTheApp");
                                         }
                                         if let Some(f) = lib
                                             .symbol(
@@ -3822,8 +3608,9 @@ fn main() -> ExitCode {
                                                     opt.client_settings.as_deref(),
                                                 )
                                                 .unwrap_or_default();
-                                            println!(
-                                                "  client settings: {} bytes",
+                                            tracing::info!(
+                                                target: "flags",
+                                                "client settings: {} bytes",
                                                 settings.len()
                                             );
                                             // Which of the three strings is the
@@ -3854,11 +3641,13 @@ fn main() -> ExitCode {
                                             match unsafe { linker::game_activity::init_client_settings(
                                                 f, a, b, c,
                                             ) } {
-                                                Ok(code) => println!(
-                                                    "  nativeInitClientSettings -> {code}"
+                                                Ok(code) => tracing::info!(
+                                                    target: "flags",
+                                                    "nativeInitClientSettings -> {code}"
                                                 ),
-                                                Err(e) => println!(
-                                                    "  nativeInitClientSettings failed: {e}"
+                                                Err(e) => tracing::error!(
+                                                    target: "flags",
+                                                    "nativeInitClientSettings failed: {e}"
                                                 ),
                                             }
                                         }
@@ -3887,11 +3676,13 @@ fn main() -> ExitCode {
                                             {
                                                 // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
                                                 match unsafe { linker::game_activity::post_client_settings_loaded(f) } {
-                                                    Ok(()) => println!(
-                                                        "  postClientSettingsLoadedInitialization3 ok"
+                                                    Ok(()) => tracing::debug!(
+                                                        target: "startup",
+                                                        "postClientSettingsLoadedInitialization3 ok"
                                                     ),
-                                                    Err(e) => println!(
-                                                        "  postClientSettingsLoadedInitialization3 failed: {e}"
+                                                    Err(e) => tracing::warn!(
+                                                        target: "startup",
+                                                        "postClientSettingsLoadedInitialization3 failed: {e}"
                                                     ),
                                                 }
                                             }
@@ -3959,11 +3750,11 @@ fn main() -> ExitCode {
                                                     f, &full, ABSENT,
                                                 ) } {
                                                     Ok(v) if v == ABSENT => {
-                                                        println!("  flog probe: {full} = <not a registered flag>")
+                                                        tracing::info!(target: "flags", "flog probe: {full} = <not a registered flag>")
                                                     }
-                                                    Ok(v) => println!("  flog probe: {full} = {v}"),
+                                                    Ok(v) => tracing::info!(target: "flags", "flog probe: {full} = {v}"),
                                                     Err(e) => {
-                                                        println!("  flog probe: {full} failed: {e}")
+                                                        tracing::warn!(target: "flags", "flog probe: {full} failed: {e}")
                                                     }
                                                 }
                                             }
@@ -4002,14 +3793,15 @@ fn main() -> ExitCode {
                                                 .as_deref()
                                                 .and_then(|p| std::fs::read_to_string(p).ok())
                                                 .unwrap_or_else(|| FLAG_NAMES.to_string());
-                                            println!(
-                                                "  flag names: {}",
+                                            tracing::debug!(
+                                                target: "flags",
+                                                "flag names: {}",
                                                 settings.lines().filter(|l| !l.trim().is_empty()).count()
                                             );
                                             // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
                                             match unsafe { linker::game_activity::init_flags(f, &settings) } {
-                                                Ok(()) => println!("  flags initialised"),
-                                                Err(e) => println!("  flag init failed: {e}"),
+                                                Ok(()) => tracing::debug!(target: "flags", "flags initialised"),
+                                                Err(e) => tracing::warn!(target: "flags", "flag init failed: {e}"),
                                             }
                                         }
 
@@ -4043,17 +3835,20 @@ fn main() -> ExitCode {
                                                 match unsafe { linker::game_activity::preload_flag_overrides(
                                                     f, json,
                                                 ) } {
-                                                    Ok(()) => println!(
-                                                        "  flag overrides preloaded ({} bytes)",
+                                                    Ok(()) => tracing::info!(
+                                                        target: "flags",
+                                                        "flag overrides preloaded ({} bytes)",
                                                         json.len()
                                                     ),
-                                                    Err(e) => println!(
-                                                        "  nativePreloadFlagOverrides failed: {e}"
+                                                    Err(e) => tracing::warn!(
+                                                        target: "flags",
+                                                        "nativePreloadFlagOverrides failed: {e}"
                                                     ),
                                                 }
                                             } else {
-                                                println!(
-                                                    "  nativePreloadFlagOverrides not exported"
+                                                tracing::warn!(
+                                                    target: "flags",
+                                                    "nativePreloadFlagOverrides not exported"
                                                 );
                                             }
                                         }
@@ -4074,8 +3869,8 @@ fn main() -> ExitCode {
                                         ) {
                                             // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
                                             match unsafe { linker::game_activity::read_local_flags(f) } {
-                                                Ok(()) => println!("  local flags read"),
-                                                Err(e) => println!("  readLocalFlags failed: {e}"),
+                                                Ok(()) => tracing::debug!(target: "flags", "local flags read"),
+                                                Err(e) => tracing::warn!(target: "flags", "readLocalFlags failed: {e}"),
                                             }
                                         }
 
@@ -4127,8 +3922,8 @@ fn main() -> ExitCode {
                                         ) {
                                             // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
                                             match unsafe { linker::game_activity::call_bare(f) } {
-                                                Ok(()) => println!("  retryInit ok"),
-                                                Err(e) => println!("  retryInit failed: {e}"),
+                                                Ok(()) => tracing::debug!(target: "startup", "retryInit ok"),
+                                                Err(e) => tracing::warn!(target: "startup", "retryInit failed: {e}"),
                                             }
                                         }
 
@@ -4161,7 +3956,7 @@ fn main() -> ExitCode {
                                             ).unwrap_or(std::ptr::null_mut());
                                             cordial_runtime::android::input::set_input_natives(mv, bt, wh, ke, tx, sy, uk);
                                             if mv.is_null() || bt.is_null() {
-                                                println!("  input: NativeInputInterface not fully exported; UI input will not work");
+                                                tracing::debug!(target: "input", "NativeInputInterface not fully exported; UI input will not work");
                                             }
                                             // Named separately from the pair
                                             // above, because a build that
@@ -4172,10 +3967,7 @@ fn main() -> ExitCode {
                                             // added chasing, and "UI input will
                                             // not work" would be the wrong
                                             // thing to print for it.
-                                            println!(
-                                                "  input: nativePassMouseWheel {}",
-                                                if wh.is_null() { "NOT exported; the scroll wheel will do nothing" } else { "resolved" }
-                                            );
+                                            report_native("nativePassMouseWheel", !wh.is_null(), "the scroll wheel will do nothing");
 
                                             // The six gamepad natives, resolved
                                             // together and stored together.
@@ -4205,10 +3997,11 @@ fn main() -> ExitCode {
                                                     sym("Java_com_roblox_engine_jni_NativeInputInterface_nativeSetGamepadSupportedMotionWithGamepadType"),
                                                 );
                                                 if missing.is_empty() {
-                                                    println!("  input: gamepad natives resolved (all six)");
+                                                    tracing::debug!(target: "input", "gamepad natives resolved (all six)");
                                                 } else {
-                                                    println!(
-                                                        "  input: gamepad disabled; not exported: {}",
+                                                    tracing::warn!(
+                                                        target: "input",
+                                                        "gamepad disabled; not exported: {}",
                                                         missing.join(", ")
                                                     );
                                                 }
@@ -4243,14 +4036,7 @@ fn main() -> ExitCode {
                                                 "Java_com_roblox_engine_jni_NativeInputInterface_nativePassInput",
                                             ).unwrap_or(std::ptr::null_mut());
                                             cordial_runtime::android::input::set_pass_input_native(pi);
-                                            println!(
-                                                "  input: nativePassInput {}",
-                                                if pi.is_null() {
-                                                    "NOT exported; touch reaches AGDK only"
-                                                } else {
-                                                    "resolved"
-                                                }
-                                            );
+                                            report_native("nativePassInput", !pi.is_null(), "touch reaches AGDK only");
                                             // The other native on this
                                             // interface Cordial reads rather
                                             // than writes: where the focused
@@ -4263,14 +4049,7 @@ fn main() -> ExitCode {
                                                 "Java_com_roblox_engine_jni_NativeGLInterface_nativeGetTextBoxInfo",
                                             ).unwrap_or(std::ptr::null_mut());
                                             cordial_runtime::android::input::set_textbox_info_native(gt);
-                                            println!(
-                                                "  input: nativeGetTextBoxInfo {}",
-                                                if gt.is_null() {
-                                                    "NOT exported; a box focused with no geometry falls back to a placed bar"
-                                                } else {
-                                                    "resolved"
-                                                }
-                                            );
+                                            report_native("nativeGetTextBoxInfo", !gt.is_null(), "a box focused with no geometry falls back to a placed bar");
                                             // Enter on a single-line box: what
                                             // Android's IME action listener
                                             // calls once the final text is
@@ -4279,22 +4058,8 @@ fn main() -> ExitCode {
                                                 "Java_com_roblox_engine_jni_NativeGLInterface_nativeReturnPressedFromOnScreenKeyboard",
                                             ).unwrap_or(std::ptr::null_mut());
                                             cordial_runtime::android::input::set_return_pressed_native(rp);
-                                            println!(
-                                                "  input: nativeReturnPressedFromOnScreenKeyboard {}",
-                                                if rp.is_null() {
-                                                    "NOT exported; Enter on a single-line box reaches the engine as a raw key"
-                                                } else {
-                                                    "resolved"
-                                                }
-                                            );
-                                            println!(
-                                                "  input: nativeGetMainWindowIsMouseLockedCenter {}",
-                                                if ml.is_null() {
-                                                    "NOT exported; pointer capture falls back to the mouse button alone"
-                                                } else {
-                                                    "resolved"
-                                                }
-                                            );
+                                            report_native("nativeReturnPressedFromOnScreenKeyboard", !rp.is_null(), "Enter on a single-line box reaches the engine as a raw key");
+                                            report_native("nativeGetMainWindowIsMouseLockedCenter", !ml.is_null(), "pointer capture falls back to the mouse button alone");
                                         }
 
                                         // A read-only probe of the engine's own
@@ -4314,18 +4079,21 @@ fn main() -> ExitCode {
                                             match lib.symbol(
                                                 "Java_com_roblox_engine_jni_NativeSettingsInterface_nativeIsLuaLoginEnabled",
                                             ) {
-                                                None => println!(
-                                                    "  [sign-in] nativeIsLuaLoginEnabled not exported"
+                                                None => tracing::warn!(
+                                                    target: "identity",
+                                                    "nativeIsLuaLoginEnabled not exported"
                                                 ),
                                                 // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
                                                 Some(f) => match unsafe { linker::game_activity::call_static_bare_bool(
                                                     f, SETTINGS,
                                                 ) } {
-                                                    Ok(v) => println!(
-                                                        "  [sign-in] nativeIsLuaLoginEnabled() -> {v}"
+                                                    Ok(v) => tracing::info!(
+                                                        target: "identity",
+                                                        "nativeIsLuaLoginEnabled() -> {v}"
                                                     ),
-                                                    Err(e) => println!(
-                                                        "  [sign-in] nativeIsLuaLoginEnabled() failed: {e}"
+                                                    Err(e) => tracing::warn!(
+                                                        target: "identity",
+                                                        "nativeIsLuaLoginEnabled() failed: {e}"
                                                     ),
                                                 },
                                             }
@@ -4357,12 +4125,12 @@ fn main() -> ExitCode {
                                                     ) } {
                                                         Ok(()) => fired += 1,
                                                         Err(e) => {
-                                                            println!("  {stage} failed: {e}")
+                                                            tracing::warn!(target: "startup", "{stage} failed: {e}")
                                                         }
                                                     }
                                                 }
                                             }
-                                            println!("  activity lifecycle: {fired}/9 fired");
+                                            tracing::debug!(target: "startup", "activity lifecycle: {fired}/9 fired");
                                         }
 
                                         // Globals before the app bridge:
@@ -4430,15 +4198,15 @@ fn main() -> ExitCode {
                                             .and_then(|v| v.parse::<u64>().ok())
                                         {
                                             match lib.symbol("Java_com_roblox_engine_jni_NativeGLInterface_nativePostClientSettingsLoadedInitialization3") {
-                                                None => println!("  pre-bridge post: not exported"),
+                                                None => tracing::warn!(target: "startup", "pre-bridge post: not exported"),
                                                 // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
                                                 Some(f) => match unsafe { linker::game_activity::post_client_settings_loaded(f) } {
-                                                    Ok(()) => println!("  pre-bridge post: postClientSettingsLoadedInitialization3 ok"),
-                                                    Err(e) => println!("  pre-bridge post failed: {e}"),
+                                                    Ok(()) => tracing::debug!(target: "startup", "pre-bridge post: postClientSettingsLoadedInitialization3 ok"),
+                                                    Err(e) => tracing::warn!(target: "startup", "pre-bridge post failed: {e}"),
                                                 },
                                             }
                                             if ms > 0 {
-                                                println!("  pre-bridge post: holding the bridge for {ms} ms");
+                                                tracing::info!(target: "startup", "pre-bridge post: holding the bridge for {ms} ms");
                                                 std::thread::sleep(std::time::Duration::from_millis(ms));
                                             }
                                         }
@@ -4456,8 +4224,8 @@ fn main() -> ExitCode {
                                             match unsafe { linker::game_activity::appbridge_init(
                                                 f, &apk_path, width, height,
                                             ) } {
-                                                Ok(()) => println!("  app bridge initialised"),
-                                                Err(e) => println!("  app bridge init failed: {e}"),
+                                                Ok(()) => tracing::debug!(target: "startup", "app bridge initialised"),
+                                                Err(e) => tracing::error!(target: "startup", "app bridge init failed: {e}"),
                                             }
                                         }
 
@@ -4482,7 +4250,7 @@ fn main() -> ExitCode {
                                         // directly, has already advanced past the
                                         // point where they can arrive.
                                         if std::env::var_os("CORDIAL_LATE_SETTINGS").is_some() {
-                                            println!("  late settings: delivering after the app bridge");
+                                            tracing::info!(target: "flags", "late settings: delivering after the app bridge");
                                             run_bootstrap();
                                         }
 
@@ -4523,8 +4291,9 @@ fn main() -> ExitCode {
                                                 Some(f) => {
                                                     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
                                                     let n = unsafe { cordial_runtime::cookies::restore(f) };
-                                                    println!(
-                                                        "  [cookies] restored {n} domain(s) from {}",
+                                                    tracing::info!(
+                                                        target: "cookies",
+                                                        "[cookies] restored {n} domain(s) from {}",
                                                         cordial_runtime::cookies::where_kept()
                                                     );
                                                     // Whether the two natives
@@ -4578,13 +4347,14 @@ fn main() -> ExitCode {
                                             match lib.symbol(
                                                 "Java_com_roblox_engine_jni_NativeSettingsInterface_nativeSetUserId",
                                             ) {
-                                                None => println!(
-                                                    "  [identity] nativeSetUserId not exported; the engine will not know who is signed in"
+                                                None => tracing::warn!(
+                                                    target: "identity",
+                                                    "[identity] nativeSetUserId not exported; the engine will not know who is signed in"
                                                 ),
                                                 Some(f) => {
                                                     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
                                                     if unsafe { cordial_runtime::identity::push_user_id(f) } {
-                                                        println!("  [identity] the engine has been told which user is signed in");
+                                                        tracing::info!(target: "identity", "[identity] the engine has been told which user is signed in");
                                                     }
                                                 }
                                             }
@@ -4607,7 +4377,7 @@ fn main() -> ExitCode {
                                         if let Some(url) = &opt.join_url {
                                             let outcome =
                                                 cordial_runtime::deeplink::deliver(lib, url);
-                                            println!("[deeplink] outcome: {outcome:?}");
+                                            tracing::info!(target: "deeplink", "outcome: {outcome:?}");
                                         }
 
                                         // **`CORDIAL_BRIDGE_DELAY_MS`: hold the
@@ -4647,7 +4417,7 @@ fn main() -> ExitCode {
                                         // anything Cordial's own log shows.
                                         if let Ok(ms) = std::env::var("CORDIAL_BRIDGE_DELAY_MS") {
                                             if let Ok(ms) = ms.parse::<u64>() {
-                                                println!("  holding the bridge back {ms}ms before StartLuaAppDM");
+                                                tracing::info!(target: "startup", "holding the bridge back {ms}ms before StartLuaAppDM");
                                                 std::thread::sleep(std::time::Duration::from_millis(ms));
                                             }
                                         }
@@ -4657,8 +4427,8 @@ fn main() -> ExitCode {
                                         ) {
                                             // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
                                             match unsafe { linker::game_activity::appbridge_call_bare(f) } {
-                                                Ok(()) => println!("  Lua app DataModel started"),
-                                                Err(e) => println!("  StartLuaAppDM failed: {e}"),
+                                                Ok(()) => tracing::debug!(target: "startup", "Lua app DataModel started"),
+                                                Err(e) => tracing::error!(target: "startup", "StartLuaAppDM failed: {e}"),
                                             }
                                             // The same call, kept for the pump's
                                             // startup watchdog. A third of
@@ -4677,7 +4447,7 @@ fn main() -> ExitCode {
                                             // points into `libroblox.so`, which
                                             // this process never unloads.
                                             let addr = f as usize;
-                                            println!("  startup recovery armed");
+                                            tracing::debug!(target: "startup", "startup recovery armed");
                                             let _ = cordial_runtime::android::looper::STARTUP_RECOVERY
                                                 .set(Box::new(move || {
                                                     // SAFETY: `addr as *mut std::ffi::c_void` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
@@ -4705,9 +4475,9 @@ fn main() -> ExitCode {
                                                 false,
                                                 "ASMA.start",
                                             ) } {
-                                                Ok(()) => println!("  task scheduler foregrounded"),
+                                                Ok(()) => tracing::debug!(target: "startup", "task scheduler foregrounded"),
                                                 Err(e) => {
-                                                    println!("  setTaskSchedulerBackgroundMode failed: {e}")
+                                                    tracing::warn!(target: "startup", "setTaskSchedulerBackgroundMode failed: {e}")
                                                 }
                                             }
                                         }
@@ -4720,8 +4490,8 @@ fn main() -> ExitCode {
                                             match unsafe { linker::game_activity::appbridge_start_app(
                                                 f, &apk_path, width, height,
                                             ) } {
-                                                Ok(()) => println!("  app started with surface"),
-                                                Err(e) => println!("  StartApp failed: {e}"),
+                                                Ok(()) => tracing::debug!(target: "startup", "app started with surface"),
+                                                Err(e) => tracing::error!(target: "startup", "StartApp failed: {e}"),
                                             }
                                         }
 
@@ -4752,12 +4522,12 @@ fn main() -> ExitCode {
                                                             addr as *mut std::ffi::c_void,
                                                             "com/roblox/engine/jni/NativeGLInterface",
                                                         ) } {
-                                                            Ok(()) => println!("  initMaquettesSDK returned"),
-                                                            Err(e) => println!("  initMaquettesSDK failed: {e}"),
+                                                            Ok(()) => tracing::debug!(target: "startup", "initMaquettesSDK returned"),
+                                                            Err(e) => tracing::warn!(target: "startup", "initMaquettesSDK failed: {e}"),
                                                         }
                                                     });
                                                 if let Err(e) = spawned {
-                                                    println!("  initMaquettesSDK: no thread: {e}");
+                                                    tracing::debug!(target: "startup", "initMaquettesSDK: no thread: {e}");
                                                 }
                                             }
                                         }
@@ -4790,14 +4560,14 @@ fn main() -> ExitCode {
                                                     Some(f) => match unsafe { linker::game_activity::appbridge_update_surface(
                                                         f, &apk_path, width, height, game,
                                                     ) } {
-                                                        Ok(()) => println!("  surface+platform params delivered ({which})"),
-                                                        Err(e) => println!("  UpdateSurface {which} failed: {e}"),
+                                                        Ok(()) => tracing::debug!(target: "startup", "surface+platform params delivered ({which})"),
+                                                        Err(e) => tracing::warn!(target: "startup", "UpdateSurface {which} failed: {e}"),
                                                     },
                                                     // Not a warning to swallow: the export list is
                                                     // per build, and a rename is exactly the kind
                                                     // of change that would make this quietly stop.
                                                     None => {
-                                                        println!("  UpdateSurface {which}: the engine does not export it");
+                                                        tracing::debug!(target: "startup", "UpdateSurface {which}: the engine does not export it");
                                                         cordial_runtime::unimplemented::placeholder(
                                                             &format!("nativeAppBridgeV2UpdateSurface{which}WithPlatformParams"),
                                                             "not exported by this build; not called",
@@ -4828,14 +4598,14 @@ fn main() -> ExitCode {
                                         // UpdateSurfaceApp above, which is all
                                         // ActivityNativeMain delivers on Android.
                                         let started = if opt.app_bridge {
-                                            println!("  app bridge: no AGDK lifecycle; surface delivered through the bridge only");
+                                            tracing::debug!(target: "startup", "app bridge: no AGDK lifecycle; surface delivered through the bridge only");
                                             Ok(())
                                         } else {
                                             linker::game_activity::start(handle, width, height, format)
                                         };
                                         match started {
                                             Ok(()) => {
-                                                println!("  surface handed to the engine");
+                                                tracing::debug!(target: "startup", "surface handed to the engine");
 
                                                 // `CORDIAL_LATE_POST_MS=2000`
                                                 // repeats the post-settings call
@@ -4928,8 +4698,9 @@ fn main() -> ExitCode {
                                                         .ok()
                                                         .and_then(|v| v.parse::<u64>().ok());
                                                     let retry_on = std::env::var("CORDIAL_LATE_RETRY").map_or(true, |v| v != "off");
-                                                    println!(
-                                                        "  late post: on its own thread, after {ms} ms{}{}",
+                                                    tracing::debug!(
+                                                        target: "startup",
+                                                        "late post: on its own thread, after {ms} ms{}{}",
                                                         extra.map_or(String::new(), |e| format!(" and Home + {e} ms")),
                                                         if post_gate { ", then the engine's first render step" } else { "" }
                                                     );
@@ -4938,7 +4709,7 @@ fn main() -> ExitCode {
                                                         std::thread::sleep(std::time::Duration::from_millis(ms));
                                                         if let Some(extra) = extra {
                                                             if linker::game_activity::flags_failed() == 0 {
-                                                                println!("  post not held: the engine loaded its flags itself");
+                                                                tracing::debug!(target: "startup", "post not held: the engine loaded its flags itself");
                                                             } else {
                                                                 let t0 = std::time::Instant::now();
                                                                 while linker::game_activity::home_ready() == 0
@@ -4947,8 +4718,9 @@ fn main() -> ExitCode {
                                                                     std::thread::sleep(std::time::Duration::from_micros(500));
                                                                 }
                                                                 let seen = linker::game_activity::home_ready() != 0;
-                                                                println!(
-                                                                    "  post held for Home: {} after {} ms, then {extra} ms",
+                                                                tracing::info!(
+                                                                    target: "startup",
+                                                                    "post held for Home: {} after {} ms, then {extra} ms",
                                                                     if seen { "announced" } else { "NOT announced" },
                                                                     t0.elapsed().as_millis()
                                                                 );
@@ -4960,26 +4732,26 @@ fn main() -> ExitCode {
                                                         // nothing to order it against.
                                                         if post_gate {
                                                             if linker::game_activity::flags_failed() == 0 {
-                                                                println!("  post gate: not needed, the engine loaded its flags itself");
+                                                                tracing::debug!(target: "startup", "post gate: not needed, the engine loaded its flags itself");
                                                             } else {
                                                                 cordial_runtime::post_gate::hold(&logs_dir);
                                                             }
                                                         }
                                                         match post_f {
-                                                            None => println!("  late post: not exported"),
+                                                            None => tracing::warn!(target: "startup", "late post: not exported"),
                                                             // SAFETY: a native resolved by symbol lookup against the loaded libroblox.so, never unloaded.
                                                             Some(f) => match unsafe { linker::game_activity::post_client_settings_loaded(f as *mut std::ffi::c_void) } {
-                                                                Ok(()) => println!("  late post: postClientSettingsLoadedInitialization3 ok (after {ms} ms, own thread)"),
-                                                                Err(e) => println!("  late post failed: {e}"),
+                                                                Ok(()) => tracing::debug!(target: "startup", "late post: postClientSettingsLoadedInitialization3 ok (after {ms} ms, own thread)"),
+                                                                Err(e) => tracing::warn!(target: "startup", "late post failed: {e}"),
                                                             },
                                                         }
                                                         if retry_on {
                                                             match retry_f {
-                                                                None => println!("  late retry: not exported"),
+                                                                None => tracing::warn!(target: "startup", "late retry: not exported"),
                                                                 // SAFETY: as above.
                                                                 Some(f) => match unsafe { linker::game_activity::appbridge_call_bare(f as *mut std::ffi::c_void) } {
-                                                                    Ok(()) => println!("  late retry: nativeRetryInit ok"),
-                                                                    Err(e) => println!("  late retry failed: {e}"),
+                                                                    Ok(()) => tracing::debug!(target: "startup", "late retry: nativeRetryInit ok"),
+                                                                    Err(e) => tracing::warn!(target: "startup", "late retry failed: {e}"),
                                                                 },
                                                             }
                                                         }
@@ -5011,7 +4783,7 @@ fn main() -> ExitCode {
                                                         // (`onFlagsLoaded`) it started its Lua app at `onStart` and ignores the post, and
                                                         // holding Cordial's thread then stalls it instead (measured, docs/NEXT.md).
                                                         if linker::game_activity::flags_failed() == 0 {
-                                                            println!("  post not held: the engine loaded its flags itself");
+                                                            tracing::debug!(target: "startup", "post not held: the engine loaded its flags itself");
                                                         } else {
                                                         let t0 = std::time::Instant::now();
                                                         while linker::game_activity::home_ready() == 0
@@ -5020,8 +4792,9 @@ fn main() -> ExitCode {
                                                             std::thread::sleep(std::time::Duration::from_millis(2));
                                                         }
                                                         let seen = linker::game_activity::home_ready() != 0;
-                                                        println!(
-                                                            "  post held for Home: {} after {} ms, then {extra} ms",
+                                                        tracing::info!(
+                                                            target: "startup",
+                                                            "post held for Home: {} after {} ms, then {extra} ms",
                                                             if seen { "announced" } else { "NOT announced" },
                                                             t0.elapsed().as_millis()
                                                         );
@@ -5067,17 +4840,17 @@ fn main() -> ExitCode {
                                                             .unwrap_or_default();
                                                             // SAFETY: `sf` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
                                                             match unsafe { linker::game_activity::init_client_settings(sf, &doc, "", "") } {
-                                                                Ok(code) => println!("  late settings ({} bytes) -> {code}", doc.len()),
-                                                                Err(e) => println!("  late settings failed: {e}"),
+                                                                Ok(code) => tracing::info!(target: "flags", "late settings ({} bytes) -> {code}", doc.len()),
+                                                                Err(e) => tracing::warn!(target: "flags", "late settings failed: {e}"),
                                                             }
                                                         }
                                                     }
                                                     match lib.symbol("Java_com_roblox_engine_jni_NativeGLInterface_nativePostClientSettingsLoadedInitialization3") {
-                                                        None => println!("  late post: not exported"),
+                                                        None => tracing::warn!(target: "startup", "late post: not exported"),
                                                         // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
                                                         Some(f) => match unsafe { linker::game_activity::post_client_settings_loaded(f) } {
-                                                            Ok(()) => println!("  late post: postClientSettingsLoadedInitialization3 ok (after {ms} ms)"),
-                                                            Err(e) => println!("  late post failed: {e}"),
+                                                            Ok(()) => tracing::debug!(target: "startup", "late post: postClientSettingsLoadedInitialization3 ok (after {ms} ms)"),
+                                                            Err(e) => tracing::warn!(target: "startup", "late post failed: {e}"),
                                                         },
                                                     }
 
@@ -5103,11 +4876,11 @@ fn main() -> ExitCode {
                                                     // different.
                                                     if std::env::var("CORDIAL_LATE_RETRY").map_or(true, |v| v != "off") {
                                                         match lib.symbol("Java_com_roblox_client_startup_MainGameActivity_nativeRetryInit") {
-                                                            None => println!("  late retry: not exported"),
+                                                            None => tracing::warn!(target: "startup", "late retry: not exported"),
                                                             // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
                                                             Some(f) => match unsafe { linker::game_activity::appbridge_call_bare(f) } {
-                                                                Ok(()) => println!("  late retry: nativeRetryInit ok"),
-                                                                Err(e) => println!("  late retry failed: {e}"),
+                                                                Ok(()) => tracing::debug!(target: "startup", "late retry: nativeRetryInit ok"),
+                                                                Err(e) => tracing::warn!(target: "startup", "late retry failed: {e}"),
                                                             },
                                                         }
                                                     }
@@ -5127,17 +4900,18 @@ fn main() -> ExitCode {
                                                 // not-yet-vs-failed distinction the
                                                 // other AGDK natives use.
                                                 if !opt.app_bridge { match linker::game_activity::set_input_connection(handle) {
-                                                    Ok(Some(())) => println!("  InputConnection registered with the engine"),
-                                                    Ok(None) => println!("  setInputConnectionNative not registered yet; IME state will not reach Cordial"),
-                                                    Err(e) => println!("  setInputConnectionNative failed: {e}"),
+                                                    Ok(Some(())) => tracing::debug!(target: "input::text", "InputConnection registered with the engine"),
+                                                    Ok(None) => tracing::warn!(target: "input::text", "setInputConnectionNative not registered yet; IME state will not reach Cordial"),
+                                                    Err(e) => tracing::warn!(target: "input::text", "setInputConnectionNative failed: {e}"),
                                                 } }
                                                 let secs = opt.run_seconds;
                                                 if secs == 0 {
-                                                    println!(
-                                                        "  pumping the looper until the window is closed (no --run timer)"
+                                                    tracing::debug!(
+                                                        target: "startup",
+                                                        "pumping the looper until the window is closed (no --run timer)"
                                                     );
                                                 } else {
-                                                    println!("  pumping the looper for {secs}s");
+                                                    tracing::debug!(target: "startup", "pumping the looper for {secs}s");
                                                 }
                                                 // Android's UI thread runs the
                                                 // message loop; AGDK put its
@@ -5157,7 +4931,7 @@ fn main() -> ExitCode {
                                                 // interfere with bring-up.
                                                 let n = cordial_runtime::plugin_host::start_all();
                                                 if n > 0 {
-                                                    println!("  {n} plugin(s) running");
+                                                    tracing::info!(target: "plugins", "{n} plugin(s) running");
                                                 }
 
                                                 // ADR-038's hot-swap
@@ -5255,8 +5029,9 @@ fn main() -> ExitCode {
                                                 // `engine_version`'s own
                                                 // comment records.
                                                 if engine_ver.is_empty() {
-                                                    println!(
-                                                        "  plugins: engine version not readable, so cordial/engine.version is not published"
+                                                    tracing::warn!(
+                                                        target: "plugins",
+                                                        "plugins: engine version not readable, so cordial/engine.version is not published"
                                                     );
                                                 } else {
                                                     cordial_runtime::plugin_host::publish_core(
@@ -5344,8 +5119,9 @@ fn main() -> ExitCode {
                                                 // (or is refused) here is exactly what a real click
                                                 // would have produced for the same URL.
                                                 if let Ok(url) = std::env::var("CORDIAL_WEBVIEW_TEST") {
-                                                    println!(
-                                                        "  webview: CORDIAL_WEBVIEW_TEST set; synthesising an \
+                                                    tracing::info!(
+                                                        target: "webview",
+                                                        "CORDIAL_WEBVIEW_TEST set; synthesising an \
                                                          openWindow request for {url}"
                                                     );
                                                     cordial_runtime::webview::dev_trigger_open_window(url);
@@ -5354,7 +5130,7 @@ fn main() -> ExitCode {
                                                 // through the real app-bridge hook, because
                                                 // a sign-in check needs credentials.
                                                 if let Ok(kind) = std::env::var("CORDIAL_WEBVIEW_TEST_CAPTCHA") {
-                                                    println!("  webview: CORDIAL_WEBVIEW_TEST_CAPTCHA set; sending OPEN_CAPTCHA_VIEW");
+                                                    tracing::info!(target: "webview", "CORDIAL_WEBVIEW_TEST_CAPTCHA set; sending OPEN_CAPTCHA_VIEW");
                                                     cordial_runtime::webview::dev_trigger_captcha(&kind);
                                                 }
 
@@ -5372,7 +5148,7 @@ fn main() -> ExitCode {
                                                     // What each thread is blocked on. A game thread
                                                     // waiting on a socket, a futex, or nothing at all
                                                     // are three different problems.
-                                                    println!("\n  threads:");
+                                                    tracing::info!(target: "stats", "threads:");
                                                     if let Ok(dir) = std::fs::read_dir("/proc/self/task") {
                                                         for e in dir.flatten() {
                                                             let p = e.path();
@@ -5386,19 +5162,20 @@ fn main() -> ExitCode {
                                                                     .and_then(|r| r.split_whitespace().next())
                                                                     .map(str::to_string))
                                                                 .unwrap_or_default();
-                                                            println!("    {name:<18} state={state:<2} wchan={wchan}");
+                                                            tracing::info!(target: "stats", "{name:<18} state={state:<2} wchan={wchan}");
                                                         }
                                                     }
-                                                    println!(
-                                                        "  looper polls: {}",
+                                                    tracing::info!(
+                                                        target: "stats",
+                                                        "looper polls: {}",
                                                         cordial_runtime::android::looper::POLLS
                                                             .load(std::sync::atomic::Ordering::Relaxed)
                                                     );
-                                                    println!("\n  graphics calls Roblox made:");
+                                                    tracing::info!(target: "stats", "graphics calls Roblox made:");
                                                     for (name, n) in
                                                         cordial_runtime::android::glcount::report()
                                                     {
-                                                        println!("    {name:<24} {n}");
+                                                        tracing::info!(target: "stats", "{name:<24} {n}");
                                                     }
 
                                                     // The instrument ADR-021
@@ -5421,28 +5198,30 @@ fn main() -> ExitCode {
                                                     let trace =
                                                         cordial_runtime::android::asset::trace_path();
                                                     match cordial_runtime::android::asset::write_trace(&trace) {
-                                                        Ok(n) => println!(
-                                                            "\n  {n} distinct assets requested -> {}",
+                                                        Ok(n) => tracing::info!(
+                                                            target: "stats",
+                                                            "{n} distinct assets requested -> {}",
                                                             trace.display()
                                                         ),
-                                                        Err(e) => println!(
-                                                            "  asset trace not written ({}): {e}",
+                                                        Err(e) => tracing::warn!(
+                                                            target: "stats",
+                                                            "asset trace not written ({}): {e}",
                                                             trace.display()
                                                         ),
                                                     }
                                                     for line in
                                                         cordial_runtime::android::asset::shadow_report()
                                                     {
-                                                        println!("    overlay: {line}");
+                                                        tracing::info!(target: "stats", "{line}");
                                                     }
                                                 }
                                             }
-                                            Err(e) => println!("  lifecycle failed: {e}"),
+                                            Err(e) => tracing::error!(target: "startup", "lifecycle failed: {e}"),
                                         }
                                     }
                                 }
                             }
-                            Err(e) => println!("  failed: {e}"),
+                            Err(e) => tracing::error!(target: "startup", "initializeNativeCode failed: {e}"),
                         }
                     }
                 }
@@ -5450,8 +5229,8 @@ fn main() -> ExitCode {
 
             if let Some(path) = &opt.dump_classes {
                 match linker::jni::dump_classes(path) {
-                    Ok(()) => println!("  Java classes Roblox reached for -> {path}"),
-                    Err(e) => eprintln!("  class dump failed: {e}"),
+                    Ok(()) => tracing::info!(target: "jni", "Java classes Roblox reached for -> {path}"),
+                    Err(e) => tracing::warn!(target: "jni", "class dump failed: {e}"),
                 }
             }
         }
@@ -5494,7 +5273,7 @@ fn main() -> ExitCode {
     // plugin" sends whoever reads it to look at all of them.
     for id in cordial_runtime::plugin_host::flush_core_events(std::time::Duration::from_millis(500))
     {
-        println!("  plugin {id}: still had queued core events when the 500 ms shutdown budget ran out; exiting without it");
+        tracing::warn!(target: "plugins", "plugin {id}: still had queued core events when the 500 ms shutdown budget ran out; exiting without it");
     }
     // Said once, at the end, because an event that nobody counts is the silent
     // failure the bounded queue exists to avoid becoming. Which of the two
@@ -5508,7 +5287,7 @@ fn main() -> ExitCode {
         } else {
             "its queue was full"
         };
-        println!("  plugin {}: {} core event(s) never delivered, {why}", u.id, u.events);
+        tracing::warn!(target: "plugins", "plugin {}: {} core event(s) never delivered, {why}", u.id, u.events);
     }
 
     // Before `_exit`, which runs nothing. gamemoded would notice the process
@@ -5795,7 +5574,7 @@ mod local_storage_secrets {
             Store::Keyring => match keyring_read(attrs(user_id, Some(key))) {
                 Ok(v) => v,
                 Err(why) => {
-                    println!("  [local-storage] {key}: not read back ({why})");
+                    tracing::warn!(target: "local_storage", "{key}: not read back ({why})");
                     None
                 }
             },
@@ -5817,7 +5596,7 @@ mod local_storage_secrets {
                 match file_save(&map) {
                     Ok(()) => true,
                     Err(e) => {
-                        println!("  [local-storage] {key}: not saved ({e})");
+                        tracing::warn!(target: "local_storage", "{key}: not saved ({e})");
                         false
                     }
                 }
@@ -5830,7 +5609,7 @@ mod local_storage_secrets {
                 match keyring_write(attrs(user_id, Some(key)), label, value.to_string()) {
                     Ok(()) => true,
                     Err(why) => {
-                        println!("  [local-storage] {key}: not saved ({why})");
+                        tracing::warn!(target: "local_storage", "{key}: not saved ({why})");
                         false
                     }
                 }
@@ -5849,7 +5628,7 @@ mod local_storage_secrets {
                 match file_save(&map) {
                     Ok(()) => true,
                     Err(e) => {
-                        println!("  [local-storage] {key}: not removed ({e})");
+                        tracing::warn!(target: "local_storage", "{key}: not removed ({e})");
                         false
                     }
                 }
@@ -5857,7 +5636,7 @@ mod local_storage_secrets {
             Store::Keyring => match keyring_remove(attrs(user_id, Some(key))) {
                 Ok(()) => true,
                 Err(why) => {
-                    println!("  [local-storage] {key}: not removed ({why})");
+                    tracing::warn!(target: "local_storage", "{key}: not removed ({why})");
                     false
                 }
             },
@@ -5873,7 +5652,7 @@ mod local_storage_secrets {
                 match file_save(&map) {
                     Ok(()) => true,
                     Err(e) => {
-                        println!("  [local-storage] account values: not removed ({e})");
+                        tracing::warn!(target: "local_storage", "account values: not removed ({e})");
                         false
                     }
                 }
@@ -5883,7 +5662,7 @@ mod local_storage_secrets {
             Store::Keyring => match keyring_remove(attrs(user_id, None)) {
                 Ok(()) => true,
                 Err(why) => {
-                    println!("  [local-storage] account values: not removed ({why})");
+                    tracing::warn!(target: "local_storage", "account values: not removed ({why})");
                     false
                 }
             },
@@ -5941,8 +5720,9 @@ mod local_storage_secrets {
                     // `>=` rather than `>`: a byte of the cap is reserved for
                     // the NUL the C++ side reads the string through.
                     if bytes.len() >= out_cap {
-                        println!(
-                            "  [local-storage] {key}: {} bytes does not fit the platform \
+                        tracing::warn!(
+                            target: "local_storage",
+                            "{key}: {} bytes does not fit the platform \
                              buffer; treated as absent rather than truncated",
                             bytes.len()
                         );
@@ -5979,7 +5759,7 @@ mod local_storage_secrets {
         // duration of this call, per this function's own contract above.
         let bytes = unsafe { std::slice::from_raw_parts(value as *const u8, value_len) };
         let Ok(value) = std::str::from_utf8(bytes) else {
-            println!("  [local-storage] {key}: value is not UTF-8; refused rather than stored");
+            tracing::warn!(target: "local_storage", "{key}: value is not UTF-8; refused rather than stored");
             return -1;
         };
         if set(user_id as i64, key, value) { 0 } else { -1 }
