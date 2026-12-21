@@ -33,7 +33,8 @@ deprecated. So does Hyprland, which offers and then draws nothing (amended
 Nested `kwin_wayland --virtual` 6.8.4, GTK 4.24.2, libadwaita 1.10.0, signed
 out, Roblox 2.749.0.1427, one binary for both arms.
 
-- KWin's Breeze bar is 28 px. Cordial's is 46 px, and 40 px on Compact.
+- KWin's Breeze bar is 28 px. Cordial's is 46 px, and was 40 px on Compact (30 since
+  2026-12-21).
 - Default, Hidden, Default, fullscreen and back, live in one window: KWin's bar
   goes and returns each time.
   With the control set the same test fails at its first assertion.
@@ -99,10 +100,16 @@ Hyprland rows measured above are of the old behaviour.
 
 Nested Hyprland 0.57.2 and 0.56.2, `hyprland_gets_cordials_bar`: fails without
 this 3 of 3 on each, passes with it 3 of 3, with a 46 px bar and a close button.
-Live, Hidden gives 0 px, Compact 40 and Default 46 again. KWin still draws its
+Live, Hidden gives 0 px, Compact 30 and Default 46 again. KWin still draws its
 own. The bar puts the canvas 46 px lower, which the pointer lock has to allow
-for: `tools/hyprland-drag-e2e.py` passed in a signed-out client on both, one run
-each.
+for. `tools/hyprland-drag-e2e.py` in a signed-out client passed on 0.57.2, once
+with each bar. On 0.56.2 it fails about as often with the bar as without: 3 of 5
+runs of this and 3 of 5 of 0.36.2, always from one of five quick right clicks
+losing its release. That is an older fault, and its cause is not known.
+
+Compact went from 40 px to 30 in the same change, so that whoever wants the
+buttons and not the height has that choice. Default stays at the platform's size:
+a short bar for everybody was tried and put back (f3431d2).
 
 A compositor that offers, draws nothing and is not Hyprland still gets no bar.
 Nothing in the protocol tells the two apart. `CORDIAL_SERVER_DECORATIONS=off` is

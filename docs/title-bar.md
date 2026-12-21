@@ -8,7 +8,7 @@
 | Choice | What you get |
 |---|---|
 | Default | Your desktop's own title bar where the desktop draws one (KDE Plasma, sway), otherwise Cordial's header bar (GNOME, Hyprland) |
-| Compact | A shorter header bar. The same as Default where your desktop draws the bar, because its height is your desktop's setting |
+| Compact | A shorter header bar: 30 pixels high, where Cordial's Default is 46. The same as Default where your desktop draws the bar, because its height is your desktop's setting |
 | Hidden | No title bar and no window controls. A tiled window keeps its tile, because hiding does not request fullscreen. |
 
 - Entering and leaving fullscreen does not bring a hidden bar back.
@@ -17,7 +17,7 @@
 - A direct `cordial-run` launch takes `CORDIAL_TITLE_BAR=hidden` for the same mode.
 - To keep Cordial's header bar on KDE Plasma or sway, start Cordial with `CORDIAL_SERVER_DECORATIONS=off`.
 - Where your desktop draws the bar, web pages Roblox opens inside Cordial appear in a window of their own.
-- On Hyprland, choose Hidden for a game window with no bar, like other windows there. Cordial 0.36.2 showed no bar whichever you chose.
+- On Hyprland, choose Hidden for a game window with no bar, like other windows there, or Compact for a small one. Cordial 0.36.2 showed no bar whichever you chose.
 - On sway, Hidden does not remove sway's own bar from a tiled window. Use sway's `border` setting for that.
 - On KDE Plasma, a game started with Hidden can be resized by its edges. One switched to Hidden while running cannot until you start it again, and one started with Hidden shows Cordial's header bar if you switch it back.
 

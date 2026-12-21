@@ -226,7 +226,8 @@ so the setting did nothing there at launch and does nothing there now.
 
 Verified against real GTK in a nested headless sway on its own display
 (`crates/cordial-shell/tests/title_bar_window.rs`, run with `--ignored`): started
-on the default bar at 46 px, Hidden gave 0 and no reveal, Compact 40, and
+on the default bar at 46 px, Hidden gave 0 and no reveal, Compact 40 (30
+since ADR-074's amendment), and
 Default again 46, so the compact sheet was removed and not just outvoted. The
 existing Hidden-at-launch fixture still passes.
 

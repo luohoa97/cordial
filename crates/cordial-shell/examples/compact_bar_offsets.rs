@@ -33,7 +33,7 @@ const NEW: &str = ".probe headerbar { min-height: 30px; padding: 0 5px; } \
                        min-width: 24px; min-height: 24px; padding: 0; margin: 2px; \
                    }";
 
-/// The shipped sheet with one pixel taken off the close button's right margin.
+/// The sheet shipped from 0.14.0 to 0.36.2: the first one with one pixel taken off the close button's right margin.
 /// Measured, across every variant tried here: the right gap comes out exactly
 /// one larger than the vertical one, because the horizontal inset is a sum of
 /// paddings while the vertical is whatever centring leaves after the bar's
@@ -51,6 +51,8 @@ const TRIM: &str = ".probe headerbar { min-height: 30px; padding: 0 6px; } \
 /// each side. Give it one uniform padding and zero everything that adds to it,
 /// and all four gaps are that padding by construction, rather than the right
 /// one being a sum and the vertical ones being whatever centring leaves over.
+/// What ships now does this one level in, on the `box`, whose own padding is
+/// what held the bar at 40 px; `tests/title_bar_window.rs` checks its gaps.
 const UNIFORM: &str = ".probe headerbar { min-height: 0; padding: 0; } \
                        .probe headerbar windowhandle { padding: 4px; } \
                        .probe headerbar windowcontrols button { \

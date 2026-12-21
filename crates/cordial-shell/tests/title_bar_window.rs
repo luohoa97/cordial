@@ -77,7 +77,14 @@ fn the_title_bar_can_change_while_the_game_window_is_up() {
     spin(800);
     assert!(game.toolbar().reveals_top_bars());
     let compact = game.toolbar().top_bar_height();
-    assert!(compact > 0 && compact < ordinary, "compact {compact} should be shorter than {ordinary}");
+    assert_eq!(compact, 30, "the ordinary bar is {ordinary}");
+    // Nothing is cut off, and the gaps around the button match: both have been
+    // reported as the x looking off.
+    let bar = find(game.toolbar().upcast_ref(), &|w| w.css_name() == "headerbar").unwrap();
+    let close = close_button(&bar).expect("the compact bar has a close button");
+    let b = close.compute_bounds(&bar).unwrap();
+    let gaps = (b.y(), compact as f32 - b.y() - b.height(), bar.width() as f32 - b.x() - b.width());
+    assert_eq!((b.height(), gaps), (24.0, (3.0, 3.0, 3.0)), "button height, gaps above, below and right");
 
     // Control: back to the default restores exactly the height it started at,
     // so the compact sheet was removed and not merely outvoted.
@@ -225,9 +232,16 @@ fn the_game_window_never_gets_gtks_own_bar() {
     game.window().close();
 }
 
-fn shows_close_button(w: &gtk4::Widget) -> bool {
-    (w.is::<gtk4::Button>() && w.has_css_class("close") && w.is_mapped())
-        || std::iter::successors(w.first_child(), |c| c.next_sibling()).any(|c| shows_close_button(&c))
+/// The first mapped descendant `want` accepts, or `w` itself.
+fn find(w: &gtk4::Widget, want: &dyn Fn(&gtk4::Widget) -> bool) -> Option<gtk4::Widget> {
+    if w.is_mapped() && want(w) {
+        return Some(w.clone());
+    }
+    std::iter::successors(w.first_child(), |c| c.next_sibling()).find_map(|c| find(&c, want))
+}
+
+fn close_button(w: &gtk4::Widget) -> Option<gtk4::Widget> {
+    find(w, &|w| w.is::<gtk4::Button>() && w.has_css_class("close"))
 }
 
 /// Hyprland offers to decorate and then draws no bar, so 0.36.2 left the game
@@ -243,7 +257,7 @@ fn hyprland_gets_cordials_bar() {
     spin(600);
     assert!(!game.server_side(), "Hyprland was left to draw a bar it does not have");
     assert!(game.toolbar().reveals_top_bars() && game.toolbar().top_bar_height() > 0);
-    assert!(shows_close_button(game.toolbar().upcast_ref()), "the bar has no close button");
+    assert!(close_button(game.toolbar().upcast_ref()).is_some(), "the bar has no close button");
     println!("bar on Hyprland: {} px", game.toolbar().top_bar_height());
     game.window().close();
 }
