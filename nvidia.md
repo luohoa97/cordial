@@ -27,7 +27,7 @@ loaded, so a laptop that renders on its Intel or AMD chip is left alone
 ([ADR-046](/adr/ADR-046-nvidia-is-gated-on-the-vendor-id)).
 
 - **Prints which GPU it uses** at start, for every vendor:
-  `[android] vulkan: physical device "..." vendor 0x10de`. `0x10de` is NVIDIA.
+  `vulkan: physical device "..." vendor 0x10de`. `0x10de` is NVIDIA.
 - **Warns about driver series 535 and 550.** On Roblox builds from June 2026
   those drivers were reported to crash the game the first time the window is
   resized. Untested here.
