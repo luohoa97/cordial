@@ -57,6 +57,7 @@ targets!(
     "linker::paths",
     "linker::threads",
     "linker::dlopen",
+    "linker::dlsym",
     "local_storage",
     "identity",
     "param_reads",

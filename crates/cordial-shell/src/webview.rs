@@ -153,8 +153,8 @@ const BRIDGE_PROBE: &str = "cordialBridgeProbe";
 ///    itself instead of silently returning `undefined`.
 ///
 /// Off by default: this reports the page's own property accesses, which is
-/// exactly the kind of behavioural detail `CORDIAL_TRACE_BRIDGE`'s doc already
-/// argues should not be on unless asked for.
+/// exactly the kind of behavioural detail the `bridge` trace's comment in
+/// `forward_bridge_message` already argues should not be on unless asked for.
 fn bridge_probe_enabled() -> bool {
     std::env::var_os("CORDIAL_WEBVIEW_BRIDGE_PROBE").is_some()
 }
@@ -378,7 +378,7 @@ fn forward_script_message(
     }
     // Named, not quoted: the module and function the page called, and the
     // feature for a sign-in check, so a report says what the page asked of the
-    // app even without `CORDIAL_TRACE_BRIDGE`. A sign-in that stalls after the
+    // app even without `bridge` tracing. A sign-in that stalls after the
     // window opened was indistinguishable from one where the page never spoke
     // (#83), and the difference is the whole diagnosis.
     let described = webview_policy::describe_command(&command)
@@ -1567,8 +1567,8 @@ fn wire_bridge_messages(user_content: &webkit6::UserContentManager, view: &webki
     }
     // The probe's own channel. Printed directly and unconditionally once a
     // message arrives -- [`bridge_probe_enabled`] is already the opt-in, the
-    // same way `CORDIAL_TRACE_BRIDGE` and `CORDIAL_WEBVIEW_CONSOLE_LOG` are
-    // their own gates, so there is no second flag to check here.
+    // same way `CORDIAL_WEBVIEW_CONSOLE_LOG` is its own gate, so there is no
+    // second flag to check here.
     if bridge_probe_enabled() {
         user_content.connect_script_message_received(Some(BRIDGE_PROBE), move |_manager, value| {
             let text = value

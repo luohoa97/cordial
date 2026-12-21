@@ -451,7 +451,7 @@ fn set_dlerror(msg: String) {
     DLERROR.with(|d| *d.borrow_mut() = std::ffi::CString::new(msg).ok());
 }
 
-/// `CORDIAL_TRACE_DLSYM=1`, the same switch and the same line as the native
+/// `CORDIAL_LOG=linker::dlsym=trace`, the same target and line as the native
 /// path's `patches/0002`. That patch lives in the linker's `libdl.so`
 /// wrapper, which the guest never passes through -- these thunks call the
 /// `__loader_*` entries directly -- so without this the switch was silently
@@ -459,7 +459,7 @@ fn set_dlerror(msg: String) {
 /// FMOD look for" had no way to be answered by observation.
 fn trace_dlsym() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("CORDIAL_TRACE_DLSYM").is_some())
+    *ON.get_or_init(|| tracing::enabled!(target: "linker::dlsym", tracing::Level::TRACE))
 }
 
 fn guest_cstr(p: u64) -> String {
@@ -479,7 +479,7 @@ fn dlopen() -> Handler {
         // SAFETY: the guest's filename, or null for the main program.
         let h = unsafe { __loader_dlopen(c.x(0) as *const c_char, c.x(1) as c_int, c.x(30) as *const c_void) };
         if trace_dlsym() {
-            eprintln!("[cordial-dlsym-trace] guest dlopen({}, {}) -> {h:p}", guest_cstr(c.x(0)), c.x(1) as c_int);
+            tracing::trace!(target: "linker::dlsym", "guest dlopen({}, {}) -> {h:p}", guest_cstr(c.x(0)), c.x(1) as c_int);
         }
         c.set_x(0, h as u64);
         Ok(())
@@ -506,7 +506,7 @@ fn dlsym() -> Handler {
             };
         if trace_dlsym() {
             let shown = if ok { p } else { 0 };
-            eprintln!("[cordial-dlsym-trace] guest dlsym({handle:p}, {}) -> {shown:#x}{}", guest_cstr(sym as u64),
+            tracing::trace!(target: "linker::dlsym", "guest dlsym({handle:p}, {}) -> {shown:#x}{}", guest_cstr(sym as u64),
                       if ok { "" } else { " (refused: host code)" });
         }
         if ok {

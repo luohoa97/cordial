@@ -22,6 +22,11 @@
 #include <cstdio>
 #include <cstring>
 
+// The log bridge lives in the Rust runtime, which this binary does not link.
+// Tracing is off here, so nothing reaches `cordial_log`.
+extern "C" void cordial_log(int, const char*, const char*) {}
+extern "C" bool cordial_log_enabled(int, const char*) { return false; }
+
 using cordial::audio::testing::choose_output_target;
 using cordial::audio::testing::fill_pcm;
 using cordial::audio::testing::PendingBuffer;

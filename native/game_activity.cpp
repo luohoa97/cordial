@@ -19,6 +19,7 @@
 #include <jnivm.h>
 
 #include "insets.h"
+#include "cordial_log.h"
 
 #include <atomic>
 #include <cstdio>
@@ -592,11 +593,9 @@ std::atomic<int> g_ime_soft_keyboard_active{0};
 
 extern "C" void cordial_ime_set_state(const char* text, int sel_start, int sel_end,
                                       int comp_start, int comp_end) {
-    if (getenv("CORDIAL_TRACE_TEXT")) {
-        fprintf(stderr,
-                "[cordial] InputConnection.setState text=%zu bytes sel=[%d,%d) composing=[%d,%d)\n",
-                text ? strlen(text) : 0, sel_start, sel_end, comp_start, comp_end);
-    }
+    cordial_logf(CORDIAL_LOG_TRACE, "input::text",
+            "InputConnection.setState text=%zu bytes sel=[%d,%d) composing=[%d,%d)",
+            text ? strlen(text) : 0, sel_start, sel_end, comp_start, comp_end);
     {
         std::lock_guard<std::mutex> lock(g_ime_mutex);
         g_ime_text = text ? text : "";
@@ -609,16 +608,12 @@ extern "C" void cordial_ime_set_state(const char* text, int sel_start, int sel_e
 }
 
 extern "C" void cordial_ime_set_soft_keyboard_active(int active, int flags) {
-    if (getenv("CORDIAL_TRACE_TEXT")) {
-        fprintf(stderr, "[cordial] InputConnection.setSoftKeyboardActive(%d, flags=%d)\n", active, flags);
-    }
+    cordial_logf(CORDIAL_LOG_TRACE, "input::text", "InputConnection.setSoftKeyboardActive(%d, flags=%d)", active, flags);
     g_ime_soft_keyboard_active.store(active, std::memory_order_release);
 }
 
 extern "C" void cordial_ime_restart_input() {
-    if (getenv("CORDIAL_TRACE_TEXT")) {
-        fprintf(stderr, "[cordial] InputConnection.restartInput\n");
-    }
+    cordial_logf(CORDIAL_LOG_TRACE, "input::text", "InputConnection.restartInput");
     // `restartInput` means "forget whatever editing session was in progress",
     // which is exactly what bumping the generation without changing the
     // stored text achieves: the next read reseeds against the *next*

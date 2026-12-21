@@ -237,14 +237,17 @@ mod tests {
     /// The whole path on the real host: Cordial's AAudio over the session's
     /// audio server, entered through the guest's stubs, pulled by the
     /// server's own thread into an arm64 callback. The callback writes
-    /// 1e-6 of full scale (-120 dBFS: inaudible, but not zero), so
-    /// `CORDIAL_TRACE_AUDIO=1` counts non-silent frames. Opens a real
-    /// playback stream on the default output, so it is not in the default
-    /// run: `CORDIAL_TRACE_AUDIO=1 cargo test -p cordial-runtime --lib
+    /// 1e-6 of full scale (-120 dBFS: inaudible, but not zero), so the
+    /// `audio` trace counts non-silent frames. Opens a real playback stream
+    /// on the default output, so it is not in the default run:
+    /// `CORDIAL_LOG=audio=trace cargo test -p cordial-runtime --lib
     /// guest_audio -- --ignored --nocapture`.
     #[test]
     #[ignore = "opens a playback stream on the host's audio server"]
     fn guest_audio_reaches_the_host_backend() {
+        // The trace this test is read by goes through the client's subscriber,
+        // which a test binary does not install on its own.
+        cordial_shell::logging::init();
         assert!(crate::bionic::aaudio_selected(), "CORDIAL_AUDIO=java leaves no AAudio to test");
         let rt = Runtime::new(cordial_guest::Options::default());
         let native = crate::bionic::aaudio_overrides().into_iter().map(|(n, a)| (n, a as usize));

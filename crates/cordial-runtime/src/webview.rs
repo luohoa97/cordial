@@ -937,21 +937,6 @@ static PUBLISH_RAW_NATIVE: OnceLock<usize> = OnceLock::new();
 /// not establish.
 static SIGNAL_JAVASCRIPT_CALLBACK_NATIVE: OnceLock<usize> = OnceLock::new();
 
-/// `CORDIAL_TRACE_BRIDGE=1` -- print a bridge command's contents rather than
-/// just its byte length.
-///
-/// Written for issue #40: the one fact missing from that whole thread was
-/// what the Servers page's Join button actually sends, and a length is not
-/// enough to answer it. Off by default for the same reason
-/// `CORDIAL_TRACE_TEXT_SHOW_PASSWORDS` is -- a bridge command is exactly as
-/// likely to carry a private-server `accessCode` as a text box is to carry a
-/// password, and `forward_bridge_message`'s own doc already makes that
-/// argument for this direction.
-pub fn trace_bridge() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("CORDIAL_TRACE_BRIDGE").is_some())
-}
-
 /// The sink `cordial_messagebus_subscribe` calls when the engine publishes
 /// `openWindow`.
 ///
@@ -1509,16 +1494,20 @@ fn route_as_hybrid_launch(message: &str) -> bool {
 /// rather than silently doing nothing.
 ///
 /// **The message itself is never logged**, only its length, unless
-/// [`trace_bridge`] is on. A bridge command carries whatever the page and the
-/// engine are mid-conversation about, and `docs/analysis/webview-surface.md`
+/// `CORDIAL_LOG=bridge=trace` is set. A bridge command carries whatever the
+/// page and the engine are mid-conversation about, and `docs/analysis/webview-surface.md`
 /// §4's rule about one-time authentication tickets in a web-view url applies
 /// to this direction exactly as it does to that one -- which is why the
 /// switch is opt-in and named for what it does, the same shape as
 /// `CORDIAL_TRACE_TEXT_SHOW_PASSWORDS`.
 pub fn forward_bridge_message(message: &str) {
-    if trace_bridge() {
-        println!("[webview] bridge message (CORDIAL_TRACE_BRIDGE=1): {message}");
-    }
+    // Written for issue #40: the one fact missing from that whole thread was
+    // what the Servers page's Join button actually sends, and a length is not
+    // enough to answer it. Trace, so off by default, for the same reason
+    // `CORDIAL_TRACE_TEXT_SHOW_PASSWORDS` is a switch of its own: a bridge
+    // command is exactly as likely to carry a private-server `accessCode` as
+    // a text box is to carry a password.
+    tracing::trace!(target: "bridge", "bridge message: {message}");
     if hybrid_launch_enabled() && route_as_hybrid_launch(message) {
         return;
     }

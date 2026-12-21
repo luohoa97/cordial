@@ -28,6 +28,7 @@
 
 #include "insets.h"
 #include "host_locale.h"
+#include "cordial_log.h"
 #include <vector>
 #include <sys/statvfs.h>
 
@@ -1549,7 +1550,7 @@ public:
     }
 };
 
-/// `CORDIAL_TRACE_PARAM_READS=1`: name each `PlatformParams` and `DeviceParams`
+/// `CORDIAL_LOG=param_reads=trace`: name each `PlatformParams` and `DeviceParams`
 /// field the engine actually reads off Cordial's own object.
 ///
 /// This exists to settle a premise the whole "Roblox thinks you're mobile" line
@@ -1573,12 +1574,12 @@ public:
 /// ordinary client keeps the plain field hooks it has always had and the probe
 /// cannot change what it is measuring.
 static bool trace_param_reads() {
-    static const bool on = getenv("CORDIAL_TRACE_PARAM_READS") != nullptr;
+    static const bool on = cordial_log_enabled(CORDIAL_LOG_TRACE, "param_reads");
     return on;
 }
 
 static void note_param_read(const char* klass, const char* field, const char* value = "") {
-    fprintf(stderr, "[cordial] param read: %s.%s%s%s\n", klass, field, *value ? " = " : "", value);
+    cordial_logf(CORDIAL_LOG_TRACE, "param_reads", "%s.%s%s%s", klass, field, *value ? " = " : "", value);
 }
 
 /// `com.roblox.engine.jni.model.DeviceParams`
