@@ -291,7 +291,12 @@ pub fn spawn(
     let loader = loader_path()?;
     let run = request.run_seconds.unwrap_or(DEFAULT_RUN_SECONDS).to_string();
 
-    let mut command = Command::new(&loader);
+    // Read before anything is started, so a wrapper that is not installed stops
+    // the launch here with its name (issue #259).
+    let config = shell_config::load(&shell_config::path());
+    let extras = crate::launch_wrapper::resolve(&config)?;
+
+    let mut command = extras.command(&loader);
     command
         .arg("--lib-dir")
         .arg(&build.lib_dir)
@@ -378,13 +383,13 @@ pub fn spawn(
     // its header bar and its monitor fitting are all bypassed -- is now the
     // runtime's own default rather than something this call site enforces.
 
-    // Read from disk here rather than handed in, and that is a compromise
-    // worth naming: the caller in `window.rs` already holds a live
-    // `ShellConfig`, so this is a second read of the same thing. It is correct
-    // today only because the settings window persists every toggle the moment
-    // it is made, so the file is what the user last chose. Give this function a
-    // `&ShellConfig` the next time `window.rs` is open for editing.
-    let config = shell_config::load(&shell_config::path());
+    // `config` is read from disk at the top of this function rather than handed
+    // in, and that is a compromise worth naming: the caller in `window.rs`
+    // already holds a live `ShellConfig`, so this is a second read of the same
+    // thing. It is correct today only because the settings window persists every
+    // toggle the moment it is made, so the file is what the user last chose.
+    // Give this function a `&ShellConfig` the next time `window.rs` is open for
+    // editing.
 
     // Feral GameMode: performance governor, raised priority, GPU performance
     // profile, screensaver inhibited, for as long as the client runs. The
@@ -487,6 +492,7 @@ pub fn spawn(
     }
 
     apply_layers(&mut command, &config, profile_name);
+    extras.apply_env(&mut command);
 
     // Piped rather than inherited, and echoed straight back out by `pump`, so
     // a shell started from a terminal still narrates the load the way it always
@@ -519,7 +525,8 @@ pub fn spawn(
 
     claim.hand_to(&mut command);
 
-    let command_line = describe(&loader, &build.lib_dir, &build.apk, &run, request.join_url, request.vr.is_some());
+    let command_line = extras.prefix()
+        + &describe(&loader, &build.lib_dir, &build.apk, &run, request.join_url, request.vr.is_some());
     let mut child = command
         .spawn()
         .map_err(|e| format!("Could not start {}: {e}\n\n{command_line}", loader.display()))?;
@@ -666,6 +673,8 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
         return Err(refusal.to_string());
     }
     let runtime = rosemary_runtime_path()?;
+    let config = shell_config::load(&shell_config::path());
+    let extras = crate::launch_wrapper::resolve(&config)?;
     let profile_dir = claim.profile_dir().to_path_buf();
     let staged = stage_client_files(app, &profile_dir);
     let app = staged.as_path();
@@ -697,7 +706,13 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
             if let Some(s) = &session {
                 c.arg("--session-dir").arg(&s.dir);
             }
-            c.arg("--").arg(&runtime).arg("--app").arg(app).arg("--profile-dir").arg(&profile_dir);
+            // The wrapper goes around the runtime, inside the session, and not
+            // around `cordial-session`: a preloaded capture library has no
+            // business in the process that hosts the plugins, and the session
+            // already starts whatever follows `--` as the game. The wrapper
+            // must `exec` the runtime (they all do) so the session's stop and
+            // the profile lock reach it.
+            c.arg("--").args(&extras.wrapper).arg(&runtime).arg("--app").arg(app).arg("--profile-dir").arg(&profile_dir);
             if let Some(url) = join_url {
                 c.arg("--join-url").arg(url);
             }
@@ -705,7 +720,7 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
         }
         None => {
             println!("  shell: cordial-session was not found, so plugins will not run in this game");
-            let mut c = Command::new(&runtime);
+            let mut c = extras.command(&runtime);
             c.arg("--app").arg(app).arg("--profile-dir").arg(&profile_dir);
             if let Some(url) = join_url {
                 c.arg("--join-url").arg(url);
@@ -716,7 +731,6 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
             c
         }
     };
-    let config = shell_config::load(&shell_config::path());
     if let Some(name) = profile_dir.file_name().and_then(|n| n.to_str()) {
         apply_layers(&mut command, &config, name);
     }
@@ -761,10 +775,12 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
     } else {
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
     }
+    // Last, so a user's `ROSEMARY_MENU=...` beats the defaults above.
+    extras.apply_env(&mut command);
     claim.hand_to(&mut command);
 
     let join = join_url.map(|u| format!(" --join-url {u}")).unwrap_or_default();
-    let command_line = format!("{} --app {} --profile-dir {}{join}", runtime.display(), app.display(), profile_dir.display());
+    let command_line = format!("{}{} --app {} --profile-dir {}{join}", extras.prefix(), runtime.display(), app.display(), profile_dir.display());
     let mut child = command
         .spawn()
         .map_err(|e| format!("Could not start {}: {e}\n\n{command_line}", runtime.display()))?;

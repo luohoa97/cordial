@@ -37,6 +37,7 @@ mod download_progress;
 mod install;
 mod instructions;
 mod launch;
+mod launch_wrapper;
 mod live;
 mod migration;
 mod multi_instance_warning;

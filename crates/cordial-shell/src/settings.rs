@@ -939,6 +939,77 @@ fn build_session_group(
     group
 }
 
+/// "Launch command" -- a program to start the client behind and extra
+/// environment variables (issue #259). Text rows that save on Enter or the apply
+/// button, and only when the text passes `launch_wrapper`'s rules, so the file
+/// never holds something the next Play would refuse. Applies to every runtime
+/// (ADR-071); the group description says what will actually be started.
+fn build_launch_command_group(
+    config: Rc<RefCell<ShellConfig>>,
+    config_path: Rc<PathBuf>,
+) -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::builder().title("Launch command").build();
+    let wrapper = adw::EntryRow::builder()
+        .title("Launch wrapper, for example prime-run or gamemoderun")
+        .text(config.borrow().launch_wrapper.as_str())
+        .show_apply_button(true)
+        .build();
+    let env = adw::EntryRow::builder()
+        .title("Environment variables, NAME=value separated by spaces")
+        .text(config.borrow().launch_env.as_str())
+        .show_apply_button(true)
+        .build();
+    group.add(&wrapper);
+    group.add(&env);
+
+    // What Play would start with the text as it is now, or why it would refuse.
+    // GameMode is already requested by the client itself, so it needs no wrapper.
+    let describe = |wrapper_text: &str, env_text: &str| -> Result<String, String> {
+        let extras = crate::launch_wrapper::resolve(&ShellConfig {
+            launch_wrapper: wrapper_text.to_string(),
+            launch_env: env_text.to_string(),
+            ..ShellConfig::default()
+        })?;
+        let vars: String = extras.env.iter().map(|(k, _)| format!("{k}=… ")).collect();
+        Ok(format!("Will run: {vars}{}cordial-run … {NEXT_LAUNCH}", extras.prefix()))
+    };
+    let show = {
+        let group = group.downgrade();
+        move |result: &Result<String, String>| {
+            if let Some(group) = group.upgrade() {
+                group.set_description(Some(&glib::markup_escape_text(match result {
+                    Ok(t) | Err(t) => t,
+                })));
+            }
+        }
+    };
+    show(&describe(&config.borrow().launch_wrapper, &config.borrow().launch_env));
+
+    let save = Rc::new(move |config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>, wrapper: &adw::EntryRow, env: &adw::EntryRow| {
+        let (w, e) = (wrapper.text().trim().to_string(), env.text().trim().to_string());
+        let result = describe(&w, &e);
+        show(&result);
+        for row in [wrapper, env] {
+            if result.is_err() { row.add_css_class("error") } else { row.remove_css_class("error") }
+        }
+        if result.is_ok() {
+            {
+                let mut c = config.borrow_mut();
+                c.launch_wrapper = w;
+                c.launch_env = e;
+            }
+            persist(config, config_path);
+        }
+    });
+    for row in [&wrapper, &env] {
+        let (config, config_path, save, wrapper, env) =
+            (config.clone(), config_path.clone(), save.clone(), wrapper.clone(), env.clone());
+        // `apply` is the button that appears once the text changed, and Enter.
+        row.connect_apply(move |_| save(&config, &config_path, &wrapper, &env));
+    }
+    group
+}
+
 fn build_performance_group(
     config: Rc<RefCell<ShellConfig>>,
     config_path: Rc<PathBuf>,
@@ -1417,7 +1488,8 @@ fn build_general_page(
 
     page.add(&group);
     page.add(&build_performance_group(config.clone(), config_path.clone()));
-    page.add(&build_session_group(config, config_path));
+    page.add(&build_session_group(config.clone(), config_path.clone()));
+    page.add(&build_launch_command_group(config, config_path));
     page
 }
 

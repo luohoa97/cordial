@@ -95,6 +95,8 @@ pub const CLASSIFICATION: &[(&str, Applies, &str)] = &[
     ("carry_launch_ticket", Applies::Live, "consulted each time a link is translated"),
     ("mangohud", Applies::NextLaunch, "a Vulkan layer, loaded at instance creation"),
     ("vkbasalt", Applies::NextLaunch, "a Vulkan layer, loaded at instance creation"),
+    ("launch_wrapper", Applies::NextLaunch, "the client is started behind it"),
+    ("launch_env", Applies::NextLaunch, "an environment variable of the client"),
     ("fullscreen_accel", Applies::NextLaunch, "bound when the launcher window is built; no Settings row"),
     ("marketplace_index_dir", Applies::Shell, "read when the Plugins page loads"),
     ("marketplace_public_key", Applies::Shell, "read when the Plugins page loads"),

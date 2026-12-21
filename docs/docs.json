@@ -27,6 +27,7 @@
           "asset-overrides",
           "shaders",
           "mangohud",
+          "launch-wrapper",
           "title-bar",
           "join-box",
           "controllers",
