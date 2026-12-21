@@ -230,7 +230,11 @@ env:
                                      against decoded output on a machine without
                                      NVIDIA hardware. CORDIAL_NO_ETC_EMULATION
                                      wins if both are set. Same ADR
-  CORDIAL_NO_GPU_ETC2=1              do not set vk_require_etc2=true for Mesa
+  CORDIAL_NO_ETC_BC=1                where ETC2 is decoded on the CPU, decode it
+                                     to RGBA8 instead of re-encoding it as
+                                     BC1/BC3, at 4 to 8 times the video memory.
+                                     The control for issue #292
+  CORDIAL_NO_GPU_ETC2=1             do not set vk_require_etc2=true for Mesa
                                      RADV GPU-side ETC2 compute decoding
   CORDIAL_FORCE_GPU_VENDOR=0x10de[@550.163.01]
                                      behave as though the GPU were NVIDIA's (or

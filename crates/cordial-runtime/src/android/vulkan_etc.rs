@@ -1,6 +1,6 @@
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{c_char, c_void, CStr};
-use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
+use std::sync::atomic::{AtomicI64, AtomicPtr, AtomicU64, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, RwLock};
 
 use super::etc_decode::{self, EtcFormat, Surface};
@@ -94,6 +94,35 @@ pub fn etc_format(format: u32) -> Option<(EtcFormat, u32, &'static str)> {
         156 => (EtcFormat::Rg11Signed, 78, "EAC_R11G11_SNORM"),
         _ => return None,
     })
+}
+
+/// The BC format an ETC2 format is re-encoded as when the driver has BC (issue
+/// #292): BC1 for RGB and punch-through alpha, BC3 for full alpha, each the
+/// same block size as the ETC2 it replaces. EAC has no entry and stays on its
+/// 16-bit substitute, because BC4 and BC5 would drop it from 11 bits to 8.
+fn bc_format(format: u32) -> Option<u32> {
+    Some(match format {
+        147 => 131, // BC1_RGB_UNORM
+        148 => 132, // BC1_RGB_SRGB
+        149 => 133, // BC1_RGBA_UNORM
+        150 => 134, // BC1_RGBA_SRGB
+        151 => 137, // BC3_UNORM
+        152 => 138, // BC3_SRGB
+        _ => return None,
+    })
+}
+
+/// [`etc_format`] with the substitute the device will actually be given.
+fn etc_format_on(format: u32, bc: bool) -> Option<(EtcFormat, u32, &'static str)> {
+    let (kind, sub, name) = etc_format(format)?;
+    Some((kind, bc.then(|| bc_format(format)).flatten().unwrap_or(sub), name))
+}
+
+/// `CORDIAL_NO_ETC_BC=1`: decode ETC2 to RGBA8 as before, even where the
+/// driver could hold it as BC. The control for issue #292's measurements.
+fn bc_disabled() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| std::env::var_os("CORDIAL_NO_ETC_BC").is_some_and(|v| v != "0"))
 }
 
 fn rd<T: Copy>(base: *const c_void, offset: usize) -> T {
@@ -263,17 +292,28 @@ fn host_features(pd: *mut c_void) -> Option<[u32; FEATURE_COUNT]> {
 }
 
 pub fn emulate_for(pd: *mut c_void) -> bool {
+    decide(pd).0
+}
+
+/// Whether ETC2 on this physical device is re-encoded as BC rather than
+/// decoded to RGBA8. Only ever true where it is emulated at all.
+fn bc_for(pd: *mut c_void) -> bool {
+    decide(pd).1
+}
+
+fn decide(pd: *mut c_void) -> (bool, bool) {
     if disabled() || pd.is_null() {
-        return false;
+        return (false, false);
     }
-    static SEEN: Mutex<Vec<(usize, bool)>> = Mutex::new(Vec::new());
+    static SEEN: Mutex<Vec<(usize, bool, bool)>> = Mutex::new(Vec::new());
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(&(_, e)) = seen.iter().find(|(p, _)| *p == pd as usize) {
-        return e;
+    if let Some(&(_, e, bc)) = seen.iter().find(|(p, _, _)| *p == pd as usize) {
+        return (e, bc);
     }
-    let emulate = match host_features(pd) {
+    let decision = match host_features(pd) {
         Some(f) => {
             let e = should_emulate(f[FEATURE_ETC2] != 0, forced());
+            let bc = e && f[FEATURE_BC] != 0 && !bc_disabled();
             trace(format_args!(
                 "physical device {pd:p}: host textureCompressionETC2={} ASTC_LDR={} BC={}; {}",
                 f[FEATURE_ETC2],
@@ -285,21 +325,34 @@ pub fn emulate_for(pd: *mut c_void) -> bool {
                     _ => "native ETC2, emulation off",
                 }
             ));
+            static SAID: std::sync::Once = std::sync::Once::new();
+            if e {
+                SAID.call_once(|| println!(
+                    "[android] vulkan-etc: ETC2 textures are {}",
+                    if bc {
+                        "re-encoded as BC1/BC3 (CORDIAL_NO_ETC_BC=1 decodes to RGBA8 instead)"
+                    } else if f[FEATURE_BC] == 0 {
+                        "decoded to RGBA8 (the driver has no BC)"
+                    } else {
+                        "decoded to RGBA8 (CORDIAL_NO_ETC_BC is set)"
+                    }
+                ));
+            }
             if e && f[FEATURE_ETC2] != 0 {
                 println!(
                     "[android] vulkan-etc: CORDIAL_FORCE_ETC_EMULATION is set; decoding ETC2/EAC on the CPU \
                      although this driver has it natively"
                 );
             }
-            e
+            (e, bc)
         }
         None => {
             trace(format_args!("physical device {pd:p}: no vkGetPhysicalDeviceFeatures, emulation off"));
-            false
+            (false, false)
         }
     };
-    seen.push((pd as usize, emulate));
-    emulate
+    seen.push((pd as usize, decision.0, decision.1));
+    decision
 }
 
 extern "C" fn get_features(pd: *mut c_void, out: *mut u32) {
@@ -346,7 +399,7 @@ pub fn patch_format_properties(
     out: *mut c_void,
     host: extern "C" fn(*mut c_void, u32, *mut c_void),
 ) {
-    let Some((_, sub, name)) = etc_format(format) else { return };
+    let Some((_, sub, name)) = etc_format_on(format, bc_for(pd)) else { return };
     if out.is_null() || !emulate_for(pd) {
         return;
     }
@@ -363,7 +416,7 @@ extern "C" fn get_format_props2(pd: *mut c_void, format: u32, out: *mut c_void) 
     let Some(f) = as_fn::<extern "C" fn(*mut c_void, u32, *mut c_void)>(H_FORMAT_PROPS2.load(Relaxed)) else {
         return;
     };
-    let etc = etc_format(format);
+    let etc = etc_format_on(format, bc_for(pd));
     let emulate = etc.is_some() && emulate_for(pd);
     let Some((_, sub, name)) = etc.filter(|_| emulate) else {
         f(pd, format, out);
@@ -414,7 +467,7 @@ extern "C" fn get_image_format_props(
     let Some(f) = as_fn::<ImageFormatPropsFn>(H_IMAGE_FORMAT_PROPS.load(Relaxed)) else {
         return VK_ERROR_INITIALIZATION_FAILED;
     };
-    let Some((_, sub, name)) = etc_format(format) else {
+    let Some((_, sub, name)) = etc_format_on(format, bc_for(pd)) else {
         return f(pd, format, kind, tiling, usage, flags, out);
     };
     if !emulate_for(pd) {
@@ -449,7 +502,7 @@ extern "C" fn get_image_format_props2(pd: *mut c_void, info: *const c_void, out:
         return f(pd, info, out);
     }
     let format: u32 = rd(info, 16);
-    let Some((_, sub, name)) = etc_format(format) else {
+    let Some((_, sub, name)) = etc_format_on(format, bc_for(pd)) else {
         return f(pd, info, out);
     };
     let (kind, tiling, usage, flags): (u32, u32, u32, u32) = (rd(info, 20), rd(info, 24), rd(info, 28), rd(info, 32));
@@ -490,7 +543,7 @@ struct StrippedDeviceInfo {
 /// field cleared for the duration of the call and put back on drop.
 pub struct Stripped {
     copy: Option<Box<StrippedDeviceInfo>>,
-    restore: Vec<usize>,
+    restore: Vec<(usize, u32)>,
 }
 
 impl Stripped {
@@ -502,11 +555,11 @@ impl Stripped {
 
 impl Drop for Stripped {
     fn drop(&mut self) {
-        for &at in &self.restore {
-            // SAFETY: `at` is the address of the ETC2 feature word inside the
+        for &(at, was) in &self.restore {
+            // SAFETY: `at` is the address of a feature word inside the
             // caller's `VkPhysicalDeviceFeatures2`, which outlives the
             // `vkCreateDevice` call this guard lives within.
-            unsafe { std::ptr::write_unaligned(at as *mut u32, 1) };
+            unsafe { std::ptr::write_unaligned(at as *mut u32, was) };
         }
     }
 }
@@ -515,12 +568,14 @@ pub fn strip_device_features(pd: *mut c_void, info: *const c_void) -> Option<Str
     if info.is_null() {
         return None;
     }
-    strip_with(emulate_for(pd), info)
+    strip_with(emulate_for(pd), bc_for(pd), info)
 }
 
 /// The decision and the rewrite, without the physical-device query, so the
-/// chain handling can be tested.
-fn strip_with(emulate: bool, info: *const c_void) -> Option<Stripped> {
+/// chain handling can be tested. With `bc`, `textureCompressionBC` is switched
+/// on as well, because the ETC2 images are about to be created as BC whether
+/// or not the engine asked for it.
+fn strip_with(emulate: bool, bc: bool, info: *const c_void) -> Option<Stripped> {
     let enabled: *const c_void = rd(info, 64);
     let head: *const c_void = rd(info, 8);
     let f2 = chain_find(head, ST_PHYSICAL_DEVICE_FEATURES_2);
@@ -544,6 +599,7 @@ fn strip_with(emulate: bool, info: *const c_void) -> Option<Stripped> {
         if via_features {
             c.features = rd(enabled, 0);
             c.features[FEATURE_ETC2] = 0;
+            c.features[FEATURE_BC] |= u32::from(bc);
             let p = c.features.as_ptr() as usize;
             c.info[64..72].copy_from_slice(&p.to_ne_bytes());
         }
@@ -551,6 +607,10 @@ fn strip_with(emulate: bool, info: *const c_void) -> Option<Stripped> {
             c.features2 = rd(f2, 0);
             let at = 16 + FEATURE_ETC2 * 4;
             c.features2[at..at + 4].copy_from_slice(&0u32.to_ne_bytes());
+            if bc {
+                let at = 16 + FEATURE_BC * 4;
+                c.features2[at..at + 4].copy_from_slice(&1u32.to_ne_bytes());
+            }
             let p = c.features2.as_ptr() as usize;
             c.info[8..16].copy_from_slice(&p.to_ne_bytes());
         }
@@ -569,7 +629,14 @@ fn strip_with(emulate: bool, info: *const c_void) -> Option<Stripped> {
         // SAFETY: `f2` is a live `VkPhysicalDeviceFeatures2` in the caller's
         // chain, and the word is restored before `vkCreateDevice` returns.
         unsafe { std::ptr::write_unaligned(at as *mut u32, 0) };
-        s.restore.push(at);
+        s.restore.push((at, 1));
+        let at = (f2 as usize) + 16 + FEATURE_BC * 4;
+        let was: u32 = rd(at as *const c_void, 0);
+        if bc && was == 0 {
+            // SAFETY: as above.
+            unsafe { std::ptr::write_unaligned(at as *mut u32, 1) };
+            s.restore.push((at, was));
+        }
         trace(format_args!("vkCreateDevice: Features2 is not the first pNext node; its ETC2 bit is cleared in place for the call"));
     }
     trace(format_args!("vkCreateDevice: textureCompressionETC2 stripped before the host driver sees it"));
@@ -588,6 +655,8 @@ struct Dev {
     copy_buffer_to_image: extern "C" fn(*mut c_void, u64, u64, i32, u32, *const c_void),
     memory_types: Vec<u32>,
     chunk_pool: Mutex<Vec<Chunk>>,
+    /// ETC2 images on this device are BC, see [`bc_for`].
+    bc: bool,
 }
 
 static DEV: AtomicPtr<Dev> = AtomicPtr::new(std::ptr::null_mut());
@@ -628,6 +697,7 @@ pub fn device_created(pd: *mut c_void, device: *mut c_void) {
             copy_buffer_to_image: as_fn(get(c"vkCmdCopyBufferToImage"))?,
             memory_types,
             chunk_pool: Mutex::new(Vec::new()),
+            bc: bc_for(pd),
         })
     })();
     match dev {
@@ -652,6 +722,10 @@ fn active_device(device: usize) -> Option<&'static Dev> {
     active().filter(|d| d.device == device)
 }
 
+fn device_bc(device: *mut c_void) -> bool {
+    active_device(device as usize).is_some_and(|d| d.bc)
+}
+
 fn forget_device() {
     let Some(dev) = active() else { return };
     let st = state();
@@ -662,6 +736,8 @@ fn forget_device() {
     let cmds: Vec<Arc<Mutex<CmdState>>> = st.cmds.lock().unwrap_or_else(|e| e.into_inner()).drain().map(|(_, c)| c).collect();
     LIVE_CMDS.store(0, Relaxed);
     LIVE_IMAGES.store(0, Relaxed);
+    LIVE_BYTES.store(0, Relaxed);
+    LIVE_RGBA_BYTES.store(0, Relaxed);
     let n = cmds.len();
     for cmd_arc in cmds {
         let c = std::mem::take(&mut *cmd_arc.lock().unwrap_or_else(|e| e.into_inner()));
@@ -692,6 +768,11 @@ struct EmuImage {
     substitute: u32,
     width: u32,
     height: u32,
+    /// Re-encoded as BC rather than decoded; see [`bc_format`].
+    bc: bool,
+    /// Bytes of texture this image holds as created, and as RGBA8 would have.
+    bytes: u64,
+    rgba_bytes: u64,
 }
 
 struct Chunk {
@@ -714,6 +795,7 @@ struct Pending {
 #[derive(Clone, Copy)]
 struct Job {
     format: EtcFormat,
+    bc: bool,
     row_blocks: usize,
     rows_of_blocks: usize,
     layer_stride: usize,
@@ -755,6 +837,50 @@ fn is_emulated(image: u64) -> Option<EmuImage> {
     state().images.read().unwrap_or_else(|e| e.into_inner()).get(&image).copied()
 }
 
+/// The texel payload of an emulated image as created, and the same image as
+/// RGBA8 (or the EAC substitute), summed over its mips and layers. Computed,
+/// not asked of the driver, so it leaves out alignment and padding.
+fn image_bytes(kind: EtcFormat, bc: bool, extent: [u32; 3], mips: u32, layers: u32) -> (u64, u64) {
+    let (mut bytes, mut rgba) = (0u64, 0u64);
+    for level in 0..mips.min(32) {
+        let w = u64::from((extent[0] >> level).max(1));
+        let h = u64::from((extent[1] >> level).max(1));
+        let d = u64::from((extent[2] >> level).max(1));
+        let texels = w * h * d * kind.texel_bytes() as u64;
+        rgba += texels;
+        bytes += if bc { w.div_ceil(4) * h.div_ceil(4) * d * kind.block_bytes() as u64 } else { texels };
+    }
+    (bytes * u64::from(layers), rgba * u64::from(layers))
+}
+
+static LIVE_BYTES: AtomicI64 = AtomicI64::new(0);
+static LIVE_RGBA_BYTES: AtomicI64 = AtomicI64::new(0);
+static REPORTED_PEAK_MIB: AtomicI64 = AtomicI64::new(0);
+static CONVERTED_TEXELS: AtomicU64 = AtomicU64::new(0);
+
+/// Keep a running total of emulated texture memory, and say so in the log each
+/// time its high-water mark passes another 64 MiB of RGBA8. Issue #292 asked
+/// how much video memory these textures take before anything was built to
+/// shrink it; this is the reading, and it costs two atomics per image. The
+/// mark is the RGBA8 size, the same whether or not the images are BC, so the
+/// lines of two runs with and without `CORDIAL_NO_ETC_BC` line up.
+fn note_live(bytes: i64, rgba_bytes: i64) {
+    let live = LIVE_BYTES.fetch_add(bytes, Relaxed) + bytes;
+    let rgba = LIVE_RGBA_BYTES.fetch_add(rgba_bytes, Relaxed) + rgba_bytes;
+    let mib = rgba >> 20;
+    let mark = REPORTED_PEAK_MIB.load(Relaxed);
+    if mib >= mark + 64 && REPORTED_PEAK_MIB.compare_exchange(mark, mib, Relaxed, Relaxed).is_ok() {
+        println!(
+            "[android] vulkan-etc: emulated textures live: {} MiB as stored, {mib} MiB as RGBA8, {} images; \
+             {:.1} Mtexels converted in {} ms",
+            live >> 20,
+            LIVE_IMAGES.load(Relaxed),
+            CONVERTED_TEXELS.load(Relaxed) as f64 / 1e6,
+            DECODE_US.load(Relaxed) / 1000
+        );
+    }
+}
+
 /// A `VkDeviceImageMemoryRequirements` and the `VkImageCreateInfo` it points at,
 /// copied with the format swapped for its substitute.
 #[repr(C, align(8))]
@@ -766,7 +892,7 @@ struct SubstitutedImageInfo {
 /// The copy, if `info` asks about an ETC2/EAC image. The memory requirements of
 /// the image the driver will actually be given are the substitute's, and the
 /// raw format would have the driver sizing a format it does not support.
-fn substitute_image_info(info: *const c_void) -> Option<Box<SubstitutedImageInfo>> {
+fn substitute_image_info(info: *const c_void, bc: bool) -> Option<Box<SubstitutedImageInfo>> {
     if info.is_null() {
         return None;
     }
@@ -774,7 +900,7 @@ fn substitute_image_info(info: *const c_void) -> Option<Box<SubstitutedImageInfo
     if create.is_null() {
         return None;
     }
-    let (_, sub, _) = etc_format(rd(create, 24))?;
+    let (_, sub, _) = etc_format_on(rd(create, 24), bc)?;
     let mut c = Box::new(SubstitutedImageInfo { info: rd(info, 0), create: rd(create, 0) });
     c.create[24..28].copy_from_slice(&sub.to_ne_bytes());
     let p = c.create.as_ptr() as usize;
@@ -787,7 +913,7 @@ extern "C" fn get_device_image_requirements(device: *mut c_void, info: *const c_
     else {
         return;
     };
-    match device_emulates(device).then(|| substitute_image_info(info)).flatten() {
+    match device_emulates(device).then(|| substitute_image_info(info, device_bc(device))).flatten() {
         Some(c) => {
             trace(format_args!("vkGetDeviceImageMemoryRequirements: ETC2/EAC image sized as its substitute"));
             f(device, c.info.as_ptr() as *const c_void, out)
@@ -807,7 +933,7 @@ extern "C" fn get_device_image_sparse_requirements(
     ) else {
         return;
     };
-    match device_emulates(device).then(|| substitute_image_info(info)).flatten() {
+    match device_emulates(device).then(|| substitute_image_info(info, device_bc(device))).flatten() {
         Some(c) => f(device, c.info.as_ptr() as *const c_void, count, out),
         None => f(device, info, count, out),
     }
@@ -823,7 +949,8 @@ extern "C" fn create_image(device: *mut c_void, info: *const c_void, alloc: *con
         return f(device, info, alloc, out);
     }
     let format: u32 = rd(info, 24);
-    let Some((kind, sub, name)) = etc_format(format) else {
+    let bc = device_bc(device);
+    let Some((kind, sub, name)) = etc_format_on(format, bc) else {
         return f(device, info, alloc, out);
     };
     let flags: u32 = rd(info, 16);
@@ -862,11 +989,22 @@ extern "C" fn create_image(device: *mut c_void, info: *const c_void, alloc: *con
     let rc = f(device, copy.as_ptr() as *const c_void, alloc, out);
     if rc == VK_SUCCESS && !out.is_null() {
         let image: u64 = rd(out as *const c_void, 0);
+        let (bytes, rgba_bytes) = image_bytes(kind, bc, extent, mips, layers);
         state().images.write().unwrap_or_else(|e| e.into_inner()).insert(
             image,
-            EmuImage { format: kind, etc: format, substitute: sub, width: extent[0], height: extent[1] },
+            EmuImage {
+                format: kind,
+                etc: format,
+                substitute: sub,
+                width: extent[0],
+                height: extent[1],
+                bc,
+                bytes,
+                rgba_bytes,
+            },
         );
         LIVE_IMAGES.fetch_add(1, Relaxed);
+        note_live(bytes as i64, rgba_bytes as i64);
         glcount::ETC_IMAGE_EMULATED.fetch_add(1, Relaxed);
         trace(format_args!("vkCreateImage({describe}): EMULATED as format {sub}, image=0x{image:x}"));
     } else {
@@ -876,10 +1014,11 @@ extern "C" fn create_image(device: *mut c_void, info: *const c_void, alloc: *con
 }
 
 extern "C" fn destroy_image(device: *mut c_void, image: u64, alloc: *const c_void) {
-    if LIVE_IMAGES.load(Relaxed) != 0
-        && state().images.write().unwrap_or_else(|e| e.into_inner()).remove(&image).is_some()
-    {
-        LIVE_IMAGES.fetch_sub(1, Relaxed);
+    if LIVE_IMAGES.load(Relaxed) != 0 {
+        if let Some(emu) = state().images.write().unwrap_or_else(|e| e.into_inner()).remove(&image) {
+            LIVE_IMAGES.fetch_sub(1, Relaxed);
+            note_live(-(emu.bytes as i64), -(emu.rgba_bytes as i64));
+        }
     }
     if let Some(f) = as_fn::<extern "C" fn(*mut c_void, u64, *const c_void)>(H_DESTROY_IMAGE.load(Relaxed)) {
         f(device, image, alloc);
@@ -901,7 +1040,7 @@ extern "C" fn create_image_view(device: *mut c_void, info: *const c_void, alloc:
     };
     let view_format: u32 = rd(info, 36);
     let view_type: u32 = rd(info, 32);
-    let sub = match etc_format(view_format) {
+    let sub = match etc_format_on(view_format, emu.bc) {
         Some((kind, sub, _)) if kind == emu.format => sub,
         _ => {
             unhandled(format_args!(
@@ -937,6 +1076,7 @@ fn hash(data: &[u8]) -> u64 {
 
 struct BandTask {
     format: EtcFormat,
+    bc: bool,
     src_ptr: usize,
     src_len: usize,
     row_blocks: usize,
@@ -978,7 +1118,7 @@ fn process_batch(batch: &DecodeBatch) {
                 row_blocks: task.row_blocks,
                 rows_of_blocks: task.rows_of_blocks,
             };
-            etc_decode::decode_region(task.format, &surface, task.width, task.height, dst)
+            convert(task.format, task.bc, &surface, task.width, task.height, dst)
         }));
         match res {
             Ok(Ok(())) => {}
@@ -1046,14 +1186,35 @@ fn ensure_decode_workers() -> &'static DecodePool {
     pool
 }
 
+impl Job {
+    /// Bytes of output for one layer, and for one row of 4x4 blocks: tightly
+    /// packed blocks when re-encoding as BC, scanlines when decoding.
+    fn out_layout(&self) -> (usize, usize) {
+        if self.bc {
+            let row = self.width.div_ceil(4) * self.format.block_bytes();
+            (row * self.height.div_ceil(4), row)
+        } else {
+            let tb = self.format.texel_bytes();
+            (self.width * self.height * tb, 4 * self.width * tb)
+        }
+    }
+}
+
+fn convert(format: EtcFormat, bc: bool, src: &Surface<'_>, w: usize, h: usize, dst: &mut [u8]) -> Result<(), String> {
+    if bc {
+        etc_decode::transcode_region(format, src, w, h, dst)
+    } else {
+        etc_decode::decode_region(format, src, w, h, dst)
+    }
+}
+
 fn run_job(job: &Job, src: &[u8]) -> Result<(), String> {
     if job.width == 0 || job.height == 0 || job.layers == 0 {
         return Ok(());
     }
     let dst = slice_mut(job.dst as *mut c_void, job.dst_len);
-    let tb = job.format.texel_bytes();
     let bb = job.format.block_bytes();
-    let per_layer = job.width * job.height * tb;
+    let (per_layer, band_row_bytes) = job.out_layout();
     let block_rows = job.height.div_ceil(4);
     let total_texels = job.width * job.height * job.layers;
     let parallel = total_texels >= 256 * 256;
@@ -1063,7 +1224,7 @@ fn run_job(job: &Job, src: &[u8]) -> Result<(), String> {
         for (layer, out) in dst.chunks_mut(per_layer).take(job.layers).enumerate() {
             let data = src.get(layer * job.layer_stride..).ok_or("layer outside the source")?;
             let surface = Surface { data, row_blocks: job.row_blocks, rows_of_blocks: job.rows_of_blocks };
-            etc_decode::decode_region(job.format, &surface, job.width, job.height, out)?;
+            convert(job.format, job.bc, &surface, job.width, job.height, out)?;
         }
         return Ok(());
     }
@@ -1072,12 +1233,13 @@ fn run_job(job: &Job, src: &[u8]) -> Result<(), String> {
     let mut tasks = Vec::with_capacity(job.layers * bands_per_layer);
     for (layer, out) in dst.chunks_mut(per_layer).take(job.layers).enumerate() {
         let data = src.get(layer * job.layer_stride..).ok_or("layer outside the source")?;
-        for (i, rows) in out.chunks_mut(band * 4 * job.width * tb).enumerate() {
+        for (i, rows) in out.chunks_mut(band * band_row_bytes).enumerate() {
             let first = i * band;
             let height = (job.height - first * 4).min(band * 4);
             let band_src = data.get(first * job.row_blocks * bb..).ok_or("band outside the source")?;
             tasks.push(BandTask {
                 format: job.format,
+                bc: job.bc,
                 src_ptr: band_src.as_ptr() as usize,
                 src_len: band_src.len(),
                 row_blocks: job.row_blocks,
@@ -1098,7 +1260,7 @@ fn run_job(job: &Job, src: &[u8]) -> Result<(), String> {
                 row_blocks: t.row_blocks,
                 rows_of_blocks: t.rows_of_blocks,
             };
-            etc_decode::decode_region(t.format, &surface, t.width, t.height, rows)?;
+            convert(t.format, t.bc, &surface, t.width, t.height, rows)?;
         }
         return Ok(());
     }
@@ -1334,7 +1496,7 @@ fn emulate_copy(
     let layers = region.layer_count.max(1) as usize;
     let last_layer = (h.div_ceil(4).saturating_sub(1) * row_blocks + w.div_ceil(4)) * fmt.block_bytes();
     let src_len = (layers - 1) * layer_stride + last_layer;
-    let dst_len = w * h * layers * fmt.texel_bytes();
+    let bc = emu.bc && bc_format(emu.etc).is_some();
 
     let st = state();
     let &(memory, bind_offset) = st
@@ -1355,11 +1517,14 @@ fn emulate_copy(
             Arc::new(Mutex::new(CmdState::default()))
         }))
     };
+    let mut job =
+        Job { format: fmt, bc, row_blocks, rows_of_blocks, layer_stride, layers, width: w, height: h, dst: 0, dst_len: 0 };
+    let dst_len = job.out_layout().0 * layers;
     let (buffer, offset, dst) = {
         let mut cs = cmd_arc.lock().unwrap_or_else(|e| e.into_inner());
         staging(dev, &mut cs, dst_len as u64)?
     };
-    let job = Job { format: fmt, row_blocks, rows_of_blocks, layer_stride, layers, width: w, height: h, dst, dst_len };
+    (job.dst, job.dst_len) = (dst, dst_len);
     let (decoded, h64, note) = SRC_BUF.with(|cell| -> Result<(bool, u64, std::borrow::Cow<'static, str>), String> {
         let mut src_buf = cell.borrow_mut();
         match copy_source_bytes(&st.mapped, memory, mem_offset, src_len, &mut src_buf) {
@@ -1368,6 +1533,7 @@ fn emulate_copy(
                 let hv = hash(&src_buf);
                 run_job(&job, &src_buf)?;
                 let us = t.elapsed().as_micros() as u64;
+                CONVERTED_TEXELS.fetch_add((w * h * layers) as u64, Relaxed);
                 DECODE_US.fetch_add(us as usize, Relaxed);
                 Ok((
                     true,
@@ -1912,6 +2078,7 @@ mod tests {
         let rows_of_blocks = height.div_ceil(4);
         Job {
             format: EtcFormat::Rgba8,
+            bc: false,
             row_blocks,
             rows_of_blocks,
             layer_stride: row_blocks * rows_of_blocks * 16,
@@ -2011,16 +2178,16 @@ mod tests {
         let mut info = [0u64; 4];
         info[2] = create.as_ptr() as u64;
 
-        let sub = substitute_image_info(info.as_ptr() as *const c_void).expect("an ETC2 format is substituted");
+        let sub = substitute_image_info(info.as_ptr() as *const c_void, false).expect("an ETC2 format is substituted");
         assert_eq!(rd::<u32>(sub.create.as_ptr() as *const c_void, 24), 37);
         assert_eq!(rd::<usize>(sub.info.as_ptr() as *const c_void, 16), sub.create.as_ptr() as usize);
         assert_eq!(word_at(&create, 24), 147, "the engine's own create info is not modified");
 
         word(&mut create, 24, 37);
-        assert!(substitute_image_info(info.as_ptr() as *const c_void).is_none());
+        assert!(substitute_image_info(info.as_ptr() as *const c_void, false).is_none());
         info[2] = 0;
-        assert!(substitute_image_info(info.as_ptr() as *const c_void).is_none());
-        assert!(substitute_image_info(std::ptr::null()).is_none());
+        assert!(substitute_image_info(info.as_ptr() as *const c_void, false).is_none());
+        assert!(substitute_image_info(std::ptr::null(), false).is_none());
     }
 
     /// A `VkDeviceCreateInfo` whose chain is `[other node] -> Features2`, with
@@ -2042,11 +2209,79 @@ mod tests {
     fn features2_behind_another_node_is_cleared_for_the_call_and_put_back() {
         let (info, _other, f2) = chain_with_features2_second();
         let at = 16 + FEATURE_ETC2 * 4;
-        let stripped = strip_with(true, info.as_ptr() as *const c_void).expect("an ETC2 feature in the chain is stripped");
+        let stripped = strip_with(true, false, info.as_ptr() as *const c_void).expect("an ETC2 feature in the chain is stripped");
         assert_eq!(word_at(&f2, at), 0, "the driver must not see the feature enabled");
         assert_eq!(stripped.as_ptr(info.as_ptr() as *const c_void), info.as_ptr() as *const c_void);
         drop(stripped);
         assert_eq!(word_at(&f2, at), 1, "the engine's structure is restored");
+    }
+
+    #[test]
+    fn re_encoding_as_bc_switches_bc_on_for_the_call_and_puts_it_back() {
+        let (info, _other, f2) = chain_with_features2_second();
+        let (etc, bc) = (16 + FEATURE_ETC2 * 4, 16 + FEATURE_BC * 4);
+        let stripped = strip_with(true, true, info.as_ptr() as *const c_void).expect("stripped");
+        assert_eq!((word_at(&f2, etc), word_at(&f2, bc)), (0, 1), "the driver sees BC on and ETC2 off");
+        drop(stripped);
+        assert_eq!((word_at(&f2, etc), word_at(&f2, bc)), (1, 0), "the engine's structure is restored");
+
+        let mut features = [0u32; FEATURE_COUNT];
+        features[FEATURE_ETC2] = 1;
+        let mut info = [0u64; 9];
+        info[8] = features.as_ptr() as u64;
+        let stripped = strip_with(true, true, info.as_ptr() as *const c_void).expect("stripped");
+        let given: *const u32 = rd(stripped.as_ptr(info.as_ptr() as *const c_void), 64);
+        let given = unsafe { std::slice::from_raw_parts(given, FEATURE_COUNT) };
+        assert_eq!((given[FEATURE_ETC2], given[FEATURE_BC]), (0, 1));
+        assert_eq!((features[FEATURE_ETC2], features[FEATURE_BC]), (1, 0), "no write to the caller's array");
+    }
+
+    #[test]
+    fn bc_replaces_etc2_only_and_keeps_srgb() {
+        let subs: Vec<u32> = (147..=156).map(|f| etc_format_on(f, true).unwrap().1).collect();
+        assert_eq!(subs, [131, 132, 133, 134, 137, 138, 70, 71, 77, 78]);
+        assert_eq!(etc_format_on(147, false).unwrap().1, 37);
+    }
+
+    #[test]
+    fn a_bc_job_writes_whole_blocks_in_bands_like_one_pass() {
+        let (w, h, layers): (usize, usize, usize) = (514, 262, 2);
+        let blocks = w.div_ceil(4) * h.div_ceil(4) * layers;
+        let mut seed = 0x9e37_79b9_u32;
+        let src: Vec<u8> = (0..blocks * 16)
+            .map(|_| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (seed >> 24) as u8
+            })
+            .collect();
+        let mut banded = vec![0u8; blocks * 16];
+        let mut job = job_for(w, h, layers, &mut banded);
+        job.bc = true;
+        assert_eq!(job.out_layout().0 * layers, banded.len());
+        run_job(&job, &src).unwrap();
+        let mut single = vec![0u8; blocks * 16];
+        let per_layer = single.len() / layers;
+        for (layer, out) in single.chunks_mut(per_layer).enumerate() {
+            let surface = Surface {
+                data: &src[layer * job.layer_stride..],
+                row_blocks: job.row_blocks,
+                rows_of_blocks: job.rows_of_blocks,
+            };
+            etc_decode::transcode_region(EtcFormat::Rgba8, &surface, w, h, out).unwrap();
+        }
+        assert!(banded == single);
+    }
+
+    #[test]
+    fn image_bytes_count_blocks_for_bc_and_texels_for_rgba() {
+        // 256x256 with 9 mips: RGBA8 is 4 bytes a texel; BC3 one byte, and
+        // the 2x2 and 1x1 mips still take a whole block each.
+        let (bc, rgba) = image_bytes(EtcFormat::Rgba8, true, [256, 256, 1], 9, 1);
+        let texels: u64 = (0..9).map(|l| (256u64 >> l) * (256u64 >> l)).sum();
+        assert_eq!(rgba, texels * 4);
+        let blocks: u64 = (0..9).map(|l| ((256u64 >> l).div_ceil(4)).pow(2)).sum();
+        assert_eq!(bc, blocks * 16);
+        assert_eq!(image_bytes(EtcFormat::Rgb8, false, [64, 64, 1], 1, 6), (64 * 64 * 4 * 6, 64 * 64 * 4 * 6));
     }
 
     #[test]
@@ -2057,13 +2292,13 @@ mod tests {
         let mut info = [0u64; 9];
         info[1] = f2.as_ptr() as u64;
         let original = info.as_ptr() as *const c_void;
-        let stripped = strip_with(true, original).expect("stripped");
+        let stripped = strip_with(true, false, original).expect("stripped");
         assert_eq!(word_at(&f2, 16 + FEATURE_ETC2 * 4), 1, "no write to the caller's structure");
         let given = stripped.as_ptr(original);
         assert_ne!(given, original);
         let copied_head: *const c_void = rd(given, 8);
         assert_eq!(rd::<u32>(copied_head, 16 + FEATURE_ETC2 * 4), 0);
-        assert!(strip_with(false, original).is_none(), "nothing is stripped when not emulating");
+        assert!(strip_with(false, false, original).is_none(), "nothing is stripped when not emulating");
     }
 
     // The hooks keep their host function in process-wide statics, so the tests
@@ -2165,6 +2400,7 @@ mod tests {
         let mut actual = vec![0u8; w * h * 4];
         let job = Job {
             format: EtcFormat::Rgba8,
+            bc: false,
             row_blocks: w / 4,
             rows_of_blocks: h / 4,
             layer_stride: src.len(),

@@ -39,6 +39,12 @@ loaded, so a laptop that renders on its Intel or AMD chip is left alone
   whether `nvidia-drm` has `modeset` on ([details](doctor.md#nvidia-lines)).
 - **Adds a hint to the crash page** when the game stops after any of the above,
   or after `RBXCRASH: OutOfMemory`, on an NVIDIA GPU.
+- **Keeps Roblox's ETC2 textures compressed.** NVIDIA cannot read ETC2, so
+  Cordial converts each texture as it loads, to BC1 or BC3 rather than to
+  uncompressed RGBA8, which takes 4 to 8 times less video memory. The log says
+  `ETC2 textures are re-encoded as BC1/BC3`. `CORDIAL_NO_ETC_BC=1` goes back to
+  RGBA8 if you see a texture that looks wrong. Measured on AMD with the same
+  code path, not yet on NVIDIA. Why: [ADR-049](adr/ADR-049-etc2-is-emulated-where-the-driver-lacks-it.md).
 
 It does not switch renderer, window system or GPU for you.
 
@@ -106,7 +112,9 @@ use your machine's driver directly.
 `RBXCRASH: OutOfMemoryGraphics`, some minutes into a big place. It is reported for
 NVIDIA's proprietary driver on every version up to the newest checked. The Sober
 maintainers consider it a driver problem and nobody has a fix. Sober's own warning
-recommends lowering the graphics quality heavily.
+recommends lowering the graphics quality heavily. Cordial now keeps ETC2
+textures compressed (see above), which uses less video memory; whether that is
+enough to stop this crash is `INFERRED` and untested on NVIDIA.
 
 Some people reported success with these in `flags.json`. The names exist in the
 engine; the effect is untested here, did nothing for several people, and values
