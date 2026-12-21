@@ -161,13 +161,13 @@ None of these is measured on this project's hardware, which is why Balanced, whi
 
 ## Raise the frame rate
 
-Cordial has no frame limit setting. Roblox's in-game **Max Frame Rate** decides, and above 60 Hz Cordial holds the engine's target at your monitor's rate, because the engine does not follow the display by itself. For a fixed target, set `DFIntTaskSchedulerTargetFps` in the FastFlags editor; your own flags beat Cordial's. A saved `CORDIAL_FRAME_RATE_LIMIT` or old `frame_rate_limit` setting is ignored.
+Cordial has no frame limit setting. Roblox's in-game **Max Frame Rate** decides, and above 60 Hz Cordial holds the engine's target at your monitor's rate, because the engine does not follow the display by itself. For a fixed target, including a low one such as 30 or 60, set `DFIntTaskSchedulerTargetFps` in the FastFlags editor (`30` or `60` as the value); your own flags beat Cordial's. A value of `30` held 30.0 presents a second with input flowing, against 59.9 with nothing set, on a 60 Hz output (measured 2026-12-21, signed out). A value of `60` only changes anything on a monitor above 60 Hz, where it stops Cordial raising the target to the monitor's rate. A saved `CORDIAL_FRAME_RATE_LIMIT` or old `frame_rate_limit` setting is ignored.
 
 Drawing being pinned to your display's refresh is a separate lever: **Settings → General → Graphics → Frame pacing**. Mailbox is the default, and the FPS Flex plugin pulls the same one, so use one or the other. Frame pacing on FIFO caps you at your panel's rate whatever the target says, and applies at the next launch.
 
 <Warning>
 
-Do not set a target above your display's refresh. On a 60 Hz output a cap of 90 presented about 31 frames a second and 240 about 36, against 57 to 60 with nothing set. That is one headless environment, and on a fast monitor the opposite holds: on a 240 Hz output with an NVIDIA GPU, `DFIntTaskSchedulerTargetFps=240` presented 216-232 frames a second against a flat 59.9 with the engine's own target (measured 2026-10-03). A contributor reported that the engine stopped at 240 when asked for 1000; that was not reproduced, and 360 and 480 are offered so it can be checked.
+Do not set a target above your display's refresh. On a 60 Hz output a cap of 90 presented about 31 frames a second and 240 about 36, against 57 to 60 with nothing set. That is one headless environment, and on a fast monitor the opposite holds: on a 240 Hz output with an NVIDIA GPU, `DFIntTaskSchedulerTargetFps=240` presented 216-232 frames a second against a flat 59.9 with the engine's own target (measured 2026-10-03). A contributor on a 180 Hz monitor reported on 0.34.0 with Roblox 2.741.0.1061 that the engine held exactly 240 for any `DFIntTaskSchedulerTargetFps` up to 99999999, with a 4.2 ms median frame time, and from disassembly that the target is read as `min(value, 240)` (2.742.0.1059 has the same sequence) ([#101](https://github.com/luohoa97/cordial/issues/101)). That is one person's report and nobody here has reproduced it, so treat a target above 240 as doing nothing until it is measured.
 
 </Warning>
 
