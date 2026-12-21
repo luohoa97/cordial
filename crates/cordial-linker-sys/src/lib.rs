@@ -632,6 +632,7 @@ pub mod game_activity {
             n: usize,
         ) -> c_int;
         fn cordial_set_display_size(width: c_int, height: c_int);
+        fn cordial_host_locale(name: *const c_char, language: *mut u8, country: *mut u8);
         fn cordial_set_display_physical_mm(width_mm: c_int, height_mm: c_int);
         fn cordial_set_ui_mode_night(night: c_int);
         fn cordial_get_fint(
@@ -1896,6 +1897,22 @@ pub mod game_activity {
         unsafe { cordial_set_ui_mode_night(night as c_int) }
     }
 
+    /// The host's language and country, two letters each and zeros for "not set".
+    /// `name` parses that locale name instead.
+    pub fn host_locale(name: Option<&std::ffi::CStr>) -> ([u8; 2], [u8; 2]) {
+        let (mut language, mut country) = ([0; 2], [0; 2]);
+        // SAFETY: the name is null or NUL-terminated and only read, and each
+        // buffer is the two bytes the C side writes.
+        unsafe {
+            cordial_host_locale(
+                name.map_or(std::ptr::null(), std::ffi::CStr::as_ptr),
+                language.as_mut_ptr(),
+                country.as_mut_ptr(),
+            )
+        }
+        (language, country)
+    }
+
     pub fn set_display_size(width: i32, height: i32) {
         // SAFETY: writes two ints behind a mutex-free but single-threaded
         // startup path, the same one `set_init_params` already runs on.
@@ -2587,7 +2604,7 @@ pub mod game_activity {
             err: *mut c_char, n: usize,
         ) -> c_int;
         fn cordial_input_gamepad_button(
-            f: *mut c_void, id: c_int, key_code: c_int, action: c_int,
+            f: *mut c_void, id: c_int, key_code: c_int, value: c_int,
             err: *mut c_char, n: usize,
         ) -> c_int;
         fn cordial_input_gamepad_axis(
@@ -3286,7 +3303,7 @@ pub mod game_activity {
     ///
     /// **This build ships no type-less connect**, so there is no way to announce
     /// a pad without naming a type, and no evidence available here says what the
-    /// ordinals are. See `android::gamepad::gamepad_type`.
+    /// ordinals are. See `android::gamepad::type_for`.
     ///
     /// # Safety
     ///
@@ -3330,11 +3347,11 @@ pub mod game_activity {
         if rc == 0 { Ok(()) } else { Err(take_err(err)) }
     }
 
-    /// `nativeGamepadButtonEvent(I id, I keyCode, I action)`.
+    /// `nativeGamepadButtonEvent(I id, I keyCode, I value)`.
     ///
-    /// `key_code` is read as an Android `KeyEvent.KEYCODE_BUTTON_*` and `action`
-    /// as `ACTION_DOWN`/`ACTION_UP`. INFERRED from the Android platform contract
-    /// the Java caller would have been working to; nothing observed it.
+    /// `key_code` is an Android `KeyEvent.KEYCODE_BUTTON_*`. `value` is 1 while
+    /// the button is held and 0 once it is released, **not** `ACTION_DOWN`/
+    /// `ACTION_UP`, which are the other way round. See ADR-064.
     ///
     /// # Safety
     ///
@@ -3345,12 +3362,12 @@ pub mod game_activity {
     /// native with from the process's own `JavaVM`, not from anything passed
     /// here -- so the one thing this call cannot check is that `native` really
     /// is that resolved export and not a stale, null-masked, or wrong pointer.
-    pub unsafe fn gamepad_button(native: *mut c_void, id: i32, key_code: i32, action: i32) -> Result<(), String> {
+    pub unsafe fn gamepad_button(native: *mut c_void, id: i32, key_code: i32, value: i32) -> Result<(), String> {
         let mut err = vec![0u8; 512];
         // SAFETY: as above.
         let rc = unsafe {
             cordial_input_gamepad_button(
-                native, id, key_code, action,
+                native, id, key_code, value,
                 err.as_mut_ptr() as *mut c_char, err.len(),
             )
         };
@@ -3917,5 +3934,22 @@ pub mod accessibility {
     pub fn test_clear() {
         // SAFETY: no arguments, no aliasing concerns.
         unsafe { cordial_accessibility_test_clear() };
+    }
+}
+
+/// `native/cordial_log.h`'s two functions, for this crate's own test binary.
+/// The real ones are in `cordial-runtime`'s `log_ffi.rs`, which this crate
+/// does not link, and the textbox tests reach `android_classes.cpp`, which
+/// logs through them. Tracing is off here, so nothing reaches `cordial_log`.
+#[cfg(test)]
+mod log_stubs {
+    use std::ffi::{c_char, c_int};
+
+    #[no_mangle]
+    extern "C" fn cordial_log(_level: c_int, _target: *const c_char, _message: *const c_char) {}
+
+    #[no_mangle]
+    extern "C" fn cordial_log_enabled(_level: c_int, _target: *const c_char) -> bool {
+        false
     }
 }

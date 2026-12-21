@@ -5,13 +5,21 @@ members = [
     "crates/cordial-guest",
     "crates/cordial-runtime",
     "crates/cordial-plugins",
+    "crates/cordial-plugin-host",
+    "crates/cordial-runtime-link",
+    "crates/cordial-session",
     "crates/cordial-shell",
     "crates/cordial-update",
     "crates/cordial-protocol",
+    "crates/cordial-window-policy",
+    "crates/cordial-runtime-core",
+    "crates/cordial-rosemary",
+    "crates/cordial-autostart",
+    "crates/cordial-webview-core",
 ]
 
 [workspace.package]
-version = "0.34.1"
+version = "0.36.2"
 edition = "2021"
 license = "GPL-3.0-or-later"  # see LICENSE; third-party notices in THIRD-PARTY-NOTICES.md
 rust-version = "1.75"

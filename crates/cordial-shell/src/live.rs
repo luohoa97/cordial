@@ -89,17 +89,14 @@ pub const CLASSIFICATION: &[(&str, Applies, &str)] = &[
     ("graphics", Applies::NextLaunch, "the backend is settled before the engine's first dlopen of libvulkan"),
     ("graphics_optimization_mode", Applies::NextLaunch, "device profile and core count are read during engine initialisation"),
     ("present_mode", Applies::NextLaunch, "a field of the swapchain, and Cordial never rebuilds a swapchain: the engine does, when the extent it reads changes, and nothing in Cordial can ask for one at the same size"),
-    ("frame_rate_limit", Applies::Live, "the client stores the choice and hands the engine the settings document again with the new DFIntTaskSchedulerTargetFps in it; the engine takes the new value at once; back to Display refresh waits for the engine's own next settings refresh, because it does not unset a flag the document stops carrying (ADR-051)"),
     ("gamepad", Applies::Live, "the pump polls it each tick; switching off sends the engine a disconnect for every announced pad, the same call an unplugged one gets"),
     ("close_on_leave", Applies::Live, "consulted when the engine's log reports leaving a game"),
     ("unpacked_plugins", Applies::NextLaunch, "the folder list is an environment variable of the client, and the hot-swap reconciler is built never to see unpacked plugins (ADR-038); edits inside a listed folder already reload"),
     ("carry_launch_ticket", Applies::Live, "consulted each time a link is translated"),
     ("mangohud", Applies::NextLaunch, "a Vulkan layer, loaded at instance creation"),
     ("vkbasalt", Applies::NextLaunch, "a Vulkan layer, loaded at instance creation"),
-    ("audio_output", Applies::Live, "the running streams are re-linked to the new sink in place; a host backend with no sink to move between (ALSA, OSS, PulseAudio) applies it to streams opened afterwards"),
-    ("audio_input", Applies::Live, "a recording in progress is re-linked to the new source in place; with none open nothing is opened and the choice is used the next time Roblox starts recording"),
-    ("record_session", Applies::NextLaunch, "the client reads it at launch and starts the recorder then; there is no live toggle yet (ADR-059)"),
-    ("record_audio", Applies::NextLaunch, "the encoder's audio input is chosen when the recorder starts, at launch"),
+    ("launch_wrapper", Applies::NextLaunch, "the client is started behind it"),
+    ("launch_env", Applies::NextLaunch, "an environment variable of the client"),
     ("fullscreen_accel", Applies::NextLaunch, "bound when the launcher window is built; no Settings row"),
     ("marketplace_index_dir", Applies::Shell, "read when the Plugins page loads"),
     ("marketplace_public_key", Applies::Shell, "read when the Plugins page loads"),
@@ -127,14 +124,9 @@ pub fn live_updates(config: &ShellConfig) -> Vec<Update> {
         }),
         Update::CloseOnLeave(config.close_on_leave),
         Update::CarryLaunchTicket(config.carry_launch_ticket),
-        // The same string the launch environment carries, trimmed the same way,
-        // and empty for "follow the default".
-        Update::AudioOutput(config.audio_output.env_value().unwrap_or("").to_string()),
-        Update::AudioInput(config.audio_input.env_value().unwrap_or("").to_string()),
         Update::Gamemode(config.gamemode),
         Update::Gamepad(config.gamepad),
         Update::TitleBar(config.title_bar),
-        Update::FrameRateLimit(config.frame_rate_limit),
     ]
 }
 
@@ -176,6 +168,9 @@ struct Target {
     /// A newer controller replaced this launcher. Not reconnected to: two
     /// controllers each replacing the other is not control.
     superseded: bool,
+    /// The runtime id its handshake must name, when it is not the built-in
+    /// Android runtime. The launcher knows what it started.
+    expect_id: Option<String>,
 }
 
 /// A client that has not answered in this many tries stops being retried until
@@ -212,6 +207,7 @@ struct Job {
     session: SessionDir,
     link: Option<Arc<Link>>,
     reattach: bool,
+    expect_id: Option<String>,
 }
 
 impl State {
@@ -229,6 +225,7 @@ impl State {
             failures: 0,
             adopted,
             superseded: false,
+            expect_id: None,
         });
     }
 
@@ -282,6 +279,7 @@ impl State {
                 session: t.session.clone(),
                 link: t.link.clone().filter(|l| l.alive()),
                 reattach: t.ever_linked,
+                expect_id: t.expect_id.clone(),
             })
             .collect()
     }
@@ -451,8 +449,11 @@ fn narrate_event(pid: u32, ev: &Event) {
     println!("  shell: pid {pid}: runtime event: {what}");
 }
 
-fn options(pid: u32, session_id: &str, reattach: bool) -> OpenOptions {
+fn options(pid: u32, session_id: &str, reattach: bool, expect_id: Option<String>) -> OpenOptions {
     let mut o = OpenOptions::new(session_id);
+    if expect_id.is_some() {
+        o.expect_id = expect_id;
+    }
     o.reattach = reattach;
     o.on_event = Arc::new(move |ev| narrate_event(pid, ev));
     // The reader thread ends when the connection does. Waking the worker is
@@ -464,7 +465,7 @@ fn options(pid: u32, session_id: &str, reattach: bool) -> OpenOptions {
 
 /// Connect to a job's runtime, or say why not.
 fn connect(job: &Job) -> Option<Arc<Link>> {
-    match Link::open(&job.session.dir, options(job.pid, &job.session.id, job.reattach)) {
+    match Link::open(&job.session.dir, options(job.pid, &job.session.id, job.reattach, job.expect_id.clone())) {
         Ok(link) => {
             let est = link.established();
             println!(
@@ -586,6 +587,23 @@ pub fn register(pid: u32, session: SessionDir, launched_with: Vec<Update>) {
     }
 }
 
+/// As [`register`], for a runtime that is not the built-in one: its handshake
+/// must name `runtime_id`, which is what the launcher started.
+pub fn register_runtime(pid: u32, session: SessionDir, launched_with: Vec<Update>, runtime_id: &str) {
+    ensure_worker();
+    let outstanding = {
+        let mut s = state();
+        s.register(pid, session, launched_with, None, false);
+        if let Some(t) = s.targets.iter_mut().find(|t| t.pid == pid) {
+            t.expect_id = Some(runtime_id.to_string());
+        }
+        s.outstanding()
+    };
+    if outstanding {
+        wake();
+    }
+}
+
 pub fn unregister(pid: u32) {
     let gone = state().unregister(pid);
     // Dropping the target closes its link; the runtime is exiting or has, and
@@ -676,7 +694,7 @@ pub fn adopt_running() {
                 if state().targets.iter().any(|t| t.pid == pid) {
                     continue;
                 }
-                match Link::open_stream(stream, options(pid, &found.id, true)) {
+                match Link::open_stream(stream, options(pid, &found.id, true, None)) {
                     Ok(link) => {
                         let link = Arc::new(link);
                         let est = link.established();
@@ -858,52 +876,6 @@ mod tests {
             moved,
             vec![Update::PointerAcceleration(Accel::Unlocked), Update::CloseOnLeave(true)]
         );
-    }
-
-    #[test]
-    fn the_audio_output_reaches_the_wire_as_the_launch_environment_spells_it() {
-        let audio = |c: &ShellConfig| {
-            live_updates(c).into_iter().find(|u| u.key() == "audio_output").unwrap()
-        };
-        let mut c = ShellConfig::default();
-        assert_eq!(audio(&c), Update::AudioOutput(String::new()), "no choice is the empty string");
-
-        // Stored with stray whitespace, sent the way CORDIAL_AUDIO_SINK is: trimmed.
-        c.audio_output = shell_config::AudioOutput("  alsa_output.usb-Headset  ".into());
-        assert_eq!(audio(&c), Update::AudioOutput("alsa_output.usb-Headset".into()));
-
-        // Control: of everything in the config, only this key moved.
-        let before = live_updates(&ShellConfig::default());
-        assert_eq!(
-            changed(&before, &live_updates(&c)),
-            vec![Update::AudioOutput("alsa_output.usb-Headset".into())]
-        );
-        // And choosing the default again is a change too, back to empty.
-        assert_eq!(
-            changed(&live_updates(&c), &before),
-            vec![Update::AudioOutput(String::new())]
-        );
-    }
-
-    #[test]
-    fn the_audio_input_is_its_own_key_and_does_not_move_with_the_output() {
-        let input = |c: &ShellConfig| {
-            live_updates(c).into_iter().find(|u| u.key() == "audio_input").unwrap()
-        };
-        let mut c = ShellConfig::default();
-        assert_eq!(input(&c), Update::AudioInput(String::new()), "no choice is the empty string");
-
-        c.audio_input = shell_config::AudioOutput("  alsa_input.usb-Headset  ".into());
-        assert_eq!(input(&c), Update::AudioInput("alsa_input.usb-Headset".into()));
-
-        // Control: choosing a microphone moves that key and nothing else, in
-        // particular not the sink.
-        let before = live_updates(&ShellConfig::default());
-        assert_eq!(
-            changed(&before, &live_updates(&c)),
-            vec![Update::AudioInput("alsa_input.usb-Headset".into())]
-        );
-        assert_eq!(changed(&live_updates(&c), &before), vec![Update::AudioInput(String::new())]);
     }
 
     #[test]

@@ -59,6 +59,12 @@ third_party/mocktail-webview/ holds mocktail's implementation of Roblox's
 in-experience web window, taken as the basis for Cordial's own. The Apache-2.0
 text is kept beside it at third_party/mocktail-webview/LICENSE.
 
+native/quote_interface.cpp adapts an idea from Nightcap
+(https://github.com/CoderDayton/nightcap, Apache-2.0, a Mocktail fork): answer
+the engine's keystore-quote request with "no keystore", rather than leave it
+unanswered. The code is written for Cordial's own hook API and says so in its
+header.
+
 Apache-2.0 section 4(b) requires derived files to carry prominent notice that
 they have changed. Cordial's derived work states its origin in its own header
 rather than only here, because a NOTICE at the repository root is not where

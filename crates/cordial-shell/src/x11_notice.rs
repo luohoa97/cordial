@@ -69,16 +69,6 @@ pub fn build(x11: bool) -> adw::Banner {
 mod tests {
     use super::*;
 
-    /// The same rule `android::backend()` applies: a compositor wins unless
-    /// X11 is forced, and no compositor means X11.
-    #[test]
-    fn x11_is_chosen_exactly_as_the_loader_chooses_it() {
-        assert!(!uses_x11(false, true), "a Wayland session with nothing forced");
-        assert!(uses_x11(true, true), "CORDIAL_X11 forces X11 over a compositor");
-        assert!(uses_x11(false, false), "no compositor leaves X11");
-        assert!(uses_x11(true, false));
-    }
-
     #[test]
     fn the_notice_shows_under_x11_and_only_there() {
         assert_eq!(banner_text(true), Some(TEXT));

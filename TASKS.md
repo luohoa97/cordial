@@ -460,11 +460,10 @@ appended to that file should see them. That has not been tried.
 
 ### Gamepad and extended input
 
-**Partly done, and blocked on one integer.** `android/gamepad.rs` and the six
-`NativeInputInterface` trampolines in `native/game_activity.cpp` are in place;
-the feature is off unless `CORDIAL_GAMEPAD=1`, because the engine cannot be told
-a pad exists without being told what *kind* of pad it is, and nothing available
-here says what the values mean.
+**Done, except for the glyphs of some brands.** `android/gamepad.rs` and the six
+`NativeInputInterface` trampolines in `native/game_activity.cpp` are in place and
+on by default. The engine has to be told what *kind* of pad it is, and only
+PlayStation's value (1) is known, from a user's DualShock 4 (#276, ADR-064).
 
 **Two things this entry used to say were wrong, and are corrected here rather
 than deleted, because both are easy to re-derive.**
@@ -487,7 +486,7 @@ delivered through `onTouchEventNative` was taken by the engine and nothing on
 screen moved, pixel-identical before and after. Gamepad goes through
 `NativeInputInterface`, for the same reason the mouse does.
 
-**The blocker.** `nativeGamepadConnectEventWithGamepadType(II)V` is the only
+**The other values.** `nativeGamepadConnectEventWithGamepadType(II)V` is the only
 connect entry point this build has — the type-less `nativeGamepadConnectEvent`
 returns `no match` from `tools/dex_method.py` and `0` from `readelf | grep -c`.
 `docs/traces/waydroid-roblox-startup.log.gz` has no gamepad line in it, because

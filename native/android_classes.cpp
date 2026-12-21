@@ -12,6 +12,9 @@
 // one class reveals the next. See docs/analysis/observed-java-surface.md.
 
 #include <jnivm.h>
+#include "quote_interface.h"
+#include "host_locale.h"
+#include "cordial_log.h"
 
 #include <cstdio>
 #include <sys/stat.h>
@@ -248,11 +251,11 @@ std::atomic<unsigned> g_engine_text_generation{0};
 /// silently drops a field is worse than no trace of it: three of the four
 /// booleans were being argued about from a log that only ever showed two.
 void trace_textbox_info(const char* source, const CordialTextBoxInfo& i) {
-    fprintf(stderr,
-            "[cordial] textbox spec from %s x=%g y=%g w=%g h=%g fontSize=%g "
+    cordial_logf(CORDIAL_LOG_TRACE, "input::text",
+            "textbox spec from %s x=%g y=%g w=%g h=%g fontSize=%g "
             "multiline=%d xAlign=%d yAlign=%d textColor=%#x font=%d "
             "textInputType=%d returnKeyType=%d manualFocusRelease=%d "
-            "textWrapped=%d z14=%d\n",
+            "textWrapped=%d z14=%d",
             source, static_cast<double>(i.x), static_cast<double>(i.y),
             static_cast<double>(i.width), static_cast<double>(i.height),
             static_cast<double>(i.font_size), i.multiline, i.x_alignment,
@@ -271,9 +274,9 @@ extern "C" void cordial_textbox_last_built(const CordialTextBoxInfo* info) {
 
 extern "C" void cordial_textbox_focused(long long handle, const char* text,
                                         const CordialTextBoxInfo* info) {
-    const bool trace = getenv("CORDIAL_TRACE_TEXT") != nullptr;
+    const bool trace = cordial_log_enabled(CORDIAL_LOG_TRACE, "input::text");
     if (trace) {
-        fprintf(stderr, "[cordial] textbox focused handle=%lld current=%zu bytes\n",
+        cordial_logf(CORDIAL_LOG_TRACE, "input::text", "textbox focused handle=%lld current=%zu bytes",
                 handle, text ? strlen(text) : 0);
     }
     {
@@ -300,7 +303,7 @@ extern "C" void cordial_textbox_focused(long long handle, const char* text,
             if (source) {
                 trace_textbox_info(source, g_textbox_info);
             } else {
-                fprintf(stderr, "[cordial] textbox spec unavailable\n");
+                cordial_logf(CORDIAL_LOG_TRACE, "input::text", "textbox spec unavailable");
             }
         }
     }
@@ -309,9 +312,7 @@ extern "C" void cordial_textbox_focused(long long handle, const char* text,
 }
 
 extern "C" void cordial_textbox_blurred() {
-    if (getenv("CORDIAL_TRACE_TEXT")) {
-        fprintf(stderr, "[cordial] textbox blurred\n");
-    }
+    cordial_logf(CORDIAL_LOG_TRACE, "input::text", "textbox blurred");
     {
         // The spec goes with the focus. A caller that kept drawing an editor
         // from the last known geometry would leave one over an unfocused box.
@@ -342,10 +343,8 @@ extern "C" unsigned cordial_textbox_property_generation() {
 /// geometry, and no lock beyond the atomic itself. The actual re-read
 /// happens on Cordial's own pump, the next time it looks.
 extern "C" void cordial_textbox_property_changed() {
-    if (getenv("CORDIAL_TRACE_TEXT")) {
-        fprintf(stderr, "[cordial] textbox property changed, generation now %u\n",
-                g_textbox_property_generation.load(std::memory_order_relaxed) + 1);
-    }
+    cordial_logf(CORDIAL_LOG_TRACE, "input::text", "textbox property changed, generation now %u",
+            g_textbox_property_generation.load(std::memory_order_relaxed) + 1);
     g_textbox_property_generation.fetch_add(1, std::memory_order_acq_rel);
 }
 
@@ -361,11 +360,9 @@ extern "C" void cordial_textbox_engine_text_changed(const char* utf8) {
         g_engine_text_focus_generation =
             g_textbox_generation.load(std::memory_order_acquire);
     }
-    if (getenv("CORDIAL_TRACE_TEXT")) {
-        // Length only: this is as often a password box as a search bar.
-        fprintf(stderr, "[cordial] engine text arrived, %zu bytes\n",
-                utf8 ? strlen(utf8) : 0);
-    }
+    // Length only: this is as often a password box as a search bar.
+    cordial_logf(CORDIAL_LOG_TRACE, "input::text", "engine text arrived, %zu bytes",
+            utf8 ? strlen(utf8) : 0);
     g_engine_text_generation.fetch_add(1, std::memory_order_acq_rel);
 }
 
@@ -729,10 +726,50 @@ public:
         return o;
     }
 
+    /// The same constructor with four floats on the end,
+    /// `(FFFFFZIIIIIIZZZFFFF)V`. Newer Roblox builds ask for this descriptor, and
+    /// a descriptor with no hook behind it resolves to nothing exactly as the
+    /// fourteen-argument one did (see `init`): the engine passes a null spec to
+    /// `showKeyboard` and the editor lands in the fallback bar at the bottom of
+    /// the window. mocktail's `jnivm.cc` lists this descriptor and names the four
+    /// `paddingLeft`, `paddingTop`, `paddingRight` and `paddingBottom`.
+    ///
+    /// **The padding is accepted and not used.** `CordialTextBoxInfo` is mirrored
+    /// field for field in Rust and the editor insets its own text, so carrying
+    /// four more numbers would change both for a few pixels. INFERRED: that the
+    /// four are padding; the names are mocktail's and were not checked here
+    /// against a trace of a build that sends them.
+    static std::shared_ptr<NativeTextBoxInfo> init_padded(
+        ENV* env, Class* cl, jfloat f0, jfloat f1, jfloat f2, jfloat f3, jfloat f4,
+        jboolean multiline, jint x_alignment, jint y_alignment, jint text_color,
+        jint font, jint text_input_type, jint return_key_type,
+        jboolean manual_focus_release, jboolean text_wrapped, jboolean z14,
+        jfloat /*padding_left*/, jfloat /*padding_top*/, jfloat /*padding_right*/,
+        jfloat /*padding_bottom*/) {
+        return init(env, cl, f0, f1, f2, f3, f4, multiline, x_alignment, y_alignment,
+                    text_color, font, text_input_type, return_key_type,
+                    manual_focus_release, text_wrapped, z14);
+    }
+
+    /// The fourteen-argument form, `(FFFFFZIIIIIIZZ)V`, from before `editable`
+    /// existed. mocktail still answers it for older builds. `z14` is false here:
+    /// nothing in this form says the box is not editable.
+    static std::shared_ptr<NativeTextBoxInfo> init_legacy(
+        ENV* env, Class* cl, jfloat f0, jfloat f1, jfloat f2, jfloat f3, jfloat f4,
+        jboolean multiline, jint x_alignment, jint y_alignment, jint text_color,
+        jint font, jint text_input_type, jint return_key_type,
+        jboolean manual_focus_release, jboolean text_wrapped) {
+        return init(env, cl, f0, f1, f2, f3, f4, multiline, x_alignment, y_alignment,
+                    text_color, font, text_input_type, return_key_type,
+                    manual_focus_release, text_wrapped, JNI_FALSE);
+    }
+
     static void Register(ENV* env) {
         env->GetClass<NativeTextBoxInfo>("com/roblox/engine/jni/model/NativeTextBoxInfo");
         auto c = env->GetClass("com/roblox/engine/jni/model/NativeTextBoxInfo");
         c->Hook(env, "<init>", &NativeTextBoxInfo::init);
+        c->Hook(env, "<init>", &NativeTextBoxInfo::init_padded);
+        c->Hook(env, "<init>", &NativeTextBoxInfo::init_legacy);
     }
 };
 
@@ -837,7 +874,7 @@ bool identity_known() {
     return g_identity_known;
 }
 
-/// `CORDIAL_TRACE_IDENTITY=1`: name each mirror the engine asks, and never the
+/// `CORDIAL_LOG=identity=trace`: name each mirror the engine asks, and never the
 /// answer.
 ///
 /// This exists because filling the mirrors in was not enough on its own and
@@ -846,9 +883,9 @@ bool identity_known() {
 /// same symptom, which is a landing page. It reports the *field*, and whether an
 /// identity was known at the time; a username or a user id never reaches it.
 void trace_identity(const char* field) {
-    static const bool on = getenv("CORDIAL_TRACE_IDENTITY") != nullptr;
+    static const bool on = cordial_log_enabled(CORDIAL_LOG_TRACE, "identity");
     if (!on) return;
-    fprintf(stderr, "[cordial] identity asked: %s (%s)\n", field,
+    cordial_logf(CORDIAL_LOG_TRACE, "identity", "identity asked: %s (%s)", field,
             identity_known() ? "signed in" : "nobody");
 }
 
@@ -977,11 +1014,9 @@ public:
         // null object means the engine had nothing to give, while an object
         // whose spec is unknown means our `<init>` hook never matched and the
         // fourteen values went past us.
-        if (getenv("CORDIAL_TRACE_TEXT") != nullptr) {
-            fprintf(stderr, "[cordial] showKeyboard: info=%s spec_known=%s\n",
-                    info ? "object" : "NULL",
-                    info ? (info->spec_known ? "true" : "false") : "n/a");
-        }
+        cordial_logf(CORDIAL_LOG_TRACE, "input::text", "showKeyboard: info=%s spec_known=%s",
+                info ? "object" : "NULL",
+                info ? (info->spec_known ? "true" : "false") : "n/a");
         cordial_textbox_focused(handle, text.c_str(), spec);
     }
     static void hideKeyboard(ENV*, Class*) { cordial_textbox_blurred(); }
@@ -1276,20 +1311,8 @@ public:
 class NativeLocaleJavaInterface : public Object {
 public:
     static std::shared_ptr<String> systemLocale() {
-        // Android wants a BCP-47-ish tag. POSIX gives "en_AU.UTF-8"; take the
-        // language and region and drop the encoding.
-        const char* raw = getenv("LC_ALL");
-        if (!raw || !*raw) raw = getenv("LC_MESSAGES");
-        if (!raw || !*raw) raw = getenv("LANG");
-        if (!raw || !*raw) return str("en_us");
-
-        std::string tag(raw);
-        if (auto dot = tag.find('.'); dot != std::string::npos) {
-            tag.resize(dot);
-        }
-        if (tag.empty() || tag == "C" || tag == "POSIX") {
-            return str("en_us");
-        }
+        // Lower case throughout, unlike `java.util.Locale`: `en_ca`.
+        std::string tag = host_locale().tag();
         for (auto& ch : tag) {
             ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
         }
@@ -1307,6 +1330,37 @@ public:
         c->Hook(env, "getLocale", &NativeLocaleJavaInterface::getLocale);
         c->Hook(env, "getRobloxLocale", &NativeLocaleJavaInterface::getRobloxLocale);
         c->Hook(env, "getGameLocale", &NativeLocaleJavaInterface::getGameLocale);
+    }
+};
+
+/// The desktop's dark/light preference, defined in `init_params.cpp`.
+jint ui_mode_night_bits();
+
+/// `com.roblox.universalapp.systemtheme.SystemThemeProtocol`
+///
+/// Whether the platform has a light/dark setting, and what it is. Without this
+/// class Roblox hides the Mode and theme rows of Device Preferences (#128). The
+/// engine finds it through `ClassLoader.loadClass`, not `FindClass`.
+///
+/// The int is `Enum.SystemThemeValue` from Roblox's public API dump: error 0,
+/// light 1, dark 2, systemLight 3, systemDark 4. The `system` pair, because this
+/// is the desktop's preference and not a choice made inside Roblox.
+class SystemThemeProtocol : public Object {
+public:
+    static jboolean isSystemThemeAvailable(ENV*, Class*) {
+        trace_identity("isSystemThemeAvailable");
+        return true;
+    }
+    static jint getSystemTheme(ENV*, Class*) {
+        trace_identity("getSystemTheme");
+        return ui_mode_night_bits() == 0x20 ? 4 : 3;
+    }
+
+    static void Register(ENV* env) {
+        const char* name = "com/roblox/universalapp/systemtheme/SystemThemeProtocol";
+        auto c = env->GetClass<SystemThemeProtocol>(name);
+        c->Hook(env, "isSystemThemeAvailable", &SystemThemeProtocol::isSystemThemeAvailable);
+        c->Hook(env, "getSystemTheme", &SystemThemeProtocol::getSystemTheme);
     }
 };
 
@@ -2159,11 +2213,13 @@ extern "C" void cordial_register_android_classes(void* env_ptr) {
         return;
     }
     cordial::StringBridge::Register(env);
+    cordial::register_quote_interface(env);
     cordial::DeviceStaticParams::Register(env);
     cordial::NativeTextBoxInfo::Register(env);
     cordial::NativeGLJavaInterface::Register(env);
     cordial::NativeLocaleJavaInterface::Register(env);
     cordial::NativeUserJavaInterface::Register(env);
+    cordial::SystemThemeProtocol::Register(env);
     cordial::LoggingProtocol::Register(env);
     cordial::SessionReporterJavaInterface::Register(env);
     cordial::VideoCodecCapability::Register(env);

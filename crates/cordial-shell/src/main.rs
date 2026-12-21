@@ -16,7 +16,7 @@
 //! keeps the area behind the engine's canvas the desktop's actual background
 //! colour instead of a flash of white while a resize catches up.
 
-// This binary compiles its own copies of `audio_devices.rs` and
+// This binary compiles its own copy of
 // `root_warning.rs` (see the `mod` lines below) rather than depending on the
 // `cordial_shell` lib crate for them, so `[lints] workspace = true`'s
 // `unsafe_code = "deny"` applies to this crate root independently of the
@@ -25,7 +25,6 @@
 // for why cordial-shell carries the allow at all.
 #![allow(unsafe_code)]
 
-mod audio_devices;
 mod chooser;
 mod cli;
 mod crash;
@@ -38,14 +37,16 @@ mod download_progress;
 mod install;
 mod instructions;
 mod launch;
+mod launch_wrapper;
 mod live;
 mod migration;
 mod multi_instance_warning;
 mod profile_switcher;
 mod refresh_watch;
 mod report;
-mod roblox_store;
 mod roblox_versions;
+mod runtime_update;
+mod runtime_versions;
 mod root_warning;
 mod settings;
 mod shell_config;
@@ -59,7 +60,7 @@ mod x11_notice;
 #[cfg(feature = "webview")]
 mod webview;
 mod webview_policy;
-mod webview_captcha;
+use cordial_shell::webview_captcha;
 mod window;
 use cordial_shell::window_state;
 
@@ -228,6 +229,8 @@ fn main() -> libadwaita::glib::ExitCode {
     // Problem -> Save logs) wants what it has printed. After every flag that
     // answers and exits, so those keep their plain stdout.
     cordial_shell::session_log::install();
+    // After the tee, so colour is decided on the teed stream (ADR-075).
+    cordial_shell::logging::init(false);
 
     // Both flags, and the second one is the load-bearing one.
     //
@@ -331,6 +334,31 @@ fn main() -> libadwaita::glib::ExitCode {
             for file in files {
                 queue(&shell, &file.uri());
             }
+        });
+    }
+
+    // A shell that is signalled has no window to come back to, so the games it
+    // started are asked to stop with it (issue #270; `launch::stop_clients` says
+    // why closing the window is different). The flag is polled on the GTK loop
+    // because a signal handler can do nothing else safely. The conditional
+    // shutdown is registered first so that a second signal ends a shell too
+    // wedged to run the poll, which a plain handler would have made unkillable
+    // by anything short of SIGKILL.
+    {
+        let signalled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+            let _ = signal_hook::flag::register_conditional_shutdown(signal, 1, signalled.clone());
+            let _ = signal_hook::flag::register(signal, signalled.clone());
+        }
+        let app = app.clone();
+        libadwaita::glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+            if !signalled.load(std::sync::atomic::Ordering::SeqCst) {
+                return libadwaita::glib::ControlFlow::Continue;
+            }
+            let stopped = launch::stop_clients();
+            println!("  shell: terminated by a signal; asked {stopped} client(s) to stop, quitting");
+            app.quit();
+            libadwaita::glib::ControlFlow::Break
         });
     }
 

@@ -435,6 +435,16 @@ impl Conn {
         }
     }
 
+    /// Send a line the peer must close on. It may close on an over-length one
+    /// before all of it is written, so there the read decides. Failing to write
+    /// a shorter line means the peer had already gone.
+    fn expect_closed_by(&mut self, line: &str) -> Result<(), String> {
+        match self.send_line(line) {
+            Err(e) if line.len() <= MAX_LINE => Err(e),
+            _ => self.expect_closed(),
+        }
+    }
+
     /// Wait for the peer to close, ignoring events on the way. It gets three
     /// read timeouts to do it: closing is asynchronous, and a peer that has
     /// decided to close may still be inside a read of its own. A connection that
@@ -695,8 +705,7 @@ pub fn run_against_runtime(connect: &mut dyn FnMut() -> io::Result<Link>, opts: 
         let Some(mut c) = dial(&mut report, name) else { continue };
         let r = handshake(&mut c, opts, true)
             .map(|_| ())
-            .and_then(|()| c.send_line(&line))
-            .and_then(|()| c.expect_closed());
+            .and_then(|()| c.expect_closed_by(&line));
         drop(c);
         let survived = match r {
             Ok(()) => dial(&mut report, name).map(|mut again| handshake(&mut again, opts, true).map(|_| ())),
@@ -875,8 +884,10 @@ pub fn run_against_launcher(launch: &mut dyn FnMut() -> io::Result<Link>, opts: 
         let Some(mut c) = session(&mut report, &case) else { continue };
         let res = read_hello(&mut c)
             .and_then(|(id, _)| answer(&mut c, opts, id, Protocol::CURRENT.major, &opts.runtime_id))
-            .and_then(|()| c.send_line(&format!("{}\n", r.line)))
-            .and_then(|()| if r.closes_connection() { c.expect_closed() } else { c.expect_open() });
+            .and_then(|()| {
+                let line = format!("{}\n", r.line);
+                if r.closes_connection() { c.expect_closed_by(&line) } else { c.send_line(&line).and_then(|()| c.expect_open()) }
+            });
         report.record(case, res);
     }
 

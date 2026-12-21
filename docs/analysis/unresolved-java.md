@@ -207,16 +207,22 @@ Already listed in the 22-class dump in `observed-java-surface.md`. Not yet exerc
 plausible next thing read once bootstrap proceeds (device/network fingerprinting ahead of a join
 attempt).
 
-### 2e. `java/lang/Class.getClassLoader` — logged as unresolved, but appears benign
+### 2e. `java/lang/Class.getClassLoader` — implemented since, and not benign
 
-`Constructed Unresolved symbol, Class=`java/lang/Class`, Method=`getClassLoader``, called twice.
-Both times it is immediately followed by `FindClass java/lang/ClassLoader` and a successful
-`loadClass`/`findClass` (which **are** implemented, in `native/game_activity.cpp`'s `ClassLoader`
-class). The observed behaviour is that whatever object the unresolved `getClassLoader()` stub
-returns resolves to a usable `ClassLoader` afterwards — so this specific unresolved symbol does not
-appear to have blocked anything in this run, only logged noise. Flagging it so a future run doesn't
-waste time chasing it as a suspect; not claiming to understand the exact libjnivm mechanism that
-makes it work anyway.
+**Correction: this section called the gap benign, and that was wrong.** The engine asks for the
+class loader once at startup, keeps it, and looks up every app class it needs later through its
+`loadClass`. Unanswered, it got null, so every one of those lookups failed. `FindClass
+java/lang/ClassLoader` succeeding straight afterwards, which is what this section relied on, says
+nothing about whether an object came back.
+
+What it cost: Roblox hid the Mode and App theme rows of Device Preferences, because it never found
+`SystemThemeProtocol` (#128). Measured signed in on 2026-12-19, on 2.749.0.1427 and 2.750.0.2046:
+both rows with the loader and that class answered, neither with only one of them.
+
+`native/game_activity.cpp` now answers it. `loadClass` throws for a class Cordial has not
+registered, as Java does, instead of letting libjnivm invent one. Asked for by name and still
+missing, so the engine logs `Failed to find` or goes without: `OtaConfigHandler`,
+`PlatformSystemDialogHandler`, `FacialAgeEstimationProtocol`.
 
 ### 2f. AGDK / GameActivity window-inset and lifecycle extras — partially resolved since
 
@@ -260,11 +266,12 @@ object passed to it immediately, before Cordial's own real screen/config values 
 | `android/os/LocaleList` | `size`, `get` | `()I`, `(I)Ljava/util/Locale;` |
 | `java/util/Locale` | `getLanguage, getScript, getCountry, getVariant` | all `()Ljava/lang/String;` |
 
-All return 0/""/empty-list defaults today. Likely low-impact: Cordial's own native config path
-(`android::config::set_screen`, per the loader) is the one the comment in `game_activity.cpp`
-documents as authoritative; this Java-side object is probably read once by AGDK's own C++ for a
-value it caches, and 0-valued defaults have not visibly broken anything downstream in this run.
-Not verified further — flagged as low-priority rather than cleared.
+**Correction: the fields did not read as 0.** A second, full `cordial::Configuration` in
+`native/init_params.cpp` had hooks for all eighteen fields under the same C++ name, so the engine
+read them past the end of the empty object: `uiMode` came back as 774863000 and `densityDpi` as 0
+in one run on 2026-12-19. There is one class now, and the engine is handed a filled-in one. No
+visible change was found from it. Its size is still the compiled 1280x720, because the window's is
+set after `initializeNativeCode`.
 
 ### 2i. `com/google/androidgamesdk/gametextinput/{State,InputConnection}` — implemented since
 

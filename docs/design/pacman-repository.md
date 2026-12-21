@@ -15,9 +15,8 @@ third option neither of those has an equivalent of.
    `packaging/aur/cordial/PKGBUILD` already lives and already builds --
    `release.yml`'s `arch` job runs `makepkg` against it on every push, and
    that is where the `.pkg.tar.zst` this document's repository packages
-   comes from. **Submitting it is currently blocked on AUR account sign-ups
-   being closed**, which is a decision Arch's own maintainers made and not
-   one this project can route around by building better packaging.
+   comes from. Two people push it to the AUR by hand; see
+   [`PUBLISHING.md`](../../packaging/aur/PUBLISHING.md).
 3. **Chaotic-AUR.** A third-party binary repository, already trusted by a
    large share of the Arch community (CachyOS and others enable it by
    default), that does not require an AUR account to submit to. The
@@ -229,5 +228,3 @@ client, the same gap named for each of the other two channels.
 ## Notes moved from docs/install.md (2026-10-02)
 
 The release-page `.pkg.tar.zst` is built by the same `makepkg` run an AUR user's own machine would do, and its cosign signature is keyless, so there is no key to add to a keyring and none to trust. On 2026-09-30 `cordial.db.sig` verified as a good signature against the published keyring; `pacman -Sy` was not run, and neither was the `pacman.conf` stanza. The `SigLevel = DatabaseRequired PackageNever` line comes from the section above, which says itself that it was reasoned from `pacman.conf(5)` rather than tried.
-
-The `cordial`, `cordial-bin` and `cordial-git` AUR packages belong to an account that is not the maintainer's (`taxin-404`). On 2026-09-30 they were copies of `packaging/aur/` from 0.17.0, fetching only from this repository, and `cordial-bin`'s checksum matched the official 0.17.0 release file.

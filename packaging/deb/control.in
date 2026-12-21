@@ -29,17 +29,13 @@ Homepage: https://github.com/luohoa97/cordial
 # reason those already are. Run `lintian` and `dpkg-shlibdeps -O` against a
 # built .deb before trusting this list unchanged across a dependency bump.
 #
-# libpipewire0.3-0 is not listed: native/pipewire_backend.cpp dlopen's it
-# rather than linking it, so its absence is a loss of audio rather than a
-# missing-library failure at install time -- the same reasoning
-# packaging/rpm/cordial.spec gives for listing it as a soname Requires
-# anyway. Debian's dependency resolution has no dlopen-aware equivalent to
-# rpm's soname Requires, so it is listed here too, as an ordinary Depends,
-# rather than left implicit.
+# No audio library is in Depends: PipeWire, PulseAudio and ALSA are each
+# dlopen'd and any one will do (ADR-023), so they are alternatives under
+# Recommends below.
 Depends: libgtk-4-1, libadwaita-1-0, libwebkitgtk-6.0-4,
  libglib2.0-0, libpango-1.0-0, libgraphene-1.0-0, libsoup-3.0-0,
  libgcc-s1, libstdc++6, libc6, libvulkan1, libwayland-client0,
- libwayland-egl1, libxkbcommon0, libegl1, libgles2, libpipewire-0.3-0,
+ libwayland-egl1, libxkbcommon0, libegl1, libgles2,
  hicolor-icon-theme
 # **No `deno` dependency, and that is not an oversight.** Plugins are Deno
 # programs (ADR-008) and Cordial bundles no runtime, so without `deno` on PATH
@@ -49,7 +45,7 @@ Depends: libgtk-4-1, libadwaita-1-0, libwebkitgtk-6.0-4,
 # the bug. The client says so itself when a plugin cannot start, and the README
 # tells users to install it. Bundling the runtime is the real fix and is not
 # done yet; see docs/NEXT.md.
-Recommends: sober
+Recommends: sober, libpipewire-0.3-0 | libpulse0 | libasound2t64 | libasound2
 Description: run Roblox's official Android build natively on Linux
  Cordial loads Roblox's official Android libroblox.so natively, for whichever
  architecture this package was built for (x86-64 or aarch64): a ported AOSP

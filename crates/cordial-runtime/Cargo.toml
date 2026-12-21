@@ -35,8 +35,12 @@ vr = ["dep:cordial-guest", "cordial-guest/dynarmic", "cordial-shell/vr"]
 cordial-guest = { path = "../cordial-guest", optional = true }
 
 [dependencies]
+tracing = "0.1"
 cordial-linker-sys = { path = "../cordial-linker-sys" }
 cordial-plugins = { path = "../cordial-plugins" }
+# ADR-070: the plugin host, without the engine. This crate supplies its
+# environment (`plugin_host.rs`); `cordial-session` supplies another.
+cordial-plugin-host = { path = "../cordial-plugin-host" }
 # `engine::version_of`, which reads the engine's own version out of
 # `libroblox.so`. That scan lived in `load.rs`, where it was a binary's private
 # function and therefore unreachable by the updater -- which then had to report
@@ -63,6 +67,8 @@ cordial-shell = { path = "../cordial-shell" }
 # messages, the bounded event queue and the socket helper. `MIT OR Apache-2.0`,
 # and the one dependency here that is not GPL.
 cordial-protocol = { path = "../cordial-protocol" }
+cordial-runtime-core = { path = "../cordial-runtime-core" }
+cordial-window-policy = { path = "../cordial-window-policy" }
 # Only for `instr_close_window`, which is how the window-close shutdown path is
 # driven from a scripted run — see `wayland::instr_close_window`. The window
 # itself is `cordial-shell`'s and stays there; this is the one GTK *call* the
@@ -82,7 +88,7 @@ ureq = "3.3.0"
 # The client-settings document is JSON and user flag overrides have to be merged
 # into it correctly. A textual splice on a 1.2 MB document is not correctness.
 serde_json = "1"
-# `localtime_r` for a recording's file name; already in the workspace through
+# Raw syscalls and `localtime_r`; already in the workspace through
 # `cordial-shell`, which uses it for the same reason.
 libc = "0.2"
 # Assets live in the APK, which is a zip.

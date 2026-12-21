@@ -28,11 +28,11 @@
 // what it was actually asked to do, so it is also an answer to "what does it
 // do first" in every trace this produces.
 //
-// Gated behind `CORDIAL_TRACE_THREADS=1`, matching `CORDIAL_TRACE_PATHS` and
-// `CORDIAL_TRACE_PROPS`: off by default, and a plain `fprintf(stderr, …)` per
-// creation, not the `printf`-to-stdout libjnivm uses — §29's own instrument
-// warning about the two streams buffering differently under redirection
-// applies here as much as it did there.
+// Gated behind `CORDIAL_LOG=linker::threads=trace`, matching `linker::paths`
+// and `linker::props`: off by default, and one line on stderr per creation
+// through the client's log subscriber, not the `printf`-to-stdout libjnivm
+// uses — §29's own instrument warning about the two streams buffering
+// differently under redirection applies here as much as it did there.
 
 #include <cstdint>
 #include <cstdio>
@@ -40,6 +40,8 @@
 #include <pthread.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+
+#include "cordial_log.h"
 
 namespace {
 
@@ -109,7 +111,7 @@ void* trampoline(void* raw) {
     char start_s[64];
     format_addr(caller_s, sizeof caller_s, ctx->caller);
     format_addr(start_s, sizeof start_s, ctx->start_routine_addr);
-    std::fprintf(stderr, "[threads] tid=%ld spawned by caller=%s start_routine=%s\n",
+    cordial_logf(CORDIAL_LOG_TRACE, "linker::threads", "tid=%ld spawned by caller=%s start_routine=%s",
                  tid, caller_s, start_s);
 
     void* (*fn)(void*) = ctx->start_routine;
@@ -152,9 +154,9 @@ extern "C" int cordial_pthread_create(pthread_t* thread, const pthread_attr_t* a
     return rc;
 }
 
-/// Turn on the thread-creation log. `CORDIAL_TRACE_THREADS=1` — see the file
-/// comment for why this is a separate flag from `CORDIAL_TRACE_PATHS` rather
-/// than folding into it.
+/// Turn on the thread-creation log, `linker::threads` -- see the file comment
+/// for why this is a separate target from `linker::paths` rather than folding
+/// into it.
 extern "C" void cordial_set_thread_trace(int on) {
     g_trace = on != 0;
 }

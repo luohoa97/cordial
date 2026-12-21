@@ -14,6 +14,7 @@
 
 pub mod accessibility;
 pub mod asset;
+pub mod bc_encode;
 pub mod capture;
 pub mod clipboard;
 pub mod config;
@@ -408,6 +409,20 @@ pub fn backend_visible() -> Option<bool> {
     match backend() {
         Backend::Wayland => wayland::visible(),
         Backend::X11 => None,
+    }
+}
+
+/// Whether the active display backend is Wayland.
+pub fn backend_is_wayland() -> bool {
+    matches!(backend(), Backend::Wayland)
+}
+
+/// Whether the active display backend already has undispatched events sitting
+/// in its userspace queue.
+pub fn backend_has_pending_events() -> bool {
+    match backend() {
+        Backend::Wayland => wayland::has_pending_events(),
+        Backend::X11 => false,
     }
 }
 

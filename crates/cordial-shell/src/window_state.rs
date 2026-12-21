@@ -223,7 +223,7 @@ pub fn save(profile_dir: &Path, which: Which, state: &WindowState) -> std::io::R
 /// the window is open. A window that belongs to one running client cannot, so
 /// this takes the directory once.
 ///
-pub fn remember(window: &libadwaita::Window, profile_dir: PathBuf, which: Which) {
+pub fn remember(window: &gtk4::Window, profile_dir: PathBuf, which: Which) {
     use libadwaita::glib;
     use libadwaita::prelude::*;
 

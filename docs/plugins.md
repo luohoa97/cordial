@@ -7,7 +7,7 @@ The steps for installing a plugin archive are in [Plugins](plugins-overview.md#i
 
 ## Deno
 
-Plugins are TypeScript run under [Deno](https://deno.com) ([ADR-008](adr/ADR-008-plugins-are-typescript-on-deno.md)), so a `deno` has to exist on the machine. Arch is the only distribution that packages one, and Cordial's AUR packages depend on it. Fedora and Debian ship none, and inside the Flatpak there is no host to install one on.
+Plugins are TypeScript run under [Deno](https://deno.com) ([ADR-008](adr/ADR-008-plugins-are-typescript-on-deno.md)), so a `deno` has to exist on the machine. Arch is the only distribution that packages one, and Cordial's AUR packages list it as optional: `sudo pacman -S deno`. Fedora and Debian ship none, and inside the Flatpak there is no host to install one on.
 
 Where there is no `deno` on `PATH`, **Settings → Plugins** shows a row offering to download it. The row is absent when you already have one, and a `deno` on `PATH` is always used in preference to the downloaded one.
 

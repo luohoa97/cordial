@@ -35,7 +35,6 @@
 //! hostile APK is noticed at all. An archive built to escape somebody's
 //! extractor is not an archive to take one file out of and shrug about the rest.
 
-use crate::sha256::Sha256Hash;
 use std::fmt;
 use std::io::{Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -117,7 +116,6 @@ pub enum Refusal {
     TooLarge { limit: u64 },
     /// The archive is well-formed and does not hold what was wanted.
     NoSuchEntry { path: String, wanted: String, entries: usize },
-    HashMismatch { path: String, expected: String, actual: String },
     Io { path: String, why: String },
 }
 
@@ -143,9 +141,6 @@ impl fmt::Display for Refusal {
             Refusal::TooLarge { limit } => write!(f, "the archive unpacks to more than {limit} bytes"),
             Refusal::NoSuchEntry { path, wanted, entries } => {
                 write!(f, "{path} has no {wanted} ({entries} entries were checked)")
-            }
-            Refusal::HashMismatch { path, expected, actual } => {
-                write!(f, "{path} hashes to {actual}, and it was expected to be {expected}")
             }
             Refusal::Io { path, why } => write!(f, "{path}: {why}"),
         }
@@ -296,33 +291,6 @@ pub fn extract_with(
         Refusal::Io { path: target.display().to_string(), why: e.to_string() }
     })?;
     Ok(target)
-}
-
-/// Extract, and refuse unless the result hashes to `expected`.
-///
-/// For the case where the APK arrived with a published hash for the engine
-/// inside it. Nothing uses it today — [`crate::download`] verifies the APK
-/// itself, which is the stronger statement — and it exists because the check is
-/// one line and the alternative is somebody adding it later without the test.
-pub fn extract_verified(
-    apk: &Path,
-    wanted: &str,
-    into: &Path,
-    expected: Sha256Hash,
-) -> Result<PathBuf, Refusal> {
-    let path = extract(apk, wanted, into)?;
-    let bytes = std::fs::read(&path)
-        .map_err(|e| Refusal::Io { path: path.display().to_string(), why: e.to_string() })?;
-    let actual = Sha256Hash::of(&bytes);
-    if actual != expected {
-        let _ = std::fs::remove_file(&path);
-        return Err(Refusal::HashMismatch {
-            path: path.display().to_string(),
-            expected: expected.to_string(),
-            actual: actual.to_string(),
-        });
-    }
-    Ok(path)
 }
 
 /// A path with no `..`, not absolute, and landing inside its destination once
@@ -702,26 +670,6 @@ mod tests {
         let into = apk.parent().unwrap().join("out");
         assert!(matches!(extract(&apk, LIBRARY_IN_APK, &into), Err(Refusal::Symlink(_))));
         assert!(!into.join("libroblox.so").exists(), "and nothing was written");
-    }
-
-    #[test]
-    fn a_verified_extraction_refuses_and_removes_a_mismatch() {
-        let apk = written("verified", &good_apk());
-        let into = apk.parent().unwrap().join("out");
-        let e = extract_verified(&apk, LIBRARY_IN_APK, &into, Sha256Hash::of(b"something else"))
-            .unwrap_err();
-        assert!(matches!(e, Refusal::HashMismatch { .. }), "{e}");
-        assert!(!into.join("libroblox.so").exists());
-
-        // And the control: the right hash keeps it.
-        let ok = extract_verified(
-            &apk,
-            LIBRARY_IN_APK,
-            &into,
-            Sha256Hash::of(b"\x7fELF pretend this is the engine"),
-        )
-        .unwrap();
-        assert!(ok.is_file());
     }
 
     #[test]

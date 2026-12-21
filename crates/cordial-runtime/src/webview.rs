@@ -937,21 +937,6 @@ static PUBLISH_RAW_NATIVE: OnceLock<usize> = OnceLock::new();
 /// not establish.
 static SIGNAL_JAVASCRIPT_CALLBACK_NATIVE: OnceLock<usize> = OnceLock::new();
 
-/// `CORDIAL_TRACE_BRIDGE=1` -- print a bridge command's contents rather than
-/// just its byte length.
-///
-/// Written for issue #40: the one fact missing from that whole thread was
-/// what the Servers page's Join button actually sends, and a length is not
-/// enough to answer it. Off by default for the same reason
-/// `CORDIAL_TRACE_TEXT_SHOW_PASSWORDS` is -- a bridge command is exactly as
-/// likely to carry a private-server `accessCode` as a text box is to carry a
-/// password, and `forward_bridge_message`'s own doc already makes that
-/// argument for this direction.
-pub fn trace_bridge() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("CORDIAL_TRACE_BRIDGE").is_some())
-}
-
 /// The sink `cordial_messagebus_subscribe` calls when the engine publishes
 /// `openWindow`.
 ///
@@ -1509,16 +1494,20 @@ fn route_as_hybrid_launch(message: &str) -> bool {
 /// rather than silently doing nothing.
 ///
 /// **The message itself is never logged**, only its length, unless
-/// [`trace_bridge`] is on. A bridge command carries whatever the page and the
-/// engine are mid-conversation about, and `docs/analysis/webview-surface.md`
+/// `CORDIAL_LOG=bridge=trace` is set. A bridge command carries whatever the
+/// page and the engine are mid-conversation about, and `docs/analysis/webview-surface.md`
 /// §4's rule about one-time authentication tickets in a web-view url applies
 /// to this direction exactly as it does to that one -- which is why the
 /// switch is opt-in and named for what it does, the same shape as
 /// `CORDIAL_TRACE_TEXT_SHOW_PASSWORDS`.
 pub fn forward_bridge_message(message: &str) {
-    if trace_bridge() {
-        println!("[webview] bridge message (CORDIAL_TRACE_BRIDGE=1): {message}");
-    }
+    // Written for issue #40: the one fact missing from that whole thread was
+    // what the Servers page's Join button actually sends, and a length is not
+    // enough to answer it. Trace, so off by default, for the same reason
+    // `CORDIAL_TRACE_TEXT_SHOW_PASSWORDS` is a switch of its own: a bridge
+    // command is exactly as likely to carry a private-server `accessCode` as
+    // a text box is to carry a password.
+    tracing::trace!(target: "bridge", "bridge message: {message}");
     if hybrid_launch_enabled() && route_as_hybrid_launch(message) {
         return;
     }
@@ -1585,6 +1574,7 @@ pub fn connected() -> Option<bool> {
 pub fn to_shell_request(
     request: &OpenWindowRequest,
     roblox_session_cookie: Option<String>,
+    theme: &'static str,
 ) -> cordial_shell::webview::WindowRequest {
     cordial_shell::webview::WindowRequest {
         url: request.url.clone(),
@@ -1593,6 +1583,7 @@ pub fn to_shell_request(
         show_domain_as_title: request.show_domain_as_title,
         back_button_visible: request.back_button_visible,
         roblox_session_cookie,
+        theme: Some(theme),
         // Same string `setWebviewUserAgent` gives the engine (see
         // `load.rs`'s call, wired beside the other `NativeGLInterface`
         // natives) -- one source of truth in `user_agent()` above, so the
@@ -1604,6 +1595,27 @@ pub fn to_shell_request(
         // The one exception is a window that has to run with the native
         // bridge, which gets the Android hybrid shape of the same identity.
         user_agent: window_user_agent(request.native_bridge, user_agent()),
+    }
+}
+
+/// The theme a web window should use, from the text of Roblox's own
+/// `appStorage.json`: the Mode chosen on this device for the signed-in account,
+/// else the account's theme, else whatever the desktop uses.
+///
+/// Derived from mocktail's `ReadRobloxThemeCache`
+/// (`src/runtime/platform_cache_migration.cc`), Copyright 2026 komaruworld,
+/// Apache-2.0. It does not know the `system` pair, which is what Mode "System"
+/// saves.
+pub fn page_theme(app_storage: &str) -> &'static str {
+    use serde_json::Value;
+    let saved: Value = serde_json::from_str(app_storage).unwrap_or_default();
+    let modes: Value =
+        saved["DeviceLevelTheme"].as_str().and_then(|m| serde_json::from_str(m).ok()).unwrap_or_default();
+    let mode = saved["UserId"].as_str().and_then(|id| modes[id].as_str());
+    match mode.or(saved["AuthenticatedTheme"].as_str()) {
+        Some("dark" | "systemDark") => "dark",
+        Some("light" | "systemLight") => "light",
+        _ => "system",
     }
 }
 
@@ -2046,6 +2058,18 @@ mod tests {
         let outcome = dispatch_app_bridge(OPEN_CAPTCHA_VIEW, "garbage", |_| called = true);
         assert!(matches!(outcome, AppBridgeOutcome::Refused(_)), "{outcome:?}");
         assert!(!called);
+    }
+
+    #[test]
+    fn a_web_window_uses_the_mode_saved_for_the_signed_in_account() {
+        let saved = |mode: &str| {
+            format!(r#"{{"UserId":"7","AuthenticatedTheme":"dark","DeviceLevelTheme":"{{\"8\":\"dark\",\"7\":\"{mode}\"}}"}}"#)
+        };
+        assert_eq!(page_theme(&saved("light")), "light");
+        assert_eq!(page_theme(&saved("systemLight")), "light");
+        assert_eq!(page_theme(&saved("systemDark")), "dark");
+        assert_eq!(page_theme(r#"{"UserId":"7","AuthenticatedTheme":"dark"}"#), "dark");
+        assert_eq!(page_theme("not json"), "system");
     }
 
     #[test]

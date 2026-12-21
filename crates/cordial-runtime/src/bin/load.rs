@@ -108,6 +108,15 @@ usage: cordial-load --lib-dir <dir> [options]
   -v, --verbose     list every symbol and how it resolved
 
 env:
+  CORDIAL_LOG=<filter>               what to log, in tracing's EnvFilter
+                                     syntax; default info,engine=debug. A
+                                     target at trace turns its trace on:
+                                     input (or input::text, ::keys, ::mouse,
+                                     ::wheel, ::touch, ::gamepad), audio,
+                                     assets, bridge, clipboard, identity,
+                                     local_storage, param_reads, presence,
+                                     linker::paths, ::threads, ::dlopen,
+                                     ::dlsym, ::props. See ADR-075
   MCPELAUNCHER_LINKER_VERBOSITY=<n>  bionic linker tracing (try 1 or 2)
   CORDIAL_STUB_ABORT=1               abort on the first unimplemented call
   CORDIAL_STUB_QUIET=1               do not report stub hits as they happen
@@ -153,8 +162,6 @@ env:
                                      docs/analysis/platform-identity.md
   CORDIAL_WHEEL_SCALE=<f>            scroll wheel detents per notch (default 1);
                                      negative inverts the direction
-  CORDIAL_TRACE_WHEEL=1              log every wheel event and the arguments
-                                     nativePassMouseWheel received
   CORDIAL_NO_POINTER_LOCK=1          never capture the pointer, whatever the
                                      engine or the mouse asks for. The control
                                      for the capture path; it still polls and
@@ -201,6 +208,11 @@ env:
                                      governor and priority for this process.
                                      On by default; a machine without gamemoded
                                      says so once and carries on
+  CORDIAL_WORKER_NICE=<n>            lower Roblox's RBX Worker threads by n (0
+                                     to 10) so Main gets a core first on a machine
+                                     with few. Off by default: on two cores it
+                                     traded fewer long freezes for more short
+                                     hitches. Restart the client to undo it
   CORDIAL_COUNT_GL=1                 count eglCreateWindowSurface/MakeCurrent/
                                      SwapBuffers/glClear/Draw*/CompileShader
                                      calls and report them after --run
@@ -225,6 +237,15 @@ env:
                                      against decoded output on a machine without
                                      NVIDIA hardware. CORDIAL_NO_ETC_EMULATION
                                      wins if both are set. Same ADR
+  CORDIAL_NO_ETC_BC=1                where ETC2 is decoded on the CPU, decode it
+                                     to RGBA8 instead of re-encoding it as
+                                     BC1/BC3, at 4 to 8 times the video memory.
+                                     BC is the default below 7 GiB of video
+                                     memory only. Same ADR
+  CORDIAL_FORCE_ETC_BC=1             re-encode as BC1/BC3 whatever the video
+                                     memory; CORDIAL_NO_ETC_BC wins if both set
+  CORDIAL_NO_GPU_ETC2=1             do not set vk_require_etc2=true for Mesa
+                                     RADV GPU-side ETC2 compute decoding
   CORDIAL_FORCE_GPU_VENDOR=0x10de[@550.163.01]
                                      behave as though the GPU were NVIDIA's (or
                                      as another vendor id) for the code that is
@@ -546,8 +567,6 @@ fn enter_run_dir(opt: &mut Options) {
     // because `profile::active()` has latched by now, and the socket belongs
     // inside the profile so ADR-012's one-instance lock already covers it.
     cordial_runtime::devctl::start();
-    // `CORDIAL_RECORD` (ADR-059): record from the first presented frame.
-    cordial_runtime::recording::arm_from_env();
     // `cordial.runtime/1` (ADR-055): the launcher's channel to this process, and
     // unlike the socket above it is always on. It can only apply the closed set
     // of settings in `cordial_protocol::settings` and lives in a private
@@ -1258,7 +1277,7 @@ fn wire_refresh_rate(lib: linker::Library) {
                 if let Some(hz) = current {
                     // The engine takes the rate as information and still runs
                     // at 60; "Display refresh" is the scheduler target set to
-                    // it (`flags::frame_rate_limit_flags_for`). Recorded
+                    // it (`flags::display_refresh_flags`). Recorded
                     // before the re-apply below so the document it builds
                     // already carries it, and requested here because the
                     // launch-time document was built before any rate was known.
@@ -1424,7 +1443,12 @@ fn install_webview_presenter() {
             // round trip. See `webview::roblox_session_cookie`'s own doc.
             let cookie =
                 cordial_runtime::webview::roblox_session_cookie(&cordial_runtime::profile::active());
-            let shell_request = cordial_runtime::webview::to_shell_request(&request, cookie);
+            let app_storage = cordial_runtime::profile::engine_data()
+                .join("files/appData/LocalStorage/appStorage.json");
+            let theme = cordial_runtime::webview::page_theme(
+                &std::fs::read_to_string(app_storage).unwrap_or_default(),
+            );
+            let shell_request = cordial_runtime::webview::to_shell_request(&request, cookie, theme);
             match cordial_shell::webview::open(window.window(), &shell_request) {
                 Some(dialog) => {
                     println!("[webview] presented an openWindow request");
@@ -1783,9 +1807,17 @@ enum DiskMoment {
 }
 
 fn main() -> ExitCode {
+    // First, so nothing logs before the filter exists (ADR-075). The
+    // engine's own `liblog` output goes through it too.
+    cordial_shell::logging::init(true);
     // Before anything can create the engine's log: the post gate reads only a
     // log that was not modified before this (ADR-065).
     cordial_runtime::post_gate::note_start();
+    // Single-threaded here: enable RADV GPU ETC2 decoding before `--vulkan-probe`
+    // or any worker threads spawn, unless a user/control env var opted out.
+    if cordial_shell::vulkan_probe::radv_gpu_etc2_wanted() {
+        std::env::set_var("vk_require_etc2", "true");
+    }
     // What `cordial_shell::gtk_renderer` runs in a child of this binary to ask
     // Vulkan for its devices without loading a driver into the client. First,
     // before the profile is claimed or anything else is read: the child must
@@ -1794,6 +1826,9 @@ fn main() -> ExitCode {
     if std::env::args_os().nth(1).is_some_and(|a| a == "--vulkan-probe") {
         return ExitCode::from(cordial_shell::vulkan_probe::run_probe_mode());
     }
+
+    // Before the engine has a thread; see the function's own doc.
+    cordial_shell::host_window::adopt_user_locale_for_gtk();
 
     // **Before `parse()`, and that is not stylistic.** `--profile` latches the
     // active profile directory as a side effect of being parsed, and the whole
@@ -2025,6 +2060,10 @@ fn main() -> ExitCode {
     // bound by a CPU that has not been asked to hurry yet.
     cordial_runtime::gamemode::register();
 
+    // The same idea at thread grain, off unless CORDIAL_WORKER_NICE is set. It
+    // waits before its first pass, so the engine has created workers by then.
+    cordial_runtime::worker_nice::start();
+
     // Before the table is built, because `symtab::build` consults the same
     // selection to decide whether `libaaudio.so` exists at all, and a reader
     // of this log should see the choice before its consequence.
@@ -2193,6 +2232,11 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
+    }
+
+    if let Err(why) = cordial_runtime::old_cpu::install() {
+        eprintln!("error: {why}");
+        return ExitCode::FAILURE;
     }
 
     println!("\ninitialising bionic linker...");
@@ -2752,12 +2796,14 @@ fn main() -> ExitCode {
                         // and a temporary one under the cache directory, so
                         // being handed one of the two is being handed neither.
                         //
-                        // Defaults to `files,cache` for that reason.
+                        // Defaults to `files,cache` for that reason, plus
+                        // `baseurl`, which is not a directory but has the same
+                        // deadline; its own comment is in the list below.
                         // `CORDIAL_EARLY_DIRS=off` is the control; `all` (or
-                        // `1`) moves all four; a comma-separated subset of
-                        // `files`, `cache`, `external`, `base` picks them
-                        // individually, which is how the attribution above was
-                        // made.
+                        // `1`) makes every call; a comma-separated subset of
+                        // `baseurl`, `files`, `cache`, `external`, `base` picks
+                        // them individually, which is how the attribution above
+                        // was made.
                         //
                         // The earlier note here claimed 25 runs with only
                         // `cache` early produced a store and that `cache` was
@@ -2797,7 +2843,7 @@ fn main() -> ExitCode {
                         // bridge, so a first launch into an empty asset cache
                         // has no `cacert.pem` to link at all.
                         let which = std::env::var("CORDIAL_EARLY_DIRS")
-                            .unwrap_or_else(|_| "files,cache".to_string());
+                            .unwrap_or_else(|_| "files,cache,baseurl".to_string());
                         if which != "off" && which != "0" {
                             let want = |k: &str| {
                                 which == "1" || which == "all"
@@ -2810,6 +2856,20 @@ fn main() -> ExitCode {
                                 println!("  could not create {external}: {e}");
                             }
                             let early: &[(&str, Vec<&str>)] = &[
+                                // The engine names its local store after the
+                                // site, and before it knows the site that is
+                                // `_appStorage.json`. It loads the store once,
+                                // inside `initializeNativeCode`, so this must
+                                // come first: set any later, it loads the
+                                // wrong file and then saves it over
+                                // `appStorage.json`, losing everything there.
+                                // The second string is the API origin, as
+                                // mocktail passes it; the site given twice
+                                // stops a join with "Signing in is required".
+                                (
+                                    "nativeSetBaseUrl",
+                                    vec!["https://www.roblox.com/", "https://api.roblox.com/"],
+                                ),
                                 ("nativeSetFilesDirectory", vec![files.as_str()]),
                                 ("nativeSetCacheDirectory", vec![cache.as_str()]),
                                 ("nativeSetExternalDirectory", vec![external.as_str()]),
@@ -2950,14 +3010,10 @@ fn main() -> ExitCode {
                         // cache directory and the early post, all three being
                         // the right answer at the wrong moment.
                         //
-                        // Read from libadwaita's style manager, so from
-                        // `org.freedesktop.appearance`'s `color-scheme`. Logged
-                        // because "dark mode does not work" is three different
-                        // failures and this line separates them.
-                        // No `libadwaita::is_initialized()` here: that call
-                        // panics when GTK is not up, and at this point it is
-                        // not. It was in the first version of this line and
-                        // took the process down twice.
+                        // Roblox also asks `SystemThemeProtocol` for it, once
+                        // the app is up (#128). Logged because "dark mode does
+                        // not work" is three different failures and this line
+                        // separates them.
                         let dark = cordial_shell::prefers_dark();
                         println!("  uiMode: night={}", if dark { "yes" } else { "no" });
                         linker::game_activity::set_ui_mode_night(if dark { 1 } else { 0 });
@@ -3344,23 +3400,10 @@ fn main() -> ExitCode {
                                                 // an empty value and logged no
                                                 // `ClientRunInfo` at all.
                                                 vec![std::env::var("CORDIAL_CHANNEL").unwrap_or_else(|_| "production".into()).leak()],
-                                                // `nativeSetBaseUrl` is exported
-                                                // and still not called. The dex
-                                                // settles its prototype --
-                                                // `(Ljava/lang/String;Ljava/lang/
-                                                // String;)V`, which is why an
-                                                // earlier one-string guess killed
-                                                // the process -- but calling it
-                                                // with the same origin twice makes
-                                                // the engine stop considering
-                                                // itself signed in: the deeplink
-                                                // join then refuses with "Signing
-                                                // in is required before a join can
-                                                // proceed". So the second argument
-                                                // is not a second copy of the
-                                                // first, and until somebody knows
-                                                // what it is, not calling this is
-                                                // better than calling it wrong.
+                                                // `nativeSetBaseUrl` is not here
+                                                // because this is too late for it.
+                                                // See the `CORDIAL_EARLY_DIRS`
+                                                // block above.
                                             ),
                                         ];
                                         if let Some(f) = lib.symbol(
@@ -4378,11 +4421,10 @@ fn main() -> ExitCode {
                                         //
                                         // Note that the whole
                                         // `[FLog::ClientRunInfo]` block follows
-                                        // it here as it does on Android, except
-                                        // that `The base url is` prints empty --
-                                        // the post body runs before Cordial has
-                                        // told the engine its base URL, which is
-                                        // a difference nobody has chased.
+                                        // it here as it does on Android. `The
+                                        // base url is` printed empty until
+                                        // `nativeSetBaseUrl` moved ahead of
+                                        // `initializeNativeCode`.
                                         if let Some(ms) = std::env::var("CORDIAL_POST_BEFORE_BRIDGE")
                                             .ok()
                                             .and_then(|v| v.parse::<u64>().ok())
@@ -5329,7 +5371,7 @@ fn main() -> ExitCode {
                                                 cordial_runtime::webview::install_app_bridge_sink();
 
                                                 // A dev-only trigger, in the same family as
-                                                // `CORDIAL_TRACE_PATHS`: off by default, out of the
+                                                // `CORDIAL_DEEPLINK_PROBE`: off by default, out of the
                                                 // ordinary path, and read exactly once, here, after
                                                 // the presenter above is installed and before the
                                                 // pump this whole feature depends on starts.
@@ -5518,11 +5560,6 @@ fn main() -> ExitCode {
     // is a poll, so leaving it implicit means the governor stays raised for
     // however long the sweep takes after a session ends.
     cordial_runtime::gamemode::unregister();
-
-    // The encoder is a child process and `_exit` below runs nothing: without
-    // this a recording ends with its index unwritten and its last seconds in a
-    // pipe nobody drains.
-    cordial_runtime::recording::finish_at_exit();
 
     // Leave via _exit rather than returning.
     //

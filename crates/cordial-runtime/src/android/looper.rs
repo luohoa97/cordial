@@ -761,9 +761,17 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
     // then takes to act on it, and it is pure waiting rather than work.
     //
     // The 50 ms timeout stays, because it is what makes the loop notice
-    // `deadline`; it is now the idle period rather than the input period.
+    // `deadline`; it is now the idle period rather than the input period. It
+    // shortens to 8 ms only on Wayland, focused, and shortly after input (see
+    // `pump_poll_timeout_ms`). X11 reports no focus and has no userspace event
+    // queue for another thread to fill, so it keeps 50 ms throughout.
     let watching = game_activity_handle.is_some()
         && super::connection_fd().is_some_and(watch_input_fd);
+    if watching {
+        if let Some(l) = Looper::for_thread() {
+            INPUT_PUMP_WAKE_FD.store(l.wake, Ordering::Release);
+        }
+    }
     // The X11 editor's own connection, which is a second descriptor: GTK reads
     // it, not the engine's Xlib. Without it a key typed into the editor waited
     // out the pump's 50 ms idle timeout before anything saw it.
@@ -778,6 +786,7 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
     let start = std::time::Instant::now();
     let mut tick = start;
     let (mut p0, mut q0, mut i0) = (0u64, 0u64, 0u64);
+    let mut throttle = ThrottleWatch::default();
     let mut iters: u64 = 0;
     // `CORDIAL_SCRIPT=60:fullscreen,90:windowed,120:motion-off` -- a timeline of
     // things a human would otherwise have to do by hand, so that one launch
@@ -1194,7 +1203,11 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             // which ever drew a frame properly can reach it, and it says so in
             // the log when it fires -- so a run that needed it is never
             // mistaken for one that did not.
-            if std::env::var_os("CORDIAL_RECOVERY_DEBUG").is_some()
+            // Cached: this is evaluated on every pump iteration, millions a
+            // second, and an uncached `var_os` is a scan of the environment
+            // under its lock each time.
+            static RECOVERY_DEBUG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if *RECOVERY_DEBUG.get_or_init(|| std::env::var_os("CORDIAL_RECOVERY_DEBUG").is_some())
                 && stall_since.elapsed().as_millis() % 5000 < 40
             {
                 println!(
@@ -1295,6 +1308,14 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                 super::wayland::instr_toplevel_state(),
                 policy,
             );
+            if let Some(line) = throttle.observe(
+                (p - p0) as f64 / dt,
+                super::input::since_last_mouse_move(),
+                super::backend_focused(),
+                super::backend_visible(),
+            ) {
+                eprintln!("[instr] t={:5.1}s {line}", start.elapsed().as_secs_f64());
+            }
             // Who is doing the polling the line above only counts. See
             // `census`: the global rate cannot tell the engine's own zero-timeout
             // loop from an undrained descriptor of ours.
@@ -1427,12 +1448,39 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             // plain JNI natives each verb also drives do not take one.
             crate::devctl::apply_queued(0);
         }
+        let wayland = super::backend_is_wayland();
+        let mut poll_timeout = pump_poll_timeout_ms(
+            watching,
+            watching && super::backend_has_pending_events(),
+            wayland,
+            if wayland { super::backend_focused() } else { None },
+            wayland && super::input::recently_active(PUMP_ACTIVE_WINDOW),
+        );
+        if poll_timeout > 0 && watching {
+            // Publish "about to sleep" first and look again second, so a render
+            // thread that queues events between the check above and the sleep
+            // either sees the flag and wakes us, or its events are seen here.
+            INPUT_PUMP_WAITING.store(true, Ordering::Release);
+            if super::backend_has_pending_events() {
+                INPUT_PUMP_WAITING.store(false, Ordering::Release);
+                poll_timeout = 0;
+            }
+        }
+        if poll_timeout == 0 {
+            // A zero-timeout poll here is real work (events to dispatch), not
+            // the engine spinning on an empty queue, so it must not count
+            // toward `looper_poll_once`'s idle-spin backoff.
+            if let Some(l) = Looper::for_thread() {
+                l.empty_zero_streak.store(0, Ordering::Relaxed);
+            }
+        }
         looper_poll_once(
-            if watching { 50 } else { 8 },
+            poll_timeout,
             std::ptr::null_mut(),
             std::ptr::null_mut(),
             std::ptr::null_mut(),
         );
+        INPUT_PUMP_WAITING.store(false, Ordering::Release);
         // The engine's cookie jar is memory-only, so somebody has to write it
         // down. Driven from here rather than from the engine's own `Set-Cookie`
         // callback because that callback arrives on the engine's HTTP thread
@@ -1481,11 +1529,76 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
     // left to read it out of. Unconditional rather than dirty-gated, because
     // the engine only notifies on `Set-Cookie` and a session that was restored
     // at startup and never changed would otherwise not be written back.
+    INPUT_PUMP_WAITING.store(false, Ordering::Release);
+    INPUT_PUMP_WAKE_FD.store(-1, Ordering::Release);
     crate::cookies::flush("teardown");
     if let Some(handle) = game_activity_handle {
         teardown(handle);
     }
 }
+
+static INPUT_PUMP_WAKE_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+static INPUT_PUMP_WAITING: AtomicBool = AtomicBool::new(false);
+
+/// Wake [`pump`]'s `epoll_wait` from the render thread when Vulkan/EGL WSI
+/// pulled Wayland events off the shared socket into `libwayland`'s userspace
+/// queue while the input looper is sleeping.
+pub fn wake_input_pump_if_pending() {
+    if !INPUT_PUMP_WAITING.load(Ordering::Acquire) {
+        return;
+    }
+    if !super::backend_has_pending_events() {
+        return;
+    }
+    if INPUT_PUMP_WAITING.swap(false, Ordering::AcqRel) {
+        let fd = INPUT_PUMP_WAKE_FD.load(Ordering::Acquire);
+        if fd >= 0 {
+            let one: u64 = 1;
+            // SAFETY: `fd` is the active input looper's live eventfd while
+            // `looper::pump` is running, and `one` is an 8-byte buffer.
+            unsafe { write(fd, &one as *const u64 as *const c_void, 8) };
+        }
+    }
+}
+
+/// How long [`pump`]'s main looper may sleep in `epoll_wait` before checking the
+/// display backend again.
+///
+/// On Wayland, `wl_display` is shared with Mesa's Vulkan/EGL WSI on the render
+/// thread (`vkQueuePresentKHR` / `eglSwapBuffers`). When WSI calls
+/// `wl_display_read_events`, any pointer/keyboard packets that arrived alongside
+/// its frame events are moved out of the kernel socket into `libwayland`'s
+/// userspace queue where `epoll_wait` cannot see them:
+/// - If events are already waiting in userspace right before sleeping, return
+///   `0` so they dispatch immediately.
+/// - On Wayland, while focused and within [`PUMP_ACTIVE_WINDOW`] of the last
+///   mouse move or key, cap the sleep at 8 ms (under half a 60 Hz frame) instead
+///   of 50 ms, so a socket read that [`wake_input_pump_if_pending`] does not
+///   cover (EGL's `eglSwapBuffers`, for one) cannot freeze cursor or camera
+///   motion for more than a frame. Input arriving at that rate wakes the pump
+///   anyway, so the shorter ceiling adds wakeups only in the gap after it stops.
+/// - Everywhere else keep 50 ms. X11 never reports focus, so "focused" cannot be
+///   told from "in the background" there, and it has no userspace queue for
+///   another thread to fill. An idle Wayland client also stays at 50 ms, which
+///   is what it did before this check existed.
+fn pump_poll_timeout_ms(
+    watching: bool,
+    has_pending_display_events: bool,
+    wayland: bool,
+    focus: Option<bool>,
+    recently_active: bool,
+) -> c_int {
+    if has_pending_display_events {
+        return 0;
+    }
+    if !watching {
+        return 8;
+    }
+    if wayland && focus == Some(true) && recently_active { 8 } else { 50 }
+}
+
+/// How long after the last mouse move or key the pump keeps its 8 ms ceiling.
+const PUMP_ACTIVE_WINDOW: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// The ordered names driving `teardown`, pulled out as a constant so the
 /// sequence itself — not just that *something* runs — is checkable by a test
@@ -2072,6 +2185,81 @@ fn health_line(drawn: u64, secs: f64, total: u64, pacing: Option<&str>) -> Strin
     )
 }
 
+/// Says when the engine's idle throttle engages and releases (#240).
+///
+/// Scored on the measured present rate and not on a timer since the last mouse
+/// move. The collapse comes about thirteen seconds into an idle launch but
+/// within about a second of a steady stream of moves stopping
+/// ([`super::input::idle_keepalive`]), so a timer would print times that never
+/// happened.
+///
+/// That the rate fell *because* of the throttle is `INFERRED`: the engine does
+/// not say so. The line carries the rate and the gap so a reader can judge.
+#[derive(Default)]
+struct ThrottleWatch {
+    engaged: bool,
+    /// Consecutive samples at the throttled rate, and their summed rate.
+    slow: u32,
+    slow_rate: f64,
+    /// The gap since the last mouse move when the first of them was taken.
+    gap: Option<std::time::Duration>,
+}
+
+impl ThrottleWatch {
+    /// The throttle holds 1.0/s, which a one-second sample reads as 0, 1 or 2.
+    const THROTTLED_RATE: f64 = 3.0;
+    /// One slow second is a loading hitch; three in a row is a state.
+    const SAMPLES: u32 = 3;
+
+    /// Feed one sample; a line comes back only when the state changed.
+    fn observe(
+        &mut self,
+        rate: f64,
+        since_move: Option<std::time::Duration>,
+        focused: Option<bool>,
+        visible: Option<bool>,
+    ) -> Option<String> {
+        let window = format!("focused={focused:?} visible={visible:?}");
+        if rate > Self::THROTTLED_RATE {
+            self.slow = 0;
+            self.slow_rate = 0.0;
+            return std::mem::take(&mut self.engaged)
+                .then(|| format!("throttle: released, {rate:.1} presents/s ({window})"));
+        }
+        if self.engaged {
+            return None;
+        }
+        // Slow while moves are arriving is a slow client, not an idle one.
+        if since_move.is_some_and(|d| d < std::time::Duration::from_secs(1)) {
+            self.slow = 0;
+            self.slow_rate = 0.0;
+            return None;
+        }
+        // No presents at all is a stall, which the pump reports separately, or
+        // one sample falling between two throttled presents.
+        if rate == 0.0 {
+            return None;
+        }
+        if self.slow == 0 {
+            self.gap = since_move;
+        }
+        self.slow += 1;
+        self.slow_rate += rate;
+        if self.slow < Self::SAMPLES {
+            return None;
+        }
+        self.engaged = true;
+        let gap = match self.gap {
+            Some(d) => format!("after {:.1}s without a mouse move", d.as_secs_f64()),
+            None => "with no mouse move sent yet".to_string(),
+        };
+        Some(format!(
+            "throttle: engaged {gap}, {:.1} presents/s ({window})",
+            self.slow_rate / f64::from(self.slow)
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     // Only the tests close a descriptor, so the binding lives with them rather
@@ -2097,6 +2285,53 @@ mod tests {
             health_line(0, 30.0, 0, None),
             "[cordial] health: 0 presents in 30s (0.0/s), 0 total -- nothing was drawn"
         );
+    }
+
+    #[test]
+    fn the_throttle_watch_speaks_once_per_transition() {
+        let gap = |s: f64| Some(std::time::Duration::from_secs_f64(s));
+        let on = Some(true);
+        let mut w = ThrottleWatch::default();
+        // #240's own case: a focused, visible window nobody is touching.
+        assert_eq!(w.observe(60.0, gap(12.0), on, on), None);
+        assert_eq!(w.observe(1.0, gap(13.0), on, on), None);
+        assert_eq!(w.observe(1.0, gap(14.0), on, on), None);
+        assert_eq!(
+            w.observe(1.0, gap(15.0), on, on).as_deref(),
+            Some(
+                "throttle: engaged after 13.0s without a mouse move, 1.0 presents/s \
+                 (focused=Some(true) visible=Some(true))"
+            )
+        );
+        for s in 16..60 {
+            assert_eq!(w.observe(1.0, gap(f64::from(s)), on, on), None, "a line per tick");
+        }
+        assert_eq!(
+            w.observe(58.0, gap(0.1), on, on).as_deref(),
+            Some("throttle: released, 58.0 presents/s (focused=Some(true) visible=Some(true))")
+        );
+        assert_eq!(w.observe(60.0, gap(0.1), on, on), None);
+    }
+
+    #[test]
+    fn the_throttle_watch_ignores_hitches_stalls_and_slow_clients() {
+        let gap = Some(std::time::Duration::from_secs(20));
+        let moving = Some(std::time::Duration::from_millis(10));
+        let mut w = ThrottleWatch::default();
+        // A two-second hitch.
+        for rate in [1.0, 1.0, 60.0, 1.0, 1.0, 60.0] {
+            assert_eq!(w.observe(rate, gap, None, None), None);
+        }
+        // Presents stopped altogether.
+        for _ in 0..10 {
+            assert_eq!(w.observe(0.0, gap, None, None), None);
+        }
+        assert_eq!(w.observe(1.0, gap, None, None), None);
+        assert_eq!(w.observe(60.0, gap, None, None), None);
+        // Drawing at one a second with the mouse moving.
+        for _ in 0..10 {
+            assert_eq!(w.observe(1.0, moving, None, None), None);
+        }
     }
 
     #[test]
@@ -2270,5 +2505,26 @@ mod tests {
         assert_eq!(looper_remove_fd(looper, fd), 1);
         // SAFETY: closing the descriptor this test opened.
         unsafe { close(fd) };
+    }
+
+    #[test]
+    fn pump_poll_timeout_skips_sleep_when_display_events_are_queued() {
+        assert_eq!(pump_poll_timeout_ms(true, true, true, Some(true), true), 0);
+        assert_eq!(pump_poll_timeout_ms(true, true, true, Some(false), false), 0);
+        assert_eq!(pump_poll_timeout_ms(true, true, false, None, false), 0);
+    }
+
+    #[test]
+    fn pump_poll_timeout_is_short_only_for_a_focused_wayland_client_in_use() {
+        assert_eq!(pump_poll_timeout_ms(true, false, true, Some(true), true), 8);
+        // Idle, unfocused, or focus unknown on Wayland: the old cadence.
+        assert_eq!(pump_poll_timeout_ms(true, false, true, Some(true), false), 50);
+        assert_eq!(pump_poll_timeout_ms(true, false, true, Some(false), true), 50);
+        assert_eq!(pump_poll_timeout_ms(true, false, true, None, true), 50);
+        // X11 never reports focus and never gains from the short ceiling.
+        assert_eq!(pump_poll_timeout_ms(true, false, false, None, true), 50);
+        assert_eq!(pump_poll_timeout_ms(true, false, false, Some(true), true), 50);
+        // Not watching the display connection at all.
+        assert_eq!(pump_poll_timeout_ms(false, false, true, Some(true), true), 8);
     }
 }

@@ -73,7 +73,7 @@ reap
 
 nohup distrobox enter cordial -- bash -lc "
   cd '$ROOT'
-  export CORDIAL_DEV_CONTROL=1 CORDIAL_TRACE_TEXT=1 CORDIAL_INSTR=1
+  export CORDIAL_DEV_CONTROL=1 CORDIAL_LOG='info,engine=debug,input::text=trace' CORDIAL_INSTR=1
   ${CORDIAL_KEYS_TO_GAME_WHILE_TYPING:+export CORDIAL_KEYS_TO_GAME_WHILE_TYPING='$CORDIAL_KEYS_TO_GAME_WHILE_TYPING'}
   '$BIN' --headless --lib-dir '$LIB' --apk '$APK' \
     --host-libc --game-activity --run 0 --profile '$PROFILE'

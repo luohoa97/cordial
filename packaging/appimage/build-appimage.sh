@@ -122,6 +122,7 @@ case "$appimage_arch" in
     x86_64)
         linuxdeploy_sha256=c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d
         appimagetool_sha256=46fdd785094c7f6e545b61afcfb0f3d98d8eab243f644b4b17698c01d06083d1
+        runtime_sha256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
         ;;
     aarch64)
         # Computed by hand against the actual release assets the same way the
@@ -132,6 +133,7 @@ case "$appimage_arch" in
         # either tool's pinned version ever changes.
         linuxdeploy_sha256=620095110d693282b8ebeb244a95b5e911cf8f65f76c88b4b47d16ae6346fcff
         appimagetool_sha256=04f45ea45b5aa07bb2b071aed9dbf7a5185d3953b11b47358c1311f11ea94a96
+        runtime_sha256=00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
         ;;
     *)
         echo "error: no pinned linuxdeploy/appimagetool build for architecture '$appimage_arch'" >&2
@@ -166,6 +168,13 @@ fetch_pinned \
     "https://github.com/AppImage/appimagetool/releases/download/1.9.0/appimagetool-${appimage_arch}.AppImage" \
     "$appimagetool_sha256" \
     "$tools_dir/appimagetool-${appimage_arch}.AppImage"
+# The runtime is the code that starts every AppImage. Left alone, appimagetool
+# downloads it from a release tagged `continuous` with no checksum of ours, and
+# one failed download cost an aarch64 build on 2026-12-18.
+fetch_pinned \
+    "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-${appimage_arch}" \
+    "$runtime_sha256" \
+    "$tools_dir/runtime-${appimage_arch}"
 
 # Both tools are themselves AppImages, and this normally needs FUSE to mount.
 # A container has none, so this extracts and runs instead -- the same
@@ -246,6 +255,8 @@ for plugin in plugins/*/; do
 done
 
 install -Dm755 "$target_dir/release/cordial-run"   "$appdir/usr/bin/cordial-run"
+install -Dm755 "$target_dir/release/cordial-rosemary" "$appdir/usr/bin/cordial-rosemary"
+install -Dm755 "$target_dir/release/cordial-session" "$appdir/usr/bin/cordial-session"
 
 # **Strip our own two binaries, which are almost entirely debug info.**
 # `[profile.release]` in Cargo.toml sets `debug = true`, deliberately -- AGENTS.md
@@ -264,7 +275,7 @@ install -Dm755 "$target_dir/release/cordial-run"   "$appdir/usr/bin/cordial-run"
 # below turns off linuxdeploy's own stripping because its bundled binutils is
 # from 2020 and mangles a `.relr.dyn` section -- but that is a reason to keep it
 # away from Fedora's libraries, not a reason to ship ours unstripped.
-strip --strip-debug "$appdir/usr/bin/cordial-shell" "$appdir/usr/bin/cordial-run"
+strip --strip-debug "$appdir/usr/bin/cordial-shell" "$appdir/usr/bin/cordial-run" "$appdir/usr/bin/cordial-rosemary" "$appdir/usr/bin/cordial-session"
 
 install -Dm644 packaging/io.github.luohoa97.Cordial.desktop \
     "$appdir/usr/share/applications/io.github.luohoa97.Cordial.desktop"
@@ -447,10 +458,8 @@ echo "==> laying out what WebKitGTK reaches by absolute path"
 # and re-measured with a live Wayland display the same day: with only the
 # Fedora binds, MiniBrowser out of the extracted AppImage failed outright
 # with WebKitNetworkProcess not found; with the merged bind added, that
-# spawn succeeds. It does not add up to a verified web view yet -- the
-# WebProcess that spawns next aborts on its own, `Could not create default
-# EGL display: EGL_BAD_PARAMETER`, for a reason not yet established. See
-# AppRun for the full measurement and what has and has not been ruled out.
+# spawn succeeds. See AppRun for the full measurement and what is still
+# unverified.
 install -d "$appdir/usr/libexec/webkitgtk-6.0"
 find "$webkit_libexec" -maxdepth 1 -type f -executable -exec \
     install -m755 {} "$appdir/usr/libexec/webkitgtk-6.0/" \;
@@ -518,6 +527,13 @@ echo "==> completing the dependency closure linuxdeploy's excludelist dropped"
 # The second is the graphics stack: nothing renders without a matching driver
 # underneath, and bundling a driver-adjacent library ties the AppImage to
 # whatever GPU stack happened to be in the build container.
+#
+# libwayland-client is part of that second family, because Mesa's Vulkan and
+# EGL drivers link it. This pass used to copy Ubuntu 24.04's 1.22 in, Mesa 26
+# could not load against it, and the game window stayed blank (#153). The other
+# libwayland-* libraries stay bundled: a host may lack one, and Mesa's drivers
+# do not link them.
+#
 # The dynamic linker's own soname is not spelled the same way on every
 # architecture -- glibc's aarch64 loader is `ld-linux-aarch64.so.1`, not the
 # x86_64 `ld-linux-x86-64.so.2` -- so this is read off the interpreter this
@@ -531,7 +547,7 @@ if [ -z "$ld_linux" ]; then
     echo "error: could not read the ELF interpreter out of cordial-shell's .interp section" >&2
     exit 1
 fi
-never_bundle_libs="libEGL.so.1 libGLX.so.0 libGL.so.1 libOpenGL.so.0 libGLdispatch.so.0 libgbm.so.1 libdrm.so.2 libGLESv2.so.2 libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1 libresolv.so.2 libutil.so.1 libnsl.so.1 libanl.so.1 libcrypt.so.1 $ld_linux libstdc++.so.6 libgcc_s.so.1"
+never_bundle_libs="libwayland-client.so.0 libEGL.so.1 libGLX.so.0 libGL.so.1 libOpenGL.so.0 libGLdispatch.so.0 libgbm.so.1 libdrm.so.2 libGLESv2.so.2 libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1 libresolv.so.2 libutil.so.1 libnsl.so.1 libanl.so.1 libcrypt.so.1 $ld_linux libstdc++.so.6 libgcc_s.so.1"
 is_never_bundled() {
     local name="$1" g
     for g in $never_bundle_libs; do
@@ -566,6 +582,13 @@ while [ "$added" -gt 0 ]; do
     done < <(find "$appdir/usr/bin" "$appdir/usr/lib" "$appdir/usr/libexec" \
         -type f \( -executable -o -name '*.so*' \) -print0 2>/dev/null)
     echo "  pass $pass: completed $added"
+done
+# The loop above only declines to add these; linuxdeploy could still have.
+for lib in $never_bundle_libs; do
+    if [ -e "$appdir/usr/lib/$lib" ]; then
+        echo "error: $lib is in the AppDir and would shadow the host's own copy" >&2
+        exit 1
+    fi
 done
 
 echo "==> compiling GSettings schemas into the AppDir"
@@ -640,7 +663,8 @@ fi
 echo "==> appimagetool"
 outfile="$outdir/Cordial-${CORDIAL_DESCRIBE}-${appimage_arch}.AppImage"
 mkdir -p "$outdir"
-ARCH="$appimage_arch" "$tools_dir/appimagetool-${appimage_arch}.AppImage" "$appdir" "$outfile"
+ARCH="$appimage_arch" "$tools_dir/appimagetool-${appimage_arch}.AppImage" \
+    --runtime-file "$tools_dir/runtime-${appimage_arch}" "$appdir" "$outfile"
 
 chmod +x "$outfile"
 ls -lh "$outfile"
@@ -660,7 +684,5 @@ echo "/usr/libexec/webkitgtk-6.0. Ubuntu 24.04's build of the same library"
 echo "bakes in /usr/lib/x86_64-linux-gnu/webkitgtk-6.0 instead, and AppRun now"
 echo "binds that path too, re-measured 2026-09-13 with a live Wayland display:"
 echo "WebKitNetworkProcess, which failed to spawn at all with only the Fedora"
-echo "binds, now starts. The WebProcess it hands off to aborts on its own"
-echo "straight after, \"Could not create default EGL display: EGL_BAD_PARAMETER\","
-echo "for a reason not yet established. Treat the web view as UNVERIFIED on"
-echo "this AppImage -- the spawn-path defect is fixed, the EGL one is not."
+echo "binds, now starts. Treat the web view as UNVERIFIED on this AppImage:"
+echo "no page has been seen drawn."

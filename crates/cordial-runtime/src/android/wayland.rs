@@ -211,7 +211,6 @@ use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use libadwaita as adw;
 use gtk4::prelude::GtkWindowExt;
 
 // ------------------------------------------------------------- wire layout
@@ -509,6 +508,47 @@ static RELATIVE_POINTER_INTERFACE: WlInterface = WlInterface {
     events: RELATIVE_POINTER_EVENTS.as_ptr(),
 };
 
+// ------------------------------------------------ wp_viewporter / wp_viewport
+//
+// Only to give the engine's surface a destination size, so a buffer the engine
+// has not yet redrawn at the new size cannot hang past the window's edge after
+// a shrink. Both interfaces are version 1; signatures follow viewporter.xml.
+
+static VIEWPORTER_METHODS: [WlMessage; 2] = [
+    WlMessage { name: c"destroy".as_ptr(), signature: c"".as_ptr(), types: NO_TYPES.0.as_ptr() },
+    WlMessage { name: c"get_viewport".as_ptr(), signature: c"no".as_ptr(), types: NO_TYPES.0.as_ptr() },
+];
+static VIEWPORTER_INTERFACE: WlInterface = WlInterface {
+    name: c"wp_viewporter".as_ptr(),
+    version: 1,
+    method_count: 2,
+    methods: VIEWPORTER_METHODS.as_ptr(),
+    event_count: 0,
+    events: std::ptr::null(),
+};
+static VIEWPORT_METHODS: [WlMessage; 3] = [
+    WlMessage { name: c"destroy".as_ptr(), signature: c"".as_ptr(), types: NO_TYPES.0.as_ptr() },
+    WlMessage { name: c"set_source".as_ptr(), signature: c"ffff".as_ptr(), types: NO_TYPES.0.as_ptr() },
+    WlMessage { name: c"set_destination".as_ptr(), signature: c"ii".as_ptr(), types: NO_TYPES.0.as_ptr() },
+];
+static VIEWPORT_INTERFACE: WlInterface = WlInterface {
+    name: c"wp_viewport".as_ptr(),
+    version: 1,
+    method_count: 3,
+    methods: VIEWPORT_METHODS.as_ptr(),
+    event_count: 0,
+    events: std::ptr::null(),
+};
+const VIEWPORTER_GET_VIEWPORT: u32 = 1;
+const VIEWPORT_SET_DESTINATION: u32 = 2;
+
+/// Off switch for the destination-size clamp, for a Mesa that makes its own
+/// `wp_viewport` on the surface (a second one is a protocol error).
+fn no_canvas_clamp() -> bool {
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OFF.get_or_init(|| std::env::var_os("CORDIAL_NO_CANVAS_CLAMP").is_some())
+}
+
 // ----------------------------------------------------- subsurface opcodes
 //
 // `wl_subcompositor`/`wl_subsurface` are core protocol, so their
@@ -602,13 +642,13 @@ unsafe extern "C" fn seat_capabilities(_data: *mut c_void, seat: *mut c_void, ca
     let Some(w) = current() else { return };
     if caps & WL_SEAT_CAPABILITY_TOUCH != 0 {
         w.bind_touch();
-        // Reported for consistency and not because anything reads it: the
-        // engine took `isTouchDevice` during startup and this build exposes no
-        // native by which a platform revises it. Said plainly here rather than
-        // left to be discovered -- a touchscreen plugged in now works as an
-        // input device and is invisible as a declared one. See
-        // `input::report_touchscreen`.
-        super::input::report_touchscreen(true);
+        // Deliberately not `input::report_touchscreen(true)`, which this used
+        // to call for consistency. The engine took `isTouchDevice` during
+        // startup and this build exposes no native by which a platform revises
+        // it, so it still believes there is no touchscreen. The join seed
+        // follows what the engine was told: with the call, it stopped hovering
+        // while the engine went on waiting for input, and Bee Swarm Simulator
+        // stayed on "Loading..." (3 of 3, docs/analysis/movement-keys.md).
     }
     // A withdrawn touch capability leaves the `wl_touch` object in place, and
     // that is a stated limit rather than a considered release policy:
@@ -1117,6 +1157,10 @@ pub struct WaylandWindow {
     subcompositor: *mut c_void,
     surface: *mut c_void,
     subsurface: *mut c_void,
+    /// `wp_viewport` on the engine's surface, or null without `wp_viewporter`.
+    viewport: *mut c_void,
+    /// Destination size last sent through `viewport`.
+    viewport_dest: Mutex<(i32, i32)>,
     /// GTK's own toplevel `wl_surface` — the subsurface's parent, and the
     /// surface `wl_keyboard`/`wl_pointer` report focus against for everything
     /// that is not the canvas.
@@ -1218,6 +1262,7 @@ pub struct WaylandWindow {
     polled_textbox_info: Mutex<Option<PolledTextBoxInfo>>,
     /// See [`WaylandWindow::resolve_textbox_geometry`].
     last_placement: Mutex<Option<LastPlacement>>,
+    engine_lock_poll: Mutex<Option<(std::time::Instant, bool)>>,
 }
 
 /// Where the editor was last actually put, for anything outside the pump that
@@ -1362,6 +1407,7 @@ struct Globals {
     seat: Option<(u32, u32)>,
     text_input_manager: Option<(u32, u32)>,
     pointer_constraints: Option<(u32, u32)>,
+    viewporter: Option<(u32, u32)>,
     relative_pointer_manager: Option<(u32, u32)>,
     /// Only whether it exists, never bound: GDK binds `wp_presentation` for the
     /// window's own frames, and the question here is whether GDK's frame
@@ -1391,6 +1437,7 @@ unsafe extern "C" fn registry_global(
         "zwp_text_input_manager_v3" => globals.text_input_manager = Some((name, version)),
         "zwp_pointer_constraints_v1" => globals.pointer_constraints = Some((name, version)),
         "zwp_relative_pointer_manager_v1" => globals.relative_pointer_manager = Some((name, version)),
+        "wp_viewporter" => globals.viewporter = Some((name, version)),
         "wp_presentation" => globals.presentation = true,
         _ => {}
     }
@@ -1720,6 +1767,29 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
     if subsurface.is_null() {
         return Err("wl_subcompositor.get_subsurface failed".into());
     }
+    let viewport = match globals.viewporter {
+        Some((name, ver)) if !no_canvas_clamp() => {
+            let viewporter = bind(name, 1, ver, &VIEWPORTER_INTERFACE, "wp_viewporter");
+            if viewporter.is_null() {
+                std::ptr::null_mut()
+            } else {
+                // SAFETY: `viewporter` and `surface` are live proxies and
+                // `get_viewport` is "no".
+                unsafe {
+                    (wl.marshal_flags)(
+                        viewporter,
+                        VIEWPORTER_GET_VIEWPORT,
+                        &VIEWPORT_INTERFACE,
+                        1,
+                        0,
+                        std::ptr::null_mut::<c_void>(),
+                        surface,
+                    )
+                }
+            }
+        }
+        _ => std::ptr::null_mut(),
+    };
     unsafe {
         // Desync is what makes the engine's own commits take effect when the
         // engine makes them. A subsurface is created *synchronised*, meaning
@@ -1917,6 +1987,8 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         subcompositor,
         surface,
         subsurface,
+        viewport,
+        viewport_dest: Mutex::new((0, 0)),
         parent_surface,
         seat,
         pointer,
@@ -1955,6 +2027,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         text_overlay_cache: Mutex::new(None),
         polled_textbox_info: Mutex::new(None),
         last_placement: Mutex::new(None),
+        engine_lock_poll: Mutex::new(None),
     };
     let host = WINDOW.get_or_init(|| host);
 
@@ -2189,6 +2262,37 @@ impl WaylandWindow {
         }
     }
 
+    /// Show the engine's surface at the content area's size.
+    ///
+    /// After a shrink the engine keeps presenting a buffer of the old size
+    /// until it recreates its swapchain, 0.25 to 1 s later, and nothing clips a
+    /// subsurface to its parent: the stale buffer hung past the window's edge,
+    /// partly black. Measured on a 700 to 581 px drag, overshoot averaging
+    /// 15 px and peaking at 42.
+    ///
+    /// FIXME (ACCURACY): until the engine catches up the stale frame is scaled
+    /// to the new size rather than cropped, since the buffer's own size is not
+    /// known here. A few pixels of distortion for a few frames.
+    fn clamp_canvas_to_frame(&self, w: i32, h: i32) {
+        if self.viewport.is_null() || w <= 0 || h <= 0 {
+            return;
+        }
+        {
+            let mut last = self.viewport_dest.lock().unwrap_or_else(|e| e.into_inner());
+            if *last == (w, h) {
+                return;
+            }
+            *last = (w, h);
+        }
+        // SAFETY: `viewport` and `surface` are live proxies for the process's
+        // lifetime; `set_destination` is "ii" and `commit` takes nothing. The
+        // engine's subsurface is desynchronised, so the commit applies at once.
+        unsafe {
+            (self.wl.marshal_flags)(self.viewport, VIEWPORT_SET_DESTINATION, std::ptr::null(), 1, 0, w, h);
+            (self.wl.marshal_flags)(self.surface, WL_SURFACE_COMMIT, std::ptr::null(), 1, 0);
+        }
+    }
+
     /// Keep the canvas over the window's content area.
     ///
     /// GTK owns the layout, so this reads the content widget's allocation
@@ -2219,6 +2323,7 @@ impl WaylandWindow {
         // the symptom of that is a canvas that stops taking clicks with nothing
         // on screen to say why.
         self.host.0.set_canvas_cutout(x, y, w, h);
+        self.clamp_canvas_to_frame(w, h);
 
         // The other half of the same signal: a rectangle that came back after
         // there was none, and the size it came back with.
@@ -2481,8 +2586,8 @@ impl WaylandWindow {
                 }
                 (None, _) => ("off".to_owned(), "n/a".to_owned(), "(process default)".to_owned(), 1.0),
             };
-            eprintln!(
-                "[cordial] text editor placed from {} x={} y={} w={} h={} \
+            tracing::trace!(target: "input::text",
+                "text editor placed from {} x={} y={} w={} h={} \
                  xAlign={} yAlign={} multiline={} textInputType={} returnKeyType={} \
                  textWrapped={} fontSlot={slot} fontId={id} family={family:?} \
                  fontSize={} fromRbxFontRatio={ratio} drawnFontSize={}",
@@ -2594,7 +2699,7 @@ impl WaylandWindow {
     ///
     /// **Ten a second, and the number is a compromise between two measured
     /// things.** `sync_text_overlay` runs off `looper::pump`, which comes round
-    /// roughly twenty times a second, and a JNI call that constructs a Java
+    /// roughly twenty times a second when idle, and a JNI call that constructs a Java
     /// object on every tick is a cost on the one thread this project defends.
     /// Against that, the search modal's geometry went from unusable to correct
     /// somewhere between 0 and 1 second after focus, so a poll interval near a
@@ -2665,7 +2770,7 @@ impl WaylandWindow {
             Ok(_) => None,
             Err(e) => {
                 if super::input::trace_text() {
-                    eprintln!("[cordial] nativeGetTextBoxInfo failed: {e}");
+                    tracing::trace!(target: "input::text", "nativeGetTextBoxInfo failed: {e}");
                 }
                 None
             }
@@ -2756,12 +2861,20 @@ impl WaylandWindow {
         const CARRY_OVER: std::time::Duration = std::time::Duration::from_millis(1_500);
 
         let canvas = super::canvas_size();
-        let found = match cordial_linker_sys::game_activity::focused_textbox_info() {
+        // The engine's own answer to `nativeGetTextBoxInfo` wins over the spec
+        // volunteered at focus time whenever it has one that repeated, because
+        // the volunteered spec is a snapshot: a box whose ancestor moves, or
+        // whose window is resized, keeps its old rectangle there and the editor
+        // stays behind. mocktail polls for the same reason while a box has
+        // focus. `polled_textbox_info` rate-limits itself, so this is one JNI
+        // call per interval, not per pump.
+        let volunteered = match cordial_linker_sys::game_activity::focused_textbox_info() {
             Some(info) if info.width > 0.0 && info.height > 0.0 && Self::info_fits_canvas(&info, canvas) => {
                 Some(info)
             }
-            _ => self.polled_textbox_info(generation),
+            _ => None,
         };
+        let found = self.polled_textbox_info(generation).or(volunteered);
         let mut last = self.last_placement.lock().unwrap_or_else(|e| e.into_inner());
         // **A repeat under a different canvas is not confirmation, it is the
         // same staleness `info_fits_canvas` cannot see.** That check only
@@ -2857,8 +2970,8 @@ impl WaylandWindow {
         // by returning when no box has focus, so if it is that, the guard is
         // losing a race rather than missing.
         //
-        // Unmeasured. `CORDIAL_TRACE_TEXT=1` across focus, type, blur settles
-        // it: an empty `syncTextbox` going out at blur means the text is being
+        // Unmeasured. `CORDIAL_LOG=input::text=trace` across focus, type, blur
+        // settles it: an empty `syncTextbox` going out at blur means the text is being
         // cleared, and no such call means the engine has it and stopped
         // drawing it.
         //
@@ -2986,7 +3099,7 @@ impl WaylandWindow {
             Step::Arm => {
                 self.host.0.arm_present_probe();
                 if super::input::trace_text() {
-                    println!("[android] wayland: canvas lowering armed, waiting for a GTK frame");
+                    tracing::trace!(target: "input::text", "wayland: canvas lowering armed, waiting for a GTK frame");
                 }
             }
             Step::Lower => {
@@ -3241,7 +3354,7 @@ impl WaylandWindow {
     //
     // Before reaching for this again, answer the question that was skipped:
     // does a click over a dialog reach GTK at all with the canvas merely
-    // lowered? That is one `CORDIAL_TRACE_MOUSE=1` session.
+    // lowered? That is one `CORDIAL_LOG=input::mouse=trace` session.
     //
     // Nothing here is the text editor's path. `update_text_overlay` uses
     // `set_engine_stacking` and never touched this, so none of the above
@@ -3252,7 +3365,7 @@ impl WaylandWindow {
         (g.width, g.height, g.format)
     }
 
-    /// The `adw::Window` `HostWindowCell` wraps.
+    /// The window `HostWindowCell` wraps.
     ///
     /// Two callers were both blocked on this and neither invented a second
     /// way to reach the window: `load.rs`'s `wire_refresh_rate` names it in
@@ -3265,7 +3378,7 @@ impl WaylandWindow {
     /// everything that reaches this window runs on the thread that called
     /// `open`, and both callers above only ever do so from inside a
     /// `glib::MainContext` closure that main thread itself runs.
-    pub fn window(&self) -> &adw::Window {
+    pub fn window(&self) -> &gtk4::Window {
         self.host.0.window()
     }
 
@@ -3428,7 +3541,7 @@ impl WaylandWindow {
         ] {
             if held & button != 0 {
                 if super::input::trace_mouse() {
-                    eprintln!("[cordial] pointer ownership lost holding {button}; releasing it");
+                    tracing::trace!(target: "input::mouse", "pointer ownership lost holding {button}; releasing it");
                 }
                 self.dispatch_pointer_button(button, false);
             }
@@ -3517,17 +3630,17 @@ impl WaylandWindow {
                 RIGHT_DRAG_LATCH_SINCE
                     .store(if survives { 0 } else { self.now_ms() }, Ordering::Relaxed);
                 if !survives && super::input::trace_mouse() {
-                    eprintln!(
-                        "[cordial] pointer lock: right drag ended without a lock behind it; \
+                    tracing::trace!(target: "input::mouse",
+                        "pointer lock: right drag ended without a lock behind it; \
                          disregarding the engine's request until it reads false once"
                     );
                 }
                 LOCK_WANTED_BEFORE_RIGHT_DRAG.store(false, Ordering::Release);
                 SHIFT_DURING_RIGHT_DRAG.store(false, Ordering::Release);
             }
-            self.sync_pointer_lock();
+            self.sync_pointer_lock_inner(true);
         } else if android_button == super::input::BUTTON_TERTIARY {
-            self.sync_pointer_lock();
+            self.sync_pointer_lock_inner(true);
         }
     }
 
@@ -3595,9 +3708,9 @@ static POINTER_ON_CANVAS: AtomicBool = AtomicBool::new(false);
 ///
 /// The canvas subsurface holds pointer focus while the pointer is over it, and
 /// [`POINTER_ON_CANVAS`] records that. But a confirmed lock that constrains the
-/// *toplevel* — KWin and Hyprland, see [`constrain_toplevel`] — moves pointer
-/// focus onto the parent window, so `POINTER_ON_CANVAS` reads false for as long
-/// as shift lock or first person holds the cursor. Gating a handler on the
+/// *toplevel* — KWin and Hyprland up to 0.56, see [`constrain_toplevel`] —
+/// moves pointer focus onto the parent window, so `POINTER_ON_CANVAS` reads
+/// false for as long as shift lock or first person holds the cursor. Gating a handler on the
 /// canvas alone therefore drops events that are plainly the engine's.
 ///
 /// **That has now cost three separate features, one per commit.** It dropped
@@ -3613,7 +3726,7 @@ static POINTER_ON_CANVAS: AtomicBool = AtomicBool::new(false);
 /// gate had been swallowing now reaches the engine and the game acts on it.
 /// Scroll rides the identical gate and is reasoned from that alone, not
 /// separately observed. The readback for a repeat is the `nativePassMouseButton`
-/// line under `CORDIAL_TRACE_MOUSE=1`; the control is
+/// line under `CORDIAL_LOG=input::mouse=trace`; the control is
 /// `CORDIAL_POINTER_LOCK_SURFACE=canvas`, where the lock never confirms on
 /// Hyprland and the pre-fix behaviour is what runs.
 fn pointer_event_is_the_engines(on_canvas: bool, lock_active: bool) -> bool {
@@ -3654,7 +3767,7 @@ fn route_pointer_button(owns_pointer: bool, held: i32, button: i32, press: bool)
 /// `INFERRED`: reasoned from this file and the pointer protocol, not observed
 /// against a live verification dialog. If clicks still land on the game
 /// underneath one, this is the first thing to doubt, and
-/// `CORDIAL_TRACE_MOUSE=1` now prints when it engages.
+/// `CORDIAL_LOG=input::mouse=trace` prints when it engages.
 fn dialog_in_front(w: &WaylandWindow) -> bool {
     w.open_web_view_dialogs.load(Ordering::SeqCst) > 0
 }
@@ -3740,14 +3853,17 @@ unsafe extern "C" fn pointer_leave(_data: *mut c_void, _pointer: *mut c_void, _s
     if let Some(w) = current() {
         let promoted = drag_hold().left_canvas(w.now_ms());
         if promoted != 0 && super::input::trace_mouse() {
-            eprintln!(
-                "[cordial] pointer lock: the canvas lost focus with the release ({promoted}); \
+            tracing::trace!(target: "input::mouse",
+                "pointer lock: the canvas lost focus with the release ({promoted}); \
                  that was the compositor's, so the drag is still held"
             );
         }
     }
 }
 unsafe extern "C" fn pointer_motion(_data: *mut c_void, _pointer: *mut c_void, _time: u32, x: i32, y: i32) {
+    // Before any early return: the stale-delta flush asks whether a relative
+    // sample belongs to a motion, and that does not depend on where it landed.
+    super::input::note_pointer_motion();
     if !POINTER_ON_CANVAS.load(Ordering::Acquire) {
         return;
     }
@@ -3796,7 +3912,7 @@ unsafe extern "C" fn pointer_button(
         state == 1,
     ) {
         if state == 1 && dialog_in_front(w) && super::input::trace_mouse() {
-            eprintln!("[cordial] click withheld from the engine: a web-view dialog is in front");
+            tracing::trace!(target: "input::mouse", "click withheld from the engine: a web-view dialog is in front");
         }
         return;
     }
@@ -3808,8 +3924,8 @@ unsafe extern "C" fn pointer_button(
             && !POINTER_LOCK_ACTIVE.load(Ordering::Acquire);
         if drag_hold().release(android_button, pending, FRAME_WATCH_ACTIVE.load(Ordering::Acquire)) {
             if super::input::trace_mouse() {
-                eprintln!(
-                    "[cordial] pointer lock: camera button released while the lock is pending; \
+                tracing::trace!(target: "input::mouse",
+                    "pointer lock: camera button released while the lock is pending; \
                      waiting to see whether the canvas loses focus with it"
                 );
             }
@@ -3920,8 +4036,8 @@ unsafe extern "C" fn watch_frame(_: *mut c_void, _: *mut c_void) {
     let released = drag_hold().frame(events, POINTER_LOCK_ACTIVE.load(Ordering::Acquire));
     if released != 0 {
         if super::input::trace_mouse() {
-            eprintln!(
-                "[cordial] pointer lock: a frame with no event in it while a camera button is \
+            tracing::trace!(target: "input::mouse",
+                "pointer lock: a frame with no event in it while a camera button is \
                  held for the lock ({released}); that is the physical release, ending the drag"
             );
         }
@@ -3979,8 +4095,8 @@ unsafe extern "C" fn touch_down(
         // the engine and something downstream faulted" are different bugs that
         // otherwise look identical from outside.
         if super::input::trace_touch() {
-            eprintln!(
-                "[cordial] wl_touch.down id={id} on {surface:p} -- not our surface ({:p}); dropped",
+            tracing::trace!(target: "input::touch",
+                "wl_touch.down id={id} on {surface:p} -- not our surface ({:p}); dropped",
                 w.surface
             );
         }
@@ -3994,8 +4110,8 @@ unsafe extern "C" fn touch_down(
     // needs: nobody who has hit it has a touchscreen-free way to reproduce it
     // here, so the trace has to carry the whole story on the first try.
     if super::input::trace_touch() {
-        eprintln!(
-            "[cordial] wl_touch.down id={id} x={} y={}",
+        tracing::trace!(target: "input::touch",
+            "wl_touch.down id={id} x={} y={}",
             fixed_to_f32(x),
             fixed_to_f32(y)
         );
@@ -4017,7 +4133,7 @@ unsafe extern "C" fn touch_up(_data: *mut c_void, _touch: *mut c_void, _serial: 
     // after: a fault inside the engine's own handling of the event leaves
     // nothing else to print it.
     if super::input::trace_touch() {
-        eprintln!("[cordial] wl_touch.up id={id}");
+        tracing::trace!(target: "input::touch", "wl_touch.up id={id}");
     }
     let (cw, ch, _) = w.geometry();
     super::input::touch_up(w.active_handle.load(Ordering::Relaxed), id as i64, (cw, ch), w.now_ms());
@@ -4035,8 +4151,8 @@ unsafe extern "C" fn touch_motion(
     // See `touch_down` for why this is logged before dispatch rather than
     // after.
     if super::input::trace_touch() {
-        eprintln!(
-            "[cordial] wl_touch.motion id={id} x={} y={}",
+        tracing::trace!(target: "input::touch",
+            "wl_touch.motion id={id} x={} y={}",
             fixed_to_f32(x),
             fixed_to_f32(y)
         );
@@ -4071,7 +4187,7 @@ unsafe extern "C" fn touch_cancel(_data: *mut c_void, _touch: *mut c_void) {
     // See `touch_down` for why this is logged before dispatch rather than
     // after.
     if super::input::trace_touch() {
-        eprintln!("[cordial] wl_touch.cancel");
+        tracing::trace!(target: "input::touch", "wl_touch.cancel");
     }
     let (cw, ch, _) = w.geometry();
     super::input::touch_cancel(w.active_handle.load(Ordering::Relaxed), (cw, ch), w.now_ms());
@@ -4377,15 +4493,21 @@ fn drag_hold() -> std::sync::MutexGuard<'static, DragHold> {
 /// **Set only where the toplevel is the constrained surface.** The PR that
 /// added it showed, on Plasma, that leaving shift lock puts the cursor back at
 /// the canvas centre when the stored position is recentred while the lock is
-/// held and the hint is committed on release. That is now KWin and Hyprland
-/// (see [`constrain_toplevel`]). The recentre-on-release is `INFERRED` on
-/// Hyprland, because the run that settled the lock did not single that half
+/// held and the hint is committed on release. That is now KWin and Hyprland up
+/// to 0.56 (see [`constrain_toplevel`]). The recentre-on-release is `INFERRED`
+/// on Hyprland, because the run that settled the lock did not single that half
 /// out. On Mutter and sway the subsurface is constrained and the flag is never
 /// set, which is where [`engine_owns_lock`] is decided and tested.
 static ENGINE_OWNS_LOCK: AtomicBool = AtomicBool::new(false);
 
+/// Whether the lock has moved to the surface [`constrain_toplevel`] did not
+/// start with, and whether any lock has been confirmed this run. Only Hyprland
+/// sets the first; see [`WaylandWindow::lock_wants_the_other_surface`].
+static LOCK_SURFACE_SWITCHED: AtomicBool = AtomicBool::new(false);
+static LOCK_SURFACE_PROVEN: AtomicBool = AtomicBool::new(false);
+
 /// Whether this tick's lock is the engine's to recentre. `toplevel_lock` is
-/// `constrain_toplevel()`: true on KWin and Hyprland only, unless
+/// `constrain_toplevel()`: true on KWin and on Hyprland up to 0.56, unless
 /// `CORDIAL_POINTER_LOCK_SURFACE` says otherwise.
 ///
 /// A right-button drag Cordial started itself is not the engine's, and
@@ -4479,15 +4601,15 @@ fn drag_takes_the_lock(
 /// button come up the instant the right one went down, and heard nothing more
 /// about it until the physical release arrived (reproduced in a nested Hyprland
 /// 0.56.2, `tools/hyprland-drag-e2e.py`). A chord therefore takes no drag lock
-/// there, as before 0.26.0 -- the camera still turns, on a cursor that is free
-/// to leave the window, and the held button stays held. Elsewhere a lock leaves
+/// where the lock is on the toplevel, as before 0.26.0 -- the camera still
+/// turns, on a cursor that is free to leave the window, and the held button stays held. Elsewhere a lock leaves
 /// the buttons alone and nothing changes.
 ///
 /// Only the *taking* of the lock is refused. A lock already held when the second
 /// button goes down is kept, because dropping it mid-drag would be the same
 /// focus change.
-fn chord_defeats_drag_lock(hyprland: bool, held: i32) -> bool {
-    hyprland && held & !CAMERA_BUTTONS != 0
+fn chord_defeats_drag_lock(lock_moves_focus: bool, held: i32) -> bool {
+    lock_moves_focus && held & !CAMERA_BUTTONS != 0
 }
 
 /// Whether a held camera button may ask for the pointer lock on this compositor.
@@ -4584,6 +4706,7 @@ fn force_pointer_lock() -> bool {
 
 unsafe extern "C" fn locked_pointer_locked(_data: *mut c_void, _lp: *mut c_void) {
     POINTER_LOCK_ACTIVE.store(true, Ordering::Release);
+    LOCK_SURFACE_PROVEN.store(true, Ordering::Release);
     if let Some(w) = current() {
         *w.lock_requested_at.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *w.lock_inactive_since.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -4604,7 +4727,7 @@ unsafe extern "C" fn locked_pointer_locked(_data: *mut c_void, _lp: *mut c_void)
         }
     }
     if super::input::trace_mouse() {
-        eprintln!("[cordial] pointer lock: compositor sent locked");
+        tracing::trace!(target: "input::mouse", "pointer lock: compositor sent locked");
     }
 }
 
@@ -4632,7 +4755,7 @@ unsafe extern "C" fn locked_pointer_unlocked(_data: *mut c_void, _lp: *mut c_voi
     super::input::reset_mouse_delta();
     super::input::forget_pending_unlocked_delta();
     if super::input::trace_mouse() {
-        eprintln!("[cordial] pointer lock: compositor sent unlocked");
+        tracing::trace!(target: "input::mouse", "pointer lock: compositor sent unlocked");
     }
 }
 
@@ -4742,7 +4865,7 @@ unsafe extern "C" fn relative_pointer_motion(
         // opposite complaint. See `PointerAcceleration`'s own doc in
         // `shell_config.rs` for that reasoning in full; a `NeverCursor`
         // variant is a small addition if it is ever needed, not a redesign.
-        let (dx, dy) = if pointer_acceleration() { (_dx, _dy) } else { (dx_unaccel, dy_unaccel) };
+        let (dx, dy) = cordial_window_policy::camera_motion(pointer_acceleration(), (_dx, _dy), (dx_unaccel, dy_unaccel));
         w.dispatch_relative_motion(fixed_to_f32(dx), fixed_to_f32(dy));
         return;
     }
@@ -4831,9 +4954,8 @@ fn pointer_acceleration_cell() -> &'static std::sync::atomic::AtomicBool {
         // uses the accelerated pair, matching the shell's default. "unlocked"
         // names what happens rather than pretending Cordial can disable
         // acceleration for the unlocked cursor, because it cannot.
-        std::sync::atomic::AtomicBool::new(!matches!(
-            std::env::var("CORDIAL_POINTER_ACCEL").as_deref(),
-            Ok("unlocked")
+        std::sync::atomic::AtomicBool::new(cordial_window_policy::camera_is_accelerated(
+            std::env::var("CORDIAL_POINTER_ACCEL").ok().as_deref(),
         ))
     })
 }
@@ -4900,7 +5022,7 @@ impl WaylandWindow {
     /// — real deltas are what made the camera turn at all — so a locked pointer
     /// is not a new assumption, it is the existing one with the absolute pair
     /// held still. If a captured camera turns out not to turn, this is the
-    /// first thing to doubt and `CORDIAL_TRACE_MOUSE=1` prints every argument.
+    /// first thing to doubt and `CORDIAL_LOG=input::mouse=trace` prints every argument.
     fn dispatch_relative_motion(&self, dx: f32, dy: f32) {
         let (x, y) = self.pointer_position();
         // Deliberately not also `deliver_mouse`. AGDK's touch path carries an
@@ -4939,9 +5061,34 @@ impl WaylandWindow {
             .is_some_and(|at| at.elapsed() > std::time::Duration::from_secs(1))
     }
 
+    /// Whether this lock request is on the surface this Hyprland ignores.
+    ///
+    /// 0.56 answers only on the toplevel and 0.57 only on the canvas, at once in
+    /// both cases, so 200 ms of silence over the canvas is the answer. It stops
+    /// at the first `locked` of the run, and a surface the user named is kept.
+    fn lock_wants_the_other_surface(&self) -> bool {
+        static CHOSEN: OnceLock<bool> = OnceLock::new();
+        let chosen = *CHOSEN.get_or_init(|| {
+            matches!(std::env::var("CORDIAL_POINTER_LOCK_SURFACE").as_deref(), Ok("toplevel" | "canvas"))
+        });
+        on_hyprland()
+            && !chosen
+            && !LOCK_SURFACE_PROVEN.load(Ordering::Acquire)
+            && POINTER_ON_CANVAS.load(Ordering::Acquire)
+            && self
+                .lock_requested_at
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some_and(|at| at.elapsed() > std::time::Duration::from_millis(200))
+    }
+
     /// Take or release the pointer to match what the engine and the mouse are
     /// currently asking for. Called once per pump.
     fn sync_pointer_lock(&self) {
+        self.sync_pointer_lock_inner(false);
+    }
+
+    fn sync_pointer_lock_inner(&self, force: bool) {
         // Two independent reasons to capture. The engine's own is the one that
         // covers first person, where nothing about the mouse buttons says a
         // camera is being turned; the drag is Cordial's policy and covers the
@@ -4952,7 +5099,33 @@ impl WaylandWindow {
         // control run answers "what would it have done" rather than only "it
         // did nothing". A control that also turns off the instrumentation is
         // not a control, it is a second unknown.
-        let engine_says = super::input::engine_wants_pointer_lock() == Some(true);
+        // Periodic pump ticks wake at full mouse rate; cache the JNI getter for
+        // one frame unless a button edge or right-drag unlock handshake needs
+        // an immediate answer.
+        const LOCK_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(16);
+        let bypass_cache = force
+            || super::input::FAKE_ENGINE_LOCK.load(Ordering::Relaxed) != 0
+            || AWAIT_ENGINE_UNLOCK_AFTER_RIGHT_DRAG.load(Ordering::Acquire)
+            || RIGHT_DRAG_LATCH_SINCE.load(Ordering::Relaxed) != 0
+            || self.lock_requested_at.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+        let cached = if !bypass_cache {
+            self.engine_lock_poll
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .filter(|(at, _)| at.elapsed() < LOCK_POLL_INTERVAL)
+                .map(|(_, says)| says)
+        } else {
+            None
+        };
+        let engine_says = match cached {
+            Some(says) => says,
+            None => {
+                let says = super::input::engine_wants_pointer_lock() == Some(true);
+                *self.engine_lock_poll.lock().unwrap_or_else(|e| e.into_inner()) =
+                    Some((std::time::Instant::now(), says));
+                says
+            }
+        };
         // A `true` left over from a right-button drag is not a request. See
         // `lock_wanted_before_right_drag`: the engine answers true from the
         // moment it sees the press, so after a drag that was only a drag its
@@ -4961,8 +5134,8 @@ impl WaylandWindow {
             if AWAIT_ENGINE_UNLOCK_AFTER_RIGHT_DRAG.swap(false, Ordering::AcqRel)
                 && super::input::trace_mouse()
             {
-                eprintln!(
-                    "[cordial] pointer lock: the engine's request went false, so the \
+                tracing::trace!(target: "input::mouse",
+                    "pointer lock: the engine's request went false, so the \
                      right-drag leftover has expired; honouring it again"
                 );
             }
@@ -5116,19 +5289,25 @@ impl WaylandWindow {
         }
 
         let held = !self.locked_pointer.lock().unwrap_or_else(|e| e.into_inner()).is_null();
-        let lockable_here = !Self::constrain_toplevel() || POINTER_ON_CANVAS.load(Ordering::Acquire);
+        // On Hyprland always over the canvas, so that an unanswered request means
+        // the wrong surface and not a pointer that was elsewhere.
+        let lockable_here = !(Self::constrain_toplevel() || on_hyprland())
+            || POINTER_ON_CANVAS.load(Ordering::Acquire);
         // A drag with another button already down is not given the lock where
         // taking it would release that button. See `chord_defeats_drag_lock`.
         // The engine's own request and the forced one still are: they are not
         // a camera drag, and refusing them would strand first person.
         let chord = !engine_wants
             && !force_pointer_lock()
-            && chord_defeats_drag_lock(on_hyprland(), self.pointer_buttons.load(Ordering::Relaxed));
+            && chord_defeats_drag_lock(
+                on_hyprland() && Self::constrain_toplevel(),
+                self.pointer_buttons.load(Ordering::Relaxed),
+            );
         if chord && want && !held && super::input::trace_mouse() {
             static SAID: AtomicBool = AtomicBool::new(false);
             if !SAID.swap(true, Ordering::Relaxed) {
-                eprintln!(
-                    "[cordial] pointer lock: not taken for a camera button held beside another                      button; Hyprland would release the other one"
+                tracing::trace!(target: "input::mouse",
+                    "pointer lock: not taken for a camera button held beside another                      button; Hyprland would release the other one"
                 );
             }
         }
@@ -5164,6 +5343,23 @@ impl WaylandWindow {
             );
             self.release_pointer();
             *self.lock_inactive_since.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        } else if want && held && self.lock_wants_the_other_surface() {
+            // Released before the switch, so the position hint is in the old
+            // surface's coordinates. The next tick asks again.
+            self.release_pointer();
+            let toplevel = !Self::constrain_toplevel();
+            LOCK_SURFACE_SWITCHED.fetch_xor(true, Ordering::AcqRel);
+            self.host.0.set_canvas_in_input_region(toplevel);
+            if super::input::trace_mouse() {
+                tracing::trace!(target: "input::mouse",
+                    "pointer lock: no answer, trying the {}",
+                    if toplevel { "toplevel" } else { "canvas" }
+                );
+            }
+            // Back where it started: neither surface was answered.
+            if !LOCK_SURFACE_SWITCHED.load(Ordering::Acquire) {
+                report_lock_refused();
+            }
         }
 
         // A compositor may decline, and the protocol gives it no way to say so
@@ -5174,14 +5370,7 @@ impl WaylandWindow {
         if let Some(at) = *requested {
             if at.elapsed() > std::time::Duration::from_secs(1) {
                 *requested = None;
-                if !LOCK_REFUSAL_REPORTED.swap(true, Ordering::Relaxed) {
-                    eprintln!(
-                        "[android] wayland: asked the compositor to lock the pointer and it \
-                         never answered with `locked`. The lock is the compositor's decision \
-                         and it may decline; the cursor stays free and camera drags will run \
-                         off the edge of the window."
-                    );
-                }
+                report_lock_refused();
             }
         }
     }
@@ -5192,14 +5381,17 @@ impl WaylandWindow {
 /// on a constrained subsurface and then still lets the physical cursor leave it
 /// (KDE bug 463088), which is why the toplevel is constrained there at all --
 /// and the canvas being cut out of the toplevel's input region is why the
-/// constraint alone was not enough; see `lock_pointer`. Hyprland is here
-/// because it never answers `locked` for a constraint on a subsurface: the
-/// engine's canvas is a `wl_subsurface` (ADR-011) and Hyprland's
-/// pointer-constraints path is toplevel-first, the same gap Godot hit and the
-/// one `hyprwm/Hyprland#16311` exists to close. On the compositors that are
-/// neither, the subsurface is the surface that actually holds pointer focus
-/// over the canvas, and constraining anything else is a lock that is granted
-/// and never activates.
+/// constraint alone was not enough; see `lock_pointer`. Hyprland up to 0.56
+/// never answers `locked` for a constraint on a subsurface, which the engine's
+/// canvas is (ADR-011). On the compositors that are neither, the subsurface is
+/// the surface that actually holds pointer focus over the canvas, and
+/// constraining anything else is a lock that is granted and never activates.
+///
+/// **Hyprland 0.57 is one of those**: `hyprwm/Hyprland#16311` made it look the
+/// constraint up on the pointer's own surface, so the toplevel is now the one
+/// it never answers. The version cannot be read from inside a Flatpak, so
+/// Hyprland starts on the canvas and [`WaylandWindow::lock_wants_the_other_surface`]
+/// moves it when nothing answers. Measured both ways in ADR-060.
 ///
 /// This is also the gate for everything the toplevel lock needed beyond the
 /// constraint itself: the canvas in the input region, recentring the engine's
@@ -5212,17 +5404,14 @@ impl WaylandWindow {
 fn constrain_toplevel() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        match std::env::var("CORDIAL_POINTER_LOCK_SURFACE").as_deref() {
-            Ok("toplevel") => return true,
-            Ok("canvas") => return false,
-            _ => {}
-        }
-        let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().to_ascii_lowercase();
-        let session = std::env::var("XDG_SESSION_DESKTOP").unwrap_or_default().to_ascii_lowercase();
-        let kde = desktop.contains("kde") || desktop.contains("plasma")
-            || session.contains("kde") || session.contains("plasma");
-        kde || on_hyprland()
-    })
+        let var = |name: &str| std::env::var(name).unwrap_or_default();
+        // The decision is shared with Rosemary's host, so the two cannot drift.
+        cordial_window_policy::lock_on_toplevel(
+            &var("CORDIAL_POINTER_LOCK_SURFACE"),
+            &var("XDG_CURRENT_DESKTOP"),
+            &var("XDG_SESSION_DESKTOP"),
+        )
+    }) ^ LOCK_SURFACE_SWITCHED.load(Ordering::Acquire)
 }
 
     fn lock_pointer(&self) {
@@ -5263,8 +5452,8 @@ fn constrain_toplevel() -> bool {
         // event pointer can be acknowledged as locked while the real cursor,
         // which GDK owns, stays free -- and it applies everywhere. Constraining
         // the **toplevel** is the half that is a KWin bug workaround, and it is
-        // now gated to the compositors that need it -- KWin and Hyprland --
-        // instead of imposed on every compositor.
+        // now gated to the compositors that need it -- KWin and Hyprland up to
+        // 0.56 -- instead of imposed on every compositor.
         //
         // `CORDIAL_POINTER_LOCK_SURFACE=toplevel|canvas` overrules the guess,
         // because a compositor list in a binary goes stale and the person
@@ -5308,7 +5497,7 @@ fn constrain_toplevel() -> bool {
             Some(std::time::Instant::now());
         if super::input::trace_mouse() {
             let (x, y) = self.pointer_position();
-            eprintln!("[cordial] pointer lock: requested at ({x}, {y})");
+            tracing::trace!(target: "input::mouse", "pointer lock: requested at ({x}, {y})");
         }
     }
 
@@ -5374,7 +5563,7 @@ fn constrain_toplevel() -> bool {
         super::input::forget_pending_unlocked_delta();
         if super::input::trace_mouse() {
             let how = if centre { " (canvas centre, committed)" } else { "" };
-            eprintln!("[cordial] pointer lock: released, cursor hinted to ({x}, {y}){how}");
+            tracing::trace!(target: "input::mouse", "pointer lock: released, cursor hinted to ({x}, {y}){how}");
         }
     }
 
@@ -5450,6 +5639,17 @@ static LAST_POINTER_BUTTONS: AtomicI32 = AtomicI32::new(0);
 
 /// So a compositor that declines to lock says so once rather than every second.
 static LOCK_REFUSAL_REPORTED: AtomicBool = AtomicBool::new(false);
+
+fn report_lock_refused() {
+    if !LOCK_REFUSAL_REPORTED.swap(true, Ordering::Relaxed) {
+        eprintln!(
+            "[android] wayland: asked the compositor to lock the pointer and it \
+             never answered with `locked`. The lock is the compositor's decision \
+             and it may decline; the cursor stays free and camera drags will run \
+             off the edge of the window."
+        );
+    }
+}
 
 /// `wl_fixed_t` from a float — the inverse of [`fixed_to_f32`], and the only
 /// place this file sends one rather than receiving it.
@@ -5995,23 +6195,13 @@ impl WaylandWindow {
             return;
         }
 
-        // The recording hotkey (ADR-059) is taken the same way, before the
-        // engine hears it. Control or Alt held leaves the chord to the game.
-        if crate::recording::hotkey_event(
-            evdev_key as i32,
-            down,
-            meta & (super::input::META_CTRL_ON | super::input::META_ALT_ON) != 0,
-        ) {
-            return;
-        }
-
         let handle = self.active_handle.load(Ordering::Relaxed);
         let now = self.now_ms();
 
         if super::input::trace_text() {
             // A length, not the character. See `input::trace_text_contents`.
-            eprintln!(
-                "[cordial] wayland key {} keysym={keysym:#x} text={} keycode={:?} focus={:?}",
+            tracing::trace!(target: "input::text",
+                "wayland key {} keysym={keysym:#x} text={} keycode={:?} focus={:?}",
                 if down { "down" } else { "up" },
                 super::input::redacted(
                     std::str::from_utf8(&text_buf[..text_len]).unwrap_or("")
@@ -6823,22 +7013,14 @@ impl WaylandWindow {
         // since nothing else in this process ever runs a `GMainLoop`.
         //
         // The cost is that GTK's responsiveness is bounded by how often
-        // `looper::pump` comes round, currently every 50ms or immediately on
-        // any traffic on the display connection — and the display connection
-        // is exactly where a click on the header bar arrives, so the idle case
-        // is the only one that waits.
+        // `looper::pump` comes round: every 50ms when idle, every 8ms while
+        // focused and recently used, or immediately on any traffic on the
+        // display connection. The display connection is exactly where a click
+        // on the header bar arrives, so only the idle case waits.
         // A live title-bar change, applied here because this is the GTK thread.
         if let Some(choice) = take_pending_title_bar() {
             self.host.0.set_title_bar(choice);
             println!("[cordial] title bar: now {choice:?}");
-        }
-        // The recording marker in the title (ADR-059), set here for the same
-        // reason: this is the GTK thread, and recording starts and stops on others.
-        if let Some(on) = crate::recording::take_indicator_change() {
-            const MARK: &str = " \u{25cf} REC";
-            let window = self.host.0.window();
-            let base = window.title().map(|t| t.trim_end_matches(MARK).to_string()).unwrap_or_default();
-            window.set_title(Some(&if on { format!("{base}{MARK}") } else { base }));
         }
         let pump_started = std::time::Instant::now();
         self.host.0.pump();
@@ -6870,11 +7052,19 @@ impl WaylandWindow {
         // Polled rather than driven by an event, because the engine's own
         // request for a locked centre is a *getter* — `nativeGetMainWindow
         // IsMouseLockedCenter` — with nothing that calls out when it changes.
-        // Once per pump is roughly 20 times a second, which is a JNI call and
-        // an atomic load against a decision a person makes a few times a
-        // minute.
+        // Once per pump is roughly 20 times a second when idle, and as often as
+        // input arrives while the player is using the mouse, which is a JNI
+        // call and an atomic load against a decision a person makes a few times
+        // a minute. `sync_pointer_lock_inner` reuses an answer under 16 ms old.
         self.sync_pointer_lock();
         self.read_display();
+        if !POINTER_LOCK_ACTIVE.load(Ordering::Acquire)
+            && (POINTER_LOCK_REQUESTED.load(Ordering::Acquire)
+                || self.pointer_buttons.load(Ordering::Relaxed) & CAMERA_BUTTONS != 0)
+        {
+            let (x, y) = self.pointer_position();
+            super::input::flush_stale_unlocked_delta(x, y, 8);
+        }
         self.reconcile_pointer_buttons();
     }
 
@@ -6996,6 +7186,27 @@ impl Drop for PumpPhases {
 /// So that a dead connection is described once rather than on every pump tick
 /// for however many ticks happen before the process goes.
 static DISPLAY_ERROR_REPORTED: AtomicBool = AtomicBool::new(false);
+
+/// Whether `libwayland`'s default event queue already holds undispatched events
+/// read off the socket by another consumer on the shared `wl_display` (such as
+/// Mesa Vulkan/EGL WSI on the render thread).
+///
+/// `epoll_wait` only observes unread bytes in the kernel socket, so events
+/// already pulled into userspace via `wl_display_read_events` would otherwise
+/// wait until the looper's idle poll timeout expires.
+pub fn has_pending_events() -> bool {
+    let Some(w) = current() else {
+        return false;
+    };
+    // SAFETY: `w.display` is live for the process's lifetime, and
+    // `prepare_read` / `cancel_read` are thread-safe by libwayland contract.
+    if unsafe { (w.wl.prepare_read)(w.display) } == 0 {
+        unsafe { (w.wl.cancel_read)(w.display) };
+        false
+    } else {
+        true
+    }
+}
 
 pub fn pump_input_events(handle: i64) {
     super::input::note_pump_tick();

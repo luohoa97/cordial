@@ -60,8 +60,8 @@ and the client still reaches `app ready` with no crash.
 
 ## 0002 — trace guest `dlopen`/`dlsym`
 
-Inert unless `CORDIAL_TRACE_DLSYM=1`, matching the existing `CORDIAL_TRACE_DLOPEN`
-convention. It exists because a question about what the engine looks up at runtime
+Inert unless `CORDIAL_LOG=linker::dlsym=trace`, beside `native/shim.cpp`'s
+`linker::dlopen`. It exists because a question about what the engine looks up at runtime
 had been answered by inference twice, and this answers it by observation.
 
 What it established, over three identical runs to `app ready`: the engine makes

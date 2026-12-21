@@ -664,6 +664,7 @@ extern "C" fn vk_acquire_next_image_khr(
     // SAFETY: resolved from the host loader for exactly vkAcquireNextImageKHR.
     let f: Fn_ = unsafe { std::mem::transmute(f) };
     let rc = f(device, swapchain, timeout, semaphore, fence, image_index);
+    crate::android::looper::wake_input_pump_if_pending();
 
     if rc == VK_SUBOPTIMAL_KHR {
         report_suboptimal_acquire();
@@ -721,14 +722,13 @@ extern "C" fn vk_queue_present_khr(queue: *mut c_void, info: *const c_void) -> i
     // Once the present has been forwarded the image belongs to the driver and
     // reading it is a race.
     //
-    // A recording asks the same question every frame it wants one, and for the
-    // same reason this is the place to ask it (`recording`, ADR-059).
-    if super::capture::pending() || crate::recording::frame_due() {
+    if super::capture::pending() {
         take_capture(queue, info);
     }
     // SAFETY: resolved from the host loader for exactly this name.
     let f: extern "C" fn(*mut c_void, *const c_void) -> i32 = unsafe { std::mem::transmute(f) };
     let rc = f(queue, info);
+    crate::android::looper::wake_input_pump_if_pending();
     if rc != VK_SUCCESS {
         report_present_result(rc);
     }
@@ -811,22 +811,7 @@ fn take_capture(queue: *mut c_void, info: *const c_void) {
             >(gpdmp),
         )
     };
-    // The screenshot and the recording both read this present's image, so one
-    // present can serve a harness that asks for a still while recording.
     super::capture::capture(queue as u64, swapchain, image_index, gdpa, gpdmp, phys);
-    if crate::recording::frame_due() {
-        match super::capture::frame_target(queue as u64, swapchain, image_index, gdpa) {
-            Ok(target) => crate::recording::on_frame(queue as u64, target, gdpa, gpdmp, phys),
-            Err(e) => {
-                // Once: this is the engine's present, and a complaint per
-                // frame would bury the run at sixty lines a second.
-                static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-                if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                    println!("[record] cannot read the presented frame: {e}");
-                }
-            }
-        }
-    }
 }
 
 /// The capture for a frame that is never presented: an OpenXR engine hands
@@ -2353,7 +2338,8 @@ extern "C" fn vk_get_physical_device_surface_capabilities_khr(
             // disagrees with the window after a fullscreen toggle, the content
             // is drawn against the wrong rectangle and offsets by the
             // difference — which is what issue #7 looks like on screen.
-            if std::env::var_os("CORDIAL_INSTR").is_some() {
+            static INSTR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if *INSTR.get_or_init(|| std::env::var_os("CORDIAL_INSTR").is_some()) {
                 eprintln!("[instr] surface_caps currentExtent <- geometry() {width}x{height}");
             }
             // Clamped into [minImageExtent, maxImageExtent] on principle —

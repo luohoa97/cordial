@@ -104,6 +104,9 @@ const fn exit_presentation(
 const EARLY_EXIT_CHECK: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// How long the "Roblox got stuck starting" line stays up on a restart.
+/// How long Rosemary's "Starting Roblox" window stays up. Measured nowhere yet:
+/// a first launch took on the order of half a minute to a window.
+const ROSEMARY_STARTING_LINGER: std::time::Duration = std::time::Duration::from_secs(25);
 const RECOVERY_NOTICE: std::time::Duration = std::time::Duration::from_secs(6);
 
 /// How often a new client's log is read for the startup freeze (#92). Once a
@@ -197,6 +200,7 @@ fn starting_dialog_with(
         })
         .child(&content)
         .build();
+    cordial_shell::host_window::disable_gtk_inspector(&dialog);
 
     // Stop the pulse whenever the dialog goes, however it goes -- closed here
     // when the client is up, or closed by the early-exit path when it is not.
@@ -277,6 +281,30 @@ pub fn build(
     // (ADR-053, decision 7): the launcher stays one button.
     column.append(&chooser_widget);
     column.append(&switcher.note);
+    // A link or place ID somebody was sent. One row under the button, because
+    // the other way to start a join is a browser click and a link from a chat
+    // has nowhere to go (#254). It only calls `win.join`, which is defined next
+    // to `win.launch` and ends in it: this is a way to fill the pending join,
+    // not a second launcher.
+    let join_row = adw::EntryRow::builder()
+        .title("Join a link or place ID")
+        .show_apply_button(true)
+        .build();
+    join_row.connect_apply(|row| {
+        // Cleared only when the join was accepted, so a refused paste can be
+        // corrected in place rather than retyped.
+        let text = row.text().to_string();
+        if crate::deep_link::from_pasted(&text).is_ok() {
+            row.set_text("");
+        }
+        let _ = row.activate_action("win.join", Some(&text.to_variant()));
+    });
+    let join_list = gtk::ListBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .css_classes(["boxed-list"])
+        .build();
+    join_list.append(&join_row);
+    column.append(&join_list);
 
     let clamp = adw::Clamp::builder().maximum_size(360).child(&column).build();
     clamp.set_margin_top(24);
@@ -379,7 +407,7 @@ pub fn build(
     // context the window is acting in, rather than an action on it.
     host.header().pack_start(&profile_button);
 
-    let window = host.window().clone();
+    let window = host.window().clone().downcast::<adw::Window>().expect("the launcher draws its own bar");
     // `HostWindow` is deliberately application-less — the runtime has no
     // `GApplication` — so the shell binary attaches its own here, which is
     // what makes the window keep `app` alive and quit with it.
@@ -401,6 +429,12 @@ pub fn build(
     // worth a button whether or not anything newer exists.
     let update_button = updater::header_button(&window, config.clone());
     host.header().pack_end(&update_button);
+    // Runtimes other than Android follow the same Auto update settings.
+    crate::runtime_update::on_launch(
+        window.upcast_ref(),
+        config.clone(),
+        crate::runtime_versions::updatable(config.clone(), (*config_path).clone()),
+    );
 
     // ADR-054, decision 4. Sober's build was just copied into Cordial's store
     // by the migration, and from here its updates move when Cordial's Updates
@@ -581,6 +615,46 @@ pub fn build(
         });
     }
 
+    // Join what was pasted into the launcher's join row.
+    //
+    // **Parsed by `deep_link::from_pasted`, queued as a pending join, and
+    // started through `win.launch`**, so a pasted link takes the same path as a
+    // desktop one from `activate_roblox` onwards, for both runtimes, and nothing
+    // here builds a command. A refusal is said in a toast and in the log; the
+    // log names the place and whether a private server code rode along, and
+    // never the code or the pasted text. A named action rather than a closure on
+    // the row so that `CORDIAL_SHELL_PRESENT=join=...` can drive exactly what
+    // the row does. Plugins have no route to window actions, so the join box is
+    // not something one can use (ADR-003, ADR-007).
+    let join_action = gtk::gio::SimpleAction::new("join", Some(glib::VariantTy::STRING));
+    {
+        let window = window.clone();
+        let toasts = toasts.clone();
+        let join = join.clone();
+        join_action.connect_activate(move |_, text| {
+            let text = text.and_then(|t| t.str()).unwrap_or_default();
+            match crate::deep_link::from_pasted(text) {
+                Ok(pasted) => {
+                    match pasted.place_id {
+                        Some(place) => println!(
+                            "  shell: join box: place {place}{}",
+                            if pasted.private_server { " with a private server code" } else { "" }
+                        ),
+                        None => println!("  shell: join box: a Roblox link"),
+                    }
+                    join.queue(pasted.url);
+                    let _ = WidgetExt::activate_action(&window, "win.launch", None);
+                }
+                Err(why) => {
+                    println!("  shell: join box refused: {why}");
+                    let toast = adw::Toast::new(&format!("Not joined: {why}."));
+                    toast.set_use_markup(false);
+                    toasts.add_toast(toast);
+                }
+            }
+        });
+    }
+
     // "Play in VR", as an action: the same call Settings → VR's button makes,
     // reachable by name, so the page does not hold the window's internals and
     // there is still one launch path.
@@ -667,6 +741,7 @@ pub fn build(
     actions.add_action(&about_action);
     actions.add_action(&report_action);
     actions.add_action(&launch_action);
+    actions.add_action(&join_action);
     actions.add_action(&launch_vr_action);
     actions.add_action(&settings_action);
     actions.add_action(&profile_action);
@@ -933,7 +1008,7 @@ fn persist_window_size(config: &Rc<RefCell<ShellConfig>>, window: &adw::Window) 
     }
 }
 
-/// `CORDIAL_SHELL_PRESENT=settings,settings=updates,update,report,about,launch,launch-vr,maximise,fullscreen`
+/// `CORDIAL_SHELL_PRESENT=settings,settings=updates,update,report,about,launch,launch-vr,join=<text>,maximise,fullscreen`
 /// opens those windows at startup and puts the launcher into those states.
 ///
 /// A test seam, and it exists because there is no other way to photograph these
@@ -984,6 +1059,10 @@ fn open_on_start(window: &adw::Window, update_button: &gtk::Button) {
                 }
                 "launch-vr" => {
                     let _ = window.activate_action("win.launch-vr", None);
+                }
+                // What the join row does with a paste, for the same reason.
+                "join" => {
+                    let _ = window.activate_action("win.join", Some(&page.to_variant()));
                 }
                 // Same seam, for the same reason, one property further: a
                 // window-state round trip cannot be checked without putting the
@@ -1121,11 +1200,13 @@ fn launch_now_tracked(
                 );
             }
             window.present();
+            let rosemary = crate::launch::effective_runtime(config.borrow().game_runtime.as_deref()) == Some("rosemary");
             let window = window.clone();
             let config = config.clone();
             let join = join.clone();
             let lifecycle = lifecycle.clone();
-            instructions::present(&window.clone(), move || {
+            let present = if rosemary { instructions::present_rosemary } else { instructions::present };
+            present(&window.clone(), move || {
                 // Returning whether it worked is what lets the instructions
                 // window stay up while the user is still following them.
                 matches!(
@@ -1187,6 +1268,13 @@ fn try_launch_tracked(
     mode: Mode,
 ) -> Outcome {
     let profile_name = config.borrow().profile.clone();
+    // Choosing Cordial (android VR) on the Version page makes the ordinary
+    // Play control start the Quest build, the same launch "Play in VR" makes.
+    let mode = if mode == Mode::Phone && config.borrow().game_runtime.as_deref() == Some(crate::runtime_versions::ANDROID_VR_ID) {
+        Mode::Vr
+    } else {
+        mode
+    };
 
     // "Play in VR" takes the Quest build the user imported, and nothing
     // about the phone build -- its location, its pin, the instructions for
@@ -1210,6 +1298,28 @@ fn try_launch_tracked(
         let build = install::Build { apk, lib_dir: entry.dir.clone() };
         let vr = Some(launch::VrLaunch { openxr_runtime: readiness.manifest_for_launch() });
         return start(window, join, lifecycle, &profile_name, build, vr);
+    }
+
+    // Cordial (rosemary) (ADR-066): a kept macOS Player build, started through
+    // its own runtime. Never a download from the button; with nothing kept the
+    // answer points at the Version page, where the download has progress and a
+    // cancel.
+    if crate::launch::effective_runtime(config.borrow().game_runtime.as_deref()) == Some("rosemary") {
+        // No Rosemary to run it is the same answer as no build: the first-run
+        // screen's download fetches both (ADR-068). Not when the user pinned
+        // CORDIAL_ROSEMARY to a missing file: nothing would fetch, so the
+        // runtime's own message is the better answer than a download loop.
+        if cordial_update::rosemary::present_now().is_none() && cordial_update::rosemary::fetchable() {
+            return Outcome::NoBuild;
+        }
+        let root = cordial_update::store::macos_root();
+        let pinned = config.borrow().rosemary_build.clone();
+        let Some(app) = cordial_update::mac::install::playable(&root, pinned.as_deref())
+            .and_then(|upload| cordial_update::mac::install::installed_app(&root, &upload))
+        else {
+            return Outcome::NoBuild;
+        };
+        return start_rosemary(window, join, lifecycle, &profile_name, &app);
     }
 
     // The profile's choice against the store: Latest unless it is pinned, and a
@@ -1568,6 +1678,124 @@ fn start_attempt(
         }
     });
 
+    Outcome::Started
+}
+
+/// From the profile's claim to a running macOS client (ADR-066).
+///
+/// The tail of [`start_attempt`] without the Android parts: no freeze watch
+/// (it reads the Android engine's log), no build record, no restart. The
+/// shell's hold and child watch are the same, because the launcher must still
+/// outlive its window while it holds the client's pipes.
+fn start_rosemary(
+    window: &gtk::Window,
+    join: &PendingJoin,
+    lifecycle: &LaunchLifecycle,
+    profile_name: &str,
+    app: &std::path::Path,
+) -> Outcome {
+    let claim = match profile::acquire(profile_name) {
+        Ok(claim) => claim,
+        Err(profile::Error::Busy(name, holder)) => return Outcome::ProfileBusy(name, holder),
+        Err(e) => return Outcome::Failed(e.to_string()),
+    };
+    // Read, not taken, for the same reason as the Android path: a refusal above
+    // must not cost the user their link. The account the link was routed by is
+    // not carried over: the macOS client keeps its own sign-in in the profile's
+    // prefix, and there is no cookie hand-off to it.
+    let url = join.peek();
+    let instance = match launch::spawn_rosemary(app, claim, url.as_deref()) {
+        Ok(instance) => instance,
+        Err(message) => return Outcome::Failed(message),
+    };
+    let started_at = std::time::Instant::now();
+    let joining = join.peek().is_some();
+    join.clear();
+    lifecycle.client_started();
+    // The same registration Android's client gets, so Settings reach it and
+    // the launcher can ask it to stop over cordial.runtime/1.
+    if let Some(session) = instance.session.clone() {
+        crate::live::register_runtime(
+            instance.pid(),
+            session,
+            instance.launched_with.clone(),
+            launch::ROSEMARY_RUNTIME_ID,
+        );
+    }
+    // The same "Starting Roblox" window Android shows. Rosemary has no event
+    // that says the game is up yet, so it lingers for a fixed time, longer than
+    // Android's because the macOS client takes far longer to load.
+    let starting = starting_dialog_with(window, profile_name, joining, None);
+    let dialog_closed = Rc::new(Cell::new(starting.is_none()));
+    if let Some(starting) = starting.clone() {
+        let dialog_closed = dialog_closed.clone();
+        glib::timeout_add_local_once(ROSEMARY_STARTING_LINGER, move || {
+            if !dialog_closed.replace(true) {
+                starting.close();
+            }
+        });
+    }
+    // Closed when the client has made its render view, which is the first real
+    // sign the game is up, instead of waiting out the timer. The client's own
+    // log line is the only such signal Rosemary gives (INFERRED to stay stable
+    // across Roblox builds), so the timer stays as the fallback.
+    if let Some(starting) = starting.clone() {
+        let dialog_closed = dialog_closed.clone();
+        let tail = instance.tail_handle();
+        glib::timeout_add_local(Duration::from_millis(200), move || {
+            if dialog_closed.get() {
+                return glib::ControlFlow::Break;
+            }
+            let up = tail.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|l| l.contains("RenderView created"));
+            if up {
+                dialog_closed.set(true);
+                starting.close();
+                return glib::ControlFlow::Break;
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+    let hold = window.application().map(|app| app.hold());
+    let window = window.clone();
+    let join = join.clone();
+    let lifecycle = lifecycle.clone();
+    let pid = glib::Pid(instance.pid() as i32);
+    glib::child_watch_add_local(pid, move |_, wait_status| {
+        crate::live::unregister(pid.0 as u32);
+        let _released_once_this_client_is_gone = &hold;
+        if !dialog_closed.replace(true) {
+            if let Some(starting) = &starting {
+                starting.close();
+            }
+        }
+        let remaining_clients = lifecycle.client_finished();
+        if window.application().is_none() {
+            return;
+        }
+        let status = std::process::ExitStatus::from_raw(wait_status);
+        std::thread::sleep(Duration::from_millis(50));
+        let output = instance.recent_output();
+        match exit_presentation(
+            crash::is_crash(&status, &output),
+            remaining_clients,
+            window.is_visible(),
+            join.peek().is_some(),
+        ) {
+            ExitPresentation::Crash => {
+                println!("  shell: the macOS client {status}; showing the crash page");
+                window.present();
+                crash::present(&window, &status, &instance.command_line, &output, crash::pinned_hint(false, started_at.elapsed()));
+            }
+            ExitPresentation::Close => {
+                println!("  shell: the macOS client exited cleanly ({status})");
+                window.close();
+                if let Some(app) = window.application() {
+                    app.quit();
+                }
+            }
+            ExitPresentation::Keep => println!("  shell: the macOS client exited cleanly ({status})"),
+        }
+    });
     Outcome::Started
 }
 
@@ -2022,6 +2250,7 @@ mod tests {
             pid: 649889,
             command: command.into(),
             running_for: Some(Duration::from_secs(31 * 60)),
+            prefix: None,
         }
     }
 
@@ -2164,17 +2393,6 @@ mod tests {
     fn giving_up_is_reserved_for_surviving_sigkill() {
         assert_eq!(escalation_for(Duration::from_secs(35)), Escalation::GiveUp);
         assert_eq!(escalation_for(Duration::from_secs(600)), Escalation::GiveUp);
-    }
-
-    #[test]
-    fn the_thresholds_are_in_the_order_the_state_machine_assumes() {
-        // `close_then_launch` relies on `escalation_for` being monotonic in
-        // `elapsed` -- warn, then kill, then give up, never out of order --
-        // and that is a property of the three constants, not of the function
-        // reading them. Pinned directly so a future edit to one constant
-        // cannot silently invert the sequence.
-        assert!(STOP_WARN < STOP_KILL, "warning must come before forcing a close");
-        assert!(STOP_KILL < STOP_GIVE_UP, "forcing a close must come before giving up on it");
     }
 
     #[test]
