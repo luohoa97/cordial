@@ -292,15 +292,8 @@ pub struct Surface<'a> {
     pub rows_of_blocks: usize,
 }
 
-pub fn decode_region(
-    format: EtcFormat,
-    src: &Surface<'_>,
-    width: usize,
-    height: usize,
-    dst: &mut [u8],
-) -> Result<(), String> {
-    let bb = format.block_bytes();
-    let tb = format.texel_bytes();
+/// The region's size in blocks, once the source is known to hold all of it.
+fn check_source(format: EtcFormat, src: &Surface<'_>, width: usize, height: usize) -> Result<(usize, usize), String> {
     let bw = width.div_ceil(4);
     let bh = height.div_ceil(4);
     if bw > src.row_blocks || bh > src.rows_of_blocks {
@@ -309,10 +302,65 @@ pub fn decode_region(
             src.row_blocks, src.rows_of_blocks
         ));
     }
-    let need = ((bh - 1) * src.row_blocks + bw) * bb;
+    let need = ((bh - 1) * src.row_blocks + bw) * format.block_bytes();
     if src.data.len() < need {
         return Err(format!("source has {} bytes, region needs {need}", src.data.len()));
     }
+    Ok((bw, bh))
+}
+
+/// Re-encode a region of ETC2 as BC1 (`Rgb8`, `Rgb8A1`) or BC3 (`Rgba8`),
+/// `width.div_ceil(4)` blocks to a row with no padding. The blocks are the
+/// same size as the source's and cover the same 4x4 texels, so a partial block
+/// at a small mip is re-encoded whole, as the driver expects. EAC is not
+/// handled: BC4 and BC5 hold 8 bits where EAC holds 11.
+pub fn transcode_region(
+    format: EtcFormat,
+    src: &Surface<'_>,
+    width: usize,
+    height: usize,
+    dst: &mut [u8],
+) -> Result<(), String> {
+    use super::bc_encode::{bc1, bc4};
+    let (bw, bh) = check_source(format, src, width, height)?;
+    let bb = format.block_bytes();
+    if dst.len() < bw * bh * bb {
+        return Err(format!("destination has {} bytes, region needs {}", dst.len(), bw * bh * bb));
+    }
+    let mut px = [[0u8; 4]; 16];
+    for by in 0..bh {
+        for bx in 0..bw {
+            let s = &src.data[(by * src.row_blocks + bx) * bb..][..bb];
+            let d = &mut dst[(by * bw + bx) * bb..][..bb];
+            match format {
+                EtcFormat::Rgb8 | EtcFormat::Rgb8A1 => {
+                    let punch = format == EtcFormat::Rgb8A1;
+                    decode_etc2_rgb(s, punch, &mut px);
+                    d.copy_from_slice(&bc1(&px, punch));
+                }
+                EtcFormat::Rgba8 => {
+                    decode_etc2_rgb(&s[8..16], false, &mut px);
+                    decode_eac_alpha(&s[0..8], &mut px);
+                    d[0..8].copy_from_slice(&bc4(&px.map(|p| p[3])));
+                    d[8..16].copy_from_slice(&bc1(&px, false));
+                }
+                _ => return Err(format!("{format:?} is not re-encoded as BC")),
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn decode_region(
+    format: EtcFormat,
+    src: &Surface<'_>,
+    width: usize,
+    height: usize,
+    dst: &mut [u8],
+) -> Result<(), String> {
+    let (bw, bh) = check_source(format, src, width, height)?;
+    let bb = format.block_bytes();
+    let tb = format.texel_bytes();
     if dst.len() < width * height * tb {
         return Err(format!("destination has {} bytes, region needs {}", dst.len(), width * height * tb));
     }
