@@ -109,7 +109,7 @@ join, engine VRAM from `fdinfo`:
 
 | | Runs | Peak VRAM |
 |---|---|---|
-| BC (default now) | 4 | 314, 315, 326, 335 MiB |
+| BC | 4 | 314, 315, 326, 335 MiB |
 | RGBA8 (`CORDIAL_NO_ETC_BC=1`) | 3 | 375, 392, 422 MiB |
 | RADV `vk_require_etc2` | 2 | 371, 456 MiB |
 
@@ -124,9 +124,17 @@ At the first 64 MiB-of-RGBA8 mark the ETC2 images held 8 to 9 MiB as BC.
 Converting them took 54 to 89 ms for 21 to 27 Mtexels, against 28 to 55 ms
 for 27 to 36 Mtexels decoded to RGBA8: about twice the CPU time.
 
-`CORDIAL_NO_ETC_BC=1` restores RGBA8 decoding. The client logs which one is
-in use, and logs the live emulated texture size each time it passes another
-64 MiB of RGBA8.
+**BC is automatic only below 7 GiB of device-local memory.** Twice the CPU
+time while textures load buys nothing on a card with memory to spare, and the
+CPU path is already this project's main source of stutter. The cards it is
+for are 2 to 6 GB; an 8 GB card reports a heap a little under 8 GiB and stays
+on RGBA8. An unknown size counts as small. `CORDIAL_FORCE_ETC_BC=1` and
+`CORDIAL_NO_ETC_BC=1` override it, `NO` winning, like the emulation switches.
+The client logs which one is in use and why (`ETC2 textures are decoded to
+RGBA8 (16368 MiB of video memory, BC below 7168 MiB)` on the RX 6800 XT), and
+logs the live emulated texture size each time it passes another 64 MiB of
+RGBA8. The 7 GiB line is a judgement, not a measurement: no card under it has
+run this code.
 
 **AMD keeps RADV's own emulation by default.** It holds both the ETC2 data
 and a decoded copy, so BC would save more there, but it decodes on the GPU and

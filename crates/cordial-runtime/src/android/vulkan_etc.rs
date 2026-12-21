@@ -118,11 +118,41 @@ fn etc_format_on(format: u32, bc: bool) -> Option<(EtcFormat, u32, &'static str)
     Some((kind, bc.then(|| bc_format(format)).flatten().unwrap_or(sub), name))
 }
 
-/// `CORDIAL_NO_ETC_BC=1`: decode ETC2 to RGBA8 as before, even where the
-/// driver could hold it as BC. The control for issue #292's measurements.
-fn bc_disabled() -> bool {
-    static OFF: OnceLock<bool> = OnceLock::new();
-    *OFF.get_or_init(|| std::env::var_os("CORDIAL_NO_ETC_BC").is_some_and(|v| v != "0"))
+fn env_on(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|v| v != "0")
+}
+
+/// Below this much device-local memory, ETC2 is re-encoded as BC by default.
+///
+/// BC costs about twice the CPU time of RGBA8 while textures load (ADR-049),
+/// and on a card with memory to spare that buys nothing. The cards it is for
+/// are 2 to 6 GB; 7 GiB keeps every 8 GB card, which reports a heap a little
+/// under 8 GiB, on the faster path.
+const BC_BELOW_VRAM: u64 = 7 << 30;
+
+/// Whether to re-encode as BC on a device that emulates ETC2 and has BC.
+/// `CORDIAL_NO_ETC_BC` wins over `CORDIAL_FORCE_ETC_BC`, as the emulation
+/// switches do; with neither, it follows the size of video memory, and an
+/// unknown size counts as small, because running out is the worse failure.
+fn bc_wanted(vram: Option<u64>, force: bool, off: bool) -> bool {
+    !off && (force || vram.is_none_or(|v| v < BC_BELOW_VRAM))
+}
+
+/// The largest device-local heap, which is the card's own memory on a
+/// discrete GPU and the carve-out on an integrated one.
+fn device_local_bytes(pd: *mut c_void) -> Option<u64> {
+    let f: extern "C" fn(*mut c_void, *mut c_void) =
+        as_fn(super::vulkan::host_instance_proc(c"vkGetPhysicalDeviceMemoryProperties") as usize)?;
+    // VkPhysicalDeviceMemoryProperties: 32 eight-byte memory types after the
+    // count, then the heap count at 260 and sixteen 16-byte heaps from 264.
+    let mut raw = [0u8; 520];
+    f(pd, raw.as_mut_ptr() as *mut c_void);
+    let heaps = (rd::<u32>(raw.as_ptr() as *const c_void, 260) as usize).min(16);
+    let base = raw.as_ptr() as *const c_void;
+    (0..heaps)
+        .filter(|i| rd::<u32>(base, 264 + i * 16 + 8) & 1 != 0) // VK_MEMORY_HEAP_DEVICE_LOCAL_BIT
+        .map(|i| rd::<u64>(base, 264 + i * 16))
+        .max()
 }
 
 fn rd<T: Copy>(base: *const c_void, offset: usize) -> T {
@@ -313,7 +343,9 @@ fn decide(pd: *mut c_void) -> (bool, bool) {
     let decision = match host_features(pd) {
         Some(f) => {
             let e = should_emulate(f[FEATURE_ETC2] != 0, forced());
-            let bc = e && f[FEATURE_BC] != 0 && !bc_disabled();
+            let vram = if e { device_local_bytes(pd) } else { None };
+            let (force_bc, no_bc) = (env_on("CORDIAL_FORCE_ETC_BC"), env_on("CORDIAL_NO_ETC_BC"));
+            let bc = e && f[FEATURE_BC] != 0 && bc_wanted(vram, force_bc, no_bc);
             trace(format_args!(
                 "physical device {pd:p}: host textureCompressionETC2={} ASTC_LDR={} BC={}; {}",
                 f[FEATURE_ETC2],
@@ -327,16 +359,22 @@ fn decide(pd: *mut c_void) -> (bool, bool) {
             ));
             static SAID: std::sync::Once = std::sync::Once::new();
             if e {
-                SAID.call_once(|| println!(
-                    "[android] vulkan-etc: ETC2 textures are {}",
-                    if bc {
-                        "re-encoded as BC1/BC3 (CORDIAL_NO_ETC_BC=1 decodes to RGBA8 instead)"
-                    } else if f[FEATURE_BC] == 0 {
-                        "decoded to RGBA8 (the driver has no BC)"
-                    } else {
-                        "decoded to RGBA8 (CORDIAL_NO_ETC_BC is set)"
-                    }
-                ));
+                let mib = vram.map_or("unknown".to_string(), |v| format!("{} MiB", v >> 20));
+                let why = if f[FEATURE_BC] == 0 {
+                    "the driver has no BC".to_string()
+                } else if no_bc {
+                    "CORDIAL_NO_ETC_BC is set".to_string()
+                } else if force_bc {
+                    "CORDIAL_FORCE_ETC_BC is set".to_string()
+                } else {
+                    format!("{mib} of video memory, BC below {} MiB", BC_BELOW_VRAM >> 20)
+                };
+                SAID.call_once(|| {
+                    println!(
+                        "[android] vulkan-etc: ETC2 textures are {} ({why})",
+                        if bc { "re-encoded as BC1/BC3" } else { "decoded to RGBA8" }
+                    )
+                });
             }
             if e && f[FEATURE_ETC2] != 0 {
                 println!(
@@ -2234,6 +2272,19 @@ mod tests {
         let given = unsafe { std::slice::from_raw_parts(given, FEATURE_COUNT) };
         assert_eq!((given[FEATURE_ETC2], given[FEATURE_BC]), (0, 1));
         assert_eq!((features[FEATURE_ETC2], features[FEATURE_BC]), (1, 0), "no write to the caller's array");
+    }
+
+    #[test]
+    fn bc_is_automatic_below_seven_gib_and_both_switches_override() {
+        let gib = |g: u64| Some(g << 30);
+        assert!(bc_wanted(gib(2), false, false));
+        assert!(bc_wanted(gib(6), false, false));
+        assert!(!bc_wanted(Some((8 << 30) - (16 << 20)), false, false), "an 8 GB card's heap is under 8 GiB");
+        assert!(!bc_wanted(gib(16), false, false));
+        assert!(bc_wanted(None, false, false), "unknown size counts as small");
+        assert!(bc_wanted(gib(16), true, false));
+        assert!(!bc_wanted(gib(2), false, true));
+        assert!(!bc_wanted(gib(2), true, true), "NO wins over FORCE");
     }
 
     #[test]

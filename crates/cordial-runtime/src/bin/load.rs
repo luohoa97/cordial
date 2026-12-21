@@ -233,7 +233,10 @@ env:
   CORDIAL_NO_ETC_BC=1                where ETC2 is decoded on the CPU, decode it
                                      to RGBA8 instead of re-encoding it as
                                      BC1/BC3, at 4 to 8 times the video memory.
-                                     The control for issue #292
+                                     BC is the default below 7 GiB of video
+                                     memory only. Same ADR
+  CORDIAL_FORCE_ETC_BC=1             re-encode as BC1/BC3 whatever the video
+                                     memory; CORDIAL_NO_ETC_BC wins if both set
   CORDIAL_NO_GPU_ETC2=1             do not set vk_require_etc2=true for Mesa
                                      RADV GPU-side ETC2 compute decoding
   CORDIAL_FORCE_GPU_VENDOR=0x10de[@550.163.01]
