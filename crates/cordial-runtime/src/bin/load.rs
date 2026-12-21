@@ -1991,7 +1991,7 @@ fn main() -> ExitCode {
     // Landing, because it asks these mirrors and they said user 0. See
     // `cordial_runtime::identity` and docs/design/sign-in.md §9.
     cordial_runtime::identity::listen();
-    cordial_runtime::identity::restore();
+    let signed_in_at_start = cordial_runtime::identity::restore();
 
     // Started this early, before `JNI_OnLoad`, so the AT-SPI bus connection
     // (a D-Bus round trip) has as much time as possible to finish before the
@@ -4704,6 +4704,10 @@ fn main() -> ExitCode {
                                                         extra.map_or(String::new(), |e| format!(" and Home + {e} ms")),
                                                         if post_gate { ", then the engine's first render step" } else { "" }
                                                     );
+                                                    let wait_for_home = cordial_runtime::post_gate::waits_for_home(
+                                                        signed_in_at_start,
+                                                        opt.join_url.is_some(),
+                                                    );
                                                     let logs_dir = cordial_runtime::profile::engine_data().join("files/appData/logs");
                                                     let _ = std::thread::Builder::new().name("cordial-late-post".into()).spawn(move || {
                                                         std::thread::sleep(std::time::Duration::from_millis(ms));
@@ -4733,6 +4737,8 @@ fn main() -> ExitCode {
                                                         if post_gate {
                                                             if linker::game_activity::flags_failed() == 0 {
                                                                 tracing::debug!(target: "startup", "post gate: not needed, the engine loaded its flags itself");
+                                                            } else if wait_for_home {
+                                                                cordial_runtime::post_gate::hold_for_home(&logs_dir);
                                                             } else {
                                                                 cordial_runtime::post_gate::hold(&logs_dir);
                                                             }

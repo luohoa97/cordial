@@ -83,5 +83,4 @@ titlebar, web view), **S** session track (PR 182, ADR-070), **NEW** proposed.
 - `rosemary-shell-handoff.md` items 1 to 4 are built (`50d63ef`); the doc still reads as a spec.
 - `cordial-update/src/mac/mod.rs:8` says the signature check is incomplete; ADR-066 says it is complete.
 - ADR-050 and ADR-039 are partly overtaken by ADR-066 without saying so.
-- PR 145 also claims ADR-066; the numbers will collide.
 - HANDOFF, TASKS, CHANGELOG and README never mention Rosemary.
