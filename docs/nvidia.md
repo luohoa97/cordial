@@ -39,8 +39,12 @@ loaded, so a laptop that renders on its Intel or AMD chip is left alone
   whether `nvidia-drm` has `modeset` on ([details](doctor.md#nvidia-lines)).
 - **Adds a hint to the crash page** when the game stops after any of the above,
   or after `RBXCRASH: OutOfMemory`, on an NVIDIA GPU.
+- **Turns off WebKit's compositing mode for web windows** when the display is on
+  an NVIDIA GPU, because the sign-in check's "Press and hold" button drew but
+  ignored presses without it ([#293](https://github.com/luohoa97/cordial/issues/293)).
+  Set `WEBKIT_DISABLE_COMPOSITING_MODE=0` to keep compositing on.
 
-It does not switch renderer, window system or GPU for you.
+It does not switch the game's renderer, window system or GPU for you.
 
 ## Problems and what to try
 
@@ -51,6 +55,7 @@ It does not switch renderer, window system or GPU for you.
 | Window will not appear, or the compositor drops it (Wayland) | `CORDIAL_X11=1` for the game. The cost: the embedded web windows do not attach on X11 |
 | No NVIDIA GPU found, or the integrated one is used and it runs slowly (Flatpak) | The sandbox's driver does not match yours, see [Flatpak](#flatpak) |
 | `RBXCRASH: OutOfMemoryGraphics` some minutes into a big place | See [Out of graphics memory](#out-of-graphics-memory) |
+| Sign-in check's "Press and hold" fills, then starts again | Not an NVIDIA problem: the check's service rejects this web view on any GPU. Use **Quick Sign-in** instead |
 
 ### Drivers
 

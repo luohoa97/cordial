@@ -221,6 +221,24 @@ fn main() -> libadwaita::glib::ExitCode {
     if command_line.fullscreen {
         std::env::set_var("CORDIAL_FULLSCREEN", "1");
     }
+    // On NVIDIA's driver the sign-in check's press-and-hold button (#293)
+    // drew but took no presses, on KDE Wayland with 620.73.04. Disabling
+    // WebKit's compositing mode made it respond; `WEBKIT_DISABLE_DMABUF_RENDERER`
+    // did not. The variable itself rather than `hardware-acceleration-policy`
+    // because the variable is what was measured, and with it set the policy
+    // still reads `ALWAYS`, so the two are not shown to be one switch. Set
+    // here, before WebKit or any thread exists, and never over a value the
+    // user chose: WebKit treats `0` as "keep compositing", so
+    // `WEBKIT_DISABLE_COMPOSITING_MODE=0` is the opt-out. Not measured on any
+    // other driver. The check then looping after the bar fills is a separate
+    // rejection by the challenge's own backend, seen on AMD under Sober too
+    // (Sober #2282), and is not something this switch touches.
+    if std::env::var_os("WEBKIT_DISABLE_COMPOSITING_MODE").is_none()
+        && cordial_shell::nvidia::drives_the_display()
+    {
+        std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
+        eprintln!("shell: the display is on an NVIDIA GPU, so web windows draw without WebKit's compositing mode (#293)");
+    }
     let instance = command_line.is_instance();
     cli::install(command_line);
 

@@ -15,6 +15,12 @@ the other GPU, and a workaround applied there is applied to the wrong hardware.
 The one place the module is read is where the question is about the module, the
 Flatpak's matching userspace driver.
 
+The launcher's web windows are the one exception to the vendor-id gate,
+because they draw on the desktop's GPU and Cordial picks no Vulkan device for
+them. Turning off WebKit's compositing mode there (#293) is gated on the boot
+VGA device being NVIDIA's (`nvidia::drives_the_display`), which a hybrid
+laptop's integrated chip still answers, so the rule above holds in spirit.
+
 What is built on that gate:
 
 - an identity line for the device the engine builds its logical device on,

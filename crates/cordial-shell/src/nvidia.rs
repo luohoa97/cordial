@@ -360,6 +360,20 @@ pub fn host_driver_version() -> Option<String> {
     parse_kernel_module_version(text.trim())
 }
 
+/// Whether the GPU the firmware put the display on (`boot_vga` = 1) is
+/// NVIDIA's. The launcher's web windows draw on the desktop's GPU, not on the
+/// Vulkan device the game picks, so ADR-046's vendor-id gate has nothing to
+/// read there; this is the nearest equivalent. A two-GPU laptop boots on its
+/// integrated chip and reads `false`, which is the point.
+pub fn drives_the_display() -> bool {
+    let Ok(entries) = std::fs::read_dir("/sys/class/drm") else { return false };
+    entries.flatten().any(|entry| {
+        let dev = entry.path().join("device");
+        let read = |f: &str| std::fs::read_to_string(dev.join(f)).unwrap_or_default();
+        read("boot_vga").trim() == "1" && read("vendor").trim().eq_ignore_ascii_case("0x10de")
+    })
+}
+
 /// Where the kernel exposes whether `nvidia-drm` was loaded with `modeset=1`.
 /// `Y` or `N` on current kernels; `1` and `0` are accepted too, since the
 /// parameter is a boolean and older text has been seen written either way.
