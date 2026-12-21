@@ -1203,7 +1203,11 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             // which ever drew a frame properly can reach it, and it says so in
             // the log when it fires -- so a run that needed it is never
             // mistaken for one that did not.
-            if std::env::var_os("CORDIAL_RECOVERY_DEBUG").is_some()
+            // Cached: this is evaluated on every pump iteration, millions a
+            // second, and an uncached `var_os` is a scan of the environment
+            // under its lock each time.
+            static RECOVERY_DEBUG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if *RECOVERY_DEBUG.get_or_init(|| std::env::var_os("CORDIAL_RECOVERY_DEBUG").is_some())
                 && stall_since.elapsed().as_millis() % 5000 < 40
             {
                 println!(

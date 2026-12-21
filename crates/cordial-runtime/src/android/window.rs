@@ -958,10 +958,16 @@ impl HostWindow {
             .unwrap_or_else(|e| e.into_inner())
             .buttons;
 
-        let no_drag_lock = std::env::var_os("CORDIAL_NO_DRAG_LOCK").is_some();
-        let force = std::env::var_os("CORDIAL_FORCE_POINTER_LOCK").is_some();
+        // Read once: this runs twice per input pump, and `var_os` scans the
+        // whole environment under its lock each time. `wayland.rs` caches the
+        // same three.
+        static SWITCHES: std::sync::OnceLock<(bool, bool, bool)> = std::sync::OnceLock::new();
+        let &(no_drag_lock, force, no_pointer_lock) = SWITCHES.get_or_init(|| {
+            let on = |name| std::env::var_os(name).is_some();
+            (on("CORDIAL_NO_DRAG_LOCK"), on("CORDIAL_FORCE_POINTER_LOCK"), on("CORDIAL_NO_POINTER_LOCK"))
+        });
 
-        if std::env::var_os("CORDIAL_NO_POINTER_LOCK").is_some() {
+        if no_pointer_lock {
             self.release_pointer_lock();
             return;
         }
