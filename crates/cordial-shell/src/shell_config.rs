@@ -659,6 +659,16 @@ pub struct ShellConfig {
     /// somebody has since edited would be the wrong failure to introduce.
     #[serde(default)]
     pub vkbasalt: bool,
+    /// A program to start the client behind, as typed (`prime-run`,
+    /// `gamemoderun`, `obs-gamecapture -v`). Split into words and passed to
+    /// `Command::arg`, never to a shell; see `launch_wrapper`. Empty is no
+    /// wrapper.
+    #[serde(default)]
+    pub launch_wrapper: String,
+    /// `NAME=value` words added to the client's environment, as typed. The
+    /// names Cordial sets for correctness are refused (`launch_wrapper`).
+    #[serde(default)]
+    pub launch_env: String,
     /// The accelerator that toggles fullscreen, in GTK's own syntax.
     ///
     /// Configurable rather than hardcoded because F11 is not reachable on every
@@ -764,6 +774,8 @@ impl Default for ShellConfig {
             carry_launch_ticket: false,
             mangohud: false,
             vkbasalt: false,
+            launch_wrapper: String::new(),
+            launch_env: String::new(),
             fullscreen_accel: default_fullscreen_accel(),
             marketplace_index_dir: None,
             vr_openxr_runtime: None,

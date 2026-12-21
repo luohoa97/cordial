@@ -257,6 +257,8 @@ Flatpak extension, the generated config's path and its toggle key are all in
 MangoHud's Vulkan layer is installed. Install routes and what it shows:
 [`docs/mangohud.md`](docs/mangohud.md).
 
+**A launch wrapper** such as `prime-run` or `obs-gamecapture`, and your own environment variables, are in Settings, General, Launch command: [`docs/launch-wrapper.md`](docs/launch-wrapper.md).
+
 **PartyDeck and gamescope.** Several windows side by side, one profile each,
 started with `cordial --profile P1 --play`: [`docs/partydeck.md`](docs/partydeck.md).
 
