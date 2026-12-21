@@ -528,7 +528,7 @@ The order matters, because the first step usually ends it.
 First, inventory. Run a real session and read the thread names — either from
 `/proc/<pid>/task/*/comm` directly, or from `CORDIAL_INSTR=1`, whose poll census
 already prints each polling thread's name beside its tid, or from
-`CORDIAL_TRACE_THREADS=1` for creation. **If no thread is named anything the table
+`CORDIAL_LOG=linker::threads=trace` for creation. **If no thread is named anything the table
 would match, stop.**
 
 Second, establish that the bad pairing actually happens. Sample which CPU each

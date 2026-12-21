@@ -94,6 +94,7 @@
 #include "aaudio.h"
 #include "aaudio_input_callback.h"
 #include "pipewire_backend.h"
+#include "cordial_log.h"
 
 #include <memory>
 #include <mutex>
@@ -380,7 +381,7 @@ struct Stream {
     /// counts what Cordial can honestly see, which is not what Android counts.
     std::atomic<int32_t> xruns{0};
 
-    // CORDIAL_TRACE_AUDIO=1 bookkeeping only. Output callbacks and each input
+    // `audio` trace bookkeeping only. Output callbacks and each input
     // delivery shape have one owner thread. Lifecycle joins callback input
     // before resetting these fields, so plain members remain sufficient.
     uint64_t trace_cycles = 0;
@@ -437,9 +438,10 @@ const char* format_name(aaudio_format_t f) {
     }
 }
 
-/// `CORDIAL_TRACE_AUDIO=1` only. Off, this is one relaxed bool load per cycle.
+/// `CORDIAL_LOG=audio=trace` only. Off, this is one bool load per cycle: the
+/// filter is asked once, on the first callback, which is after `main`.
 bool trace_audio_enabled() {
-    static const bool enabled = std::getenv("CORDIAL_TRACE_AUDIO") != nullptr;
+    static const bool enabled = cordial_log_enabled(CORDIAL_LOG_TRACE, "audio");
     return enabled;
 }
 
@@ -501,10 +503,10 @@ float buffer_peak(const void* data, uint32_t frames, uint32_t channels, uint32_t
 ///
 /// **Realtime.** With the trace off this is two relaxed atomic stores and the
 /// engine's own callback: no lock, no allocation, no log. With
-/// `CORDIAL_TRACE_AUDIO=1` it also scans the buffer for a peak and prints a
+/// `CORDIAL_LOG=audio=trace` it also scans the buffer for a peak and prints a
 /// line a second, which breaks that rule deliberately and only when asked —
 /// the same bargain `PlaybackStream::process` already strikes with the same
-/// variable, and the reason it is a switch rather than a default.
+/// target, and the reason it is a switch rather than a default.
 bool fill_from_engine(void* dst, uint32_t frames, void* user) {
     auto* s = static_cast<Stream*>(user);
     s->callback_thread.store(static_cast<unsigned long>(pthread_self()),
@@ -534,11 +536,11 @@ bool fill_from_engine(void* dst, uint32_t frames, void* user) {
             // The counts are the stream's totals; the peak and the slowest
             // callback are this second's. This line used to say all of it
             // was "since the last line", which was true of the peak only.
-            std::fprintf(stderr,
-                "D/Cordial-AAudio          audio trace: %llu callback(s), %llu frame(s), "
+            cordial_logf(CORDIAL_LOG_TRACE, "audio",
+                "audio trace: %llu callback(s), %llu frame(s), "
                 "%llu non-silent, %llu silence-filled cycle(s) in total; peak %.4f of full "
                 "scale, slowest callback %.2f ms (a %u-frame burst is %.2f ms) since the "
-                "last line\n",
+                "last line",
                 static_cast<unsigned long long>(s->trace_cycles),
                 static_cast<unsigned long long>(s->trace_frames),
                 static_cast<unsigned long long>(s->trace_nonsilent),
@@ -640,9 +642,9 @@ void trace_capture_delivery(Stream* s, const void* data, uint32_t frames) {
     auto now = std::chrono::steady_clock::now();
     if (now - s->trace_last >= std::chrono::seconds(1)) {
         s->trace_last = now;
-        std::fprintf(stderr,
-            "D/Cordial-AAudio          capture trace: %llu delivery(s), %llu frame(s), peak "
-            "%.4f of full scale, %llu frame(s) dropped by the ring in total\n",
+        cordial_logf(CORDIAL_LOG_TRACE, "audio",
+            "capture trace: %llu delivery(s), %llu frame(s), peak "
+            "%.4f of full scale, %llu frame(s) dropped by the ring in total",
             static_cast<unsigned long long>(s->trace_cycles),
             static_cast<unsigned long long>(s->trace_frames), s->trace_peak,
             static_cast<unsigned long long>(s->capture.dropped_bytes() /

@@ -149,7 +149,7 @@ def main():
 
     env = dict(os.environ)
     env.update(WAYLAND_DISPLAY=listen, GDK_BACKEND="wayland", CORDIAL_DEV_CONTROL="1",
-               CORDIAL_TRACE_TOUCH="1", CORDIAL_TRACE_MOUSE="1", XDG_DATA_HOME=root + "/data")
+               CORDIAL_LOG="info,engine=debug,input::touch=trace,input::mouse=trace", XDG_DATA_HOME=root + "/data")
     env.pop("DISPLAY", None)
     for kv in a.env:
         k, _, v = kv.partition("=")

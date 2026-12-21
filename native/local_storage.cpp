@@ -96,6 +96,7 @@
 #include <set>
 #include <string>
 #include <vector>
+#include "cordial_log.h"
 
 namespace cordial {
 
@@ -122,7 +123,7 @@ std::shared_ptr<String> S(const char* v) {
 }
 } // namespace
 
-/// `CORDIAL_TRACE_LOCAL_STORAGE=1` -- did the engine ever call this interface?
+/// `CORDIAL_LOG=local_storage=trace` -- did the engine ever call this interface?
 ///
 /// `docs/analysis/flag-init.md` §40 established that handing the platform
 /// implementation over stops the engine's "Not available on the current
@@ -137,7 +138,7 @@ std::shared_ptr<String> S(const char* v) {
 /// `secrets.rs`'s. Key names and byte counts only, which is the same line the
 /// Rust side draws.
 static bool trace_local_storage() {
-    static const bool on = getenv("CORDIAL_TRACE_LOCAL_STORAGE") != nullptr;
+    static const bool on = cordial_log_enabled(CORDIAL_LOG_TRACE, "local_storage");
     return on;
 }
 
@@ -146,9 +147,9 @@ static void note_call(const char* method, const char* key) {
         return;
     }
     if (key) {
-        fprintf(stderr, "[cordial] local storage: %s key=%s\n", method, key);
+        cordial_logf(CORDIAL_LOG_TRACE, "local_storage", "%s key=%s", method, key);
     } else {
-        fprintf(stderr, "[cordial] local storage: %s\n", method);
+        cordial_logf(CORDIAL_LOG_TRACE, "local_storage", "%s", method);
     }
 }
 
@@ -507,7 +508,7 @@ private:
 };
 
 /// The descriptors this file actually registered, printed under
-/// `CORDIAL_TRACE_LOCAL_STORAGE=1`.
+/// `CORDIAL_LOG=local_storage=trace`.
 ///
 /// Not decoration. libjnivm derives every hook's signature from the C++ types
 /// of the function it is handed, by way of a `typeid`-keyed map that any other
@@ -525,11 +526,11 @@ static void dump_registered(ENV* env, const char* name) {
     }
     auto c = env->GetClass(name);
     if (!c) {
-        fprintf(stderr, "[cordial] local storage: no class %s\n", name);
+        cordial_logf(CORDIAL_LOG_TRACE, "local_storage", "no class %s", name);
         return;
     }
     for (auto& m : c->methods) {
-        fprintf(stderr, "[cordial] local storage: registered %s.%s%s%s\n", name, m->name.data(),
+        cordial_logf(CORDIAL_LOG_TRACE, "local_storage", "registered %s.%s%s%s", name, m->name.data(),
                 m->signature.data(), m->_static ? "  (static)" : "");
     }
 }
@@ -560,7 +561,7 @@ public:
         p->nativeRef = ref;
         to_jni(env, p);
         if (trace_local_storage()) {
-            fprintf(stderr, "[cordial] local storage: ILocalStorageHandlerCore$CppProxy built\n");
+            cordial_logf(CORDIAL_LOG_TRACE, "local_storage", "ILocalStorageHandlerCore$CppProxy built");
         }
         return p;
     }
@@ -650,8 +651,8 @@ int cordial_local_storage_set_platform_impl(void* fn, char* err, size_t err_len)
             jni->ExceptionDescribe();
             jni->ExceptionClear();
         }
-        if (getenv("CORDIAL_TRACE_LOCAL_STORAGE")) {
-            fprintf(stderr, "[cordial] local storage: setPlatformImpl returned %s%s\n",
+        if (cordial::trace_local_storage()) {
+            cordial_logf(CORDIAL_LOG_TRACE, "local_storage", "setPlatformImpl returned %s%s",
                     core ? "a core" : "null", pending ? ", exception pending" : "");
         }
         return 0;

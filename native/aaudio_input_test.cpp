@@ -93,6 +93,11 @@ std::unique_ptr<OutputStream> make_output_stream() { return std::make_unique<Fak
 
 } // namespace cordial::audio
 
+// The log bridge lives in the Rust runtime, which this binary does not link.
+// Tracing is off here, so nothing reaches `cordial_log`.
+extern "C" void cordial_log(int, const char*, const char*) {}
+extern "C" bool cordial_log_enabled(int, const char*) { return false; }
+
 extern "C" {
 
 struct CordialAAudioSymbol {

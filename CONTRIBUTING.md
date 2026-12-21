@@ -95,14 +95,15 @@ Useful switches:
 
 | | |
 |---|---|
+| `CORDIAL_LOG=<filter>` | what to log; `input=trace`, `audio=trace` and the other targets in [ADR-075](docs/adr/ADR-075-one-log-filter.md) |
 | `CORDIAL_ANDROID_TRACE=1` | every Android API call Cordial serves |
-| `CORDIAL_TRACE_PATHS=1` | every path-taking libc call, with thread id |
+| `CORDIAL_LOG=linker::paths=trace` | every path-taking libc call, with thread id |
 | `CORDIAL_COUNT_GL=1` | graphics call counts on exit |
 | `CORDIAL_MONITOR=<n>` | open the window on another monitor |
 
 `CORDIAL_TRACE=1` is **ABI-unsafe** — it wraps variadic functions with
 fixed-arity declarations and makes the engine abort. It cannot answer "which
-path?" questions; `CORDIAL_TRACE_PATHS=1` can.
+path?" questions; `CORDIAL_LOG=linker::paths=trace` can.
 
 ## Debugging facts that cost real time to learn
 

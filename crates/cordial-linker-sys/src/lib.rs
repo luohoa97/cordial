@@ -3927,3 +3927,20 @@ pub mod accessibility {
         unsafe { cordial_accessibility_test_clear() };
     }
 }
+
+/// `native/cordial_log.h`'s two functions, for this crate's own test binary.
+/// The real ones are in `cordial-runtime`'s `log_ffi.rs`, which this crate
+/// does not link, and the textbox tests reach `android_classes.cpp`, which
+/// logs through them. Tracing is off here, so nothing reaches `cordial_log`.
+#[cfg(test)]
+mod log_stubs {
+    use std::ffi::{c_char, c_int};
+
+    #[no_mangle]
+    extern "C" fn cordial_log(_level: c_int, _target: *const c_char, _message: *const c_char) {}
+
+    #[no_mangle]
+    extern "C" fn cordial_log_enabled(_level: c_int, _target: *const c_char) -> bool {
+        false
+    }
+}

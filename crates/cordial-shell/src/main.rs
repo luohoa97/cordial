@@ -228,6 +228,8 @@ fn main() -> libadwaita::glib::ExitCode {
     // Problem -> Save logs) wants what it has printed. After every flag that
     // answers and exits, so those keep their plain stdout.
     cordial_shell::session_log::install();
+    // After the tee, so colour is decided on the teed stream (ADR-075).
+    cordial_shell::logging::init(false);
 
     // Both flags, and the second one is the load-bearing one.
     //

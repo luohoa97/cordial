@@ -108,6 +108,15 @@ usage: cordial-load --lib-dir <dir> [options]
   -v, --verbose     list every symbol and how it resolved
 
 env:
+  CORDIAL_LOG=<filter>               what to log, in tracing's EnvFilter
+                                     syntax; default info,engine=debug. A
+                                     target at trace turns its trace on:
+                                     input (or input::text, ::keys, ::mouse,
+                                     ::wheel, ::touch, ::gamepad), audio,
+                                     assets, bridge, clipboard, identity,
+                                     local_storage, param_reads, presence,
+                                     linker::paths, ::threads, ::dlopen,
+                                     ::dlsym, ::props. See ADR-075
   MCPELAUNCHER_LINKER_VERBOSITY=<n>  bionic linker tracing (try 1 or 2)
   CORDIAL_STUB_ABORT=1               abort on the first unimplemented call
   CORDIAL_STUB_QUIET=1               do not report stub hits as they happen
@@ -153,8 +162,6 @@ env:
                                      docs/analysis/platform-identity.md
   CORDIAL_WHEEL_SCALE=<f>            scroll wheel detents per notch (default 1);
                                      negative inverts the direction
-  CORDIAL_TRACE_WHEEL=1              log every wheel event and the arguments
-                                     nativePassMouseWheel received
   CORDIAL_NO_POINTER_LOCK=1          never capture the pointer, whatever the
                                      engine or the mouse asks for. The control
                                      for the capture path; it still polls and
@@ -1800,6 +1807,9 @@ enum DiskMoment {
 }
 
 fn main() -> ExitCode {
+    // First, so nothing logs before the filter exists (ADR-075). The
+    // engine's own `liblog` output goes through it too.
+    cordial_shell::logging::init(true);
     // Before anything can create the engine's log: the post gate reads only a
     // log that was not modified before this (ADR-065).
     cordial_runtime::post_gate::note_start();
@@ -5317,7 +5327,7 @@ fn main() -> ExitCode {
                                                 cordial_runtime::webview::install_app_bridge_sink();
 
                                                 // A dev-only trigger, in the same family as
-                                                // `CORDIAL_TRACE_PATHS`: off by default, out of the
+                                                // `CORDIAL_DEEPLINK_PROBE`: off by default, out of the
                                                 // ordinary path, and read exactly once, here, after
                                                 // the presenter above is installed and before the
                                                 // pump this whole feature depends on starts.

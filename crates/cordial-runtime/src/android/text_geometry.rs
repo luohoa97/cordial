@@ -192,7 +192,7 @@ impl Resolver {
             Ok(_) => None,
             Err(e) => {
                 if super::input::trace_text() {
-                    eprintln!("[cordial] nativeGetTextBoxInfo failed: {e}");
+                    tracing::trace!(target: "input::text", "nativeGetTextBoxInfo failed: {e}");
                 }
                 None
             }

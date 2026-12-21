@@ -14,6 +14,7 @@
 #include <jnivm.h>
 #include "quote_interface.h"
 #include "host_locale.h"
+#include "cordial_log.h"
 
 #include <cstdio>
 #include <sys/stat.h>
@@ -250,11 +251,11 @@ std::atomic<unsigned> g_engine_text_generation{0};
 /// silently drops a field is worse than no trace of it: three of the four
 /// booleans were being argued about from a log that only ever showed two.
 void trace_textbox_info(const char* source, const CordialTextBoxInfo& i) {
-    fprintf(stderr,
-            "[cordial] textbox spec from %s x=%g y=%g w=%g h=%g fontSize=%g "
+    cordial_logf(CORDIAL_LOG_TRACE, "input::text",
+            "textbox spec from %s x=%g y=%g w=%g h=%g fontSize=%g "
             "multiline=%d xAlign=%d yAlign=%d textColor=%#x font=%d "
             "textInputType=%d returnKeyType=%d manualFocusRelease=%d "
-            "textWrapped=%d z14=%d\n",
+            "textWrapped=%d z14=%d",
             source, static_cast<double>(i.x), static_cast<double>(i.y),
             static_cast<double>(i.width), static_cast<double>(i.height),
             static_cast<double>(i.font_size), i.multiline, i.x_alignment,
@@ -273,9 +274,9 @@ extern "C" void cordial_textbox_last_built(const CordialTextBoxInfo* info) {
 
 extern "C" void cordial_textbox_focused(long long handle, const char* text,
                                         const CordialTextBoxInfo* info) {
-    const bool trace = getenv("CORDIAL_TRACE_TEXT") != nullptr;
+    const bool trace = cordial_log_enabled(CORDIAL_LOG_TRACE, "input::text");
     if (trace) {
-        fprintf(stderr, "[cordial] textbox focused handle=%lld current=%zu bytes\n",
+        cordial_logf(CORDIAL_LOG_TRACE, "input::text", "textbox focused handle=%lld current=%zu bytes",
                 handle, text ? strlen(text) : 0);
     }
     {
@@ -302,7 +303,7 @@ extern "C" void cordial_textbox_focused(long long handle, const char* text,
             if (source) {
                 trace_textbox_info(source, g_textbox_info);
             } else {
-                fprintf(stderr, "[cordial] textbox spec unavailable\n");
+                cordial_logf(CORDIAL_LOG_TRACE, "input::text", "textbox spec unavailable");
             }
         }
     }
@@ -311,9 +312,7 @@ extern "C" void cordial_textbox_focused(long long handle, const char* text,
 }
 
 extern "C" void cordial_textbox_blurred() {
-    if (getenv("CORDIAL_TRACE_TEXT")) {
-        fprintf(stderr, "[cordial] textbox blurred\n");
-    }
+    cordial_logf(CORDIAL_LOG_TRACE, "input::text", "textbox blurred");
     {
         // The spec goes with the focus. A caller that kept drawing an editor
         // from the last known geometry would leave one over an unfocused box.
@@ -344,10 +343,8 @@ extern "C" unsigned cordial_textbox_property_generation() {
 /// geometry, and no lock beyond the atomic itself. The actual re-read
 /// happens on Cordial's own pump, the next time it looks.
 extern "C" void cordial_textbox_property_changed() {
-    if (getenv("CORDIAL_TRACE_TEXT")) {
-        fprintf(stderr, "[cordial] textbox property changed, generation now %u\n",
-                g_textbox_property_generation.load(std::memory_order_relaxed) + 1);
-    }
+    cordial_logf(CORDIAL_LOG_TRACE, "input::text", "textbox property changed, generation now %u",
+            g_textbox_property_generation.load(std::memory_order_relaxed) + 1);
     g_textbox_property_generation.fetch_add(1, std::memory_order_acq_rel);
 }
 
@@ -363,11 +360,9 @@ extern "C" void cordial_textbox_engine_text_changed(const char* utf8) {
         g_engine_text_focus_generation =
             g_textbox_generation.load(std::memory_order_acquire);
     }
-    if (getenv("CORDIAL_TRACE_TEXT")) {
-        // Length only: this is as often a password box as a search bar.
-        fprintf(stderr, "[cordial] engine text arrived, %zu bytes\n",
-                utf8 ? strlen(utf8) : 0);
-    }
+    // Length only: this is as often a password box as a search bar.
+    cordial_logf(CORDIAL_LOG_TRACE, "input::text", "engine text arrived, %zu bytes",
+            utf8 ? strlen(utf8) : 0);
     g_engine_text_generation.fetch_add(1, std::memory_order_acq_rel);
 }
 
@@ -861,7 +856,7 @@ bool identity_known() {
     return g_identity_known;
 }
 
-/// `CORDIAL_TRACE_IDENTITY=1`: name each mirror the engine asks, and never the
+/// `CORDIAL_LOG=identity=trace`: name each mirror the engine asks, and never the
 /// answer.
 ///
 /// This exists because filling the mirrors in was not enough on its own and
@@ -870,9 +865,9 @@ bool identity_known() {
 /// same symptom, which is a landing page. It reports the *field*, and whether an
 /// identity was known at the time; a username or a user id never reaches it.
 void trace_identity(const char* field) {
-    static const bool on = getenv("CORDIAL_TRACE_IDENTITY") != nullptr;
+    static const bool on = cordial_log_enabled(CORDIAL_LOG_TRACE, "identity");
     if (!on) return;
-    fprintf(stderr, "[cordial] identity asked: %s (%s)\n", field,
+    cordial_logf(CORDIAL_LOG_TRACE, "identity", "identity asked: %s (%s)", field,
             identity_known() ? "signed in" : "nobody");
 }
 
@@ -1001,11 +996,9 @@ public:
         // null object means the engine had nothing to give, while an object
         // whose spec is unknown means our `<init>` hook never matched and the
         // fourteen values went past us.
-        if (getenv("CORDIAL_TRACE_TEXT") != nullptr) {
-            fprintf(stderr, "[cordial] showKeyboard: info=%s spec_known=%s\n",
-                    info ? "object" : "NULL",
-                    info ? (info->spec_known ? "true" : "false") : "n/a");
-        }
+        cordial_logf(CORDIAL_LOG_TRACE, "input::text", "showKeyboard: info=%s spec_known=%s",
+                info ? "object" : "NULL",
+                info ? (info->spec_known ? "true" : "false") : "n/a");
         cordial_textbox_focused(handle, text.c_str(), spec);
     }
     static void hideKeyboard(ENV*, Class*) { cordial_textbox_blurred(); }

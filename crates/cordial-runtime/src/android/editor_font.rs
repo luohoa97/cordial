@@ -263,7 +263,7 @@ pub fn face_for_id(id: i32) -> Option<&'static Face> {
 
 /// Say once, per distinct id, which face an id was drawn in.
 ///
-/// Not behind `CORDIAL_TRACE_TEXT`, because the report this exists for could
+/// Not under `input::text` tracing, because the report this exists for could
 /// not be answered without it: text drawn slanted in one game's chat box
 /// needed the number the game asked for, and a person who plays on a desktop
 /// launcher is not going to start a terminal with a trace variable set. The

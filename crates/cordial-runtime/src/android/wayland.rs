@@ -2586,8 +2586,8 @@ impl WaylandWindow {
                 }
                 (None, _) => ("off".to_owned(), "n/a".to_owned(), "(process default)".to_owned(), 1.0),
             };
-            eprintln!(
-                "[cordial] text editor placed from {} x={} y={} w={} h={} \
+            tracing::trace!(target: "input::text",
+                "text editor placed from {} x={} y={} w={} h={} \
                  xAlign={} yAlign={} multiline={} textInputType={} returnKeyType={} \
                  textWrapped={} fontSlot={slot} fontId={id} family={family:?} \
                  fontSize={} fromRbxFontRatio={ratio} drawnFontSize={}",
@@ -2770,7 +2770,7 @@ impl WaylandWindow {
             Ok(_) => None,
             Err(e) => {
                 if super::input::trace_text() {
-                    eprintln!("[cordial] nativeGetTextBoxInfo failed: {e}");
+                    tracing::trace!(target: "input::text", "nativeGetTextBoxInfo failed: {e}");
                 }
                 None
             }
@@ -2970,8 +2970,8 @@ impl WaylandWindow {
         // by returning when no box has focus, so if it is that, the guard is
         // losing a race rather than missing.
         //
-        // Unmeasured. `CORDIAL_TRACE_TEXT=1` across focus, type, blur settles
-        // it: an empty `syncTextbox` going out at blur means the text is being
+        // Unmeasured. `CORDIAL_LOG=input::text=trace` across focus, type, blur
+        // settles it: an empty `syncTextbox` going out at blur means the text is being
         // cleared, and no such call means the engine has it and stopped
         // drawing it.
         //
@@ -3099,7 +3099,7 @@ impl WaylandWindow {
             Step::Arm => {
                 self.host.0.arm_present_probe();
                 if super::input::trace_text() {
-                    println!("[android] wayland: canvas lowering armed, waiting for a GTK frame");
+                    tracing::trace!(target: "input::text", "wayland: canvas lowering armed, waiting for a GTK frame");
                 }
             }
             Step::Lower => {
@@ -3354,7 +3354,7 @@ impl WaylandWindow {
     //
     // Before reaching for this again, answer the question that was skipped:
     // does a click over a dialog reach GTK at all with the canvas merely
-    // lowered? That is one `CORDIAL_TRACE_MOUSE=1` session.
+    // lowered? That is one `CORDIAL_LOG=input::mouse=trace` session.
     //
     // Nothing here is the text editor's path. `update_text_overlay` uses
     // `set_engine_stacking` and never touched this, so none of the above
@@ -3541,7 +3541,7 @@ impl WaylandWindow {
         ] {
             if held & button != 0 {
                 if super::input::trace_mouse() {
-                    eprintln!("[cordial] pointer ownership lost holding {button}; releasing it");
+                    tracing::trace!(target: "input::mouse", "pointer ownership lost holding {button}; releasing it");
                 }
                 self.dispatch_pointer_button(button, false);
             }
@@ -3630,8 +3630,8 @@ impl WaylandWindow {
                 RIGHT_DRAG_LATCH_SINCE
                     .store(if survives { 0 } else { self.now_ms() }, Ordering::Relaxed);
                 if !survives && super::input::trace_mouse() {
-                    eprintln!(
-                        "[cordial] pointer lock: right drag ended without a lock behind it; \
+                    tracing::trace!(target: "input::mouse",
+                        "pointer lock: right drag ended without a lock behind it; \
                          disregarding the engine's request until it reads false once"
                     );
                 }
@@ -3726,7 +3726,7 @@ static POINTER_ON_CANVAS: AtomicBool = AtomicBool::new(false);
 /// gate had been swallowing now reaches the engine and the game acts on it.
 /// Scroll rides the identical gate and is reasoned from that alone, not
 /// separately observed. The readback for a repeat is the `nativePassMouseButton`
-/// line under `CORDIAL_TRACE_MOUSE=1`; the control is
+/// line under `CORDIAL_LOG=input::mouse=trace`; the control is
 /// `CORDIAL_POINTER_LOCK_SURFACE=canvas`, where the lock never confirms on
 /// Hyprland and the pre-fix behaviour is what runs.
 fn pointer_event_is_the_engines(on_canvas: bool, lock_active: bool) -> bool {
@@ -3767,7 +3767,7 @@ fn route_pointer_button(owns_pointer: bool, held: i32, button: i32, press: bool)
 /// `INFERRED`: reasoned from this file and the pointer protocol, not observed
 /// against a live verification dialog. If clicks still land on the game
 /// underneath one, this is the first thing to doubt, and
-/// `CORDIAL_TRACE_MOUSE=1` now prints when it engages.
+/// `CORDIAL_LOG=input::mouse=trace` prints when it engages.
 fn dialog_in_front(w: &WaylandWindow) -> bool {
     w.open_web_view_dialogs.load(Ordering::SeqCst) > 0
 }
@@ -3853,8 +3853,8 @@ unsafe extern "C" fn pointer_leave(_data: *mut c_void, _pointer: *mut c_void, _s
     if let Some(w) = current() {
         let promoted = drag_hold().left_canvas(w.now_ms());
         if promoted != 0 && super::input::trace_mouse() {
-            eprintln!(
-                "[cordial] pointer lock: the canvas lost focus with the release ({promoted}); \
+            tracing::trace!(target: "input::mouse",
+                "pointer lock: the canvas lost focus with the release ({promoted}); \
                  that was the compositor's, so the drag is still held"
             );
         }
@@ -3912,7 +3912,7 @@ unsafe extern "C" fn pointer_button(
         state == 1,
     ) {
         if state == 1 && dialog_in_front(w) && super::input::trace_mouse() {
-            eprintln!("[cordial] click withheld from the engine: a web-view dialog is in front");
+            tracing::trace!(target: "input::mouse", "click withheld from the engine: a web-view dialog is in front");
         }
         return;
     }
@@ -3924,8 +3924,8 @@ unsafe extern "C" fn pointer_button(
             && !POINTER_LOCK_ACTIVE.load(Ordering::Acquire);
         if drag_hold().release(android_button, pending, FRAME_WATCH_ACTIVE.load(Ordering::Acquire)) {
             if super::input::trace_mouse() {
-                eprintln!(
-                    "[cordial] pointer lock: camera button released while the lock is pending; \
+                tracing::trace!(target: "input::mouse",
+                    "pointer lock: camera button released while the lock is pending; \
                      waiting to see whether the canvas loses focus with it"
                 );
             }
@@ -4036,8 +4036,8 @@ unsafe extern "C" fn watch_frame(_: *mut c_void, _: *mut c_void) {
     let released = drag_hold().frame(events, POINTER_LOCK_ACTIVE.load(Ordering::Acquire));
     if released != 0 {
         if super::input::trace_mouse() {
-            eprintln!(
-                "[cordial] pointer lock: a frame with no event in it while a camera button is \
+            tracing::trace!(target: "input::mouse",
+                "pointer lock: a frame with no event in it while a camera button is \
                  held for the lock ({released}); that is the physical release, ending the drag"
             );
         }
@@ -4095,8 +4095,8 @@ unsafe extern "C" fn touch_down(
         // the engine and something downstream faulted" are different bugs that
         // otherwise look identical from outside.
         if super::input::trace_touch() {
-            eprintln!(
-                "[cordial] wl_touch.down id={id} on {surface:p} -- not our surface ({:p}); dropped",
+            tracing::trace!(target: "input::touch",
+                "wl_touch.down id={id} on {surface:p} -- not our surface ({:p}); dropped",
                 w.surface
             );
         }
@@ -4110,8 +4110,8 @@ unsafe extern "C" fn touch_down(
     // needs: nobody who has hit it has a touchscreen-free way to reproduce it
     // here, so the trace has to carry the whole story on the first try.
     if super::input::trace_touch() {
-        eprintln!(
-            "[cordial] wl_touch.down id={id} x={} y={}",
+        tracing::trace!(target: "input::touch",
+            "wl_touch.down id={id} x={} y={}",
             fixed_to_f32(x),
             fixed_to_f32(y)
         );
@@ -4133,7 +4133,7 @@ unsafe extern "C" fn touch_up(_data: *mut c_void, _touch: *mut c_void, _serial: 
     // after: a fault inside the engine's own handling of the event leaves
     // nothing else to print it.
     if super::input::trace_touch() {
-        eprintln!("[cordial] wl_touch.up id={id}");
+        tracing::trace!(target: "input::touch", "wl_touch.up id={id}");
     }
     let (cw, ch, _) = w.geometry();
     super::input::touch_up(w.active_handle.load(Ordering::Relaxed), id as i64, (cw, ch), w.now_ms());
@@ -4151,8 +4151,8 @@ unsafe extern "C" fn touch_motion(
     // See `touch_down` for why this is logged before dispatch rather than
     // after.
     if super::input::trace_touch() {
-        eprintln!(
-            "[cordial] wl_touch.motion id={id} x={} y={}",
+        tracing::trace!(target: "input::touch",
+            "wl_touch.motion id={id} x={} y={}",
             fixed_to_f32(x),
             fixed_to_f32(y)
         );
@@ -4187,7 +4187,7 @@ unsafe extern "C" fn touch_cancel(_data: *mut c_void, _touch: *mut c_void) {
     // See `touch_down` for why this is logged before dispatch rather than
     // after.
     if super::input::trace_touch() {
-        eprintln!("[cordial] wl_touch.cancel");
+        tracing::trace!(target: "input::touch", "wl_touch.cancel");
     }
     let (cw, ch, _) = w.geometry();
     super::input::touch_cancel(w.active_handle.load(Ordering::Relaxed), (cw, ch), w.now_ms());
@@ -4727,7 +4727,7 @@ unsafe extern "C" fn locked_pointer_locked(_data: *mut c_void, _lp: *mut c_void)
         }
     }
     if super::input::trace_mouse() {
-        eprintln!("[cordial] pointer lock: compositor sent locked");
+        tracing::trace!(target: "input::mouse", "pointer lock: compositor sent locked");
     }
 }
 
@@ -4755,7 +4755,7 @@ unsafe extern "C" fn locked_pointer_unlocked(_data: *mut c_void, _lp: *mut c_voi
     super::input::reset_mouse_delta();
     super::input::forget_pending_unlocked_delta();
     if super::input::trace_mouse() {
-        eprintln!("[cordial] pointer lock: compositor sent unlocked");
+        tracing::trace!(target: "input::mouse", "pointer lock: compositor sent unlocked");
     }
 }
 
@@ -5022,7 +5022,7 @@ impl WaylandWindow {
     /// — real deltas are what made the camera turn at all — so a locked pointer
     /// is not a new assumption, it is the existing one with the absolute pair
     /// held still. If a captured camera turns out not to turn, this is the
-    /// first thing to doubt and `CORDIAL_TRACE_MOUSE=1` prints every argument.
+    /// first thing to doubt and `CORDIAL_LOG=input::mouse=trace` prints every argument.
     fn dispatch_relative_motion(&self, dx: f32, dy: f32) {
         let (x, y) = self.pointer_position();
         // Deliberately not also `deliver_mouse`. AGDK's touch path carries an
@@ -5134,8 +5134,8 @@ impl WaylandWindow {
             if AWAIT_ENGINE_UNLOCK_AFTER_RIGHT_DRAG.swap(false, Ordering::AcqRel)
                 && super::input::trace_mouse()
             {
-                eprintln!(
-                    "[cordial] pointer lock: the engine's request went false, so the \
+                tracing::trace!(target: "input::mouse",
+                    "pointer lock: the engine's request went false, so the \
                      right-drag leftover has expired; honouring it again"
                 );
             }
@@ -5306,8 +5306,8 @@ impl WaylandWindow {
         if chord && want && !held && super::input::trace_mouse() {
             static SAID: AtomicBool = AtomicBool::new(false);
             if !SAID.swap(true, Ordering::Relaxed) {
-                eprintln!(
-                    "[cordial] pointer lock: not taken for a camera button held beside another                      button; Hyprland would release the other one"
+                tracing::trace!(target: "input::mouse",
+                    "pointer lock: not taken for a camera button held beside another                      button; Hyprland would release the other one"
                 );
             }
         }
@@ -5351,8 +5351,8 @@ impl WaylandWindow {
             LOCK_SURFACE_SWITCHED.fetch_xor(true, Ordering::AcqRel);
             self.host.0.set_canvas_in_input_region(toplevel);
             if super::input::trace_mouse() {
-                eprintln!(
-                    "[cordial] pointer lock: no answer, trying the {}",
+                tracing::trace!(target: "input::mouse",
+                    "pointer lock: no answer, trying the {}",
                     if toplevel { "toplevel" } else { "canvas" }
                 );
             }
@@ -5497,7 +5497,7 @@ fn constrain_toplevel() -> bool {
             Some(std::time::Instant::now());
         if super::input::trace_mouse() {
             let (x, y) = self.pointer_position();
-            eprintln!("[cordial] pointer lock: requested at ({x}, {y})");
+            tracing::trace!(target: "input::mouse", "pointer lock: requested at ({x}, {y})");
         }
     }
 
@@ -5563,7 +5563,7 @@ fn constrain_toplevel() -> bool {
         super::input::forget_pending_unlocked_delta();
         if super::input::trace_mouse() {
             let how = if centre { " (canvas centre, committed)" } else { "" };
-            eprintln!("[cordial] pointer lock: released, cursor hinted to ({x}, {y}){how}");
+            tracing::trace!(target: "input::mouse", "pointer lock: released, cursor hinted to ({x}, {y}){how}");
         }
     }
 
@@ -6200,8 +6200,8 @@ impl WaylandWindow {
 
         if super::input::trace_text() {
             // A length, not the character. See `input::trace_text_contents`.
-            eprintln!(
-                "[cordial] wayland key {} keysym={keysym:#x} text={} keycode={:?} focus={:?}",
+            tracing::trace!(target: "input::text",
+                "wayland key {} keysym={keysym:#x} text={} keycode={:?} focus={:?}",
                 if down { "down" } else { "up" },
                 super::input::redacted(
                     std::str::from_utf8(&text_buf[..text_len]).unwrap_or("")

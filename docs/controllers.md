@@ -59,7 +59,7 @@ cat /sys/class/input/js0/device/capabilities/key
 cat /sys/class/input/js0/device/id/{vendor,product,version}
 ```
 
-Starting Cordial with `CORDIAL_TRACE_GAMEPAD=1` also prints the Android code each axis and button was given.
+Starting Cordial with `CORDIAL_LOG=info,input::gamepad=trace` also prints the Android code each axis and button was given.
 
 Sticks, the D-pad hat and triggers are passed in the shape Roblox's own menu was seen to accept: a stick is one event carrying both its axes, with up as positive. The left stick and the hat were checked by moving the menu selection; **INFERRED:** the right stick and the triggers, which no screen reachable without a signed-in account reads. Why: [ADR-064](adr/ADR-064-a-gamepad-axis-call-is-a-stick-not-an-axis.md).
 

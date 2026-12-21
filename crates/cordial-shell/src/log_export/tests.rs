@@ -85,7 +85,7 @@ fn ids_and_names_get_one_placeholder_each_across_every_source() {
 #[test]
 fn typed_text_is_withheld_but_its_length_is_kept() {
     let r = redactor();
-    // `CORDIAL_TRACE_TEXT=1` without the show-passwords switch: a length only.
+    // `input::text` traced without the show-passwords switch: a length only.
     let counted = "[cordial] key down keysym=0x61 text=<1 bytes, 1 chars> keycode=Some(29) focus=None";
     assert_eq!(r.redact_line(counted), counted);
     // With `CORDIAL_TRACE_TEXT_SHOW_PASSWORDS`, or the accessibility trace.

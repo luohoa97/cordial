@@ -46,7 +46,7 @@ different (and cheaper) situation than one that cannot bind.
 
 Cordial answers Android's `__system_property_get` from a small table in
 `crates/cordial-runtime/src/bionic/mod.rs`. Anything not in the table returns
-`""`. Run with `CORDIAL_TRACE_PROPS=1` and the engine asks for four properties,
+`""`. Run with `CORDIAL_LOG=linker::props=trace` and the engine asks for four properties,
 one of which is unanswered:
 
 ```

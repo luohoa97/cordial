@@ -222,7 +222,7 @@ def main():
         env.update(WAYLAND_DISPLAY=display, GDK_BACKEND="wayland", XDG_CURRENT_DESKTOP="Hyprland",
                    # The outer session's, left in place, decides the lock surface.
                    XDG_SESSION_DESKTOP="Hyprland",
-                   HYPRLAND_INSTANCE_SIGNATURE=sig, CORDIAL_DEV_CONTROL="1", CORDIAL_TRACE_MOUSE="1",
+                   HYPRLAND_INSTANCE_SIGNATURE=sig, CORDIAL_DEV_CONTROL="1", CORDIAL_LOG="info,engine=debug,input::mouse=trace",
                    XDG_DATA_HOME=f"{scratch}/data", XDG_CACHE_HOME=f"{scratch}/cache",
                    XDG_CONFIG_HOME=f"{scratch}/config")
         if args.control:

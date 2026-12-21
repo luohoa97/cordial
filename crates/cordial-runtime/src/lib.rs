@@ -85,4 +85,5 @@ pub mod storage;
 pub mod stubs;
 pub mod symtab;
 pub mod unimplemented;
+pub mod log_ffi;
 pub mod webview;
