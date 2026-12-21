@@ -1,27 +1,31 @@
 //! What the launcher remembers about this session, for the log export.
 //!
-//! **The launcher never kept a log.** Everything it says goes to its own stdout
-//! and stderr, which on a desktop launch is the journal and under Flatpak is
-//! nowhere a user knows to look, and the client's output survives only as the
-//! last 200 lines on the crash page. A bug report that needs "what did it
-//! print" therefore asked the reporter to relaunch from a terminal and paste
-//! what scrolled past -- which is the step that issue threads here keep
-//! stalling on.
+//! **The launcher used to keep no log.** Everything it says goes to its own
+//! stdout and stderr, which on a desktop launch is the journal and under
+//! Flatpak is nowhere a user knows to look, and a session's output lived only
+//! in memory -- so a client that crashed, followed by the user restarting
+//! Cordial to report it, had already lost the run being reported.
 //!
-//! So the launcher now keeps three small rings in memory, and the Report a
-//! Problem screen can write them out (see [`crate::log_export`]):
+//! So the launcher now writes one file per session under
+//! `$XDG_STATE_HOME/cordial/logs/` ([`logs_dir`]), and keeps two small rings in
+//! memory for the Report a Problem screen (see [`crate::log_export`]):
 //!
-//! - everything the launcher itself printed, by teeing its stdout and stderr
-//!   (the client's output is echoed to the launcher's stdout, so this holds
-//!   that too, further back than the crash page's 200 lines);
+//! - the session file holds everything the launcher printed, by teeing its
+//!   stdout and stderr; the client's output is echoed to the launcher's
+//!   stdout, so it holds every client run too;
 //! - the most recent client run's output tail, the very buffer the crash page
 //!   reads;
 //! - the last few `[cordial] health:` lines, which the client prints every
-//!   thirty seconds and which scroll out of both of the above in a long game.
+//!   thirty seconds and which scroll out of everything else in a long game.
 //!
-//! Nothing here is written to disk. Raw lines are held; redaction happens at
-//! export, over every source together, so a user id first seen in one file is
-//! the same placeholder in all of them.
+//! **Every line is stamped and redacted before it reaches the disk.** The stamp
+//! is RFC 3339 local time with milliseconds and the UTC offset, the shape
+//! `native/liblog.cpp` writes and `tracing` would, so one sort orders the lot
+//! and a log read in another timezone is not an hour off. The redaction is
+//! [`crate::log_export::Redactor::redact_line`] without the learning pass: the
+//! client can print typed text and cookie values, and a file that sits in a
+//! user's home is one they will attach to an issue without reading. The rings
+//! stay raw and are redacted at export as before.
 //!
 //! ## The tee, and what it changes
 //!
@@ -30,16 +34,24 @@
 //! fd 1 and fd 2 at pipes and forwards every byte to the original descriptors
 //! from a thread. The cost is that the two streams are no longer terminals as
 //! far as `isatty` can tell, so GLib stops colouring its warnings. Everything
-//! still arrives where it did. `CORDIAL_NO_LOG_CAPTURE=1` skips the whole
-//! thing, which is the control for "did the tee change this".
+//! still arrives where it did, unstamped and unredacted, exactly as printed.
+//! `CORDIAL_NO_LOG_CAPTURE=1` skips the whole thing, file included, which is
+//! the control for "did the tee change this".
 
 use std::collections::VecDeque;
-use std::io::Read;
+use std::io::{Read, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
-/// Lines of the launcher's own output kept. Roughly a long session's
-/// narration; the client's health line alone is two a minute.
-const LAUNCHER_LINES: usize = 3000;
+/// Session files kept on disk. Older ones are deleted when a new one opens.
+const KEPT_SESSIONS: usize = 10;
+/// A session file past this is renamed to `.log.1` (replacing any earlier one)
+/// and started again, so a runaway print keeps the end of the session, which
+/// is where a crash is, and the directory stays under
+/// `KEPT_SESSIONS * 2 * ROLL_BYTES` however long Cordial runs. A normal
+/// session is a few hundred kilobytes.
+const ROLL_BYTES: u64 = 16 * 1024 * 1024;
 /// Health lines kept, newest last.
 const HEALTH_LINES: usize = 40;
 /// A line longer than this is cut. A runaway line must not be what fills the
@@ -50,21 +62,131 @@ const MAX_LINE: usize = 4096;
 pub type Tail = Arc<Mutex<VecDeque<String>>>;
 
 struct State {
-    launcher: Mutex<VecDeque<String>>,
+    /// `None` until the first line, and again for good after a write fails.
+    file: Mutex<Option<SessionFile>>,
+    /// Whether the file has been tried, so a failure is not retried per line.
+    opened: OnceLock<()>,
     health: Mutex<VecDeque<String>>,
     last_client: Mutex<Option<(Tail, String)>>,
+}
+
+struct SessionFile {
+    path: PathBuf,
+    file: std::fs::File,
+    written: u64,
 }
 
 fn state() -> &'static State {
     static STATE: OnceLock<State> = OnceLock::new();
     STATE.get_or_init(|| State {
-        launcher: Mutex::new(VecDeque::new()),
+        file: Mutex::new(None),
+        opened: OnceLock::new(),
         health: Mutex::new(VecDeque::new()),
         last_client: Mutex::new(None),
     })
 }
 
-fn push(ring: &Mutex<VecDeque<String>>, cap: usize, line: &str) {
+/// `$XDG_STATE_HOME/cordial/logs`, or `~/.local/state/cordial/logs`. Under
+/// Flatpak `XDG_STATE_HOME` is the app's own `~/.var/app/<id>/.local/state`.
+pub fn logs_dir() -> Option<PathBuf> {
+    let state = std::env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))?;
+    Some(state.join("cordial/logs"))
+}
+
+/// The session files in `dir`, newest first. Names carry a basic-format ISO
+/// 8601 stamp, so name order is time order.
+pub fn session_files(dir: &std::path::Path) -> Vec<PathBuf> {
+    let Ok(read) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut files: Vec<PathBuf> = read
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("cordial-") && n.ends_with(".log"))
+        })
+        .collect();
+    files.sort_by(|a, b| b.cmp(a));
+    files
+}
+
+/// Delete all but the newest `keep` sessions, with their `.1` rollovers.
+fn prune(dir: &std::path::Path, keep: usize) {
+    for old in session_files(dir).into_iter().skip(keep) {
+        let _ = std::fs::remove_file(old.with_extension("log.1"));
+        let _ = std::fs::remove_file(old);
+    }
+}
+
+fn open_session_file() -> std::io::Result<SessionFile> {
+    let dir = logs_dir().ok_or_else(|| std::io::Error::other("neither XDG_STATE_HOME nor HOME is set"))?;
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
+    prune(&dir, KEPT_SESSIONS - 1);
+    let name = gtk4::glib::DateTime::now_local()
+        .and_then(|d| d.format("cordial-%Y%m%dT%H%M%S.log"))
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
+    let path = dir.join(name.as_str());
+    let file = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(&path)?;
+    let written = file.metadata().map(|m| m.len()).unwrap_or(0);
+    Ok(SessionFile { path, file, written })
+}
+
+pub use crate::logging::{already_stamped, stamp};
+
+fn redactor() -> &'static crate::log_export::Redactor {
+    static REDACTOR: OnceLock<crate::log_export::Redactor> = OnceLock::new();
+    REDACTOR.get_or_init(|| crate::log_export::Redactor::new(crate::log_export::Identity::here()))
+}
+
+/// One line as the session file holds it: cut, stamped, redacted, with its
+/// newline. The stamp is split off before redacting, because a session line
+/// is replaced whole by a marker and would otherwise lose its time.
+fn file_line(line: &str, redactor: &crate::log_export::Redactor) -> String {
+    let line = cut_line(line);
+    let (when, what) = match line.split_once(' ') {
+        Some((when, what)) if already_stamped(&line) => (when.to_string(), what),
+        _ => (stamp(), line.as_str()),
+    };
+    format!("{when} {}\n", redactor.redact_line(what))
+}
+
+/// Append one line to the session file, stamped and redacted. Silent on
+/// failure: this runs on the thread that forwards stderr, so a complaint
+/// printed from here would come straight back through it.
+fn write_line(line: &str) {
+    let st = state();
+    let mut guard = st.file.lock().unwrap_or_else(|e| e.into_inner());
+    st.opened.get_or_init(|| *guard = open_session_file().ok());
+    let Some(session) = guard.as_mut() else { return };
+    let text = file_line(line, redactor());
+    if session.written + text.len() as u64 > ROLL_BYTES {
+        let rolled = session.path.with_extension("log.1");
+        let reopened = std::fs::rename(&session.path, &rolled).and_then(|_| {
+            std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(&session.path)
+        });
+        match reopened {
+            Ok(file) => {
+                session.file = file;
+                session.written = 0;
+            }
+            Err(_) => {
+                *guard = None;
+                return;
+            }
+        }
+    }
+    if session.file.write_all(text.as_bytes()).is_err() {
+        *guard = None;
+        return;
+    }
+    session.written += text.len() as u64;
+}
+
+/// `line`, cut to [`MAX_LINE`] with a marker if it is longer.
+fn cut_line(line: &str) -> String {
     let mut line = line.to_string();
     if line.len() > MAX_LINE {
         let mut cut = MAX_LINE;
@@ -74,6 +196,11 @@ fn push(ring: &Mutex<VecDeque<String>>, cap: usize, line: &str) {
         line.truncate(cut);
         line.push_str(" ...(line cut)");
     }
+    line
+}
+
+fn push(ring: &Mutex<VecDeque<String>>, cap: usize, line: &str) {
+    let line = cut_line(line);
     let mut ring = ring.lock().unwrap_or_else(|e| e.into_inner());
     if ring.len() == cap {
         ring.pop_front();
@@ -83,7 +210,7 @@ fn push(ring: &Mutex<VecDeque<String>>, cap: usize, line: &str) {
 
 /// Record one line the launcher printed.
 pub fn launcher_line(line: &str) {
-    push(&state().launcher, LAUNCHER_LINES, line);
+    write_line(line);
 }
 
 /// Record one `[cordial] health:` line from a client, if it is one.
@@ -98,11 +225,6 @@ pub fn health_line(line: &str) {
 /// reachable from here: the export is about the most recent run.
 pub fn set_last_client(tail: Tail, command_line: &str) {
     *state().last_client.lock().unwrap_or_else(|e| e.into_inner()) = Some((tail, command_line.to_string()));
-}
-
-/// Everything the launcher printed this session, oldest first.
-pub fn launcher_lines() -> Vec<String> {
-    state().launcher.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned().collect()
 }
 
 /// The last health lines, oldest first.
@@ -222,6 +344,41 @@ mod tests {
         push(&ring, 3, &"x".repeat(MAX_LINE * 2));
         let last = ring.lock().unwrap().back().cloned().unwrap();
         assert!(last.len() < MAX_LINE + 32 && last.ends_with("(line cut)"), "{}", last.len());
+    }
+
+    #[test]
+    fn a_redacted_line_keeps_its_stamp_and_an_unstamped_one_gets_one() {
+        let r = crate::log_export::Redactor::default();
+        let session = file_line("2026-12-21T13:38:53.801-05:00   [cookies] periodic: saved 4 domain(s)", &r);
+        assert!(session.starts_with("2026-12-21T13:38:53.801-05:00 ") && !session.contains("periodic"), "{session}");
+        let bare = file_line("  shell: starting", &r);
+        assert!(already_stamped(&bare) && bare.ends_with("   shell: starting\n"), "{bare:?}");
+    }
+
+    #[test]
+    fn pruning_keeps_the_newest_sessions_and_their_rollovers() {
+        let dir = std::env::temp_dir().join(format!("cordial-session-log-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for stamp in ["20261201T000000", "20261202T000000", "20261203T000000"] {
+            std::fs::write(dir.join(format!("cordial-{stamp}.log")), "x").unwrap();
+            std::fs::write(dir.join(format!("cordial-{stamp}.log.1")), "x").unwrap();
+        }
+        std::fs::write(dir.join("unrelated.log"), "x").unwrap();
+        prune(&dir, 2);
+        let mut left: Vec<String> =
+            std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
+        left.sort();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            left,
+            [
+                "cordial-20261202T000000.log",
+                "cordial-20261202T000000.log.1",
+                "cordial-20261203T000000.log",
+                "cordial-20261203T000000.log.1",
+                "unrelated.log"
+            ]
+        );
     }
 
     #[test]

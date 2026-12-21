@@ -38,7 +38,7 @@
 //! `CORDIAL_SKIP_CLIPBOARD=1` is the control: the Java classes are still
 //! registered and the subscription is still made, so a run with it set differs
 //! from one without in exactly whether anything acts on a message.
-//! `CORDIAL_TRACE_CLIPBOARD=1` reports transfers by size and direction.
+//! `CORDIAL_LOG=clipboard=trace` reports transfers by size and direction.
 
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
@@ -74,10 +74,6 @@ const MAX_BYTES: usize = 64 * 1024;
 /// and `identity.rs` split the same way.
 pub fn enabled() -> bool {
     std::env::var_os("CORDIAL_SKIP_CLIPBOARD").is_none()
-}
-
-fn trace() -> bool {
-    std::env::var_os("CORDIAL_TRACE_CLIPBOARD").is_some()
 }
 
 // SAFETY: all of these live in `native/clipboard.cpp`, linked into this binary
@@ -258,13 +254,12 @@ extern "C" fn on_payload(json: *const c_char) {
                 );
                 return;
             }
-            if trace() {
-                eprintln!(
-                    "[clipboard] engine -> host: {} bytes from the payload's {:?} member",
-                    extracted.text.len(),
-                    extracted.key
-                );
-            }
+            tracing::trace!(
+                target: "clipboard",
+                "engine -> host: {} bytes from the payload's {:?} member",
+                extracted.text.len(),
+                extracted.key
+            );
             *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(extracted);
         }
         // Loud, because the alternative is a copy that silently does nothing.
@@ -387,9 +382,7 @@ pub fn paste_into_engine(handle: i64) -> Result<usize, String> {
         ));
     }
     let Some(which) = linker::game_activity::focused_textbox() else {
-        if trace() {
-            eprintln!("[clipboard] host -> engine: {} bytes, but no box has focus", text.len());
-        }
+        tracing::trace!(target: "clipboard", "host -> engine: {} bytes, but no box has focus", text.len());
         return Ok(0);
     };
     // Control characters are dropped by `edit_text_buffer` as a whole insert
@@ -409,9 +402,7 @@ pub fn paste_into_engine(handle: i64) -> Result<usize, String> {
     super::input::pass_text(which, &contents, caret);
     super::input::deliver_surface_redraw(handle);
     let n = flattened.chars().count();
-    if trace() {
-        eprintln!("[clipboard] host -> engine: {n} characters into the focused box");
-    }
+    tracing::trace!(target: "clipboard", "host -> engine: {n} characters into the focused box");
     Ok(n)
 }
 

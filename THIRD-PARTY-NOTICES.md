@@ -120,7 +120,9 @@ Full text: `third_party/mocktail-webview/LICENSE`.
 is derived from mocktail's `webview_helper_policy.cc`;
 `crates/cordial-runtime/src/permissions.rs` follows the discovery pattern in its
 `roblox_permissions_bridge.cc`; and the performance tables in
-`crates/cordial-shell/src/shell_config.rs` are adapted from its own. Those are
+`crates/cordial-shell/src/shell_config.rs` are adapted from its own. `native/quote_interface.cpp` adapts the "no keystore" reply to
+`NativeQuoteInterface.requestResponse` from Nightcap (a Mocktail fork,
+Apache-2.0), without its code. Those are
 adaptations of Apache-2.0 work and are named as such in each file.
 
 **Read, and the reason several things here are right rather than guessed.**

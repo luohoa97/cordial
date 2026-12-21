@@ -405,9 +405,10 @@ cargo run --release --bin cordial-run -- \
   --host-libc --game-activity --run 30
 ```
 
-Useful switches: `CORDIAL_TRACE_TEXT=1` for text entry, `CORDIAL_TRACE_PATHS=1`
-for path-taking libc calls, `--dump-classes <file>` for the Java surface Roblox
-asked for. **`CORDIAL_TRACE=1` aborts the engine** — it wraps variadic functions
+Useful switches: `CORDIAL_LOG=input::text=trace` for text entry,
+`CORDIAL_LOG=linker::paths=trace` for path-taking libc calls (the targets are
+listed in [ADR-075](docs/adr/ADR-075-one-log-filter.md)), `--dump-classes
+<file>` for the Java surface Roblox asked for. **`CORDIAL_TRACE=1` aborts the engine** — it wraps variadic functions
 ABI-unsafely. Do not reach for it.
 
 ## Do not use present counts as a frame rate

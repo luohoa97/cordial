@@ -847,4 +847,34 @@ mod tests {
         assert!(!shown.contains("secret"), "Debug must not reveal a session");
         assert!(shown.contains("33 bytes"), "but it must still be useful: {shown}");
     }
+
+    /// One record as `nativeGetCookiesForDomain` hands it out, in the shape
+    /// measured above [`to_settable`].
+    fn record(name: &str, value: &str) -> String {
+        format!("#HttpOnly_.roblox.com\tTRUE\t/\tFALSE\t0\t{name}\t{value}")
+    }
+
+    #[test]
+    fn what_the_engine_hands_out_becomes_what_it_takes_back() {
+        // Get this wrong and the engine accepts the jar, keeps nothing, and
+        // the next launch is signed out with no error anywhere.
+        let jar = [
+            record(".ROBLOSECURITY", "_|WARNING:-DO-NOT-SHARE-THIS.|_ABC=="),
+            record("GuestData", "UserID=-1"),
+            record("RBXEmpty", ""),
+        ]
+        .join("; ");
+        assert_eq!(
+            to_settable(&Jar::from_stored(jar)),
+            ".ROBLOSECURITY=_|WARNING:-DO-NOT-SHARE-THIS.|_ABC==; GuestData=UserID=-1; RBXEmpty="
+        );
+    }
+
+    #[test]
+    fn a_record_that_is_not_netscape_shaped_is_skipped_and_the_rest_kept() {
+        let jar = ["a=b".to_string(), "too\tfew\tfields".into(), record("", "nameless"), record("kept", "yes")]
+            .join("; ");
+        assert_eq!(to_settable(&Jar::from_stored(jar)), "kept=yes");
+        assert_eq!(to_settable(&Jar::from_stored(String::new())), "");
+    }
 }

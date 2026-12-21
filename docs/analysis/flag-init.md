@@ -1385,9 +1385,10 @@ nothing here shows the missing cookie causes the 304.** But the ordering is now
 the right way round to test: build the web window, sign in through it, and see
 whether the cookie arrives on its own.
 
-`crates/cordial-runtime/src/browser_tracker.rs` is written and tested and
-**deliberately not called from anywhere**. Wiring in a request that returns 500
-would put a line in the log saying Cordial had done something it had not.
+A `browser_tracker.rs` that made this request was written and deliberately
+never called, because wiring in a request that returns 500 would put a line in
+the log saying Cordial had done something it had not. It has since been removed:
+§14 found the 304 gone without it.
 
 ## §14. The 304 no longer reproduces, and the device profile is not why
 
@@ -3090,6 +3091,10 @@ needs a retry no matter what the gate turns out to be.
 ## setup — and that is coherent but does not help, and going further is not
 ## coherent at all
 
+*(2026-12-21: `CORDIAL_DEFER_CTORS` and `CORDIAL_DEFER_PAST_SETTINGS` were
+removed from `load.rs`, this section having settled what they asked. The
+linker patch stays, for `CORDIAL_TIME_CTORS`.)*
+
 Cordial owns its loader (`third_party/mcpelauncher-linker`, vendored), and
 `do_dlopen` (`bionic/linker/linker.cpp:2178`) already does its work in two
 separable steps: `find_library` maps and relocates the object, and only then,
@@ -3576,6 +3581,9 @@ aimed at the right one.
 
 ## §32. The self-path hypothesis is wrong — measured, not one route eliminated by assumption but all three tried
 
+*(2026-12-21: `CORDIAL_ANDROID_LIBPATH` was removed from `load.rs`, the
+hypothesis it tested being retracted here.)*
+
 §31 named three ways native code can ask "where am I" before `JNI_OnLoad` and
 said to establish which one the engine reads before patching one and hoping.
 `patches/0004-android-libpath-experiment.patch` (applied) makes all three
@@ -3706,7 +3714,7 @@ untested.
 
 **`nativeSetExceptionReasonFilename` — dead.** The one path-shaped native in
 `jni-natives.tsv` that is exported, has no caller, and was not already accounted
-for (`nativeSetBaseUrl`'s omission is explained in `load.rs`'s own comments).
+for (`nativeSetBaseUrl` was the other; it is called since 2026-12-19, see §46.2).
 Dex prototype `(Ljava/lang/String;)V`, wired temporarily into the pre-constructor
 path with a distinctive marker directory and run under `CORDIAL_TRACE_PATHS=1`.
 The call succeeds and prints before storage runs; storage's failure is
@@ -5284,7 +5292,8 @@ being handed neither. Against a base rate of roughly one store in twenty-six
 launches, twelve for twelve is not the base rate.
 
 `CORDIAL_EARLY_DIRS` now defaults to `files,cache`. It defaulted to `cache`,
-which is measured here to do nothing for storage.
+which is measured here to do nothing for storage. (Since 2026-12-19 the default
+is `files,cache,baseurl`; the third is §46.2's, not this section's.)
 
 ### §46.2 The ordering hypothesis was testable, was tested, and is wrong
 
@@ -5306,9 +5315,21 @@ same scoring, BRIDGE_FIRST — their logged post is the late one at ~2.9 s. So t
 store appears without the ordering and the ordering appears without the store.
 The two are independent, and §45.4's `INFERRED` causal note is withdrawn.
 
-One curiosity from the pre-bridge site, not chased: the block prints
-`The base url is` with nothing after it, where the late call prints
-`https://www.roblox.com`.
+From the pre-bridge site the block printed `The base url is` with nothing after
+it, where the late call prints `https://www.roblox.com/`. This was noted here as
+a curiosity and not chased. **It was a bug.** Chased on 2026-12-19, signed out on
+2.750.0.2046: the engine names its local store after the site, and
+`initializeNativeCode` loads that store before Cordial had said which site. So it
+loaded `_appStorage.json` and later saved it over `appStorage.json`, and every
+launch lost what the last one had kept there, the downloaded app Lua patch's
+record included. With a patch record seeded, the old binary started on the
+bundled Lua (18820) and dropped the record in 2 of 2 runs; with
+`nativeSetBaseUrl` called before `initializeNativeCode` it started on the patch
+(19672) and kept the record in 2 of 2.
+
+Same site, same day, `CORDIAL_POST_BEFORE_BRIDGE=500`: the line reads
+`https://www.roblox.com/` with the early call and is empty with
+`CORDIAL_EARLY_DIRS=files,cache`, one run each.
 
 ### §46.3 §45.4's separation could not have come out any other way
 

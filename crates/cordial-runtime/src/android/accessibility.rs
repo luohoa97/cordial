@@ -841,8 +841,14 @@ mod tests {
     /// correctly, not that one exists to round-trip with. CI and minimal
     /// containers commonly have neither a session bus nor `at-spi2-core`
     /// running.
+    ///
+    /// It connects rather than only asking for the address, because the
+    /// launcher goes on answering `GetAddress` after its socket file has been
+    /// replaced by a second `at-spi-bus-launcher` that has since exited. That
+    /// failed a package build's `check()` with `Connection refused`.
     fn have_a11y_bus() -> bool {
-        a11y_bus_address().is_ok()
+        a11y_bus_address()
+            .is_ok_and(|a| ConnectionBuilder::address(a.as_str()).and_then(|b| b.build()).is_ok())
     }
 
     /// `role_name` and `state_words` are the two places a typo in an

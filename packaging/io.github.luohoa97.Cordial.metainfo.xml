@@ -78,6 +78,78 @@
       and is not this change. AppStream shows the newest entry as "what's new",
       so the important one is the top.
     -->
+    <release version="0.36.2" date="2026-12-21">
+      <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.36.2</url>
+      <description>
+        <p>
+          Join a game by pasting its link, start the game through a launch wrapper with your own environment variables, PlayStation and Switch face buttons are fixed, pointer lock works on Hyprland 0.57, and the desktop draws the game window's title bar on KDE, sway and Hyprland.
+        </p>
+      </description>
+    </release>
+    <release version="0.36.1" date="2026-12-20">
+      <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.36.1</url>
+      <description>
+        <p>
+          Shrinking the window no longer leaves a black block beside the header or lets the game overshoot it while you drag.
+        </p>
+      </description>
+    </release>
+    <release version="0.36.0" date="2026-12-20">
+      <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.36.0</url>
+      <description>
+        <p>
+          Cordial (rosemary) translates shaders before your first game and takes your pointer acceleration and background slowdown settings, web windows follow Roblox's theme, and the Android audio picker and recorder are removed.
+        </p>
+      </description>
+    </release>
+    <release version="0.35.4" date="2026-12-19">
+      <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.35.4</url>
+      <description>
+        <p>
+          Gamepad buttons are released when they should be, Escape works while the pointer is locked on X11, the engine's numbers stay in the C locale, and the AppImage uses the host's Wayland client library.
+        </p>
+      </description>
+    </release>
+    <release version="0.35.3" date="2026-12-19">
+      <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.35.3</url>
+      <description>
+        <p>
+          The session wrapper ends as soon as the game does, instead of waiting a minute for a link that will never come.
+        </p>
+      </description>
+    </release>
+    <release version="0.35.2" date="2026-12-19">
+      <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.35.2</url>
+      <description>
+        <p>
+          Packages include the session wrapper, so Cordial (rosemary) can host plugins and keep running when the launcher quits. Cordial (android VR) is a runtime. Settings greys out what Cordial (rosemary) cannot use.
+        </p>
+      </description>
+    </release>
+    <release version="0.35.1" date="2026-12-18">
+      <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.35.1</url>
+      <description>
+        <p>
+          Cordial (rosemary) draws Roblox inside a libadwaita window.
+        </p>
+      </description>
+    </release>
+    <release version="0.35.0" date="2026-12-18">
+      <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.35.0</url>
+      <description>
+        <p>
+          Adds Cordial (rosemary), an experimental runtime for Roblox's macOS client, a per-runtime Version page and Roblox text-box fixes.
+        </p>
+      </description>
+    </release>
+    <release version="0.34.2" date="2026-11-20">
+      <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.34.2</url>
+      <description>
+        <p>
+          Loads Roblox 2.748, which stopped at startup with a missing AMediaCodec symbol.
+        </p>
+      </description>
+    </release>
     <release version="0.34.1" date="2026-11-06">
       <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.34.1</url>
       <description>

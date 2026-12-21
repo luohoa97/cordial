@@ -220,9 +220,9 @@ mod tests {
         let b = p(&["--profile", "P2", "--place-id", "1818", "--set", "mangohud=true"]).unwrap();
         assert_eq!(a, b);
         // The value of --set keeps its own '=': only the first one splits.
-        let c = p(&["--set", "audio_output=alsa_output.pci-0000:00:1f.3=x"]).unwrap();
-        assert_eq!(c.settings[0].0, "audio_output");
-        assert_eq!(c.settings[0].1, "alsa_output.pci-0000:00:1f.3=x");
+        let c = p(&["--set", "pad_name=pci-0000:00:1f.3=x"]).unwrap();
+        assert_eq!(c.settings[0].0, "pad_name");
+        assert_eq!(c.settings[0].1, "pci-0000:00:1f.3=x");
     }
 
     #[test]

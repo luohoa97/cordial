@@ -53,6 +53,30 @@ Each joydev axis event is folded into the pad's remembered state and goes out as
 
 The per-device layout still decides which Linux axis is which.
 
+## Buttons: the last argument is a value, not an action
+
+Added 2026-12-18, from the measurements in #124.
+
+`nativeGamepadButtonEvent` is `(int id, int keyCode, int)V`. Cordial sent Android's `KeyEvent` action in the last slot, 0 for down and 1 for up. The engine reads it as the button's value, 1 while held and 0 once released, so every button registered on its release and stayed held until its next press. That is the second half of #113, where the face buttons "start pressing on their own".
+
+Measured on engine 2.741.0.1061 with Roblox's in-game menu: a lone 0 did nothing and a lone 1 toggled the menu, twice each, for B and for Start. With the conversion in place the menu opens on the press, and an 8BitDo in a game gave 24 balanced events. One engine build, one pad.
+
+`deliver_gamepad_button` does the conversion, so its callers still pass Android's action. `padbutton` goes through it too and is no longer the raw call described under Measured.
+
+Cordial also keeps a record of which buttons it has told the engine are down. It releases them before it drops a pad, and corrects them when joydev overflows its 64-record queue and sends the pad's state again. **INFERRED:** that the engine would otherwise keep a button down across a disconnect. The overflow is covered by a unit test with the kernel's records written by hand, not by a real overflow.
+
+## Which pad it is: the vendor decides
+
+Added 2026-12-20, from #276.
+
+**`gamepadType` 1 is PlayStation.** Reported by the user in #162 with a DualShock 4 over Bluetooth: Cordial's default of 0 drew Xbox glyphs and 1 drew PlayStation ones. One pad, one person, not repeated here. No other value is established, so everything else still sends 0.
+
+**The vendor id is asked before the name.** That pad's name over Bluetooth is only "Wireless Controller", which matches nothing.
+
+**Vendors `054c` and `057e` have X and Y exchanged.** `BTN_NORTH` and `BTN_X` are one number, as are `BTN_WEST` and `BTN_Y`. `hid-playstation`, `hid-sony` and `hid-nintendo` report by position, so the left button is `BTN_WEST`. `xpad` and `hid-steam` report by letter, so the left button is `BTN_X`, the other number. Cordial read every pad as `xpad`. Android makes the same exception: its `Generic.kl` maps `0x133` to `BUTTON_X`, and its layouts for `054c:05c4`, `054c:09cc`, `054c:0ce6` and `057e:2009` map it to `BUTTON_Y`.
+
+An unlisted pad keeps the letter order, which is Android's fallback too.
+
 ## Consequences
 
 - A pad's sticks work in the shape the menu measured. Whether a right-stick camera turns and a trigger accelerates is unmeasured and needs a game with a pad attached.

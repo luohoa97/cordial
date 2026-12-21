@@ -157,7 +157,7 @@ stops at 0.6.0 by design.
 | Flatpak remote (`cordial`, on GitHub Pages) | Signed. `stable` exists and is the default, for x86_64 and aarch64. | `stable` moves only on a release commit; `master` moves on every push to `main` |
 | apt, dnf (Fedora 44 only), pacman repositories | Published and signed, on the same Pages site under `/apt/`, `/rpm/`, `/arch/`. At 0.20.1 on 2026-09-30: the apt `Packages` file, the dnf `repomd.xml` (with its `.asc`) and the pacman `cordial.db` (with its `.sig`) were fetched and read; no package was installed from them. | Tags only |
 | GitHub release assets | AppImage, `.deb`, `.rpm`, `.pkg.tar.zst` and the Flatpak bundle, each with a keyless Sigstore `.cosign.bundle` | Tags only |
-| AUR | Not ours. See below. | Nobody in this project |
+| AUR | Pushed by hand, and lags. See below. | Whatever was last pushed |
 
 ### Cutting one
 
@@ -174,10 +174,10 @@ accurate. The parts that matter to a new maintainer:
   (`--notes-file`) if nothing has created it yet, and refuses rather than fall
   back to a list of commit subjects. So the notes must exist before the tag.
 - **`packaging/aur/cordial-bin/` is bumped afterwards, in its own commit**,
-  because its PKGBUILD pins the release asset's URL and sha256 and neither
-  exists until CI has built the package. 1ba36ba is the example: the hash came
-  from `sha256sum` on the attached `.pkg.tar.zst`, and the commit says it was
-  not built with `makepkg`.
+  because its PKGBUILD pins the release asset's sha256, which does not exist
+  until CI has built the package. The same commit gives `cordial` the tag's
+  checksum, so never move a tag afterwards. The commands are in
+  `packaging/aur/PUBLISHING.md`.
 - **Tagging is what publishes apt, dnf and pacman.** A push to `main` builds
   them and the publishers skip on purpose.
 - **The Flatpak `stable` channel is the exception, and it is published by the
@@ -271,15 +271,11 @@ time before the keys existed; their "The key" sections are current.
 
 ### The AUR
 
-`cordial`, `cordial-bin` and `cordial-git` exist on the AUR, and **they belong
-to a third party, `taxin-404`, not to the maintainer** (20c23ff;
-`packaging/aur/PUBLISHING.md`). On 2026-09-30 all three were at 0.17.0, last
-modified 2026-09-20, with `cordial-bin`'s sha256 matching the official v0.17.0
-asset. They are copies of `packaging/aur/` fetching only from this repository.
-What that account pushes next is not reviewed by anyone here. The project has
-never published to the AUR itself; `PUBLISHING.md` is the procedure for whoever
-owns those names, and the names would first have to be adopted or the packages
-renamed. Which of those the maintainer wants is an open question.
+`cordial`, `cordial-bin` and `cordial-git` on the AUR are maintained by
+`taxin-404` and co-maintained by `LimesKey`. They are meant to mirror
+`packaging/aur/`, and nothing pushes them automatically. On 2026-12-18 all three
+were updated to match it at 0.35.3. `packaging/aur/PUBLISHING.md` is the
+procedure.
 
 ## Per-profile network egress (ADR-016), and what is still missing
 

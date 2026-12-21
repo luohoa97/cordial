@@ -105,11 +105,56 @@ void report_fetches() {
     std::abort();
 }
 
+// Readable ranges this thread has already found in /proc/self/maps, so a
+// fetch costs a loop over a few entries rather than a read of the maps.
+// libroblox's code is one mapping, so nearly every fetch hits the first.
+struct Range {
+    uint64_t lo, hi;
+};
+thread_local Range t_readable[8];
+thread_local unsigned t_readable_next;
+
+// Whether the guest's code at `a` can be read. A guest that branches to an
+// unmapped address used to end with the host faulting inside MemoryReadCode,
+// which printed nothing but a host rip: Quest build 2.751.0.1587 did that in
+// JNI_OnLoad on 0.36.1, and 2.747.0.1485 stopped at the same point (#154).
+// Answered false, dynarmic raises
+// NoExecuteFault at that PC instead, and the fault reaches the guest_call
+// that ran it with the guest's PC, LR and frames.
+//
+// ponytail: a range cached here is never dropped, so a guest that unmaps
+// code and then jumps into it still faults on the host as before.
+bool readable(uint64_t a) {
+    for (const Range& r : t_readable)
+        if (a >= r.lo && a < r.hi)
+            return true;
+    std::FILE* f = std::fopen("/proc/self/maps", "re");
+    if (!f)
+        return true;  // nothing to go on: load it, as before
+    char line[512];
+    bool found = false;
+    while (std::fgets(line, sizeof line, f)) {
+        unsigned long long lo, hi;
+        char perms[5];
+        if (std::sscanf(line, "%llx-%llx %4s", &lo, &hi, perms) == 3 && a >= lo && a < hi) {
+            if (perms[0] == 'r') {
+                t_readable[t_readable_next++ % 8] = {lo, hi};
+                found = true;
+            }
+            break;
+        }
+    }
+    std::fclose(f);
+    return found;
+}
+
 struct Callbacks final : Dynarmic::A64::UserCallbacks {
     cg_callbacks cb{};
     cg_jit* self = nullptr;
 
     std::optional<std::uint32_t> MemoryReadCode(VAddr a) override {
+        if (!readable(a))
+            return std::nullopt;
         t_fetch_ring[t_fetch_next++ % 64] = a;
         g_fetches.fetch_add(1, std::memory_order_relaxed);
         return load<uint32_t>(a);

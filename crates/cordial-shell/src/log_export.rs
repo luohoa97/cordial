@@ -47,11 +47,14 @@ use std::path::{Path, PathBuf};
 
 use crate::profile::Build;
 
-/// The most of one engine log kept, from its end. A log from a long game can
-/// run to tens of megabytes and the interesting part is the tail.
-const ENGINE_LOG_BYTES: u64 = 2 * 1024 * 1024;
+/// The most of one log kept, from its end. A log from a long game can run to
+/// tens of megabytes and the interesting part is the tail.
+const LOG_BYTES: u64 = 2 * 1024 * 1024;
 /// How many engine logs per build.
 const ENGINE_LOGS: usize = 2;
+/// How many launcher session files: this one and the one before, because a
+/// crash is often reported from the session after it.
+const SESSION_LOGS: usize = 2;
 
 const SESSION_MARKER: &str = "    (a line about the saved session was left out)";
 
@@ -139,6 +142,11 @@ fn keyed_hits(line: &str) -> Vec<Hit> {
             i += 1;
         }
         let ident = &line[s..i];
+        // `input::text: ` is a log target (ADR-075), not a key: read as one, it
+        // cost every text-entry line its first word.
+        if line[..i].ends_with("input::text") && line[i..].starts_with(": ") {
+            continue;
+        }
         let Some(kind) = classify(ident) else { continue };
         let lower = ident.to_ascii_lowercase();
 
@@ -491,9 +499,9 @@ fn chat_prefix(line: &str) -> Option<&str> {
     channel.contains("chat").then(|| &line[..=close])
 }
 
-/// An engine log chosen for the archive.
+/// A log file chosen for the archive.
 #[derive(Debug, Clone)]
-pub struct EngineLog {
+pub struct LogFile {
     pub label: &'static str,
     pub name: String,
     pub text: String,
@@ -524,16 +532,16 @@ pub fn newest_engine_logs(dir: &Path) -> Vec<PathBuf> {
     all.into_iter().take(ENGINE_LOGS).map(|(_, p, _)| p).collect()
 }
 
-/// The last [`ENGINE_LOG_BYTES`] of a file, from a line boundary.
+/// The last [`LOG_BYTES`] of a file, from a line boundary.
 fn read_tail(path: &Path) -> std::io::Result<(String, bool)> {
     let mut file = std::fs::File::open(path)?;
     let len = file.metadata()?.len();
-    let cut = len > ENGINE_LOG_BYTES;
+    let cut = len > LOG_BYTES;
     if cut {
-        file.seek(SeekFrom::Start(len - ENGINE_LOG_BYTES))?;
+        file.seek(SeekFrom::Start(len - LOG_BYTES))?;
     }
     let mut bytes = Vec::new();
-    file.take(ENGINE_LOG_BYTES).read_to_end(&mut bytes)?;
+    file.take(LOG_BYTES).read_to_end(&mut bytes)?;
     let mut text = String::from_utf8_lossy(&bytes).into_owned();
     if cut {
         if let Some(nl) = text.find('\n') {
@@ -547,10 +555,11 @@ fn read_tail(path: &Path) -> std::io::Result<(String, bool)> {
 #[derive(Default)]
 pub struct Inputs {
     pub diagnostics: String,
-    pub launcher: Vec<String>,
+    /// Launcher session files, newest first.
+    pub launcher: Vec<LogFile>,
     pub client: Option<(Vec<String>, String)>,
     pub health: Vec<String>,
-    pub engine: Vec<EngineLog>,
+    pub engine: Vec<LogFile>,
     pub coredump: String,
     pub identity: Identity,
 }
@@ -569,7 +578,9 @@ fn safe_name(name: &str) -> String {
 pub fn entries(inputs: &Inputs) -> Vec<Entry> {
     let mut redactor = Redactor::new(inputs.identity.clone());
     redactor.learn(&inputs.diagnostics);
-    redactor.learn(&inputs.launcher.join("\n"));
+    for log in &inputs.launcher {
+        redactor.learn(&log.text);
+    }
     if let Some((lines, command)) = &inputs.client {
         redactor.learn(&lines.join("\n"));
         redactor.learn(command);
@@ -585,12 +596,13 @@ pub fn entries(inputs: &Inputs) -> Vec<Entry> {
     let mut listed = vec![("diagnostics.txt", "the Report a Problem block, with the machine checks")];
     add("diagnostics.txt", redactor.redact(&inputs.diagnostics));
 
-    if inputs.launcher.is_empty() {
-        add("launcher.log", "The launcher printed nothing this session, or log capture was switched off.\n".into());
-    } else {
-        add("launcher.log", redactor.redact(&inputs.launcher.join("\n")));
+    let mut launcher_listed = Vec::new();
+    for log in &inputs.launcher {
+        let name = format!("launcher/{}", safe_name(&log.name));
+        let note = if log.cut { "(the start of this log was cut to its last 2 MiB)\n" } else { "" };
+        add(&name, format!("{note}{}", redactor.redact(&log.text)));
+        launcher_listed.push(name);
     }
-    listed.push(("launcher.log", "everything the launcher printed this session, which includes the client's output"));
 
     match &inputs.client {
         Some((lines, command)) => {
@@ -629,6 +641,14 @@ pub fn entries(inputs: &Inputs) -> Vec<Entry> {
     );
     for (name, what) in &listed {
         readme.push_str(&format!("  {name}  {what}\n"));
+    }
+    if launcher_listed.is_empty() {
+        readme.push_str("  launcher/  no launcher log was found on disk, or log capture was switched off\n");
+    }
+    for name in &launcher_listed {
+        readme.push_str(&format!(
+            "  {name}  everything the launcher printed in one session, every client run included, newest first\n"
+        ));
     }
     if engine_listed.is_empty() {
         readme.push_str("  engine/  no Roblox engine log was found for this profile\n");
@@ -705,13 +725,21 @@ pub fn gather(profile: &str, diagnostics: String) -> Inputs {
             for path in newest_engine_logs(&logs) {
                 let Ok((text, cut)) = read_tail(&path) else { continue };
                 let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("engine.log").to_string();
-                engine.push(EngineLog { label, name, text, cut });
+                engine.push(LogFile { label, name, text, cut });
             }
+        }
+    }
+    let mut launcher = Vec::new();
+    if let Some(dir) = crate::session_log::logs_dir() {
+        for path in crate::session_log::session_files(&dir).into_iter().take(SESSION_LOGS) {
+            let Ok((text, cut)) = read_tail(&path) else { continue };
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("cordial.log").to_string();
+            launcher.push(LogFile { label: "launcher", name, text, cut });
         }
     }
     Inputs {
         diagnostics,
-        launcher: crate::session_log::launcher_lines(),
+        launcher,
         client: crate::session_log::last_client(),
         health: crate::session_log::health_lines(),
         engine,

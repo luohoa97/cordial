@@ -24,7 +24,7 @@ loaded, so a laptop that renders on its Intel or AMD chip is left alone
 ([ADR-046](adr/ADR-046-nvidia-is-gated-on-the-vendor-id.md)).
 
 - **Prints which GPU it uses** at start, for every vendor:
-  `[android] vulkan: physical device "..." vendor 0x10de`. `0x10de` is NVIDIA.
+  `vulkan: physical device "..." vendor 0x10de`. `0x10de` is NVIDIA.
 - **Warns about driver series 535 and 550.** On Roblox builds from June 2026
   those drivers were reported to crash the game the first time the window is
   resized. Untested here.
@@ -39,6 +39,13 @@ loaded, so a laptop that renders on its Intel or AMD chip is left alone
   whether `nvidia-drm` has `modeset` on ([details](doctor.md#nvidia-lines)).
 - **Adds a hint to the crash page** when the game stops after any of the above,
   or after `RBXCRASH: OutOfMemory`, on an NVIDIA GPU.
+- **Keeps Roblox's textures compressed on cards under 7 GB.** NVIDIA cannot
+  read ETC2, so Cordial converts each texture as it loads. On a card with less
+  than 7 GiB of video memory it converts to BC1 or BC3, which takes 4 to 8 times
+  less video memory than uncompressed RGBA8 but about twice the CPU time; on a
+  bigger card it uses RGBA8. The log says which, starting `ETC2 textures are`.
+  `CORDIAL_FORCE_ETC_BC=1` uses BC on any card, `CORDIAL_NO_ETC_BC=1` never
+  does. Measured on AMD with the same code path, not yet on NVIDIA. Why: [ADR-049](adr/ADR-049-etc2-is-emulated-where-the-driver-lacks-it.md).
 
 - **Draws its own window with GTK's software renderer (cairo)** on NVIDIA's
   driver. GTK's Vulkan renderer was crashing the client inside the driver,
@@ -112,7 +119,9 @@ use your machine's driver directly.
 `RBXCRASH: OutOfMemoryGraphics`, some minutes into a big place. It is reported for
 NVIDIA's proprietary driver on every version up to the newest checked. The Sober
 maintainers consider it a driver problem and nobody has a fix. Sober's own warning
-recommends lowering the graphics quality heavily.
+recommends lowering the graphics quality heavily. On a card under 7 GB Cordial
+now keeps ETC2 textures compressed (see above), which uses less video memory; whether that is
+enough to stop this crash is `INFERRED` and untested on NVIDIA.
 
 Some people reported success with these in `flags.json`. The names exist in the
 engine; the effect is untested here, did nothing for several people, and values

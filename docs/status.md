@@ -8,6 +8,10 @@ expecting rough edges. What changed release by release is on the
 [releases page](https://github.com/luohoa97/cordial/releases) and in
 [`CHANGELOG.md`](../CHANGELOG.md).
 
+This page is about Cordial (android), the default backend. Cordial (rosemary),
+which runs Roblox's macOS client, is experimental, x86-64 only and opt-in; see
+[Cordial (rosemary)](cordial-rosemary.md) and the [roadmap](ROADMAP.md) for where it stands.
+
 ## What works
 
 "Works" means it was observed working, not that it is finished.
@@ -53,8 +57,8 @@ expecting rough edges. What changed release by release is on the
 A flat 60 is the engine's own frame target, not a display lock. Measured
 2026-10-03 on a 240.001 Hz output with input driven the whole run: the engine
 was told the real rate and still held 59.9 presents a second until
-`DFIntTaskSchedulerTargetFps` was raised past 60. **Settings → General →
-Graphics → Frame rate limit** raises it ([fastflags.md](fastflags.md)); MAILBOX
+`DFIntTaskSchedulerTargetFps` was raised past 60. Cordial now holds it at the
+display's rate above 60 Hz, and a FastFlag can set it ([fastflags.md](fastflags.md)); MAILBOX
 and FIFO both clear 60 with it set. What that measurement did not cover, and
 the older records it replaces, are in
 [ADR-044](adr/ADR-044-settings-reach-a-running-game.md).
@@ -74,10 +78,11 @@ From the [0.23.2 release notes](releases/v0.23.2.md), the newest list:
   a live one.
 - **Movement keys sometimes stop working after joining a game**
   ([#29](https://github.com/luohoa97/cordial/issues/29)). Respawning or re-joining
-  brings them back. To report it, start Cordial with `CORDIAL_TRACE_KEYS=1`,
-  press W in the stuck state, and paste the `[cordial] key` lines from the
-  terminal: `flatpak run --env=CORDIAL_TRACE_KEYS=1 io.github.luohoa97.Cordial`,
-  or `CORDIAL_TRACE_KEYS=1 cordial` for a native install. `result=ok` on
+  brings them back. To report it, start Cordial with
+  `CORDIAL_LOG=info,input::keys=trace`, press W in the stuck state, and paste
+  the `input::keys` lines from the terminal:
+  `flatpak run --env=CORDIAL_LOG=info,input::keys=trace io.github.luohoa97.Cordial`,
+  or `CORDIAL_LOG=info,input::keys=trace cordial` for a native install. `result=ok` on
   `path=native` means the key reached the engine; `result=gated` means Cordial
   dropped it because the window had no keyboard focus. Every key is printed,
   including ones typed into a password box, so trim the paste to the W lines.

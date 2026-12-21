@@ -664,6 +664,7 @@ extern "C" fn vk_acquire_next_image_khr(
     // SAFETY: resolved from the host loader for exactly vkAcquireNextImageKHR.
     let f: Fn_ = unsafe { std::mem::transmute(f) };
     let rc = f(device, swapchain, timeout, semaphore, fence, image_index);
+    crate::android::looper::wake_input_pump_if_pending();
 
     if rc == VK_SUBOPTIMAL_KHR {
         report_suboptimal_acquire();
@@ -683,8 +684,9 @@ fn report_suboptimal_acquire() {
     static SWALLOWED: AtomicU64 = AtomicU64::new(0);
     let n = SWALLOWED.fetch_add(1, Ordering::Relaxed) + 1;
     if is_first_or_power_of_ten(n) {
-        println!(
-            "[android] vulkan: vkAcquireNextImageKHR returned VK_SUBOPTIMAL_KHR; \
+        tracing::debug!(
+            target: "vulkan",
+            "vkAcquireNextImageKHR returned VK_SUBOPTIMAL_KHR; \
              reported to the engine as VK_SUCCESS, {n} so far"
         );
     }
@@ -721,14 +723,13 @@ extern "C" fn vk_queue_present_khr(queue: *mut c_void, info: *const c_void) -> i
     // Once the present has been forwarded the image belongs to the driver and
     // reading it is a race.
     //
-    // A recording asks the same question every frame it wants one, and for the
-    // same reason this is the place to ask it (`recording`, ADR-059).
-    if super::capture::pending() || crate::recording::frame_due() {
+    if super::capture::pending() {
         take_capture(queue, info);
     }
     // SAFETY: resolved from the host loader for exactly this name.
     let f: extern "C" fn(*mut c_void, *const c_void) -> i32 = unsafe { std::mem::transmute(f) };
     let rc = f(queue, info);
+    crate::android::looper::wake_input_pump_if_pending();
     if rc != VK_SUCCESS {
         report_present_result(rc);
     }
@@ -776,12 +777,12 @@ fn take_capture(queue: *mut c_void, info: *const c_void) {
     let Some(h) = host() else { return };
     let gdpa = HOST_GET_DEVICE_PROC_ADDR.load(std::sync::atomic::Ordering::Relaxed);
     if gdpa == 0 {
-        println!("[android] vulkan: capture needs vkGetDeviceProcAddr and it was never resolved");
+        tracing::warn!(target: "vulkan", "capture needs vkGetDeviceProcAddr and it was never resolved");
         return;
     }
     let phys = PHYSICAL_DEVICE.load(std::sync::atomic::Ordering::Relaxed) as *mut c_void;
     if phys.is_null() {
-        println!("[android] vulkan: capture needs the physical device and vkCreateDevice never ran");
+        tracing::warn!(target: "vulkan", "capture needs the physical device and vkCreateDevice never ran");
         return;
     }
     let name = c"vkGetPhysicalDeviceMemoryProperties";
@@ -795,7 +796,7 @@ fn take_capture(queue: *mut c_void, info: *const c_void) {
         // first version of this did.
         static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            println!("[android] vulkan: no vkGetPhysicalDeviceMemoryProperties, so no capture");
+            tracing::warn!(target: "vulkan", "no vkGetPhysicalDeviceMemoryProperties, so no capture");
         }
         super::capture::abandon("vkGetPhysicalDeviceMemoryProperties is unavailable");
         return;
@@ -811,22 +812,7 @@ fn take_capture(queue: *mut c_void, info: *const c_void) {
             >(gpdmp),
         )
     };
-    // The screenshot and the recording both read this present's image, so one
-    // present can serve a harness that asks for a still while recording.
     super::capture::capture(queue as u64, swapchain, image_index, gdpa, gpdmp, phys);
-    if crate::recording::frame_due() {
-        match super::capture::frame_target(queue as u64, swapchain, image_index, gdpa) {
-            Ok(target) => crate::recording::on_frame(queue as u64, target, gdpa, gpdmp, phys),
-            Err(e) => {
-                // Once: this is the engine's present, and a complaint per
-                // frame would bury the run at sixty lines a second.
-                static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-                if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                    println!("[record] cannot read the presented frame: {e}");
-                }
-            }
-        }
-    }
 }
 
 /// The capture for a frame that is never presented: an OpenXR engine hands
@@ -942,7 +928,7 @@ fn report_present_result(rc: i32) {
     };
     let n = counter.fetch_add(1, Ordering::Relaxed) + 1;
     if is_first_or_power_of_ten(n) {
-        println!("[android] vulkan: vkQueuePresentKHR returned {name} ({rc}), {n} so far");
+        tracing::warn!(target: "vulkan", "vkQueuePresentKHR returned {name} ({rc}), {n} so far");
     }
 }
 
@@ -1156,8 +1142,9 @@ fn resolve_present_mode(
             Some(choice) if choice == auto && text.eq_ignore_ascii_case("auto") => {}
             Some(choice) => return (choice, format!("{PRESENT_MODE_ENV}={text}")),
             None => {
-                println!(
-                    "[android] vulkan: {PRESENT_MODE_ENV}={text:?} is not a present mode; \
+                tracing::warn!(
+                    target: "vulkan",
+                    "{PRESENT_MODE_ENV}={text:?} is not a present mode; \
                      using auto. Known: {PRESENT_MODE_NAMES}"
                 );
                 return (auto, format!("auto, after an unusable {PRESENT_MODE_ENV}"));
@@ -1169,8 +1156,9 @@ fn resolve_present_mode(
         match parse_present_mode(&text) {
             Some(choice) => return (choice, format!("{PRESENT_MODE_KEY}={text} from {source}")),
             None => {
-                println!(
-                    "[android] vulkan: {PRESENT_MODE_KEY}={text:?} from {source} is not a \
+                tracing::warn!(
+                    target: "vulkan",
+                    "{PRESENT_MODE_KEY}={text:?} from {source} is not a \
                      present mode; using auto. Known: {PRESENT_MODE_NAMES}"
                 );
                 return (auto, format!("auto, after an unusable {PRESENT_MODE_KEY}"));
@@ -1221,7 +1209,7 @@ fn present_mode_choice() -> PresentModeChoice {
     *CHOICE.get_or_init(|| {
         let (choice, source) =
             resolve_present_mode(std::env::var(PRESENT_MODE_ENV).ok(), present_mode_from_flags());
-        println!("[android] vulkan: present mode setting is {source}");
+        tracing::info!(target: "vulkan", "present mode setting is {source}");
         choice
     })
 }
@@ -1450,8 +1438,9 @@ extern "C" fn vk_create_swapchain_khr(
         if super::xr_mirror::SESSION.load(std::sync::atomic::Ordering::Relaxed) && super::xr_mirror::enabled() && info.image_usage & want == 0 {
             match surface_capabilities(info.surface) {
                 Some(c) if c.supported_usage_flags & want != 0 => {
-                    println!(
-                        "[android] vulkan: window swapchain usage {:#x} -> {:#x} for the XR mirror",
+                    tracing::debug!(
+                        target: "vulkan",
+                        "window swapchain usage {:#x} -> {:#x} for the XR mirror",
                         info.image_usage,
                         info.image_usage | want
                     );
@@ -1468,8 +1457,9 @@ extern "C" fn vk_create_swapchain_khr(
                     if let Some(t) = srgb_twin(info.image_format)
                         .filter(|&t| surface_supports(info.surface, t, info.image_color_space))
                     {
-                        println!(
-                            "[android] vulkan: window swapchain format {} -> {t} for the XR mirror, to match \
+                        tracing::debug!(
+                            target: "vulkan",
+                            "window swapchain format {} -> {t} for the XR mirror, to match \
                              the sRGB left eye",
                             info.image_format
                         );
@@ -1477,8 +1467,9 @@ extern "C" fn vk_create_swapchain_khr(
                     }
                     create_info = &widened;
                 }
-                _ => println!(
-                    "[android] vulkan: window swapchain usage {:#x} left alone: the surface does not \
+                _ => tracing::warn!(
+                    target: "vulkan",
+                    "window swapchain usage {:#x} left alone: the surface does not \
                      allow a transfer into it, so the XR mirror cannot write it",
                     info.image_usage
                 ),
@@ -1704,8 +1695,9 @@ extern "C" fn vk_create_swapchain_inner(
     // other, the first thing worth knowing is what size the swapchain it is
     // painting into was built at, and whether it was ever built again. It is one
     // line per swapchain, not per frame.
-    println!(
-        "[android] vulkan: vkCreateSwapchainKHR extent {}x{}, minImageCount {} (old swapchain {})",
+    tracing::info!(
+        target: "vulkan",
+        "vkCreateSwapchainKHR extent {}x{}, minImageCount {} (old swapchain {})",
         info.image_extent.width,
         info.image_extent.height,
         info.min_image_count,
@@ -1714,8 +1706,9 @@ extern "C" fn vk_create_swapchain_inner(
     let asked = info.present_mode;
 
     let PresentModeChoice::Prefer(preferences) = present_mode_choice() else {
-        println!(
-            "[android] vulkan: swapchain present mode {} (the engine's own choice; \
+        tracing::info!(
+            target: "vulkan",
+            "swapchain present mode {} (the engine's own choice; \
              CORDIAL_PRESENT_MODE=off)",
             present_mode_name(asked)
         );
@@ -1723,8 +1716,9 @@ extern "C" fn vk_create_swapchain_inner(
     };
 
     let Some(supported) = supported_present_modes(info.surface) else {
-        println!(
-            "[android] vulkan: swapchain present mode {} (could not ask the driver what it \
+        tracing::info!(
+            target: "vulkan",
+            "swapchain present mode {} (could not ask the driver what it \
              supports, so the engine's own choice stands)",
             present_mode_name(asked)
         );
@@ -1734,16 +1728,18 @@ extern "C" fn vk_create_swapchain_inner(
 
     let chosen = preferences.iter().copied().find(|m| supported.contains(m)).unwrap_or(asked);
     if chosen == asked {
-        println!(
-            "[android] vulkan: swapchain present mode {} (unchanged; driver offers {})",
+        tracing::info!(
+            target: "vulkan",
+            "swapchain present mode {} (unchanged; driver offers {})",
             present_mode_name(asked),
             advertised.join(", ")
         );
         return f(device, create_info, allocator, swapchain_out);
     }
 
-    println!(
-        "[android] vulkan: swapchain present mode {} -> {} (driver offers {})",
+    tracing::info!(
+        target: "vulkan",
+        "swapchain present mode {} -> {} (driver offers {})",
         present_mode_name(asked),
         present_mode_name(chosen),
         advertised.join(", ")
@@ -1777,21 +1773,24 @@ extern "C" fn vk_create_swapchain_inner(
         && images < 3
     {
         match surface_image_count_limits(info.surface) {
-            Some((_, max)) if max != 0 && max < 3 => println!(
-                "[android] vulkan: minImageCount stays {images}; {} wants three and the driver \
+            Some((_, max)) if max != 0 && max < 3 => tracing::debug!(
+                target: "vulkan",
+                "minImageCount stays {images}; {} wants three and the driver \
                  caps this surface at {max}",
                 present_mode_name(chosen),
             ),
             Some(_) => {
-                println!(
-                    "[android] vulkan: minImageCount {images} -> 3 (a replacement mode needs a \
+                tracing::debug!(
+                    target: "vulkan",
+                    "minImageCount {images} -> 3 (a replacement mode needs a \
                      spare image; two would stall the renderer on the refresh {} exists to skip)",
                     present_mode_name(chosen),
                 );
                 images = 3;
             }
-            None => println!(
-                "[android] vulkan: minImageCount stays {images}; could not ask the driver how \
+            None => tracing::debug!(
+                target: "vulkan",
+                "minImageCount stays {images}; could not ask the driver how \
                  many images this surface allows"
             ),
         }
@@ -1913,16 +1912,17 @@ fn is_nvidia_device(physical_device: *mut c_void) -> bool {
 /// its logical device on and not one it merely enumerated.
 fn announce_physical_device(physical_device: *mut c_void) {
     let Some(id) = device_identity(physical_device) else { return };
-    println!(
+    tracing::info!(
+        target: "vulkan",
         "{}",
         cordial_shell::nvidia::identity_line(&id.name, id.vendor_id, id.device_id, &id.gate)
     );
     if id.gate.nvidia() {
         if let Some(text) = cordial_shell::nvidia::driver_advisory(id.gate.driver.major) {
-            println!("{} {text}", cordial_shell::nvidia::ADVISORY_MARKER);
+            tracing::warn!(target: "vulkan", "{} {text}", cordial_shell::nvidia::ADVISORY_MARKER);
         }
         if let Some(host) = cordial_shell::nvidia::host_driver_version() {
-            println!("[android] vulkan: NVIDIA kernel module {host}");
+            tracing::info!(target: "vulkan", "NVIDIA kernel module {host}");
         }
     }
 }
@@ -1972,7 +1972,7 @@ extern "C" fn vk_get_physical_device_surface_present_modes_khr(
     }
     static ARMED: std::sync::Once = std::sync::Once::new();
     ARMED.call_once(|| {
-        println!("[android] vulkan: NVIDIA device: present-mode queries will be retried if the driver refuses them")
+        tracing::info!(target: "vulkan", "NVIDIA device: present-mode queries will be retried if the driver refuses them")
     });
     let injected = injected_failures_left();
     let result = cordial_shell::nvidia::retry(
@@ -1994,13 +1994,15 @@ extern "C" fn vk_get_physical_device_surface_present_modes_khr(
         cordial_shell::nvidia::retryable_present_modes_error,
     );
     if result.attempts > 1 {
-        println!(
-            "[android] vulkan: NVIDIA present-modes query took {} attempts and ended at {}",
+        tracing::warn!(
+            target: "vulkan",
+            "NVIDIA present-modes query took {} attempts and ended at {}",
             result.attempts, result.rc
         );
     }
     if cordial_shell::nvidia::retryable_present_modes_error(result.rc) {
-        println!(
+        tracing::warn!(
+            target: "vulkan",
             "{} (last result {}); the engine will report it",
             cordial_shell::nvidia::PRESENT_MODES_GAVE_UP_MARKER,
             result.rc
@@ -2353,8 +2355,9 @@ extern "C" fn vk_get_physical_device_surface_capabilities_khr(
             // disagrees with the window after a fullscreen toggle, the content
             // is drawn against the wrong rectangle and offsets by the
             // difference — which is what issue #7 looks like on screen.
-            if std::env::var_os("CORDIAL_INSTR").is_some() {
-                eprintln!("[instr] surface_caps currentExtent <- geometry() {width}x{height}");
+            static INSTR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if *INSTR.get_or_init(|| std::env::var_os("CORDIAL_INSTR").is_some()) {
+                tracing::info!(target: "instr", "surface_caps currentExtent <- geometry() {width}x{height}");
             }
             // Clamped into [minImageExtent, maxImageExtent] on principle —
             // Cordial's window is always within Mesa's advertised range in
@@ -2396,8 +2399,9 @@ extern "C" fn vk_get_physical_device_surface_capabilities_khr(
                 | caps.current_extent.height as u64;
             static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             if LAST.swap(packed, std::sync::atomic::Ordering::Relaxed) != packed {
-                println!(
-                    "[android] vulkan: reporting surface extent {}x{} to the engine",
+                tracing::debug!(
+                    target: "vulkan",
+                    "reporting surface extent {}x{} to the engine",
                     caps.current_extent.width, caps.current_extent.height,
                 );
             }

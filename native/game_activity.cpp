@@ -19,6 +19,7 @@
 #include <jnivm.h>
 
 #include "insets.h"
+#include "cordial_log.h"
 
 #include <atomic>
 #include <cstdio>
@@ -26,6 +27,7 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -97,11 +99,22 @@ std::shared_ptr<String> jstr(const char* v) {
 
 /// `java.lang.ClassLoader`
 ///
-/// Roblox resolves classes by name at runtime rather than only through
-/// `FindClass`, so it asks the current `Class` for its loader and calls
-/// `loadClass`. Both resolve to the same place: whatever libjnivm has registered.
+/// A native thread has no Java loader of its own, so the engine keeps the one
+/// `Class.getClassLoader` gives it at startup and looks up every app class it
+/// needs later through `loadClass`. With that first call unanswered, all of those
+/// lookups failed, and Roblox hid the Mode and theme rows of Device Preferences
+/// because it never found `SystemThemeProtocol` (#128).
 class ClassLoader : public Object {
 public:
+    static std::shared_ptr<ClassLoader> getClassLoader(ENV* env, Object*) {
+        auto loader = std::make_shared<ClassLoader>();
+        to_jni(env, loader);
+        return loader;
+    }
+
+    /// Only classes Cordial registered with a C++ type. `GetClass` invents any
+    /// name it does not know, and an invented class answers every call with zero,
+    /// so the rest throw as Java does: the engine then logs which class it missed.
     static std::shared_ptr<jnivm::Class> loadClass(ENV* env, Object*, std::shared_ptr<String> name) {
         if (!name) {
             return nullptr;
@@ -114,12 +127,20 @@ public:
                 ch = '/';
             }
         }
-        return env->GetClass(path.c_str());
+        auto vm = env->GetVM();
+        std::lock_guard<std::mutex> lock(vm->mtx);
+        for (auto& [type, known] : vm->typecheck) {
+            if (known && known->getName() == path) {
+                return known;
+            }
+        }
+        throw std::runtime_error("java.lang.ClassNotFoundException: " + *name);
     }
 
     static void Register(ENV* env) {
         env->GetClass<ClassLoader>("java/lang/ClassLoader");
         auto c = env->GetClass("java/lang/ClassLoader");
+        env->GetClass("java/lang/Class")->HookInstanceFunction(env, "getClassLoader", &ClassLoader::getClassLoader);
         c->HookInstanceFunction(env, "loadClass", &ClassLoader::loadClass);
         c->HookInstanceFunction(env, "findClass", &ClassLoader::loadClass);
     }
@@ -138,16 +159,11 @@ public:
     }
 };
 
-/// `android.content.res.Configuration`
-///
-/// Likewise empty: the native side reads configuration through
-/// `AConfiguration_*` rather than this object's fields.
-class Configuration : public Object {
-public:
-    static void Register(ENV* env) {
-        env->GetClass<Configuration>("android/content/res/Configuration");
-    }
-};
+/// The `android.content.res.Configuration` handed to `initializeNativeCode`,
+/// defined in `init_params.cpp`. This file used to define its own empty
+/// `cordial::Configuration`: two layouts under one name, so the field reads
+/// registered for the full one ran off the end of the empty one.
+std::shared_ptr<Object> make_configuration(ENV* env);
 
 /// `com.google.androidgamesdk.GameActivity`, as an object to pass as `thiz`.
 class GameActivity : public Object {
@@ -577,11 +593,9 @@ std::atomic<int> g_ime_soft_keyboard_active{0};
 
 extern "C" void cordial_ime_set_state(const char* text, int sel_start, int sel_end,
                                       int comp_start, int comp_end) {
-    if (getenv("CORDIAL_TRACE_TEXT")) {
-        fprintf(stderr,
-                "[cordial] InputConnection.setState text=%zu bytes sel=[%d,%d) composing=[%d,%d)\n",
-                text ? strlen(text) : 0, sel_start, sel_end, comp_start, comp_end);
-    }
+    cordial_logf(CORDIAL_LOG_TRACE, "input::text",
+            "InputConnection.setState text=%zu bytes sel=[%d,%d) composing=[%d,%d)",
+            text ? strlen(text) : 0, sel_start, sel_end, comp_start, comp_end);
     {
         std::lock_guard<std::mutex> lock(g_ime_mutex);
         g_ime_text = text ? text : "";
@@ -594,16 +608,12 @@ extern "C" void cordial_ime_set_state(const char* text, int sel_start, int sel_e
 }
 
 extern "C" void cordial_ime_set_soft_keyboard_active(int active, int flags) {
-    if (getenv("CORDIAL_TRACE_TEXT")) {
-        fprintf(stderr, "[cordial] InputConnection.setSoftKeyboardActive(%d, flags=%d)\n", active, flags);
-    }
+    cordial_logf(CORDIAL_LOG_TRACE, "input::text", "InputConnection.setSoftKeyboardActive(%d, flags=%d)", active, flags);
     g_ime_soft_keyboard_active.store(active, std::memory_order_release);
 }
 
 extern "C" void cordial_ime_restart_input() {
-    if (getenv("CORDIAL_TRACE_TEXT")) {
-        fprintf(stderr, "[cordial] InputConnection.restartInput\n");
-    }
+    cordial_logf(CORDIAL_LOG_TRACE, "input::text", "InputConnection.restartInput");
     // `restartInput` means "forget whatever editing session was in progress",
     // which is exactly what bumping the generation without changing the
     // stored text achieves: the next read reseeds against the *next*
@@ -777,7 +787,6 @@ void register_game_activity_classes(ENV* env) {
     Insets::Declare(env);
     ClassLoader::Register(env);
     AssetManager::Register(env);
-    Configuration::Register(env);
     GameActivity::Register(env);
     MotionEvent::Register(env);
     KeyEvent::Register(env);
@@ -899,7 +908,7 @@ long cordial_game_activity_init(void* fn, const char* internal_path, const char*
     try {
         auto activity = std::make_shared<cordial::GameActivity>();
         auto assets = std::make_shared<cordial::AssetManager>();
-        auto config = std::make_shared<cordial::Configuration>();
+        auto config = cordial::make_configuration(env);
 
         auto internal = cordial::jstr(internal_path);
         auto obb = cordial::jstr(obb_path);
@@ -1826,16 +1835,14 @@ int cordial_input_gamepad_disconnect(void* fn, int id, char* err, size_t err_len
     }
 }
 
-/// `NativeInputInterface.nativeGamepadButtonEvent(I id, I keyCode, I action)`.
+/// `NativeInputInterface.nativeGamepadButtonEvent(I id, I keyCode, I value)`.
 ///
-/// Slot meanings INFERRED, and the weakest of the set. `nativeTVRemoteButtonEvent`
-/// carries the identical `(III)` descriptor, which says the two share a shape but
-/// not what the shape is. The reading taken here -- id, then an Android
-/// `KeyEvent.KEYCODE_BUTTON_*` constant, then an `ACTION_DOWN`/`ACTION_UP` -- is
-/// the one the Android platform contract implies, because the Java caller on a
-/// real device is handed a `KeyEvent` from an `InputDevice` and has
-/// `getKeyCode()` and `getAction()` to forward. Nothing here observed it.
-int cordial_input_gamepad_button(void* fn, int id, int key_code, int action, char* err,
+/// The key code is an Android `KeyEvent.KEYCODE_BUTTON_*`. The last argument is
+/// 1 while the button is held and 0 once it is released. This said it was
+/// `ACTION_DOWN`/`ACTION_UP`, inferred from what a Java caller has to forward,
+/// and that was backwards: every button stuck from its release to its next press
+/// (#113). Measured in ADR-064.
+int cordial_input_gamepad_button(void* fn, int id, int key_code, int value, char* err,
                                  size_t err_len) {
     using Call = void (*)(JNIEnv*, jobject, jint, jint, jint);
     auto* env = cordial::process_env();
@@ -1846,7 +1853,7 @@ int cordial_input_gamepad_button(void* fn, int id, int key_code, int action, cha
     try {
         auto cls = env->GetClass("com/roblox/engine/jni/NativeInputInterface");
         reinterpret_cast<Call>(fn)(env->GetJNIEnv(), (jobject)cordial::to_jni(env, cls), id,
-                                   key_code, action);
+                                   key_code, value);
         return 0;
     } catch (const std::exception& e) {
         snprintf(err, err_len, "%s", e.what());

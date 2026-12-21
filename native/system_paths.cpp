@@ -37,6 +37,8 @@
 #include <cstdint>
 #include <unistd.h>
 
+#include "cordial_log.h"
+
 namespace {
 
 /// The host directory standing in for `/system`. Set once from Rust before the
@@ -44,7 +46,8 @@ namespace {
 char g_root[PATH_MAX];
 size_t g_root_len = 0;
 
-/// `CORDIAL_TRACE_PATHS=1`. Every function here is fixed-arity except `open`,
+/// `CORDIAL_LOG=linker::paths=trace`, pushed in from Rust by
+/// `cordial_set_path_trace` so an untraced call costs one bool. Every function here is fixed-arity except `open`,
 /// which is forwarded properly, so this is safe to leave on — unlike
 /// `CORDIAL_TRACE=1`, which wraps variadics with fixed-arity declarations and
 /// makes the engine abort.
@@ -62,7 +65,7 @@ void trace(const char* call, const char* path, const char* result) {
     // The thread id is not decoration: Roblox spreads this work over twenty-odd
     // threads, and a single interleaved log invites reading two unrelated calls
     // as cause and effect.
-    std::fprintf(stderr, "[paths] tid=%ld %s(\"%s\") = %s\n",
+    cordial_logf(CORDIAL_LOG_TRACE, "linker::paths", "tid=%ld %s(\"%s\") = %s",
                  (long)::syscall(SYS_gettid), call, path ? path : "(null)", result);
 }
 
