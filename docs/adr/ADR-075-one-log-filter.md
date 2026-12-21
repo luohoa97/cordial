@@ -10,11 +10,16 @@ top of `cordial-shell` and `cordial-run` (`cordial_shell::logging::init`) and
 one filter, `CORDIAL_LOG`, in `EnvFilter` syntax:
 
 ```bash
-CORDIAL_LOG=input=trace                # every input trace
-CORDIAL_LOG=info,input::text=trace,engine=info
+CORDIAL_LOG=input=trace                # every input trace, everything else as default
+CORDIAL_LOG=engine=info                # the engine's DEBUG lines off
+CORDIAL_LOG=warn,input::text=trace     # names a level, so replaces the default
 ```
 
-Unset, it is `info,engine=debug`. Every line has one shape, written to stderr:
+Unset, it is `info,engine=debug`. A filter that only names targets is added to
+that default; one that names a bare level replaces it, as `RUST_LOG` does. Plain
+`EnvFilter` semantics would make `input=trace` turn every other line off,
+warnings included, which was measured in the first migration run and is not
+what anybody asking for more input detail means. Every line has one shape, written to stderr:
 
 ```
 2026-12-21T13:37:52.580-05:00  INFO audio: backend: pipewire
@@ -40,7 +45,8 @@ from memory. Each replaces a variable that is gone:
 
 The old names are removed, not aliased. A variable that is still set does
 nothing, and `cordial-run` says so once at startup, naming the filter that
-replaces it.
+replaces it. The launcher does not repeat it: it hands its environment to the
+client, and both saying it printed each warning twice.
 
 C++ logs through the same subscriber: `native/cordial_log.h` declares
 `cordial_log(level, target, message)` and `cordial_log_enabled(level, target)`,

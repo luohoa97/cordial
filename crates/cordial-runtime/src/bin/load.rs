@@ -1802,7 +1802,7 @@ enum DiskMoment {
 fn main() -> ExitCode {
     // First, so nothing logs before the filter exists (ADR-075). The
     // engine's own `liblog` output goes through it too.
-    cordial_shell::logging::init();
+    cordial_shell::logging::init(true);
     // Before anything can create the engine's log: the post gate reads only a
     // log that was not modified before this (ADR-065).
     cordial_runtime::post_gate::note_start();

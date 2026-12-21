@@ -6,6 +6,7 @@
 //! so [`already_stamped`] lets it through the launcher's pump untouched.
 
 use tracing_subscriber::fmt::{format::Writer, time::FormatTime};
+use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::EnvFilter;
 
 /// The filter when `CORDIAL_LOG` is unset. `engine=debug` keeps the engine's
@@ -91,13 +92,33 @@ impl FormatTime for LocalClock {
     }
 }
 
+/// The filter `CORDIAL_LOG=wanted` means.
+///
+/// Directives that only name targets are added to [`DEFAULT_FILTER`], so
+/// `input=trace` traces input and keeps everything else as it was. Bare
+/// `EnvFilter` semantics would turn everything else off, warnings included,
+/// which is not what anybody asking for more input detail means. A spec that
+/// names a bare level (`warn`, `off`, `debug,audio=trace`) is in charge of the
+/// default and replaces it whole, as `RUST_LOG` does.
+fn filter_spec(wanted: &str) -> String {
+    if wanted.split(',').any(|d| d.trim().parse::<LevelFilter>().is_ok()) {
+        wanted.to_string()
+    } else {
+        format!("{DEFAULT_FILTER},{wanted}")
+    }
+}
+
 /// Install the subscriber, reading `CORDIAL_LOG`. Call once, before anything
 /// logs; a second call does nothing. In the launcher, call it after
 /// `session_log::install`, so colour is decided on the teed stream and no
 /// escape codes reach the session file.
-pub fn init() {
+///
+/// `warn_removed` names any variable ADR-075 removed that is still set. Only
+/// `cordial-run` passes it: the launcher hands its environment to the client,
+/// so both saying it printed every warning twice.
+pub fn init(warn_removed: bool) {
     let wanted = std::env::var("CORDIAL_LOG").ok().filter(|v| !v.trim().is_empty());
-    let (filter, bad) = match wanted.as_deref().map(EnvFilter::try_new) {
+    let (filter, bad) = match wanted.as_deref().map(|w| EnvFilter::try_new(filter_spec(w))) {
         Some(Ok(filter)) => (filter, None),
         Some(Err(e)) => (EnvFilter::new(DEFAULT_FILTER), Some(e)),
         None => (EnvFilter::new(DEFAULT_FILTER), None),
@@ -117,7 +138,7 @@ pub fn init() {
         tracing::warn!(target: "cordial", "CORDIAL_LOG is not a valid filter ({e}); using {DEFAULT_FILTER}");
     }
     for (old, new) in REMOVED {
-        if std::env::var_os(old).is_some() {
+        if warn_removed && std::env::var_os(old).is_some() {
             tracing::warn!(target: "cordial", "{old} no longer does anything; use CORDIAL_LOG={new} (ADR-075)");
         }
     }
@@ -135,6 +156,32 @@ mod tests {
         assert!(!already_stamped("14:03:22.123 I/Roblox hi"));
         assert!(!already_stamped("[cordial] health: 1 presents"));
         assert!(!already_stamped("2026-12-21 something"));
+    }
+
+    #[test]
+    fn a_target_filter_adds_to_the_default_and_a_level_replaces_it() {
+        use tracing::Level;
+        let with = |wanted: &str, check: fn()| {
+            let filter = EnvFilter::try_new(filter_spec(wanted)).unwrap();
+            let subscriber = tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::sink).finish();
+            tracing::subscriber::with_default(subscriber, check);
+        };
+        with("input=trace", || {
+            assert!(tracing::enabled!(target: "input::text", Level::TRACE));
+            assert!(tracing::enabled!(target: "cordial", Level::INFO));
+            assert!(tracing::enabled!(target: "engine", Level::DEBUG));
+            assert!(!tracing::enabled!(target: "audio", Level::DEBUG));
+        });
+        with("engine=info", || {
+            assert!(!tracing::enabled!(target: "engine", Level::DEBUG));
+            assert!(tracing::enabled!(target: "engine", Level::INFO));
+        });
+        with("warn", || {
+            assert!(!tracing::enabled!(target: "cordial", Level::INFO));
+            assert!(!tracing::enabled!(target: "engine", Level::INFO));
+            assert!(tracing::enabled!(target: "engine", Level::WARN));
+        });
+        with("off", || assert!(!tracing::enabled!(target: "engine", Level::ERROR)));
     }
 
     #[test]

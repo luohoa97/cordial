@@ -247,7 +247,7 @@ mod tests {
     fn guest_audio_reaches_the_host_backend() {
         // The trace this test is read by goes through the client's subscriber,
         // which a test binary does not install on its own.
-        cordial_shell::logging::init();
+        cordial_shell::logging::init(true);
         assert!(crate::bionic::aaudio_selected(), "CORDIAL_AUDIO=java leaves no AAudio to test");
         let rt = Runtime::new(cordial_guest::Options::default());
         let native = crate::bionic::aaudio_overrides().into_iter().map(|(n, a)| (n, a as usize));
