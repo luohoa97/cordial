@@ -228,6 +228,10 @@ runtime cannot use yet are greyed out with the reason. Launcher-level settings
 mouse acceleration, plugins) apply to every runtime; why:
 [ADR-071](docs/adr/ADR-071-settings-apply-to-the-runtime-through-one-path.md).
 
+**Join from a link.** Paste a roblox.com game link, a private server link or a
+place ID into the launcher's join row
+([`docs/join-box.md`](docs/join-box.md)).
+
 **VR (experimental, x86-64).** Settings → VR → Play in VR runs the Meta Quest build of Roblox,
 copied from your own headset, through an OpenXR runtime such as WiVRn. It also
 appears as **Cordial (android VR)** in the runtime picker. See
