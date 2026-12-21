@@ -174,6 +174,20 @@ fn engine_logs_are_the_newest_last_logs_and_a_long_one_is_cut_to_its_end() {
 }
 
 #[test]
+fn the_macos_clients_logs_are_collected_and_a_link_out_of_the_prefix_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let logs = dir.path().join("rosemary/prefix/root/Users/someone/Library/Logs/Roblox");
+    std::fs::create_dir_all(logs.join("crashes")).unwrap();
+    std::fs::write(logs.join("0.1_Player_aaaaa_last.log"), "from the mac client\n").unwrap();
+    std::fs::write(logs.join("crashes/dump_last.log"), "crash\n").unwrap();
+    std::fs::write(dir.path().join("private"), "not a log\n").unwrap();
+    std::os::unix::fs::symlink(dir.path().join("private"), logs.join("0.1_Player_bbbbb_last.log")).unwrap();
+    let got = engine_logs(dir.path());
+    assert_eq!(got.len(), 1, "{:?}", got.iter().map(|l| &l.name).collect::<Vec<_>>());
+    assert_eq!((got[0].label, got[0].text.as_str()), ("mac", "from the mac client\n"));
+}
+
+#[test]
 fn the_coredump_note_says_how_to_look_and_never_offers_a_core() {
     let none = coredump_text(Ok(String::new()));
     assert!(none.contains("no core dump") && none.contains("coredumpctl list cordial-run"), "{none}");
