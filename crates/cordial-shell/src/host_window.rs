@@ -794,30 +794,16 @@ fn canvas_cursor() -> Option<&'static str> {
 /// provider is one call, where removing rules from the middle of the main sheet
 /// would mean parsing all of it again.
 ///
-/// The close button's right margin is one pixel short of its
-/// other three, and that asymmetry is deliberate. Reported as
-/// the x sitting too far left, with the gap to the right edge
-/// visibly larger than the gap above and below it -- which it
-/// was, by exactly one pixel. The two gaps are computed
-/// differently: the horizontal one is a sum of paddings
-/// (`windowhandle` insets its `GtkCenterBox` child equally on
-/// both sides, and the button's own margin adds to that), while
-/// the vertical one is whatever centring leaves over once the
-/// bar's height is settled by something else entirely -- the
-/// title label, not this sheet, which is also why the
-/// `min-height` below does not bind. Measured with
-/// `examples/compact_bar_offsets.rs`: 8/8/9 before, 8/8/8
-/// after, against the unmodified sheet in the same session.
-///
-/// A pixel off one margin is the smallest change that squares
-/// them. Equalising them properly would mean driving the bar's
-/// height from this sheet rather than the label's, which is the
-/// aggressive compaction 3d67e59 already tried and got reverted
-/// for.
-const COMPACT_SHEET: &str = " .cordial-engine-host headerbar { min-height: 30px; padding: 0 6px; } \
+/// 30 px: a 24 px button with 3 px on every side, which also centres it in the
+/// window's rounded corner. It was 40 until 0.36.2, whatever `min-height` said,
+/// because libadwaita pads the box inside `windowhandle` by 6 px and the sheet
+/// never touched that. Not smaller: under about 30 the controls are cut off or
+/// crowd the edge. A bar this size was once everybody's and was put back
+/// (f3431d2); it is a choice now, and Default is still the platform's.
+const COMPACT_SHEET: &str = " .cordial-engine-host headerbar { min-height: 30px; } \
+                 .cordial-engine-host headerbar windowhandle > box { padding: 3px; } \
                  .cordial-engine-host headerbar windowcontrols button { \
-                     min-width: 24px; min-height: 24px; padding: 0; \
-                     margin: 2px 1px 2px 2px; \
+                     min-width: 24px; min-height: 24px; padding: 0; margin: 0; \
                  }";
 
 impl HostWindow {
@@ -2737,12 +2723,18 @@ fn kwin_shows_its_bar(server_side: bool, decorated: bool, fullscreen: bool) -> b
 /// restyle. Offering is not preferring: the protocol also carries a default
 /// mode, and where that says the client should decorate, GTK does. So this asks
 /// GTK what it would do, which a realized window shows by its `csd` class.
+///
+/// Hyprland offers, prefers to, and then draws no bar. Taking it at its word
+/// left the game with no close button and no setting that brought one back, so
+/// it is asked for by a protocol only it has, and gets Cordial's bar.
 /// `CORDIAL_SERVER_DECORATIONS=off` is the control, and the way back.
 fn compositor_draws_the_bar() -> bool {
     if matches!(std::env::var("CORDIAL_SERVER_DECORATIONS").as_deref(), Ok("off") | Ok("0")) {
         return false;
     }
-    compositor_offers("org_kde_kwin_server_decoration_manager") && !gtk_decorates_itself()
+    compositor_offers("org_kde_kwin_server_decoration_manager")
+        && !compositor_offers("hyprland_toplevel_export_manager_v1")
+        && !gtk_decorates_itself()
 }
 
 fn gtk_decorates_itself() -> bool {
