@@ -15,7 +15,7 @@ The line under the group title shows what will be started, or why it will not be
 The text is split into words the way a shell splits a line (spaces separate, `'single'` and `"double"` quotes keep spaces together, a backslash escapes one character). Nothing is expanded and no shell runs, so `;`, `&&`, `$VAR` and `$(...)` are ordinary characters.
 
 - A wrapper that is not installed stops the launch and is named in the message. Cordial does not play without it, because a game that quietly ran on the wrong GPU is harder to notice than a message.
-- The wrapper must start the game with `exec`, as the three above do. A wrapper that keeps the game as a child of its own can hold the profile open after the game ends, or not pass on Cordial's stop request.
+- The wrapper should start the game with `exec`, as the three above do. A wrapper that keeps the game as a child of its own can hold the profile open after the game ends, and Cordial's force quit for a frozen start will not signal it (INFERRED). Logging out or stopping Cordial still stops the game behind such a wrapper.
 - On Cordial (rosemary) the wrapper goes around the Rosemary runtime inside Cordial's session process. It does not go around the session process, which hosts your plugins. Your variables are set on the session process and reach Rosemary through it, so a `LD_PRELOAD` you set there is loaded by both.
 - Your variables are applied last, so they can replace ones Cordial sets for a Settings switch, such as `MANGOHUD_CONFIG`.
 - A wrapper has to be inside the sandbox in the Flatpak build, where the host's `prime-run` is not visible. Use variables there instead, for example `__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia`.

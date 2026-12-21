@@ -30,6 +30,14 @@ and still leaves the game up. Measured for Android; the Rosemary path is
 **INFERRED** (the shell signals `cordial-session`, whose own `SIGTERM` handling
 was run against a stub runtime).
 
+A client the shell starts directly (Android, and Rosemary without the session)
+leads its own process group, and the signal goes to the group: with a launch
+wrapper (ADR-071) the pid the shell holds is the wrapper's, and one that keeps
+the game as its child took the `SIGTERM` itself while the game ran on for 20 to
+30 seconds. With the group it stopped within 2 seconds in all three runs. The
+session is still signalled alone, because it stops its runtime through the
+protocol and a second `SIGTERM` to the runtime would race that.
+
 **Not built:** Android does not go through the session; the wrapper has not been
 exercised live in the shell beyond its own tests.
 **Amends:** [ADR-055](ADR-055-the-launcher-and-the-runtime-are-two-programs.md) decision 2 (*where* the plugin host moves) and its "launcher crash" paragraph. [ADR-031](ADR-031-the-launcher-outlives-its-window.md)'s remaining open item (the piped stdout) is closed by this design instead of by the log-file sketch it left.
