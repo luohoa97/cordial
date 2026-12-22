@@ -11,8 +11,8 @@
 
 use std::io::Write;
 
-use tracing_subscriber::fmt::{format::Writer, time::FormatTime};
 use tracing_subscriber::filter::LevelFilter;
+use tracing_subscriber::fmt::{format::Writer, time::FormatTime};
 use tracing_subscriber::EnvFilter;
 
 /// The filter when `CORDIAL_LOG` is unset. `engine=debug` keeps the engine's

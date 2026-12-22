@@ -385,7 +385,13 @@ pub fn build(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>) -> Choo
     none.set_enabled(false);
 
     let group = gio::SimpleActionGroup::new();
-    for action in [choose.upcast_ref::<gio::Action>(), new.upcast_ref(), delete.upcast_ref(), unavailable.upcast_ref(), none.upcast_ref()] {
+    for action in [
+        choose.upcast_ref::<gio::Action>(),
+        new.upcast_ref(),
+        delete.upcast_ref(),
+        unavailable.upcast_ref(),
+        none.upcast_ref(),
+    ] {
         group.add_action(action);
     }
     button.insert_action_group("profile", Some(&group));
@@ -451,7 +457,6 @@ pub fn build(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>) -> Choo
     let refresh: Rc<dyn Fn()> = Rc::new(move || switcher.refresh());
     Chooser { button, note, refresh }
 }
-
 
 /// What the confirmation says. Split from the dialog so the wording, which is
 /// the only thing standing between somebody and an unrecoverable deletion, is
@@ -824,10 +829,7 @@ mod tests {
         // Still choosable: the dialog behind the button offers to close the
         // client holding it, and a greyed item would hide the one profile that
         // needs that.
-        assert_eq!(
-            item_text("main", &Availability::Running),
-            ("main (opened in another window)".to_string(), true)
-        );
+        assert_eq!(item_text("main", &Availability::Running), ("main (opened in another window)".to_string(), true));
         let (text, choosable) = item_text("main", &Availability::Unusable("permission denied".into()));
         assert!(!choosable, "nothing can fix an unusable profile from here");
         assert!(text.contains("permission denied"), "{text}");

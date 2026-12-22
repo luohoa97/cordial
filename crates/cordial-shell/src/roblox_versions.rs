@@ -40,8 +40,7 @@ use crate::shell_config::ShellConfig;
 /// Said above the choice, not after a failure, because the failure it pre-empts
 /// looks like Cordial breaking: Roblox refuses clients older than a minimum it
 /// sets server-side, whenever it chooses, and every pin ends there eventually.
-const SERVER_MINIMUM: &str =
-    "A pinned build that stops joining games was retired by Roblox, not broken by Cordial.";
+const SERVER_MINIMUM: &str = "A pinned build that stops joining games was retired by Roblox, not broken by Cordial.";
 
 /// What a row says about one build, beneath its version number.
 ///
@@ -319,9 +318,10 @@ fn populate(view: &Rc<View>) {
     // with the rows. It stands for as long as the profile would run a build
     // older than the one it last ran.
     let target = pinned.clone().or_else(|| current.clone());
-    if let Some(warning) = target.as_deref().and_then(|t| {
-        profile::downgrade_warning(profile::last_roblox_version(&profile_dir).as_deref(), t)
-    }) {
+    if let Some(warning) = target
+        .as_deref()
+        .and_then(|t| profile::downgrade_warning(profile::last_roblox_version(&profile_dir).as_deref(), t))
+    {
         show_status(&status, "Older than this profile last ran", &warning);
     }
 
@@ -346,7 +346,9 @@ fn populate(view: &Rc<View>) {
     if let Some(pin) = pinned.as_deref().filter(|p| !entries.iter().any(|e| e.version == *p)) {
         let row = adw::ActionRow::builder()
             .title(format!("Roblox {pin}"))
-            .subtitle("Pinned, but Cordial no longer has this build. This profile will not launch until you choose another.")
+            .subtitle(
+                "Pinned, but Cordial no longer has this build. This profile will not launch until you choose another.",
+            )
             .build();
         row.set_subtitle_lines(3);
         row.add_prefix(&tick(true));
@@ -450,7 +452,8 @@ fn open_download_dialog(view: &Rc<View>, from: &adw::ActionRow) {
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&adw::HeaderBar::new());
     toolbar.set_content(Some(&page));
-    let dialog = adw::Dialog::builder().title("Download a build").content_width(480).content_height(560).child(&toolbar).build();
+    let dialog =
+        adw::Dialog::builder().title("Download a build").content_width(480).content_height(560).child(&toolbar).build();
     let weak = Rc::downgrade(view);
     dialog.connect_closed(move |_| {
         if let Some(view) = weak.upgrade() {

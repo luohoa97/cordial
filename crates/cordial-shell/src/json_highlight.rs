@@ -86,8 +86,7 @@ pub fn spans(text: &str) -> Vec<(usize, usize, Token)> {
             '-' | '0'..='9' => {
                 let start = i;
                 i += 1;
-                while i < chars.len() && matches!(chars[i], '0'..='9' | '.' | 'e' | 'E' | '+' | '-')
-                {
+                while i < chars.len() && matches!(chars[i], '0'..='9' | '.' | 'e' | 'E' | '+' | '-') {
                     i += 1;
                 }
                 out.push((start, i, Token::Number));
@@ -114,10 +113,7 @@ mod tests {
 
     fn kinds(text: &str) -> Vec<(&str, Token)> {
         let chars: Vec<char> = text.chars().collect();
-        spans(text)
-            .into_iter()
-            .map(|(a, b, k)| (&text[char_byte(&chars, a)..char_byte(&chars, b)], k))
-            .collect()
+        spans(text).into_iter().map(|(a, b, k)| (&text[char_byte(&chars, a)..char_byte(&chars, b)], k)).collect()
     }
 
     fn char_byte(chars: &[char], offset: usize) -> usize {

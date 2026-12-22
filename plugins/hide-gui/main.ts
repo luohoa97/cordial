@@ -132,7 +132,9 @@ if (set.status !== "ok") {
       (set.message ? ` (${set.message})` : ""),
   );
 } else if (group === null) {
-  await log("interface hiding turned off; the flag is cleared at the next launch.");
+  await log(
+    "interface hiding turned off; the flag is cleared at the next launch.",
+  );
 } else {
   await log(
     `interface hiding will use group ${group} from the next launch. The shortcuts ` +

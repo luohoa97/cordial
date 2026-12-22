@@ -47,8 +47,12 @@ function onPush(push: { event: string; payload: unknown }) {
   // for anything, not an event anyone published. Ignored here so this fixture
   // stays about events; `settings.ts` is the one that checks the handshake.
   if (push.event === "cordial/init") return;
-  call("log.write", { message: `push: ${push.event} ${JSON.stringify(push.payload)}` });
+  call("log.write", {
+    message: `push: ${push.event} ${JSON.stringify(push.payload)}`,
+  });
 }
 
-const subscribed = await call("events.subscribe", { type: "flag-manager/profile-changed" });
+const subscribed = await call("events.subscribe", {
+  type: "flag-manager/profile-changed",
+});
 await call("log.write", { message: `subscribed: ${subscribed.status}` });

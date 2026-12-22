@@ -27,9 +27,9 @@
 use libadwaita as adw;
 use libadwaita::gtk;
 use libadwaita::prelude::*;
-use webkit6::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
+use webkit6::prelude::*;
 
 const HANDLER: &str = "probe";
 
@@ -68,13 +68,7 @@ fn probe(frames: webkit6::UserContentInjectedFrames, label: &str) -> Vec<String>
         manager.register_script_message_handler(HANDLER, None),
         "the handler must register or the probe proves nothing"
     );
-    manager.add_script(&webkit6::UserScript::new(
-        SCRIPT,
-        frames,
-        webkit6::UserScriptInjectionTime::Start,
-        &[],
-        &[],
-    ));
+    manager.add_script(&webkit6::UserScript::new(SCRIPT, frames, webkit6::UserScriptInjectionTime::Start, &[], &[]));
 
     let view = webkit6::WebView::builder().user_content_manager(&manager).build();
     let window = gtk::Window::builder().default_width(200).default_height(120).child(&view).build();

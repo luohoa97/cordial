@@ -54,21 +54,19 @@ pub fn start() {
     if n == 0 {
         return;
     }
-    let spawned = std::thread::Builder::new()
-        .name("cordial-worker-nice".into())
-        .spawn(move || {
-            std::thread::sleep(FIRST_SWEEP);
-            // Only this thread touches `reported`, so no lock is needed — and
-            // no lock is ever held across a /proc read, which the pump thread
-            // would feel.
-            let mut reported = false;
-            loop {
-                match sweep(n, &mut reported) {
-                    Sweep::Stopped => return,
-                    Sweep::Continued => std::thread::sleep(SWEEP_INTERVAL),
-                }
+    let spawned = std::thread::Builder::new().name("cordial-worker-nice".into()).spawn(move || {
+        std::thread::sleep(FIRST_SWEEP);
+        // Only this thread touches `reported`, so no lock is needed — and
+        // no lock is ever held across a /proc read, which the pump thread
+        // would feel.
+        let mut reported = false;
+        loop {
+            match sweep(n, &mut reported) {
+                Sweep::Stopped => return,
+                Sweep::Continued => std::thread::sleep(SWEEP_INTERVAL),
             }
-        });
+        }
+    });
     if spawned.is_err() {
         tracing::warn!(target: "startup", "worker-nice: no thread to sweep with; worker priority is unchanged");
     }
@@ -89,10 +87,7 @@ fn configured(raw: Option<&str>) -> (i32, Option<String>) {
         None | Some("") => (0, None),
         Some(v) => match v.parse::<i32>() {
             Ok(n) if (0..=N_MAX).contains(&n) => (n, None),
-            _ => (
-                0,
-                Some(format!("CORDIAL_WORKER_NICE={v:?} is not a whole number from 0 to {N_MAX}; left off")),
-            ),
+            _ => (0, Some(format!("CORDIAL_WORKER_NICE={v:?} is not a whole number from 0 to {N_MAX}; left off"))),
         },
     }
 }

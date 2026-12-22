@@ -136,9 +136,7 @@ pub fn decide(user: Option<&str>, probed: &Result<Vec<Device>, Failure>) -> Deci
         }
         Err(Failure::NoDevices) => Decision::Cairo("Vulkan lists no GPU".into()),
         Err(Failure::TimedOut) => Decision::KeepUnknown("the Vulkan probe did not finish".into()),
-        Err(Failure::Crashed(why)) => {
-            Decision::KeepUnknown(format!("the Vulkan probe failed ({why})"))
-        }
+        Err(Failure::Crashed(why)) => Decision::KeepUnknown(format!("the Vulkan probe failed ({why})")),
     }
 }
 
@@ -176,9 +174,7 @@ fn user_choice() -> Option<String> {
 pub fn settle() -> Option<Decision> {
     let handle = PENDING.lock().unwrap_or_else(|p| p.into_inner()).take()?;
     let asked = std::time::Instant::now();
-    let probed = handle
-        .join()
-        .unwrap_or_else(|_| Err(Failure::Crashed("the probe thread panicked".into())));
+    let probed = handle.join().unwrap_or_else(|_| Err(Failure::Crashed("the probe thread panicked".into())));
     // How long the launch stood still for the answer, which is nothing when
     // the probe finished while the engine was loading. In the line below so a
     // slow driver is a number and not an unexplained pause.

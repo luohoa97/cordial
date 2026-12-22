@@ -109,8 +109,7 @@ pub fn open(source: &dyn IndexSource, trust: Trust<'_>) -> Result<Opened, OpenRe
             Ok(Opened { index, verified: true, source: source.describe() })
         }
         Trust::Unconfigured => {
-            let index =
-                Index::parse_unverified(&fetched.json).map_err(OpenRefusal::Parse)?;
+            let index = Index::parse_unverified(&fetched.json).map_err(OpenRefusal::Parse)?;
             Ok(Opened { index, verified: false, source: source.describe() })
         }
     }
@@ -125,8 +124,14 @@ pub enum InstallRefusal {
     /// fetched.
     Unverified,
     Resolve(ResolveRefusal),
-    Fetch { id: String, reason: String },
-    Unpack { id: String, reason: String },
+    Fetch {
+        id: String,
+        reason: String,
+    },
+    Unpack {
+        id: String,
+        reason: String,
+    },
 }
 
 impl fmt::Display for InstallRefusal {
@@ -165,8 +170,7 @@ pub fn install(
     if !opened.verified {
         return Err(InstallRefusal::Unverified);
     }
-    let plan: Plan<'_> =
-        resolve::plan(&opened.index, wanted, granted).map_err(InstallRefusal::Resolve)?;
+    let plan: Plan<'_> = resolve::plan(&opened.index, wanted, granted).map_err(InstallRefusal::Resolve)?;
     let installed = installed_versions(plugin_root);
     let mut out = Vec::new();
     for step in plan.pending(&installed) {
@@ -215,8 +219,7 @@ mod tests {
         zstd::stream::encode_all(io::Cursor::new(tar), 3).unwrap()
     }
 
-    const MANIFEST: &str =
-        r#"{"id":"demo","name":"Demo","version":"1.0.0","entry":"main.ts","capabilities":["log"]}"#;
+    const MANIFEST: &str = r#"{"id":"demo","name":"Demo","version":"1.0.0","entry":"main.ts","capabilities":["log"]}"#;
 
     /// A directory that is a complete, self-consistent local index: an
     /// `index.json` naming one plugin, its archive at the matching content
@@ -245,9 +248,7 @@ mod tests {
     }
 
     fn granting(id: &str, caps: &[&str]) -> BTreeMap<String, BTreeSet<Capability>> {
-        [(id.to_string(), caps.iter().map(|c| Capability::parse(c).unwrap()).collect())]
-            .into_iter()
-            .collect()
+        [(id.to_string(), caps.iter().map(|c| Capability::parse(c).unwrap()).collect())].into_iter().collect()
     }
 
     #[test]

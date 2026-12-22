@@ -135,4 +135,3 @@ fn field_after<'a>(line: &'a str, key: &str, stop: &[char]) -> Option<&'a str> {
     let value = &rest[..end];
     (!value.is_empty()).then_some(value)
 }
-

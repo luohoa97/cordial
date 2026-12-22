@@ -282,9 +282,7 @@ fn run_check(argv: &[String]) -> Result<(), Refusal> {
     let shown = argv.join(" ");
     let output = match std::process::Command::new(program).args(args).output() {
         Ok(o) => o,
-        Err(e) => {
-            return Err(Refusal::CheckUnavailable { command: shown, why: e.to_string() })
-        }
+        Err(e) => return Err(Refusal::CheckUnavailable { command: shown, why: e.to_string() }),
     };
     if output.status.success() {
         return Ok(());
@@ -385,11 +383,7 @@ mod tests {
     #[test]
     fn a_check_that_exits_zero_lets_the_profile_launch() {
         let dir = scratch("check-ok");
-        save(&dir, &NetworkConfig {
-            mode: Mode::VpnRequired,
-            check: vec!["true".into()],
-        })
-        .unwrap();
+        save(&dir, &NetworkConfig { mode: Mode::VpnRequired, check: vec!["true".into()] }).unwrap();
         assert!(ensure_launchable(&dir).is_ok());
     }
 
@@ -399,20 +393,19 @@ mod tests {
     #[test]
     fn a_check_that_fails_refuses_and_quotes_what_it_said() {
         let dir = scratch("check-no");
-        save(&dir, &NetworkConfig {
-            mode: Mode::VpnRequired,
-            check: vec!["false".into()],
-        })
-        .unwrap();
+        save(&dir, &NetworkConfig { mode: Mode::VpnRequired, check: vec!["false".into()] }).unwrap();
         let err = ensure_launchable(&dir).expect_err("a failing check must refuse");
         assert!(matches!(err, Refusal::CheckFailed { .. }), "{err}");
         assert!(err.to_string().contains("exited 1"), "{err}");
 
         let dir = scratch("check-talks");
-        save(&dir, &NetworkConfig {
-            mode: Mode::VpnRequired,
-            check: vec!["sh".into(), "-c".into(), "echo tunnel is down; exit 3".into()],
-        })
+        save(
+            &dir,
+            &NetworkConfig {
+                mode: Mode::VpnRequired,
+                check: vec!["sh".into(), "-c".into(), "echo tunnel is down; exit 3".into()],
+            },
+        )
         .unwrap();
         let err = ensure_launchable(&dir).expect_err("a failing check must refuse");
         assert!(err.to_string().contains("tunnel is down"), "{err}");
@@ -425,10 +418,13 @@ mod tests {
     #[test]
     fn a_check_that_cannot_be_run_refuses_rather_than_assuming_the_best() {
         let dir = scratch("check-missing");
-        save(&dir, &NetworkConfig {
-            mode: Mode::VpnRequired,
-            check: vec!["/nonexistent/definitely-not-here/vpn-check".into()],
-        })
+        save(
+            &dir,
+            &NetworkConfig {
+                mode: Mode::VpnRequired,
+                check: vec!["/nonexistent/definitely-not-here/vpn-check".into()],
+            },
+        )
         .unwrap();
         let err = ensure_launchable(&dir).expect_err("an unrunnable check must refuse");
         assert!(matches!(err, Refusal::CheckUnavailable { .. }), "{err}");
@@ -439,10 +435,10 @@ mod tests {
     #[test]
     fn the_default_mode_never_runs_the_check() {
         let dir = scratch("default-mode");
-        save(&dir, &NetworkConfig {
-            mode: Mode::Default,
-            check: vec!["/nonexistent/definitely-not-here/vpn-check".into()],
-        })
+        save(
+            &dir,
+            &NetworkConfig { mode: Mode::Default, check: vec!["/nonexistent/definitely-not-here/vpn-check".into()] },
+        )
         .unwrap();
         assert!(ensure_launchable(&dir).is_ok());
     }

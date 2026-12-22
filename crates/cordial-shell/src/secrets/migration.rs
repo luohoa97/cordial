@@ -21,11 +21,7 @@ pub(super) fn adopt_file(dir: &Path, kind: Kind) -> Option<String> {
     let body = read_file(&path)?;
 
     let write = ask(
-        Ask::Write {
-            attrs: attributes(dir, kind),
-            label: kind.label(dir),
-            body: encode_keyring(&body),
-        },
+        Ask::Write { attrs: attributes(dir, kind), label: kind.label(dir), body: encode_keyring(&body) },
         CALL_TIMEOUT,
     );
     if let Err(why) = write {

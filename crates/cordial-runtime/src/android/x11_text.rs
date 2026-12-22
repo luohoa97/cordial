@@ -179,11 +179,8 @@ fn sync_text_overlay(d: &Driver) {
     let generation = cordial_linker_sys::game_activity::textbox_generation();
     let revision = super::input::text_buffer_revision();
     let (info, placed) = d.resolver.resolve(generation, canvas());
-    let unchanged = d
-        .cache
-        .borrow()
-        .as_ref()
-        .is_some_and(|(g, r, _, _, old)| *g == generation && *r == revision && *old == info);
+    let unchanged =
+        d.cache.borrow().as_ref().is_some_and(|(g, r, _, _, old)| *g == generation && *r == revision && *old == info);
     if unchanged {
         return;
     }
@@ -202,12 +199,20 @@ fn send_current_text(which: i64) {
     update_overlay(&d, generation, super::input::text_buffer_revision(), &text, caret, info, placed);
 }
 
-fn update_overlay(d: &Driver, generation: u32, revision: u64, text: &str, caret: i32, info: RawTextBoxInfo, placed: Placed) {
+fn update_overlay(
+    d: &Driver,
+    generation: u32,
+    revision: u64,
+    text: &str,
+    caret: i32,
+    info: RawTextBoxInfo,
+    placed: Placed,
+) {
     {
         let mut cache = d.cache.borrow_mut();
-        let unchanged = cache
-            .as_ref()
-            .is_some_and(|(g, r, old, old_caret, old_info)| *g == generation && *r == revision && old == text && *old_caret == caret && *old_info == info);
+        let unchanged = cache.as_ref().is_some_and(|(g, r, old, old_caret, old_info)| {
+            *g == generation && *r == revision && old == text && *old_caret == caret && *old_info == info
+        });
         if unchanged {
             return;
         }

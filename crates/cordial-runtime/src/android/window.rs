@@ -38,8 +38,7 @@ pub const WINDOW_FORMAT_RGBA_8888: i32 = 1;
 /// changed size: the engine kept rendering at the size it was told at startup
 /// while X cleared the window to its background colour, which is the black
 /// flash on every resize.
-const INPUT_EVENT_MASK: c_long =
-    0x1 | 0x2 | 0x4 | 0x8 | 0x40 | 0x8000 | 0x20000 | 0x200000;
+const INPUT_EVENT_MASK: c_long = 0x1 | 0x2 | 0x4 | 0x8 | 0x40 | 0x8000 | 0x20000 | 0x200000;
 
 /// `PointerMotionMask`, from X.h.
 const POINTER_MOTION_MASK: c_long = 0x40;
@@ -50,9 +49,8 @@ type Window = c_ulong;
 struct Xlib {
     open_display: unsafe extern "C" fn(*const c_char) -> Display,
     default_root_window: unsafe extern "C" fn(Display) -> Window,
-    create_simple_window: unsafe extern "C" fn(
-        Display, Window, c_int, c_int, u32, u32, u32, c_ulong, c_ulong,
-    ) -> Window,
+    create_simple_window:
+        unsafe extern "C" fn(Display, Window, c_int, c_int, u32, u32, u32, c_ulong, c_ulong) -> Window,
     map_window: unsafe extern "C" fn(Display, Window) -> c_int,
     set_wm_normal_hints: unsafe extern "C" fn(Display, Window, *mut XSizeHints),
     set_class_hint: unsafe extern "C" fn(Display, Window, *mut XClassHint) -> c_int,
@@ -60,9 +58,7 @@ struct Xlib {
     move_window: unsafe extern "C" fn(Display, Window, c_int, c_int) -> c_int,
     intern_atom: unsafe extern "C" fn(Display, *const c_char, c_int) -> c_ulong,
     set_wm_protocols: unsafe extern "C" fn(Display, Window, *mut c_ulong, c_int) -> c_int,
-    change_property: unsafe extern "C" fn(
-        Display, Window, c_ulong, c_ulong, c_int, c_int, *const u8, c_int,
-    ) -> c_int,
+    change_property: unsafe extern "C" fn(Display, Window, c_ulong, c_ulong, c_int, c_int, *const u8, c_int) -> c_int,
     send_event: unsafe extern "C" fn(Display, Window, c_int, c_long, *mut c_void) -> c_int,
     sync: unsafe extern "C" fn(Display, c_int) -> c_int,
     store_name: unsafe extern "C" fn(Display, Window, *const c_char) -> c_int,
@@ -86,18 +82,18 @@ struct Xlib {
     /// rather than stop the window opening.
     detectable_autorepeat: Option<unsafe extern "C" fn(Display, c_int, *mut c_int) -> c_int>,
 
-    grab_pointer: unsafe extern "C" fn(
-        Display, Window, c_int, c_uint, c_int, c_int, Window, c_ulong, c_ulong,
-    ) -> c_int,
+    grab_pointer: unsafe extern "C" fn(Display, Window, c_int, c_uint, c_int, c_int, Window, c_ulong, c_ulong) -> c_int,
     ungrab_pointer: unsafe extern "C" fn(Display, c_ulong) -> c_int,
-    warp_pointer: unsafe extern "C" fn(
-        Display, Window, Window, c_int, c_int, c_uint, c_uint, c_int, c_int,
-    ) -> c_int,
+    warp_pointer: unsafe extern "C" fn(Display, Window, Window, c_int, c_int, c_uint, c_uint, c_int, c_int) -> c_int,
     query_pointer: unsafe extern "C" fn(
-        Display, Window,
-        *mut Window, *mut Window,
-        *mut c_int, *mut c_int,
-        *mut c_int, *mut c_int,
+        Display,
+        Window,
+        *mut Window,
+        *mut Window,
+        *mut c_int,
+        *mut c_int,
+        *mut c_int,
+        *mut c_int,
         *mut c_uint,
     ) -> c_int,
 
@@ -105,14 +101,11 @@ struct Xlib {
     /// lookup, and — unlike `XKeycodeToKeysym` — takes the event's `state` into
     /// account, so Shift and the rest of the modifier state do not have to be
     /// reimplemented by hand.
-    lookup_string:
-        unsafe extern "C" fn(*mut c_void, *mut c_char, c_int, *mut c_ulong, *mut c_void) -> c_int,
+    lookup_string: unsafe extern "C" fn(*mut c_void, *mut c_char, c_int, *mut c_ulong, *mut c_void) -> c_int,
     // ---- cursor, so the host pointer does not double the engine's own ----
-    create_bitmap_from_data:
-        unsafe extern "C" fn(Display, Window, *const c_char, c_uint, c_uint) -> c_ulong,
-    create_pixmap_cursor: unsafe extern "C" fn(
-        Display, c_ulong, c_ulong, *mut XColor, *mut XColor, c_uint, c_uint,
-    ) -> c_ulong,
+    create_bitmap_from_data: unsafe extern "C" fn(Display, Window, *const c_char, c_uint, c_uint) -> c_ulong,
+    create_pixmap_cursor:
+        unsafe extern "C" fn(Display, c_ulong, c_ulong, *mut XColor, *mut XColor, c_uint, c_uint) -> c_ulong,
     define_cursor: unsafe extern "C" fn(Display, Window, c_ulong) -> c_int,
     free_pixmap: unsafe extern "C" fn(Display, c_ulong) -> c_int,
 }
@@ -181,7 +174,11 @@ impl Xlib {
                 // SAFETY: the handle is open and the name is XKB's documented
                 // export; null is mapped to `None`, never called.
                 let p = unsafe { dlsym(lib, c"XkbSetDetectableAutoRepeat".as_ptr()) };
-                if p.is_null() { None } else { Some(unsafe { std::mem::transmute(p) }) }
+                if p.is_null() {
+                    None
+                } else {
+                    Some(unsafe { std::mem::transmute(p) })
+                }
             },
             grab_pointer: sym!("XGrabPointer"),
             ungrab_pointer: sym!("XUngrabPointer"),
@@ -337,13 +334,7 @@ impl PointerLockState {
     }
 
     fn new() -> Self {
-        Self {
-            locked: false,
-            ignore_next_warp: false,
-            last: (0, 0),
-            centre: (0, 0),
-            saved_root: None,
-        }
+        Self { locked: false, ignore_next_warp: false, last: (0, 0), centre: (0, 0), saved_root: None }
     }
 }
 
@@ -365,7 +356,6 @@ static WINDOW: OnceLock<HostWindow> = OnceLock::new();
 /// than a call into the pump, so `CORDIAL_NO_CLOSE_EXIT` gates an X11 close
 /// exactly as it gates a Wayland one.
 static WINDOW_CLOSED: AtomicBool = AtomicBool::new(false);
-
 
 /// `XSizeHints`. Only the leading fields matter here, but the struct has to be
 /// the full size Xlib expects or `XSetWMNormalHints` reads past the end.
@@ -453,10 +443,9 @@ fn placement(win_w: c_int, win_h: c_int) -> Placement {
 
     if let Ok(pos) = std::env::var("CORDIAL_WINDOW_POS") {
         let mut parts = pos.split(',').map(str::trim);
-        if let (Some(Ok(x)), Some(Ok(y))) = (
-            parts.next().map(str::parse::<c_int>),
-            parts.next().map(str::parse::<c_int>),
-        ) {
+        if let (Some(Ok(x)), Some(Ok(y))) =
+            (parts.next().map(str::parse::<c_int>), parts.next().map(str::parse::<c_int>))
+        {
             p.x = x;
             p.y = y;
             return p;
@@ -493,8 +482,7 @@ fn placement(win_w: c_int, win_h: c_int) -> Placement {
         if query.is_null() {
             return p;
         }
-        let query: unsafe extern "C" fn(Display, *mut c_int) -> *mut XineramaScreenInfo =
-            std::mem::transmute(query);
+        let query: unsafe extern "C" fn(Display, *mut c_int) -> *mut XineramaScreenInfo = std::mem::transmute(query);
         // The caller already has a display open; re-opening here would be a
         // second connection for one query, so this runs against the same one.
         let d = CURRENT_DISPLAY.load(std::sync::atomic::Ordering::Relaxed);
@@ -539,8 +527,7 @@ fn placement(win_w: c_int, win_h: c_int) -> Placement {
 
 /// The open display, so `window_origin` can query monitors on the same
 /// connection rather than opening a second one for a single call.
-static CURRENT_DISPLAY: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
+static CURRENT_DISPLAY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Open a window. Fails cleanly when there is no display, which is a normal
 /// condition rather than an error — the loader and asset paths do not need one.
@@ -614,10 +601,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
         // XStoreName sets WM_NAME, which is XA_STRING — Latin-1, not UTF-8.
         // An em dash here renders as mojibake, so the title is kept ASCII
         // rather than encoded twice for a window caption.
-        let ascii: String = title
-            .chars()
-            .map(|c| if c.is_ascii() { c } else { '-' })
-            .collect();
+        let ascii: String = title.chars().map(|c| if c.is_ascii() { c } else { '-' }).collect();
         let name = CString::new(ascii).unwrap_or_default();
         (xlib.store_name)(display, w, name.as_ptr());
 
@@ -637,10 +621,19 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
             y: oy,
             width: width as c_int,
             height: height as c_int,
-            min_width: 0, min_height: 0, max_width: 0, max_height: 0,
-            width_inc: 0, height_inc: 0,
-            min_aspect_x: 0, min_aspect_y: 0, max_aspect_x: 0, max_aspect_y: 0,
-            base_width: 0, base_height: 0, win_gravity: 0,
+            min_width: 0,
+            min_height: 0,
+            max_width: 0,
+            max_height: 0,
+            width_inc: 0,
+            height_inc: 0,
+            min_aspect_x: 0,
+            min_aspect_y: 0,
+            max_aspect_x: 0,
+            max_aspect_y: 0,
+            base_width: 0,
+            base_height: 0,
+            win_gravity: 0,
         };
         (xlib.set_wm_normal_hints)(display, w, &mut hints);
 
@@ -649,8 +642,12 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
             flags: (1 << 0) | (1 << 1),
             input: 1,
             initial_state: 1, // NormalState
-            icon_pixmap: 0, icon_window: 0, icon_x: 0, icon_y: 0,
-            icon_mask: 0, window_group: 0,
+            icon_pixmap: 0,
+            icon_window: 0,
+            icon_x: 0,
+            icon_y: 0,
+            icon_mask: 0,
+            window_group: 0,
         };
         (xlib.set_wm_hints)(display, w, &mut wm);
 
@@ -672,10 +669,8 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
         // the .desktop rather than a literal here.
         let res_name = CString::new(WM_RES_NAME).unwrap_or_default();
         let res_class = CString::new(WM_RES_CLASS).unwrap_or_default();
-        let mut class = XClassHint {
-            res_name: res_name.as_ptr() as *mut c_char,
-            res_class: res_class.as_ptr() as *mut c_char,
-        };
+        let mut class =
+            XClassHint { res_name: res_name.as_ptr() as *mut c_char, res_class: res_class.as_ptr() as *mut c_char };
         (xlib.set_class_hint)(display, w, &mut class);
 
         // Hide the host pointer over this window.
@@ -700,12 +695,8 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
             let blank: [c_char; 1] = [0];
             let pixmap = (xlib.create_bitmap_from_data)(display, w, blank.as_ptr(), 1, 1);
             if pixmap != 0 {
-                let mut black = XColor {
-                    pixel: 0, red: 0, green: 0, blue: 0, flags: 0, pad: 0,
-                };
-                let cursor = (xlib.create_pixmap_cursor)(
-                    display, pixmap, pixmap, &mut black, &mut black, 0, 0,
-                );
+                let mut black = XColor { pixel: 0, red: 0, green: 0, blue: 0, flags: 0, pad: 0 };
+                let cursor = (xlib.create_pixmap_cursor)(display, pixmap, pixmap, &mut black, &mut black, 0, 0);
                 if cursor != 0 {
                     (xlib.define_cursor)(display, w, cursor);
                     tracing::debug!(target: "window", "host cursor hidden over the client window");
@@ -752,7 +743,9 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
                 *(p.add(56 + i * 8) as *mut c_long) = *v;
             }
             (xlib.send_event)(
-                display, root, 0,
+                display,
+                root,
+                0,
                 SUBSTRUCTURE_REDIRECT | SUBSTRUCTURE_NOTIFY,
                 msg.as_mut_ptr() as *mut c_void,
             );
@@ -791,11 +784,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
         conn_fd,
         wm_protocols,
         wm_delete_window,
-        buffers: Mutex::new(Geometry {
-            width: width as i32,
-            height: height as i32,
-            format: WINDOW_FORMAT_RGBA_8888,
-        }),
+        buffers: Mutex::new(Geometry { width: width as i32, height: height as i32, format: WINDOW_FORMAT_RGBA_8888 }),
         input: Mutex::new(InputState {
             buttons: 0,
             down_time_ms: 0,
@@ -955,11 +944,7 @@ impl HostWindow {
     fn sync_pointer_lock(&self) {
         let engine_wants = super::input::engine_wants_pointer_lock() == Some(true);
 
-        let buttons = self
-            .input
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .buttons;
+        let buttons = self.input.lock().unwrap_or_else(|e| e.into_inner()).buttons;
 
         // Read once: this runs twice per input pump, and `var_os` scans the
         // whole environment under its lock each time. `wayland.rs` caches the
@@ -976,11 +961,7 @@ impl HostWindow {
         }
 
         let want = pointer_lock_decision(engine_wants, buttons, no_drag_lock, force);
-        let held = self
-            .pointer_lock
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .locked;
+        let held = self.pointer_lock.lock().unwrap_or_else(|e| e.into_inner()).locked;
 
         if want && !held {
             self.lock_pointer();
@@ -997,8 +978,7 @@ impl HostWindow {
         }
 
         let centre = (width / 2, height / 2);
-        let root =
-            unsafe { (self.xlib.default_root_window)(self.display) };
+        let root = unsafe { (self.xlib.default_root_window)(self.display) };
 
         let mut root_return = 0;
         let mut child_return = 0;
@@ -1022,25 +1002,14 @@ impl HostWindow {
             )
         };
 
-        let saved_root =
-            if queried != 0 { Some((root_x, root_y)) } else { None };
+        let saved_root = if queried != 0 { Some((root_x, root_y)) } else { None };
 
         // X11 CurrentTime is 0.
         // owner_events = True
         // pointer_mode = GrabModeAsync
         // keyboard_mode = GrabModeAsync
         let result = unsafe {
-            (self.xlib.grab_pointer)(
-                self.display,
-                self.window,
-                1,
-                0x4 | 0x8 | 0x40,
-                1,
-                1,
-                self.window,
-                0,
-                0,
-            )
+            (self.xlib.grab_pointer)(self.display, self.window, 1, 0x4 | 0x8 | 0x40, 1, 1, self.window, 0, 0)
         };
 
         if result != 0 {
@@ -1055,10 +1024,7 @@ impl HostWindow {
         }
 
         {
-            let mut state = self
-                .pointer_lock
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let mut state = self.pointer_lock.lock().unwrap_or_else(|e| e.into_inner());
 
             state.locked = true;
             state.ignore_next_warp = true;
@@ -1068,17 +1034,7 @@ impl HostWindow {
         }
 
         unsafe {
-            (self.xlib.warp_pointer)(
-                self.display,
-                0,
-                self.window,
-                0,
-                0,
-                0,
-                0,
-                centre.0,
-                centre.1,
-            );
+            (self.xlib.warp_pointer)(self.display, 0, self.window, 0, 0, 0, 0, centre.0, centre.1);
             (self.xlib.flush)(self.display);
             // **Throw away every motion event that was queued before the warp
             // took effect.** `XSync` returns once the server has processed the
@@ -1098,11 +1054,8 @@ impl HostWindow {
             (self.xlib.sync)(self.display, 0);
             let mut scratch = [0u8; 256];
             let mut purged = 0u32;
-            while (self.xlib.check_mask_event)(
-                self.display,
-                POINTER_MOTION_MASK,
-                scratch.as_mut_ptr() as *mut c_void,
-            ) != 0
+            while (self.xlib.check_mask_event)(self.display, POINTER_MOTION_MASK, scratch.as_mut_ptr() as *mut c_void)
+                != 0
             {
                 purged += 1;
             }
@@ -1137,10 +1090,7 @@ impl HostWindow {
 
     fn release_pointer_lock(&self) {
         let (was_locked, saved_root) = {
-            let mut state = self
-                .pointer_lock
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let mut state = self.pointer_lock.lock().unwrap_or_else(|e| e.into_inner());
 
             let was_locked = state.locked;
             let saved_root = state.saved_root.take();
@@ -1161,20 +1111,9 @@ impl HostWindow {
             (self.xlib.ungrab_pointer)(self.display, 0);
 
             if let Some((x, y)) = saved_root {
-                let root =
-                    (self.xlib.default_root_window)(self.display);
+                let root = (self.xlib.default_root_window)(self.display);
 
-                (self.xlib.warp_pointer)(
-                    self.display,
-                    root,
-                    root,
-                    0,
-                    0,
-                    0,
-                    0,
-                    x,
-                    y,
-                );
+                (self.xlib.warp_pointer)(self.display, root, root, 0, 0, 0, 0, x, y);
             }
 
             (self.xlib.flush)(self.display);
@@ -1233,8 +1172,14 @@ unsafe fn set_compositor_bypass(xlib: &Xlib, display: Display, window: Window, o
         // Format 32 takes a C `long` per item, whatever the platform's width.
         let value: c_ulong = on as c_ulong;
         (xlib.change_property)(
-            display, window, property, cardinal, 32, 0, // PropModeReplace
-            (&value as *const c_ulong).cast(), 1,
+            display,
+            window,
+            property,
+            cardinal,
+            32,
+            0, // PropModeReplace
+            (&value as *const c_ulong).cast(),
+            1,
         );
         (xlib.flush)(display);
     }
@@ -1399,11 +1344,9 @@ fn android_meta_state(x11_state: c_uint) -> i32 {
 // why the keysym table in particular carries over unchanged: X11 keysyms and
 // XKB keysyms are the same numbering.
 use super::input::{
-    deliver_key, deliver_surface_redraw, deliver_mouse, deliver_mouse_button, edit_text_buffer,
-    keysym_to_android,
-    pass_key_event, pass_mouse_button, pass_mouse_move, pass_text, report_keyboard_state, Caret,
-    Edit, ACTION_HOVER_MOVE, ACTION_MOVE,
-    BUTTON_BACK, BUTTON_FORWARD, BUTTON_PRIMARY, BUTTON_SECONDARY, BUTTON_TERTIARY,
+    deliver_key, deliver_mouse, deliver_mouse_button, deliver_surface_redraw, edit_text_buffer, keysym_to_android,
+    pass_key_event, pass_mouse_button, pass_mouse_move, pass_text, report_keyboard_state, Caret, Edit,
+    ACTION_HOVER_MOVE, ACTION_MOVE, BUTTON_BACK, BUTTON_FORWARD, BUTTON_PRIMARY, BUTTON_SECONDARY, BUTTON_TERTIARY,
 };
 
 /// X11 numbers buttons 1/2/3 as left/middle/right; Android's bit assignment
@@ -1517,10 +1460,7 @@ impl HostWindow {
 
     fn dispatch_motion(&self, handle: i64, ev: &XInputEvent) {
         {
-            let mut state = self
-                .pointer_lock
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let mut state = self.pointer_lock.lock().unwrap_or_else(|e| e.into_inner());
 
             if state.locked {
                 let centre = state.centre;
@@ -1535,33 +1475,16 @@ impl HostWindow {
                 // pointer is captured. The absolute position remains the
                 // capture centre, but Roblox still sees the same MotionEvent
                 // sequence it saw before pointer locking was introduced.
-                let input = self
-                    .input
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner());
+                let input = self.input.lock().unwrap_or_else(|e| e.into_inner());
 
                 let buttons = input.buttons;
                 let down_time = input.down_time_ms;
                 let now = input.clock.elapsed().as_millis() as i64;
                 drop(input);
 
-                let action =
-                    if buttons != 0 {
-                        ACTION_MOVE
-                    } else {
-                        ACTION_HOVER_MOVE
-                    };
+                let action = if buttons != 0 { ACTION_MOVE } else { ACTION_HOVER_MOVE };
 
-                deliver_mouse(
-                    handle,
-                    action,
-                    cx as f32,
-                    cy as f32,
-                    buttons,
-                    0,
-                    now,
-                    down_time,
-                );
+                deliver_mouse(handle, action, cx as f32, cy as f32, buttons, 0, now, down_time);
 
                 // The relative delta is still delivered through Roblox's
                 // NativeInputInterface path for camera rotation.
@@ -1575,33 +1498,15 @@ impl HostWindow {
                         );
                     }
 
-                    super::input::pass_mouse_move_delta(
-                        cx as f32,
-                        cy as f32,
-                        dx as f32,
-                        dy as f32,
-                    );
+                    super::input::pass_mouse_move_delta(cx as f32, cy as f32, dx as f32, dy as f32);
 
-                    let mut state = self
-                        .pointer_lock
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner());
+                    let mut state = self.pointer_lock.lock().unwrap_or_else(|e| e.into_inner());
 
                     state.ignore_next_warp = true;
                     drop(state);
 
                     unsafe {
-                        (self.xlib.warp_pointer)(
-                            self.display,
-                            0,
-                            self.window,
-                            0,
-                            0,
-                            0,
-                            0,
-                            cx,
-                            cy,
-                        );
+                        (self.xlib.warp_pointer)(self.display, 0, self.window, 0, 0, 0, 0, cx, cy);
                         (self.xlib.flush)(self.display);
                     }
                 }
@@ -1611,10 +1516,7 @@ impl HostWindow {
         }
 
         let (x, y) = (ev.x as f32, ev.y as f32);
-        let state = self
-            .input
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let state = self.input.lock().unwrap_or_else(|e| e.into_inner());
         let now = state.clock.elapsed().as_millis() as i64;
         let (buttons, down_time) = (state.buttons, state.down_time_ms);
         drop(state);
@@ -1814,20 +1716,19 @@ impl HostWindow {
             // than committing them, and `XLookupString` reports nothing for
             // them anyway. Keysyms from keysymdef.h.
             let edit = match keysym {
-                0xff08 => Edit::Backspace,           // XK_BackSpace
-                0xffff => Edit::Delete,              // XK_Delete
-                0xff51 => Edit::Move(Caret::Left),   // XK_Left
-                0xff53 => Edit::Move(Caret::Right),  // XK_Right
-                0xff50 => Edit::Move(Caret::Home),   // XK_Home
-                0xff57 => Edit::Move(Caret::End),    // XK_End
+                0xff08 => Edit::Backspace,          // XK_BackSpace
+                0xffff => Edit::Delete,             // XK_Delete
+                0xff51 => Edit::Move(Caret::Left),  // XK_Left
+                0xff53 => Edit::Move(Caret::Right), // XK_Right
+                0xff50 => Edit::Move(Caret::Home),  // XK_Home
+                0xff57 => Edit::Move(Caret::End),   // XK_End
                 _ => Edit::Insert(typed),
             };
             if let Some((contents, caret)) = edit_text_buffer(edit) {
                 // AGDK's GameTextInput path, and Roblox's own. Both are driven
                 // for the same reason as the mouse: the first is the documented
                 // contract, the second is what the interface reads.
-                let _ =
-                    cordial_linker_sys::game_activity::text_input(handle, &contents, caret, caret);
+                let _ = cordial_linker_sys::game_activity::text_input(handle, &contents, caret, caret);
                 pass_text(which, &contents, caret);
                 deliver_surface_redraw(handle);
             }
@@ -1962,10 +1863,8 @@ impl HostWindow {
                     // `message_type` is WM_PROTOCOLS and whose first data word
                     // is the delete atom -- the same offsets `open` writes by
                     // hand. Read unaligned, since `buf` is a byte array.
-                    let message_type =
-                        unsafe { std::ptr::read_unaligned(buf.as_ptr().add(40) as *const c_ulong) };
-                    let protocol =
-                        unsafe { std::ptr::read_unaligned(buf.as_ptr().add(56) as *const c_ulong) };
+                    let message_type = unsafe { std::ptr::read_unaligned(buf.as_ptr().add(40) as *const c_ulong) };
+                    let protocol = unsafe { std::ptr::read_unaligned(buf.as_ptr().add(56) as *const c_ulong) };
                     if message_type == self.wm_protocols && protocol == self.wm_delete_window {
                         // Recorded, not acted on: the pump reads it and
                         // `CORDIAL_NO_CLOSE_EXIT` decides whether it ends the
@@ -2039,9 +1938,7 @@ impl HostWindow {
             g.format
         };
         super::config::set_screen(width, height);
-        if let Err(e) = cordial_linker_sys::game_activity::surface_resized(
-            handle, format, width, height,
-        ) {
+        if let Err(e) = cordial_linker_sys::game_activity::surface_resized(handle, format, width, height) {
             super::trace(format_args!("surface resize failed: {e}"));
         }
     }
@@ -2114,12 +2011,7 @@ extern "C" fn native_window_get_format(window: *mut c_void) -> i32 {
 /// underlying buffers; here the values are recorded and reported back, because
 /// the EGL surface is sized by the X window and the engine only needs the two to
 /// agree.
-extern "C" fn native_window_set_buffers_geometry(
-    window: *mut c_void,
-    width: i32,
-    height: i32,
-    format: i32,
-) -> i32 {
+extern "C" fn native_window_set_buffers_geometry(window: *mut c_void, width: i32, height: i32, format: i32) -> i32 {
     let Some(w) = as_window(window) else {
         return -22; // -EINVAL
     };
@@ -2143,11 +2035,7 @@ extern "C" fn native_window_set_buffers_geometry(
 /// rather than a fake buffer is deliberate: a caller that gets a buffer will
 /// write to it and expect the result on screen, and silently discarding that
 /// would be far harder to diagnose than a refused lock.
-extern "C" fn native_window_lock(
-    _window: *mut c_void,
-    _buffer: *mut c_void,
-    _dirty: *mut c_void,
-) -> i32 {
+extern "C" fn native_window_lock(_window: *mut c_void, _buffer: *mut c_void, _dirty: *mut c_void) -> i32 {
     -38 // -ENOSYS
 }
 
@@ -2507,10 +2395,7 @@ mod tests {
         // The previously-driven input classes stay watched too — this is an
         // addition, not a replacement.
         const KEY_BUTTON_MOTION_MASK: c_long = 0x1 | 0x2 | 0x4 | 0x8 | 0x40;
-        assert_eq!(
-            INPUT_EVENT_MASK & KEY_BUTTON_MOTION_MASK,
-            KEY_BUTTON_MOTION_MASK
-        );
+        assert_eq!(INPUT_EVENT_MASK & KEY_BUTTON_MOTION_MASK, KEY_BUTTON_MOTION_MASK);
     }
 
     #[test]

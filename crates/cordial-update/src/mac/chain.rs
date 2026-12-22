@@ -31,8 +31,7 @@ const OID_BASIC_CONSTRAINTS: &[u8] = &[0x55, 0x1d, 0x13];
 const OID_COMMON_NAME: &[u8] = &[0x55, 0x04, 0x03];
 const OID_ORG_UNIT: &[u8] = &[0x55, 0x04, 0x0b];
 /// 1.2.840.113635.100.6.1.13, the Developer ID Application marker on a leaf.
-const OID_DEVELOPER_ID_APPLICATION: &[u8] =
-    &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x63, 0x64, 0x06, 0x01, 0x0d];
+const OID_DEVELOPER_ID_APPLICATION: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x63, 0x64, 0x06, 0x01, 0x0d];
 /// 1.2.840.113635.100.6.2.6, the Developer ID CA marker on the intermediate.
 const OID_DEVELOPER_ID_CA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x63, 0x64, 0x06, 0x02, 0x06];
 
@@ -41,8 +40,8 @@ const OID_DEVELOPER_ID_CA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x63, 0x64, 0
 /// was read out of the root in a real Roblox Player signature and agrees with
 /// the fingerprint Apple publishes for that root (from memory, not re-fetched).
 pub const APPLE_ROOT_SHA256: [u8; 32] = [
-    0xb0, 0xb1, 0x73, 0x0e, 0xcb, 0xc7, 0xff, 0x45, 0x05, 0x14, 0x2c, 0x49, 0xf1, 0x29, 0x5e, 0x6e,
-    0xda, 0x6b, 0xca, 0xed, 0x7e, 0x2c, 0x68, 0xc5, 0xbe, 0x91, 0xb5, 0xa1, 0x10, 0x01, 0xf0, 0x24,
+    0xb0, 0xb1, 0x73, 0x0e, 0xcb, 0xc7, 0xff, 0x45, 0x05, 0x14, 0x2c, 0x49, 0xf1, 0x29, 0x5e, 0x6e, 0xda, 0x6b, 0xca,
+    0xed, 0x7e, 0x2c, 0x68, 0xc5, 0xbe, 0x91, 0xb5, 0xa1, 0x10, 0x01, 0xf0, 0x24,
 ];
 
 /// Roblox Corporation's Apple team.
@@ -54,10 +53,7 @@ pub struct Trust<'a> {
 }
 
 impl Trust<'static> {
-    pub const ROBLOX: Trust<'static> = Trust {
-        root_sha256: APPLE_ROOT_SHA256,
-        team_id: ROBLOX_TEAM_ID,
-    };
+    pub const ROBLOX: Trust<'static> = Trust { root_sha256: APPLE_ROOT_SHA256, team_id: ROBLOX_TEAM_ID };
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -212,9 +208,7 @@ fn name_attr(name: &[u8], oid: &[u8]) -> Option<String> {
 }
 
 fn verify_rsa_sha256(key: &[u8], message: &[u8], sig: &[u8]) -> bool {
-    UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, key)
-        .verify(message, sig)
-        .is_ok()
+    UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, key).verify(message, sig).is_ok()
 }
 
 struct SignerInfo<'a> {
@@ -235,14 +229,10 @@ fn parse_signer_info(full: Tlv<'_>) -> Result<SignerInfo<'_>, Failure> {
     if oid_of(r.expect(der::SEQUENCE)?.content)? != OID_SHA256 {
         return Err(Failure::Unsupported("a digest other than SHA-256"));
     }
-    let attrs = r
-        .optional(der::CONTEXT_0)?
-        .ok_or(Failure::Malformed("no signed attributes"))?;
+    let attrs = r.optional(der::CONTEXT_0)?.ok_or(Failure::Malformed("no signed attributes"))?;
     let alg = oid_of(r.expect(der::SEQUENCE)?.content)?;
     if alg != OID_RSA_ENCRYPTION && alg != OID_SHA256_WITH_RSA {
-        return Err(Failure::Unsupported(
-            "a signature algorithm other than RSA with SHA-256",
-        ));
+        return Err(Failure::Unsupported("a signature algorithm other than RSA with SHA-256"));
     }
     let signature = r.expect(der::OCTET_STRING)?.content;
     let (mut digest, mut time) = (None, None);
@@ -292,10 +282,7 @@ pub fn verify_cms(cms: &[u8], code_directory: &[u8], trust: &Trust<'_>) -> Resul
     while !list.is_empty() {
         certs.push(parse_cert(list.expect(der::SEQUENCE)?.full)?);
     }
-    let leaf = certs
-        .iter()
-        .find(|c| c.issuer == info.issuer && c.serial == info.serial)
-        .ok_or(Failure::NoSigner)?;
+    let leaf = certs.iter().find(|c| c.issuer == info.issuer && c.serial == info.serial).ok_or(Failure::NoSigner)?;
 
     // 1. The signed attributes name this code directory.
     if info.message_digest != Sha256::digest(code_directory).as_slice() {
@@ -324,14 +311,10 @@ pub fn verify_cms(cms: &[u8], code_directory: &[u8], trust: &Trust<'_>) -> Resul
             return Err(Failure::ChainBroken("longer than expected"));
         }
         if current.sig_alg != OID_SHA256_WITH_RSA {
-            return Err(Failure::Unsupported(
-                "a certificate signed with something other than RSA with SHA-256",
-            ));
+            return Err(Failure::Unsupported("a certificate signed with something other than RSA with SHA-256"));
         }
-        let issuer = certs
-            .iter()
-            .find(|c| c.subject == current.issuer && c.der != current.der)
-            .ok_or(Failure::NotPinnedRoot)?;
+        let issuer =
+            certs.iter().find(|c| c.subject == current.issuer && c.der != current.der).ok_or(Failure::NotPinnedRoot)?;
         if !issuer.is_ca {
             return Err(Failure::ChainBroken("an issuer that is not a CA"));
         }
@@ -343,18 +326,11 @@ pub fn verify_cms(cms: &[u8], code_directory: &[u8], trust: &Trust<'_>) -> Resul
     // 4. The leaf is Roblox's Developer ID Application certificate, issued under
     // a Developer ID CA that is in the chain.
     if !leaf.ext_oids.contains(&OID_DEVELOPER_ID_APPLICATION) {
-        return Err(Failure::NotDeveloperId(
-            "the signer lacks the Developer ID Application marker",
-        ));
+        return Err(Failure::NotDeveloperId("the signer lacks the Developer ID Application marker"));
     }
-    let intermediate = certs
-        .iter()
-        .find(|c| c.subject == leaf.issuer)
-        .ok_or(Failure::NotPinnedRoot)?;
+    let intermediate = certs.iter().find(|c| c.subject == leaf.issuer).ok_or(Failure::NotPinnedRoot)?;
     if !intermediate.ext_oids.contains(&OID_DEVELOPER_ID_CA) {
-        return Err(Failure::NotDeveloperId(
-            "the issuing CA lacks the Developer ID CA marker",
-        ));
+        return Err(Failure::NotDeveloperId("the issuing CA lacks the Developer ID CA marker"));
     }
     let team = name_attr(leaf.subject, OID_ORG_UNIT).unwrap_or_default();
     if team != trust.team_id {

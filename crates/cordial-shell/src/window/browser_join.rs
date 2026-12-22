@@ -24,10 +24,7 @@ pub struct PendingJoin {
 
 impl PendingJoin {
     pub(super) fn new() -> Self {
-        let banner = adw::Banner::builder()
-            .revealed(false)
-            .button_label("Discard")
-            .build();
+        let banner = adw::Banner::builder().revealed(false).button_label("Discard").build();
         let url = Rc::new(RefCell::new(None));
         let profile_match = Rc::new(RefCell::new(None));
         {
@@ -42,11 +39,7 @@ impl PendingJoin {
                 banner.set_revealed(false);
             });
         }
-        PendingJoin {
-            url,
-            profile_match,
-            banner,
-        }
+        PendingJoin { url, profile_match, banner }
     }
 
     /// Show a link as waiting. Replaces whatever was queued: two links means the
@@ -75,12 +68,7 @@ impl PendingJoin {
         if let Some(url) = self.peek() {
             *self.url.borrow_mut() = Some(Rc::new(url));
         }
-        if self
-            .profile_match
-            .borrow()
-            .as_ref()
-            .is_some_and(|profile_match| profile_match.name() != selected_profile)
-        {
+        if self.profile_match.borrow().as_ref().is_some_and(|profile_match| profile_match.name() != selected_profile) {
             *self.profile_match.borrow_mut() = None;
         }
     }
@@ -95,9 +83,7 @@ impl PendingJoin {
         profile_dir: &std::path::Path,
     ) -> Result<Option<Store>, ()> {
         match self.profile_match.borrow().as_ref() {
-            Some(profile_match) if profile_match.still_matches(name, profile_dir) => {
-                Ok(Some(profile_match.store()))
-            }
+            Some(profile_match) if profile_match.still_matches(name, profile_dir) => Ok(Some(profile_match.store())),
             Some(_) => Err(()),
             None => Ok(None),
         }
@@ -141,9 +127,7 @@ pub struct Shell {
 impl Shell {
     /// Resolve browser joins without opening the picker unless a choice is needed.
     pub fn queue_join(&self, url: String) {
-        let _task = self.queue_with_lookup(url, |ticket| {
-            browser_account::resolve(ticket).map(Into::into)
-        });
+        let _task = self.queue_with_lookup(url, |ticket| browser_account::resolve(ticket).map(Into::into));
     }
 
     pub(super) fn queue_with_lookup(
@@ -197,16 +181,13 @@ impl Shell {
                             refresh();
                             tracing::debug!(target: "launch", "browser account matched; launching saved profile");
                             if window.activate_action("win.launch", None).is_err() {
-                                join.banner
-                                    .set_title("Roblox link waiting — press Roblox to join");
+                                join.banner.set_title("Roblox link waiting — press Roblox to join");
                                 window.present();
                             }
                         }
                         Some(_) | None => {
                             tracing::info!(target: "launch", "browser account routing needs a profile choice");
-                            join.banner.set_title(
-                                "Roblox link waiting — choose a profile and press Roblox",
-                            );
+                            join.banner.set_title("Roblox link waiting — choose a profile and press Roblox");
                             window.present();
                         }
                     }
@@ -236,20 +217,14 @@ pub(super) struct ResolvedProfile {
 
 impl From<ProfileMatch> for ResolvedProfile {
     fn from(profile_match: ProfileMatch) -> Self {
-        ResolvedProfile {
-            name: profile_match.name().to_string(),
-            evidence: Some(profile_match),
-        }
+        ResolvedProfile { name: profile_match.name().to_string(), evidence: Some(profile_match) }
     }
 }
 
 #[cfg(test)]
 impl From<&str> for ResolvedProfile {
     fn from(name: &str) -> Self {
-        ResolvedProfile {
-            name: name.to_string(),
-            evidence: None,
-        }
+        ResolvedProfile { name: name.to_string(), evidence: None }
     }
 }
 

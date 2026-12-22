@@ -185,9 +185,7 @@ fn guess_role(class_name: &str, password: bool) -> u32 {
     if c.contains("slider") || c.contains("scrollbar") {
         return role::SLIDER;
     }
-    if c.contains("edit") || c.contains("textbox") || c.contains("textfield")
-        || c.contains("input")
-    {
+    if c.contains("edit") || c.contains("textbox") || c.contains("textfield") || c.contains("input") {
         return role::ENTRY;
     }
     if c.contains("image") || c.contains("icon") {
@@ -266,10 +264,7 @@ impl RootAccessible {
     }
     #[zbus(property, name = "Parent")]
     fn parent(&self) -> (String, OwnedObjectPath) {
-        (
-            NULL_REF.0.to_string(),
-            OwnedObjectPath::try_from(NULL_REF.1).expect("a fixed valid path"),
-        )
+        (NULL_REF.0.to_string(), OwnedObjectPath::try_from(NULL_REF.1).expect("a fixed valid path"))
     }
     #[zbus(property, name = "ChildCount")]
     fn child_count(&self) -> i32 {
@@ -293,20 +288,12 @@ impl RootAccessible {
         let ids = self.children.lock().expect("not poisoned");
         match usize::try_from(index).ok().and_then(|i| ids.get(i)) {
             Some(&id) => (self.bus_name.clone(), node_path(id)),
-            None => (
-                NULL_REF.0.to_string(),
-                OwnedObjectPath::try_from(NULL_REF.1).expect("a fixed valid path"),
-            ),
+            None => (NULL_REF.0.to_string(), OwnedObjectPath::try_from(NULL_REF.1).expect("a fixed valid path")),
         }
     }
     #[zbus(name = "GetChildren")]
     fn get_children(&self) -> Vec<(String, OwnedObjectPath)> {
-        self.children
-            .lock()
-            .expect("not poisoned")
-            .iter()
-            .map(|&id| (self.bus_name.clone(), node_path(id)))
-            .collect()
+        self.children.lock().expect("not poisoned").iter().map(|&id| (self.bus_name.clone(), node_path(id))).collect()
     }
     #[zbus(name = "GetIndexInParent")]
     fn get_index_in_parent(&self) -> i32 {
@@ -342,17 +329,11 @@ impl RootAccessible {
     }
     #[zbus(name = "GetApplication")]
     fn get_application(&self) -> (String, OwnedObjectPath) {
-        (
-            self.bus_name.clone(),
-            OwnedObjectPath::try_from(ROOT_PATH).expect("a fixed valid path"),
-        )
+        (self.bus_name.clone(), OwnedObjectPath::try_from(ROOT_PATH).expect("a fixed valid path"))
     }
     #[zbus(name = "GetInterfaces")]
     fn get_interfaces(&self) -> Vec<String> {
-        vec![
-            "org.a11y.atspi.Accessible".to_string(),
-            "org.a11y.atspi.Application".to_string(),
-        ]
+        vec!["org.a11y.atspi.Accessible".to_string(), "org.a11y.atspi.Application".to_string()]
     }
 }
 
@@ -425,10 +406,7 @@ impl NodeAccessible {
     }
     #[zbus(property, name = "Parent")]
     fn parent(&self) -> (String, OwnedObjectPath) {
-        (
-            self.bus_name.clone(),
-            OwnedObjectPath::try_from(ROOT_PATH).expect("a fixed valid path"),
-        )
+        (self.bus_name.clone(), OwnedObjectPath::try_from(ROOT_PATH).expect("a fixed valid path"))
     }
     #[zbus(property, name = "ChildCount")]
     fn child_count(&self) -> i32 {
@@ -450,10 +428,7 @@ impl NodeAccessible {
 
     #[zbus(name = "GetChildAtIndex")]
     fn get_child_at_index(&self, _index: i32) -> (String, OwnedObjectPath) {
-        (
-            NULL_REF.0.to_string(),
-            OwnedObjectPath::try_from(NULL_REF.1).expect("a fixed valid path"),
-        )
+        (NULL_REF.0.to_string(), OwnedObjectPath::try_from(NULL_REF.1).expect("a fixed valid path"))
     }
     #[zbus(name = "GetChildren")]
     fn get_children(&self) -> Vec<(String, OwnedObjectPath)> {
@@ -490,10 +465,7 @@ impl NodeAccessible {
     }
     #[zbus(name = "GetApplication")]
     fn get_application(&self) -> (String, OwnedObjectPath) {
-        (
-            self.bus_name.clone(),
-            OwnedObjectPath::try_from(ROOT_PATH).expect("a fixed valid path"),
-        )
+        (self.bus_name.clone(), OwnedObjectPath::try_from(ROOT_PATH).expect("a fixed valid path"))
     }
     #[zbus(name = "GetInterfaces")]
     fn get_interfaces(&self) -> Vec<String> {
@@ -526,12 +498,7 @@ impl NodeComponent {
         // position through (see the file header comment on why
         // `window.rs`/`wayland.rs` were out of scope), so treat this as
         // relative to the game surface's own origin until that is checked.
-        (
-            self.left,
-            self.top,
-            self.right - self.left,
-            self.bottom - self.top,
-        )
+        (self.left, self.top, self.right - self.left, self.bottom - self.top)
     }
     #[zbus(name = "GetPosition")]
     fn get_position(&self, _coord_type: u32) -> (i32, i32) {
@@ -577,17 +544,11 @@ impl NodeAction {
     }
     #[zbus(name = "GetDescription")]
     fn get_description(&self, index: i32) -> String {
-        self.actions
-            .get(index.max(0) as usize)
-            .map(|a| a.1.clone())
-            .unwrap_or_default()
+        self.actions.get(index.max(0) as usize).map(|a| a.1.clone()).unwrap_or_default()
     }
     #[zbus(name = "GetName")]
     fn get_name(&self, index: i32) -> String {
-        self.actions
-            .get(index.max(0) as usize)
-            .map(|a| a.0.clone())
-            .unwrap_or_default()
+        self.actions.get(index.max(0) as usize).map(|a| a.0.clone()).unwrap_or_default()
     }
     #[zbus(name = "GetLocalizedName")]
     fn get_localized_name(&self, index: i32) -> String {
@@ -595,10 +556,7 @@ impl NodeAction {
     }
     #[zbus(name = "GetKeyBinding")]
     fn get_key_binding(&self, index: i32) -> String {
-        self.actions
-            .get(index.max(0) as usize)
-            .map(|a| a.2.clone())
-            .unwrap_or_default()
+        self.actions.get(index.max(0) as usize).map(|a| a.2.clone()).unwrap_or_default()
     }
     #[zbus(name = "GetActions")]
     fn get_actions(&self) -> Vec<(String, String, String)> {
@@ -627,18 +585,9 @@ pub fn start() {
 fn a11y_bus_address() -> Result<String, String> {
     let session = Connection::session().map_err(|e| format!("no session bus: {e}"))?;
     let reply = session
-        .call_method(
-            Some("org.a11y.Bus"),
-            "/org/a11y/bus",
-            Some("org.a11y.Bus"),
-            "GetAddress",
-            &(),
-        )
+        .call_method(Some("org.a11y.Bus"), "/org/a11y/bus", Some("org.a11y.Bus"), "GetAddress", &())
         .map_err(|e| format!("org.a11y.Bus.GetAddress failed: {e}"))?;
-    reply
-        .body()
-        .deserialize::<String>()
-        .map_err(|e| format!("GetAddress reply had an unexpected shape: {e}"))
+    reply.body().deserialize::<String>().map_err(|e| format!("GetAddress reply had an unexpected shape: {e}"))
 }
 
 fn run() {
@@ -674,10 +623,7 @@ fn connect() -> Result<(Connection, ChildIds), String> {
 
     let children: ChildIds = Arc::new(Mutex::new(Vec::new()));
     conn.object_server()
-        .at(
-            ROOT_PATH,
-            RootAccessible { bus_name: bus_name.clone(), children: children.clone() },
-        )
+        .at(ROOT_PATH, RootAccessible { bus_name: bus_name.clone(), children: children.clone() })
         .map_err(|e| format!("could not register the root Accessible object: {e}"))?;
     conn.object_server()
         .at(ROOT_PATH, RootApplication { id: Mutex::new(-1) })
@@ -777,26 +723,20 @@ fn poll_loop(conn: Connection, children: ChildIds) {
                 let password = n.state & ffi::state_bit::PASSWORD != 0;
                 let role = guess_role(&n.class_name, password);
                 let name = if !n.text.is_empty() { n.text.clone() } else { n.content_description.clone() };
-                let description =
-                    if n.text.is_empty() { String::new() } else { n.content_description.clone() };
+                let description = if n.text.is_empty() { String::new() } else { n.content_description.clone() };
 
                 let bus_name = conn.unique_name().map(|u| u.to_string()).unwrap_or_default();
-                if let Err(e) = conn.object_server().at(
-                    &path,
-                    NodeAccessible { bus_name, name, description, role, state: n.state },
-                ) {
+                if let Err(e) =
+                    conn.object_server().at(&path, NodeAccessible { bus_name, name, description, role, state: n.state })
+                {
                     tracing::warn!(target: "accessibility", "could not register node {}: {e}", n.id);
                     continue;
                 }
-                let _ = conn.object_server().at(
-                    &path,
-                    NodeComponent { left: n.left, top: n.top, right: n.right, bottom: n.bottom },
-                );
-                let actions = n
-                    .actions
-                    .iter()
-                    .map(|&id| (action_name(id).to_string(), String::new(), String::new()))
-                    .collect();
+                let _ = conn
+                    .object_server()
+                    .at(&path, NodeComponent { left: n.left, top: n.top, right: n.right, bottom: n.bottom });
+                let actions =
+                    n.actions.iter().map(|&id| (action_name(id).to_string(), String::new(), String::new())).collect();
                 let _ = conn.object_server().at(&path, NodeAction { actions });
 
                 known.insert(n.id, Registered { generation_signature: sig });
@@ -848,8 +788,7 @@ mod tests {
     /// replaced by a second `at-spi-bus-launcher` that has since exited. That
     /// failed a package build's `check()` with `Connection refused`.
     fn have_a11y_bus() -> bool {
-        a11y_bus_address()
-            .is_ok_and(|a| ConnectionBuilder::address(a.as_str()).and_then(|b| b.build()).is_ok())
+        a11y_bus_address().is_ok_and(|a| ConnectionBuilder::address(a.as_str()).and_then(|b| b.build()).is_ok())
     }
 
     /// `role_name` and `state_words` are the two places a typo in an
@@ -922,8 +861,7 @@ mod tests {
                 &("org.a11y.atspi.Application", "ToolkitName"),
             )
             .expect("the root Application object should answer a property read");
-        let toolkit: zbus::zvariant::OwnedValue =
-            reply.body().deserialize().expect("a Get reply is a single variant");
+        let toolkit: zbus::zvariant::OwnedValue = reply.body().deserialize().expect("a Get reply is a single variant");
         let toolkit: String = toolkit.try_into().expect("ToolkitName is a string");
         assert_eq!(toolkit, "Cordial");
     }

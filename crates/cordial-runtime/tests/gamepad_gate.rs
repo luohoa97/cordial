@@ -66,20 +66,10 @@ fn a_missing_native_refuses_the_whole_set_and_arms_nothing() {
     );
 
     // Two missing, to show the report is not a special case for one name.
-    let missing = set_gamepad_natives(
-        std::ptr::null_mut(),
-        fake(2),
-        fake(3),
-        fake(4),
-        fake(5),
-        std::ptr::null_mut(),
-    );
+    let missing = set_gamepad_natives(std::ptr::null_mut(), fake(2), fake(3), fake(4), fake(5), std::ptr::null_mut());
     assert_eq!(
         missing,
-        vec![
-            "nativeGamepadConnectEventWithGamepadType",
-            "nativeSetGamepadSupportedMotionWithGamepadType"
-        ]
+        vec!["nativeGamepadConnectEventWithGamepadType", "nativeSetGamepadSupportedMotionWithGamepadType"]
     );
     assert!(!gamepad_natives_ready());
 
@@ -172,11 +162,7 @@ fn the_host_poll_runs_unless_switched_off() {
 /// the variable is read, and why `poll_in_child` clears it.
 #[test]
 fn the_type_argument_reaches_the_announce() {
-    let out = poll_in_child(&[
-        ("CORDIAL_GAMEPAD", "1"),
-        ("CORDIAL_GAMEPAD_PROBE", "1"),
-        ("CORDIAL_GAMEPAD_TYPE", "7"),
-    ]);
+    let out = poll_in_child(&[("CORDIAL_GAMEPAD", "1"), ("CORDIAL_GAMEPAD_PROBE", "1"), ("CORDIAL_GAMEPAD_TYPE", "7")]);
     assert!(
         out.contains("gamepadType=7"),
         "CORDIAL_GAMEPAD_TYPE=7 did not reach the announce, so the ordinal sweep \
@@ -213,8 +199,6 @@ fn poll_child_hook() {
     // declines, and nothing is ever dereferenced. If that ordering is ever
     // changed so the cast happens first, this test turns into a wild call
     // through the address 1 and the crash will point straight at the change.
-    cordial_runtime::android::input::set_gamepad_natives(
-        fake(1), fake(2), fake(3), fake(4), fake(5), fake(6),
-    );
+    cordial_runtime::android::input::set_gamepad_natives(fake(1), fake(2), fake(3), fake(4), fake(5), fake(6));
     cordial_runtime::android::gamepad::poll();
 }

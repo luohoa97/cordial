@@ -71,9 +71,7 @@ fn sober_candidates() -> Vec<PathBuf> {
         // this machine has it.
         out.push(home.join(".var/app/org.vinegarhq.Sober/data").join(&package));
         // Sober installed natively, which follows the XDG data directory.
-        let data = std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".local/share"));
+        let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".local/share"));
         out.push(data.join(&package));
     }
     out
@@ -97,8 +95,9 @@ fn unkept(found: Option<Found>, kept: &[crate::store::Entry]) -> Option<Found> {
 
 /// The archives in `dir`, if it holds a usable pair, and the version they carry.
 pub fn from_dir(dir: &Path) -> Result<Found, String> {
-    let archives = pair_in(dir)
-        .ok_or_else(|| format!("{} holds no Roblox build (base.apk and {})", dir.display(), crate::install::SPLIT_APK))?;
+    let archives = pair_in(dir).ok_or_else(|| {
+        format!("{} holds no Roblox build (base.apk and {})", dir.display(), crate::install::SPLIT_APK)
+    })?;
     finish(dir, archives)
 }
 
@@ -135,12 +134,7 @@ fn finish(dir: &Path, archives: Archives) -> Result<Found, String> {
     let version = version_in(&archives)
         .filter(|v| crate::store::is_valid_version(v))
         .ok_or_else(|| format!("the engine in {} carries no version Cordial can read", archives.split.display()))?;
-    let bytes = archives
-        .distinct()
-        .iter()
-        .filter_map(|p| std::fs::metadata(p).ok())
-        .map(|m| m.len())
-        .sum();
+    let bytes = archives.distinct().iter().filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum();
     Ok(Found { dir: dir.to_path_buf(), archives, version, bytes })
 }
 

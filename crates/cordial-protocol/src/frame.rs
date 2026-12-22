@@ -147,7 +147,9 @@ struct RawEvent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DecodeError {
     /// Longer than [`MAX_LINE`]; refused before it is parsed.
-    TooLong { len: usize },
+    TooLong {
+        len: usize,
+    },
     NotJson(String),
     /// Valid JSON that is not an object.
     NotObject,

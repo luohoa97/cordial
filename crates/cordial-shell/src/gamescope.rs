@@ -41,11 +41,7 @@ pub fn inside(marker: Option<&str>) -> bool {
 /// subsurface, and is refused too -- but only when there is an X display to fall
 /// back on, because a gamescope started with no Xwayland has nothing else and
 /// the Wayland attempt at least says why it failed.
-pub fn wayland_usable(
-    wayland_display: Option<&str>,
-    display: Option<&str>,
-    marker: Option<&str>,
-) -> bool {
+pub fn wayland_usable(wayland_display: Option<&str>, display: Option<&str>, marker: Option<&str>) -> bool {
     if !wayland_display.is_some_and(|v| !v.is_empty()) {
         return false;
     }
@@ -55,11 +51,7 @@ pub fn wayland_usable(
 /// [`wayland_usable`] for this process.
 pub fn wayland_usable_here() -> bool {
     let get = |k: &str| std::env::var(k).ok();
-    wayland_usable(
-        get("WAYLAND_DISPLAY").as_deref(),
-        get("DISPLAY").as_deref(),
-        get(MARKER).as_deref(),
-    )
+    wayland_usable(get("WAYLAND_DISPLAY").as_deref(), get("DISPLAY").as_deref(), get(MARKER).as_deref())
 }
 
 /// [`inside`] for this process.

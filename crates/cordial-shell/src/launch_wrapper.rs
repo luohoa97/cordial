@@ -21,15 +21,8 @@ use crate::shell_config::ShellConfig;
 /// whole prefix because the shell owns the ones that matter (the profile lock,
 /// the secret store, the session directory, every Settings switch) and a
 /// shorter rule is one nobody has to look up.
-const RESERVED: &[&str] = &[
-    "HOME",
-    "PATH",
-    "XDG_DATA_HOME",
-    "XDG_CACHE_HOME",
-    "XDG_CONFIG_HOME",
-    "XDG_STATE_HOME",
-    "XDG_RUNTIME_DIR",
-];
+const RESERVED: &[&str] =
+    &["HOME", "PATH", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"];
 
 /// What to put in front of the runtime and in its environment.
 #[derive(Debug, Default, PartialEq)]
@@ -182,7 +175,8 @@ fn on_path(name: &str) -> bool {
 /// name, never skipped (a game that quietly runs without `prime-run` is on the
 /// wrong GPU with nothing to say so).
 pub fn resolve(config: &ShellConfig) -> Result<Extras, String> {
-    let wrapper = split_words(&config.launch_wrapper).map_err(|e| format!("The launch wrapper in Settings is not valid: {e}."))?;
+    let wrapper = split_words(&config.launch_wrapper)
+        .map_err(|e| format!("The launch wrapper in Settings is not valid: {e}."))?;
     if let Some(first) = wrapper.first() {
         if !on_path(first) {
             return Err(format!(
@@ -191,7 +185,8 @@ pub fn resolve(config: &ShellConfig) -> Result<Extras, String> {
             ));
         }
     }
-    let env = parse_env(&config.launch_env).map_err(|e| format!("The environment variables in Settings are not valid: {e}."))?;
+    let env = parse_env(&config.launch_env)
+        .map_err(|e| format!("The environment variables in Settings are not valid: {e}."))?;
     Ok(Extras { wrapper, env })
 }
 
@@ -218,9 +213,19 @@ mod tests {
 
     #[test]
     fn env_takes_name_value_and_refuses_what_cordial_owns() {
-        assert_eq!(parse_env("A=1 B='x y' C=").unwrap(), [("A".into(), "1".into()), ("B".into(), "x y".into()), ("C".into(), String::new())]);
+        assert_eq!(
+            parse_env("A=1 B='x y' C=").unwrap(),
+            [("A".into(), "1".into()), ("B".into(), "x y".into()), ("C".into(), String::new())]
+        );
         assert_eq!(parse_env("A=1 A=2").unwrap(), [("A".to_string(), "2".to_string())]);
-        for refused in ["CORDIAL_PROFILE=x", "CORDIAL_SECRET_STORE=file", "XDG_DATA_HOME=/x", "XDG_CONFIG_HOME=/x", "HOME=/x", "PATH=/x"] {
+        for refused in [
+            "CORDIAL_PROFILE=x",
+            "CORDIAL_SECRET_STORE=file",
+            "XDG_DATA_HOME=/x",
+            "XDG_CONFIG_HOME=/x",
+            "HOME=/x",
+            "PATH=/x",
+        ] {
             let e = parse_env(refused).unwrap_err();
             assert!(e.contains(refused.split('=').next().unwrap()), "{e}");
         }

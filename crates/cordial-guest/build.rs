@@ -99,7 +99,11 @@ fn build_test_guest(manifest: &Path) {
         // Ubuntu installs the LLVM tools unsuffixed only beside clang itself.
         let clang = which("clang")?;
         let beside = std::fs::canonicalize(&clang).ok()?.with_file_name(name);
-        if beside.exists() { Some(beside) } else { which(name) }
+        if beside.exists() {
+            Some(beside)
+        } else {
+            which(name)
+        }
     };
     // The image is only for this crate's tests, and a packaging build that
     // never runs them should not need an arm64-capable clang, lld and the
@@ -115,7 +119,9 @@ fn build_test_guest(manifest: &Path) {
     // sources' `guest_*` identifiers, a superset of the image's symbols that
     // includes the ones defined in inline assembly, each as 0.
     let skip = |why: String| {
-        println!("cargo:warning=cordial-guest's arm64 test image was not built ({why}); the tests that run it are ignored");
+        println!(
+            "cargo:warning=cordial-guest's arm64 test image was not built ({why}); the tests that run it are ignored"
+        );
         println!("cargo:rustc-cfg=cordial_guest_no_image");
         std::fs::write(&bin, b"").unwrap();
         let mut names = std::collections::BTreeSet::new();
@@ -146,14 +152,25 @@ fn build_test_guest(manifest: &Path) {
     for name in ["m1", "code"] {
         let obj = out.join(format!("{name}.o"));
         let compiled = Command::new("clang")
-            .args(["--target=aarch64-linux-gnu", "-O2", "-ffreestanding", "-nostdlib",
-                   "-fPIC", "-fvisibility=hidden", "-fno-stack-protector",
-                   "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
-                   // Inline LDXR/STXR loops rather than calls to the outline
-                   // helpers, which would be unresolved in a flat image.
-                   "-march=armv8-a", "-mno-outline-atomics", "-c"])
+            .args([
+                "--target=aarch64-linux-gnu",
+                "-O2",
+                "-ffreestanding",
+                "-nostdlib",
+                "-fPIC",
+                "-fvisibility=hidden",
+                "-fno-stack-protector",
+                "-fno-asynchronous-unwind-tables",
+                "-fno-unwind-tables",
+                // Inline LDXR/STXR loops rather than calls to the outline
+                // helpers, which would be unresolved in a flat image.
+                "-march=armv8-a",
+                "-mno-outline-atomics",
+                "-c",
+            ])
             .arg(src.join(format!("{name}.c")))
-            .arg("-o").arg(&obj)
+            .arg("-o")
+            .arg(&obj)
             .status()
             .is_ok_and(|s| s.success());
         if !compiled {
@@ -162,8 +179,12 @@ fn build_test_guest(manifest: &Path) {
         objs.push(obj);
     }
     run(Command::new(tool("ld.lld"))
-        .arg("-T").arg(src.join("flat.ld")).args(["-e", "guest_add"])
-        .args(&objs).arg("-o").arg(&elf));
+        .arg("-T")
+        .arg(src.join("flat.ld"))
+        .args(["-e", "guest_add"])
+        .args(&objs)
+        .arg("-o")
+        .arg(&elf));
     run(Command::new(tool("llvm-objcopy")).args(["-O", "binary"]).arg(&elf).arg(&bin));
 
     // Entry points by name, from the linked image's own symbol table.
@@ -180,9 +201,7 @@ fn build_test_guest(manifest: &Path) {
 }
 
 fn which(name: &str) -> Option<PathBuf> {
-    std::env::var_os("PATH").and_then(|p| {
-        std::env::split_paths(&p).map(|d| d.join(name)).find(|c| c.exists())
-    })
+    std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(name)).find(|c| c.exists()))
 }
 
 fn run(cmd: &mut Command) {

@@ -112,11 +112,7 @@ const VERSION_STAMP: &str = ".cordial-engine-version";
 fn stamp_of(library: &Path) -> Option<String> {
     let meta = std::fs::metadata(library).ok()?;
     let modified = meta.modified().ok()?;
-    let nanos = modified
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
+    let nanos = modified.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_nanos()).unwrap_or(0);
     Some(format!("{} {}", meta.len(), nanos))
 }
 

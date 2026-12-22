@@ -3,10 +3,7 @@ use std::path::PathBuf;
 include!("../../patches/apply.rs");
 
 fn main() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .expect("workspace root");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().expect("workspace root");
     let native = root.join("native");
 
     if !root.join("third_party/mcpelauncher-linker/bionic/linker/linker.cpp").exists() {
@@ -73,10 +70,7 @@ fn main() {
         // It is ruinously slow: the engine polls `MotionEvent.getRawX`/`getRawY`
         // per pointer per frame and this writes a line for each, unbuffered. Use
         // it to take an inventory, not to play.
-        .define(
-            "CORDIAL_JNI_TRACE",
-            if std::env::var_os("CORDIAL_JNI_TRACE").is_some() { "ON" } else { "OFF" },
-        )
+        .define("CORDIAL_JNI_TRACE", if std::env::var_os("CORDIAL_JNI_TRACE").is_some() { "ON" } else { "OFF" })
         .build();
 
     println!("cargo:rustc-link-search=native={}/lib", dst.display());
@@ -118,10 +112,12 @@ fn main() {
     // a hand-maintained file list -- which is the same argument the comment
     // above makes about `native/`, and it should have been applied here at the
     // same time.
-    for dir in ["third_party/mcpelauncher-linker/bionic/linker",
-                "third_party/mcpelauncher-linker/bionic/libdl",
-                "third_party/libjnivm/src",
-                "third_party/libjnivm/include"] {
+    for dir in [
+        "third_party/mcpelauncher-linker/bionic/linker",
+        "third_party/mcpelauncher-linker/bionic/libdl",
+        "third_party/libjnivm/src",
+        "third_party/libjnivm/include",
+    ] {
         let path = root.join(dir);
         if path.exists() {
             println!("cargo:rerun-if-changed={}", path.display());

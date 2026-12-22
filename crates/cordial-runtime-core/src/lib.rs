@@ -365,7 +365,8 @@ pub fn now_ms() -> u64 {
 fn pump(shared: &Shared) {
     loop {
         let Some(event) = shared.queue.pop_timeout(Duration::from_secs(5)) else { continue };
-        let target = shared.controller().as_ref().map(|c| (c.generation, c.writer.clone(), msg::offered(&event.ev, &c.live)));
+        let target =
+            shared.controller().as_ref().map(|c| (c.generation, c.writer.clone(), msg::offered(&event.ev, &c.live)));
         let Some((generation, writer, offered)) = target else { continue };
         if !offered {
             continue;
@@ -513,10 +514,9 @@ impl Conn {
         }
         let reply = match req.m.as_str() {
             names::STATE_GET => msg::reply_ok(id, &*shared.state()),
-            names::SETTINGS_GET => msg::reply_ok(
-                id,
-                &msg::SettingsGetReply { values: backend.current(), declared: backend.declared() },
-            ),
+            names::SETTINGS_GET => {
+                msg::reply_ok(id, &msg::SettingsGetReply { values: backend.current(), declared: backend.declared() })
+            }
             names::SETTINGS_SET => match msg::SettingsSet::from_payload(&req.p) {
                 Err(why) => Reply::err(id, Code::Invalid, why.to_string()),
                 Ok(set) => {

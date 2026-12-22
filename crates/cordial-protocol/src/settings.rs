@@ -161,15 +161,8 @@ pub fn parse_title_bar(word: &str) -> Option<TitleBar> {
 }
 
 /// The keys [`Update`] can carry, which are also the `shell.json` field names.
-pub const KEYS: [&str; 7] = [
-    "pointer_acceleration",
-    "throttle",
-    "close_on_leave",
-    "carry_launch_ticket",
-    "gamemode",
-    "gamepad",
-    "title_bar",
-];
+pub const KEYS: [&str; 7] =
+    ["pointer_acceleration", "throttle", "close_on_leave", "carry_launch_ticket", "gamemode", "gamepad", "title_bar"];
 
 impl Update {
     pub fn key(&self) -> &'static str {
@@ -200,21 +193,15 @@ impl Update {
     pub(crate) fn from_pair(key: &str, value: &Value) -> Result<Self, String> {
         let bad = || format!("{key}: {value} is not a value this setting takes");
         match key {
-            "pointer_acceleration" => value
-                .as_str()
-                .and_then(Accel::parse)
-                .map(Update::PointerAcceleration)
-                .ok_or_else(bad),
-            "throttle" => {
-                value.as_str().and_then(Throttle::parse).map(Update::Throttle).ok_or_else(bad)
+            "pointer_acceleration" => {
+                value.as_str().and_then(Accel::parse).map(Update::PointerAcceleration).ok_or_else(bad)
             }
+            "throttle" => value.as_str().and_then(Throttle::parse).map(Update::Throttle).ok_or_else(bad),
             "close_on_leave" => value.as_bool().map(Update::CloseOnLeave).ok_or_else(bad),
             "carry_launch_ticket" => value.as_bool().map(Update::CarryLaunchTicket).ok_or_else(bad),
             "gamemode" => value.as_bool().map(Update::Gamemode).ok_or_else(bad),
             "gamepad" => value.as_bool().map(Update::Gamepad).ok_or_else(bad),
-            "title_bar" => {
-                value.as_str().and_then(parse_title_bar).map(Update::TitleBar).ok_or_else(bad)
-            }
+            "title_bar" => value.as_str().and_then(parse_title_bar).map(Update::TitleBar).ok_or_else(bad),
             _ => Err(format!("{key}: not a live setting")),
         }
     }
@@ -297,7 +284,9 @@ mod tests {
 
     #[test]
     fn applies_uses_the_spec_words() {
-        for (a, word) in [(Applies::Live, "live"), (Applies::NextLaunch, "next-launch"), (Applies::Unsupported, "unsupported")] {
+        for (a, word) in
+            [(Applies::Live, "live"), (Applies::NextLaunch, "next-launch"), (Applies::Unsupported, "unsupported")]
+        {
             assert_eq!(serde_json::to_value(a).unwrap(), Value::from(word));
         }
     }
@@ -323,11 +312,7 @@ mod title_bar_tests {
     #[test]
     fn each_mode_controls_windowed_chrome() {
         // Given each named preference.
-        for (choice, expected) in [
-            (TitleBar::Default, true),
-            (TitleBar::Compact, true),
-            (TitleBar::Hidden, false),
-        ] {
+        for (choice, expected) in [(TitleBar::Default, true), (TitleBar::Compact, true), (TitleBar::Hidden, false)] {
             // When requesting its windowed presentation, then only Hidden removes chrome.
             assert_eq!(choice.revealed(false), expected);
         }
@@ -345,11 +330,7 @@ mod title_bar_tests {
     #[test]
     fn existing_preferences_keep_their_values_and_default() {
         // Given old configurations and out-of-range settings indices.
-        for (index, expected) in [
-            (0, TitleBar::Default),
-            (1, TitleBar::Compact),
-            (99, TitleBar::Default),
-        ] {
+        for (index, expected) in [(0, TitleBar::Default), (1, TitleBar::Compact), (99, TitleBar::Default)] {
             // When reading the preference, then old choices retain their meaning.
             assert_eq!(TitleBar::from_index(index), expected);
         }

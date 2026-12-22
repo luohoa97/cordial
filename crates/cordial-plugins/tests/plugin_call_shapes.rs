@@ -38,8 +38,8 @@ fn plugins_dir() -> PathBuf {
 fn shipped() -> Vec<(String, String, PathBuf)> {
     let mut out = Vec::new();
     let dir = plugins_dir();
-    let entries = std::fs::read_dir(&dir)
-        .unwrap_or_else(|e| panic!("plugins/ should be readable at {}: {e}", dir.display()));
+    let entries =
+        std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("plugins/ should be readable at {}: {e}", dir.display()));
     for entry in entries.flatten() {
         let path = entry.path();
         let manifest = path.join("plugin.json");
@@ -83,8 +83,8 @@ fn calls(source: &str) -> Vec<(String, usize)> {
 
 fn requested_capabilities(manifest: &Path) -> Vec<String> {
     let text = std::fs::read_to_string(manifest).expect("plugin.json should be readable");
-    let parsed: serde_json::Value = serde_json::from_str(&text)
-        .unwrap_or_else(|e| panic!("{} should be valid JSON: {e}", manifest.display()));
+    let parsed: serde_json::Value =
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("{} should be valid JSON: {e}", manifest.display()));
     parsed["capabilities"]
         .as_array()
         .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
@@ -133,9 +133,8 @@ fn a_shipped_plugin_asks_for_what_its_calls_need() {
             if DELIBERATELY_REFUSED.contains(&(id.as_str(), method.as_str())) {
                 continue;
             }
-            let needed = cordial_plugins::protocol::required_capability(&method)
-                .expect("covered by the test above")
-                .name();
+            let needed =
+                cordial_plugins::protocol::required_capability(&method).expect("covered by the test above").name();
             assert!(
                 held.iter().any(|c| c == needed),
                 "plugins/{id}/main.ts calls {method:?}, which needs {needed:?}, \
@@ -247,8 +246,7 @@ fn a_declared_choice_defaults_to_one_of_its_own_options() {
     use cordial_plugins::preferences::Field;
     for (id, _, manifest) in shipped() {
         let text = std::fs::read_to_string(&manifest).expect("readable");
-        let m: cordial_plugins::manifest::Manifest =
-            serde_json::from_str(&text).expect("covered by the test above");
+        let m: cordial_plugins::manifest::Manifest = serde_json::from_str(&text).expect("covered by the test above");
         for field in &m.preferences {
             let Field::Choice { default, options } = &field.field else { continue };
             assert!(
@@ -297,8 +295,7 @@ fn the_presence_plugin_falls_back_to_cordials_real_application_id() {
 fn a_plugin_declaring_preferences_also_requests_settings_read() {
     for (id, source, manifest) in shipped() {
         let text = std::fs::read_to_string(&manifest).expect("readable");
-        let m: cordial_plugins::manifest::Manifest =
-            serde_json::from_str(&text).expect("covered by the test above");
+        let m: cordial_plugins::manifest::Manifest = serde_json::from_str(&text).expect("covered by the test above");
         if m.preferences.is_empty() || !source.contains("preferences") {
             continue;
         }

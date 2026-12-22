@@ -66,8 +66,7 @@ pub fn parse_key(base64: &str) -> Result<PublicKey, Refusal> {
 /// module has to tolerate for parsing is now reachable from anonymous bytes,
 /// which is exactly the exposure signing exists to remove.
 pub fn verify(json: &str, signature_text: &str, key: &PublicKey) -> Result<Index, Refusal> {
-    let signature =
-        Signature::decode(signature_text.trim()).map_err(|e| Refusal::MalformedSignature(e.to_string()))?;
+    let signature = Signature::decode(signature_text.trim()).map_err(|e| Refusal::MalformedSignature(e.to_string()))?;
     key.verify(json.as_bytes(), &signature, false).map_err(|e| Refusal::Invalid(e.to_string()))?;
     Index::parse_unverified(json).map_err(Refusal::Parse)
 }

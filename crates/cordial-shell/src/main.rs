@@ -25,15 +25,15 @@
 // for why cordial-shell carries the allow at all.
 #![allow(unsafe_code)]
 
+mod browser_account;
 mod chooser;
 mod cli;
 mod crash;
 mod deep_link;
-mod browser_account;
 mod diagnostics;
 mod doctor_run;
-mod flag_import;
 mod download_progress;
+mod flag_import;
 mod install;
 mod instructions;
 mod launch;
@@ -42,18 +42,18 @@ mod live;
 mod migration;
 mod multi_instance_warning;
 mod profile_switcher;
+mod quest_wizard;
 mod report;
 mod roblox_versions;
+mod root_warning;
 mod runtime_update;
 mod runtime_versions;
-mod root_warning;
 mod settings;
 mod shell_config;
 mod updater;
 mod vr_settings;
-mod quest_wizard;
-mod x11_notice;
 mod window;
+mod x11_notice;
 use cordial_shell::window_state;
 
 /// Guards `CORDIAL_PROFILE_ROOT` across every test in this binary that points
@@ -482,8 +482,7 @@ fn start(app: &libadwaita::Application, shell: &Rc<RefCell<Option<window::Shell>
         // shows no launcher, and a watchdog waiting for one would be wrong.
         cordial_shell::startup_watch::arm();
     }
-    *shell.borrow_mut() =
-        Some(window::build(app, config, config_path, migrated.offer_newest() && !playing));
+    *shell.borrow_mut() = Some(window::build(app, config, config_path, migrated.offer_newest() && !playing));
     cordial_shell::startup_watch::stage("built the window; waiting for GTK to map it");
     // `--place-id`: waiting as the link the next launch carries, with no banner
     // shown to anybody and no window raised.

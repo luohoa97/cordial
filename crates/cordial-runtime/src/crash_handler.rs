@@ -184,7 +184,10 @@ unsafe fn report(signal: c_int, info: &libc::siginfo_t, context: &libc::ucontext
             }
             last = word;
             if found == 0 {
-                let _ = writeln!(out, "    code addresses on its stack, nearest first; some may be left over from earlier calls");
+                let _ = writeln!(
+                    out,
+                    "    code addresses on its stack, nearest first; some may be left over from earlier calls"
+                );
             }
             let _ = write!(out, "      ");
             scratch.modules.describe(word, out);
@@ -201,10 +204,22 @@ unsafe fn report(signal: c_int, info: &libc::siginfo_t, context: &libc::ucontext
 #[cfg(target_arch = "x86_64")]
 fn registers(context: &libc::ucontext_t, out: &mut Text) -> (usize, usize) {
     const NAMES: [(&str, c_int); 17] = [
-        ("rip", libc::REG_RIP), ("rsp", libc::REG_RSP), ("rbp", libc::REG_RBP), ("rax", libc::REG_RAX),
-        ("rbx", libc::REG_RBX), ("rcx", libc::REG_RCX), ("rdx", libc::REG_RDX), ("rsi", libc::REG_RSI),
-        ("rdi", libc::REG_RDI), ("r8", libc::REG_R8), ("r9", libc::REG_R9), ("r10", libc::REG_R10),
-        ("r11", libc::REG_R11), ("r12", libc::REG_R12), ("r13", libc::REG_R13), ("r14", libc::REG_R14),
+        ("rip", libc::REG_RIP),
+        ("rsp", libc::REG_RSP),
+        ("rbp", libc::REG_RBP),
+        ("rax", libc::REG_RAX),
+        ("rbx", libc::REG_RBX),
+        ("rcx", libc::REG_RCX),
+        ("rdx", libc::REG_RDX),
+        ("rsi", libc::REG_RSI),
+        ("rdi", libc::REG_RDI),
+        ("r8", libc::REG_R8),
+        ("r9", libc::REG_R9),
+        ("r10", libc::REG_R10),
+        ("r11", libc::REG_R11),
+        ("r12", libc::REG_R12),
+        ("r13", libc::REG_R13),
+        ("r14", libc::REG_R14),
         ("r15", libc::REG_R15),
     ];
     let gregs = &context.uc_mcontext.gregs;
@@ -363,9 +378,7 @@ struct Mapping<'a> {
 
 /// One line of `/proc/self/maps`.
 fn parse(line: &[u8]) -> Option<Mapping<'_>> {
-    let hex = |digits: &[u8]| {
-        digits.iter().try_fold(0usize, |n, b| Some(n << 4 | (*b as char).to_digit(16)? as usize))
-    };
+    let hex = |digits: &[u8]| digits.iter().try_fold(0usize, |n, b| Some(n << 4 | (*b as char).to_digit(16)? as usize));
     let dash = line.iter().position(|b| *b == b'-')?;
     let space = line.iter().position(|b| *b == b' ')?;
     let mode = line.get(space + 1..space + 5)?;
@@ -391,7 +404,9 @@ mod tests {
 
     #[test]
     fn a_maps_line_gives_its_range_mode_and_file_name() {
-        let engine = parse(b"7f582be40000-7f58329f4000 rwxp 00000000 103:04 19679932      /home/me/builds/2.7/libroblox.so").unwrap();
+        let engine =
+            parse(b"7f582be40000-7f58329f4000 rwxp 00000000 103:04 19679932      /home/me/builds/2.7/libroblox.so")
+                .unwrap();
         assert_eq!((engine.start, engine.end), (0x7f582be40000, 0x7f58329f4000));
         assert!(engine.readable && engine.executable && engine.is_file);
         assert_eq!(engine.name, b"libroblox.so");

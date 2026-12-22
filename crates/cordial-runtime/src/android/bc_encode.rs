@@ -207,11 +207,7 @@ fn four_colour(c0: u16, c1: u16, idx: [u8; 16]) -> [u8; 8] {
 /// With `punchthrough`, a pixel with alpha 0 is encoded as BC1's transparent
 /// black, which is exactly what ETC2's punch-through alpha decodes it to.
 pub fn bc1(px: &Px, punchthrough: bool) -> [u8; 8] {
-    let transparent = if punchthrough {
-        (0..16).filter(|&i| px[i][3] == 0).fold(0u16, |m, i| m | (1 << i))
-    } else {
-        0
-    };
+    let transparent = if punchthrough { (0..16).filter(|&i| px[i][3] == 0).fold(0u16, |m, i| m | (1 << i)) } else { 0 };
     let opaque = !transparent;
     if opaque == 0 {
         // Three-colour mode (c0 <= c1), every index 3.
@@ -384,7 +380,11 @@ mod tests {
 
     #[test]
     fn alpha_round_trips_to_within_its_step() {
-        for values in [[7u8; 16], std::array::from_fn(|i| (i * 17) as u8), std::array::from_fn(|i| if i % 2 == 0 { 0 } else { 255 })] {
+        for values in [
+            [7u8; 16],
+            std::array::from_fn(|i| (i * 17) as u8),
+            std::array::from_fn(|i| if i % 2 == 0 { 0 } else { 255 }),
+        ] {
             let out = decode_bc4(&bc4(&values));
             let lo = *values.iter().min().unwrap();
             let hi = *values.iter().max().unwrap();

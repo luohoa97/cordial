@@ -282,9 +282,11 @@ fn native_entry(rt: &Arc<Runtime>, label: &str, pc: u64, letters: &[u8], r: u8) 
 /// Any other name of the guest library, or an export whose descriptor the
 /// dex does not give, is refused with a line saying so: a guest address
 /// handed to a host caller would be run as x86.
-pub fn install_symbol_filter(rt: &Arc<Runtime>, lib: cordial_linker_sys::Library, apk: &std::path::Path)
-    -> Result<usize, String>
-{
+pub fn install_symbol_filter(
+    rt: &Arc<Runtime>,
+    lib: cordial_linker_sys::Library,
+    apk: &std::path::Path,
+) -> Result<usize, String> {
     use std::collections::HashMap;
     use std::sync::Mutex;
 
@@ -303,13 +305,8 @@ pub fn install_symbol_filter(rt: &Arc<Runtime>, lib: cordial_linker_sys::Library
         }
         let entry = if name == "JNI_OnLoad" {
             let rt2 = rt.clone();
-            let map: cordial_guest::ArgMap = Box::new(move |i, v| {
-                if i == 0 {
-                    guest_vm(&rt2, v).unwrap_or(0)
-                } else {
-                    v
-                }
-            });
+            let map: cordial_guest::ArgMap =
+                Box::new(move |i, v| if i == 0 { guest_vm(&rt2, v).unwrap_or(0) } else { v });
             cordial_guest::host_entry(&rt, name, p as u64, vec![Ty::Ptr, Ty::Ptr], Ret::Int(Ty::I32), Some(map))
         } else if let Some(sig) = descriptors.get(name) {
             match descriptor(sig.as_bytes()) {
@@ -371,8 +368,14 @@ fn register_natives(index: usize, rt: Arc<Runtime>) -> Handler {
         }
         // SAFETY: the host function named by `name`, called with the types its
         // C declaration gives; pointers are the guest's, which are host addresses.
-        let out = unsafe { cordial_guest::invoke(name, host_fn(env, index), &[Ty::Ptr, Ty::Ptr, Ty::Ptr, Ty::I32],
-                                        &[env, clazz, host.as_ptr() as u64, n as u32 as u64]) }?;
+        let out = unsafe {
+            cordial_guest::invoke(
+                name,
+                host_fn(env, index),
+                &[Ty::Ptr, Ty::Ptr, Ty::Ptr, Ty::I32],
+                &[env, clazz, host.as_ptr() as u64, n as u32 as u64],
+            )
+        }?;
         if out.rax as u32 as i32 == JNI_OK {
             NATIVES.fetch_add(host.len(), Ordering::Relaxed);
         }

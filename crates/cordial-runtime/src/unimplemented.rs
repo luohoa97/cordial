@@ -205,11 +205,8 @@ fn render_from(seen: &BTreeMap<(Kind, String), u64>) -> String {
          is the gap that broke anything. Only what was reached this run is listed.\n\n",
     );
     for kind in [Kind::Placeholder, Kind::Jni, Kind::NativeNotRegistered, Kind::LibcStub] {
-        let mut rows: Vec<(&String, u64)> = seen
-            .iter()
-            .filter(|((k, _), _)| *k == kind)
-            .map(|((_, detail), count)| (detail, *count))
-            .collect();
+        let mut rows: Vec<(&String, u64)> =
+            seen.iter().filter(|((k, _), _)| *k == kind).map(|((_, detail), count)| (detail, *count)).collect();
         if rows.is_empty() {
             continue;
         }
@@ -267,11 +264,8 @@ mod tests {
         // engine then reasons from, so it is the thing worth writing down -- the
         // same argument `native/opensles.cpp` makes for reporting failure rather
         // than returning a dead object.
-        let text = render_from(&map(&[(
-            Kind::Placeholder,
-            "PackageManager.getInstallerPackageName -> an empty string",
-            1,
-        )]));
+        let text =
+            render_from(&map(&[(Kind::Placeholder, "PackageManager.getInstallerPackageName -> an empty string", 1)]));
         assert!(text.contains("an empty string"), "{text}");
         assert!(text.contains("PackageManager.getInstallerPackageName"), "{text}");
     }

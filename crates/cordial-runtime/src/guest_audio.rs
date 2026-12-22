@@ -34,7 +34,7 @@ use cordial_guest::{Fault, Handler, Ret, Runtime, Ty};
 
 use crate::symtab::{Source, SymbolTable, AAUDIO_LIBRARY_NAME};
 
-use Ty::{I32, I64, Ptr};
+use Ty::{Ptr, I32, I64};
 
 /// The AAudio entry points by signature, from AOSP's `AAudio.h`. Enum
 /// arguments are `int32_t` typedefs there, so they are `I32` here.
@@ -88,14 +88,14 @@ fn stubs(rt: &Arc<Runtime>, natives: impl Iterator<Item = (&'static str, usize)>
     for (symbol, f) in natives {
         let handler: Handler = match symbol {
             "AAudioStreamBuilder_setDataCallback" => set_callback(symbol, f, "AAudio data callback", DATA_CALLBACK),
-            "AAudioStreamBuilder_setErrorCallback" => {
-                set_callback(symbol, f, "AAudio error callback", ERROR_CALLBACK)
-            }
+            "AAudioStreamBuilder_setErrorCallback" => set_callback(symbol, f, "AAudio error callback", ERROR_CALLBACK),
             name => match SIGS.iter().find(|(n, _, _)| *n == name) {
                 Some(&(_, args, ret)) => Box::new(move |c| c.host(f as *const c_void, args, ret)),
                 None => {
-                    eprintln!("[guest] audio: {name} is in Cordial's AAudio but has no guest signature; \
-                               left out of the guest's libaaudio.so, so its dlsym is null");
+                    eprintln!(
+                        "[guest] audio: {name} is in Cordial's AAudio but has no guest signature; \
+                               left out of the guest's libaaudio.so, so its dlsym is null"
+                    );
                     continue;
                 }
             },
@@ -123,7 +123,8 @@ fn set_callback(name: &'static str, native: usize, label: &'static str, sig: (&'
                 Some(&e) => e,
                 None => {
                     let e = cordial_guest::host_entry(c.runtime(), label, cb, sig.0.to_vec(), sig.1, None)
-                        .map_err(|why| Fault::Unsupported { thunk: name.into(), why })? as u64;
+                        .map_err(|why| Fault::Unsupported { thunk: name.into(), why })?
+                        as u64;
                     eprintln!("[guest] audio: {label} at guest {cb:#x} made callable by the host backend");
                     m.insert((label, cb), e);
                     e
@@ -132,9 +133,7 @@ fn set_callback(name: &'static str, native: usize, label: &'static str, sig: (&'
         };
         // SAFETY: Cordial's own setter, with the guest's builder and user
         // data and a host-callable callback.
-        unsafe {
-            cordial_guest::invoke(name, native as *const c_void, &[Ptr, Ptr, Ptr], &[c.x(0), host_cb, c.x(2)])
-        }?;
+        unsafe { cordial_guest::invoke(name, native as *const c_void, &[Ptr, Ptr, Ptr], &[c.x(0), host_cb, c.x(2)]) }?;
         Ok(())
     })
 }
@@ -174,8 +173,18 @@ mod tests {
     ///     mov w0, wzr; ret
     /// ```
     const FILL: [u32; 12] = [
-        0xb940_0429, 0x1b03_7d29, 0xb940_002a, 0x3400_0089, 0xb800_444a, 0x7100_0529,
-        0x54ff_ffc1, 0xf940_042b, 0x9100_056b, 0xf900_042b, 0x2a1f_03e0, 0xd65f_03c0,
+        0xb940_0429,
+        0x1b03_7d29,
+        0xb940_002a,
+        0x3400_0089,
+        0xb800_444a,
+        0x7100_0529,
+        0x54ff_ffc1,
+        0xf940_042b,
+        0x9100_056b,
+        0xf900_042b,
+        0x2a1f_03e0,
+        0xd65f_03c0,
     ];
 
     #[repr(C)]
@@ -197,7 +206,10 @@ mod tests {
     #[test]
     fn the_data_callback_runs_on_a_host_thread() {
         let rt = Runtime::new(cordial_guest::Options::default());
-        let lib = stubs(&rt, [("AAudioStreamBuilder_setDataCallback", fake_set_data_callback as *const () as usize)].into_iter());
+        let lib = stubs(
+            &rt,
+            [("AAudioStreamBuilder_setDataCallback", fake_set_data_callback as *const () as usize)].into_iter(),
+        );
         let set = lib[0].1 as u64;
         let code = guest_code(&FILL);
         let mut user = User { value: 0.25f32.to_bits(), channels: 2, calls: 0 };
@@ -263,9 +275,12 @@ mod tests {
         let mut stream = 0u64;
         assert_eq!(call("AAudioStreamBuilder_openStream", &[builder, &mut stream as *mut u64 as u64]), 0);
         call("AAudioStreamBuilder_delete", &[builder]);
-        let (rate, channels, format, burst) = (call("AAudioStream_getSampleRate", &[stream]),
-            call("AAudioStream_getChannelCount", &[stream]), call("AAudioStream_getFormat", &[stream]),
-            call("AAudioStream_getFramesPerBurst", &[stream]));
+        let (rate, channels, format, burst) = (
+            call("AAudioStream_getSampleRate", &[stream]),
+            call("AAudioStream_getChannelCount", &[stream]),
+            call("AAudioStream_getFormat", &[stream]),
+            call("AAudioStream_getFramesPerBurst", &[stream]),
+        );
         println!("opened: {rate} Hz, {channels} channel(s), format {format}, burst {burst}");
         assert_eq!(format, 2, "this callback writes AAUDIO_FORMAT_PCM_FLOAT only");
         // SAFETY: the callback reads this field; nothing pulls before requestStart.

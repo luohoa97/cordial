@@ -29,9 +29,19 @@
  * @module sober-corpus/fetch
  */
 
-import { emitEvent, fetchIssuesPage, fetchRemainingComments, type IssueNode } from "./github-graphql.ts";
+import {
+  emitEvent,
+  fetchIssuesPage,
+  fetchRemainingComments,
+  type IssueNode,
+} from "./github-graphql.ts";
 import { redactIssuePII } from "./pii.ts";
-import { loadCheckpoint, loadRawCorpus, saveCheckpoint, saveRawCorpus } from "./storage.ts";
+import {
+  loadCheckpoint,
+  loadRawCorpus,
+  saveCheckpoint,
+  saveRawCorpus,
+} from "./storage.ts";
 import type { CommentRecord, IssueRecord } from "./types.ts";
 
 const OWNER = "vinegarhq";
@@ -55,7 +65,8 @@ async function buildIssueRecord(node: IssueNode): Promise<IssueRecord> {
   }
 
   const comments: CommentRecord[] = commentNodes.map((c) => ({
-    authorAssociation: c.authorAssociation as CommentRecord["authorAssociation"],
+    authorAssociation: c
+      .authorAssociation as CommentRecord["authorAssociation"],
     createdAt: c.createdAt,
     body: redactIssuePII(c.body ?? ""),
   }));
@@ -66,7 +77,8 @@ async function buildIssueRecord(node: IssueNode): Promise<IssueRecord> {
     body: redactIssuePII(node.body ?? ""),
     state: node.state,
     stateReason: node.stateReason as IssueRecord["stateReason"],
-    authorAssociation: node.authorAssociation as IssueRecord["authorAssociation"],
+    authorAssociation: node
+      .authorAssociation as IssueRecord["authorAssociation"],
     labels: node.labels.nodes.map((l) => l.name),
     createdAt: node.createdAt,
     updatedAt: node.updatedAt,
@@ -84,7 +96,9 @@ async function main(): Promise<void> {
 
   console.log(`\nSober issue corpus fetch — ${OWNER}/${REPO}`);
   console.log(`  Corpus on disk: ${corpus.size} issue(s)`);
-  console.log(`  High-water mark: ${checkpoint.highWaterMark ?? "(none — first run)"}`);
+  console.log(
+    `  High-water mark: ${checkpoint.highWaterMark ?? "(none — first run)"}`,
+  );
 
   if (!checkpoint.inProgress) {
     checkpoint.inProgress = {
@@ -108,7 +122,12 @@ async function main(): Promise<void> {
   let totalCost = 0;
 
   while (!stopped) {
-    const page = await fetchIssuesPage({ owner: OWNER, name: REPO, pageSize: PAGE_SIZE, cursor: pass.cursor });
+    const page = await fetchIssuesPage({
+      owner: OWNER,
+      name: REPO,
+      pageSize: PAGE_SIZE,
+      cursor: pass.cursor,
+    });
     totalCost += page.rateLimit.cost;
 
     for (const node of page.nodes) {
@@ -145,7 +164,8 @@ async function main(): Promise<void> {
     }
   }
 
-  checkpoint.highWaterMark = pass.candidateHighWaterMark ?? checkpoint.highWaterMark;
+  checkpoint.highWaterMark = pass.candidateHighWaterMark ??
+    checkpoint.highWaterMark;
   checkpoint.lastCompletedRunAt = new Date().toISOString();
   checkpoint.totalIssuesInCorpus = corpus.size;
   checkpoint.inProgress = null;
@@ -171,6 +191,8 @@ main().catch((error) => {
   emitEvent("sober_corpus.fetch.failed", {
     message: error instanceof Error ? error.message : String(error),
   });
-  console.error(`\nFetch failed: ${error instanceof Error ? error.message : String(error)}`);
+  console.error(
+    `\nFetch failed: ${error instanceof Error ? error.message : String(error)}`,
+  );
   Deno.exit(1);
 });

@@ -547,10 +547,7 @@ pub fn record_source(dir: &Path, source: Source) -> io::Result<()> {
     if provenance_of(dir).is_some() {
         return Ok(());
     }
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     std::fs::write(dir.join(SOURCE), format!("{} {now}\n", source.as_str()))
 }
 
@@ -644,11 +641,7 @@ pub fn find_by_content_hash(root: &Path, hash: &Sha256Hash) -> Option<Entry> {
 /// for a reason nobody watching it could act on.
 pub(crate) fn lock(root: &Path) -> io::Result<std::fs::File> {
     std::fs::create_dir_all(root)?;
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(root.join(".store.lock"))?;
+    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(root.join(".store.lock"))?;
     rustix::fs::flock(&file, rustix::fs::FlockOperation::LockExclusive).map_err(io::Error::from)?;
     Ok(file)
 }
@@ -706,10 +699,7 @@ pub fn point_current_at(live: &Path, entry: &Path) -> io::Result<()> {
         if meta.is_dir() {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
-                format!(
-                    "{} is a directory holding an engine, not a link into the store",
-                    live.display()
-                ),
+                format!("{} is a directory holding an engine, not a link into the store", live.display()),
             ));
         }
     }
@@ -735,11 +725,7 @@ pub fn point_current_at(live: &Path, entry: &Path) -> io::Result<()> {
 /// Which entry `live` currently points at, if it points at one at all.
 pub fn current_in(root: &Path, live: &Path) -> Option<String> {
     let target = std::fs::read_link(live).ok()?;
-    let resolved = if target.is_absolute() {
-        target
-    } else {
-        live.parent()?.join(target)
-    };
+    let resolved = if target.is_absolute() { target } else { live.parent()?.join(target) };
     // Compared by name under the store root rather than by canonicalising
     // both: `canonicalize` needs the target to exist, and an entry that has
     // been pruned out from under a stale link is exactly the case worth
@@ -808,26 +794,16 @@ pub fn assets_dir(entry: &Path) -> PathBuf {
 /// directory is about to disappear and starting a client in it would only fail
 /// later and elsewhere.
 pub fn hold_in_use(dir: &Path) -> io::Result<std::fs::File> {
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(dir.join(IN_USE))?;
-    rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockShared).map_err(|_| {
-        io::Error::new(io::ErrorKind::WouldBlock, format!("{} is being removed", dir.display()))
-    })?;
+    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join(IN_USE))?;
+    rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockShared)
+        .map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, format!("{} is being removed", dir.display())))?;
     Ok(file)
 }
 
 /// Take the entry exclusively, which succeeds only when no client holds it.
 /// The caller keeps the file for as long as it needs the answer to stay true.
 fn claim_unused(dir: &Path) -> Option<std::fs::File> {
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(dir.join(IN_USE))
-        .ok()?;
+    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join(IN_USE)).ok()?;
     rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive).ok()?;
     Some(file)
 }
@@ -847,8 +823,7 @@ pub fn is_in_use(dir: &Path) -> bool {
 pub fn gc_in(root: &Path, pins: &[String], spare: usize) -> Vec<String> {
     let Ok(_lock) = lock(root) else { return Vec::new() };
     let entries = list_in(root);
-    let running: Vec<String> =
-        entries.iter().filter(|e| is_in_use(&e.dir)).map(|e| e.version.clone()).collect();
+    let running: Vec<String> = entries.iter().filter(|e| is_in_use(&e.dir)).map(|e| e.version.clone()).collect();
     let mut removed = Vec::new();
     for version in gc_plan(&entries, pins, &running, spare) {
         let Some(dir) = entry_dir_in(root, &version) else { continue };
@@ -962,7 +937,10 @@ pub enum Refusal {
     Empty,
     /// Something is there and none of it can be run: kept without its
     /// archives, or never checked for a signature.
-    NothingUsable { incomplete: Vec<String>, unsigned: Vec<String> },
+    NothingUsable {
+        incomplete: Vec<String>,
+        unsigned: Vec<String>,
+    },
     Missing(String),
     Incomplete(String),
     Unsigned(String),
@@ -983,11 +961,7 @@ impl std::fmt::Display for Refusal {
                     )?;
                 }
                 if !incomplete.is_empty() {
-                    write!(
-                        f,
-                        " {} kept without the APK it came from, so its assets are gone.",
-                        incomplete.join(", ")
-                    )?;
+                    write!(f, " {} kept without the APK it came from, so its assets are gone.", incomplete.join(", "))?;
                 }
                 write!(f, " Download Roblox again from Settings.")
             }
@@ -1154,11 +1128,7 @@ pub fn migration_plan(legacy: &Legacy) -> Vec<Step> {
         return Vec::new();
     }
     let candidate = match legacy.slot {
-        Slot::Directory => legacy
-            .slot_archive
-            .as_ref()
-            .or(legacy.managed_apk.as_ref())
-            .or(legacy.sober_apk.as_ref()),
+        Slot::Directory => legacy.slot_archive.as_ref().or(legacy.managed_apk.as_ref()).or(legacy.sober_apk.as_ref()),
         // No slot: the legacy evidence left is a build Cordial installed itself
         // into its own directory, or an entry the old Flatpak kept without its
         // archives, which is the old launch's own build with half of it
@@ -1214,8 +1184,7 @@ mod tests {
     struct Scratch(PathBuf);
     impl Scratch {
         fn new(tag: &str) -> Self {
-            let dir = std::env::temp_dir()
-                .join(format!("cordial-store-test-{}-{}", tag, std::process::id()));
+            let dir = std::env::temp_dir().join(format!("cordial-store-test-{}-{}", tag, std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             Scratch(dir)
@@ -1363,10 +1332,7 @@ mod tests {
 
         // Writing the next build into the slot does not reach the old entry.
         std::fs::write(live.join(crate::engine::LIBRARY), b"the next build").unwrap();
-        assert_eq!(
-            std::fs::read(entry.join(crate::engine::LIBRARY)).unwrap(),
-            b"the build being kept"
-        );
+        assert_eq!(std::fs::read(entry.join(crate::engine::LIBRARY)).unwrap(), b"the build being kept");
     }
 
     #[test]
@@ -1476,11 +1442,7 @@ mod tests {
 
     #[test]
     fn latest_ignores_what_cannot_be_launched() {
-        let all = [
-            fake("2.740.0.5", true, false),
-            fake("2.739.0.1", false, true),
-            fake("2.738.0.1397", true, true),
-        ];
+        let all = [fake("2.740.0.5", true, false), fake("2.739.0.1", false, true), fake("2.738.0.1397", true, true)];
         assert_eq!(resolve(Choice::Latest, &all), Resolved::Entry("2.738.0.1397".into()));
     }
 
@@ -1504,16 +1466,9 @@ mod tests {
     /// pinned away from, silently.
     #[test]
     fn a_pin_refuses_when_its_entry_is_missing_incomplete_or_unsigned() {
-        let all = [
-            fake("2.738.0.1397", true, true),
-            fake("2.734.0.917", false, true),
-            fake("2.730.0.1", true, false),
-        ];
+        let all = [fake("2.738.0.1397", true, true), fake("2.734.0.917", false, true), fake("2.730.0.1", true, false)];
         assert_eq!(resolve(Choice::Pinned("2.738.0.1397"), &all), Resolved::Entry("2.738.0.1397".into()));
-        assert_eq!(
-            resolve(Choice::Pinned("2.700.0.1"), &all),
-            Resolved::Refused(Refusal::Missing("2.700.0.1".into()))
-        );
+        assert_eq!(resolve(Choice::Pinned("2.700.0.1"), &all), Resolved::Refused(Refusal::Missing("2.700.0.1".into())));
         assert_eq!(
             resolve(Choice::Pinned("2.734.0.917"), &all),
             Resolved::Refused(Refusal::Incomplete("2.734.0.917".into()))
@@ -1586,20 +1541,19 @@ mod tests {
 
     #[test]
     fn a_slot_linked_into_the_store_or_a_store_with_a_build_has_nothing_to_migrate() {
-        let sober = PathBuf::from("/home/u/.var/app/org.vinegarhq.Sober/data/sober/packages/x86_64/com.roblox.client/base.apk");
+        let sober =
+            PathBuf::from("/home/u/.var/app/org.vinegarhq.Sober/data/sober/packages/x86_64/com.roblox.client/base.apk");
         assert!(migration_plan(&Legacy { slot: Slot::LinkIntoStore, ..legacy() }).is_empty());
-        assert!(migration_plan(&Legacy { store_has_complete_entry: true, sober_apk: Some(sober), ..legacy() })
-            .is_empty());
+        assert!(
+            migration_plan(&Legacy { store_has_complete_entry: true, sober_apk: Some(sober), ..legacy() }).is_empty()
+        );
     }
 
     #[test]
     fn an_unkeyed_slot_is_filed_from_the_archive_its_stamp_names() {
-        let sober = PathBuf::from("/home/u/.var/app/org.vinegarhq.Sober/data/sober/packages/x86_64/com.roblox.client/base.apk");
-        let plan = migration_plan(&Legacy {
-            slot: Slot::Directory,
-            slot_archive: Some(sober.clone()),
-            ..legacy()
-        });
+        let sober =
+            PathBuf::from("/home/u/.var/app/org.vinegarhq.Sober/data/sober/packages/x86_64/com.roblox.client/base.apk");
+        let plan = migration_plan(&Legacy { slot: Slot::Directory, slot_archive: Some(sober.clone()), ..legacy() });
         assert_eq!(plan, [Step::File { apk: sober, source: Source::Sober }]);
 
         let managed = PathBuf::from("/home/u/.cache/cordial/build/x86_64/base.apk");
@@ -1616,7 +1570,8 @@ mod tests {
     /// names nothing else: the fallback after the stamp's own archive.
     #[test]
     fn a_slot_with_no_archive_of_its_own_falls_back_to_sober() {
-        let sober = PathBuf::from("/home/u/.var/app/org.vinegarhq.Sober/data/sober/packages/x86_64/com.roblox.client/base.apk");
+        let sober =
+            PathBuf::from("/home/u/.var/app/org.vinegarhq.Sober/data/sober/packages/x86_64/com.roblox.client/base.apk");
         let plan = migration_plan(&Legacy { slot: Slot::Directory, sober_apk: Some(sober.clone()), ..legacy() });
         assert_eq!(plan, [Step::File { apk: sober, source: Source::Sober }]);
     }
@@ -1626,7 +1581,8 @@ mod tests {
     /// the first-run screen offers the download and the copy.
     #[test]
     fn sober_alone_is_never_imported_without_being_asked() {
-        let sober = PathBuf::from("/home/u/.var/app/org.vinegarhq.Sober/data/sober/packages/x86_64/com.roblox.client/base.apk");
+        let sober =
+            PathBuf::from("/home/u/.var/app/org.vinegarhq.Sober/data/sober/packages/x86_64/com.roblox.client/base.apk");
         assert!(migration_plan(&Legacy { sober_apk: Some(sober.clone()), ..legacy() }).is_empty());
         assert!(migration_plan(&Legacy { slot: Slot::LinkIntoStore, sober_apk: Some(sober), ..legacy() }).is_empty());
         assert!(migration_plan(&legacy()).is_empty());
@@ -1638,7 +1594,8 @@ mod tests {
     /// ("kept without the APK it came from") and files nothing.
     #[test]
     fn an_entry_kept_without_its_archives_is_completed_from_the_archive_it_names() {
-        let sober = PathBuf::from("/home/u/.var/app/org.vinegarhq.Sober/data/sober/packages/x86_64/com.roblox.client/base.apk");
+        let sober =
+            PathBuf::from("/home/u/.var/app/org.vinegarhq.Sober/data/sober/packages/x86_64/com.roblox.client/base.apk");
         let plan = migration_plan(&Legacy { orphan_archive: Some(sober.clone()), ..legacy() });
         assert_eq!(plan, [Step::File { apk: sober, source: Source::Sober }]);
         // Not a Sober path: filed as the old layout's own, like a managed build.
@@ -1696,7 +1653,8 @@ mod tests {
 
     #[test]
     fn a_source_is_told_by_where_the_archive_sits() {
-        let sober = Path::new("/home/u/.var/app/org.vinegarhq.Sober/data/sober/packages/x86_64/com.roblox.client/base.apk");
+        let sober =
+            Path::new("/home/u/.var/app/org.vinegarhq.Sober/data/sober/packages/x86_64/com.roblox.client/base.apk");
         assert_eq!(Source::for_path(sober), Source::Sober);
         assert_eq!(Source::for_path(Path::new("/home/u/.local/share/sober/packages/x86_64/c/base.apk")), Source::Sober);
         assert_eq!(Source::for_path(Path::new("/home/u/Downloads/roblox.apk")), Source::File);

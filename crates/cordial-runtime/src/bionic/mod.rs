@@ -133,10 +133,7 @@ pub fn function_overrides() -> Vec<(&'static str, *mut c_void)> {
 /// Data symbols. The *address* is what matters, not a call.
 pub fn data_overrides() -> Vec<(&'static str, *mut c_void)> {
     vec![
-        (
-            "__stack_chk_guard",
-            std::ptr::addr_of!(STACK_CHK_GUARD) as *mut c_void,
-        ),
+        ("__stack_chk_guard", std::ptr::addr_of!(STACK_CHK_GUARD) as *mut c_void),
         ("__sF", std::ptr::addr_of!(LEGACY_SF) as *mut c_void),
     ]
 }
@@ -235,11 +232,7 @@ extern "C" {
     #[link_name = "dlsym"]
     fn libc_dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
     #[link_name = "__cxa_thread_atexit_impl"]
-    fn host_cxa_thread_atexit_impl(
-        func: *mut c_void,
-        arg: *mut c_void,
-        dso_handle: *mut c_void,
-    ) -> c_int;
+    fn host_cxa_thread_atexit_impl(func: *mut c_void, arg: *mut c_void, dso_handle: *mut c_void) -> c_int;
 }
 
 /// bionic's `struct mallinfo`: ten `size_t`, where glibc's is ten `int`.
@@ -293,8 +286,16 @@ fn host_symbol(name: &CStr) -> Option<usize> {
 impl BionicMallinfo {
     /// What a host without `mallinfo2` reports: all zeroes, never a guess.
     const ZERO: BionicMallinfo = BionicMallinfo {
-        arena: 0, ordblks: 0, smblks: 0, hblks: 0, hblkhd: 0,
-        usmblks: 0, fsmblks: 0, uordblks: 0, fordblks: 0, keepcost: 0,
+        arena: 0,
+        ordblks: 0,
+        smblks: 0,
+        hblks: 0,
+        hblkhd: 0,
+        usmblks: 0,
+        fsmblks: 0,
+        uordblks: 0,
+        fordblks: 0,
+        keepcost: 0,
     };
 }
 
@@ -323,11 +324,7 @@ extern "C" fn bionic_mallinfo() -> BionicMallinfo {
 /// Forwarded rather than reimplemented. glibc's own implementation is what
 /// registers the callback with the thread's exit path, and there is no second
 /// place to put it.
-extern "C" fn bionic_cxa_thread_atexit_impl(
-    func: *mut c_void,
-    arg: *mut c_void,
-    dso_handle: *mut c_void,
-) -> c_int {
+extern "C" fn bionic_cxa_thread_atexit_impl(func: *mut c_void, arg: *mut c_void, dso_handle: *mut c_void) -> c_int {
     // SAFETY: the three pointers are passed straight through to the host
     // implementation of the same function, with the same signature.
     unsafe { host_cxa_thread_atexit_impl(func, arg, dso_handle) }
@@ -361,9 +358,7 @@ fn assert_report(file: &str, line: c_int, msg: &str) -> String {
 /// What `__assert2` prints: the same banner, with the function and the failed
 /// expression on their own lines.
 fn assert2_report(file: &str, line: c_int, function: &str, failed: &str) -> String {
-    format!(
-        "\n*** Roblox assertion failed ***\n    {file}:{line} in {function}\n    assertion: {failed}"
-    )
+    format!("\n*** Roblox assertion failed ***\n    {file}:{line} in {function}\n    assertion: {failed}")
 }
 
 /// Say why, show which stubs were hit on the way (a failed assertion with
@@ -380,12 +375,7 @@ extern "C" fn bionic_assert(file: *const c_char, line: c_int, msg: *const c_char
     die_with(&assert_report(&file, line, &msg))
 }
 
-extern "C" fn bionic_assert2(
-    file: *const c_char,
-    line: c_int,
-    function: *const c_char,
-    failed: *const c_char,
-) -> ! {
+extern "C" fn bionic_assert2(file: *const c_char, line: c_int, function: *const c_char, failed: *const c_char) -> ! {
     // SAFETY: bionic passes NUL-terminated strings or null.
     let (file, function, failed) = unsafe { (cstr(file), cstr(function), cstr(failed)) };
     die_with(&assert2_report(&file, line, &function, &failed))
@@ -468,23 +458,12 @@ extern "C" fn poll_chk(fds: *mut c_void, nfds: u64, timeout: c_int, _bound: usiz
     unsafe { poll(fds, nfds, timeout) }
 }
 
-extern "C" fn readlink_chk(
-    path: *const c_char,
-    buf: *mut c_char,
-    size: usize,
-    _bound: usize,
-) -> isize {
+extern "C" fn readlink_chk(path: *const c_char, buf: *mut c_char, size: usize, _bound: usize) -> isize {
     // SAFETY: the caller's path and buffer, forwarded with the caller's own size.
     unsafe { readlink(path, buf, size) }
 }
 
-extern "C" fn fread_chk(
-    ptr: *mut c_void,
-    size: usize,
-    n: usize,
-    stream: *mut c_void,
-    _bound: usize,
-) -> usize {
+extern "C" fn fread_chk(ptr: *mut c_void, size: usize, n: usize, stream: *mut c_void, _bound: usize) -> usize {
     // SAFETY: the caller's buffer and `FILE*`, forwarded with the caller's own counts.
     unsafe { fread(ptr, size, n, stream) }
 }
@@ -584,11 +563,7 @@ const PROP_VALUE_MAX: usize = 92;
 /// The value Cordial reports for `key`, or the empty string every unset
 /// Android property reads as.
 fn property_value(key: &str) -> &'static str {
-    PROPERTIES
-        .iter()
-        .find(|(k, _)| *k == key)
-        .map(|(_, v)| *v)
-        .unwrap_or("")
+    PROPERTIES.iter().find(|(k, _)| *k == key).map(|(_, v)| *v).unwrap_or("")
 }
 
 /// `value` as `__system_property_get` leaves it in the caller's buffer:
@@ -677,10 +652,7 @@ enum Sysconf {
 }
 
 fn classify_sysconf(name: c_int) -> Sysconf {
-    if let Some(&(_, glibc, _)) = sysconf_table::SYSCONF_MAP
-        .iter()
-        .find(|(bionic, _, _)| *bionic == name)
-    {
+    if let Some(&(_, glibc, _)) = sysconf_table::SYSCONF_MAP.iter().find(|(bionic, _, _)| *bionic == name) {
         return Sysconf::Host(glibc);
     }
     match sysconf_table::UNSUPPORTED.iter().find(|(bionic, _)| *bionic == name) {
@@ -786,10 +758,7 @@ mod inner_tests {
 
     #[test]
     fn the_assertion_reports_name_file_line_and_text() {
-        assert_eq!(
-            assert_report("a.cpp", 12, "x > 0"),
-            "\n*** Roblox assertion failed ***\n    a.cpp:12: x > 0"
-        );
+        assert_eq!(assert_report("a.cpp", 12, "x > 0"), "\n*** Roblox assertion failed ***\n    a.cpp:12: x > 0");
         assert_eq!(
             assert2_report("a.cpp", 12, "run", "x > 0"),
             "\n*** Roblox assertion failed ***\n    a.cpp:12 in run\n    assertion: x > 0"
@@ -854,10 +823,7 @@ mod inner_tests {
         assert_eq!(classify_sysconf(39), Sysconf::Host(30));
         assert_eq!(classify_sysconf(99_999), Sysconf::Unknown);
         for &(bionic, _) in sysconf_table::UNSUPPORTED {
-            assert!(
-                matches!(classify_sysconf(bionic), Sysconf::Unsupported(_)),
-                "{bionic} is in the unsupported list"
-            );
+            assert!(matches!(classify_sysconf(bionic), Sysconf::Unsupported(_)), "{bionic} is in the unsupported list");
         }
         // The two lists never overlap, or the mapped one would win silently
         // over a selector the generator also marked unsupported.
@@ -954,11 +920,7 @@ mod inner_tests {
         let got = symbol_table(fake_table);
         assert_eq!(
             got,
-            vec![
-                ("first", 0x10 as *mut c_void),
-                ("second", 0x20 as *mut c_void),
-                ("", 0x30 as *mut c_void),
-            ]
+            vec![("first", 0x10 as *mut c_void), ("second", 0x20 as *mut c_void), ("", 0x30 as *mut c_void),]
         );
     }
 
@@ -1298,10 +1260,7 @@ mod foreign_alloc_tests {
             let got = getcwd(buf.as_mut_ptr(), buf.len());
             assert_eq!(got, buf.as_mut_ptr());
             let want = std::env::current_dir().unwrap();
-            assert_eq!(
-                CStr::from_ptr(buf.as_ptr()).to_str().unwrap(),
-                want.to_str().unwrap()
-            );
+            assert_eq!(CStr::from_ptr(buf.as_ptr()).to_str().unwrap(), want.to_str().unwrap());
         }
     }
 
@@ -1414,12 +1373,8 @@ mod netdb_tests {
         ai_next: *mut BionicAddrinfo,
     }
 
-    type Getaddrinfo = unsafe extern "C" fn(
-        *const c_char,
-        *const c_char,
-        *const BionicAddrinfo,
-        *mut *mut BionicAddrinfo,
-    ) -> c_int;
+    type Getaddrinfo =
+        unsafe extern "C" fn(*const c_char, *const c_char, *const BionicAddrinfo, *mut *mut BionicAddrinfo) -> c_int;
     type Freeaddrinfo = unsafe extern "C" fn(*mut BionicAddrinfo);
 
     fn find(name: &str) -> usize {
@@ -1509,9 +1464,8 @@ mod netdb_tests {
     #[test]
     fn concurrent_lookups_each_come_back_whole() {
         let (gai, free) = (gai(), freeai());
-        let threads: Vec<_> = (0..8)
-            .map(|_| std::thread::spawn(move || (0..300).for_each(|_| lookup_numeric(gai, free))))
-            .collect();
+        let threads: Vec<_> =
+            (0..8).map(|_| std::thread::spawn(move || (0..300).for_each(|_| lookup_numeric(gai, free)))).collect();
         for t in threads {
             t.join().expect("a lookup thread panicked");
         }

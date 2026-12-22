@@ -217,8 +217,7 @@ mod tests {
 
     #[test]
     fn nonsense_rates_do_not_reach_the_engine() {
-        assert!(supported_from(&[out(f32::NAN, true), out(-60.0, false), out(5000.0, false)])
-            .is_empty());
+        assert!(supported_from(&[out(f32::NAN, true), out(-60.0, false), out(5000.0, false)]).is_empty());
     }
 
     #[test]

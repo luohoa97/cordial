@@ -9,11 +9,7 @@ fn secs(n: u64) -> Duration {
 
 #[test]
 fn a_log_that_has_not_reached_the_finalize_is_undecided() {
-    let before: String = FROZEN
-        .lines()
-        .take_while(|l| !l.contains(FINALIZE))
-        .map(|l| format!("{l}\n"))
-        .collect();
+    let before: String = FROZEN.lines().take_while(|l| !l.contains(FINALIZE)).map(|l| format!("{l}\n")).collect();
     assert!(!before.is_empty());
     assert_eq!(scan(&before), Scan::Undecided);
     assert_eq!(scan(""), Scan::Undecided);
@@ -155,10 +151,8 @@ fn freeze_corpus() {
         if !seen.insert(key) {
             continue;
         }
-        let signed_in = text
-            .split("cachedUserId:")
-            .nth(1)
-            .is_some_and(|r| r.chars().next().is_some_and(|c| c.is_ascii_digit()));
+        let signed_in =
+            text.split("cachedUserId:").nth(1).is_some_and(|r| r.chars().next().is_some_and(|c| c.is_ascii_digit()));
         // The check that does not depend on the rule: a finalize that finished
         // logs the controller's destructor sooner or later, whatever came
         // before it, so the two must agree on every log.

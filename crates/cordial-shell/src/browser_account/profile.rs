@@ -114,23 +114,14 @@ pub(super) fn matching_profile_with(
             })?
             .as_slice()
                 == cookies_before)
-            .then_some(ProfileMatch {
-                name,
-                store: query.store,
-                identity: identity_before,
-                cookies: cookies_before,
-            })
+            .then_some(ProfileMatch { name, store: query.store, identity: identity_before, cookies: cookies_before })
     });
     let first = matches.next()?;
     matches.next().is_none().then_some(first)
 }
 
 #[cfg(test)]
-pub(crate) fn snapshot_for_test(
-    name: &str,
-    profile_dir: &Path,
-    store: Store,
-) -> Option<ProfileMatch> {
+pub(crate) fn snapshot_for_test(name: &str, profile_dir: &Path, store: Store) -> Option<ProfileMatch> {
     Some(ProfileMatch {
         name: name.to_string(),
         store,

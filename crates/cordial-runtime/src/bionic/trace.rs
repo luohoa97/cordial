@@ -92,11 +92,7 @@ extern "C" fn t_access(path: *const c_char, mode: c_int) -> c_int {
 extern "C" fn t_getenv(name: *const c_char) -> *mut c_char {
     // SAFETY: forwarding the caller's own arguments.
     let v = unsafe { getenv(name) };
-    log(format_args!(
-        "getenv({:?}) = {:?}",
-        unsafe { s(name) },
-        unsafe { s(v) }
-    ));
+    log(format_args!("getenv({:?}) = {:?}", unsafe { s(name) }, unsafe { s(v) }));
     v
 }
 
@@ -138,9 +134,7 @@ const STACK_CHK_REPORT: &str = "\n*** stack protector tripped inside Roblox ***\
 
 /// What `__android_log_assert` prints, as one block.
 fn log_assert_report(tag: &str, cond: &str, msg: &str) -> String {
-    format!(
-        "\n*** Roblox log-assert ***\n    tag:       {tag}\n    condition: {cond}\n    message:   {msg}"
-    )
+    format!("\n*** Roblox log-assert ***\n    tag:       {tag}\n    condition: {cond}\n    message:   {msg}")
 }
 
 // All three end in `super::die_with`, which prints, lists the stubs hit so far
@@ -156,11 +150,7 @@ extern "C" fn t_stack_chk_fail() -> ! {
     die_with(STACK_CHK_REPORT)
 }
 
-extern "C" fn t_android_log_assert(
-    cond: *const c_char,
-    tag: *const c_char,
-    fmt: *const c_char,
-) -> ! {
+extern "C" fn t_android_log_assert(cond: *const c_char, tag: *const c_char, fmt: *const c_char) -> ! {
     // SAFETY: liblog's contract is NUL-terminated strings or null.
     let (tag, cond, msg) = unsafe { (s(tag), s(cond), s(fmt)) };
     die_with(&log_assert_report(&tag, &cond, &msg))

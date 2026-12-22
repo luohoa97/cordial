@@ -46,15 +46,9 @@ fn exit_ui_preserves_crashes_visible_picker_other_clients_and_pending_lookup() {
     // When the exit presentation is selected.
     for (crashed, remaining, visible, pending, expected) in cases {
         // Then each reason prevents hidden-launcher teardown.
-        assert_eq!(
-            exit_presentation(crashed, remaining, visible, pending),
-            expected
-        );
+        assert_eq!(exit_presentation(crashed, remaining, visible, pending), expected);
     }
-    assert_eq!(
-        exit_presentation(false, 0, false, false),
-        ExitPresentation::Close
-    );
+    assert_eq!(exit_presentation(false, 0, false, false), ExitPresentation::Close);
 }
 
 #[test]
@@ -62,21 +56,13 @@ fn exit_ui_preserves_crashes_visible_picker_other_clients_and_pending_lookup() {
 fn automatic_browser_launch_starts_and_last_clean_client_closes_hidden_launcher() {
     // Given a hidden production shell and a real child watched by GLib.
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
-    let _profile_root = crate::PROFILE_ROOT_ENV
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let _profile_root = crate::PROFILE_ROOT_ENV.lock().unwrap_or_else(|e| e.into_inner());
     adw::init().unwrap();
     let root = tempfile::tempdir().unwrap();
     let loader = root.path().join("cordial-run");
     let launched_args = root.path().join("launched-args");
-    std::fs::write(
-        &loader,
-        format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" > {}\nexit 0\n",
-            launched_args.display()
-        ),
-    )
-    .unwrap();
+    std::fs::write(&loader, format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > {}\nexit 0\n", launched_args.display()))
+        .unwrap();
     std::fs::set_permissions(&loader, std::fs::Permissions::from_mode(0o755)).unwrap();
     file_a_build(root.path());
 
@@ -131,10 +117,7 @@ fn automatic_browser_launch_starts_and_last_clean_client_closes_hidden_launcher(
 
     // Then the join reached the child and its clean exit did not strand the shell.
     assert!(started.get());
-    assert!(
-        !timed_out.get(),
-        "clean child exit left its hidden launcher registered"
-    );
+    assert!(!timed_out.get(), "clean child exit left its hidden launcher registered");
     let args = std::fs::read_to_string(launched_args).unwrap();
     assert!(args.lines().any(|line| line == "--join-url"), "{args}");
     assert!(args.lines().any(|line| line == requested), "{args}");
@@ -145,9 +128,7 @@ fn automatic_browser_launch_starts_and_last_clean_client_closes_hidden_launcher(
 fn manual_launch_entry_invalidates_lookup_without_consuming_join() {
     // Given a hidden shell with a browser lookup represented by its checking banner.
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
-    let _profile_root = crate::PROFILE_ROOT_ENV
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let _profile_root = crate::PROFILE_ROOT_ENV.lock().unwrap_or_else(|e| e.into_inner());
     adw::init().unwrap();
     let root = tempfile::tempdir().unwrap();
     std::env::set_var("CORDIAL_PROFILE_ROOT", root.path().join("profiles"));
@@ -161,9 +142,7 @@ fn manual_launch_entry_invalidates_lookup_without_consuming_join() {
     config.borrow_mut().roblox.apk = Some(root.path().join("missing.apk"));
     let shell = build(&app, config, Rc::new(root.path().join("shell.json")), false);
     let requested = "roblox-player:1+launchmode:play+gameinfo:FAKE+placelauncherurl:x";
-    let task = shell
-        .queue_with_lookup(requested.into(), |_| Some("browser-account".into()))
-        .unwrap();
+    let task = shell.queue_with_lookup(requested.into(), |_| Some("browser-account".into())).unwrap();
 
     // When manual launch is requested and fails before spawning a child.
     WidgetExt::activate_action(&shell.window, "win.launch", None).unwrap();
@@ -171,10 +150,7 @@ fn manual_launch_entry_invalidates_lookup_without_consuming_join() {
 
     // Then its late lookup cannot select or launch, while retry data remains.
     assert_eq!(shell.config.borrow().profile, "last-used");
-    assert_eq!(
-        shell.join.peek().as_deref(),
-        Some("roblox-player:1+launchmode:play+placelauncherurl:x")
-    );
+    assert_eq!(shell.join.peek().as_deref(), Some("roblox-player:1+launchmode:play+placelauncherurl:x"));
     draw_windows();
     shell.window.close();
     std::env::remove_var("CORDIAL_PROFILE_ROOT");
@@ -185,25 +161,15 @@ fn manual_launch_entry_invalidates_lookup_without_consuming_join() {
 fn changed_profile_after_account_resolution_falls_back_before_spawn() {
     // Given account B matched exact files before its old client exits.
     let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
-    let _profile_root = crate::PROFILE_ROOT_ENV
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let _profile_root = crate::PROFILE_ROOT_ENV.lock().unwrap_or_else(|e| e.into_inner());
     adw::init().unwrap();
     let root = tempfile::tempdir().unwrap();
     let browser = root.path().join("profiles/browser");
     std::fs::create_dir_all(&browser).unwrap();
     std::fs::write(browser.join("identity"), r#"{"schema":1,"userId":34}"#).unwrap();
-    std::fs::write(
-        browser.join("cookies"),
-        ".roblox.com\t.ROBLOSECURITY=SESSION-B\n",
-    )
-    .unwrap();
-    let matched = crate::browser_account::snapshot_for_test(
-        "browser",
-        &browser,
-        cordial_shell::secrets::Store::File,
-    )
-    .unwrap();
+    std::fs::write(browser.join("cookies"), ".roblox.com\t.ROBLOSECURITY=SESSION-B\n").unwrap();
+    let matched =
+        crate::browser_account::snapshot_for_test("browser", &browser, cordial_shell::secrets::Store::File).unwrap();
 
     let loader = root.path().join("cordial-run");
     std::fs::write(&loader, "#!/bin/sh\n/usr/bin/sleep 2\n").unwrap();
@@ -238,14 +204,7 @@ fn changed_profile_after_account_resolution_falls_back_before_spawn() {
         let join = join.clone();
         launch.connect_activate(move |_, _| {
             join.invalidate_lookup(&config.borrow().profile);
-            activate_roblox(
-                &window.clone().upcast(),
-                &toasts,
-                &config,
-                &join,
-                &lifecycle,
-                Mode::Phone,
-            );
+            activate_roblox(&window.clone().upcast(), &toasts, &config, &join, &lifecycle, Mode::Phone);
         });
     }
     actions.add_action(&launch);
@@ -259,31 +218,23 @@ fn changed_profile_after_account_resolution_falls_back_before_spawn() {
             let browser = browser.clone();
             move || {
                 std::fs::write(browser.join("identity"), r#"{"schema":1,"userId":12}"#).unwrap();
-                std::fs::write(
-                    browser.join("cookies"),
-                    ".roblox.com\t.ROBLOSECURITY=SESSION-A\n",
-                )
-                .unwrap();
+                std::fs::write(browser.join("cookies"), ".roblox.com\t.ROBLOSECURITY=SESSION-A\n").unwrap();
             }
         }),
     };
 
     // When selection succeeds, then account A replaces B before the action claims it.
     let task = shell
-        .queue_with_lookup(
-            "roblox-player:1+launchmode:play+gameinfo:FAKE+placelauncherurl:x".into(),
-            |_| Some(matched.into()),
-        )
+        .queue_with_lookup("roblox-player:1+launchmode:play+gameinfo:FAKE+placelauncherurl:x".into(), |_| {
+            Some(matched.into())
+        })
         .unwrap();
     glib::MainContext::default().block_on(task).unwrap();
 
     // Then no stale automatic launch inherited the profile lock or consumed the join.
     assert!(cordial_shell::profile::acquire("browser").is_ok());
     assert!(window.is_visible());
-    assert_eq!(
-        join.peek().as_deref(),
-        Some("roblox-player:1+launchmode:play+placelauncherurl:x")
-    );
+    assert_eq!(join.peek().as_deref(), Some("roblox-player:1+launchmode:play+placelauncherurl:x"));
     window.close();
     match old_path {
         Some(path) => std::env::set_var("PATH", path),

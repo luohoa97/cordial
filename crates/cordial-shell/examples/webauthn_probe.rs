@@ -35,27 +35,25 @@ fn main() -> libadwaita::glib::ExitCode {
     // would make this a second invocation of a single-instance application —
     // it would hand its arguments to a running Cordial and exit without ever
     // opening a view, which reads as the probe silently doing nothing.
-    let app = libadwaita::Application::builder()
-        .application_id("io.github.luohoa97.Cordial.WebAuthnProbe")
-        .build();
+    let app = libadwaita::Application::builder().application_id("io.github.luohoa97.Cordial.WebAuthnProbe").build();
 
     app.connect_activate(move |app| {
-        let window = libadwaita::ApplicationWindow::builder()
-            .application(app)
-            .default_width(900)
-            .default_height(700)
-            .build();
+        let window =
+            libadwaita::ApplicationWindow::builder().application(app).default_width(900).default_height(700).build();
         window.set_content(Some(&libadwaita::StatusPage::builder().title("WebAuthn probe").build()));
         window.present();
 
         // The dialog is deliberately dropped: `open` returns a handle so a
         // later `closeWindow` can find it, and this example has no protocol to
         // serve. The dialog stays presented on its parent regardless.
-        if cordial_shell::webview::open(&window, &cordial_shell::webview::WindowRequest {
-            url: url.clone(),
-            show_domain_as_title: true,
-            ..Default::default()
-        })
+        if cordial_shell::webview::open(
+            &window,
+            &cordial_shell::webview::WindowRequest {
+                url: url.clone(),
+                show_domain_as_title: true,
+                ..Default::default()
+            },
+        )
         .is_none()
         {
             eprintln!("[probe] the policy refused that URL; nothing was opened");

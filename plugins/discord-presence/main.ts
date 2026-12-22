@@ -82,7 +82,9 @@ function adoptPreferences(preferences: Record<string, unknown> | null) {
     log(`using the configured Discord application id ${chosen}`);
   } else {
     log(
-      `ignoring the configured Discord application id ${JSON.stringify(chosen)}: ` +
+      `ignoring the configured Discord application id ${
+        JSON.stringify(chosen)
+      }: ` +
         `it is not 17 to 20 digits, so Discord would refuse it. Appearing as Cordial instead.`,
     );
   }
@@ -227,10 +229,18 @@ async function pushPresence(reason: string) {
     // icon, so a game that asked for cover art got Cordial's logo -- which is
     // the same "the game wins where it said something" rule the text fields
     // already follow, applied to the one field that was not carrying it.
-    ...(fromGame.large_image_key !== undefined ? { large_image_key: fromGame.large_image_key } : {}),
-    ...(fromGame.large_text !== undefined ? { large_text: fromGame.large_text } : {}),
-    ...(fromGame.small_image_key !== undefined ? { small_image_key: fromGame.small_image_key } : {}),
-    ...(fromGame.small_text !== undefined ? { small_text: fromGame.small_text } : {}),
+    ...(fromGame.large_image_key !== undefined
+      ? { large_image_key: fromGame.large_image_key }
+      : {}),
+    ...(fromGame.large_text !== undefined
+      ? { large_text: fromGame.large_text }
+      : {}),
+    ...(fromGame.small_image_key !== undefined
+      ? { small_image_key: fromGame.small_image_key }
+      : {}),
+    ...(fromGame.small_text !== undefined
+      ? { small_text: fromGame.small_text }
+      : {}),
     start: fromGame.start ?? startedAt,
   });
   // Logged only when the answer changes. At one send every twenty seconds an
@@ -243,7 +253,9 @@ async function pushPresence(reason: string) {
       `presence.set (${reason}) came back: ${res.status}` +
         (res.status === "ok"
           ? ""
-          : `. Retrying every ${RESEND_MS / 1000}s -- if Discord is not running yet, ` +
+          : `. Retrying every ${
+            RESEND_MS / 1000
+          }s -- if Discord is not running yet, ` +
             `it will be picked up when it is.`),
     );
   }
@@ -262,9 +274,13 @@ async function onGamePresence(payload: unknown) {
     // picture itself and this only echoes the key back; a plugin that could
     // compose the string would be publishing an arbitrary link under Cordial's
     // name, which is the same reason the buttons are the broker's job.
-    large_image_key: typeof p.large_image_key === "string" ? p.large_image_key : undefined,
+    large_image_key: typeof p.large_image_key === "string"
+      ? p.large_image_key
+      : undefined,
     large_text: typeof p.large_text === "string" ? p.large_text : undefined,
-    small_image_key: typeof p.small_image_key === "string" ? p.small_image_key : undefined,
+    small_image_key: typeof p.small_image_key === "string"
+      ? p.small_image_key
+      : undefined,
     small_text: typeof p.small_text === "string" ? p.small_text : undefined,
   };
   // Forced rather than left to the heartbeat: a game setting its presence and

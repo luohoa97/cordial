@@ -118,7 +118,9 @@ pub fn overlay_files(root: &Path) -> (Vec<(PathBuf, PathBuf)>, usize) {
             } else if kind.is_file() {
                 let mut parts = rel_path.components();
                 let mapped = match (parts.next(), parts.as_path()) {
-                    (Some(Component::Normal(first)), rest) if first == OVERLAY_PREFIX && !rest.as_os_str().is_empty() => {
+                    (Some(Component::Normal(first)), rest)
+                        if first == OVERLAY_PREFIX && !rest.as_os_str().is_empty() =>
+                    {
                         Some(Path::new(CONTENT_DIR).join(rest))
                     }
                     _ => None,
@@ -247,7 +249,8 @@ mod tests {
         let flags = [flag("DFIntTaskSchedulerTargetFps", "144"), flag("FFlagDebugX", "True"), flag("FStringY", "v")];
         let s = stage(&app, &root, &root.join("stage"), &flags, &root.join("no-overlay")).unwrap();
         assert_ne!(s.app, app);
-        let doc: serde_json::Value = serde_json::from_str(&fs::read_to_string(s.app.join(SETTINGS_FILE)).unwrap()).unwrap();
+        let doc: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(s.app.join(SETTINGS_FILE)).unwrap()).unwrap();
         assert_eq!(doc["DFIntTaskSchedulerTargetFps"], 144);
         assert_eq!(doc["FFlagDebugX"], true);
         assert_eq!(doc["FStringY"], "v");

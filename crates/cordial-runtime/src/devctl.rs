@@ -49,23 +49,56 @@ use std::sync::{Mutex, OnceLock};
 /// input from one thread is not somewhere to discover thread-safety from.
 #[derive(Debug, Clone)]
 pub enum Cmd {
-    Move { x: f32, y: f32 },
+    Move {
+        x: f32,
+        y: f32,
+    },
     /// `padconnect <id> [type]`: announce a synthetic standard-layout pad.
-    PadConnect { id: i32, gamepad_type: Option<i32> },
+    PadConnect {
+        id: i32,
+        gamepad_type: Option<i32>,
+    },
     /// `padaxis <id> <android-axis> <x> <y> <z>`: one raw
     /// `nativeGamepadAxisEvent`, exactly the arguments given.
-    PadAxis { id: i32, axis: i32, x: f32, y: f32, z: f32 },
+    PadAxis {
+        id: i32,
+        axis: i32,
+        x: f32,
+        y: f32,
+        z: f32,
+    },
     /// `padjs <id> <joydev-axis-index> <value>`: one joydev axis event on the
     /// standard layout, through the real fold.
-    PadJs { id: i32, index: u8, value: i16 },
+    PadJs {
+        id: i32,
+        index: u8,
+        value: i16,
+    },
     /// `padbutton <id> <android-keycode> <down|up>`: one
     /// `nativeGamepadButtonEvent`, with `down` and `up` sent as the 1 and 0 the
     /// engine wants.
-    PadButton { id: i32, key: i32, down: bool },
-    Button { x: f32, y: f32, down: bool, button: i32 },
-    Key { down: bool, evdev: i32, modifiers: i32 },
+    PadButton {
+        id: i32,
+        key: i32,
+        down: bool,
+    },
+    Button {
+        x: f32,
+        y: f32,
+        down: bool,
+        button: i32,
+    },
+    Key {
+        down: bool,
+        evdev: i32,
+        modifiers: i32,
+    },
     Text(String),
-    Scroll { x: f32, y: f32, detents: f32 },
+    Scroll {
+        x: f32,
+        y: f32,
+        detents: f32,
+    },
     /// Fullscreen the window, or restore it.
     ///
     /// Here because a resize is the one condition that has ever produced the
@@ -95,7 +128,10 @@ pub enum Cmd {
     /// `updatesurface [app|game|both]`: deliver the surface and platform
     /// parameters to the engine again, on the pump thread. See
     /// `android::surface_params` for the experiment this is for.
-    UpdateSurface { app: bool, game: bool },
+    UpdateSurface {
+        app: bool,
+        game: bool,
+    },
 }
 
 static QUEUE: Mutex<Vec<Cmd>> = Mutex::new(Vec::new());
@@ -226,8 +262,7 @@ fn handle(line: &str) -> String {
                     "false" => 1,
                     _ => 0,
                 };
-                crate::android::input::FAKE_ENGINE_LOCK
-                    .store(code, std::sync::atomic::Ordering::Relaxed);
+                crate::android::input::FAKE_ENGINE_LOCK.store(code, std::sync::atomic::Ordering::Relaxed);
                 format!("ok fakeenginelock={v}")
             }
             _ => "err fakeenginelock <true|false|clear>".into(),
@@ -266,10 +301,12 @@ fn handle(line: &str) -> String {
                     // A handle no real engine build has ever assigned to
                     // anything Cordial has captured -- see the caveat above
                     // about not overlapping this with a real focus.
-                    const SYNTHETIC_HANDLE: i64 =
-                        cordial_linker_sys::game_activity::SYNTHETIC_TEXTBOX_HANDLE;
+                    const SYNTHETIC_HANDLE: i64 = cordial_linker_sys::game_activity::SYNTHETIC_TEXTBOX_HANDLE;
                     let info = cordial_linker_sys::game_activity::RawTextBoxInfo {
-                        x, y, width: w, height: h,
+                        x,
+                        y,
+                        width: w,
+                        height: h,
                         font_size: 16.0,
                         multiline,
                         x_alignment: 0,
@@ -285,9 +322,7 @@ fn handle(line: &str) -> String {
                         text_wrapped: 1,
                         z14: 0,
                     };
-                    cordial_linker_sys::game_activity::test_focus_textbox(
-                        SYNTHETIC_HANDLE, rest, info,
-                    );
+                    cordial_linker_sys::game_activity::test_focus_textbox(SYNTHETIC_HANDLE, rest, info);
                     format!(
                         "ok fakefocus synthetic handle={SYNTHETIC_HANDLE} multiline={multiline} \
                          x={x} y={y} w={w} h={h} chars={}",
@@ -335,10 +370,7 @@ fn handle(line: &str) -> String {
                 if list.is_empty() {
                     format!("ok class={class} natives=0")
                 } else {
-                    format!(
-                        "ok class={class} natives={} {list}",
-                        list.split_whitespace().count()
-                    )
+                    format!("ok class={class} natives={} {list}", list.split_whitespace().count())
                 }
             }
             None => "err natives <java/class/Name>".into(),
@@ -555,8 +587,7 @@ fn handle(line: &str) -> String {
 /// leaves it fixed while `polls` keeps climbing, which is exactly the shape the
 /// 2026-08-21 freeze turned out to have -- 42 presents and 74 million polls.
 fn info_line() -> String {
-    let presents =
-        crate::android::glcount::QUEUE_PRESENT.load(Ordering::Relaxed);
+    let presents = crate::android::glcount::QUEUE_PRESENT.load(Ordering::Relaxed);
     let (w, h) = crate::android::vulkan::last_extent();
     format!(
         "ok presents={presents}{}{} accepted={} extent={w}x{h} pid={}",
@@ -654,13 +685,17 @@ fn textbox_font_fields() -> String {
         },
         None => " fontId=off family=unresolved".to_owned(),
     };
-    let slot = crate::android::editor_font::font_slot()
-        .map_or_else(|| "off".to_owned(), |s| s.to_string());
+    let slot = crate::android::editor_font::font_slot().map_or_else(|| "off".to_owned(), |s| s.to_string());
     format!(
         " xAlign={} yAlign={} multiline={} font={} textInputType={} returnKeyType={} \
          textWrapped={} fontSlot={slot}{resolved}",
-        info.x_alignment, info.y_alignment, info.multiline, info.font,
-        info.text_input_type, info.return_key_type, info.text_wrapped
+        info.x_alignment,
+        info.y_alignment,
+        info.multiline,
+        info.font,
+        info.text_input_type,
+        info.return_key_type,
+        info.text_wrapped
     )
 }
 
@@ -723,24 +758,16 @@ pub fn apply_queued(handle: i64) {
             // `cordial_click` -- and it costs the mouse arm nothing, which
             // still sends exactly what it always sent.
             Cmd::Move { x, y } => crate::android::input::script_move(handle, x, y, now_ms()),
-            Cmd::PadConnect { id, gamepad_type } => {
-                crate::android::gamepad::synthetic_connect(id, gamepad_type)
-            }
-            Cmd::PadAxis { id, axis, x, y, z } => {
-                crate::android::input::deliver_gamepad_axis(id, axis, x, y, z)
-            }
-            Cmd::PadJs { id, index, value } => {
-                crate::android::gamepad::synthetic_axis(id, index, value)
-            }
+            Cmd::PadConnect { id, gamepad_type } => crate::android::gamepad::synthetic_connect(id, gamepad_type),
+            Cmd::PadAxis { id, axis, x, y, z } => crate::android::input::deliver_gamepad_axis(id, axis, x, y, z),
+            Cmd::PadJs { id, index, value } => crate::android::gamepad::synthetic_axis(id, index, value),
             Cmd::PadButton { id, key, down } => {
                 crate::android::input::deliver_gamepad_button(id, key, if down { 0 } else { 1 })
             }
             Cmd::Button { x, y, down, button } => {
                 crate::android::input::script_button(handle, x, y, down, button, now_ms())
             }
-            Cmd::Key { down, evdev, modifiers } => {
-                crate::android::input::pass_key_event(down, evdev, modifiers)
-            }
+            Cmd::Key { down, evdev, modifiers } => crate::android::input::pass_key_event(down, evdev, modifiers),
             Cmd::Text(s) => {
                 // **Per character, through the same path a keystroke takes.**
                 //
@@ -762,16 +789,12 @@ pub fn apply_queued(handle: i64) {
                 // silently, with no panic and the log ending mid-`pass_key_event`.
                 crate::android::input::script_type(handle, &s, now_ms());
             }
-            Cmd::Scroll { x, y, detents } => {
-                crate::android::input::wheel(handle, x, y, 0.0, detents, now_ms())
-            }
+            Cmd::Scroll { x, y, detents } => crate::android::input::wheel(handle, x, y, 0.0, detents, now_ms()),
             Cmd::Fullscreen(on) => crate::android::backend_set_fullscreen(on),
             Cmd::PasteText(text) => {
                 report_replace("paste", &text, crate::android::clipboard::paste_text(handle, &text))
             }
-            Cmd::SetText(text) => {
-                report_replace("settext", &text, crate::android::clipboard::set_text(handle, &text))
-            }
+            Cmd::SetText(text) => report_replace("settext", &text, crate::android::clipboard::set_text(handle, &text)),
             Cmd::Redraw => crate::android::input::deliver_surface_redraw(handle),
             Cmd::UpdateSurface { app, game } => {
                 for line in crate::android::surface_params::redeliver(app, game) {

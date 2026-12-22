@@ -1,7 +1,11 @@
 use super::*;
 
 fn identity() -> Identity {
-    Identity { home: Some("/home/alice".into()), os_user: Some("alice".into()), profiles: vec!["default".into(), "AliceMain".into()] }
+    Identity {
+        home: Some("/home/alice".into()),
+        os_user: Some("alice".into()),
+        profiles: vec!["default".into(), "AliceMain".into()],
+    }
 }
 
 fn redactor() -> Redactor {
@@ -55,7 +59,10 @@ fn an_authentication_url_keeps_its_path_and_loses_its_query() {
     let out = r.redact_line("GET https://bob:hunter2@example.com/v1/x#frag done");
     assert_eq!(out, "GET https://example.com/v1/x#<removed> done");
     // No query, nothing to say about it.
-    assert_eq!(r.redact_line("see https://github.com/luohoa97/cordial/issues"), "see https://github.com/luohoa97/cordial/issues");
+    assert_eq!(
+        r.redact_line("see https://github.com/luohoa97/cordial/issues"),
+        "see https://github.com/luohoa97/cordial/issues"
+    );
 }
 
 #[test]
@@ -112,12 +119,62 @@ fn the_text_entry_target_is_not_a_key_and_text_inside_the_message_still_is() {
 fn no_log_target_is_read_as_a_key() {
     let r = redactor();
     for target in [
-        "accessibility", "assets", "audio", "battery", "bridge", "clipboard", "cookies", "cordial", "ctl", "deeplink",
-        "devctl", "disk", "display", "engine", "flags", "fonts", "game", "gamemode", "graphics", "health",
-        "identity", "input", "input::gamepad", "input::keys", "input::mouse", "input::text", "input::touch",
-        "input::wheel", "instr", "jni", "launch", "linker", "linking", "live", "local_storage", "looper", "media",
-        "native", "param_reads", "permissions", "plugins", "presence", "profile", "report", "roblox", "secrets",
-        "session", "settings", "startup", "stats", "update", "vulkan", "wayland", "webview", "window", "xr",
+        "accessibility",
+        "assets",
+        "audio",
+        "battery",
+        "bridge",
+        "clipboard",
+        "cookies",
+        "cordial",
+        "ctl",
+        "deeplink",
+        "devctl",
+        "disk",
+        "display",
+        "engine",
+        "flags",
+        "fonts",
+        "game",
+        "gamemode",
+        "graphics",
+        "health",
+        "identity",
+        "input",
+        "input::gamepad",
+        "input::keys",
+        "input::mouse",
+        "input::text",
+        "input::touch",
+        "input::wheel",
+        "instr",
+        "jni",
+        "launch",
+        "linker",
+        "linking",
+        "live",
+        "local_storage",
+        "looper",
+        "media",
+        "native",
+        "param_reads",
+        "permissions",
+        "plugins",
+        "presence",
+        "profile",
+        "report",
+        "roblox",
+        "secrets",
+        "session",
+        "settings",
+        "startup",
+        "stats",
+        "update",
+        "vulkan",
+        "wayland",
+        "webview",
+        "window",
+        "xr",
     ] {
         let line = format!("2026-12-21T13:37:52.580-05:00  INFO {target}: first word stays");
         assert_eq!(r.redact_line(&line), line);
@@ -141,7 +198,9 @@ fn chat_channels_and_session_narration_are_replaced_whole() {
 #[test]
 fn the_machine_owner_and_profile_names_are_not_in_paths() {
     let r = redactor();
-    let out = r.redact_line("log at /home/alice/.local/share/cordial/instances/AliceMain/data/files/appData/logs/x_last.log for alice");
+    let out = r.redact_line(
+        "log at /home/alice/.local/share/cordial/instances/AliceMain/data/files/appData/logs/x_last.log for alice",
+    );
     assert!(!out.contains("alice") && !out.contains("AliceMain"), "{out}");
     assert!(out.contains("~/.local/share/cordial/instances/<profile>/data"), "{out}");
     // The stock profile name is information, not identity.
@@ -172,11 +231,12 @@ fn engine_logs_are_the_newest_last_logs_and_a_long_one_is_cut_to_its_end() {
     mk("2.734.0.917_20260803T000000Z_Player_ccccc_last.log", 100, "newest\n");
     mk("2.734.0.917_20260804T000000Z_Player_ddddd.log", 1, "still being written\n");
     mk("notes.txt", 1, "not a log\n");
-    let names: Vec<String> = newest_engine_logs(dir.path())
-        .iter()
-        .map(|p| p.file_name().unwrap().to_str().unwrap().to_string())
-        .collect();
-    assert_eq!(names, ["2.734.0.917_20260803T000000Z_Player_ccccc_last.log", "2.734.0.917_20260802T000000Z_Player_bbbbb_last.log"]);
+    let names: Vec<String> =
+        newest_engine_logs(dir.path()).iter().map(|p| p.file_name().unwrap().to_str().unwrap().to_string()).collect();
+    assert_eq!(
+        names,
+        ["2.734.0.917_20260803T000000Z_Player_ccccc_last.log", "2.734.0.917_20260802T000000Z_Player_bbbbb_last.log"]
+    );
 
     // With nothing rotated yet, the live log is better than none.
     let only = tempfile::tempdir().unwrap();
@@ -314,7 +374,9 @@ fn an_unanswered_java_call_reaches_the_report_whole() {
     // The names are the report. A method called after a cookie or a token is
     // still a method, and the redactor reads `key=value` in these lines.
     let redactor = Redactor::new(Identity::default());
-    for member in ["Method=`syncCookiesFromEngine`, Signature=`()V`", "StaticField=`TOKEN`, Signature=`Ljava/lang/String;`"] {
+    for member in
+        ["Method=`syncCookiesFromEngine`, Signature=`()V`", "StaticField=`TOKEN`, Signature=`Ljava/lang/String;`"]
+    {
         let line = format!(
             "2026-12-21T19:26:29.052-05:00  INFO unanswered: Constructed Unresolved symbol, Class=`android/os/Build`, {member}"
         );

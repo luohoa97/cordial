@@ -14,19 +14,8 @@ use transport::AccountId;
 
 /// An unreadable profile cannot establish an account match. Duplicate accounts
 /// deliberately leave the choice to the user instead of choosing by directory order.
-pub(crate) fn matching_profile(
-    root: &Path,
-    account: AccountId,
-    store: Store,
-) -> Option<ProfileMatch> {
-    profile::matching_profile_with(
-        profile::ProfileQuery {
-            root,
-            account,
-            store,
-        },
-        transport::authenticated,
-    )
+pub(crate) fn matching_profile(root: &Path, account: AccountId, store: Store) -> Option<ProfileMatch> {
+    profile::matching_profile_with(profile::ProfileQuery { root, account, store }, transport::authenticated)
 }
 
 pub(crate) fn resolve(ticket: LaunchTicket) -> Option<ProfileMatch> {

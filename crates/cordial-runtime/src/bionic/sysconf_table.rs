@@ -158,6 +158,4 @@ pub const SYSCONF_MAP: &[(c_int, c_int, &str)] = &[
 ];
 
 /// bionic selectors glibc has no equivalent for.
-pub const UNSUPPORTED: &[(c_int, &str)] = &[
-    (142, "_SC_XOPEN_UUCP"),
-];
+pub const UNSUPPORTED: &[(c_int, &str)] = &[(142, "_SC_XOPEN_UUCP")];

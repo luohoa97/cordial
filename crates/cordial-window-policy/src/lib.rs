@@ -222,7 +222,11 @@ pub fn camera_is_accelerated(word: Option<&str>) -> bool {
 /// Which of a `zwp_relative_pointer_v1` event's two pairs moves a locked
 /// camera: the compositor's accelerated one, or the raw one.
 pub fn camera_motion<T>(accelerated: bool, accel: (T, T), raw: (T, T)) -> (T, T) {
-    if accelerated { accel } else { raw }
+    if accelerated {
+        accel
+    } else {
+        raw
+    }
 }
 
 #[cfg(test)]

@@ -39,7 +39,8 @@ pub struct ClientVersion {
 /// `version-` and 16 hex digits is what the CDN has served; anything else is
 /// not put into a URL, because the value arrives from a network answer.
 fn valid_upload(s: &str) -> bool {
-    s.strip_prefix("version-").is_some_and(|h| !h.is_empty() && h.len() <= 32 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+    s.strip_prefix("version-")
+        .is_some_and(|h| !h.is_empty() && h.len() <= 32 && h.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 fn valid_version(s: &str) -> bool {
@@ -49,10 +50,16 @@ fn valid_version(s: &str) -> bool {
 pub fn parse_client_version(json: &serde_json::Value, url: &str) -> Result<ClientVersion, Unreachable> {
     let field = |k: &str| json.get(k).and_then(|v| v.as_str());
     let (Some(version), Some(upload)) = (field("version"), field("clientVersionUpload")) else {
-        return Err(Unreachable::Malformed { url: url.into(), why: "no version or clientVersionUpload in the answer".into() });
+        return Err(Unreachable::Malformed {
+            url: url.into(),
+            why: "no version or clientVersionUpload in the answer".into(),
+        });
     };
     if !valid_version(version) || !valid_upload(upload) {
-        return Err(Unreachable::Malformed { url: url.into(), why: "the version or upload key has an unexpected shape".into() });
+        return Err(Unreachable::Malformed {
+            url: url.into(),
+            why: "the version or upload key has an unexpected shape".into(),
+        });
     }
     Ok(ClientVersion { version: version.into(), upload: upload.into() })
 }
@@ -113,9 +120,16 @@ mod tests {
 
     #[test]
     fn the_answer_shape_seen_from_the_endpoint_parses() {
-        let v = parse_client_version(&json!({"version":"0.741.0.7411056","clientVersionUpload":"version-3bc33ee7ffad426f"}), "u").unwrap();
+        let v = parse_client_version(
+            &json!({"version":"0.741.0.7411056","clientVersionUpload":"version-3bc33ee7ffad426f"}),
+            "u",
+        )
+        .unwrap();
         assert_eq!(v.upload, "version-3bc33ee7ffad426f");
-        assert_eq!(archive_url(&v.upload).unwrap(), "https://setup.rbxcdn.com/mac/version-3bc33ee7ffad426f-RobloxPlayer.zip");
+        assert_eq!(
+            archive_url(&v.upload).unwrap(),
+            "https://setup.rbxcdn.com/mac/version-3bc33ee7ffad426f-RobloxPlayer.zip"
+        );
     }
 
     #[test]

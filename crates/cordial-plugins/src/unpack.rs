@@ -137,22 +137,14 @@ pub fn install(archive: &[u8], entry: &Entry, root: &Path) -> Result<PathBuf, Re
     install_with(archive, entry, root, Limits::default())
 }
 
-pub fn install_with(
-    archive: &[u8],
-    entry: &Entry,
-    root: &Path,
-    limits: Limits,
-) -> Result<PathBuf, Refusal> {
+pub fn install_with(archive: &[u8], entry: &Entry, root: &Path, limits: Limits) -> Result<PathBuf, Refusal> {
     // Before anything is decompressed, let alone written. Checking afterwards
     // would mean a tampered archive had already been through the tar parser and
     // had already put files on disk, and "we deleted them again" is a much
     // weaker statement than "they were never written".
     let actual = ContentHash::of(archive);
     if actual != entry.hash {
-        return Err(Refusal::HashMismatch {
-            expected: entry.hash.to_string(),
-            actual: actual.to_string(),
-        });
+        return Err(Refusal::HashMismatch { expected: entry.hash.to_string(), actual: actual.to_string() });
     }
 
     let staging = staging_path(root, &entry.id);
@@ -201,11 +193,7 @@ pub fn install_local(archive: &[u8], root: &Path) -> Result<(manifest::Plugin, P
     install_local_with(archive, root, Limits::default())
 }
 
-pub fn install_local_with(
-    archive: &[u8],
-    root: &Path,
-    limits: Limits,
-) -> Result<(manifest::Plugin, PathBuf), Refusal> {
+pub fn install_local_with(archive: &[u8], root: &Path, limits: Limits) -> Result<(manifest::Plugin, PathBuf), Refusal> {
     // A nonce rather than an id: the id is not known until the manifest
     // inside the archive has been read, and it has to be read from
     // *somewhere* on disk to be read at all. The final id-named directory is
@@ -326,10 +314,7 @@ fn swap_into_place(staged: &Path, target: &Path) -> Result<(), Refusal> {
 /// the name only has to be unlikely to collide.
 fn nonce() -> String {
     let pid = std::process::id();
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     format!("{pid}-{now}")
 }
 
@@ -370,11 +355,7 @@ fn check_manifest(dir: &Path, entry: &Entry) -> Result<(), Refusal> {
                 entry.version
             )))
         }
-        None => {
-            return Err(Refusal::ManifestMismatch(
-                "it declares no version, and a published plugin must".into(),
-            ))
-        }
+        None => return Err(Refusal::ManifestMismatch("it declares no version, and a published plugin must".into())),
     }
     if plugin.requested != entry.capabilities {
         return Err(Refusal::ManifestMismatch(format!(
@@ -399,8 +380,7 @@ fn check_manifest(dir: &Path, entry: &Entry) -> Result<(), Refusal> {
 /// Separate from [`install`] so the refusals can be tested against a directory
 /// and a handmade archive, with no index entry and no hash to satisfy.
 pub fn extract_into(archive_bytes: &[u8], dest: &Path, limits: Limits) -> Result<(), Refusal> {
-    let decoder =
-        zstd::stream::read::Decoder::new(io::Cursor::new(archive_bytes)).map_err(io_err)?;
+    let decoder = zstd::stream::read::Decoder::new(io::Cursor::new(archive_bytes)).map_err(io_err)?;
     // A second, independent cap on the decompressed stream. The per-entry
     // budget below is computed from what each header declares, and this one is
     // computed from what actually came out of the decompressor, so an archive
@@ -476,8 +456,7 @@ pub fn extract_into(archive_bytes: &[u8], dest: &Path, limits: Limits) -> Result
 
         if kind.is_dir() {
             std::fs::create_dir_all(&out).map_err(io_err)?;
-            std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o755))
-                .map_err(io_err)?;
+            std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o755)).map_err(io_err)?;
             continue;
         }
 
@@ -494,12 +473,8 @@ pub fn extract_into(archive_bytes: &[u8], dest: &Path, limits: Limits) -> Result
         // may name a path another entry already took. Two entries for one path
         // is how an archive gets a checked file replaced by an unchecked one in
         // formats where the second write wins.
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o644)
-            .open(&out)
-            .map_err(io_err)?;
+        let mut file =
+            std::fs::OpenOptions::new().write(true).create_new(true).mode(0o644).open(&out).map_err(io_err)?;
         let copied = copy_capped(&mut entry, &mut file, limits.max_total_bytes - written)?;
         written += copied;
     }
@@ -888,10 +863,7 @@ mod tests {
         let archive = compress(b.into_inner().unwrap());
         let dir = scratch("entries");
         let limits = Limits { max_entries: 8, ..Limits::default() };
-        assert_eq!(
-            extract_into(&archive, &dir, limits),
-            Err(Refusal::TooManyEntries { limit: 8 })
-        );
+        assert_eq!(extract_into(&archive, &dir, limits), Err(Refusal::TooManyEntries { limit: 8 }));
     }
 
     #[test]
@@ -910,14 +882,8 @@ mod tests {
         );
         let dir = scratch("bomb");
         let limits = Limits { max_total_bytes: 1024 * 1024, ..Limits::default() };
-        assert_eq!(
-            extract_into(&archive, &dir, limits),
-            Err(Refusal::TooLarge { limit: 1024 * 1024 })
-        );
-        assert!(
-            !dir.join("big.bin").exists(),
-            "the refusal has to come before the bytes land"
-        );
+        assert_eq!(extract_into(&archive, &dir, limits), Err(Refusal::TooLarge { limit: 1024 * 1024 }));
+        assert!(!dir.join("big.bin").exists(), "the refusal has to come before the bytes land");
     }
 
     #[test]
@@ -953,11 +919,7 @@ mod tests {
         let root = scratch("hash");
         let e = install(&tampered, &entry, &root).unwrap_err();
         assert!(matches!(e, Refusal::HashMismatch { .. }), "{e}");
-        assert_eq!(
-            std::fs::read_dir(&root).unwrap().count(),
-            0,
-            "not even a staging directory should exist"
-        );
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0, "not even a staging directory should exist");
     }
 
     #[test]
@@ -1001,10 +963,7 @@ mod tests {
         std::fs::create_dir_all(&staged).unwrap();
         std::fs::write(staged.join("plugin.json"), MANIFEST).unwrap();
         // No main.ts: this is what an interrupted extraction looks like.
-        assert!(
-            manifest::discover(&root).is_empty(),
-            "a staging directory must not be loadable as a plugin"
-        );
+        assert!(manifest::discover(&root).is_empty(), "a staging directory must not be loadable as a plugin");
     }
 
     #[test]

@@ -178,10 +178,7 @@ fn describe_threads(
     let asleep: Vec<String> =
         asleep.into_iter().map(|(what, n)| if n == 1 { what } else { format!("{n}x {what}") }).collect();
     let or_none = |v: Vec<String>| if v.is_empty() { "none".to_string() } else { v.join(", ") };
-    [
-        format!("threads using CPU or not asleep: {}", or_none(busy)),
-        format!("threads asleep: {}", or_none(asleep)),
-    ]
+    [format!("threads using CPU or not asleep: {}", or_none(busy)), format!("threads asleep: {}", or_none(asleep))]
 }
 
 fn log_threads() {
@@ -317,10 +314,12 @@ mod tests {
     #[test]
     fn a_blocked_main_loop_is_reported_once_and_again_when_it_ends() {
         let (mut w, mut s) = running();
-        let seen: Vec<_> = (0..20).filter_map(|_| {
-            s.presents += 1;
-            w.observe(s, 1).0
-        }).collect();
+        let seen: Vec<_> = (0..20)
+            .filter_map(|_| {
+                s.presents += 1;
+                w.observe(s, 1).0
+            })
+            .collect();
         assert_eq!(seen, [Change::Began(STALL_SECS)]);
         s.pump_ticks += 1;
         s.presents += 1;
@@ -333,10 +332,13 @@ mod tests {
     #[test]
     fn drawing_can_stop_while_the_main_loop_runs() {
         let (mut w, mut s) = running();
-        let seen: Vec<_> = (0..10).map(|_| {
-            s.pump_ticks += 20;
-            w.observe(s, 1)
-        }).filter(|c| *c != (None, None)).collect();
+        let seen: Vec<_> = (0..10)
+            .map(|_| {
+                s.pump_ticks += 20;
+                w.observe(s, 1)
+            })
+            .filter(|c| *c != (None, None))
+            .collect();
         assert_eq!(seen, [(None, Some(Change::Began(STALL_SECS)))]);
     }
 
@@ -366,10 +368,12 @@ mod tests {
         for (can_present, reports) in [(true, 1), (false, 0)] {
             let mut w = Watch::default();
             let mut s = Sample { pump_ticks: 0, presents: 0, can_present, background: false };
-            let n = (0..200).filter(|_| {
-                s.pump_ticks += 20;
-                w.observe(s, 1).1.is_some()
-            }).count();
+            let n = (0..200)
+                .filter(|_| {
+                    s.pump_ticks += 20;
+                    w.observe(s, 1).1.is_some()
+                })
+                .count();
             assert_eq!(n, reports, "can_present {can_present}");
         }
     }
@@ -379,10 +383,12 @@ mod tests {
         let (mut w, mut s) = running();
         let mut watch = |s: &mut Sample, background, secs| -> Vec<Change> {
             s.background = background;
-            (0..secs).filter_map(|_| {
-                s.pump_ticks += 20;
-                w.observe(*s, 1).1
-            }).collect()
+            (0..secs)
+                .filter_map(|_| {
+                    s.pump_ticks += 20;
+                    w.observe(*s, 1).1
+                })
+                .collect()
         };
         assert_eq!(watch(&mut s, true, 30), [Change::Began(STALL_SECS)]);
         // A glance at it is not long enough to say so.
@@ -408,7 +414,11 @@ mod tests {
     #[test]
     fn busy_threads_are_named_and_sleeping_ones_counted() {
         let t = |name: &str, state, wchan: &str, ticks| Thread { name: name.into(), state, wchan: wchan.into(), ticks };
-        let before = BTreeMap::from([(1, t("Main", 'R', "", 100)), (2, t("Worker", 'S', "futex_do_wait", 5)), (3, t("Worker", 'S', "futex_do_wait", 5))]);
+        let before = BTreeMap::from([
+            (1, t("Main", 'R', "", 100)),
+            (2, t("Worker", 'S', "futex_do_wait", 5)),
+            (3, t("Worker", 'S', "futex_do_wait", 5)),
+        ]);
         let after = BTreeMap::from([
             (1, t("Main", 'R', "", 197)),
             (2, t("Worker", 'S', "futex_do_wait", 5)),

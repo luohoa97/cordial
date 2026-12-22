@@ -64,10 +64,7 @@ pub fn path_in(profile_dir: &Path) -> PathBuf {
 /// would be the same inversion `append_plugin_log` avoids, and the worst case
 /// is a settings window that does not warn about something it could have.
 pub fn load(path: &Path) -> Record {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+    std::fs::read_to_string(path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
 }
 
 fn save(path: &Path, record: &Record) -> std::io::Result<()> {
@@ -85,10 +82,7 @@ fn save(path: &Path, record: &Record) -> std::io::Result<()> {
 }
 
 fn now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 /// Record that `plugin` failed, replacing whatever it last said.
@@ -120,8 +114,7 @@ mod tests {
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir()
-            .join(format!("cordial-health-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cordial-health-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         path_in(&dir)

@@ -125,10 +125,9 @@ pub fn run_with(config: &mut ShellConfig, env: &Env) -> Report {
 
     match store::relocate(&env.cache_store, &env.store_root) {
         Ok(moved) => report.moved = moved,
-        Err(e) => report.failures.push(format!(
-            "could not move the build store out of {}: {e}",
-            env.cache_store.display()
-        )),
+        Err(e) => {
+            report.failures.push(format!("could not move the build store out of {}: {e}", env.cache_store.display()))
+        }
     }
 
     let entries = store::list_in(&env.store_root);
@@ -157,10 +156,9 @@ pub fn run_with(config: &mut ShellConfig, env: &Env) -> Report {
                 // Left in place: the file may be on a drive that is not mounted
                 // right now, and clearing the only record of what the user chose
                 // would turn "try again later" into "lost".
-                Err(why) => report.failures.push(format!(
-                    "could not import the APK chosen in Settings ({}): {why}",
-                    apk.display()
-                )),
+                Err(why) => report
+                    .failures
+                    .push(format!("could not import the APK chosen in Settings ({}): {why}", apk.display())),
             },
         }
     }
@@ -242,10 +240,7 @@ pub fn slot_archive(slot: &Path) -> Option<PathBuf> {
 /// the fallback for a stamp whose file has since been replaced or is unreadable,
 /// and only because an entry like this exists, so Sober alone still files nothing.
 pub fn orphan_archive(entries: &[store::Entry], sober: Option<&Path>) -> Option<PathBuf> {
-    let newest = entries
-        .iter()
-        .filter(|e| !e.complete)
-        .max_by(|a, b| store::compare(&a.version, &b.version))?;
+    let newest = entries.iter().filter(|e| !e.complete).max_by(|a, b| store::compare(&a.version, &b.version))?;
     slot_archive(&newest.dir).or_else(|| sober.map(Path::to_path_buf))
 }
 

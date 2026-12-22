@@ -104,9 +104,7 @@ pub fn session_files(dir: &std::path::Path) -> Vec<PathBuf> {
         .flatten()
         .map(|e| e.path())
         .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("cordial-") && n.ends_with(".log"))
+            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("cordial-") && n.ends_with(".log"))
         })
         .collect();
     files.sort_by(|a, b| b.cmp(a));
@@ -164,9 +162,8 @@ fn write_line(line: &str) {
     let text = file_line(line, redactor());
     if session.written + text.len() as u64 > ROLL_BYTES {
         let rolled = session.path.with_extension("log.1");
-        let reopened = std::fs::rename(&session.path, &rolled).and_then(|_| {
-            std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(&session.path)
-        });
+        let reopened = std::fs::rename(&session.path, &rolled)
+            .and_then(|_| std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(&session.path));
         match reopened {
             Ok(file) => {
                 session.file = file;

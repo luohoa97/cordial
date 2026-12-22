@@ -130,9 +130,7 @@ fn unzip_interpreter(archive: &Path, dir: &Path) -> Result<PathBuf, String> {
 
     let file = std::fs::File::open(archive).map_err(|e| format!("{}: {e}", archive.display()))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("not a usable archive: {e}"))?;
-    let mut entry = zip
-        .by_name(ENTRY)
-        .map_err(|_| format!("the archive has no {ENTRY:?} in it"))?;
+    let mut entry = zip.by_name(ENTRY).map_err(|_| format!("the archive has no {ENTRY:?} in it"))?;
 
     let mut bytes = Vec::with_capacity(entry.size() as usize);
     entry.read_to_end(&mut bytes).map_err(|e| format!("reading {ENTRY}: {e}"))?;
@@ -148,9 +146,7 @@ fn unzip_interpreter(archive: &Path, dir: &Path) -> Result<PathBuf, String> {
 
 fn executable(path: &Path) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
-    let mut perms = std::fs::metadata(path)
-        .map_err(|e| format!("{}: {e}", path.display()))?
-        .permissions();
+    let mut perms = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?.permissions();
     perms.set_mode(0o755);
     std::fs::set_permissions(path, perms).map_err(|e| format!("{}: {e}", path.display()))
 }
@@ -223,8 +219,7 @@ mod tests {
         {
             let f = std::fs::File::create(&archive).unwrap();
             let mut w = zip::ZipWriter::new(f);
-            w.start_file::<_, ()>("something-else", zip::write::SimpleFileOptions::default())
-                .unwrap();
+            w.start_file::<_, ()>("something-else", zip::write::SimpleFileOptions::default()).unwrap();
             w.finish().unwrap();
         }
 

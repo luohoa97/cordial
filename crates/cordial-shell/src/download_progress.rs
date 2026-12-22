@@ -98,13 +98,7 @@ impl Meter {
         status.set_justify(gtk::Justification::Center);
         root.append(&status);
 
-        Rc::new(Meter {
-            root,
-            bar,
-            status,
-            transfer_began: RefCell::new(None),
-            pulse: RefCell::new(None),
-        })
+        Rc::new(Meter { root, bar, status, transfer_began: RefCell::new(None), pulse: RefCell::new(None) })
     }
 
     pub fn widget(&self) -> &gtk::Box {
@@ -150,11 +144,7 @@ impl Meter {
                 if self.transfer_began.borrow().is_none() {
                     *self.transfer_began.borrow_mut() = Some(Instant::now());
                 }
-                let elapsed = self
-                    .transfer_began
-                    .borrow()
-                    .map(|t| t.elapsed().as_secs_f64())
-                    .unwrap_or_default();
+                let elapsed = self.transfer_began.borrow().map(|t| t.elapsed().as_secs_f64()).unwrap_or_default();
 
                 match total {
                     Some(total) if *total > 0 => {

@@ -13,7 +13,7 @@
 
 use cordial_plugins::host::{Plugin, Session};
 use cordial_plugins::protocol::Response;
-use cordial_plugins::{manifest, capability::Capability};
+use cordial_plugins::{capability::Capability, manifest};
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};

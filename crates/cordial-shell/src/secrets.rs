@@ -216,18 +216,11 @@ pub fn configured(fallback_file: &Path) -> Store {
 /// a service that is present but *locked*, which is the ordinary state on a
 /// machine with auto-login — be tested for real rather than described, on a
 /// developer machine whose own keyring must not be locked to find out.
-fn decide(
-    requested: &str,
-    fallback_file: &Path,
-    probe: impl FnOnce() -> Result<(), String>,
-) -> (Store, String) {
+fn decide(requested: &str, fallback_file: &Path, probe: impl FnOnce() -> Result<(), String>) -> (Store, String) {
     match requested {
         "file" => (
             Store::File,
-            format!(
-                "{SETTING}=file: the session is kept in plaintext at {}, by request",
-                fallback_file.display()
-            ),
+            format!("{SETTING}=file: the session is kept in plaintext at {}, by request", fallback_file.display()),
         ),
         "keyring" | "auto" | "" => match probe() {
             Ok(()) => (
@@ -336,12 +329,7 @@ fn snapshot_with(
     request: SnapshotRequest<'_>,
     keyring_read: impl FnOnce(&HashMap<String, String>) -> Result<Option<String>, String>,
 ) -> Option<Vec<u8>> {
-    let file = || {
-        read_bounded(
-            &request.profile_dir.join(request.kind.name()),
-            request.max_bytes,
-        )
-    };
+    let file = || read_bounded(&request.profile_dir.join(request.kind.name()), request.max_bytes);
     match request.store {
         Store::None => None,
         Store::File => match file() {
@@ -370,11 +358,7 @@ pub fn save(store: Store, dir: &Path, kind: Kind, body: &str) -> std::io::Result
         Store::None => Ok(()),
         Store::File => write_private(dir, kind.name(), body),
         Store::Keyring => match ask(
-            Ask::Write {
-                attrs: attributes(dir, kind),
-                label: kind.label(dir),
-                body: encode_keyring(body),
-            },
+            Ask::Write { attrs: attributes(dir, kind), label: kind.label(dir), body: encode_keyring(body) },
             CALL_TIMEOUT,
         ) {
             Ok(_) => Ok(()),

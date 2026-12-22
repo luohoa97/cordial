@@ -158,8 +158,8 @@ pub fn set_enabled(profile_dir: &Path, id: &str, on: bool) -> std::io::Result<()
     }
 
     std::fs::create_dir_all(profile_dir)?;
-    let text = serde_json::to_string_pretty(&map)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    let text =
+        serde_json::to_string_pretty(&map).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
     let tmp = path.with_extension("json.new");
     std::fs::write(&tmp, text)?;
     std::fs::rename(&tmp, &path)
@@ -254,10 +254,7 @@ mod tests {
         set_enabled(&dir, "flag-inspector", false).unwrap();
         assert_ne!(path_in(&dir), grants);
         let still = crate::grants::load(&grants);
-        assert!(
-            still.get("flag-inspector").is_some_and(|c| !c.is_empty()),
-            "disabling must not touch the grants file"
-        );
+        assert!(still.get("flag-inspector").is_some_and(|c| !c.is_empty()), "disabling must not touch the grants file");
     }
 
     #[test]

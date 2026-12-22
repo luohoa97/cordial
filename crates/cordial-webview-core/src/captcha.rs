@@ -50,11 +50,7 @@ impl CaptchaEventKind {
 }
 
 /// A string field that is present, a string, short, and free of control bytes.
-fn bounded<'a>(
-    object: &'a serde_json::Map<String, serde_json::Value>,
-    key: &str,
-    max: usize,
-) -> Option<&'a str> {
+fn bounded<'a>(object: &'a serde_json::Map<String, serde_json::Value>, key: &str, max: usize) -> Option<&'a str> {
     let text = object.get(key)?.as_str()?;
     (text.len() <= max && !text.bytes().any(|b| b < 0x20 || b == 0x7f)).then_some(text)
 }
@@ -145,10 +141,7 @@ mod tests {
     fn other_features_and_other_commands_are_left_alone() {
         assert_eq!(parse_captcha_event(&command("Home", Some("x"))), None);
         // A game launch must keep going to the engine only.
-        assert_eq!(
-            parse_captcha_event(r#"{"requestType":"RequestGameJob","placeId":"1"}"#),
-            None
-        );
+        assert_eq!(parse_captcha_event(r#"{"requestType":"RequestGameJob","placeId":"1"}"#), None);
         let wrong_module = command("CaptchaSuccess", Some("x")).replace("Navigation", "Other");
         assert_eq!(parse_captcha_event(&wrong_module), None);
     }

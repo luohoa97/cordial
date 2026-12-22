@@ -133,12 +133,7 @@ mod tests {
     /// not having it: the others are obviously absent there.
     #[test]
     fn leaving_keeps_nothing() {
-        let mut state = SessionState {
-            place_id: Some(1),
-            user_id: Some(2),
-            joined_at: Some(3),
-            ..Default::default()
-        };
+        let mut state = SessionState { place_id: Some(1), user_id: Some(2), joined_at: Some(3), ..Default::default() };
         state.left();
         assert_eq!(state, SessionState::default());
         assert!(!state.in_game());

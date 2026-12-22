@@ -34,9 +34,8 @@ fn main() -> ExitCode {
     }
     let dir = std::path::PathBuf::from(dir);
     // A real runtime answers in milliseconds; five seconds is "silent".
-    let mut connect = || -> std::io::Result<Link> {
-        Link::unix(cordial_protocol::socket::connect(&dir)?, Duration::from_secs(5))
-    };
+    let mut connect =
+        || -> std::io::Result<Link> { Link::unix(cordial_protocol::socket::connect(&dir)?, Duration::from_secs(5)) };
     let report = run_against_runtime(&mut connect, &opts);
     println!("{report}");
     if report.ok() {
