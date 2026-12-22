@@ -728,8 +728,7 @@ impl JitBox {
         b.raw = unsafe { cg_jit_new(&cfg) };
         rt.stats.jits_created.fetch_add(1, Ordering::Relaxed);
         membarrier_register();
-        // SAFETY: plain libc call.
-        let tid = unsafe { gettid() };
+        let tid = gettid();
         LIVE.lock().unwrap().push(Live { raw: b.raw, shared: b.shared.clone(), tid });
         b
     }
@@ -796,13 +795,11 @@ extern "C" fn on_svc(user: *mut c_void, jit: *mut CgJit, imm: u32) {
     }
     jb.counts.bump(id);
     if TRACE.load(Ordering::Relaxed) {
-        // SAFETY: plain libc call.
         // SAFETY: inside this Jit's own callback.
         let x = |i| unsafe { cg_jit_get_x(jit, i) };
         eprintln!(
             "[svc] {} {} x0={:#x} x1={:#x} x2={:#x} x3={:#x} lr={:#x} from {pc:#x}",
-            // SAFETY: plain libc call.
-            unsafe { gettid() },
+            gettid(),
             entry.name,
             x(0),
             x(1),
@@ -1102,16 +1099,14 @@ impl GuestThread {
         // bionic's TLS_SLOT_THREAD_ID holds the thread's pthread_internal_t.
         // There is none for a guest thread; the host pthread_t is the one
         // identity it has, and it is at least unique and stable.
-        // SAFETY: plain libc call.
-        tls[1] = unsafe { pthread_self() };
+        tls[1] = pthread_self();
         let tpidr = Box::new(tls.as_mut_ptr() as u64);
         let stack = match NEXT_STACK.with(|s| s.take()) {
             Some(StackSpec::Given(a, n)) => Stack::Given(a, n),
             Some(StackSpec::Size(n)) => Stack::Owned(Mapping::stack(n.max(16 << 10))),
             None => Stack::Owned(Mapping::stack(rt.opts.stack_size)),
         };
-        // SAFETY: plain libc calls.
-        let (pthread, tid) = unsafe { (pthread_self(), gettid()) };
+        let (pthread, tid) = (pthread_self(), gettid());
         THREADS.lock().unwrap().push(ThreadInfo {
             pthread,
             tid,
@@ -1123,15 +1118,16 @@ impl GuestThread {
 
 impl Drop for GuestThread {
     fn drop(&mut self) {
-        // SAFETY: plain libc call.
-        let me = unsafe { pthread_self() };
+        let me = pthread_self();
         THREADS.lock().unwrap().retain(|t| t.pthread != me);
     }
 }
 
-extern "C" {
-    fn pthread_self() -> u64;
-    fn gettid() -> i32;
+// SAFETY: libc's own prototypes. The two `safe` ones take no arguments, cannot
+// fail and only read the calling thread's identity.
+unsafe extern "C" {
+    safe fn pthread_self() -> u64;
+    pub(crate) safe fn gettid() -> i32;
     fn syscall(nr: i64, ...) -> i64;
 }
 

@@ -40,7 +40,8 @@ unsafe extern "C" {
         err: *mut c_char,
         n: usize,
     ) -> c_int;
-    fn cordial_take_game_left() -> c_int;
+    /// An atomic exchange on a flag in the C++ shim.
+    safe fn cordial_take_game_left() -> c_int;
 }
 
 /// What the call needs besides the payload, fixed at [`arm`].
@@ -252,8 +253,7 @@ pub fn tick() {
             Err(e) => tracing::warn!(target: "launch", "publishing a deep link to place {place} failed: {e}"),
         }
     }
-    // SAFETY: a plain exchange on a flag in the C++ shim.
-    if unsafe { cordial_take_game_left() } != 0 {
+    if cordial_take_game_left() != 0 {
         left();
     }
 }

@@ -34,7 +34,7 @@ use std::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use crate::jit::{invalidate_everywhere, Fault};
+use crate::jit::{gettid, invalidate_everywhere, Fault};
 
 const PROT_WRITE: u64 = 2;
 const PROT_EXEC: u64 = 4;
@@ -58,7 +58,6 @@ extern "C" {
     #[link_name = "madvise"]
     fn host_madvise(a: *mut c_void, len: usize, advice: c_int) -> c_int;
     fn __errno_location() -> *mut c_int;
-    fn gettid() -> i32;
 }
 
 fn errno() -> c_int {
@@ -118,8 +117,7 @@ fn add(map: &mut BTreeMap<u64, u64>, mut a: u64, mut end: u64) {
 fn invalidate(name: &str, hit: &[(u64, u64)]) -> Result<(), Fault> {
     let done = invalidate_everywhere(hit).map_err(|why| Fault::Unsupported { thunk: name.into(), why })?;
     if trace() && !hit.is_empty() {
-        // SAFETY: plain libc call.
-        let tid = unsafe { gettid() };
+        let tid = gettid();
         eprintln!(
             "[exec] {tid} {name}: dropped {hit:x?} in {} Jits, waited {:?} for {} running",
             done.jits, done.waited, done.running
@@ -129,8 +127,7 @@ fn invalidate(name: &str, hit: &[(u64, u64)]) -> Result<(), Fault> {
 }
 
 fn log(site: u64, what: std::fmt::Arguments) {
-    // SAFETY: plain libc call.
-    let tid = unsafe { gettid() };
+    let tid = gettid();
     eprintln!("[exec] {tid} {what} from {site:#x}");
 }
 
@@ -268,8 +265,7 @@ static ICACHE_SEEN: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn on_icache(op: u32, va: u64) {
     if trace() && !ICACHE_SEEN.swap(true, Ordering::Relaxed) {
-        // SAFETY: plain libc call.
-        let tid = unsafe { gettid() };
+        let tid = gettid();
         eprintln!("[exec] {tid} first instruction cache operation: op {op} va {va:#x}");
     }
 }
