@@ -1,7 +1,9 @@
 //! What Cordial knows about the pointer lock and a camera drag held under it.
 //!
-//! Every value is a field of [`PointerLock`], and the fields are private, so
-//! this file holds every write to them.
+//! The fields of [`PointerLock`] are private, so every write to them is in this file.
+//! They are all written on the thread that pumps the window; the control socket's
+//! thread reads some of them for `pointerlock`. Who touches what:
+//! `docs/analysis/pointer-lock-state.md`.
 
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -15,117 +17,66 @@ pub(super) static LOCK: PointerLock = PointerLock::new();
 pub(super) struct PointerLock {
     /// Whether the compositor has answered a lock request with `locked`.
     ///
-    /// Distinct from "Cordial asked for one", which is `locked_pointer` being
-    /// non-null. Activation is the compositor's decision — the surface has to have
-    /// pointer focus and the compositor may decline entirely — so treating the
-    /// request as the fact is how a client ends up feeding a camera relative motion
-    /// that is never going to arrive.
+    /// Not the same as `requested`: the compositor may decline, and then says nothing.
+    /// Treating the request as the fact would wait for relative motion that never
+    /// comes.
     active: AtomicBool,
-    /// Whether a `zwp_locked_pointer_v1` currently exists, as opposed to whether
-    /// the compositor has confirmed it.
+    /// Whether Cordial has asked for the lock and not given it back.
     ///
-    /// **These are two states and conflating them cost a whole test run.** The
-    /// object is created the moment Cordial asks; `POINTER_LOCK_ACTIVE` is set only
-    /// when the compositor sends `locked`, and it may never send it -- the protocol
-    /// gives it no way to refuse, so silence is the refusal. A headless nested sway
-    /// is silent for every request, so a harness asserting on `POINTER_LOCK_ACTIVE`
-    /// measures the compositor and reports it as a verdict on Cordial's decision,
-    /// which is the broken instrument AGENTS.md opens with.
-    ///
-    /// Everything the lock *decides* -- the Escape toggle, the right-drag latch,
-    /// its timeout -- lands here. What the compositor then does with it is a
-    /// separate fact and is reported separately.
+    /// This is Cordial's decision, and `active` is the compositor's. A headless sway
+    /// never confirms a lock, so a test of Cordial's decisions has to read this one.
     requested: AtomicBool,
-    /// Whether the pointer is currently over the engine's canvas rather than over
-    /// the rest of the window.
+    /// Whether the pointer is over the engine's canvas and not the rest of the window.
     ///
-    /// Cordial's `wl_pointer` is a second pointer object on the seat GDK also has
-    /// one on, so the compositor delivers *every* enter, motion and button to both
-    /// — including the ones aimed at the header bar and the window controls. The
-    /// engine used to own the whole toplevel and there was nothing else for a
-    /// click to mean; now there is. Without this the engine reacts to a click on
-    /// the close button, and the cursor vanishes over the titlebar because
-    /// `hide_pointer` fired for it.
+    /// Cordial's `wl_pointer` shares the seat with GDK's, so it also gets events aimed
+    /// at the header bar. Without this the engine reacts to a click on the close
+    /// button.
     on_canvas: AtomicBool,
-    /// The engine, not a right-button drag, is what holds the pointer lock -- shift
-    /// lock or first person -- and so Cordial keeps the engine's pointer at the
-    /// canvas centre while it is held. Set from `sync_pointer_lock`, read when the
-    /// compositor confirms the lock and when it is released.
+    /// The engine holds the lock (shift lock or first person), not a right-button drag,
+    /// so its pointer is kept at the canvas centre. Only ever set where the toplevel is
+    /// the constrained surface; see `engine_owns_lock`.
     ///
-    /// **Set only where the toplevel is the constrained surface.** The PR that
-    /// added it showed, on Plasma, that leaving shift lock puts the cursor back at
-    /// the canvas centre when the stored position is recentred while the lock is
-    /// held and the hint is committed on release. That is now KWin and Hyprland up
-    /// to 0.56 (see [`constrain_toplevel`]). The recentre-on-release is `INFERRED`
-    /// on Hyprland, because the run that settled the lock did not single that half
-    /// out. On Mutter and sway the subsurface is constrained and the flag is never
-    /// set, which is where [`engine_owns_lock`] is decided and tested.
+    /// That recentring while locked puts the cursor back at the centre on release is
+    /// shown on KWin and `INFERRED` on Hyprland.
     engine_owns: AtomicBool,
-    /// Whether the lock has moved to the surface [`constrain_toplevel`] did not
-    /// start with, and whether any lock has been confirmed this run. Only Hyprland
-    /// sets the first; see [`WaylandWindow::lock_wants_the_other_surface`].
+    /// Whether the lock has moved to the surface `constrain_toplevel` did not start
+    /// with. Only Hyprland sets it; see
+    /// [`WaylandWindow::lock_wants_the_other_surface`](super::WaylandWindow::lock_wants_the_other_surface).
     surface_switched: AtomicBool,
+    /// Whether any lock has been confirmed this run.
     surface_proven: AtomicBool,
-    /// The buttons the Wayland handler last saw held, mirrored out of the window so
-    /// [`pointer_lock_report`] can quote them beside the lock state. A report that
-    /// said "not locked" without saying whether a button was even down would leave
-    /// the reader unable to tell a bug from a test that failed to press anything.
+    /// A copy of `WaylandWindow::pointer_buttons`, for `pointer_lock_report`.
     buttons: AtomicI32,
-    /// Whether the engine already wanted the pointer *before* the right button
-    /// went down, and the two flags that follow from it.
+    /// Whether the engine already wanted the pointer before the right button went down.
     ///
-    /// mocktail's `src/window/window_pointer_capture_owner.cc` records that
-    /// `nativeGetMainWindowIsMouseLockedCenter` starts answering true as soon as
-    /// Roblox sees the right button press, whether or not the box was locked
-    /// before, and works around it this way (Apache-2.0; the state machine is
-    /// adapted, not the code). If that holds, then on release `dragging` goes
-    /// false while `engine_wants` is still true from the drag itself,
-    /// `sync_pointer_lock` reads that as first person, and the pointer stays
-    /// captured after an ordinary camera drag.
-    ///
-    /// **It did not reproduce here, and that is measured rather than assumed.**
-    /// On engine 2.736.0.1408, in a joined experience in third person, holding the
-    /// right button left `pointerlock` reading `engine=false` for the whole drag
-    /// and after it. One build, one game, one camera state -- so this is not a
-    /// refutation of mocktail's note, which may be about a different build or a
-    /// game that sets `MouseBehavior` itself. It does mean the bookkeeping below
-    /// is defending against something nothing here has yet seen happen.
-    ///
-    /// It is kept rather than deleted because it costs nothing when the engine
-    /// does not do this -- the latch only engages on a false-to-true crossing
-    /// across a drag, which never occurred in that session -- and because it has a
-    /// timeout, so the failure mode if the premise is wrong is a second of delay
-    /// and a printed line, not a dead camera. Measured in the same session: a
-    /// right drag *inside* first person left `awaiting_drag_unlock` false and
-    /// `requested` true throughout, so it does not disturb a real lock either.
+    /// mocktail's `src/window/window_pointer_capture_owner.cc` records that the engine
+    /// starts asking as soon as it sees the right button, so its `true` outlives the
+    /// drag and would keep the pointer captured. The state machine in `right_pressed`,
+    /// `right_released` and `ignores_engine` is adapted from it (Apache-2.0; the state
+    /// machine, not the code). The premise did not reproduce in the one session that
+    /// looked for it; ADR-080 says why it is kept.
     wanted_before_drag: AtomicBool,
-    /// Shift pressed during a right drag engages shift lock, which is a real
-    /// lock that must survive the release the drag does not.
+    /// Shift went down during a right drag. That engages shift lock, which must survive
+    /// the button coming up.
     shift_in_drag: AtomicBool,
-    /// Set on a right-button release that was *only* a drag. While it is set
-    /// the engine's own answer is disregarded, until it reads false once and
-    /// proves the drag's true has expired.
+    /// Set when a right drag that was only a drag ends. The engine's answer is
+    /// disregarded until it reads false once.
     awaiting_engine_unlock: AtomicBool,
-    /// `now_ms` when `await_engine_unlock_after_right_drag` was set, or 0.
+    /// `now_ms` when `awaiting_engine_unlock` was set, or 0.
     ///
-    /// **The latch needs a way out, and this is it.** Disregarding the
-    /// engine's answer is only sound while the answer is a leftover from the
-    /// drag, and that expires as soon as Roblox processes the button-up --
-    /// a frame or two. If it has not expired after a second, the premise is
-    /// wrong for this case: the player entered first person *during* the drag,
-    /// say by scrolling in, so the engine means it. Holding the latch then
-    /// would kill the camera for good with nothing on screen to explain it,
-    /// which is the same shape as the Escape latch this release just removed.
+    /// The way out of the latch. An answer still true a second later is no leftover:
+    /// the player entered first person during the drag. Without this the camera would
+    /// stay dead.
     latch_since_ms: AtomicI64,
     hold: Mutex<DragHold>,
-    /// Whether a second, version-5 `wl_pointer` exists to receive frames. Cordial's
-    /// own pointer is version 1, which the compositor sends no frames to.
+    /// Whether a second, version-5 `wl_pointer` exists to receive frames. Cordial's own
+    /// is version 1, which gets none.
     frame_watch: AtomicBool,
-    /// Events the frame-watching pointer, and the relative-pointer object, have
-    /// delivered since the last `wl_pointer.frame`. Zero at a frame means the frame
-    /// closed something the pointer was not allowed to report.
+    /// Events delivered by the frame-watching pointer and the relative pointer since
+    /// the last `wl_pointer.frame`. Zero at a frame means it closed something the
+    /// pointer was not allowed to report.
     events_since_frame: AtomicU32,
-    /// `now_ms` of the last event counted into [`EVENTS_SINCE_FRAME`].
+    /// `now_ms` of the last event counted into `events_since_frame`.
     last_counted_event_ms: AtomicI64,
 }
 
@@ -202,7 +153,7 @@ impl PointerLock {
         self.hold.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// [`pointer_event_is_the_engines`] for the state as it is now.
+    /// [`pointer_event_is_the_engines`], for the state as it is now.
     pub(super) fn owns_pointer(&self) -> bool {
         pointer_event_is_the_engines(self.on_canvas(), self.active())
     }
@@ -275,10 +226,6 @@ impl PointerLock {
     /// The right button came up. The engine is asked only when shift went down
     /// during the drag.
     pub(super) fn right_released(&self, engine_wants: impl FnOnce() -> bool, now_ms: impl FnOnce() -> i64) {
-        // Shift pressed mid-drag engages shift lock, which is a real
-        // lock and outlives the drag; without this the release would
-        // discard it and the camera would come unstuck a moment after
-        // the player asked for it to stick.
         let shift_locked = self.shift_in_drag() && engine_wants();
         let survives = self.wanted_before_drag() || shift_locked;
         self.awaiting_engine_unlock.store(!survives, Ordering::Release);
@@ -314,14 +261,8 @@ impl PointerLock {
     /// disregarded.
     pub(super) fn ignores_engine(&self, now_ms: impl FnOnce() -> i64) -> bool {
         let mut ignoring = self.awaiting_engine_unlock();
-        // **A latch that never lifts has to say so and let go.** See
-        // `right_drag_latch_since`: a leftover `true` expires within a frame or
-        // two of the button coming up, so one still standing a second later is
-        // not a leftover -- it is the engine meaning it, and Cordial is now the
-        // thing holding the camera down. Reported rather than merely fixed
-        // because a silent self-correction is indistinguishable from the bug
-        // it corrects: the camera comes back late, nobody knows why, and the
-        // next person to see it has nothing to search for.
+        // Logged, because the camera coming back a second late has no other explanation
+        // on screen.
         if ignoring {
             let since = self.latch_since_ms.load(Ordering::Relaxed);
             if since != 0 && now_ms().saturating_sub(since) > 1_000 {

@@ -33,7 +33,7 @@ use super::touch::TOUCHSCREEN_REPORTED;
 /// engine is watching this one call landing, not the camera actually turning.
 ///
 /// **Why a real position matters.** The dex declares this native as an
-/// absolute position plus a delta, and `MOUSE_LAST` is the last position a
+/// absolute position plus a delta, and `MOUSE_MOTION` has the last position a
 /// genuine pointer event reported — reusing it, with a (0, 0) delta, tells the
 /// engine truthfully where the pointer already is and that it has not moved,
 /// which is honest in both halves. Inventing a position (window centre, say)

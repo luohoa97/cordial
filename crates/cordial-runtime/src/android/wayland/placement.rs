@@ -339,7 +339,7 @@ impl WaylandWindow {
         // setter returns immediately when the flag has not changed.
         self.host.0.set_dialog_up(true);
         // A `relative_motion` sample can already be sitting in
-        // `PENDING_UNLOCKED_DELTA`, waiting for the `wl_pointer.motion` that
+        // `MOUSE_MOTION`, waiting for the `wl_pointer.motion` that
         // drains it, at the exact moment this runs -- this is invoked from a
         // GTK-thread closure answering the engine's own `openWindow`
         // (`load.rs`), asynchronous to whatever the pointer was doing.
