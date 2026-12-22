@@ -8,15 +8,15 @@
 //!
 //! **The lock that makes "one instance per profile" true is not here.** It was,
 //! in a `Lock`/`acquire` pair that read almost identically to
-//! `cordial_shell::profile`'s and that nothing ever called: `cordial-run` used
+//! `cordial_host_core::profile`'s and that nothing ever called: `cordial-run` used
 //! this module for `set_active` and `active` and took no lock at all, so four
 //! `--profile CordialTest` engines ran at once on 2026-08-22 and not one was
 //! refused. Deleting the copy rather than wiring it up was the fix, because the
-//! shell's version already carries the two things the client needs and this one
+//! other version already carries the two things the client needs and this one
 //! never grew — holder detection for the refusal message, and
 //! `Claim::hand_to`'s descriptor inheritance, without which a shell-launched
 //! client would be refused its own profile by its own lock. `main` in
-//! `bin/load/` now calls `cordial_shell::profile::claim_for_instance` before
+//! `bin/load/` now calls `cordial_host_core::profile::claim_for_instance` before
 //! anything touches the directory. This module still decides *which* directory
 //! that is.
 //!
@@ -54,10 +54,10 @@ use std::sync::OnceLock;
 ///
 /// One implementation, in the shell, rather than the same environment walk
 /// written twice. The client claims its profile through
-/// `cordial_shell::profile`, so a second copy of this that drifted by a
+/// `cordial_host_core::profile`, so a second copy of this that drifted by a
 /// character would lock one directory and write to another.
 pub fn root() -> PathBuf {
-    cordial_shell::profile::root()
+    cordial_host_core::profile::root()
 }
 
 /// The profile an instance runs when it was told nothing else.
@@ -70,7 +70,7 @@ pub const DEFAULT_NAME: &str = "default";
 ///
 /// One process runs one profile for its whole life — that is ADR-012's
 /// definition of an instance, and the `flock`
-/// `cordial_shell::profile::claim_for_instance` takes in `main` is what makes
+/// `cordial_host_core::profile::claim_for_instance` takes in `main` is what makes
 /// it true rather than a convention — so this is a fact about the process and
 /// is recorded once as one.
 static ACTIVE: OnceLock<PathBuf> = OnceLock::new();
@@ -121,7 +121,7 @@ pub fn active() -> PathBuf {
     ACTIVE.get().cloned().unwrap_or_else(|| root().join(DEFAULT_NAME))
 }
 
-pub use cordial_shell::profile::Build;
+pub use cordial_host_core::profile::Build;
 
 static BUILD: OnceLock<Build> = OnceLock::new();
 
@@ -142,7 +142,7 @@ pub fn build() -> Build {
 /// Everything that is the account -- the lock, the saved sign-in, flags,
 /// grants, the control sockets -- stays on [`active`].
 pub fn engine_root() -> PathBuf {
-    cordial_shell::profile::engine_root(&active(), build())
+    cordial_host_core::profile::engine_root(&active(), build())
 }
 
 /// The engine's `files`/`cache` root: `CORDIAL_FILES_DIR` if somebody set it,
@@ -162,11 +162,11 @@ pub fn engine_data() -> PathBuf {
 ///
 /// The rule itself lives with the lock that enforces the directory it protects.
 pub fn is_valid_name(name: &str) -> bool {
-    cordial_shell::profile::is_valid_name(name)
+    cordial_host_core::profile::is_valid_name(name)
 }
 
 pub fn dir(name: &str) -> Result<PathBuf, String> {
-    cordial_shell::profile::dir(name)
+    cordial_host_core::profile::dir(name)
 }
 
 /// Make a profile directory readable only by its owner.
@@ -226,7 +226,7 @@ fn restrict_to_owner(path: &Path) {
 /// Runs only when the old path exists and the new one does not, so it cannot
 /// clobber a profile someone has already used.
 ///
-/// **Not delegated to `cordial_shell::profile`'s copy, unlike everything else
+/// **Not delegated to `cordial_host_core::profile`'s copy, unlike everything else
 /// in this module, and the reason is not obvious enough to leave unwritten.**
 /// The shell's version defers the rename while any `cordial-run` is up, because
 /// a rename can land underneath a live engine holding paths inside the old
@@ -276,7 +276,7 @@ pub fn migrate_legacy_layout() -> Option<PathBuf> {
 
 /// Profiles that exist, for the launcher's switcher.
 pub fn list() -> Vec<String> {
-    cordial_shell::profile::list()
+    cordial_host_core::profile::list()
 }
 
 #[cfg(test)]
@@ -301,7 +301,7 @@ mod tests {
     }
 
     // The lock's own tests — refusal, inheritance across `exec`, release on
-    // exit — live with the lock, in `cordial_shell::profile`. They used to be
+    // exit — live with the lock, in `cordial_host_core::profile`. They used to be
     // duplicated here against a duplicate implementation that no caller
     // reached, which is how this module came to pass its tests while
     // `cordial-run` took no lock at all.

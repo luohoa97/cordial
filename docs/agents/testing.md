@@ -76,7 +76,7 @@ minutes later.
 
 The window title is `Cordial <version> (<commit>)` -- the version from
 `Cargo.toml` and the commit from `git rev-parse --short=9`, stamped at compile
-time by `crates/cordial-shell/build.rs`. A release reads `Cordial 0.11.0
+time by `crates/cordial-host-core/build.rs`. A release reads `Cordial 0.11.0
 (0fdbb4425)`; a build from a source drop with no git reads `Cordial 0.11.0`.
 
 **This used to be `git describe --tags --always --dirty`, and that was wrong.**
@@ -87,7 +87,7 @@ User-Agent `cordial-update` builds from `CARGO_PKG_VERSION`. Two numbers that
 can disagree eventually do. `Cargo.toml` is the version, it compares as semver,
 and it survives a tarball, an AUR source package and the Flatpak's `type: dir`
 source -- none of which has a usable `.git`. See
-`crates/cordial-shell/src/version.rs`; a CI gate refuses a tag that disagrees
+`crates/cordial-host-core/src/version.rs`; a CI gate refuses a tag that disagrees
 with the manifest.
 
 **`-dirty` on the commit means the binary was built from a tree with

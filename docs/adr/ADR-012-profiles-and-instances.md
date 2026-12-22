@@ -86,7 +86,7 @@ is what made the separate data root read as belt-and-braces when it was in fact
 the only thing standing between two agents and each other's Roblox storage.
 
 **Fixed by giving the client the other end of the same lock, not a second
-lock.** `cordial_shell::profile::claim_for_instance` is what `cordial-run` calls
+lock.** `cordial_host_core::profile::claim_for_instance` is what `cordial-run` calls
 now, before anything reads or writes the profile:
 
 - handed a descriptor by a launcher, it **adopts** it — verifying against
@@ -291,7 +291,7 @@ runs on one computer. The API reached is identical; only the client differs.
 constraint, and it is the owner's: *users cannot play Roblox if they have not
 unlocked their keyring*. Losing the stored session must degrade to "sign in
 again" and never to "the client will not start", and never to a dialog standing
-between somebody and the game. So `crates/cordial-shell/src/secrets.rs`, shared
+between somebody and the game. So `crates/cordial-host-core/src/secrets.rs`, shared
 with the runtime through its existing `secrets` module:
 
 - reads the default collection's `Locked` property and **never calls `Unlock`**.

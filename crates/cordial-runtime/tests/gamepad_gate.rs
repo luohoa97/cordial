@@ -186,7 +186,7 @@ fn poll_child_hook() {
         return;
     }
     // What `cordial-run` does first; without it every line below is dropped.
-    cordial_shell::logging::init(false);
+    cordial_log::init(false);
     // `poll()` returns before the probe unless the gate is armed -- which is the
     // property the first test in this file exists to protect, so arming it here
     // is deliberate rather than a workaround.

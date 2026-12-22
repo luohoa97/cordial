@@ -5,7 +5,7 @@
 # **This is not where the window title's version comes from, and this comment
 # used to say it was.** It claimed AGENTS.md named `git describe --tags
 # --always --dirty` as the source for both; the title's version is
-# `Cargo.toml`'s and has been since crates/cordial-shell/build.rs stopped
+# `Cargo.toml`'s and has been since crates/cordial-host-core/build.rs stopped
 # computing one. What that build script still takes from here is
 # `CORDIAL_GIT_SHA`, the provenance half, which the three native package
 # scripts export from CORDIAL_SHORTHASH below.

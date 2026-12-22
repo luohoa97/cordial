@@ -394,7 +394,7 @@ impl WaylandWindow {
     /// Called on every edge (an editor or dialog appearing or leaving) and on
     /// every pump tick, because arming, waiting and retrying are spread over
     /// ticks rather than blocking one. The decision itself is
-    /// [`cordial_shell::stacking_gate::Gate`], which has the tests; this is
+    /// [`cordial_host_core::stacking_gate::Gate`], which has the tests; this is
     /// the part that touches GTK and the wire.
     ///
     /// **Why not lower first and repair afterwards, or keep the window
@@ -404,7 +404,7 @@ impl WaylandWindow {
     /// *the game staying visible*, with an editor that does not appear, which
     /// is a smaller fault than a screen that is grey until the box blurs.
     pub(super) fn reconcile_stacking(&self) {
-        use cordial_shell::stacking_gate::Step;
+        use cordial_host_core::stacking_gate::Step;
         let want_below =
             self.text_overlay_visible.load(Ordering::SeqCst) || self.open_web_view_dialogs.load(Ordering::SeqCst) > 0;
         let mut gate = self.stacking_gate.lock().unwrap_or_else(|e| e.into_inner());
@@ -445,7 +445,7 @@ impl WaylandWindow {
                     tracing::warn!(
                         target: "wayland",
                         "GTK committed no frame within {} ms of being asked (attempt {attempt}; {report}); the canvas stays above the window so the game stays visible, and the editor cannot be seen until GTK presents. GSK_RENDERER=cairo takes GTK off the GL path if that is the cause",
-                        cordial_shell::stacking_gate::CONFIRM_TIMEOUT.as_millis(),
+                        cordial_host_core::stacking_gate::CONFIRM_TIMEOUT.as_millis(),
                     );
                 }
             }
@@ -679,22 +679,22 @@ static TITLE_BAR_PENDING: AtomicBool = AtomicBool::new(false);
 /// Ask for a different title bar on the game window (ADR-044). Takes effect on
 /// the pump's next turn, which is at most a few tens of milliseconds away; a
 /// request made before the window exists is applied when it first pumps.
-pub fn set_title_bar(choice: cordial_shell::title_bar::TitleBar) {
+pub fn set_title_bar(choice: cordial_host_core::title_bar::TitleBar) {
     TITLE_BAR.store(choice.index() as u8, Ordering::Relaxed);
     TITLE_BAR_PENDING.store(true, Ordering::Relaxed);
 }
 
 /// The title bar in force, for the live `get` reply: the last one asked for, or
 /// the launch environment's if none has been.
-pub fn current_title_bar() -> cordial_shell::title_bar::TitleBar {
+pub fn current_title_bar() -> cordial_host_core::title_bar::TitleBar {
     match TITLE_BAR.load(Ordering::Relaxed) {
-        TITLE_BAR_UNSET => cordial_shell::title_bar::TitleBar::from_env(),
-        v => cordial_shell::title_bar::TitleBar::from_index(u32::from(v)),
+        TITLE_BAR_UNSET => cordial_host_core::title_bar::TitleBar::from_env(),
+        v => cordial_host_core::title_bar::TitleBar::from_index(u32::from(v)),
     }
 }
 
 /// The change the pump has yet to apply, taken so it is applied once.
-pub(crate) fn take_pending_title_bar() -> Option<cordial_shell::title_bar::TitleBar> {
+pub(crate) fn take_pending_title_bar() -> Option<cordial_host_core::title_bar::TitleBar> {
     TITLE_BAR_PENDING.swap(false, Ordering::Relaxed).then(current_title_bar)
 }
 

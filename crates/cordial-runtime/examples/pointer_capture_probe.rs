@@ -39,7 +39,7 @@
 fn main() {
     // The lock's trace goes through the client's subscriber; without it
     // `CORDIAL_LOG` reads nothing here.
-    cordial_shell::logging::init(true);
+    cordial_log::init(true);
     let seconds: u64 = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(8);
 
     println!(

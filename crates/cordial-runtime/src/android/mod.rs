@@ -131,7 +131,7 @@ pub fn backend() -> Backend {
         let forced = std::env::var_os("CORDIAL_X11").is_some();
         let b = if forced {
             Backend::X11
-        } else if cordial_shell::gamescope::wayland_usable_here() {
+        } else if cordial_host_core::gamescope::wayland_usable_here() {
             Backend::Wayland
         } else {
             Backend::X11
@@ -143,7 +143,7 @@ pub fn backend() -> Backend {
             Backend::X11 if forced => {
                 tracing::info!(target: "display", "display backend: X11 (forced by CORDIAL_X11; web views cannot be attached on this backend)")
             }
-            Backend::X11 if cordial_shell::gamescope::inside_here() => tracing::info!(
+            Backend::X11 if cordial_host_core::gamescope::inside_here() => tracing::info!(
                 target: "display",
                 "display backend: X11 (inside gamescope, whose Wayland server cannot host the engine's surface; web views cannot be attached on this backend)"
             ),

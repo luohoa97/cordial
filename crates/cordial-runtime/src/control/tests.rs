@@ -1,5 +1,5 @@
 //! The server against the crate's conformance harness, against the launcher's
-//! own client (`cordial_shell::runtime_session`), and against a launcher that
+//! own client (`cordial_runtime_link`), and against a launcher that
 //! behaves badly.
 //!
 //! The backend is a fake: applying a real setting stores to this test process's
@@ -11,7 +11,7 @@ use super::*;
 use cordial_protocol::conformance::{run_against_runtime, Link as ConfLink, Outcome, RuntimeOpts};
 use cordial_protocol::msg::names;
 use cordial_protocol::{decode_line, Code, Frame, LineReader, Next, Reply};
-use cordial_shell::runtime_session::{Link, OpenError, OpenOptions};
+use cordial_runtime_link::{Link, OpenError, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicUsize;

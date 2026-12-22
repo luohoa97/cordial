@@ -60,7 +60,7 @@ which is every profile that exists today, is unaffected.
 
 The check runs the configured command and reads its exit status, and nothing
 else. Cordial never brings a tunnel up or down — see the amendment above and
-`crates/cordial-shell/src/network.rs` for why
+`crates/cordial-host-core/src/network.rs` for why
 deciding when to connect is left to whoever is running Cordial rather than
 folded into a launch button.
 

@@ -12,7 +12,7 @@
 // **Not in place.** The first version of this patched the submodules' own
 // working trees, as the script had. Every build then left
 // `third_party/dynarmic` and `third_party/mcpelauncher-linker` modified, and
-// crates/cordial-shell/build.rs stamps `-dirty` on any tree whose `git status`
+// crates/cordial-host-core/build.rs stamps `-dirty` on any tree whose `git status`
 // is non-empty, so every x86-64 build from a clean checkout would have called
 // itself dirty -- the provenance AGENTS.md relies on, lost to the build's own
 // bookkeeping. So the overlay is a directory under OUT_DIR mirroring the

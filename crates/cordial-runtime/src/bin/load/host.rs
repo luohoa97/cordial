@@ -11,7 +11,7 @@ use crate::args::Options;
 /// Declared in release order for the launches refused after taking them.
 pub(crate) struct Held {
     _build: Option<std::fs::File>,
-    _profile: cordial_shell::profile::Claim,
+    _profile: cordial_host_core::profile::Claim,
 }
 
 impl Held {
@@ -46,7 +46,7 @@ pub(crate) fn prepare(opt: &mut Options) -> Result<(), ExitCode> {
     // settings Cordial fetches itself. `cordial-shell` makes the same check before it
     // starts this process; it is here too because `cordial-run` is supported on its
     // own, and a `vpn-required` profile must mean the same there.
-    if let Err(refusal) = cordial_shell::network::ensure_launchable(&cordial_runtime::profile::active()) {
+    if let Err(refusal) = cordial_host_core::network::ensure_launchable(&cordial_runtime::profile::active()) {
         tracing::error!(target: "cordial", "{refusal}");
         return Err(ExitCode::FAILURE);
     }
@@ -92,7 +92,7 @@ pub(crate) fn prepare(opt: &mut Options) -> Result<(), ExitCode> {
     // Held the profile's lock since `claim_profile` above, and nothing has
     // opened engine storage yet: the one moment a move of it is safe.
     if cordial_runtime::profile::build() == cordial_runtime::profile::Build::Quest {
-        match cordial_shell::profile::migrate_quest_storage(&cordial_runtime::profile::active()) {
+        match cordial_host_core::profile::migrate_quest_storage(&cordial_runtime::profile::active()) {
             Ok(true) => {
                 tracing::info!(target: "profile", "moved this profile's earlier Quest storage into quest/ (ADR-053)")
             }
@@ -330,9 +330,9 @@ pub(crate) fn engine_version(lib_dir: &str) -> Option<String> {
 ///
 /// `claim_for_instance` rather than `acquire`: the shell passes its own claim down, and
 /// a client that always took the lock would be refused by the one it had inherited.
-fn claim_profile(opt: &Options) -> Result<cordial_shell::profile::Claim, String> {
+fn claim_profile(opt: &Options) -> Result<cordial_host_core::profile::Claim, String> {
     let name = opt.profile.as_deref().unwrap_or(cordial_runtime::profile::DEFAULT_NAME);
-    match cordial_shell::profile::claim_for_instance(name) {
+    match cordial_host_core::profile::claim_for_instance(name) {
         Ok(claim) => Ok(claim),
         Err(e) => Err(match e.advice() {
             // Reads as a refusal and not as a crash, with what to do about it.

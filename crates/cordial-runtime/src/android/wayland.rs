@@ -389,7 +389,7 @@ pub struct WaylandWindow {
     open_web_view_dialogs: AtomicI32,
     text_overlay_visible: AtomicBool,
     /// Whether the canvas may be lowered yet. See [`WaylandWindow::reconcile_stacking`].
-    stacking_gate: Mutex<cordial_shell::stacking_gate::Gate>,
+    stacking_gate: Mutex<cordial_host_core::stacking_gate::Gate>,
     /// Whether the compositor has `wp_presentation`, so GDK's frame timings can
     /// say a frame reached the screen.
     presentation_reported: bool,

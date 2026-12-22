@@ -15,8 +15,8 @@
 //! copy and delete its own. That is what happened, on 2026-08-22, and for a
 //! sharper reason than tidiness: the runtime's copy was never called, so
 //! `cordial-run --profile X` took no lock at all and four of them ran at once
-//! against one profile without a single refusal. `cordial-runtime` already
-//! depends on this crate for `host_window`, so the client reaches
+//! against one profile without a single refusal. `cordial-runtime` depends on
+//! this crate, so the client reaches
 //! [`claim_for_instance`] here rather than reimplementing it. The duplicate is
 //! gone rather than merely deprecated, because the pair that drifted was two
 //! locks guarding a credential and the drift was total.
@@ -1149,8 +1149,8 @@ mod tests {
     /// tests in parallel threads of one process, so two tests pointing it at
     /// different scratch directories will interleave and read each other's.
     /// Same local-per-file pattern `install.rs` and `profile_switcher.rs`
-    /// already use for this crate's binary; this module's tests are compiled
-    /// into the library's own separate test binary, so this mutex only has
+    /// already use in `cordial-shell`'s binary; this module's tests are compiled
+    /// into `cordial-host-core`'s own test binary, so this mutex only has
     /// to cover this file's own tests, not theirs.
     static ENV: Mutex<()> = Mutex::new(());
 

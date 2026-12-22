@@ -457,7 +457,7 @@ The bursts of `status:429` on `voice.roblox.com/v1/settings` (33 at once) and
 repeated clicking; a single click in a clean run produced neither, so they
 look like a consequence rather than the cause. The one route left to the
 voice settings responses is intercepting the engine's own HTTPS: curl reads
-`HTTPS_PROXY` through the host `getenv` (`crates/cordial-shell/src/network.rs`)
+`HTTPS_PROXY` through the host `getenv` (`crates/cordial-host-core/src/network.rs`)
 and trusts the extracted `assets/ssl/cacert.pem`, so a local proxy whose CA is
 appended to that file should see them. That has not been tried.
 

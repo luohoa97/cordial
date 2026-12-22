@@ -1141,7 +1141,7 @@ the user — which is precisely what `0600` permits.
 
 `org.freedesktop.secrets` is the interface; `gnome-keyring-daemon` implements it
 on GNOME, KWallet and KeePassXC elsewhere, and libsecret is one client for it.
-`crates/cordial-shell/src/secrets.rs` and its submodules speak the interface over
+`crates/cordial-host-core/src/secrets.rs` and its submodules speak the interface over
 `zbus`. The runtime reexports this shared backend through its existing `secrets`
 module, so account routing and the running client use the same storage format.
 
