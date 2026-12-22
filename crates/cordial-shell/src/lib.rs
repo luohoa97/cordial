@@ -1,7 +1,7 @@
 //! What the shell has that is not only the shell's.
 //!
 //! `cordial-shell` is a binary — see `main.rs` — and everything about the
-//! chooser, settings and shell configuration stays inside it. The library half
+//! landing page, settings and shell configuration stays inside it. The library half
 //! is what `--doctor` and the tests reach.
 //!
 //! What the runtime needs too is in crates of its own, so that `cordial-run`

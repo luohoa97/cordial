@@ -11,7 +11,7 @@ No browser extension is required. Sign into each account in its Cordial profile
 once so its identity and session are saved.
 
 If lookup fails, no saved profile matches, or several profiles hold that account,
-the launcher opens with the link waiting. Choose a profile and press Roblox. A profile
+the launcher opens with the link waiting. Choose a profile and press Play. A profile
 already running uses the existing busy-profile dialog; routing does not close it.
 Launch errors also open the launcher so their recovery controls remain reachable.
 A locked or unavailable keyring in explicit `keyring` mode retains manual

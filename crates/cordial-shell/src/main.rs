@@ -1,7 +1,7 @@
 //! `cordial-shell` — the core shell binary.
 //!
 //! [ADR-002](../../../docs/adr/ADR-002-core-shell-and-ui-handoff.md) draws the
-//! line: core owns a window, the chooser that paints at T1, and a settings
+//! line: core owns a window, the page that paints at T1, and a settings
 //! fallback; richer surfaces belong to the UI plugin that takes over at T3.
 //! This binary does not link the engine or the runtime. See `window.rs` for the
 //! seam where the engine's Wayland surface would be embedded.
@@ -18,7 +18,6 @@
 #![allow(unsafe_code)]
 
 mod browser_account;
-mod chooser;
 mod cli;
 mod crash;
 mod deep_link;
@@ -26,8 +25,10 @@ mod diagnostics;
 mod doctor_run;
 mod download_progress;
 mod flag_import;
+mod game_search;
 mod install;
 mod instructions;
+mod landing;
 mod launch;
 mod launch_wrapper;
 mod live;

@@ -10,7 +10,7 @@
 //! no space from the body, where a row above Launch made the launcher read as a
 //! form. GNOME's HIG has no page for a profile switcher, so that it is the right
 //! call is `INFERRED`. What needs saying about the chosen profile (not created,
-//! held elsewhere, pinned per ADR-033) is a caption under the Launch button.
+//! held elsewhere, pinned per ADR-033) is a caption under the version lines.
 //!
 //! In the shell and not the client because a running client cannot change
 //! profile: `cordial_runtime::profile::set_active` refuses a second directory,
@@ -126,7 +126,7 @@ fn offered() -> Vec<String> {
     profile::list()
 }
 
-/// What the caption under the Launch button says about the profile.
+/// What the caption under the version lines says about the profile.
 ///
 /// A free profile says nothing, so that a line appearing at all means something
 /// is worth reading. `None` is a profile with no directory yet, deliberately not
@@ -178,7 +178,7 @@ fn menu_label(text: &str) -> String {
 /// What a profile's menu item says, and whether choosing it is allowed.
 ///
 /// A busy profile stays choosable and says so, for the reason it always has:
-/// pressing Roblox on it raises the dialog that offers to close the client
+/// pressing Play on it raises the dialog that offers to close the client
 /// holding it, which is the only way to clear a stray client from inside
 /// Cordial. An unusable one is not, because nothing can fix it from here.
 fn item_text(name: &str, availability: &Availability) -> (String, bool) {
@@ -208,7 +208,7 @@ struct Switcher {
     /// Disabled when there is no profile on disk to delete, which is the state
     /// of a fresh install.
     delete: gio::SimpleAction,
-    /// Under the Launch button. Empty, and hidden, in the ordinary case.
+    /// Under the version lines. Empty, and hidden, in the ordinary case.
     note: gtk::Label,
 }
 
@@ -291,7 +291,7 @@ impl Switcher {
 }
 
 /// ADR-033 says a pinned profile "says so in the launcher", and the caption under
-/// the Launch button is the launcher's only line about the profile. A pin is the
+/// the version lines is the launcher's only line about the profile. A pin is the
 /// one setting that stops Roblox updates reaching somebody, so it is shown even
 /// in the ordinary case that otherwise says nothing.
 fn with_pin(base: String, pin: Option<&str>) -> String {
@@ -721,7 +721,7 @@ mod tests {
     #[test]
     fn the_cases_that_change_what_the_button_does_all_still_say_so() {
         // Dropping the definition must not drop the three that are worth
-        // reading. Each of these changes what pressing Roblox will do.
+        // reading. Each of these changes what pressing Play will do.
         assert!(subtitle("alt", None).contains("will be created"), "an uncreated profile has to say so");
         // No longer asserts "refused": the row does not promise that any more,
         // because the button is live for a busy profile on purpose and the
