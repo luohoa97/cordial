@@ -193,7 +193,7 @@ impl ThrottleWhen {
 /// accelerate in roblox ui. It doesn't", `relative_pointer_motion` now feeds
 /// the unlocked cursor from `zwp_relative_pointer_v1`'s own accelerated pair
 /// rather than from the arithmetic difference of two absolute positions --
-/// see that function and `input.rs`'s `resolve_mouse_delta`. An unaccelerated
+/// see that function and `input/mouse.rs`'s `resolve_mouse_delta`. An unaccelerated
 /// *cursor* is therefore possible now, the same way the camera's is: the
 /// unaccelerated pair is sitting right there in the same event. It is
 /// deliberately not offered here anyway: nobody asked for a cursor that

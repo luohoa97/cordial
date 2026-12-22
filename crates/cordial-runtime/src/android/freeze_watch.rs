@@ -29,7 +29,7 @@ const STALL_SECS: u32 = 5;
 
 /// Nothing is reported this soon after the pump starts, when the loop is
 /// legitimately busy loading for tens of seconds. The same allowance as
-/// `input::pump_gap_is_a_stall`. A stall that began earlier is reported once
+/// `input::trace::pump_gap_is_a_stall`. A stall that began earlier is reported once
 /// this has passed, if it is still going. The signed-in startup freeze (#92) is the
 /// launcher's to recognise and restart, and it does so well inside this.
 const STARTUP_SECS: u32 = 60;

@@ -859,8 +859,8 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                     //
                     // Every other call site for it is a reaction to something
                     // that only happens later -- an X11 Expose, a resize, a
-                    // text edit, a clipboard paste (`input.rs:284` and its
-                    // callers). A client that is launched and left alone
+                    // text edit, a clipboard paste (`input::deliver_surface_redraw`
+                    // and its callers). A client that is launched and left alone
                     // therefore never sends one at all, and mocktail's attested
                     // bring-up ends with exactly this call before the engine
                     // reaches steady rendering
@@ -902,7 +902,7 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                     "ping-off" => motion_ping = false,
                     // `key-on`/`key-off` — a single down/up transition each,
                     // matching a held movement key exactly as Wayland delivers
-                    // one today: `keyboard_repeat_info` in `wayland.rs` is a
+                    // one today: `keyboard_repeat_info` in `wayland/keyboard.rs` is a
                     // documented no-op, so a key held between the two script
                     // lines produces exactly one `deliver_key`/`pass_key_event`
                     // call on the way down and one on the way up, with nothing

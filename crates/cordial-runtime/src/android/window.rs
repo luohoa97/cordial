@@ -795,7 +795,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
 /// Pulled out of `sync_pointer_lock` so the three independent reasons to want
 /// the lock — the engine's own request, a camera-button drag, and the forced
 /// override — are unit-testable without a live X server, the same reason
-/// [`is_final_expose`] and `input.rs`'s
+/// [`is_final_expose`] and `input`'s
 /// `resolve_mouse_delta`/`touchscreen_reported` take their inputs as plain
 /// values rather than reading global state themselves.
 ///
@@ -873,7 +873,7 @@ impl HostWindow {
     /// button released mid-drain still ungrabs before the next frame rather
     /// than a whole pump late.
     ///
-    /// This duplicates Wayland's own `sync_pointer_lock` (`wayland.rs:3622`)
+    /// This duplicates Wayland's own `sync_pointer_lock` (`wayland/pointer_lock.rs`)
     /// rather than sharing it with it, which is exactly the thing ADR-024
     /// asks not to happen to logic common to both backends. Not shared here
     /// on purpose, for now: the two currently compute genuinely different
@@ -907,8 +907,8 @@ impl HostWindow {
         let buttons = self.input.lock().unwrap_or_else(|e| e.into_inner()).buttons;
 
         // Read once: this runs twice per input pump, and `var_os` scans the
-        // whole environment under its lock each time. `wayland.rs` caches the
-        // same three.
+        // whole environment under its lock each time. `wayland/pointer_lock.rs`
+        // caches the same three.
         static SWITCHES: std::sync::OnceLock<(bool, bool, bool)> = std::sync::OnceLock::new();
         let &(no_drag_lock, force, no_pointer_lock) = SWITCHES.get_or_init(|| {
             let on = |name| std::env::var_os(name).is_some();
@@ -1029,7 +1029,7 @@ impl HostWindow {
         // `forget_pending_unlocked_delta`'s own doc says it is called "at
         // every site that also calls `reset_mouse_delta`" -- nothing on the
         // X11 path currently writes `PENDING_UNLOCKED_DELTA` (only
-        // `wayland.rs`'s `relative_pointer_motion` does), so there is never
+        // `wayland/relative.rs`'s `relative_pointer_motion` does), so there is never
         // anything here to forget. Called anyway so the doc's claim stays
         // true rather than true of Wayland only, and so a lock taken right
         // as the pointer crosses into the canvas does not carry a stray
@@ -1381,7 +1381,7 @@ fn android_meta_state(x11_state: c_uint) -> i32 {
 }
 
 // `android.view.MotionEvent.BUTTON_*` / `ACTION_*`, and the keysym table, now
-// live in `input.rs` — shared with the Wayland backend. See its module doc for
+// live in `input` — shared with the Wayland backend. See its module doc for
 // why the keysym table in particular carries over unchanged: X11 keysyms and
 // XKB keysyms are the same numbering.
 use super::input::{
@@ -2154,7 +2154,7 @@ extern "C" fn egl_swap_interval(dpy: *mut c_void, _interval: c_int) -> u32 {
 }
 
 // The `NativeInputInterface` natives, the text-entry state machine, and
-// `set_input_natives` itself have all moved to `input.rs` — see its module
+// `set_input_natives` itself have all moved to `input` — see its module
 // doc. `dispatch_key`, above, calls back into them by name.
 
 pub fn overrides() -> Vec<(&'static str, *mut c_void)> {
