@@ -245,6 +245,22 @@ engine's call chains between returns routinely run deeper than eight. Measured
 in §9.9: fewer host branch misses on `RBX Worker C`, and a frame-rate effect
 inside the noise of the runs taken.
 
+## 0009 — libjnivm: say which Java member was not found
+
+Against `third_party/libjnivm`, applied by `crates/cordial-linker-sys/build.rs`
+in the same way. Logging only.
+
+libjnivm answers a Java method or field it does not have with a stub that
+returns zero, and says so (`Constructed Unresolved symbol`) only when built with
+`JNI_TRACE`. That also prints every call that worked, several thousand lines a
+second, so no release has it on and the Java section of the "what Cordial did
+not answer" report was empty for every user. The patch prints those two lines
+whenever libjnivm has a logger. They are reached when a stub is made, once per
+member, and not when it is called.
+
+`native/quote_interface_test.cpp` runs during the build and fails it if the
+message stops arriving.
+
 ## 0003, for timing
 
 `CORDIAL_TIME_CTORS=1` on the native path splits `dlopen`'s time into linking and

@@ -360,18 +360,22 @@ set(JNIVM_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 #     endif()
 #
 # so defining a target with that name before the `add_subdirectory` below is the
-# entire integration. Nothing in `third_party/` changes, which matters because
-# the JNI surface is the part of this tree most likely to want a newer libjnivm
-# and a vendored dependency carrying local edits is one nobody updates.
+# integration for the lines libjnivm prints anyway.
 #
-# What it captures is `Constructed Unresolved symbol` — the only notice Cordial
+# What it is for is `Constructed Unresolved symbol` — the only notice Cordial
 # gets that the engine asked for a Java class, method or field nobody has
-# written. See `jnivm_logger/log.cpp`.
+# written. libjnivm prints that only with its trace on, so
+# `patches/0009` prints it whenever there is a logger. See
+# `jnivm_logger/log.cpp`.
 add_library(logger STATIC jnivm_logger/log.cpp)
 target_include_directories(logger PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/jnivm_logger)
 set_target_properties(logger PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../third_party/libjnivm
+# build.rs passes a patched overlay here, as it does for the loader above.
+if(NOT CORDIAL_JNIVM_DIR)
+  set(CORDIAL_JNIVM_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/libjnivm)
+endif()
+add_subdirectory(${CORDIAL_JNIVM_DIR}
                  ${CMAKE_CURRENT_BINARY_DIR}/libjnivm EXCLUDE_FROM_ALL)
 
 # audio_classes.cpp needs no PipeWire headers and so is compiled

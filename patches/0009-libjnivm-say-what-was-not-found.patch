@@ -1,0 +1,22 @@
+--- a/src/jnivm/internal/field.cpp
++++ b/src/jnivm/internal/field.cpp
+@@ -55,7 +55,7 @@
+ #ifdef JNI_DEBUG
+         Declare(env, next->type.data());
+ #endif
+-#ifdef JNI_TRACE
++#if defined(JNI_TRACE) || defined(HAVE_LOGGER)
+         LOG("JNIVM", "Constructed Unresolved symbol, Class=`%s`, %sField=`%s`, Signature=`%s`", cl ? cl->nativeprefix.data() : nullptr, isStatic ? "Static" : "", name, type);
+ #endif
+     }
+--- a/src/jnivm/internal/method.cpp
++++ b/src/jnivm/internal/method.cpp
+@@ -72,7 +72,7 @@
+ #ifdef JNI_DEBUG
+         Declare(env, next->signature.data());
+ #endif
+-#ifdef JNI_TRACE
++#if defined(JNI_TRACE) || defined(HAVE_LOGGER)
+         LOG("JNIVM", "Constructed Unresolved symbol, Class=`%s`, %sMethod=`%s`, Signature=`%s`", cur ? cur->nativeprefix.data() : nullptr, AllowNative ? "Native" : isStatic ? "Static" : "", str0, str1);
+ #endif
+     } else {

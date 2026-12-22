@@ -62,7 +62,8 @@ These targets replace no variable. Their lines were untargeted prints:
 | `session` | `cordial-session`, the per-game wrapper |
 | `ctl` | the launcher's control socket to a runtime (ADR-055) |
 | `instr`, `stats`, `devctl` | what `CORDIAL_INSTR`, `CORDIAL_COUNT_GL` and the control socket print |
-| `report` | what the engine asked for and did not get, at exit |
+| `unanswered` | each Java member the engine asked for that Cordial does not have, and each made-up answer, once, when first hit |
+| `report` | the same list with counts, at a clean exit |
 | `cordial` | refusals to start, bad variables, and the logger itself |
 
 A step that succeeds is DEBUG and a step that fails is WARN or ERROR, so in a

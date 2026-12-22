@@ -1147,7 +1147,13 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             tracing::info!(
                 target: "health",
                 "{}",
-                health_line(drawn, secs, now, super::frame_pacing::summary().as_deref())
+                health_line(
+                    drawn,
+                    secs,
+                    now,
+                    super::frame_pacing::summary().as_deref(),
+                    super::frame_pacing::take_hitches().as_deref(),
+                )
             );
             heartbeat_at = std::time::Instant::now();
             heartbeat_presents = now;
@@ -2163,12 +2169,16 @@ pub fn overrides() -> Vec<(&'static str, *mut c_void)> {
 /// but it was reachable only over the development socket, so no user's log
 /// could carry it. The suffix is dropped, not zeroed, until enough frames have
 /// gone out for a percentile to mean anything.
-fn health_line(drawn: u64, secs: f64, total: u64, pacing: Option<&str>) -> String {
+///
+/// The distribution covers the last 1024 frames and `hitches` covers all of them
+/// since the previous line, so a stutter early in the window is still counted.
+fn health_line(drawn: u64, secs: f64, total: u64, pacing: Option<&str>, hitches: Option<&str>) -> String {
     format!(
-        "[cordial] health: {drawn} presents in {secs:.0}s ({:.1}/s), {total} total{}{}",
+        "[cordial] health: {drawn} presents in {secs:.0}s ({:.1}/s), {total} total{}{}{}",
         drawn as f64 / secs,
         if drawn == 0 { " -- nothing was drawn" } else { "" },
         pacing.map(|p| format!("; {p}")).unwrap_or_default(),
+        hitches.map(|h| format!("; {h}")).unwrap_or_default(),
     )
 }
 
@@ -2260,16 +2270,17 @@ mod tests {
     #[test]
     fn health_line_carries_the_frame_interval_distribution() {
         let pacing = "frames n=1024 p50=13.3ms p95=14.1ms p99=29.8ms max=51.2ms median_fps=75";
-        let line = health_line(1061, 31.0, 1061, Some(pacing));
+        let hitches = "hitches over50ms=3 over100ms=1 worst=212.0ms idle_gaps=0";
+        let line = health_line(1061, 31.0, 1061, Some(pacing), Some(hitches));
         assert_eq!(
             line,
-            format!("[cordial] health: 1061 presents in 31s (34.2/s), 1061 total; {pacing}")
+            format!("[cordial] health: 1061 presents in 31s (34.2/s), 1061 total; {pacing}; {hitches}")
         );
         // Before 32 frames have gone out there is nothing honest to add, and the
         // line must stay exactly what it was so existing readers of it do not
         // break.
         assert_eq!(
-            health_line(0, 30.0, 0, None),
+            health_line(0, 30.0, 0, None, None),
             "[cordial] health: 0 presents in 30s (0.0/s), 0 total -- nothing was drawn"
         );
     }

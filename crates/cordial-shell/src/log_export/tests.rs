@@ -308,3 +308,16 @@ fn an_empty_session_still_makes_an_archive_that_says_why_it_is_thin() {
     assert!(text("health.log").contains("No `[cordial] health:` line"));
     assert!(text("README.txt").contains("no Roblox engine log was found"));
 }
+
+#[test]
+fn an_unanswered_java_call_reaches_the_report_whole() {
+    // The names are the report. A method called after a cookie or a token is
+    // still a method, and the redactor reads `key=value` in these lines.
+    let redactor = Redactor::new(Identity::default());
+    for member in ["Method=`syncCookiesFromEngine`, Signature=`()V`", "StaticField=`TOKEN`, Signature=`Ljava/lang/String;`"] {
+        let line = format!(
+            "2026-12-21T19:26:29.052-05:00  INFO unanswered: Constructed Unresolved symbol, Class=`android/os/Build`, {member}"
+        );
+        assert_eq!(redactor.redact_line(&line), line);
+    }
+}
