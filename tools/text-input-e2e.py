@@ -59,7 +59,7 @@ give the client its own data, cache and config; redirecting XDG_* for the harnes
 itself breaks `distrobox`.
 """
 
-import argparse, json, os, re, shutil, socket, subprocess, sys, time
+import argparse, json, os, re, socket, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOLDERS = os.environ.get("CORDIAL_HOLDER_BIN", "/tmp/cordial-wl-holders")
@@ -1797,7 +1797,6 @@ def run_x11(case, dev, xs, log_path, args):
         # fullscreen toggle, which the editor would otherwise swallow.
         eng, _, _, _ = x11_box(dev, xs, False)
         full = (args.width, args.height)
-        was = tuple(xs.info(eng)[2:4])
         xs.cmd("key F11")
         time.sleep(3.5)
         now = tuple(xs.info(eng)[2:4])
