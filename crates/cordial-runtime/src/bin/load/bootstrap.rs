@@ -3,6 +3,426 @@
 
 use cordial_linker_sys as linker;
 
+use crate::activity::EngineDirs;
+use crate::args::Options;
+
+const INIT_SETTINGS: &str = "Java_com_roblox_engine_jni_NativeGLInterface_nativeInitClientSettings";
+const POST_SETTINGS: &str =
+    "Java_com_roblox_engine_jni_NativeGLInterface_nativePostClientSettingsLoadedInitialization3";
+const INIT_FLAGS: &str = "Java_com_roblox_client_flags_FlagJniInterface_nativeInitializeNativeFlags";
+const PRELOAD_OVERRIDES: &str = "Java_com_roblox_client_startup_MainGameActivity_nativePreloadFlagOverrides";
+const FLAG_NAMES: &str = include_str!("../../native-flag-names.txt");
+
+// Client settings before initializeNativeCode.
+// The engine's flags verdict is reported from a thread
+// that initializeNativeCode starts, and it was arriving
+// before any later delivery could possibly matter --
+// every ordering tried downstream of this point still
+// lost the race, because the decision had already been
+// made. This is the last position that is actually
+// earlier than the decision.
+// Skipped when `bootstrapTheApp` is going to do the
+// delivery, which is the default. Both running meant the
+// engine registered a flag provider per call: Cordial
+// logged `Registered Flag Provider ID from Java:` 0, 1
+// and 2 on one launch where Sober logs 0 and nothing
+// else. Whether repeated registration is harmful is not
+// established, but matching the real client costs
+// nothing and an unnecessary difference on the path
+// being investigated is worth removing.
+pub(crate) fn deliver_settings_early(opt: &Options, lib: linker::Library) {
+    // `CORDIAL_EARLY_SETTINGS=1` decouples this from
+    // the bootstrap switch, which is a combination
+    // nobody has run.
+    //
+    // The early call was added because the first
+    // `flags FAILED` was seen arriving before
+    // `nativeInitClientSettings` had been called at
+    // all — the settings were being delivered after
+    // the decision they were meant to inform. But it
+    // was wired behind `CORDIAL_NO_BOOTSTRAP`, so
+    // "settings before `initializeNativeCode`" and
+    // "no bootstrap" have only ever been true together,
+    // and the useful half has never been tested alone.
+    //
+    // §12 measured the verdict being reached inside
+    // `initializeNativeCode`, before any settings call.
+    // If the engine wants its flags already present when
+    // that runs, this is the shape of the fix and the
+    // coupling is why it looked like it had been ruled
+    // out. Off by default: it is an experiment, and
+    // shipping an inference as a default is a mistake
+    // this file has made once already.
+    let wanted = (std::env::var_os("CORDIAL_NO_BOOTSTRAP").is_some()
+        || std::env::var_os("CORDIAL_EARLY_SETTINGS").is_some())
+        && std::env::var_os("CORDIAL_LATE_SETTINGS").is_none();
+    if !wanted {
+        return;
+    }
+    let Some(f) = lib.symbol(INIT_SETTINGS) else { return };
+    let settings = cordial_runtime::client_settings::load(opt.client_settings.as_deref()).unwrap_or_default();
+    // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
+    match unsafe { linker::game_activity::init_client_settings(f, &settings, "", "") } {
+        Ok(code) => {
+            tracing::debug!(target: "flags", "early client settings ({} bytes) -> {code}", settings.len())
+        }
+        Err(e) => tracing::warn!(target: "flags", "early client settings failed: {e}"),
+    }
+
+    // `CORDIAL_SETTLE_MS=5000` holds here before
+    // `initializeNativeCode` runs.
+    //
+    // This exists to kill a hypothesis rather than to
+    // ship: the flags verdict arrives 4-6 ms after the
+    // engine calls `bootstrapTheApp`, and every reading
+    // of that as "the verdict outran the settings"
+    // survived because the two were always milliseconds
+    // apart. Putting seconds between them settles it in
+    // one run instead of another round of inference.
+    if let Some(ms) = std::env::var("CORDIAL_SETTLE_MS").ok().and_then(|v| v.parse::<u64>().ok()) {
+        tracing::info!(target: "startup", "settling for {ms} ms before initializeNativeCode");
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    }
+}
+
+// Install the bootstrap before the engine can call it.
+// `initializeNativeCode` calls `bootstrapTheApp` and
+// reads the flags verdict immediately after, so this is
+// the last line at which it can be installed at all.
+//
+// `CORDIAL_NO_BOOTSTRAP=1` is the control: it leaves the
+// hook installed but with nothing behind it, which
+// reproduces the old behaviour in the same session.
+// `CORDIAL_LATE_SETTINGS=1` moves the whole handshake
+// to after the app bridge, which is **not** where Sober
+// does it -- that half of this note was wrong and is
+// corrected here rather than left to mislead the next
+// person into thinking the switch reproduces Sober.
+// Sober's own log, read today, has
+// `nativeInitClientSettings` at 7.5499,
+// `postClientSettingsLoadedInitialization3` at 7.5676,
+// `RbxStorage::init [INIT]` at 7.5770 and
+// `nativeAppBridgeV2Init` at 7.5873: the handshake runs
+// *before* the bridge, by 20 ms, and the store comes up
+// between them. mocktail and the Waydroid capture have
+// the same order. The rest of the note stands -- Sober's
+// bridge does follow `RbxStorage::init`, and Cordial's
+// is the first line in its own log file. See
+// flag-init.md §45.4 for the three captures side by
+// side, and §46 for why that ordering turned out not to
+// be the thing that was missing.
+///
+/// Returns whether it was installed.
+pub(crate) fn install(opt: &Options, lib: linker::Library, dirs: &EngineDirs) -> bool {
+    let cache = &dirs.cache;
+    let native = |name: &str| lib.symbol(name).map_or(0, |p| p as usize);
+    let late = std::env::var_os("CORDIAL_LATE_SETTINGS").is_some();
+    // Recorded rather than re-derived at the wait site below:
+    // `wait_for_settings_delivery` needs to know whether
+    // `run_bootstrap` will ever set `SETTINGS_DELIVERED` at
+    // all, and the answer is exactly this condition.
+    let bootstrap_installed = std::env::var_os("CORDIAL_NO_BOOTSTRAP").is_none() && !late;
+    if bootstrap_installed {
+        // Read once, ahead of the struct literal, because
+        // both `settings` and `settings_source` below come
+        // from this one call and a struct literal cannot
+        // share a `let` between two of its own fields.
+        let (settings_body, settings_source) =
+            cordial_runtime::client_settings::load_reporting(opt.client_settings.as_deref());
+        let plan = BootstrapPlan {
+            settings_native: native(INIT_SETTINGS),
+            post_native: native(POST_SETTINGS),
+            flags_native: native(INIT_FLAGS),
+            preload_native: native(PRELOAD_OVERRIDES),
+            cached_native: native(
+                "Java_com_roblox_engine_jni_NativeGLInterface_nativeInitClientSettingsCachedCompressed",
+            ),
+            library: cordial_update::engine::library_in(std::path::Path::new(&opt.lib_dir)).display().to_string(),
+            cache_file: format!("{cache}/cache/flag_cache.dat"),
+            settings: settings_body.unwrap_or_default(),
+            settings_source: settings_source.to_string(),
+            flag_names: FLAG_NAMES.to_string(),
+        };
+        let _ = BOOTSTRAP.set(plan);
+        linker::game_activity::set_bootstrap(Some(run_bootstrap));
+        tracing::debug!(target: "startup", "bootstrapTheApp installed");
+    } else {
+        tracing::info!(target: "startup", "bootstrapTheApp NOT installed (CORDIAL_NO_BOOTSTRAP)");
+    }
+    bootstrap_installed
+}
+
+// Only when bootstrapTheApp has not
+// already delivered. Running both meant
+// three registered flag providers on one
+// launch -- Cordial logged `Registered
+// Flag Provider ID from Java:` 0, 1 and 2
+// where Sober logs 0 and nothing else.
+// Whether repeated registration harms
+// anything is not established; matching
+// the real client costs nothing, and an
+// unnecessary difference on the path
+// under investigation is worth removing.
+pub(crate) fn already_delivered() -> bool {
+    let already =
+        BOOTSTRAP_RAN.load(std::sync::atomic::Ordering::SeqCst) || std::env::var_os("CORDIAL_LATE_SETTINGS").is_some();
+    if already {
+        tracing::debug!(target: "flags", "settings and flags already delivered by bootstrapTheApp");
+    }
+    already
+}
+
+// Client settings BEFORE the flag
+// calls. The engine reports its flags
+// verdict once, early, and the first
+// "flags FAILED" was arriving before
+// nativeInitClientSettings had been
+// called at all -- the settings were
+// being delivered after the decision
+// they were supposed to inform.
+// The network counterpart, called the
+// way the real app calls it: on
+// Android, Cordial's role (the host
+// app) is to fetch client settings and
+// hand the response to the engine —
+// the engine does not fetch its own.
+// `--client-settings` supplies that
+// real response body; the other two
+// string arguments' roles were not
+// pinned down with confidence, so
+// empty strings are the honest
+// starting point. The `int` the
+// engine returns is logged directly —
+// it is a far more reliable signal
+// than the onFlagsFailed/onFlagsLoaded
+// print, which comes from an
+// unrelated async path.
+pub(crate) fn deliver_settings_now(opt: &Options, lib: linker::Library) {
+    if let Some(f) = lib.symbol(INIT_SETTINGS) {
+        // Cordial is the host app, so
+        // Cordial does the fetch the app
+        // would do. Cached on disk, so a
+        // repeat launch is not a repeat
+        // request.
+        let settings = cordial_runtime::client_settings::load(opt.client_settings.as_deref()).unwrap_or_default();
+        tracing::info!(
+            target: "flags",
+            "client settings: {} bytes",
+            settings.len()
+        );
+        // Which of the three strings is the
+        // settings document is not
+        // established — the descriptor is
+        // (String,String,String)I and the
+        // engine's only clue is a
+        // "ParseFailure on overrides" log
+        // string, so one of the others is
+        // an overrides document. Selectable
+        // rather than guessed, so the
+        // question can be settled by
+        // running it.
+        let pos = std::env::var("CORDIAL_CS_POS").ok().and_then(|v| v.parse::<u8>().ok()).unwrap_or(0);
+        let (a, b, c) = match pos {
+            1 => ("", settings.as_str(), ""),
+            2 => ("", "", settings.as_str()),
+            // Established by experiment:
+            // the document goes first, and
+            // 0 comes back. See
+            // client_settings.rs.
+            _ => (settings.as_str(), "", ""),
+        };
+        // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
+        match unsafe { linker::game_activity::init_client_settings(f, a, b, c) } {
+            Ok(code) => tracing::info!(
+                target: "flags",
+                "nativeInitClientSettings -> {code}"
+            ),
+            Err(e) => tracing::error!(
+                target: "flags",
+                "nativeInitClientSettings failed: {e}"
+            ),
+        }
+    }
+    // NOT called by default: passing an
+    // empty `ArrayList` here reproducibly
+    // crashes synchronously, on this
+    // thread, inside libc's `_IO_fflush`
+    // (fault address 0x8 — a near-null
+    // pointer a small struct offset in),
+    // verified live under lldb. That is
+    // worse than the pre-existing
+    // asynchronous crash this session set
+    // out to leave alone, so this call is
+    // wired but disabled pending a real
+    // list argument. See the report for
+    // detail. It is unconditional now:
+    // that crash was a CONSEQUENCE of the
+    // settings not being accepted, and with
+    // nativeInitClientSettings returning 0
+    // this call succeeds.
+    if let Some(f) = lib.symbol(POST_SETTINGS) {
+        // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
+        match unsafe { linker::game_activity::post_client_settings_loaded(f) } {
+            Ok(()) => tracing::debug!(
+                target: "startup",
+                "postClientSettingsLoadedInitialization3 ok"
+            ),
+            Err(e) => tracing::warn!(
+                target: "startup",
+                "postClientSettingsLoadedInitialization3 failed: {e}"
+            ),
+        }
+    }
+}
+
+// What the engine actually holds, asked
+// rather than inferred.
+//
+// `CORDIAL_FLOG_PROBE=Name,Name` reads
+// each `FLog<Name>` back through
+// `nativeGetFInt`. It exists because
+// pushing values in and reading the log
+// gave contradictory answers: setting
+// `FLogNativeDM` silenced that channel
+// at every value tried while the same
+// mechanism raised `FLogAppShellReporter`
+// from nothing to fourteen lines. The
+// sentinel separates "set to 0" from
+// "not a registered flag", which the log
+// cannot do. flag-init.md §22.
+pub(crate) fn probe_flags(lib: linker::Library) {
+    if let (Some(probe), Some(f)) = (
+        std::env::var("CORDIAL_FLOG_PROBE").ok(),
+        lib.symbol("Java_com_roblox_client_flags_FlagJniInterface_nativeGetFInt"),
+    ) {
+        const ABSENT: i32 = -424242;
+        for name in probe.split(',').filter(|n| !n.is_empty()) {
+            let full = if name.starts_with("FLog")
+                || name.starts_with("DFLog")
+                || name.starts_with("FInt")
+                || name.starts_with("DFInt")
+            {
+                name.to_string()
+            } else {
+                format!("FLog{name}")
+            };
+            // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
+            match unsafe { linker::game_activity::get_fint(f, &full, ABSENT) } {
+                Ok(v) if v == ABSENT => {
+                    tracing::info!(target: "flags", "flog probe: {full} = <not a registered flag>")
+                }
+                Ok(v) => {
+                    tracing::info!(target: "flags", "flog probe: {full} = {v}")
+                }
+                Err(e) => {
+                    tracing::warn!(target: "flags", "flog probe: {full} failed: {e}")
+                }
+            }
+        }
+    }
+}
+
+// Flags before anything else asks for
+// them: bootstrapTheApp's whole job is to
+// reach this, and the engine reports
+// onFlagsFailed without it.
+pub(crate) fn send_flag_names(opt: &Options, lib: linker::Library) {
+    let Some(f) = lib.symbol(INIT_FLAGS) else { return };
+    // Flag NAMES, not the settings
+    // document — the engine loads
+    // values itself. Feeding the
+    // document here was a bug once
+    // already, so it is deliberately
+    // NOT client_settings::load().
+    //
+    // The list is built in because the
+    // real client always passes it: a
+    // Waydroid capture of this APK logs
+    // "flagCount = 139" and names each
+    // one. See docs/traces/README.md.
+    // An explicit --client-settings file
+    // still overrides it, for
+    // experimenting with other lists.
+    let settings = opt
+        .client_settings
+        .as_deref()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .unwrap_or_else(|| FLAG_NAMES.to_string());
+    tracing::debug!(
+        target: "flags",
+        "flag names: {}",
+        settings.lines().filter(|l| !l.trim().is_empty()).count()
+    );
+    // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
+    match unsafe { linker::game_activity::init_flags(f, &settings) } {
+        Ok(()) => tracing::debug!(target: "flags", "flags initialised"),
+        Err(e) => tracing::warn!(target: "flags", "flag init failed: {e}"),
+    }
+}
+
+// `--flag-overrides <f>`: JSON handed
+// straight through to
+// nativePreloadFlagOverrides, so
+// candidate payload shapes can be
+// compared against their effect on the
+// flags verdict and JNI trace. This was
+// previously parsed but never actually
+// wired to a call — the "no extra
+// logging" result recorded earlier in
+// docs/analysis/flag-init.md was
+// therefore not a real negative
+// result; nothing was ever invoked.
+pub(crate) fn preload_flag_overrides(opt: &Options, lib: linker::Library) {
+    let Some(json) = opt.flag_overrides.as_deref() else { return };
+    // `opt.flag_overrides` already holds the
+    // *file contents* (read at argument-parsing
+    // time, below) — not a path. An earlier
+    // version of this call re-read it as if it
+    // were a path, which silently failed and
+    // passed an empty string through; that is
+    // almost certainly why the FLog-channel
+    // experiment recorded in
+    // docs/analysis/flag-init.md produced no
+    // extra logging. Fixed here.
+    let Some(f) = lib.symbol(PRELOAD_OVERRIDES) else {
+        tracing::warn!(target: "flags", "nativePreloadFlagOverrides not exported");
+        return;
+    };
+    // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
+    match unsafe { linker::game_activity::preload_flag_overrides(f, json) } {
+        Ok(()) => tracing::info!(
+            target: "flags",
+            "flag overrides preloaded ({} bytes)",
+            json.len()
+        ),
+        Err(e) => tracing::warn!(
+            target: "flags",
+            "nativePreloadFlagOverrides failed: {e}"
+        ),
+    }
+}
+
+// The offline counterpart:
+// `readLocalFlags()` makes the engine
+// read whatever bundled/cached flag
+// defaults it has on disk, with no
+// network round trip and nothing
+// impersonating Roblox's servers.
+// Nothing on the `ActivityNativeMain`
+// chain calls this in the real app —
+// its only dex caller is a different
+// startup path — so it is otherwise
+// dead code here.
+pub(crate) fn read_local_flags(lib: linker::Library) {
+    if let Some(f) = lib.symbol("Java_com_roblox_engine_jni_NativeGLInterface_readLocalFlags") {
+        // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
+        match unsafe { linker::game_activity::read_local_flags(f) } {
+            Ok(()) => tracing::debug!(target: "flags", "local flags read"),
+            Err(e) => tracing::warn!(target: "flags", "readLocalFlags failed: {e}"),
+        }
+    }
+}
+
 /// What `GameActivity.bootstrapTheApp()` runs, and whether it ran.
 ///
 /// On Android this is Kotlin: the app fetches its client settings and its flag
@@ -16,10 +436,10 @@ use cordial_linker_sys as linker;
 ///
 /// Function pointers rather than anything borrowed because the callback crosses
 /// into C++ and back on the engine's own thread, with no lifetime to speak of.
-pub(crate) struct BootstrapPlan {
-    pub(crate) settings_native: usize,
-    pub(crate) post_native: usize,
-    pub(crate) flags_native: usize,
+struct BootstrapPlan {
+    settings_native: usize,
+    post_native: usize,
+    flags_native: usize,
     /// `MainGameActivity.nativePreloadFlagOverrides(String)V`.
     ///
     /// Here rather than only at the diagnostic call site because the engine has
@@ -28,33 +448,33 @@ pub(crate) struct BootstrapPlan {
     /// supplied any on the bootstrap path. `docs/analysis/unresolved-java.md`
     /// reads the real Java bootstrap as calling this native on a successful
     /// fetch. Whether it moves the verdict is what `CORDIAL_PRELOAD` is for.
-    pub(crate) preload_native: usize,
+    preload_native: usize,
     /// `nativeInitClientSettingsCachedCompressed`, and the file it is fed.
     ///
     /// The engine writes `flag_cache.dat` itself and Cordial has never handed
     /// one back, so every launch has looked cold to it. Empty path means no
     /// cache was on disk when the plan was built, which is the ordinary first
     /// run.
-    pub(crate) cached_native: usize,
-    pub(crate) cache_file: String,
-    pub(crate) settings: String,
+    cached_native: usize,
+    cache_file: String,
+    settings: String,
     /// Where `settings` came from, or why it is empty. Printed by
     /// `run_bootstrap`, because the explicit fallback call site already prints
     /// a byte count and the default path did not print anything at all --
     /// see `client_settings::Source` for why that gap mattered.
-    pub(crate) settings_source: String,
-    pub(crate) flag_names: String,
+    settings_source: String,
+    flag_names: String,
     /// The engine object this plan resolved its natives against.
     ///
     /// Only used by the missing-native diagnostic, so that the command which
     /// would name the real export can be printed with the reporter's own path
     /// already in it. A report that has to be answered with "now run this" has
     /// cost a round trip, and these arrive from Discord days apart.
-    pub(crate) library: String,
+    library: String,
 }
 
-pub(crate) static BOOTSTRAP: std::sync::OnceLock<BootstrapPlan> = std::sync::OnceLock::new();
-pub(crate) static BOOTSTRAP_RAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static BOOTSTRAP: std::sync::OnceLock<BootstrapPlan> = std::sync::OnceLock::new();
+static BOOTSTRAP_RAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Set once `run_bootstrap` has finished its attempt at `nativeInitClientSettings`
 /// -- delivered, refused, or found not exported. See `wait_for_settings_delivery`
