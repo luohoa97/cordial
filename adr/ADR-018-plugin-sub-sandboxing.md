@@ -68,6 +68,13 @@ lose plugins entirely or, worse, run them and imply confinement it did not have.
 The second is this project's stub-that-lies failure wearing different clothes,
 which is why the layers in force are printed rather than assumed.
 
+**An installed `bwrap` is not a working one.** Choosing it on the strength of
+`bwrap --help` failed in the `archlinux:base-devel` container the Arch package
+is built in: the help text printed and every sandboxed plugin died on start,
+after `Command::spawn` had returned success. `bubblewrap_works` therefore builds
+a real sandbox over the same namespaces and mounts, and falls back to
+`Sandbox::None`.
+
 ## Why a Flatpak install gets nothing here
 
 The original draft of this ADR added `--talk-name=org.freedesktop.Flatpak` to

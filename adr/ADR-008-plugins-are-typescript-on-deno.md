@@ -92,3 +92,7 @@ readable in one file and staying true, and it is worth paying.
 ## Notes moved from docs/plugins.md (2026-10-02)
 
 **Before 0.13.1 there was no interpreter and no download row**, so on every install except a hand-built one with Deno already present, plugins were listed, granted and switched on without ever running a line. Arch is the only distribution that packages Deno, and Cordial's AUR packages depend on it; Fedora and Debian ship none, and inside the Flatpak there is no host to install one on, which is why Cordial offers to fetch a pinned release itself (checksum written into the source, verified before the file is put in place, stored under Cordial's own data directory).
+
+Measured 2026-09-02: that directory is mounted `rw,nosuid,nodev` under Flatpak,
+with no `noexec`, and a downloaded Deno 2.9.6 runs there against the GNOME
+runtime's glibc 2.42 and executes a plugin-shaped module.
