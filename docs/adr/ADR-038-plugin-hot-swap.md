@@ -315,6 +315,12 @@ before touching the source, and is recorded here rather than as a test
 because it exercises bwrap's own process model, not anything this
 repository owns.
 
+A related leak: `std::process::Child` is not killed on drop. A plugin that reads
+its stdin exits on EOF anyway, but one that never reads does not. On 2026-08-28
+ten or more such sandboxed Deno processes were found still running, reparented
+to init, left by tests that panicked before their explicit `kill()`. `Plugin`
+now kills in `Drop`.
+
 ## What would change this
 
 If `CORDIAL_PLUGIN_RECONCILE_INTERVAL_MS`'s default of one second turns out

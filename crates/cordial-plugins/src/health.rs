@@ -1,25 +1,10 @@
 //! The last thing that went wrong with each plugin, for the settings window.
 //!
-//! **A plugin that fails is currently invisible, and that is the gap.** If its
-//! process cannot start -- no Deno on the machine, an `entry` naming a file
-//! that is not there, a syntax error -- or if it exits on its own mid-session,
-//! the only trace is a `println!` that a packaged launch has no terminal for
-//! and a line in `plugin.log` that nobody thinks to open. In Settings the row
-//! looks exactly like a plugin that is working and simply has not done
-//! anything yet.
+//! A plugin that cannot start or exits mid-session otherwise looks in Settings exactly like a
+//! working one. Like [`crate::denials`], a small per-profile JSON file (ADR-013) written by the
+//! runtime and read by the shell.
 //!
-//! Same shape as [`crate::denials`], deliberately: a small JSON file in the
-//! profile, written by the runtime and read by the shell, because those are two
-//! processes and a file is the only thing they both already agree on. It is
-//! per profile for the same reason grants are (ADR-013) -- a plugin can fail in
-//! one profile's environment and be fine in another's, and reporting the first
-//! against the second would be a lie about the profile you are looking at.
-//!
-//! **Only the most recent failure per plugin is kept.** A history would need
-//! rotation and a cap and a policy about what to discard, which is the scope
-//! `plugin_host::append_plugin_log` already declines to take on for the same
-//! reason. What a person needs in a settings window is "is this thing broken,
-//! and what did it say" -- and the answer to that is the last one.
+//! Only the most recent failure per plugin is kept, so there is no rotation or cap to manage.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

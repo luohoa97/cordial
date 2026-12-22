@@ -1,9 +1,7 @@
 //! What the user has actually approved.
 //!
-//! A manifest *requests* capabilities; this is what was *granted*. Keeping them
-//! in separate files, owned by different parties, is the whole point — if
-//! installing a plugin were enough to grant what it asked for, the manifest
-//! would be a formality and the capability system would be decorative.
+//! A manifest *requests* capabilities; this is what was *granted*, in a separate file with a
+//! different owner, so installing is never enough to grant.
 //!
 //! ```json
 //! {
@@ -12,21 +10,12 @@
 //! }
 //! ```
 //!
-//! Default deny. A plugin absent from this file gets nothing, and a capability
-//! it requested but that is not listed here is refused at the point of use. That
-//! is also why there is no "grant everything" entry: it would be the one line
-//! anybody pastes from a forum.
+//! Default deny. A plugin absent from this file gets nothing, and there is deliberately no
+//! "grant everything" entry to paste from a forum.
 //!
-//! **The file lives inside the profile, and that is a security property rather
-//! than tidiness.** Grants used to sit at `~/.config/cordial/plugin-grants.json`
-//! — one list, every account. Approving a plugin in a throwaway profile while
-//! trying it out then silently held in the profile someone actually plays on,
-//! against the account with the purchases and the friends list, and nothing
-//! about approving it there ever suggested it would apply here. ADR-003's
-//! default deny is only worth anything if the thing being denied is the same
-//! thing the user was asked about; a global allow-list wearing a profile's
-//! clothes is not that. Per profile, an approval means what it looked like it
-//! meant, and a profile made to test something untrusted stays untrusted.
+//! **The file lives inside the profile, and that is a security property.** A global list would
+//! mean approving a plugin in a throwaway profile silently held on the account somebody plays
+//! on (ADR-003, ADR-013).
 
 use crate::capability::Capability;
 use std::collections::{BTreeMap, BTreeSet};
@@ -56,20 +45,11 @@ pub fn legacy_path() -> PathBuf {
 
 /// Move a pre-existing global grants file into `profile_dir`, once.
 ///
-/// Follows `cordial_runtime::profile::migrate_legacy_layout` deliberately,
-/// including its guard: it runs only when the old file exists and the new one
-/// does not, so it cannot overwrite approvals someone has already made in this
-/// profile. Leaving the old file to be ignored instead would present as every
-/// plugin having silently lost its permissions, which is the class of failure
-/// this project keeps a list of.
+/// Runs only when the old file exists and the new one does not, so it cannot overwrite
+/// approvals already made (as `cordial_runtime::profile::migrate_legacy_layout` does).
 ///
-/// **Moved, not copied, and into whichever profile first goes looking.** There
-/// is no record of which profile the old file was meant for, because it was
-/// meant for all of them — that is the thing being fixed. Copying it into every
-/// profile would faithfully reconstruct the global allow-list, so the grants
-/// land in one profile and every other profile starts at default deny, which is
-/// the outcome the change is for. In practice that profile is `default`, since
-/// ADR-012's own migration lands existing storage there.
+/// **Moved, not copied.** Copying into every profile would rebuild the global allow-list, so
+/// one profile (in practice `default`) gets the grants and every other starts at default deny.
 pub fn migrate_legacy_into(profile_dir: &Path) -> Option<PathBuf> {
     let legacy = legacy_path();
     let target = path_in(profile_dir);

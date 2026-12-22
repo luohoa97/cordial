@@ -1,71 +1,36 @@
 //! The facts Cordial observes at the platform boundary, and who may hear them.
 //!
-//! **Cordial knows what the engine is doing without hooking it, and that is
-//! not a trick -- it is the position.** Roblox's build runs on a bionic linker
-//! this project ported, against a libc shim it wrote, on a JNI VM standing in
-//! for ART, talking to a framework layer that answers every call the client
-//! makes into the platform. The looper it polls is ours. The surface it draws
-//! to is ours. The sockets, the paths, the audio streams and the input events
-//! all cross a boundary this codebase owns. Nothing has to be patched, traced
-//! or intercepted to know any of it, because it was already coming through
-//! here on its way in.
-//!
-//! That is what makes this bus possible under
-//! [ADR-001](../../../docs/adr/ADR-001-in-process-hooking.md), which forbids
-//! in-process code execution against the Roblox process permanently and in the
-//! strongest terms. An event here is not a hook; it is Cordial reporting what
-//! it was asked to do.
+//! **Cordial knows what the engine is doing without hooking it**: the linker, libc shim, JNI
+//! VM, looper, surface, sockets and input are all its own, so an event here is Cordial
+//! reporting what it was asked to do. That is what makes this bus possible under
+//! [ADR-001](../../../docs/adr/ADR-001-in-process-hooking.md). The design is
+//! [ADR-026](../../../docs/adr/ADR-026-the-core-event-bus.md).
 //!
 //! ## Events are observations. They are never cancellable
 //!
-//! This is the line, and it is the one place this design deliberately parts
-//! company with the modding buses it otherwise resembles. NeoForge's events are
-//! cancellable because mods exist to change the game. A plugin here cannot
-//! change the game, and a cancellable platform event would be exactly the
-//! forbidden thing wearing a friendlier name: a plugin returning "handled" from
-//! a socket event is a plugin that can cut the engine's network; one vetoing a
-//! path event can deny it a file. That is in-process control of the client,
-//! reached through a callback rather than a patched instruction, and the
-//! distinction would not survive contact with anybody who wanted to abuse it.
+//! A cancellable platform event would be in-process control of the client through a callback: a
+//! plugin returning "handled" from a socket event could cut the engine's network, one vetoing a
+//! path event could deny it a file. So delivery is one-way with no return value. A plugin that
+//! wants an effect asks for one through a capability Cordial performs (ADR-007).
 //!
-//! So delivery is one-way and the return value is nothing. A plugin that wants
-//! an effect asks for one through a capability Cordial performs -- ADR-007's
-//! rule, unchanged.
-//!
-//! **Cordial's own decisions are a different matter** and are not covered here.
-//! Whether *Cordial* shows a toast, or opens a URL in its own web view, is not
-//! the engine's behaviour and could sensibly be influenced one day. If that is
-//! ever built it wants its own name and its own ADR, precisely so nobody
-//! reaches for it as a way to make platform events vetoable after all.
+//! Cordial's *own* decisions (whether it shows a toast or opens a URL) are not covered here. If
+//! those are ever made vetoable it needs its own name and ADR.
 //!
 //! ## Delivery is lossy, and the loss is counted
 //!
-//! A push is a blocking write into a plugin's stdin. A plugin that stops
-//! reading fills the pipe -- 64 KiB on Linux -- and then **whoever published
-//! blocks**, which for a platform event is a thread the client is waiting on.
-//! The engine's looper is measured in millions of polls a second; it cannot
-//! wait behind a wedged plugin, and a bus that let it would be a worse bug than
-//! anything it was built to observe.
+//! A push is a blocking write into a plugin's stdin; a plugin that stops reading fills the pipe
+//! (64 KiB on Linux) and then whoever published blocks, which for a platform event is a thread
+//! the client is waiting on. So each plugin has a bounded queue and its own writer, and a
+//! publish that finds it full **drops the event and counts it**.
 //!
-//! So each plugin has a bounded queue and its own writer, and a publish that
-//! finds the queue full **drops the event and counts it**. Dropping is the
-//! honest outcome for an observation -- there is no correct way to make the
-//! client wait for a plugin to catch up -- and the count is what stops it being
-//! a silent one. `native/opensles.cpp` reports failure rather than handing back
-//! a dead engine object for the same reason: a gap that reports itself stays
-//! findable.
-//!
-//! Requests and their responses do **not** go through here and are not lossy.
-//! An answer nobody receives is a plugin hung waiting for it.
+//! Requests and their responses do **not** go through here and are not lossy: an answer nobody
+//! receives is a plugin hung waiting for it.
 //!
 //! ## Names are closed, and the prefix cannot be forged
 //!
-//! Every event below is a `&'static str` from the table in this file, so there
-//! is no path by which a name is assembled from anything a plugin said. They
-//! all sit under `cordial/`, which [`crate::events`] reserves as
-//! [`CORE_OWNER`](crate::events::CORE_OWNER) and refuses to let any plugin
-//! declare under -- so a plugin cannot mint a convincing `cordial/…` event and
-//! no subscriber has to wonder whether the one it received was real.
+//! Every event is a `&'static str` from the table in this file, never assembled from anything a
+//! plugin said. All sit under `cordial/`, which [`crate::events`] reserves as
+//! [`CORE_OWNER`](crate::events::CORE_OWNER) and lets no plugin declare under.
 
 use crate::capability::Capability;
 
@@ -120,21 +85,16 @@ pub const WINDOW_RESIZED: &str = "window.resized";
 
 /// A running experience set its own Rich Presence, through BloxstrapRPC.
 ///
-/// **The game is the author of this, not Cordial.** An experience calls Lua's
-/// `print` with a `[BloxstrapRPC]` marker; the engine writes it to its own log;
-/// `cordial_runtime::game_log` reads the log and
-/// `cordial_runtime::bloxstrap_rpc` parses it. Nothing is injected and nothing
-/// is hooked -- Cordial is reading a file it created the directory for.
+/// **The game is the author of this, not Cordial.** An experience `print`s a `[BloxstrapRPC]`
+/// marker, the engine writes it to its own log, and `cordial_runtime::game_log` and
+/// `bloxstrap_rpc` read and parse it. Nothing is injected or hooked.
 ///
-/// Gated on `PresenceSet` rather than `LifecycleRead`, which is the point of
-/// the table being per family. A plugin granted `lifecycle.read` to know when
-/// the client started must not thereby learn what the player is doing inside
-/// an experience; a plugin that is already allowed to publish a presence
-/// learns nothing new by being told what to publish.
+/// Gated on `PresenceSet` rather than `LifecycleRead`: a plugin granted `lifecycle.read` to
+/// know the client started must not thereby learn what the player is doing inside an
+/// experience.
 ///
-/// The payload is the merged presence as the game has built it up so far --
-/// BloxstrapRPC is a stream of partial updates, and folding them is
-/// `bloxstrap_rpc::Presence`'s job, not every subscriber's.
+/// The payload is the merged presence so far; BloxstrapRPC is a stream of partial updates and
+/// folding them is `bloxstrap_rpc::Presence`'s job.
 pub const GAME_PRESENCE: &str = "game.presence";
 
 /// Every core event, with the capability that gates it.

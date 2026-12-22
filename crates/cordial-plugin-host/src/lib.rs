@@ -1,29 +1,18 @@
 //! Running plugins alongside the client.
 //!
-//! Discovery, grants, spawning and the broker all live in `cordial-plugins`.
-//! This is the join: it serves the methods those plugins call, backed by
-//! Cordial's real state rather than a stand-in.
+//! Discovery, grants, spawning and the broker live in `cordial-plugins`. This serves the
+//! methods plugins call, backed by Cordial's real state.
 //!
-//! One thread per plugin, each blocking on its own plugin's stdout. Plugins are
-//! separate processes that mostly sit idle, so a thread each is the simple
-//! correct thing. The broker's own decisions are per plugin and made before
-//! dispatch, so they need nothing shared — but two effects genuinely are
-//! shared across every running plugin in this process, and [`Shared`] is
-//! where that state actually lives:
+//! One thread per plugin, each blocking on its own plugin's stdout. The broker's decisions are
+//! per plugin, but [`Shared`] holds what really is shared:
 //!
-//! * the event registry (ADR-006), because declaring, publishing and
-//!   subscribing all have to agree about the same namespaces regardless of
-//!   which plugin's thread is asking; and
-//! * every running plugin's writable stdin, because delivering a published
-//!   event to a subscriber means writing into a *different* plugin's pipe
-//!   from the thread serving the publisher's `events.publish` call —
-//!   `cordial_plugins::host::Writer` is what makes that safe without also
-//!   sharing the read half, which stays owned by the one thread that reads
-//!   it; and
-//! * every running plugin's core-event queue and the capabilities it was
-//!   granted, because the core bus (ADR-026) is published by the *client* --
-//!   from `bin/load/`, on threads that never see a plugin at all -- and has to
-//!   find both from outside every serving thread.
+//! - the event registry (ADR-006), since declaring, publishing and subscribing must agree about
+//!   namespaces;
+//! - every plugin's writable stdin, since delivering an event writes into another plugin's pipe
+//!   from the publisher's thread (`cordial_plugins::host::Writer` allows that without sharing
+//!   the read half); and
+//! - every plugin's core-event queue and granted capabilities, since the core bus (ADR-026) is
+//!   published by the *client*, from `bin/load/`, on threads that never see a plugin.
 
 use cordial_plugins::broker::Broker;
 use cordial_plugins::capability::Capability;
@@ -163,31 +152,13 @@ struct Shared {
     running: Arc<Mutex<BTreeMap<String, RunningPlugin>>>,
     /// Ids `stop_one` has signalled but not yet seen leave `running`.
     ///
-    /// **Why this exists, found live rather than reasoned out in advance.**
-    /// The first version of this reconciler had no such set: `stop_one` sent
-    /// `SIGKILL` to the process group and waited up to two seconds, and if
-    /// teardown had not finished by then it gave up and returned, trusting
-    /// the *next* tick's fresh `diff` to notice the plugin was still in
-    /// `running` and try again. On a host under real memory pressure -- the
-    /// exact live verification this ADR records -- two seconds was not
-    /// always enough, and there was no next attempt: as soon as the plugin
-    /// was re-enabled (this project's own verification toggled it back on
-    /// within the same second), `desired_state` matched the still-present,
-    /// still-unremoved `running` entry byte for byte, `diff` read that as
-    /// "nothing changed", and the kill that never finished was never
-    /// retried. The plugin's process was mid-death and its bookkeeping said
-    /// it was fine.
+    /// A kill can outlast `stop_one`'s wait. Without this set, a plugin re-enabled meanwhile
+    /// would compare as unchanged against its stale `running` entry and never be started again
+    /// ([ADR-038](../../../docs/adr/ADR-038-plugin-hot-swap.md)).
     ///
-    /// An id in this set is excluded from *both* sides of the next `diff`
-    /// entirely -- not "unchanged", which is what produced the bug, and not
-    /// eligible for a fresh `Start` either, because a plugin whose kill has
-    /// not been confirmed is not safely re-startable: two processes
-    /// answering to the same id would violate the one-process-per-plugin
-    /// invariant every other part of this module assumes. `reconcile_tick`
-    /// re-sends `SIGKILL` to anything still in this set on every tick before
-    /// it looks at `desired_state` at all -- cheap and idempotent, since
-    /// signalling an already-dead process group costs one syscall and
-    /// changes nothing.
+    /// An id here is excluded from *both* sides of the next `diff`: not "unchanged", and not
+    /// eligible for `Start` either, since two processes must never share an id.
+    /// `reconcile_tick` re-sends `SIGKILL` to each on every tick first.
     stopping: Arc<Mutex<BTreeSet<String>>>,
     /// Plugins this profile wants that failed to start, and what they failed
     /// against -- see [`cordial_plugins::reconcile::Blocked`] for the bug
@@ -197,21 +168,16 @@ struct Shared {
     /// and pruned by `reconcile_tick` for ids the profile no longer wants, so
     /// disabling a plugin and enabling it again is a fresh attempt.
     blocked: Arc<Mutex<BTreeMap<String, BlockedEntry>>>,
-    /// Plugins whose files changed while running and which have not come back
-    /// up since. Such a plugin may only be started with the profile's grant
-    /// narrowed to what its new manifest requests, however many ticks it
-    /// takes to get there.
+    /// Plugins whose files changed while running and have not come back up since. Such a plugin
+    /// may only be started with the profile's grant narrowed to what its new manifest requests,
+    /// however many ticks it takes.
     ///
-    /// **This is the hole `intersect_for_restart` had beside it.** The
-    /// narrowing lived in the `Restart` branch only. Once that branch had
-    /// stopped the old process the plugin was absent from `running`, so the
-    /// following tick saw a plain `Start` and gave it the raw grants-file
-    /// entry -- when the narrowed set was empty, when the replacement failed
-    /// to spawn and was retried, and when the old process was slow to die.
-    /// Each was the same update running with a grant nobody had made to it.
+    /// Narrowing in the `Restart` branch alone is not enough: once the old process is stopped
+    /// the next tick sees a plain `Start` (narrowed set empty, spawn failed and retried, or
+    /// slow death) and would hand it the raw grant.
     ///
-    /// Inserted before the old process is stopped, removed when a spawn
-    /// succeeds, and pruned for ids the profile no longer wants.
+    /// Inserted before the old process is stopped, removed when a spawn succeeds, pruned for
+    /// ids the profile no longer wants.
     updating: Arc<Mutex<BTreeSet<String>>>,
 }
 
@@ -271,24 +237,11 @@ fn shared() -> &'static Shared {
 /// the client working without a plugin is a much better outcome than a plugin
 /// stopping the client.
 pub fn start_all() -> usize {
-    // **Both roots, and the system one first.** This read only
-    // `manifest::plugin_root()` -- the *user* directory -- so every built-in
-    // plugin was discovered by the settings window, listed, granted, switched
-    // on, and then never started by anything. Reported as Discord Rich
-    // Presence not working: `discord-presence` ships built-in, so it had never
-    // run once. The profile's `plugin.log` had lines from `fps-flex` and from
-    // nothing else, because `fps-flex` was the one plugin with a copy in the
-    // user directory.
-    //
-    // It is also the real form of "built in plugins cant be tested ... it has
-    // to be packaged": packaging did not help either. They were never started
-    // from anywhere.
-    //
-    // System first, so a user directory cannot take a first-party id --
-    // `flags::collect` already reads the two in this order for that reason,
-    // and `flags::tests::a_user_plugin_cannot_shadow_a_first_party_id` pins
-    // it. Cordial ships the web-view interceptor as a plugin; a same-id
-    // directory in a writable location must not become it.
+    // **Both roots, and the system one first**: reading only the user root leaves every
+    // built-in listed and granted but never started. System first also means a directory in a
+    // writable location cannot take a first-party id (Cordial ships the web-view interceptor as
+    // a plugin); `flags::collect` reads them in the same order, pinned by
+    // `flags::tests::a_user_plugin_cannot_shadow_a_first_party_id`.
     let mut found = manifest::discover(&manifest::system_plugin_root());
     let builtin = found.len();
     for plugin in manifest::discover(&manifest::plugin_root()) {
@@ -306,23 +259,12 @@ pub fn start_all() -> usize {
     if builtin > 0 {
         tracing::info!(target: "plugins", "{builtin} built-in, {} installed", found.len() - builtin);
     }
-    // Folders named by Developer mode, each one a plugin being worked on where
-    // it lives rather than copied into the root first. Appended rather than
-    // merged into `discover`, which answers "what is under this root" and has
-    // callers that rely on that -- see `manifest::discover_unpacked`.
+    // Developer-mode folders, loaded where they live (see `manifest::discover_unpacked`).
     //
-    // **Deduplicated here, explicitly.** `discover`'s own `seen_ids` is
-    // internal to one call, so appending to its result does not go through it
-    // -- an unpacked folder claiming an id that is also installed would put
-    // two plugins with one id in this list, and `start_all` would spawn both.
-    // Two processes under one id share a grant set, a writer slot and an event
-    // namespace, which is exactly the collision `discover` refuses within a
-    // root for the reasons its own doc comment sets out.
-    //
-    // The installed one wins, matching `discover`'s first-in-sorted-order
-    // rule, and the loser is named rather than dropped in silence: a developer
-    // whose unpacked copy is being ignored needs to be told why, and it is
-    // usually because they have also installed it.
+    // **Deduplicated here**, because `discover`'s `seen_ids` is internal to one call. Two
+    // processes under one id would share a grant set, a writer slot and an event namespace. The
+    // installed one wins, and the loser is named so a developer knows why their copy is
+    // ignored.
     for plugin in manifest::discover_unpacked() {
         let id = plugin.manifest.id.clone();
         if found.iter().any(|p| p.manifest.id == id) {
@@ -428,21 +370,16 @@ pub fn start_all() -> usize {
     started
 }
 
-/// Turn one attempt's outcome into the bookkeeping the reconciler reads next
-/// tick, and say what the log should say. Returns whether it started.
+/// Turn one attempt's outcome into the bookkeeping the reconciler reads next tick, and log it.
+/// Returns whether it started.
 ///
-/// **The record is what stops the retry storm; the log line is secondary.** A
-/// plugin that failed goes into [`Shared::blocked`] against the files and
-/// grant it failed with, and `reconcile_tick` will not attempt it again until
-/// [`cordial_plugins::reconcile::Blocked::allows_retry`] says something
-/// relevant changed. A plugin waiting for Deno is not reported here at all:
-/// [`announce_waiting`] names all of them in one line, because three lines
-/// each, every second, was the bug.
+/// **The record is what stops a retry storm**: a failure goes into [`Shared::blocked`] and is
+/// not retried until [`cordial_plugins::reconcile::Blocked::allows_retry`] says something
+/// relevant changed. A plugin waiting for Deno is not reported here: [`announce_waiting`] names
+/// them all in one line.
 ///
-/// An unpacked (Developer-mode) plugin is reported every time and never
-/// recorded. The reconciler never sees one, so nothing would consult the
-/// record, and "it starts once Deno appears" would be a claim about a
-/// supervisor that does not exist for it.
+/// An unpacked plugin is reported every time and never recorded, since the reconciler never
+/// sees it.
 fn settle(
     shared: &Shared,
     want: &cordial_plugins::reconcile::Desired,
@@ -521,37 +458,18 @@ fn announce_waiting(shared: &Shared, say: &dyn Fn(&str)) {
     ));
 }
 
-/// Bring one plugin up: resolve its entry module, spawn it, run the
-/// handshake, register it in every map [`Shared`] holds, and start the
-/// thread that serves it. Returns what became of it; [`settle`] turns that into
-/// the bookkeeping and the log.
+/// Bring one plugin up: resolve its entry, spawn it, run the handshake, register it in every
+/// map in [`Shared`] and start its serving thread. [`settle`] turns the result into bookkeeping
+/// and log.
 ///
-/// **The one supervisor a fresh launch and a hot swap both use.** `start_all`
-/// calls this once per plugin it decided to run; `reconcile_tick` calls it
-/// for exactly the ids [`cordial_plugins::reconcile::diff`] says need
-/// starting or restarting. A second, parallel spawn path for the reconciler
-/// would mean the two could drift on what "started" means -- which maps get
-/// updated, in which order, what the handshake carries -- and the failure
-/// mode of that drift is a plugin that behaves differently depending on
-/// which of two nearly-identical code paths happened to bring it up, which
-/// is exactly the kind of thing nobody notices until a bug report describes
-/// behaviour that "only happens sometimes".
+/// **Fresh launch and hot swap both use this**, so they cannot drift on what "started" means.
+/// Deciding *whether* to call it (enabled, has code, holds a capability, grant intersection) is
+/// the caller's job.
 ///
-/// Everything about *deciding* to call this -- is it enabled, does it have
-/// code, does it hold a capability, does its grant need intersecting against
-/// a fresh manifest -- is the caller's job. This function's only opinion is
-/// how to start something once that decision has already been made.
-///
-/// `effective_granted` is what the broker enforces for the process this call
-/// spawns. `tracked_granted` is what `RunningPlugin::snapshot` remembers for
-/// the next `reconcile_tick`'s comparison against `desired_state`'s raw
-/// grants-file read. They are the same value for `start_all` and for the
-/// reconciler bringing up a plugin that was not running at all; they differ
-/// only when a hot-swap restart hands the broker `intersect_for_restart`'s
-/// narrower set while still wanting the bookkeeping to reflect what the
-/// profile actually granted -- see [`RunningPlugin`]'s doc for why the
-/// narrower set would misfire on every tick after if it were recorded
-/// instead.
+/// `effective_granted` is what the broker enforces. `tracked_granted` is what
+/// `RunningPlugin::snapshot` remembers for the next tick's comparison with the raw grants file.
+/// They differ only when a hot-swap restart gives the broker `intersect_for_restart`'s narrower
+/// set; recording that instead would misfire every tick after (see [`RunningPlugin`]).
 #[allow(clippy::too_many_arguments)]
 fn spawn_one(
     plugin: &manifest::Plugin,
@@ -645,24 +563,12 @@ fn spawn_one(
             Spawn::Started
         }
         Err(e) => {
-            // **Name Deno, because that is nearly always what this is.**
-            // The comment here used to say "No such file or directory"
-            // meant Deno was missing and then printed the bare errno
-            // anyway, so the message a user got named no file and read as
-            // a Cordial bug. It is worse than that: no packaging format
-            // Cordial ships installs Deno -- not the deb, the rpm, either
-            // AUR package, the AppImage or the Flatpak -- so on a normal
-            // install this is not an edge case, it is what happens to
-            // everybody. It went unnoticed because the machine this was
-            // written on has Deno from Homebrew.
-            // **Missing means "no interpreter anywhere", not "the spawn said
-            // ENOENT".** `spawn_with` already fails with `NotFound` when
-            // `interpreter_present` says no, but a `NotFound` from a later
-            // step with an interpreter present is something else (a `bwrap`
-            // that vanished, an unreadable entry), and telling that user to
-            // install Deno is the misleading message this code produced
-            // when the unconfined command ran a bare `deno` the check had
-            // found elsewhere.
+            // **Name Deno**, because a missing interpreter is the common case: only Arch
+            // packages it, and the bare errno names no file.
+            //
+            // **Missing means "no interpreter anywhere", not "the spawn said ENOENT".** A
+            // `NotFound` with an interpreter present is something else (a vanished `bwrap`, an
+            // unreadable entry), and telling that user to install Deno would mislead.
             let missing = e.kind() == std::io::ErrorKind::NotFound && !cordial_plugins::sandbox::interpreter_present();
             let (kind, detail) = if missing {
                 // Inside the Flatpak there is no route to a host package
@@ -694,31 +600,17 @@ fn spawn_one(
     }
 }
 
-/// Register every enabled plugin's own `overlay/` directory with the asset
-/// resolver, before the engine asks for anything.
+/// Register every enabled plugin's `overlay/` directory with the asset resolver, before the
+/// engine asks for anything.
 ///
-/// **A shipped overlay directory needs no capability, and that is the existing
-/// precedent rather than a new hole.** `flags::collect` already reads every
-/// enabled plugin's `flags.json` with no capability check at all, because a
-/// static file a plugin ships is not a request a process is making — it is
-/// what the plugin *is*, and installing and enabling it is the consent. The
-/// `assets.override` capability gates something different: a **running**
-/// plugin asking Cordial to register a directory of its choosing at runtime,
-/// which is a request from a process and is brokered like every other one
-/// (ADR-007). Getting these two confused would mean a texture pack that
-/// cannot work without a permission prompt for a process it does not have.
+/// **A shipped overlay directory needs no capability**: like `flags.json` in `flags::collect`,
+/// it is what the plugin *is*, and enabling it is the consent. `assets.override` gates
+/// something else, a **running** process asking to register a directory of its choosing
+/// (ADR-007). Without this, a data-only plugin could not overlay anything (ADR-021).
 ///
-/// Without this, a data-only plugin could not overlay anything at all: the
-/// only way to register a root was the `assets.override` call, and a plugin
-/// with no entry module has nothing to make it from. That is the whole
-/// mechanism ADR-021 needs for "a texture pack is a plugin" to be true rather
-/// than aspirational.
-///
-/// **System first, then the user root, sorted within each**, matching
-/// `flags::collect` exactly — including its rule that a user plugin may not
-/// shadow a first-party id. Registration order is precedence order among
-/// plugins (last wins), so this is the fact a shadow report can quote, and it
-/// does not depend on directory iteration order.
+/// System root first, then user, sorted within each, matching `flags::collect` including that a
+/// user plugin may not shadow a first-party id. Registration order is precedence order: last
+/// wins.
 pub fn register_static_overlays() -> usize {
     let profile = env().profile();
     let mut claimed: std::collections::BTreeSet<String> = Default::default();
@@ -1042,28 +934,12 @@ fn reconcile_tick_with(system_root: &Path, user_root: &Path, profile: &Path, hoo
     announce_waiting(shared, hooks.say);
 }
 
-/// Kill `id`'s process group and wait briefly for its serving thread to
-/// finish the same teardown any other exit runs -- see `serve`'s tail.
-/// Returns whether that teardown was observed to finish within the wait.
+/// Kill `id`'s process group and wait briefly for its serving thread to finish teardown (see
+/// `serve`'s tail). Returns whether that was observed.
 ///
-/// **A `false` here is not a failure, only a "not yet".** `id` is added to
-/// [`Shared::stopping`] before the kill is sent and stays there when the
-/// wait times out, so the next `reconcile_tick` retries the signal and keeps
-/// `id` out of its diff entirely until `serve`'s cleanup tail actually
-/// removes it -- see that field's doc for why a version of this function
-/// that simply gave up after one try was wrong, measured live rather than
-/// reasoned out in advance.
-///
-/// **Waiting here at all, rather than returning the moment the signal is
-/// sent, still matters for a restart.** The common case is a serving
-/// thread's cleanup running within milliseconds of its blocking
-/// `next_request` read seeing the killed process's stdout close, and a
-/// restart that can confirm that inside this one call spawns the
-/// replacement in the same tick it stopped the original, rather than
-/// waiting a full extra `reconcile_tick` interval for no reason. The bound
-/// is short because the retry above is what actually guarantees forward
-/// progress now; this wait is a latency optimisation for the ordinary case,
-/// not the mechanism correctness depends on.
+/// **`false` means "not yet", not failure.** `id` goes into [`Shared::stopping`] before the
+/// kill and stays there on timeout, so `reconcile_tick` retries. The wait is only a latency
+/// optimisation, letting a restart spawn the replacement in the same tick.
 fn stop_one(id: &str, shared: &Shared, why: &str) -> bool {
     let pid = shared.running.lock().unwrap_or_else(|e| e.into_inner()).get(id).map(|r| r.pid);
     let Some(pid) = pid else {
@@ -1182,41 +1058,15 @@ fn serve(
     proc.kill();
 }
 
-/// Re-read `id`'s grant from `grants_path` if the file has changed since the
-/// last check, so a capability turned on in Settings reaches a plugin that is
-/// already running rather than only the next one `start_all` spawns.
+/// Re-read `id`'s grant from `grants_path` if the file has changed, so a capability turned on
+/// in Settings reaches a plugin that is already running.
 ///
-/// **This is a real bug, not a hypothetical one.** `start_all` used to read
-/// the grants file exactly once, before any plugin thread existed, and
-/// `broker.grant` was never called again for the rest of the run. Measured on
-/// a live Flatpak instance: `cordial-shell` started at 14:19:12, the user
-/// granted `discord-presence` every capability it asked for through Settings,
-/// and `plugin-grants.json` was written at 14:20:51 — ninety seconds into a
-/// run whose broker still held the empty set it read before the file existed.
-/// The grant was correct, the profile was correct, and the plugin kept being
-/// refused anyway, which is indistinguishable from Settings simply not
-/// working.
+/// Checked by `mtime`, since this runs on every request. A failed metadata read is `None`, so
+/// the file appearing or disappearing both reload (the latter regrants nothing).
 ///
-/// Checked by `mtime` rather than reloaded unconditionally: this runs on
-/// every request a plugin makes, most of which will not have raced a grant at
-/// all, and a `stat(2)` is cheap enough to make on every one where reading and
-/// re-parsing the whole document is not. A metadata read that fails (the file
-/// does not exist yet, or has just been deleted) is treated as `None`, so
-/// appearing and disappearing both count as changes and both correctly cause
-/// a reload — the disappearing case regrants to nothing, which is the right
-/// answer for a grants file that was just wiped.
-///
-/// **Also updates `shared`'s `Listener`, and this half is not optional.**
-/// `broker` only gates the calls a plugin *makes* — `flush_core_events`
-/// checks `Listener::granted` instead, a second snapshot of the same grant
-/// taken once at the same moment `start_all` read the first one and never
-/// touched again. Fixing only `broker` would have made `lifecycle.subscribe`
-/// start succeeding the moment it was granted while leaving the plugin
-/// permanently deaf to the very core events that capability exists to unlock
-/// — `discord-presence` calls `presence.set` from inside its
-/// `client.launch`/`client.ready` handler, so a grant that reached one
-/// snapshot and not the other would still look identical to the bug this
-/// function exists to fix, just one hop further downstream.
+/// **Both snapshots must be updated.** `broker` gates the calls a plugin makes;
+/// `flush_core_events` checks `Listener::granted`. Updating only the broker would let
+/// `lifecycle.subscribe` succeed while the plugin never hears a core event.
 fn refresh_grant(
     grants_path: &Path,
     id: &str,
@@ -1276,20 +1126,9 @@ fn dispatch(
             Err(message) => Response::Error { id: req.id, message },
         },
         "presence.clear" => respond(req.id, presence.clear()),
-        // An acknowledgement, and nothing more, because delivery is gated on
-        // the capability rather than on this call: `publish_core` sends every
-        // core event to every plugin holding the event's capability, whether
-        // or not it ever made this call. So `Ok` here means exactly "you hold
-        // lifecycle.read", which is what it has always meant.
-        //
-        // This comment used to end "delivery ... stays unimplemented rather
-        // than silently promised", which was honest when it was written and
-        // is not any more: `publish_core` below, and the `client.launch` and
-        // `engine.version` publishes in `bin/load/`, are that delivery. Left as
-        // a note rather than deleted, because a plugin author reading only
-        // this arm would otherwise conclude a subscription is what makes
-        // events arrive, and then wonder why one that never subscribed still
-        // hears them.
+        // An acknowledgement only: delivery is gated on the capability, not on
+        // this call. `publish_core` sends every core event to every plugin
+        // holding its capability, subscribed or not.
         "lifecycle.subscribe" => Response::Ok { id: req.id, result: serde_json::Value::Null },
         // **A snapshot, so a plugin that starts mid-session is not blind.**
         // The core events say what changed; this says what is true now, and
@@ -1460,23 +1299,11 @@ fn dispatch(
     }
 }
 
-/// Append one `log.write` line to a file in the plugin's own profile, beside
-/// the log line in the arm above.
+/// Append one `log.write` line to `plugin.log` in the plugin's own profile, because a packaged
+/// or Flatpak launch has no terminal for the log line to reach.
 ///
-/// **Not a logging subsystem, and deliberately not one.** There is no
-/// rotation, no level filtering, and no cap on how large `plugin.log` grows —
-/// adding any of that is the scope this function exists to avoid taking on.
-/// It exists to close one specific gap AGENTS.md keeps finding here: a
-/// packaged or Flatpak launch has no terminal for a log line to reach, so a
-/// plugin whose only way to report what it did was one had, in practice,
-/// no way to report anything at all. A single append-only file a user can
-/// open is the whole fix; anything more belongs to a later change that has
-/// actually been asked for.
-///
-/// Best effort. A plugin must not stop running because its log file could not
-/// be opened — that would make logging load-bearing for the thing it is
-/// meant to be a diagnostic for — so a failure here is silent and the
-/// log line above remains this file's real belt-and-braces.
+/// Deliberately not a logging subsystem: no rotation, levels or size cap. Best effort: a plugin
+/// must not stop because its log file could not be opened.
 fn append_plugin_log(profile_dir: &Path, id: &str, message: &str) {
     use std::io::Write;
     let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(profile_dir.join("plugin.log"))
@@ -1513,32 +1340,18 @@ fn respond(id: u64, result: Result<(), String>) -> Response {
     }
 }
 
-/// Tell every plugin entitled to hear it that Cordial observed `name`.
+/// Tell every plugin entitled to hear it that Cordial observed `name`, a `&'static str` from
+/// `cordial_plugins::core_events`.
 ///
-/// **Called by the client, from the client's own threads**, which is the
-/// difference between this and everything else in this file. `name` is a
-/// `&'static str` from `cordial_plugins::core_events`; the wire name is built
-/// by `CoreEvent::wire_name` so the reserved `cordial/` prefix is never
-/// spelled at a call site and never assembled from anything a plugin said.
+/// **Called from the client's own threads, so it never blocks**: each plugin has a `Pump` with
+/// a bounded queue, and a full queue drops the event and counts it
+/// ([ADR-026](../../../docs/adr/ADR-026-the-core-event-bus.md)).
 ///
-/// **Never blocks.** A push is a blocking write into a plugin's stdin, and a
-/// plugin that has stopped reading fills the pipe -- 64 KiB on Linux -- after
-/// which whoever published waits on a process that may never read again. For a
-/// core event that is a thread the client is waiting on, and the engine's
-/// looper polls millions of times a second; it cannot queue behind a wedged
-/// plugin. So each plugin has a `Pump` with a bounded queue, and a publish
-/// that finds it full drops the event and counts it rather than waiting.
-/// ADR-026 is explicit that this is the single property the bus must have.
+/// **Gated per event family**: the capability comes from the closed table
+/// `core_events::capability_for`, so an event with no entry reaches nobody (a test in
+/// `core_events.rs` asserts it).
 ///
-/// **Gated per event family, never broadcast.** The capability comes from
-/// `core_events::capability_for`, which is a closed table: an event with no
-/// entry there requires a capability nobody holds and so reaches nobody. That
-/// is the safe direction for a name somebody adds and forgets to gate, and
-/// `core_events.rs` has a test asserting it.
-///
-/// What comes back is how many heard it and how many were too slow, so a
-/// caller that wants to notice can. There is nothing to fail: publishing is
-/// something the client does on its way past.
+/// Returns how many heard it and how many were too slow.
 pub fn publish_core(name: &'static str, payload: serde_json::Value) -> Delivered {
     // The launcher hears the same facts the plugins do, over `cordial.runtime/1`
     // (ADR-055). Mirrored here because every producer already comes through this
@@ -1578,25 +1391,15 @@ pub fn publish_core(name: &'static str, payload: serde_json::Value) -> Delivered
     delivered
 }
 
-/// Wait for queued core events to reach every plugin, within `limit` in
-/// total. Names the plugins whose queue had not drained when it ran out.
+/// Wait for queued core events to reach every plugin, within `limit` in total. Returns the
+/// plugins whose queue had not drained.
 ///
-/// **Call this before Cordial exits.** Delivery is asynchronous by design, so
-/// a publish followed by an exit is a race the exit wins and the last thing a
-/// plugin is told is the one thing it never hears -- which for
-/// `client.shutdown` is the whole point of the event.
+/// **Call this before Cordial exits**, or an exit wins the race and `client.shutdown` is never
+/// heard.
 ///
-/// **`limit` is the whole budget, not each plugin's share of it**, and that
-/// distinction is the entire reason this function exists rather than a loop
-/// over [`Pump::flush`] at the call site. `Pump::flush` takes a fresh deadline
-/// per call, so the obvious loop costs `limit` times however many plugins are
-/// running -- a number the *user* chooses by installing plugins -- while the
-/// comment above it and the line it prints both promise a fixed bound. A
-/// shutdown that a plugin can lengthen without limit is the blocking-publish
-/// hazard arriving at the one moment it is least welcome.
-///
-/// The lock is released before any waiting, so a publish arriving from another
-/// thread during shutdown is not held up by it either.
+/// **`limit` is the whole budget, not per plugin.** [`Pump::flush`] takes a fresh deadline per
+/// call, so a naive loop would let the number of installed plugins stretch shutdown. The lock
+/// is released before waiting.
 pub fn flush_core_events(limit: std::time::Duration) -> Vec<String> {
     let deadline = std::time::Instant::now() + limit;
     let pumps: Vec<(String, Arc<Pump>)> = shared()
@@ -2150,23 +1953,11 @@ mod tests {
     /// touches the global map takes this first.
     static GLOBAL_MAP: Mutex<()> = Mutex::new(());
 
-    /// **The bug this change fixes, in one test.** ADR-026's core bus landed
-    /// with `Session::publish_core` as its only producer, and `Session` is
-    /// constructed nowhere outside `cordial-plugins`' own tests — so a plugin
-    /// running under `cordial-run` called `lifecycle.subscribe`, was told
-    /// `ok`, and waited forever for a `cordial/client.launch` nothing
-    /// published. `plugins/discord-presence` is the shipped example that did
-    /// exactly that.
+    /// A core event published through `publish_core` reaches a real Deno subscriber, using
+    /// `cordial-plugins`' fixture that reports every push it receives.
     ///
-    /// A real Deno process on the receiving end, because a push arriving over
-    /// stdio from a thread that made no request for it is the part that
-    /// cannot be faked. Reuses `cordial-plugins`' own subscriber fixture: it
-    /// reports every push it receives, which is all this needs.
-    ///
-    /// **The control is the second plugin**, granted every capability except
-    /// `lifecycle.read`. Without it this would assert only that publishing
-    /// does something, not that the capability is what decides who hears it —
-    /// and a bus that delivered to everybody would pass just as well.
+    /// **The control is the second plugin**, granted everything except `lifecycle.read`;
+    /// without it a bus that delivered to everybody would pass.
     #[test]
     fn a_core_event_reaches_the_plugin_holding_its_capability_and_no_other() {
         if std::process::Command::new("deno").arg("--version").output().is_err() {
@@ -2255,26 +2046,13 @@ mod tests {
         assert_eq!(publish_core("network.connected", serde_json::json!({"host": "example"})), Delivered::default());
     }
 
-    /// **The property this change calls its most important, measured on the
-    /// path the client actually calls.**
+    /// Publishing stays bounded on the path the client calls, against a wedged plugin. The
+    /// `cordial-plugins` test of the same shape drives `Session`, so a regression here (the
+    /// direct `Writer` in place of the `Pump`, or waiting on the listeners lock) would leave it
+    /// green.
     ///
-    /// `cordial-plugins` has a test of the same shape, and it drives
-    /// `Session::publish_core` -- the host nobody runs. ADR-026's one measured
-    /// number comes from there too. That is the exact shape AGENTS.md opens
-    /// with and the shape this whole change exists to correct, so leaving the
-    /// boundedness claim verified only against the helper would have repeated
-    /// it one level up: a regression that made `plugin_host::publish_core`
-    /// block -- swapping the `Pump` for the direct `Writer`, or waiting on the
-    /// listeners lock while somebody else holds it -- would leave the two
-    /// tests above green, because a live reader with an empty queue never
-    /// fills anything.
-    ///
-    /// **This one does wedge a plugin**, which the cordial-plugins version
-    /// says at length it could not: `deaf_plugin.ts` is alive, holds the pipe
-    /// open and never reads a byte, so the pipe fills, the pump blocks on a
-    /// write that will never return, and the queue stays full for as long as
-    /// the test cares to look. Against the reading fixture the same publish
-    /// drained in 35 ms and demonstrated nothing about a reader that stops.
+    /// `deaf_plugin.ts` holds the pipe open and never reads, so the pipe fills and the pump
+    /// blocks. A reading fixture would drain the queue and prove nothing.
     #[test]
     fn publishing_a_core_event_is_bounded_time_however_far_behind_the_plugin_is() {
         if std::process::Command::new("deno").arg("--version").output().is_err() {

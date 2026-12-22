@@ -1,16 +1,7 @@
 //! What a plugin declares it wants asked, and the answers Cordial keeps.
 //!
-//! A plugin cannot draw. It runs in its own process with no display, no
-//! toolkit and no handle on anything Cordial has on screen (ADR-003), so the
-//! GNOME Shell arrangement — where an extension opens a window and builds it
-//! itself — is not available even in principle. What is available is the shape
-//! ADR-007 already uses everywhere else: the plugin describes what it wants and
-//! Cordial performs it. Here the effect is a preferences page.
-//!
-//! So a plugin declares fields in its `plugin.json` and Cordial renders an
-//! `AdwPreferencesPage` from the declaration. The page looks native because it
-//! *is* native, built by the launcher out of the same rows every other page in
-//! Settings uses. See
+//! A plugin cannot draw (ADR-003), so it declares fields in its `plugin.json` and Cordial
+//! renders an `AdwPreferencesPage` from them: the effect-not-channel shape of ADR-007. See
 //! [ADR-020](../../../docs/adr/ADR-020-declarative-plugin-preferences.md).
 //!
 //! ```json
@@ -25,28 +16,14 @@
 //! }
 //! ```
 //!
-//! **The declaration is the signal.** There is no `has-preferences` manifest key
-//! and no capability meaning "I have a settings page", because two facts that
-//! can disagree eventually do: a plugin would ship the key and no fields, or
-//! fields and no key, and one of those shows the user a gear that opens nothing.
-//! A plugin has a page exactly when it declares at least one field, which cannot
-//! be wrong about itself.
+//! **The declaration is the signal.** There is no `has-preferences` key or capability: a plugin
+//! has a page exactly when it declares at least one field, so the two cannot disagree.
 //!
-//! **Cordial owns the answers, and this is a different document from
-//! `settings.json`.** [`crate::settings`] holds what a plugin chooses to
-//! remember, and the plugin is its only writer — `settings.set` replaces it
-//! whole, which is right for scratch state and fatal for anything a user typed.
-//! Two writers of one document, one of whom replaces it wholesale, loses the
-//! user's answers the first time the plugin saves anything. So preferences live
-//! beside it at `<profile>/plugins/<id>/preferences.json`, Cordial is the only
-//! writer, and there is deliberately no `preferences.set` for a plugin to call.
-//! A plugin that could rewrite its own preference values could set them to
-//! whatever it liked and the page would show the plugin's choice back to the
-//! user as though they had made it.
-//!
-//! Per profile for the reason everything else in ADR-013 is: the same installed
-//! plugin, tuned one way on a test account and another way on the account
-//! somebody plays, must not carry one profile's answers into the other.
+//! **Cordial is the only writer, and this is not `settings.json`.** [`crate::settings`] is
+//! replaced whole by the plugin's `settings.set`, which would lose anything a user typed.
+//! Preferences live beside it at `<profile>/plugins/<id>/preferences.json` and there is
+//! deliberately no `preferences.set`: a plugin that could rewrite its values could show its own
+//! choice back to the user as theirs. Per profile (ADR-013).
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -338,20 +315,14 @@ pub fn check_all(fields: &[Declaration]) -> Result<(), String> {
 
 /// The complete, valid set of answers for `fields`, given whatever is saved.
 ///
-/// Every declared key is present and every value fits its declaration, so a
-/// plugin never has to write `?? default` and never has to guard against a type
-/// it did not declare. That is most of what the declaration buys the author:
-/// the parsing, the range check and the fallback are done once here rather than
-/// once in every plugin, in whatever way each author thought of.
+/// Every declared key is present and every value fits its declaration, so a plugin never has to
+/// default or type-check.
 ///
-/// A saved value that no longer fits — because the plugin was updated and
-/// narrowed a range, or renamed an option — falls back to the current default
-/// and is **reported**, not silently corrected. A preference that quietly
-/// reverts is indistinguishable from one that never saved.
+/// A saved value that no longer fits (the plugin narrowed a range or renamed an option) falls
+/// back to the default and is **reported**: a preference that quietly reverts looks like one
+/// that never saved.
 ///
-/// Keys in `saved` that nothing declares are dropped. They belong to a field
-/// the plugin has removed, and carrying them forever would mean the document
-/// only ever grows.
+/// Keys in `saved` that nothing declares are dropped.
 pub fn effective(
     fields: &[Declaration],
     saved: &serde_json::Value,
