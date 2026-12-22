@@ -197,6 +197,8 @@ The release's timestamp also differed (Hyprland stamps its own with the current
 time) but is not used: a real mouse is stamped from the same clock.
 
 Measured with the quick-click case of `tools/hyprland-drag-e2e.py`, five clicks
-a run, the two builds alternating: COUNTS. One virtual pointer in a nested
-Hyprland; a real mouse is `INFERRED`, as above.
-
+a run, the two builds alternating: with the change 30 of 30 runs released every
+click, without it 8 of 32 left one held. Two more runs with the change sent no
+clicks and are not counted: the compositor had not shown the window when the
+client started, so the pointer never reached the canvas. One virtual pointer in a
+nested Hyprland; a real mouse is `INFERRED`, as above.
