@@ -27,8 +27,12 @@ The page (`crates/cordial-shell/src/landing.rs`) is the name, what is installed,
    dated 1981, and nothing else on disk says when a build came out.
 5. **The name is the system accent, moved only as far as 4.5:1.** Adwaita's
    `@accent_color` is readable too, and turns every accent into a pastel. A test
-   holds all nine GNOME accents to it on the dark and the light window.
-6. **The logo and the page's icons are drawn in code.** A themed icon looks
+   holds all nine GNOME accents to it on the dark and the light window. It is
+   sized in pixels where everything else follows the desktop's text size: 64
+   pixels can be read at any setting, and at twice that it did not fit.
+6. **The logo, the page's icons and the header bar's two are drawn in code.** A
+   dot on the download icon is what says a newer Roblox build is waiting, where
+   two different themed icons said it before. A themed icon looks
    different on Breeze and Adwaita, and the application icon looked up by name is
    a page of "missing image" when Cordial runs from a build directory.
 

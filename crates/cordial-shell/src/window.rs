@@ -310,7 +310,8 @@ pub fn build(
     primary_menu.append(Some("_Report a Problem"), Some(crate::x11_notice::REPORT_ACTION));
     primary_menu.append(Some("_About Cordial"), Some("win.about"));
     let menu_button = gtk::MenuButton::builder()
-        .icon_name("open-menu-symbolic")
+        .child(&crate::landing::glyph(crate::landing::Glyph::Menu))
+        .css_classes(["flat"])
         .tooltip_text("Main Menu")
         .menu_model(&primary_menu)
         .primary(true)

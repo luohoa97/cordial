@@ -27,11 +27,13 @@ use crate::shell_config::ShellConfig;
 /// How long the bar takes to open. The CSS below repeats it for the corners.
 const MOTION_MS: u32 = 300;
 
-/// Points rather than pixels, so the desktop's text scaling reaches them.
+/// Points rather than pixels, so the desktop's text scaling reaches them. The
+/// name is the exception: it can be read at any setting, and at twice the size
+/// it was cut short or ran over the logo in a narrow window.
 /// `window_fg_color` and `window_bg_color` swap in light mode, which is what
 /// turns the white Play button into a dark one without a second sheet.
 const CSS: &str = "
-.landing-title { font-size: 48pt; font-weight: 800; letter-spacing: -2px; color: @accent_bg_color; }
+.landing-title { font-size: 64px; font-weight: 800; letter-spacing: -2px; color: @accent_bg_color; }
 .landing-art { color: @window_bg_color; }
 .landing-version { font-size: 11.25pt; opacity: .85; }
 .landing-roblox { font-size: 9.75pt; opacity: .72; }
@@ -254,18 +256,23 @@ fn logo_texture(pixels: i32) -> Result<gdk::Texture, Box<dyn std::error::Error>>
     Ok(gdk::MemoryTexture::new(pixels, pixels, gdk::MemoryFormat::B8g8r8a8Premultiplied, &bytes, stride).upcast())
 }
 
-/// The page's own icons, on a 16 pixel grid.
+/// The launcher's own icons, on a 16 pixel grid: the page's and the header bar's.
 ///
 /// Not themed ones: Breeze and Adwaita draw the same names so differently that
 /// the page would be a different design on each desktop.
-#[derive(Clone, Copy)]
-enum Glyph {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Glyph {
     Play,
     Link,
     Find,
+    Menu,
+    /// The Roblox build.
+    Build,
+    /// The Roblox build, with a newer one waiting.
+    NewBuild,
 }
 
-fn glyph(which: Glyph) -> gtk::DrawingArea {
+pub fn glyph(which: Glyph) -> gtk::DrawingArea {
     let area = gtk::DrawingArea::builder()
         .content_width(16)
         .content_height(16)
@@ -289,6 +296,27 @@ fn glyph(which: Glyph) -> gtk::DrawingArea {
                 cr.arc(7.0, 7.0, 4.5, 0.0, std::f64::consts::TAU);
                 cr.move_to(10.5, 10.5);
                 cr.line_to(14.0, 14.0);
+            }
+            Glyph::Menu => {
+                cr.set_line_width(2.0);
+                for y in [4.0, 8.0, 12.0] {
+                    cr.move_to(2.5, y);
+                    cr.line_to(13.5, y);
+                }
+            }
+            Glyph::Build | Glyph::NewBuild => {
+                cr.move_to(8.0, 2.5);
+                cr.line_to(8.0, 10.0);
+                cr.move_to(5.0, 7.0);
+                cr.line_to(8.0, 10.0);
+                cr.line_to(11.0, 7.0);
+                cr.move_to(3.0, 13.0);
+                cr.line_to(13.0, 13.0);
+                if which == Glyph::NewBuild {
+                    let _ = cr.stroke();
+                    cr.arc(13.0, 3.0, 2.5, 0.0, std::f64::consts::TAU);
+                    let _ = cr.fill();
+                }
             }
             Glyph::Link => {
                 cr.move_to(6.5, 9.5);
