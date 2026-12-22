@@ -60,7 +60,7 @@
 //! caller of both, not the place either was fixed.
 //!
 //! [`find_bus_natives`] and [`report_bus_natives`] stay as an early
-//! diagnostic: they run from `load.rs` before `nativeRetryInit`, while there is
+//! diagnostic: they run from `bin/load/` before `nativeRetryInit`, while there is
 //! not yet an app bridge for anything to subscribe against. [`arm`] does the
 //! real work — `getMessageId`, then `doSubscribeRaw`, then a first read of
 //! `Connection.isConnected` — and is called later, once the AGDK handle
@@ -117,7 +117,7 @@ pub struct Vocabulary {
 
 /// Read the protocol's vocabulary out of the running engine.
 ///
-/// `symbol` resolves a JNI native by name — the same lookup `load.rs` already
+/// `symbol` resolves a JNI native by name — the same lookup `bin/load/` already
 /// does for every other engine entry point. A getter that is not exported is
 /// recorded rather than treated as fatal: Roblox adds and removes these between
 /// builds, and one missing name is a fact worth printing, not a reason to
@@ -242,7 +242,7 @@ fn take_err(err: Vec<u8>) -> String {
 // `InitParams.userAgent` -- the string the engine's own HTTP client sends.
 // `cordial_build_user_agent` hands the identical bytes out to Rust, so the
 // desktop web view (`cordial_shell::webview::open`) and
-// `NativeGLInterface.setWebviewUserAgent` (`load.rs`'s call, beside the
+// `NativeGLInterface.setWebviewUserAgent` (`bin/load/`'s call, beside the
 // other `NativeGLInterface` calls) can present the same client the engine
 // already told the server it was, rather than a second, Rust-side
 // recomputation that could silently drift from it.
@@ -476,7 +476,7 @@ pub fn roblox_session_cookie(dir: &std::path::Path) -> Option<String> {
 /// **Corrected**: this doc used to say "nothing in this crate installs one"
 /// and described the single missing call as future work. That is no longer
 /// true and left uncorrected would be exactly the kind of stale comment
-/// AGENTS.md asks to be fixed rather than tolerated. `load.rs`'s
+/// AGENTS.md asks to be fixed rather than tolerated. `bin/load/`'s
 /// `install_webview_presenter` is that call now, made right after [`arm`],
 /// from the same GTK-owning thread `arm` is called from: it installs a
 /// closure that re-enters `glib::MainContext::default().invoke` (not a
@@ -505,7 +505,7 @@ pub fn set_presenter(f: impl Fn(OpenWindowRequest) + Send + Sync + 'static) {
 
 /// The presenter's close counterpart: what actually makes the currently open
 /// window go away when something other than a click on it decided it should.
-/// Installed once, from `load.rs`, the same shape and for the same reason as
+/// Installed once, from `bin/load/`, the same shape and for the same reason as
 /// [`set_presenter`] -- this module knows the engine's message bus, and
 /// nothing here can safely touch a `gtk4`/`libadwaita` object, which is why
 /// closing goes through a callback into `cordial_shell::webview::
@@ -573,7 +573,7 @@ extern "C" fn on_close_window(_json: *const c_char) {
 /// Cordial. It does not rule out calling Cordial's own code path directly,
 /// the same distinction that section draws for `input::pass_key_event`: this
 /// is that, aimed at the presenter instead of the input queue. Called from
-/// exactly one place, `load.rs`, guarded by the `CORDIAL_WEBVIEW_TEST`
+/// exactly one place, `bin/load/`, guarded by the `CORDIAL_WEBVIEW_TEST`
 /// environment variable — see that call site's own comment for why it must
 /// stay off by default and out of the ordinary path.
 ///
@@ -848,7 +848,7 @@ extern "C" fn on_app_bridge(kind: *const c_char, data: *const c_char) {
 
 /// Start delivering `OPEN_CAPTCHA_VIEW` to [`on_app_bridge`].
 ///
-/// Called once from `load.rs`, after the presenter is installed. The class hook
+/// Called once from `bin/load/`, after the presenter is installed. The class hook
 /// that reports the notification is registered unconditionally, so a build that
 /// never calls this still logs that the engine asked, and says nothing is
 /// listening.
@@ -1001,12 +1001,12 @@ extern "C" fn on_open_window(json: *const c_char) {
 /// already registered; `Connection.isConnected` is the only honest way to say
 /// the subscription is live rather than merely attempted without throwing.
 ///
-/// `symbol` is the same JNI-native lookup `load.rs` already threads through
+/// `symbol` is the same JNI-native lookup `bin/load/` already threads through
 /// [`read_vocabulary`] and [`find_bus_natives`]. Call this once the AGDK
 /// handle exists and the app bridge has started — the same point
 /// `android::clipboard::arm` is called from, for the same reason: the bus has
 /// to exist before anything can subscribe to it, and this module cannot reach
-/// `looper::pump` to add itself there, so `load.rs` calls this directly,
+/// `looper::pump` to add itself there, so `bin/load/` calls this directly,
 /// right before it hands control to that pump.
 ///
 /// **Also arms the other direction.** Beyond subscribing to `openWindow`,
@@ -1301,7 +1301,7 @@ pub fn arm(mut symbol: impl FnMut(&str) -> Option<*mut c_void>) {
 /// Tell the engine a web window closed.
 ///
 /// The missing half of the close handshake reported live: `android::wayland`'s
-/// `webview_dialog_opened`/`webview_dialog_closed` (called from `load.rs`'s
+/// `webview_dialog_opened`/`webview_dialog_closed` (called from `bin/load/`'s
 /// `install_webview_presenter`, in the dialog's own `connect_closed`) lowers
 /// the engine's Wayland subsurface while a dialog is open and raises it again
 /// once the dialog is gone — which makes the *stacking* right, but the engine
@@ -1433,7 +1433,7 @@ fn route_as_hybrid_launch(message: &str) -> bool {
             tracing::info!(target: "webview", "hybrid launch: handed off to deeplink::publish_hybrid_game_launch");
             // The join is actually on the bus now -- close the same way
             // `close-window` would have, so `WebView.handleWindowClose`
-            // still reports it and the canvas-raise in `load.rs` still runs.
+            // still reports it and the canvas-raise in `bin/load/` still runs.
             // See this function's own doc for why this, and not a
             // `close-window` subscription, is what actually closes the
             // window: that subscription is armed and watching, and nothing
@@ -1455,7 +1455,7 @@ fn route_as_hybrid_launch(message: &str) -> bool {
 /// Hand an approved bridge message to `WebViewProtocol.signalJavascriptCallback`.
 ///
 /// The receiving half of `cordial_shell::webview::set_bridge_sink`, wired to
-/// it by `load.rs`'s `install_webview_presenter` — see that setter's doc for
+/// it by `bin/load/`'s `install_webview_presenter` — see that setter's doc for
 /// the crate dependency edge that rules out the shell calling this directly,
 /// and `cordial_shell::webview::open`'s bridge handler for the policy every
 /// message has already passed before it arrives here.
@@ -1573,7 +1573,7 @@ pub fn to_shell_request(
         roblox_session_cookie,
         theme: Some(theme),
         // Same string `setWebviewUserAgent` gives the engine (see
-        // `load.rs`'s call, wired beside the other `NativeGLInterface`
+        // `bin/load/`'s call, wired beside the other `NativeGLInterface`
         // natives) -- one source of truth in `user_agent()` above, so the
         // view and the engine cannot disagree about what this client claims
         // to be. `None` here means `cordial_shell::webview::open` leaves

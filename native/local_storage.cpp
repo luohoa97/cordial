@@ -72,7 +72,7 @@
 // only has two members, `Cookies` and `Identity`, each holding exactly one
 // document per profile; a per-user, arbitrary-key store does not fit that
 // shape, and the task that added this file left `secrets.rs` off limits to
-// edit. So `crates/cordial-runtime/src/bin/load.rs` carries a second, small
+// edit. So `crates/cordial-runtime/src/bin/load/` carries a second, small
 // implementation of the same *reasoning* -- keyring first, honest fallback,
 // nothing ever printed -- under its own schema, reachable from here only
 // through the four `cordial_local_storage_*` externs below. That module's own
@@ -166,7 +166,7 @@ bool identity_known();
 // directory is: `cordial-linker-sys`, which owns the usual generated bindings
 // for `native/`, was off limits to the task that added this file, so these
 // four symbols are declared directly against what
-// `crates/cordial-runtime/src/bin/load.rs` exports with `#[no_mangle]`.
+// `crates/cordial-runtime/src/bin/load/` exports with `#[no_mangle]`.
 //
 // Return codes, shared by all four: `0` succeeded (a "not found" read is a
 // success that found nothing, not a failure); anything negative is a reason
@@ -481,7 +481,7 @@ private:
             // Absent, a locked keyring, a value too large for `kMaxValue`, or
             // any other reason the store could not answer -- all of them are
             // "nothing stored" to the engine. `crates/cordial-runtime/src/bin/
-            // load.rs` is where the distinction is logged; nothing here lies
+            // bin/load/` is where the distinction is logged; nothing here lies
             // about which one happened by returning "" for any of them.
             return nullptr;
         }

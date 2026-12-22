@@ -217,7 +217,7 @@ pub fn load(explicit: Option<&str>) -> Option<String> {
 
 /// As [`load`], but says where the document came from (or why there is none)
 /// rather than discarding that fact. The default (`bootstrapTheApp`) launch
-/// path prints it; see `load.rs`'s `BootstrapPlan`.
+/// path prints it; see `bin/load/`'s `BootstrapPlan`.
 ///
 /// Timed, because this runs inside the engine's `bootstrapTheApp` callback on
 /// the default path: whatever it takes is time the engine waits on Cordial.

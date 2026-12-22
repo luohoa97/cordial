@@ -88,7 +88,7 @@ impl CoreEvent {
     }
 }
 
-/// The client was asked to start. Published by `load.rs` once the plugins are
+/// The client was asked to start. Published by `bin/load/` once the plugins are
 /// running, which is the first moment there is anybody to tell.
 pub const CLIENT_LAUNCH: &str = "client.launch";
 /// The engine reported itself ready.
@@ -101,10 +101,10 @@ pub const CLIENT_LAUNCH: &str = "client.launch";
 /// a publisher yet. Whoever adds one deletes this paragraph and the note in
 /// `Capability::LifecycleRead`'s arm at the same time.
 pub const CLIENT_READY: &str = "client.ready";
-/// The client stopped, however it stopped. Published by `load.rs` on the way
+/// The client stopped, however it stopped. Published by `bin/load/` on the way
 /// out, and waited for -- see `plugin_host::flush_core_events`.
 pub const CLIENT_SHUTDOWN: &str = "client.shutdown";
-/// The engine's version, once it is known. Published by `load.rs` beside
+/// The engine's version, once it is known. Published by `bin/load/` beside
 /// `CLIENT_LAUNCH`.
 pub const ENGINE_VERSION: &str = "engine.version";
 /// The window Roblox draws into changed size.

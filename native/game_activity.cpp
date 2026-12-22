@@ -982,7 +982,7 @@ extern "C" {
 ///
 /// What makes that worth a switch rather than a note is that Cordial delivers
 /// the surface through the app bridge as well -- `appbridge_start_app` and
-/// both `UpdateSurface...WithPlatformParams` calls, at `load.rs:3849-3899` --
+/// both `UpdateSurface...WithPlatformParams` calls, in `bin/load/app_bridge.rs` --
 /// so by the time the calls below run, the engine has already been told about
 /// this surface twice. These drop each half of the third delivery, separately,
 /// because a startup that wedges 80% of the time on a signed-in profile is the
@@ -1400,7 +1400,7 @@ int cordial_game_activity_text_input(long handle, const char* text, int sel_star
 /// system to trigger that callback, so this drives it directly: construct one
 /// `InputConnection` (see `cordial::shared_input_connection`'s doc for why it is
 /// one, kept alive for the process) and call the native the same way Java would
-/// have. Meant to run once, early — see the call site in `load.rs` — not per
+/// have. Meant to run once, early — see the call site in `bin/load/` — not per
 /// frame.
 ///
 /// Returns 0 on success, -1 on error (`err` populated), or -2 if

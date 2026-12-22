@@ -511,7 +511,7 @@ static std::string build_user_agent() {
 /// unit is supposed to invent independently — but the desktop web view and
 /// `NativeGLInterface.setWebviewUserAgent` both need to present the identical
 /// string `InitParams.userAgent` was built with, and they live in
-/// `crates/cordial-shell` and `crates/cordial-runtime/src/bin/load.rs`. The
+/// `crates/cordial-shell` and `crates/cordial-runtime/src/bin/load/`. The
 /// alternative was a second copy of this function in Rust, which is exactly
 /// the failure mode `docs/analysis/platform-identity.md` and this file's own
 /// history warn about: two computations of "what device are we" drifting the
@@ -1256,7 +1256,7 @@ public:
 /// `onFlagsFailed` returning is a no-op — but it is exactly the state that a
 /// *separate* engine assertion checks moments later, on the "Main" thread the
 /// engine spawns for itself inside `nativeGameGlobalInit`
-/// (`crates/cordial-runtime/src/bin/load.rs`, `call_globals`), which races
+/// (`crates/cordial-runtime/src/bin/load/`, `call_globals`), which races
 /// Cordial's own synchronous `nativeAppBridgeStartLuaAppDM` /
 /// `nativeAppBridgeV2StartAppWithParams` calls through the same StartLuaAppDM
 /// machinery. Both reporters' logs die between "app bridge initialised" and
@@ -2803,7 +2803,7 @@ static std::atomic<int> g_touchscreen_present{-1};
 ///
 /// **This is latched for the session in practice, and the reason is ordering
 /// rather than policy.** `android::input::report_touchscreen` runs from the
-/// display backend's `open()`, which `load.rs` calls before
+/// display backend's `open()`, which `bin/load/` calls before
 /// `cordial_appbridge_init`/`cordial_set_init_params`; the engine reads
 /// `isTouchDevice` during that initialisation and there is no call anywhere in
 /// this build by which a platform revises it afterwards. So a touchscreen

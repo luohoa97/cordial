@@ -157,7 +157,7 @@ pub fn backend() -> Backend {
 }
 
 /// The open window, whichever backend it came from. Callers that only need
-/// `geometry()` — which is all `load.rs` wants from the return value of
+/// `geometry()` — which is all `bin/load/` wants from the return value of
 /// [`open_window`] — can use this directly; callers that need the backend's
 /// own native handles (EGL, Vulkan) go through [`window::current`] or
 /// [`wayland::current`] instead, because those handles have different shapes

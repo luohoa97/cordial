@@ -318,7 +318,7 @@ fn give_the_app_its_surface() {
     }
 }
 
-/// `nativeAppBridgeV2StartAppWithParams` again, with what `load.rs` gave it at
+/// `nativeAppBridgeV2StartAppWithParams` again, with what `bin/load/` gave it at
 /// start: see [`end_session`].
 fn restart_app(armed: &Armed) {
     let Some(native) = armed.start_app else {
@@ -326,7 +326,7 @@ fn restart_app(armed: &Armed) {
         return;
     };
     // SAFETY: resolved under its own name in `arm`, against the loaded
-    // engine, which is never unloaded; the same call `load.rs` makes at start.
+    // engine, which is never unloaded; the same call `bin/load/` makes at start.
     match unsafe {
         cordial_linker_sys::game_activity::appbridge_start_app(
             native as *mut c_void,

@@ -11,7 +11,7 @@
 //! module's life the engine ran with whatever it assumes when the application
 //! says nothing, and AGENTS.md's note that the frame rate is a hard FIFO vsync
 //! lock to the output's refresh — 60 Hz gives 60, a 50 Hz monitor gives 49.4
-//! even in fullscreen — was written against that silence. `bin/load.rs`'s
+//! even in fullscreen — was written against that silence. `bin/load/`'s
 //! `wire_refresh_rate` now resolves both natives and calls them: once at
 //! startup and again whenever GDK's monitor list changes (a hotplug, or the
 //! window landing on a different output), using the policy this module

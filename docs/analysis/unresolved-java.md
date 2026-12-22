@@ -19,7 +19,7 @@ changed. `sober-oss-reference/decompiled/` was not read.
 
 ## 1. The run, phase by phase
 
-`crates/cordial-runtime/src/bin/load.rs` drives a fixed sequence once `JNI_OnLoad` returns:
+`crates/cordial-runtime/src/bin/load/` drives a fixed sequence once `JNI_OnLoad` returns:
 `initializeNativeCode` → `JNIAAssetManagerSetup.initNative` → `LocalStorageManager
 .initStorageManagerNativeV3` → `MainGameActivity.nativeAppBridgeSetInitParams` →
 `MainGameActivity.nativeRetryInit` → `GameActivity.{onStartNative,onResumeNative,

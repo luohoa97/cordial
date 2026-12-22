@@ -1048,7 +1048,7 @@ fn publish_game_launch(lib: linker::Library, payload: &str) -> bool {
 /// The loaded engine, kept for [`publish_hybrid_game_launch`] to reach --
 /// [`deliver`]'s own `lib` argument only lives as long as the cold-start call
 /// that has it, and a live join click arrives long after that call returns.
-/// Set once, from `load.rs`, at the same point `cordial_runtime::webview::arm`
+/// Set once, from `bin/load/`, at the same point `cordial_runtime::webview::arm`
 /// is -- both exist so something resolved once at startup can be reached from
 /// a webview bridge callback arbitrarily later, the same shape for the same
 /// reason.
@@ -1059,7 +1059,7 @@ fn publish_game_launch(lib: linker::Library, payload: &str) -> bool {
 /// contained type to be `Sync` in the first place.
 static LIVE_LIB: std::sync::Mutex<Option<linker::Library>> = std::sync::Mutex::new(None);
 
-/// Called once from `load.rs`, alongside `cordial_runtime::webview::arm`, so
+/// Called once from `bin/load/`, alongside `cordial_runtime::webview::arm`, so
 /// [`publish_hybrid_game_launch`] has an engine handle to publish through
 /// whenever a live join click arrives.
 pub fn arm_live(lib: linker::Library) {

@@ -42,7 +42,7 @@ cordial-plugins = { path = "../cordial-plugins" }
 # environment (`plugin_host.rs`); `cordial-session` supplies another.
 cordial-plugin-host = { path = "../cordial-plugin-host" }
 # `engine::version_of`, which reads the engine's own version out of
-# `libroblox.so`. That scan lived in `load.rs`, where it was a binary's private
+# `libroblox.so`. That scan lived in `bin/load/`, where it was a binary's private
 # function and therefore unreachable by the updater -- which then had to report
 # that it could not tell which build was installed. One copy, in the crate that
 # needs to compare it against what Roblox has published. The dependency is new

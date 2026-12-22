@@ -820,7 +820,7 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
 
     // Subscribe to the engine's `setClipboardText` before the first tick.
     //
-    // Here rather than in `load.rs` alongside the cookie and identity wiring
+    // Here rather than in `bin/load/` alongside the cookie and identity wiring
     // because the message bus has to exist first, and by the time this function
     // is reached the app bridge has started. Only when there is an engine to
     // subscribe to: `pump` is also used by the GL probe, which has no bus.

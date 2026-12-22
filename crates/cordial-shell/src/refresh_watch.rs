@@ -57,9 +57,9 @@
 //!
 //! It does not call the engine. `pass_current_refresh_rate` and
 //! `pass_supported_refresh_rates` live behind a library handle this crate
-//! does not hold, in `crates/cordial-runtime/src/bin/load.rs`. [`watch`]
+//! does not hold, in `crates/cordial-runtime/src/bin/load/`. [`watch`]
 //! takes a callback instead, so wiring those calls in -- and running the
-//! result through `refresh.rs`'s real decision functions, which `load.rs` can
+//! result through `refresh.rs`'s real decision functions, which `bin/load/` can
 //! reach and this file cannot -- is meant to be the one thing left to do.
 //!
 //! ## What is and is not exercised
@@ -179,7 +179,7 @@ fn log(outputs: &[Output]) {
 /// told.** That needs `refresh::supported_from`, `refresh::current_for` and
 /// `refresh::worth_announcing`, none of which this crate can reach -- see
 /// this file's header. The intended shape, once wired into
-/// `crates/cordial-runtime/src/bin/load.rs`, which sits on the correct side
+/// `crates/cordial-runtime/src/bin/load/`, which sits on the correct side
 /// of that edge:
 ///
 /// ```ignore

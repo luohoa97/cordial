@@ -17,7 +17,7 @@
 //! AGENTS.md draws that line and this stays the right side of it: the scan
 //! reads a literal, the same thing `strings` prints, and takes away nothing
 //! about how the engine works. It moved here from `cordial-runtime`'s
-//! `load.rs`, which is a binary and therefore could not be called by the
+//! `bin/load/`, which is a binary and therefore could not be called by the
 //! updater — the value it produced was already being set into
 //! `CORDIAL_ENGINE_VERSION` for the user agent, so the number was reachable by
 //! the engine and by nothing else.
@@ -45,7 +45,7 @@
 //!
 //! ## Streaming, because the engine is 117 MB
 //!
-//! `load.rs` read the whole object into a `Vec`. It could afford to: it was
+//! `bin/load/` read the whole object into a `Vec`. It could afford to: it was
 //! about to map the thing anyway. The updater is a background thread on a
 //! launcher window, so this reads in blocks and carries the digit run across
 //! the boundary.
@@ -68,7 +68,7 @@ const MIN_RUN: usize = 9;
 /// 2026-09-01: `version_of` and `version_in_run` together were the largest
 /// named cost in Cordial's own code during startup, larger than the looper,
 /// and more than half of everything attributed to `cordial-run`. The client
-/// calls this once per launch through `load.rs`'s `engine_version` to tell the
+/// calls this once per launch through `bin/load/`'s `engine_version` to tell the
 /// server which build it is, so every launch walked 118 MB looking for a
 /// string that only changes when the APK does.
 ///
@@ -254,7 +254,7 @@ mod tests {
     /// Both halves matter: without the cache the client walks 118 MB at every
     /// launch, and without the invalidation it would report the previous
     /// build's version after an APK update -- which is exactly the bug
-    /// `load.rs`'s `engine_version` was written to fix, reintroduced.
+    /// `bin/load/`'s `engine_version` was written to fix, reintroduced.
     #[test]
     fn the_version_is_remembered_until_the_engine_changes() {
         let dir = std::env::temp_dir().join(format!("cordial-engine-stamp-{}", std::process::id()));

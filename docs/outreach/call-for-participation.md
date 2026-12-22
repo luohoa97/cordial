@@ -149,7 +149,7 @@ something harmless is how the next `hypotf` becomes a mystery instead of an erro
 
 **Good first issue, and it is a stale comment as much as a bug.**
 
-In `crates/cordial-runtime/src/bin/load.rs`, `initStorageManagerNativeV3` is
+In `crates/cordial-runtime/src/bin/load/`, `initStorageManagerNativeV3` is
 called *before* the four `NativeSettingsInterface` directory setters, while its own
 comment says it runs "after the directories above are set". Confirmed from the
 source's control flow and from stdout ordering across two runs.

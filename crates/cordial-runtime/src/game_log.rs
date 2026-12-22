@@ -201,7 +201,7 @@ fn newest_log(dir: &Path) -> Option<PathBuf> {
 
 /// Where the engine writes its logs, for this profile.
 ///
-/// The same root `load.rs` builds the tree under, from the same function:
+/// The same root `bin/load/` builds the tree under, from the same function:
 /// `CORDIAL_FILES_DIR` when set, otherwise `data/` under the profile's engine
 /// root. This used to repeat the `format!`, which was fine while there was one
 /// layout and would have read a Quest run's logs from the phone build's tree

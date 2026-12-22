@@ -290,7 +290,7 @@ Trampolines come from signatures we already know:
   guest. This is the NativeBridge `getTrampoline(handle, name, shorty, len)` shape,
   and Berberis generates the same from `jni/api.json` (`gen_jni_trampolines.py`).
 - **Rust call sites** that call engine natives directly (80 `Java_` references in
-  `load.rs`) go through a `guest_call!(ptr, sig, args)`.
+  `bin/load/`) go through a `guest_call!(ptr, sig, args)`.
 - **Everything else** gets fixed C signatures.
 
 Calls return through a stub `svc #RET` placed in LR, whose handler halts the Jit.
@@ -665,7 +665,7 @@ printed.
 ## 9.3 Measured at M4
 
 `cordial-run --guest-arm64 --host-libc --app-bridge`, Quest build 2.740.927,
-the same bring-up `load.rs` drives the native and qemu builds through
+the same bring-up `bin/load/` drives the native and qemu builds through
 (`tools/vr/run-quest-dynarmic.sh`). The engine's `Java_*` exports reach the
 guest through host entries built from the `native` prototypes the APK's dex
 declares (`crates/cordial-runtime/src/guest_dex.rs`; 1,400 names), installed
