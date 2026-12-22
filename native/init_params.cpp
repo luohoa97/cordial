@@ -112,16 +112,12 @@ std::shared_ptr<String> S_pub(const char* v) { return S(v); }
 static int g_width = 1280;
 static int g_height = 720;
 
-/// Physical pixels per density-independent pixel: the output's integer scale
-/// factor. 1.0 on an ordinary 96 DPI desktop, 2.0 on a HiDPI output where the
-/// engine's surface is 3840 wide and Android is being told the screen is
-/// 1920 dp wide.
+/// Physical pixels per density-independent pixel, 1.0 on an ordinary desktop.
 ///
-/// Kept here rather than read from the environment at each use because
-/// `DisplayMetrics` is built once, inside `initializeNativeCode`, and the
-/// launcher settles this before it. `CORDIAL_DPI_SCALE` still overrides
-/// `PlatformParams.dpiScale` on its own, because it predates this and is
-/// documented as the user's lever.
+/// One number for `DisplayMetrics`, `Configuration` and `PlatformParams`,
+/// resolved by `android::density_scale` on the Rust side. `PlatformParams` used
+/// to parse `CORDIAL_DPI_SCALE` for itself, and the two parsers disagreed about
+/// a value below 1 or a malformed one, so the engine was told two densities.
 static float g_scale = 1.0f;
 
 void set_display_size(int width, int height) {
@@ -130,7 +126,7 @@ void set_display_size(int width, int height) {
 }
 
 void set_display_scale(float scale) {
-    if (scale >= 1.0f && scale <= 8.0f) {
+    if (scale > 0.0f && scale <= 8.0f) {
         g_scale = scale;
     }
 }
@@ -1736,37 +1732,17 @@ public:
         p->isTouchDevice = cordial::host_has_touchscreen() ? JNI_TRUE : JNI_FALSE;
         // Roblox lays its UI out in dp and picks image-asset resolutions from
         // this. At 1.0 it builds the interface for a low-density phone, which
-        // is why the app shell looks coarse on a desktop panel. Overridable
-        // because the right value depends on the display, and nothing here can
-        // measure the display's physical size reliably.
-        //
-        // The launcher sets this to the output's scale factor. It must move
-        // together with the surface size: the engine's window is physical
-        // pixels, so at a scale of 2 the same interface is laid out over twice
-        // the pixels rather than being drawn twice as large. Raising this
-        // alone is what made a past density experiment wreck the layout.
-        float scale = 1.0f;
-        {
-            const char* v = getenv("CORDIAL_DPI_SCALE");
-            if (v && *v) {
-                float parsed = strtof(v, nullptr);
-                if (parsed > 0.0f && parsed <= 8.0f) {
-                    scale = parsed;
-                } else {
-                    cordial_logf(CORDIAL_LOG_WARN, "display",
-                            "CORDIAL_DPI_SCALE=%s is not a scale between 0 and 8;"
-                            " using 1.0", v);
-                }
-            }
-            p->dpiScale = scale;
-        }
+        // is why the app shell looks coarse on a desktop panel. It has to move
+        // together with the surface size; raising this alone is what made a
+        // past density experiment wreck the layout.
+        p->dpiScale = g_scale;
         // Physical size at roughly 96 DPI, which is what a desktop display is.
         // A phone's 400+ DPI here would make the engine scale its UI for a
         // screen held at arm's length. `width`/`height` are physical pixels
         // now, so the physical density -- 96 DPI times the output scale -- is
         // the divisor that keeps the millimetres this reports unchanged.
-        p->viewportWidthMm = static_cast<jint>(width * 25.4 / (96.0 * scale));
-        p->viewportHeightMm = static_cast<jint>(height * 25.4 / (96.0 * scale));
+        p->viewportWidthMm = static_cast<jint>(width * 25.4 / (96.0 * g_scale));
+        p->viewportHeightMm = static_cast<jint>(height * 25.4 / (96.0 * g_scale));
         to_jni(env, p);
         return p;
     }

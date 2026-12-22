@@ -131,27 +131,6 @@ fn fit_within(requested: (i32, i32), monitor: (i32, i32)) -> (i32, i32) {
     cordial_window_policy::fit_within(requested, monitor)
 }
 
-/// The primary monitor's logical size and scale, initialising GTK if needed.
-///
-/// This is the answer Android has at boot and the one the engine reads inside
-/// `initializeNativeCode`: the display it is drawing on, before any window
-/// exists. `open` still measures the real content rectangle afterwards; this
-/// only settles density and the initial screen description early enough for
-/// the one read that happens before the host window is created.
-pub fn primary_monitor() -> Option<(i32, i32, i32)> {
-    if !gtk::is_initialized() {
-        init_wayland().ok()?;
-    }
-    let display = gtk::gdk::Display::default()?;
-    let monitors = display.monitors();
-    let monitor = (0..monitors.n_items())
-        .filter_map(|i| monitors.item(i))
-        .filter_map(|obj| obj.downcast::<gtk::gdk::Monitor>().ok())
-        .next()?;
-    let geometry = monitor.geometry();
-    Some((geometry.width(), geometry.height(), monitor.scale_factor().max(1)))
-}
-
 /// The geometry of every monitor GDK currently lists.
 fn monitor_geometries() -> Vec<(i32, i32)> {
     let Some(display) = gtk::gdk::Display::default() else {
@@ -1241,17 +1220,47 @@ impl HostWindow {
         &self.window
     }
 
-    /// Physical pixels per logical pixel for this toplevel.
+    /// Physical pixels per logical pixel for this toplevel, 1.25 on a 125%
+    /// output.
     ///
-    /// GTK reports one integer per monitor, not a fractional scale. The
-    /// engine's surface is sized in physical pixels -- Android's `SurfaceView`
-    /// always is -- while every coordinate GTK hands out ([`Self::content_rect`],
-    /// pointer events on GTK's own seat) is logical, so this is the conversion
-    /// between the two. Before it existed Cordial rendered the canvas at the
-    /// logical size and the compositor upscaled it on a HiDPI output, which is
-    /// the difference between a native image and a blurry one.
-    pub fn scale_factor(&self) -> i32 {
-        self.window.scale_factor().max(1)
+    /// The surface's scale and not the widget's: `gtk_widget_get_scale_factor`
+    /// rounds 125% up to 2, which had the engine drawing 2.56 times the pixels
+    /// the panel has.
+    pub fn scale(&self) -> f64 {
+        self.window.surface().map_or(1.0, |s| s.scale())
+    }
+
+    /// Wait for the compositor to say which output the window is on, which is
+    /// also when it says what scale that output has.
+    ///
+    /// The engine reads its density once, so a scale that arrives after it has
+    /// started is a scale it never hears about. No client can ask in advance
+    /// where a window will open. A window opened on a hidden workspace may get
+    /// no answer at all, hence the timeout.
+    pub fn wait_for_output(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let display = WidgetExt::display(&self.window);
+        loop {
+            self.pump();
+            if self.window.surface().is_some_and(|s| display.monitor_at_surface(&s).is_some()) {
+                // The scale is a separate event from the output; a round trip
+                // collects it if it is still on the wire.
+                display.sync();
+                self.pump();
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// The logical size of the monitor this window is on.
+    pub fn monitor_size(&self) -> Option<(i32, i32)> {
+        let surface = self.window.surface()?;
+        let g = WidgetExt::display(&self.window).monitor_at_surface(&surface)?.geometry();
+        Some((g.width(), g.height()))
     }
 
     /// Whether the compositor draws this window's title bar.

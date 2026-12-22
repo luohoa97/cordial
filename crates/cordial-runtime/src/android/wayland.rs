@@ -449,9 +449,14 @@ static RELATIVE_POINTER_INTERFACE: WlInterface = WlInterface {
 
 // ------------------------------------------------ wp_viewporter / wp_viewport
 //
-// Only to give the engine's surface a destination size, so a buffer the engine
-// has not yet redrawn at the new size cannot hang past the window's edge after
-// a shrink. Both interfaces are version 1; signatures follow viewporter.xml.
+// To give the engine's surface a destination size in logical units, whatever
+// size its buffer is. Two things need that: the buffer is physical pixels, and
+// after a resize it is briefly still the old size. Both interfaces are version
+// 1; signatures follow viewporter.xml.
+//
+// Not `wl_surface.set_buffer_scale`, which only takes integers and makes a
+// buffer that is not a multiple of the scale a protocol error -- one the engine
+// would commit in the frames before it catches up with a scale change.
 
 static VIEWPORTER_METHODS: [WlMessage; 2] = [
     WlMessage { name: c"destroy".as_ptr(), signature: c"".as_ptr(), types: NO_TYPES.0.as_ptr() },
@@ -482,7 +487,9 @@ const VIEWPORTER_GET_VIEWPORT: u32 = 1;
 const VIEWPORT_SET_DESTINATION: u32 = 2;
 
 /// Off switch for the destination-size clamp, for a Mesa that makes its own
-/// `wp_viewport` on the surface (a second one is a protocol error).
+/// `wp_viewport` on the surface (a second one is a protocol error). It also
+/// puts rendering back at the logical size, which is all a surface without a
+/// viewport can show.
 fn no_canvas_clamp() -> bool {
     static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *OFF.get_or_init(|| std::env::var_os("CORDIAL_NO_CANVAS_CLAMP").is_some())
@@ -517,11 +524,6 @@ const WL_COMPOSITOR_CREATE_SURFACE: u32 = 0;
 const WL_COMPOSITOR_CREATE_REGION: u32 = 1;
 const WL_POINTER_SET_CURSOR: u32 = 0;
 const WL_SURFACE_COMMIT: u32 = 6;
-/// `wl_surface.set_buffer_scale`. Needs a `wl_surface` at version 3 or newer,
-/// which is why `open` binds `wl_compositor` at 3 and creates the canvas at the
-/// same version. The engine's buffer is physical pixels; this number tells the
-/// compositor how many of them one surface-local unit is worth.
-const WL_SURFACE_SET_BUFFER_SCALE: u32 = 8;
 /// `wl_surface.set_opaque_region`. Sent by Cordial directly, not through GDK --
 /// see `set_engine_stacking`.
 const WL_SURFACE_SET_OPAQUE_REGION: u32 = 4;
@@ -1149,20 +1151,14 @@ pub struct WaylandWindow {
     conn_fd: c_int,
 
     buffers: Mutex<Geometry>,
-    /// Physical pixels per surface-local unit on the output this window is on.
+    /// Physical pixels per surface-local unit, as `f32` bits.
     ///
-    /// The engine's framebuffers are physical pixels (that is what Android's
-    /// `SurfaceView` reports, and what `geometry()` returns), while GTK's
-    /// allocations and `wl_pointer` coordinates are logical. This is the
-    /// conversion, and it is updated on a resize because a window can be moved
-    /// to an output with a different scale.
-    scale: AtomicI32,
-    /// Whether the canvas surface was created at version 3 or newer, and so
-    /// may be sent `wl_surface.set_buffer_scale`. A compositor old enough to
-    /// advertise only `wl_compositor` v1 leaves this false and the window
-    /// falls back to logical-size rendering rather than sending a request the
-    /// server would reject.
-    buffer_scale_supported: bool,
+    /// The engine's framebuffer and everything it says or is told about
+    /// positions are physical; GTK's allocations and `wl_pointer` are logical.
+    /// Written with `buffers` by [`Self::apply_resize`], on the main thread,
+    /// and read from anywhere: asking GTK instead would be asking from the
+    /// engine's render thread too.
+    scale: AtomicU32,
     /// Where the canvas currently sits inside the parent surface. Compared
     /// against the content widget's allocation every pump so a resize or a
     /// header-bar height change moves the subsurface exactly once, rather than
@@ -1504,6 +1500,9 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
 
     host.present();
     host.wait_until_mapped(std::time::Duration::from_secs(5))?;
+    if !host.wait_for_output(std::time::Duration::from_millis(500)) {
+        tracing::warn!(target: "wayland", "the compositor has not put the window on an output; its scale is a guess");
+    }
 
     let display =
         host.wl_display().ok_or_else(|| "GTK's display is not a Wayland display (GDK_BACKEND?)".to_string())?;
@@ -1527,14 +1526,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
              desktop cursor free"
         );
     }
-    let (cx, cy, cw, ch) =
-        host.content_rect().ok_or_else(|| "GTK's window has no content allocation".to_string())?;
-    // Physical pixels per logical unit of that allocation. The engine's
-    // framebuffer is the former; every coordinate this file gets from GTK or
-    // from `wl_pointer` is the latter. `1` on an old compositor below, where
-    // `set_buffer_scale` does not exist and logical-size rendering is the only
-    // thing the protocol can express.
-    let requested_scale = host.scale_factor().max(1);
+    let (cx, cy, cw, ch) = host.content_rect().ok_or_else(|| "GTK's window has no content allocation".to_string())?;
 
     // ---- registry: walk every global, remembering the ones this backend
     // needs, then roundtrip so the walk is known to be complete before
@@ -1633,16 +1625,10 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
     // what the compositor actually advertised. Binding a global GTK has also
     // bound is ordinary — a global may be bound any number of times, and the
     // resulting objects are independent.
-    let compositor = bind(compositor_name, 3, compositor_ver, unsafe { &*wl.compositor_interface }, "wl_compositor");
+    let compositor = bind(compositor_name, 1, compositor_ver, unsafe { &*wl.compositor_interface }, "wl_compositor");
     if compositor.is_null() {
         return Err("binding wl_compositor failed".into());
     }
-    // `wl_surface.set_buffer_scale` is a version-3 request. Bind and create at
-    // 3 when the compositor supports it; otherwise the canvas stays at version
-    // 1 and is rendered at the logical size, which is what this backend did
-    // before HiDPI support existed.
-    let surface_version = compositor_ver.clamp(1, 3);
-    let scale = if surface_version >= 3 { requested_scale } else { 1 };
     let subcompositor =
         bind(subcompositor_name, 1, subcompositor_ver, unsafe { &*wl.subcompositor_interface }, "wl_subcompositor");
     if subcompositor.is_null() {
@@ -1694,27 +1680,13 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
             compositor,
             WL_COMPOSITOR_CREATE_SURFACE,
             wl.surface_interface,
-            surface_version,
+            1,
             0,
             std::ptr::null_mut::<c_void>(),
         )
     };
     if surface.is_null() {
         return Err("wl_compositor.create_surface failed".into());
-    }
-    if scale > 1 {
-        // SAFETY: `surface` is the live proxy just created and `scale` is a
-        // positive integer; `set_buffer_scale` takes one int argument.
-        unsafe {
-            (wl.marshal_flags)(
-                surface,
-                WL_SURFACE_SET_BUFFER_SCALE,
-                std::ptr::null(),
-                1,
-                0,
-                scale,
-            );
-        }
     }
     let touch_stand_in = attach_touch_stand_in(&wl, &host, surface);
     let subsurface = unsafe {
@@ -1755,6 +1727,15 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         }
         _ => std::ptr::null_mut(),
     };
+    let scale = canvas_scale(&host, viewport);
+    let (pixel_width, pixel_height) = (to_pixels(cw, scale), to_pixels(ch, scale));
+    if !viewport.is_null() {
+        // Before the engine's first buffer, which would otherwise show at its
+        // physical size until the first pump.
+        // SAFETY: `viewport` is the live proxy just made and `set_destination`
+        // is "ii".
+        unsafe { (wl.marshal_flags)(viewport, VIEWPORT_SET_DESTINATION, std::ptr::null(), 1, 0, cw, ch) };
+    }
     unsafe {
         // Desync is what makes the engine's own commits take effect when the
         // engine makes them. A subsurface is created *synchronised*, meaning
@@ -1772,9 +1753,8 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
 
     tracing::info!(
         target: "wayland",
-        "canvas {}x{} at ({cx},{cy}) as a subsurface of the libadwaita window ({cw}x{ch} logical, scale {scale})",
-        cw * scale,
-        ch * scale
+        "canvas {cw}x{ch} at ({cx},{cy}) as a subsurface of the libadwaita window, \
+         rendered at {pixel_width}x{pixel_height} (scale {scale})"
     );
 
     // ---- wl_seat: pointer + keyboard. Cordial takes input from the seat
@@ -1965,7 +1945,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         surface,
         subsurface,
         viewport,
-        viewport_dest: Mutex::new((0, 0)),
+        viewport_dest: Mutex::new((cw, ch)),
         parent_surface,
         seat,
         pointer,
@@ -1980,12 +1960,11 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         lock_inactive_since: Mutex::new(None),
         conn_fd,
         buffers: Mutex::new(Geometry {
-            width: cw * scale,
-            height: ch * scale,
+            width: pixel_width,
+            height: pixel_height,
             format: super::window::WINDOW_FORMAT_RGBA_8888,
         }),
-        scale: AtomicI32::new(scale),
-        buffer_scale_supported: surface_version >= 3,
+        scale: AtomicU32::new(scale.to_bits()),
         placed_at: Mutex::new((cx, cy)),
         egl_window: Mutex::new(std::ptr::null_mut()),
         xkb: Mutex::new(None),
@@ -2164,13 +2143,10 @@ impl WaylandWindow {
             }
             return;
         }
-        // GTK hands over logical units. The engine's surface is physical
-        // pixels, the same way Android's `SurfaceView` is, so this is where the
-        // two part company: the EGL window keeps the logical pair, and
-        // `config::set_screen` gets physical divided by the density the engine
-        // was started with.
-        let scale = self.current_scale();
-        let (pixel_width, pixel_height) = (width.saturating_mul(scale), height.saturating_mul(scale));
+        // GTK hands over logical units; from here down it is physical pixels.
+        let scale = canvas_scale(&self.host.0, self.viewport);
+        let (pixel_width, pixel_height) = (to_pixels(width, scale), to_pixels(height, scale));
+        self.scale.store(scale.to_bits(), Ordering::Relaxed);
         let format = {
             let mut g = self.buffers.lock().unwrap_or_else(|e| e.into_inner());
             if g.width == pixel_width && g.height == pixel_height {
@@ -2203,36 +2179,22 @@ impl WaylandWindow {
         // fix. Deliberately before the EGL resize, matching `load.rs`'s own
         // ordering of "tell the engine what the screen is" before "hand it
         // the surface".
-        //
-        // Density-independent pixels, so the physical pair divided by the
-        // density the engine was started with -- which is the logical pair
-        // unless the user overrode `CORDIAL_DPI_SCALE`.
-        let density = super::density_scale().max(0.1);
-        super::config::set_screen(
-            (pixel_width as f32 / density).round() as i32,
-            (pixel_height as f32 / density).round() as i32,
-        );
+        super::set_screen_px(pixel_width, pixel_height);
         let egl_win = *self.egl_window.lock().unwrap_or_else(|e| e.into_inner());
         if let (Some(egl), false) = (&self.egl, egl_win.is_null()) {
             // SAFETY: `egl_win` was created by `wl_egl_window_create` and is
             // still live (never destroyed for the process's lifetime, same
             // as everything else in this single-window runtime).
-            //
-            // Logical units: `wl_egl_window` counts surface-local pixels and
-            // Mesa multiplies by the surface's buffer scale itself.
-            unsafe { (egl.resize)(egl_win, width, height, 0, 0) };
+            unsafe { (egl.resize)(egl_win, pixel_width, pixel_height, 0, 0) };
         }
         let handle = self.active_handle.load(Ordering::Relaxed);
         if instr_on() {
             tracing::info!(target: "instr", "surface_resized -> {pixel_width}x{pixel_height}");
         }
         if handle != 0 {
-            if let Err(e) = cordial_linker_sys::game_activity::surface_resized(
-                handle,
-                format,
-                pixel_width,
-                pixel_height,
-            ) {
+            if let Err(e) =
+                cordial_linker_sys::game_activity::surface_resized(handle, format, pixel_width, pixel_height)
+            {
                 super::trace(format_args!("wayland: surface resize failed: {e}"));
             }
         }
@@ -2532,16 +2494,11 @@ impl WaylandWindow {
         }
         *cache = Some((generation, revision, text.to_owned(), caret, info));
         drop(cache);
-        // Engine pixels to GTK's logical units, once. Everything below --
-        // the widget rectangle, the Pango size, the rectangle the devcontrol
-        // reports -- is in the latter. The engine's `surface_resized` is
-        // physical, so `info` arrives in physical pixels; see
-        // [`WaylandWindow::current_scale`].
-        let scale = self.current_scale().max(1) as f32;
-        let (logical_x, logical_y) = (info.x / scale, info.y / scale);
-        let (logical_w, logical_h) = (info.width / scale, info.height / scale);
+        // The editor is a GTK widget and so logical; what the devcontrol reports
+        // is engine pixels, the units its clicks and screenshots are in.
         *LAST_EDITOR_RECT.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some((logical_x, logical_y, logical_w, logical_h, placed.token()));
+            Some((info.x, info.y, info.width, info.height, placed.token()));
+        let scale = self.scale();
         // **Which font this box is in, if the engine named one.**
         //
         // A synthesised spec is skipped rather than read: `fallback_textbox_info`
@@ -2626,10 +2583,10 @@ impl WaylandWindow {
         self.host.0.set_text_overlay(Some(cordial_shell::host_window::TextOverlay {
             text,
             caret_chars: caret,
-            x: logical_x,
-            y: logical_y,
-            width: logical_w,
-            height: logical_h,
+            x: info.x / scale,
+            y: info.y / scale,
+            width: info.width / scale,
+            height: info.height / scale,
             font_size,
             text_color: info.text_color as u32,
             font_family: face.as_ref().map(|(_, f)| f.family.as_str()),
@@ -2676,7 +2633,7 @@ impl WaylandWindow {
         };
         // `content_rect` is logical; `RawTextBoxInfo` is in engine pixels, the
         // same units as `nativeGetTextBoxInfo` answers in.
-        let scale = self.current_scale().max(1) as f32;
+        let scale = self.scale();
         let (w, h) = (w * scale, h * scale);
         let width = (w * 0.6).max(240.0 * scale);
         let height = 44.0 * scale;
@@ -3346,39 +3303,15 @@ impl WaylandWindow {
         (g.width, g.height, g.format)
     }
 
-    /// Physical pixels per surface-local unit on this window's output.
-    pub fn scale_factor(&self) -> i32 {
-        self.current_scale()
+    /// Physical pixels per surface-local unit. See the field.
+    pub fn scale(&self) -> f32 {
+        f32::from_bits(self.scale.load(Ordering::Relaxed))
     }
 
-    /// Physical pixels per surface-local unit, kept current across a move to an
-    /// output with a different scale.
-    ///
-    /// `1` when the compositor only speaks `wl_surface` v1 and cannot be told
-    /// about a buffer scale at all. The canvas was created at that version in
-    /// that case, so it renders at the logical size -- the pre-HiDPI behaviour
-    /// rather than a protocol error.
-    fn current_scale(&self) -> i32 {
-        if !self.buffer_scale_supported {
-            return 1;
-        }
-        let scale = self.host.0.scale_factor().max(1);
-        let previous = self.scale.swap(scale, Ordering::Relaxed);
-        if previous != scale {
-            // SAFETY: `surface` is the canvas proxy, live for the process's
-            // lifetime, and `set_buffer_scale` takes one positive int.
-            unsafe {
-                (self.wl.marshal_flags)(
-                    self.surface,
-                    WL_SURFACE_SET_BUFFER_SCALE,
-                    std::ptr::null(),
-                    1,
-                    0,
-                    scale,
-                );
-            }
-        }
-        scale
+    /// The size of the monitor the window is on, in the canvas's pixels.
+    pub fn monitor_px(&self) -> Option<(i32, i32)> {
+        let (w, h) = self.host.0.monitor_size()?;
+        Some((to_pixels(w, self.scale()), to_pixels(h, self.scale())))
     }
 
     /// The window `HostWindowCell` wraps.
@@ -3425,11 +3358,8 @@ impl WaylandWindow {
         }
         let egl = self.egl.as_ref()?;
         let (w, h, _) = self.geometry();
-        // `wl_egl_window` counts surface-local units, and Mesa applies the
-        // surface's buffer scale when it allocates. Handing it physical pixels
-        // here would allocate scale-squared.
-        let scale = self.current_scale().max(1);
-        let (w, h) = (w / scale, h / scale);
+        // Physical pixels: this is the size of the buffer, and Mesa allocates
+        // exactly what it is given whatever the surface's scale.
         // SAFETY: `self.surface` is a live `wl_surface` proxy on this
         // connection; `wl_egl_window_create` is documented to accept it
         // directly.
@@ -3453,6 +3383,24 @@ pub fn current() -> Option<&'static WaylandWindow> {
 // `wl_fixed_to_double`.
 fn fixed_to_f32(v: i32) -> f32 {
     v as f32 / 256.0
+}
+
+/// The scale the canvas is drawn at: `CORDIAL_RENDER_SCALE`, or the output's.
+///
+/// 1 without a viewport, because then nothing can tell the compositor that the
+/// buffer is not the surface's size. Asks GTK, so main thread only.
+fn canvas_scale(host: &cordial_shell::host_window::HostWindow, viewport: *mut c_void) -> f32 {
+    static OVERRIDE: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+    if viewport.is_null() {
+        return 1.0;
+    }
+    OVERRIDE.get_or_init(|| super::scale_override("CORDIAL_RENDER_SCALE")).unwrap_or_else(|| host.scale() as f32)
+}
+
+/// A logical length in physical pixels, rounded the way
+/// `wp_fractional_scale_v1` asks for so the compositor need not resample.
+fn to_pixels(logical: i32, scale: f32) -> i32 {
+    ((logical as f64 * scale as f64).round() as i32).max(1)
 }
 
 fn pack_pointer_position(x: f32, y: f32) -> u64 {
@@ -3864,8 +3812,8 @@ unsafe extern "C" fn pointer_enter(
     //
     // Canvas-local is *logical*; the engine's surface is physical. Everything
     // that reaches `super::input` goes through this multiplication for that
-    // reason — see [`WaylandWindow::current_scale`].
-    let scale = w.current_scale() as f32;
+    // reason — see [`WaylandWindow::scale`].
+    let scale = w.scale();
     w.dispatch_pointer_motion(fixed_to_f32(x) * scale, fixed_to_f32(y) * scale);
 }
 unsafe extern "C" fn pointer_leave(_data: *mut c_void, _pointer: *mut c_void, _serial: u32, _surface: *mut c_void) {
@@ -3898,7 +3846,7 @@ unsafe extern "C" fn pointer_motion(_data: *mut c_void, _pointer: *mut c_void, _
         if dialog_in_front(w) {
             return;
         }
-        let scale = w.current_scale() as f32;
+        let scale = w.scale();
         w.dispatch_pointer_motion(fixed_to_f32(x) * scale, fixed_to_f32(y) * scale);
     }
 }
@@ -4141,7 +4089,7 @@ unsafe extern "C" fn touch_down(
         );
     }
     let (cw, ch, _) = w.geometry();
-    let scale = w.current_scale() as f32;
+    let scale = w.scale();
     super::input::touch_down(
         w.active_handle.load(Ordering::Relaxed),
         id as i64,
@@ -4176,7 +4124,7 @@ unsafe extern "C" fn touch_motion(_data: *mut c_void, _touch: *mut c_void, _time
         );
     }
     let (cw, ch, _) = w.geometry();
-    let scale = w.current_scale() as f32;
+    let scale = w.scale();
     super::input::touch_motion(
         w.active_handle.load(Ordering::Relaxed),
         id as i64,
@@ -4884,7 +4832,7 @@ unsafe extern "C" fn relative_pointer_motion(
         // variant is a small addition if it is ever needed, not a redesign.
         let (dx, dy) =
             cordial_window_policy::camera_motion(pointer_acceleration(), (_dx, _dy), (dx_unaccel, dy_unaccel));
-        let scale = w.current_scale() as f32;
+        let scale = w.scale();
         w.dispatch_relative_motion(fixed_to_f32(dx) * scale, fixed_to_f32(dy) * scale);
         return;
     }
@@ -4942,7 +4890,10 @@ unsafe extern "C" fn relative_pointer_motion(
     // `input.rs` falls back to the arithmetic difference of absolute positions
     // for exactly that case, which is what every unlocked report did before
     // this change existed.
-    super::input::accumulate_unlocked_delta(fixed_to_f32(_dx), fixed_to_f32(_dy));
+    //
+    // In the engine's pixels, like the absolute positions it stands in for.
+    let scale = w.scale();
+    super::input::accumulate_unlocked_delta(fixed_to_f32(_dx) * scale, fixed_to_f32(_dy) * scale);
 }
 
 /// Whether to pass the compositor's accelerated deltas through to the camera.
@@ -5541,7 +5492,7 @@ impl WaylandWindow {
         // `set_cursor_position_hint` is surface-local to the surface the lock
         // is on, which is GTK's toplevel (logical) or the canvas (also
         // surface-local). The stored pointer is in engine pixels.
-        let scale = self.current_scale().max(1) as f32;
+        let scale = self.scale();
         let (px, py) = self.pointer_position();
         let (x, y) = release_hint(toplevel, (px / scale, py / scale), offset);
         // SAFETY: `*slot` is the live locked-pointer proxy; the two calls match
@@ -6706,7 +6657,7 @@ impl WaylandWindow {
         let (ox, oy) = *self.placed_at.lock().unwrap_or_else(|e| e.into_inner());
         // `pointer_position` is in engine pixels; the text-input object lives
         // on GTK's toplevel and takes surface-local logical units there.
-        let scale = self.current_scale().max(1) as f32;
+        let scale = self.scale();
         let (x, y) = (x / scale, y / scale);
         unsafe {
             (self.wl.marshal_flags)(
@@ -7789,6 +7740,14 @@ mod tests {
         assert!(!event(true, BUTTON_PRIMARY, true));
         assert!(event(true, BUTTON_PRIMARY, false));
         assert_eq!(held, 0);
+    }
+
+    #[test]
+    fn a_fractional_scale_gives_the_panels_own_pixels() {
+        // 2560x1440 at 125%, which GTK's integer scale rendered at 4096x2304.
+        assert_eq!((to_pixels(2048, 1.25), to_pixels(1152, 1.25)), (2560, 1440));
+        assert_eq!(to_pixels(1023, 1.5), 1535);
+        assert_eq!(to_pixels(1, 0.25), 1);
     }
 
     #[test]

@@ -6205,15 +6205,31 @@ for. `CORDIAL_DPI_SCALE` remains what it was, an override that changes
 
 **Superseded 2026-11-08, and the missing half was the surface.** That experiment
 raised density on a logical-size surface, so the interface grew by the factor
-and the pixels did not. Wayland now creates the canvas at the output scale
-(`wl_surface.set_buffer_scale`) and tells the engine the physical size, then
-settles `DisplayMetrics.density`, `DisplayMetrics` pixels and `AConfiguration`
-from the same output scale *before* `initializeNativeCode`. Measured on
-3840x2160 at scale 2: framebuffer 3840x2158, Vulkan swapchain 3840x2158,
-density 2.0, 1920x1080 dp, six-column layout unchanged; the Roblox-logo crop is
-pixel-identical to Sober's (PR #144). `CORDIAL_DPI_SCALE` is still the override,
-but it now moves density and the dp size together rather than
-`PlatformParams.dpiScale` alone.
+and the pixels did not. Wayland now renders the canvas at the output's scale and
+gives the engine the matching density, and the two have to move together.
+Measured on 3840x2160 at scale 2: swapchain 3840x2158, density 2.0, six-column
+layout unchanged; the Roblox-logo crop is pixel-identical to Sober's (PR #144).
+`CORDIAL_DPI_SCALE` still overrides density, now in every class that reports it
+rather than in `PlatformParams.dpiScale` alone.
+
+The scale reaches the compositor through the canvas's `wp_viewport` and not
+`wl_surface.set_buffer_scale`. The latter takes integers only, and a buffer that
+is not a multiple of it is a protocol error, which an engine that resizes a few
+frames late would commit. The number is `gdk_surface_get_scale`, which is
+fractional: GTK's integer scale had a 2560x1440 panel at 125% drawing 4096x2304.
+Measured 2026-12-21, signed out, on 2560x1440 outputs:
+
+| | scale | canvas (logical) | buffer | density |
+|---|---|---|---|---|
+| sway | 1.25 | 2048x1151 | 2560x1439 | 1.25 |
+| sway | 1.5 | 1706x959 | 2559x1439 | 1.5 |
+| sway | 2 | 1280x719 | 2560x1438 | 2 |
+| sway, `CORDIAL_RENDER_SCALE=1` (control) | 2 | 1280x719 | 1280x719 | 1 |
+| KWin | 1.25 | 1280x720 | 1600x900 | 1.25 |
+
+Vulkan's buffer is the swapchain extent. GLES reports none, but its screenshots
+at 1.25 and 2 are as sharp as Vulkan's. Not tested: camera speed in an
+experience at a scale other than 1, and Mutter.
 
 **The engine reads its density exactly once, and a resize does not make it read
 again.** Measured, not inferred: with a counter on every `DisplayMetrics`
@@ -6234,10 +6250,12 @@ doing nothing. **`INFERRED`:** Android would deliver such a change as a
 configuration change, which nothing here drives; whether the engine would honour
 one is untested.
 
-Consequence for the ordering, if anyone does revisit this: the density has to be
-settled *before* `initializeNativeCode`. The host window still does not exist
-then, but GTK can already name the monitor, and that is where `load.rs` gets the
-scale now.
+Consequence for the ordering: the density has to be settled *before*
+`initializeNativeCode`, so the window is opened before it too. Only a window
+already on screen knows its output. With outputs at scale 1 and 2 and the window
+opening on the second, density came out 2; asking GDK for its first monitor
+instead would have said 1. A window moved to the other output afterwards renders
+at the new scale and keeps the old density, so its interface changes size.
 
 Resizing is not currently a goal. Do not leave a partial or
 disabled-by-default mechanism for it in the tree.
