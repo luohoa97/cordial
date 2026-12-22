@@ -36,7 +36,7 @@ claims, not measured here (INFERRED).**
 3. **The picker is one global row in Settings,** a `runtime` key applied at the
    next Play, as ADR-050 sketched. It is not in the Play menu: nobody changes
    runtime per game. Features a runtime does not offer show as unsupported with
-   its name (ADR-052 decision 5). **Built (settings.rs, "Game runtime").**
+   its name (ADR-052 decision 5). **Built (settings/general.rs, "Game runtime").**
 4. **It does not pretend.** The skeleton refuses to start without an `.app` to
    run and without a Rosemary on `PATH` or in `CORDIAL_ROSEMARY`, publishes no
    events, and declares no settings, because nothing observes the client yet.

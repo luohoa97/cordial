@@ -32,7 +32,7 @@ check is deleted.
 
 `crates/cordial-plugins/{registry,resolve,unpack}.rs`, and — the marketplace
 foundations described further down — `crates/cordial-plugins/{source,sign,marketplace}.rs`
-and the Marketplace section of `crates/cordial-shell/src/settings.rs`.
+and the Marketplace section of `crates/cordial-shell/src/settings/plugins/install.rs`.
 
 ## Why the manifest stays `plugin.json`
 
@@ -178,7 +178,7 @@ against an optional trusted key (`open`), and resolve a request against the
 result, fetch what the plan needs, and install every step through
 `crate::unpack::install` — never a second extraction path — while refusing
 outright, before a single byte is fetched, if the index behind the plan was
-never verified (`install`). `crates/cordial-shell/src/settings.rs`'s
+never verified (`install`). `crates/cordial-shell/src/settings/plugins/install.rs`'s
 Marketplace section in the Plugins page is the UI wired to this: a directory
 and an optional pasted key, a listing of what it offers with each entry's
 requested capabilities shown in the same words the per-plugin grant switches

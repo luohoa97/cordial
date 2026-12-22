@@ -2443,7 +2443,7 @@ in principle; a `Never` variant is still not offered, for the reason given
 where that comment now stands.
 
 **Not fixed in the same change, because the file was out of bounds**:
-`crates/cordial-shell/src/settings.rs` around line 640 gives the identical
+`crates/cordial-shell/src/settings/general.rs` gives the identical
 now-superseded reasoning ("there is no unaccelerated absolute to fall back to")
 in the comment above the Settings row itself, and needs the same correction
 `shell_config.rs` got here. Left for whoever is editing that file next.

@@ -671,7 +671,7 @@ fn spawn_one(
                 // native install advice is not something a Flatpak user
                 // can act on. Settings already has a "Deno is not
                 // installed" row with a Download button for exactly this
-                // case (see `settings.rs`'s "Plugin runtime" group), so
+                // case (see `settings/plugins.rs`'s "Plugin runtime" group), so
                 // point there instead. Neither says "restart": the
                 // reconciler starts the plugin when Deno appears.
                 let how = if cordial_plugins::sandbox::in_flatpak() {
