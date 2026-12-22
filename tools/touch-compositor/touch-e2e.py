@@ -147,8 +147,9 @@ def main():
         return sh([sys.executable, PROXY, "send", control, *map(str, words)]).stdout.strip()
 
     env = comp.host_env({"WAYLAND_DISPLAY": listen, "GDK_BACKEND": "wayland",
-                         "CORDIAL_DEV_CONTROL": "1", "CORDIAL_TRACE_TOUCH": "1",
-                         "CORDIAL_TRACE_MOUSE": "1", "XDG_DATA_HOME": root + "/data"})
+                         "CORDIAL_DEV_CONTROL": "1",
+                         "CORDIAL_LOG": "info,engine=debug,input::touch=trace,input::mouse=trace",
+                         "XDG_DATA_HOME": root + "/data"})
     for kv in a.env:
         k, _, v = kv.partition("=")
         env[k] = v

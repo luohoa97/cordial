@@ -1,6 +1,10 @@
 //! Gamepads, from the host's joystick devices into `NativeInputInterface`.
 //!
-//! **This is off by default, and the reason is a blocker rather than caution.**
+//! **On by default since 0.13.0, with one integer still partly unknown.** The
+//! engine wants a `gamepadType` with every pad, and only PlayStation's value is
+//! established: a user with a DualShock 4 set 1 and Roblox drew PlayStation
+//! glyphs (#276). What follows is why it could not be read from anything here,
+//! and is still how the other values would be found. ADR-064.
 //!
 //! The six gamepad natives are real: `tools/dex_method.py` reads all six
 //! descriptors out of the shipping APK's dex, and `readelf --dyn-syms` finds all
@@ -22,9 +26,8 @@
 //! Reading that as "0 = unknown, 1 = PlayStation, 2 = Xbox" would be exactly the
 //! wrong-but-plausible conclusion AGENTS.md's opening rule is about, and the
 //! wrong outcome is already a live bug next door: Sober #1018 is
-//! *"Sober detects my PS4 controller as a XBOX one"*. So Cordial does not guess
-//! it on a user's behalf. Nothing here calls the connect native until somebody
-//! sets `CORDIAL_GAMEPAD=1`, and when they do they are told the type is unverified.
+//! *"Sober detects my PS4 controller as a XBOX one"*. (1 turned out to be
+//! PlayStation, which a pad settled and the guess did not. 2 is still a guess.)
 //!
 //! **The experiment that settles it, and what this module exists to make
 //! possible.** Because the glyph folders are per-type, the engine's own UI is a
@@ -119,7 +122,7 @@ use super::input;
 /// On by default since 0.13.0. `CORDIAL_GAMEPAD=0` turns it off.
 ///
 /// **This was off, and "off is the honest default while `gamepadType` is
-/// unestablished" was the reason. The ordinal is still unestablished; the
+/// unestablished" was the reason. PlayStation's was still unestablished when the
 /// judgement changed.** Refusing to guess kept Cordial from mislabelling a pad
 /// the way Sober #1018 does -- "Sober detects my PS4 controller as a XBOX one"
 /// -- and the cost of that refusal was no controller support of any kind. For a
@@ -135,9 +138,9 @@ use super::input;
 ///
 /// The parts that are not guesses: the host half reads real `/dev/input/js*`
 /// nodes and its decoding is unit-tested, and the six natives are all present
-/// in this build. The single unknown is which integer names which brand of
-/// glyph, `CORDIAL_GAMEPAD_TYPE` overrides it, and the launch log says so the
-/// first time a pad is seen rather than leaving a user to find out.
+/// in this build. The unknown is which integer names which brand of glyph, for
+/// every brand but PlayStation; `CORDIAL_GAMEPAD_TYPE` overrides it, and the
+/// launch log says so the first time such a pad is seen.
 fn enabled() -> bool {
     match SWITCH.load(Ordering::Relaxed) {
         SWITCH_ON => true,
@@ -207,16 +210,52 @@ pub fn current_enabled() -> bool {
 /// and disconnecting an id it has not heard of is the kind of call that has no
 /// reason to be safe.
 ///
-/// `disconnect` is a parameter only so the test does not need an engine.
-fn withdraw(pads: &mut Vec<Pad>, mut disconnect: impl FnMut(i32)) -> usize {
+/// `button` and `disconnect` are parameters only so the test does not need an
+/// engine; `button` is the release that has to go out before the disconnect.
+fn withdraw(
+    pads: &mut Vec<Pad>,
+    mut button: impl FnMut(i32, i32, i32),
+    mut disconnect: impl FnMut(i32),
+) -> usize {
     let mut sent = 0;
-    for pad in pads.drain(..) {
+    for mut pad in pads.drain(..) {
         if pad.announced {
+            // **A release the pad never got to send has to be sent for it.**
+            // This is the path where the device is still there and Cordial
+            // simply stops reading it, so the kernel does not help: it emits
+            // releases for held keys when a device is *destroyed* (an unplug or
+            // a uinput teardown), and closing the file is not that. The engine
+            // is left with the button down, and the game acts on it -- a
+            // character that keeps jumping with the controllers switched off is
+            // what that looks like. INFERRED: that the engine keeps button
+            // state across a disconnect. Sending the release first is correct
+            // either way, and it costs one call per held button.
+            release_held(&mut pad, &mut button);
             disconnect(pad.id);
             sent += 1;
         }
     }
     sent
+}
+
+/// Tell the engine that every button this pad still has down has come up.
+///
+/// Called on every path that drops a pad, *before* the disconnect. On an unplug
+/// the kernel emits these releases itself, and they can be read in time
+/// (measured: a uinput pad destroyed with A held arrives as `key=96, action=1`
+/// before `ENODEV`), but joydev fails every read once the device is marked gone,
+/// queued records included, so that is not guaranteed. On the paths that close
+/// the file without destroying the device -- the controllers switch in Settings
+/// -- nothing else sends them at all.
+fn release_held(pad: &mut Pad, button: &mut impl FnMut(i32, i32, i32)) {
+    let mut held = std::mem::take(&mut pad.held);
+    while held != 0 {
+        let index = held.trailing_zeros() as u8;
+        held &= held - 1;
+        if let Some(code) = pad.layout.button(index) {
+            button(pad.id, code, ACTION_UP);
+        }
+    }
 }
 
 /// The gate's decision, separated from where it reads it.
@@ -250,30 +289,20 @@ fn probe() -> bool {
     *ON.get_or_init(|| std::env::var_os("CORDIAL_GAMEPAD_PROBE").is_some())
 }
 
-/// `CORDIAL_GAMEPAD_TYPE=N` — the argument nothing here can establish.
-///
-/// **Defaults to 0 and 0 is a guess.** The engine takes this as an
-/// `RBX::GamepadType`, which is a reflected enum whose ordinals are not readable
-/// from anything available here; 0 is chosen only because it is the value least
-/// likely to be a specific console, on the usual convention that an enum's zero
-/// is its unknown. That convention is not evidence, and a client that shows the
-/// wrong button glyphs is what being wrong here looks like.
-pub fn gamepad_type() -> i32 {
-    static TYPE: OnceLock<i32> = OnceLock::new();
+/// `CORDIAL_GAMEPAD_TYPE=N`, which wins over whatever the pad was recognised as.
+fn type_override() -> Option<i32> {
+    static TYPE: OnceLock<Option<i32>> = OnceLock::new();
     *TYPE.get_or_init(|| {
-        let Some(v) = std::env::var_os("CORDIAL_GAMEPAD_TYPE") else {
-            return 0;
-        };
-        match v.to_string_lossy().trim().parse::<i32>() {
-            Ok(n) => n,
-            _ => {
-                eprintln!(
-                    "[cordial] CORDIAL_GAMEPAD_TYPE={} is not a number; using 0",
-                    v.to_string_lossy()
-                );
-                0
-            }
+        let v = std::env::var_os("CORDIAL_GAMEPAD_TYPE")?;
+        let n = v.to_string_lossy().trim().parse().ok();
+        if n.is_none() {
+            tracing::warn!(
+                target: "input::gamepad",
+                "CORDIAL_GAMEPAD_TYPE={} is not a number; ignoring it",
+                v.to_string_lossy()
+            );
         }
+        n
     })
 }
 
@@ -347,9 +376,25 @@ struct Pad {
     /// What the axes last said, so that one stick's two axes can go to the engine
     /// together. See [`AxisState`].
     sticks: AxisState,
+    /// The joydev button indices this pad has told the engine are down, one bit
+    /// each.
+    ///
+    /// **Kept so the release can be sent when Cordial lets go of the pad.** The
+    /// engine holds a button until it is told the button came up. An unplug gets
+    /// that release from the kernel, which emits one for every held key when a
+    /// device is destroyed -- measured here, and it arrives before `ENODEV`. But
+    /// switching controllers off in Settings only closes the file, and then
+    /// nothing sends the release: the engine keeps the button pressed for the
+    /// rest of the run, which in a game reads as the button "pressing itself"
+    /// long after it was let go. A bitmask rather than a list because the release
+    /// is then a loop over set bits, and `u32` because joydev indices are small:
+    /// no pad here declares more than sixteen buttons.
+    held: u32,
 }
 
 static PADS: std::sync::Mutex<Vec<Pad>> = std::sync::Mutex::new(Vec::new());
+static PAD_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static LAST_SCAN_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// What each joydev button and axis *index* on one pad stands for, read from the
 /// pad rather than assumed.
@@ -437,6 +482,30 @@ impl Layout {
         self.axes.get(index as usize).copied().flatten()
     }
 
+    /// Correct what the capability masks cannot say: which pad this is.
+    ///
+    /// **`BTN_NORTH` is the top button on some pads and the left one on others.**
+    /// The kernel's rule is position, and Sony's and Nintendo's drivers follow it
+    /// (Triangle is `BTN_NORTH`, Square is `BTN_WEST`). `xpad` goes by letter
+    /// instead, and since `BTN_X` is the same number as `BTN_NORTH` its *left*
+    /// button arrives there, which is what [`btn_to_android`] expects. Android
+    /// makes the same exception, in its key layouts for these vendors. Without it
+    /// Square and Triangle were swapped (#276), and X and Y on a Switch pad.
+    fn apply_ids(&mut self, ids: &DeviceId) {
+        if vendor_family(ids.vendor).is_some() {
+            for key in self.buttons.iter_mut().flatten() {
+                *key = match *key {
+                    KEYCODE_BUTTON_X => KEYCODE_BUTTON_Y,
+                    KEYCODE_BUTTON_Y => KEYCODE_BUTTON_X,
+                    other => other,
+                };
+            }
+        }
+        for &(from, to) in quirk_for(ids).map_or(&[][..], |q| q.axes) {
+            self.remap_axis(from, Some(to));
+        }
+    }
+
     /// Give the axes the pad declares as `ABS_*` code `abs` the Android axis
     /// `to` (`None` to drop them). A code the pad does not declare is ignored.
     fn remap_axis(&mut self, abs: usize, to: Option<i32>) {
@@ -490,16 +559,21 @@ fn set_bits(mask: &str) -> Vec<usize> {
     bits
 }
 
+const KEYCODE_BUTTON_X: i32 = 99;
+const KEYCODE_BUTTON_Y: i32 = 100;
+
 /// Android `KEYCODE_BUTTON_*` for a Linux `BTN_*` code, or `None` for one with
-/// no entry here. The same mapping Android's generic key layout makes, and the
-/// one [`button_keycode`] spells positionally for a pad that declares them all.
+/// no entry here. X and Y are by letter, as `xpad` sends them; a pad that
+/// reports by position is corrected in [`Layout::apply_ids`]. The same mapping
+/// Android's generic key layout makes, and the one [`button_keycode`] spells
+/// positionally for a pad that declares them all.
 fn btn_to_android(code: usize) -> Option<i32> {
     Some(match code {
         0x130 => 96,  // BTN_SOUTH  -> BUTTON_A
         0x131 => 97,  // BTN_EAST   -> BUTTON_B
         0x132 => 98,  // BTN_C      -> BUTTON_C
-        0x133 => 99,  // BTN_NORTH  -> BUTTON_X
-        0x134 => 100, // BTN_WEST   -> BUTTON_Y
+        0x133 => KEYCODE_BUTTON_X, // BTN_NORTH, the same number as BTN_X
+        0x134 => KEYCODE_BUTTON_Y, // BTN_WEST, the same number as BTN_Y
         0x135 => 101, // BTN_Z      -> BUTTON_Z
         0x136 => 102, // BTN_TL     -> BUTTON_L1
         0x137 => 103, // BTN_TR     -> BUTTON_R1
@@ -672,8 +746,9 @@ fn axis_overrides() -> &'static [(usize, Option<i32>)] {
         match parse_axis_overrides(&spec.to_string_lossy()) {
             Ok(v) => v,
             Err(e) => {
-                eprintln!(
-                    "[cordial] CORDIAL_GAMEPAD_AXES={} ignored: {e}. It is abs=android pairs, \
+                tracing::warn!(
+                    target: "input::gamepad",
+                    "CORDIAL_GAMEPAD_AXES={} ignored: {e}. It is abs=android pairs, \
                      for example z=rz,rz=z; see docs/controllers.md",
                     spec.to_string_lossy()
                 );
@@ -696,24 +771,23 @@ fn read_layout(id: i32) -> Layout {
     // table was consulted.
     if let Some(ids) = read_device_id(id) {
         if let Some(quirk) = quirk_for(&ids) {
-            eprintln!(
-                "[cordial] gamepad: js{id} ({:04x}:{:04x}) matches {}; using its axes",
+            tracing::info!(
+                target: "input::gamepad",
+                "js{id} ({:04x}:{:04x}) matches {}; using its axes",
                 ids.vendor, ids.product, quirk.name
             );
-            for &(from, to) in quirk.axes {
-                layout.remap_axis(from, Some(to));
-            }
         }
+        layout.apply_ids(&ids);
     }
     for &(from, to) in axis_overrides() {
         layout.remap_axis(from, to);
     }
     if !axis_overrides().is_empty() {
-        eprintln!("[cordial] gamepad: js{id}: CORDIAL_GAMEPAD_AXES applied");
+        tracing::info!(target: "input::gamepad", "js{id}: CORDIAL_GAMEPAD_AXES applied");
     }
     if input::trace_gamepad() {
-        eprintln!(
-            "[cordial] gamepad: js{id} buttons {:?} axes {:?} (Android codes by joydev index)",
+        tracing::trace!(target: "input::gamepad",
+            "js{id} buttons {:?} axes {:?} (Android codes by joydev index)",
             layout.buttons, layout.axes
         );
     }
@@ -784,35 +858,34 @@ fn decode(buf: &[u8; JS_EVENT_LEN]) -> (u8, u8, i16) {
 /// disconnect carries no type, the engine is evidently keeping the type against
 /// that id from this call onwards.
 fn announce(id: i32, node: i32, n_buttons: u8, n_axes: u8, layout: &Layout) {
-    let family = device_name(node).as_deref().map(classify);
-    let ty = family.map_or_else(gamepad_type, type_for);
+    let family = family_of(read_device_id(node), device_name(node).as_deref());
+    let ty = type_for(family.unwrap_or(Family::Unrecognised));
     announce_as(id, node, n_buttons, n_axes, layout, ty);
 }
 
 fn announce_as(id: i32, node: i32, n_buttons: u8, n_axes: u8, layout: &Layout, ty: i32) {
     let name = device_name(node);
-    let family = name.as_deref().map(classify);
+    let family = family_of(read_device_id(node), name.as_deref()).unwrap_or(Family::Unrecognised);
     // Printed for every pad, because the sweep that establishes the ordinals
     // needs to know which pad produced which glyphs, and a photograph of a
     // screen does not record what was plugged in.
-    eprintln!(
-        "[cordial] gamepad {id}: {} -> {:?}, announcing gamepadType={ty} (UNVERIFIED)",
+    tracing::info!(
+        target: "input::gamepad",
+        "gamepad {id}: {} -> {family:?}, announcing gamepadType={ty}",
         name.as_deref().unwrap_or("(no name in /sys)"),
-        family.unwrap_or(Family::Unrecognised)
     );
-    // **Once per process, and it exists because "(UNVERIFIED)" above tells a
-    // user nothing they can act on.** Gamepad support ships on from 0.13.0 with
-    // the type ordinal still unestablished, so the first person to meet wrong
-    // glyphs should meet the override in the same breath rather than finding it
-    // in a source comment. Sober #584 and #1810 are the same symptom on the
-    // neighbouring runtime; the buttons work there too.
-    {
+    // Once per process, and only for a pad whose type is still a guess: the
+    // first person to meet wrong glyphs should meet the override in the same
+    // breath rather than finding it in a source comment. Sober #584 and #1810
+    // are the same symptom on the neighbouring runtime.
+    if family != Family::PlayStation {
         static SAID: OnceLock<()> = OnceLock::new();
         SAID.get_or_init(|| {
-            eprintln!(
-                "[cordial] gamepad: the button glyphs Roblox draws may show the wrong \
-                 controller brand. Which integer means which brand is not established \
-                 -- see docs/analysis or the README. The buttons themselves work. \
+            tracing::info!(
+                target: "input::gamepad",
+                "the button glyphs Roblox draws may show the wrong \
+                 controller brand. Only PlayStation's value is known; see \
+                 docs/controllers.md. The buttons themselves work. \
                  Override with CORDIAL_GAMEPAD_TYPE=<n>, or set CORDIAL_GAMEPAD=0 to \
                  turn gamepad support off. If you find the value that draws your pad's \
                  own glyphs, please report it: it settles this for everybody."
@@ -950,12 +1023,25 @@ pub enum Family {
     Unrecognised,
 }
 
-/// Classify a joydev device name.
+/// The family a USB or Bluetooth vendor id settles on its own.
 ///
-/// Matching on substrings of the kernel's name rather than on USB ids, because
-/// the name is what `/sys` publishes as text and the ids would need an `ioctl`
-/// and therefore a `libc` dependency this module exists without -- the same
-/// reasoning as counting the init burst instead of calling `JSIOCGBUTTONS`.
+/// Asked before the name, because a DualShock 4 over Bluetooth is called only
+/// "Wireless Controller" (#276). These two are also the vendors whose drivers
+/// report the face buttons by position: see [`Layout::apply_ids`].
+fn vendor_family(vendor: u16) -> Option<Family> {
+    match vendor {
+        0x054c => Some(Family::PlayStation),
+        0x057e => Some(Family::Nintendo),
+        _ => None,
+    }
+}
+
+/// What the pad on `js{node}` is, or `None` if sysfs says nothing about it.
+fn family_of(ids: Option<DeviceId>, name: Option<&str>) -> Option<Family> {
+    ids.and_then(|i| vendor_family(i.vendor)).or_else(|| name.map(classify))
+}
+
+/// Classify a joydev device name, for a pad whose vendor does not settle it.
 ///
 /// The strings are the ones Linux's own drivers report: `xpad` names every Xbox
 /// pad with "X-Box" or "Xbox", `hid-playstation` and `hid-sony` report "Sony",
@@ -992,26 +1078,15 @@ fn device_name(id: i32) -> Option<String> {
 
 /// The `gamepadType` to announce for a pad of this family.
 ///
-/// **Every entry is unknown and the function says so by returning the same
-/// fallback for all of them.** This is deliberately a table with nothing in it
-/// rather than a plausible guess: the ordinals of `RBX::GamepadType` are not
-/// readable from anything available here, and a table of invented numbers would
-/// look exactly like a table of established ones six months from now.
-///
-/// Filling it in is one session's work and needs no code change. With a pad
-/// plugged in, sweep `CORDIAL_GAMEPAD_TYPE=N` and photograph the button glyphs
-/// the engine draws; the N that draws this family's glyphs is this family's
-/// ordinal. The log line in [`announce`] names the family it detected, so the
-/// sweep's result can be attributed to a pad rather than to a guess.
+/// PlayStation is 1: reported from a DualShock 4, where 0 drew Xbox glyphs and 1
+/// drew PlayStation ones (#276). The rest send 0, which nothing establishes
+/// beyond that report; a number goes in here when a pad has shown what it draws,
+/// and not before.
 fn type_for(family: Family) -> i32 {
-    match family {
-        // Left as one arm on purpose. When the first ordinal is established,
-        // give it its own arm and leave the rest here -- a partially filled
-        // table is honest and a fully invented one is not.
-        Family::Xbox | Family::PlayStation | Family::Nintendo | Family::Unrecognised => {
-            gamepad_type()
-        }
-    }
+    type_override().unwrap_or(match family {
+        Family::PlayStation => 1,
+        Family::Xbox | Family::Nintendo | Family::Unrecognised => 0,
+    })
 }
 
 /// The first `BTN_JOYSTICK`, and the last `BTN_THUMBR`.
@@ -1078,8 +1153,8 @@ fn is_a_controller(id: i32) -> bool {
                 // asking why their unusual pad is ignored.
                 if input::trace_gamepad() {
                     let name = device_name(id);
-                    eprintln!(
-                        "[cordial] gamepad: /dev/input/js{id} ({}) declares no joystick or \
+                    tracing::trace!(target: "input::gamepad",
+                        "/dev/input/js{id} ({}) declares no joystick or \
                          gamepad button, so it is not a controller; ignoring it",
                         name.as_deref().unwrap_or("no name in /sys")
                     );
@@ -1166,11 +1241,38 @@ fn drain(pad: &mut Pad) -> bool {
                     // input pump. No real pad has 256 buttons, but "no real
                     // device does that" is not a reason to let a byte off a
                     // character device decide whether the client stays up.
-                    (true, JS_EVENT_BUTTON) => init_buttons = init_buttons.max(index.saturating_add(1)),
-                    (true, JS_EVENT_AXIS) => init_axes = init_axes.max(index.saturating_add(1)),
-                    (false, k) if pad.announced => {
-                        dispatch(pad.id, k, index, value, &pad.layout, &mut pad.sticks)
+                    (true, JS_EVENT_BUTTON) => {
+                        init_buttons = init_buttons.max(index.saturating_add(1));
+                        // See `replay_init`. Before the announcement the record
+                        // waits its turn; after it, this is joydev re-sending
+                        // the pad's state because the queue overflowed.
+                        match replay_init(pad.held, index, value) {
+                            Some((k, index, value)) if pad.announced => dispatch(
+                                pad.id,
+                                k,
+                                index,
+                                value,
+                                &pad.layout,
+                                &mut pad.sticks,
+                                &mut pad.held,
+                            ),
+                            Some(record) => deferred.push(record),
+                            None => {}
+                        }
                     }
+                    (true, JS_EVENT_AXIS) => {
+                        init_axes = init_axes.max(index.saturating_add(1));
+                        // Counted, not replayed: see `replay_init`.
+                    }
+                    (false, k) if pad.announced => dispatch(
+                        pad.id,
+                        k,
+                        index,
+                        value,
+                        &pad.layout,
+                        &mut pad.sticks,
+                        &mut pad.held,
+                    ),
                     (false, k) => deferred.push((k, index, value)),
                     _ => {}
                 }
@@ -1188,7 +1290,15 @@ fn drain(pad: &mut Pad) -> bool {
         announce(pad.id, pad.node, init_buttons, init_axes, &pad.layout);
         pad.announced = true;
         for (k, index, value) in deferred {
-            dispatch(pad.id, k, index, value, &pad.layout, &mut pad.sticks);
+            dispatch(
+                pad.id,
+                k,
+                index,
+                value,
+                &pad.layout,
+                &mut pad.sticks,
+                &mut pad.held,
+            );
         }
     } else if !pad.announced && !deferred.is_empty() {
         // Events arriving from a device that never sent an init burst, which
@@ -1200,8 +1310,9 @@ fn drain(pad: &mut Pad) -> bool {
         // would otherwise repeat every tick the pad is touched.
         static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            eprintln!(
-                "[cordial] gamepad: /dev/input/js{} sent events without an init burst; \
+            tracing::warn!(
+                target: "input::gamepad",
+                "/dev/input/js{} sent events without an init burst; \
                  its shape is unknown so nothing is being forwarded",
                 pad.node
             );
@@ -1210,20 +1321,72 @@ fn drain(pad: &mut Pad) -> bool {
     true
 }
 
-fn dispatch(id: i32, kind: u8, index: u8, value: i16, layout: &Layout, sticks: &mut AxisState) {
+fn dispatch(
+    id: i32,
+    kind: u8,
+    index: u8,
+    value: i16,
+    layout: &Layout,
+    sticks: &mut AxisState,
+    held: &mut u32,
+) {
     match kind {
         JS_EVENT_BUTTON => {
             if let Some(code) = layout.button(index) {
+                let down = value != 0;
+                track_button(held, index, down);
                 input::deliver_gamepad_button(
                     id,
                     code,
-                    if value != 0 { ACTION_DOWN } else { ACTION_UP },
+                    if down { ACTION_DOWN } else { ACTION_UP },
                 );
             }
         }
         JS_EVENT_AXIS => send_axis(id, index, value, layout, sticks),
         _ => {}
     }
+}
+
+/// Record what the engine has just been told about one button.
+///
+/// The bitmask is this side's record of the engine's state, so it follows the
+/// event that was actually sent rather than the device: a button whose code the
+/// layout cannot name is never sent, and must not be released later either.
+/// Indices past 31 are not tracked -- joydev's init burst can in principle
+/// declare that many, no pad here does, and dropping the bit only means that
+/// button would not be released when the pad goes away.
+fn track_button(held: &mut u32, index: u8, down: bool) {
+    let Some(bit) = 1u32.checked_shl(index.into()) else {
+        return;
+    };
+    if down {
+        *held |= bit;
+    } else {
+        *held &= !bit;
+    }
+}
+
+/// The button event an init-burst record calls for, if any: one that disagrees
+/// with what the engine has been told.
+///
+/// **A button held when the device opens is really held**, and the engine has to
+/// be told: the pad can be opened under a finger, or re-opened under a new node
+/// after a re-enumeration. Nothing is held yet at that point, so only the pressed
+/// buttons differ and the rest of the burst stays out of the trace.
+///
+/// **The burst also comes back later.** joydev queues 64 records for a reader,
+/// and when a stalled pump lets that fill it discards them and sends the whole
+/// state again as init records. A release among the discarded ones exists nowhere
+/// else, so ignoring the second burst leaves that button down until its next
+/// press.
+///
+/// Axes are left out on purpose. A stick that is already off centre when the pad
+/// opens corrects itself on its next event, and a trigger at rest reads as a
+/// full-scale value on some pads -- sending that as a trigger pull would be a
+/// worse guess than waiting.
+fn replay_init(held: u32, index: u8, value: i16) -> Option<(u8, u8, i16)> {
+    let told_down = 1u32.checked_shl(index.into()).is_some_and(|bit| held & bit != 0);
+    ((value != 0) != told_down).then_some((JS_EVENT_BUTTON, index, value))
 }
 
 /// One tick's worth of gamepad, called from [`super::looper::pump`] beside
@@ -1244,10 +1407,16 @@ pub fn poll() {
     if !enabled() {
         if WITHDRAW.swap(false, Ordering::Relaxed) {
             let mut pads = PADS.lock().unwrap_or_else(|e| e.into_inner());
-            let n = withdraw(&mut pads, input::deliver_gamepad_disconnect);
+            let n = withdraw(
+                &mut pads,
+                input::deliver_gamepad_button,
+                input::deliver_gamepad_disconnect,
+            );
+            PAD_COUNT.store(pads.len(), std::sync::atomic::Ordering::Release);
             if n > 0 {
-                eprintln!(
-                    "[cordial] gamepad: switched off; {n} controller(s) disconnected from the engine"
+                tracing::info!(
+                    target: "input::gamepad",
+                    "switched off; {n} controller(s) disconnected from the engine"
                 );
             }
         }
@@ -1264,19 +1433,28 @@ pub fn poll() {
         return;
     }
 
+    let now_ms = super::looper::clock_ms().saturating_add(1);
+    let last_scan = LAST_SCAN_MS.load(std::sync::atomic::Ordering::Relaxed);
+    let scan_due = last_scan == 0 || now_ms.saturating_sub(last_scan) >= RESCAN.as_millis() as u64;
+    if !scan_due && PAD_COUNT.load(std::sync::atomic::Ordering::Acquire) == 0 {
+        return;
+    }
+
     let mut pads = PADS.lock().unwrap_or_else(|e| e.into_inner());
 
-    static LAST_SCAN: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
-    let due = {
-        let mut last = LAST_SCAN.lock().unwrap_or_else(|e| e.into_inner());
-        let now = std::time::Instant::now();
-        match *last {
-            Some(t) if now.duration_since(t) < RESCAN => false,
-            _ => {
-                *last = Some(now);
-                true
-            }
-        }
+    let due = if scan_due {
+        let prev = LAST_SCAN_MS.load(std::sync::atomic::Ordering::Relaxed);
+        (prev == 0 || now_ms.saturating_sub(prev) >= RESCAN.as_millis() as u64)
+            && LAST_SCAN_MS
+                .compare_exchange(
+                    prev,
+                    now_ms,
+                    std::sync::atomic::Ordering::AcqRel,
+                    std::sync::atomic::Ordering::Relaxed,
+                )
+                .is_ok()
+    } else {
+        false
     };
     if due {
         for node in visible_nodes() {
@@ -1289,7 +1467,7 @@ pub fn poll() {
             if let Some(file) = open_pad(node) {
                 let id = free_slot(&pads);
                 if input::trace_gamepad() {
-                    eprintln!("[cordial] gamepad: opened /dev/input/js{node} as device {id}");
+                    tracing::trace!(target: "input::gamepad", "opened /dev/input/js{node} as device {id}");
                 }
                 pads.push(Pad {
                     id,
@@ -1298,6 +1476,7 @@ pub fn poll() {
                     announced: false,
                     layout: read_layout(node),
                     sticks: AxisState::default(),
+                    held: 0,
                 });
             }
         }
@@ -1311,12 +1490,18 @@ pub fn poll() {
     }
     for id in gone {
         let node = pads.iter().find(|p| p.id == id).map(|p| p.node);
+        // Whatever releases the kernel queued on the unplug and `drain` did not
+        // get to read are lost with the device. See `release_held`.
+        if let Some(pad) = pads.iter_mut().find(|p| p.id == id) {
+            release_held(pad, &mut input::deliver_gamepad_button);
+        }
         pads.retain(|p| p.id != id);
         input::deliver_gamepad_disconnect(id);
         if input::trace_gamepad() {
-            eprintln!("[cordial] gamepad: /dev/input/js{} went away", node.unwrap_or(id));
+            tracing::trace!(target: "input::gamepad", "/dev/input/js{} went away", node.unwrap_or(id));
         }
     }
+    PAD_COUNT.store(pads.len(), std::sync::atomic::Ordering::Release);
 }
 
 /// The glyph sweep: announce one pad that does not exist, once, and stop.
@@ -1330,10 +1515,11 @@ fn poll_probe() {
     if DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
         return;
     }
-    let ty = gamepad_type();
-    eprintln!(
-        "[cordial] gamepad: CORDIAL_GAMEPAD_PROBE announcing a synthetic pad, \
-         gamepadType={ty}. The ordinals are UNVERIFIED -- compare the button \
+    let ty = type_for(Family::Unrecognised);
+    tracing::info!(
+        target: "input::gamepad",
+        "CORDIAL_GAMEPAD_PROBE announcing a synthetic pad, \
+         gamepadType={ty}. Only 1, PlayStation, is established -- compare the button \
          glyphs the engine draws against rbxasset textures/ui/Controls/\
          {{DefaultController,PlayStationController,XboxController}} and sweep \
          CORDIAL_GAMEPAD_TYPE to find which N is which."
@@ -1347,11 +1533,11 @@ fn poll_probe() {
 /// to be about.
 pub fn synthetic_connect(id: i32, requested_type: Option<i32>) {
     if !input::gamepad_natives_ready() {
-        eprintln!("[cordial] gamepad: padconnect refused, the gamepad natives did not resolve");
+        tracing::warn!(target: "input::gamepad", "padconnect refused, the gamepad natives did not resolve");
         return;
     }
-    let ty = requested_type.unwrap_or_else(gamepad_type);
-    eprintln!("[cordial] gamepad: padconnect {id}, gamepadType={ty} (development control surface)");
+    let ty = requested_type.unwrap_or_else(|| type_for(Family::Unrecognised));
+    tracing::info!(target: "input::gamepad", "padconnect {id}, gamepadType={ty} (development control surface)");
     announce_as(id, 0, 15, 8, &Layout::standard(), ty);
 }
 
@@ -1375,7 +1561,7 @@ pub fn synthetic_axis(id: i32, index: u8, value: i16) {
 
 #[cfg(test)]
 mod tests {
-    use super::{enabled_for, free_slot, js_node, withdraw, Pad};
+    use super::{enabled_for, free_slot, js_node, release_held, withdraw, Pad};
 
     fn pad(id: i32, announced: bool) -> Pad {
         // A real file descriptor that never produces an event; `withdraw` only
@@ -1387,6 +1573,7 @@ mod tests {
             announced,
             layout: super::Layout::standard(),
             sticks: super::AxisState::default(),
+            held: 0,
         }
     }
 
@@ -1417,7 +1604,7 @@ mod tests {
     fn switching_off_disconnects_each_announced_pad_once_and_lets_go_of_all() {
         let mut pads = vec![pad(0, true), pad(1, false), pad(2, true)];
         let mut told = Vec::new();
-        let n = withdraw(&mut pads, |id| told.push(id));
+        let n = withdraw(&mut pads, |_, _, _| {}, |id| told.push(id));
         assert_eq!(told, vec![0, 2], "pad 1 was never announced, so the engine has never heard of it");
         assert_eq!(n, 2);
         assert!(pads.is_empty(), "the device files are released, not kept open while off");
@@ -1425,8 +1612,122 @@ mod tests {
         // Control: nothing held, nothing sent. A second tick while still off is
         // a no-op rather than a second disconnect for the same ids.
         let mut again = Vec::new();
-        assert_eq!(withdraw(&mut pads, |id| again.push(id)), 0);
+        assert_eq!(withdraw(&mut pads, |_, _, _| {}, |id| again.push(id)), 0);
         assert!(again.is_empty());
+    }
+
+    /// **A button held when Cordial lets go of the pad has to be released.**
+    ///
+    /// The engine holds a button until it is told the button came up. An unplug
+    /// gets that from the kernel; switching controllers off in Settings does not,
+    /// because the device is not destroyed, only closed. Order matters too: the
+    /// release has to reach the engine before the disconnect, and the pad's id
+    /// may be reused by the next pad. INFERRED: that the engine keeps button
+    /// state across a disconnect.
+    #[test]
+    fn a_button_held_when_the_pad_goes_away_is_released_before_the_disconnect() {
+        let mut held = pad(3, true);
+        // Indices 0 and 2 down, 1 up: only the two down ones may be released.
+        held.held = 0b101;
+        let mut pads = vec![held];
+        // One log behind a `RefCell` because `withdraw` takes both callbacks at
+        // once and the ordering between them is the point.
+        let log = std::cell::RefCell::new(Vec::<String>::new());
+        withdraw(
+            &mut pads,
+            |id, key, action| log.borrow_mut().push(format!("button {id} {key} {action}")),
+            |id| log.borrow_mut().push(format!("disconnect {id}")),
+        );
+        assert_eq!(
+            log.into_inner(),
+            vec![
+                // The standard layout's buttons 0 and 2 are KEYCODE_BUTTON_A
+                // and _C; ACTION_UP is 1.
+                "button 3 96 1".to_string(),
+                "button 3 98 1".to_string(),
+                "disconnect 3".to_string(),
+            ],
+            "the held buttons are released, once each, before the disconnect"
+        );
+        assert!(pads.is_empty());
+    }
+
+    /// The release loop is driven by the bitmask, not by the layout, so an
+    /// index the layout cannot name is skipped rather than sent as a wrong key.
+    #[test]
+    fn release_held_sends_one_up_per_named_button_and_clears_the_mask() {
+        let mut p = pad(1, true);
+        p.held = (1 << 20) | 1; // index 0, and one past the standard table's 15
+        let mut calls: Vec<(i32, i32, i32)> = Vec::new();
+        release_held(&mut p, &mut |id, key, action| calls.push((id, key, action)));
+        assert_eq!(calls, vec![(1, 96, super::ACTION_UP)], "only the named button is sent");
+        assert_eq!(p.held, 0, "cleared, so a second path cannot release the same button twice");
+
+        // Control: nothing held, nothing sent.
+        let mut again = Vec::new();
+        release_held(&mut p, &mut |id, key, action| again.push((id, key, action)));
+        assert!(again.is_empty());
+    }
+
+    /// The bitmask has to follow the events the engine is sent, in both
+    /// directions, or the release on the way out names the wrong buttons.
+    #[test]
+    fn a_button_bit_follows_the_press_and_the_release() {
+        use super::track_button;
+        let mut held = 0u32;
+        track_button(&mut held, 0, true);
+        assert_eq!(held, 1, "button 0 down is bit 0");
+        track_button(&mut held, 3, true);
+        assert_eq!(held, 0b1001);
+        track_button(&mut held, 0, false);
+        assert_eq!(held, 0b1000, "only the button that came up is cleared");
+        track_button(&mut held, 3, false);
+        assert_eq!(held, 0);
+        // Control: an index past the mask cannot set a bit, and must not wrap
+        // into one that a release would then send for the wrong button.
+        track_button(&mut held, 32, true);
+        track_button(&mut held, 255, true);
+        assert_eq!(held, 0);
+    }
+
+    /// The init burst is the pad's state at open, and the pressed buttons are
+    /// the part of it that has to reach the engine -- a pad re-opened under a
+    /// finger must not be out of step with it. Zero values and axes are dropped.
+    #[test]
+    fn an_init_burst_replays_only_the_buttons_that_are_down() {
+        use super::{replay_init, JS_EVENT_BUTTON};
+        assert_eq!(replay_init(0, 2, 1), Some((JS_EVENT_BUTTON, 2, 1)));
+        assert_eq!(replay_init(0, 2, 0), None, "a button that is up at open needs no release sent");
+    }
+
+    /// joydev drops its queue on overflow and sends the pad's state again as init
+    /// records. A release lost that way is only in that second burst.
+    #[test]
+    fn a_release_lost_to_a_joydev_overflow_is_taken_from_the_resent_state() {
+        use super::{drain, JS_EVENT_BUTTON, JS_EVENT_INIT};
+        use std::io::Write;
+        let (ours, mut kernel) = std::os::unix::net::UnixStream::pair().unwrap();
+        ours.set_nonblocking(true).unwrap();
+        let mut p = pad(0, false);
+        p.file = std::fs::File::from(std::os::fd::OwnedFd::from(ours));
+        let mut send = |kind: u8, index: u8, value: i16| {
+            let v = value.to_ne_bytes();
+            kernel.write_all(&[0, 0, 0, 0, v[0], v[1], kind, index]).unwrap();
+        };
+
+        send(JS_EVENT_BUTTON | JS_EVENT_INIT, 0, 0);
+        send(JS_EVENT_BUTTON | JS_EVENT_INIT, 1, 0);
+        assert!(drain(&mut p));
+        assert!(p.announced);
+        send(JS_EVENT_BUTTON, 0, 1);
+        assert!(drain(&mut p));
+        assert_eq!(p.held, 0b01, "control: an ordinary press is recorded");
+
+        // Button 0 came up and button 1 went down while nobody was reading.
+        send(JS_EVENT_BUTTON | JS_EVENT_INIT, 0, 0);
+        send(JS_EVENT_BUTTON | JS_EVENT_INIT, 1, 1);
+        assert!(drain(&mut p));
+        assert_eq!(p.held, 0b10, "both changes are taken from the re-sent state");
     }
 
     /// The setting is a real switch now, in both directions, and the launch
@@ -1563,9 +1864,8 @@ mod tests {
         let quirk = quirk_for(&sony(0x0111)).expect("hid-sony reports version 0x0111");
         let mut layout = Layout::from_capabilities("", "3003f");
         assert_eq!(layout.axes[2], Some(17), "before the entry, Z is a trigger");
-        for &(abs, android) in quirk.axes {
-            layout.remap_axis(abs, Some(android));
-        }
+        assert!(!quirk.axes.is_empty());
+        layout.apply_ids(&sony(0x0111));
         assert_eq!(
             layout.axes,
             [0, 1, 11, 17, 18, 14, 15, 16].map(Some),
@@ -1661,6 +1961,42 @@ mod tests {
         for on in ["1", "", "true", "yes", "off", "false", "no"] {
             assert!(enabled_for(Some(on)), "CORDIAL_GAMEPAD={on:?} should leave it on");
         }
+    }
+
+    /// Square is the left button and Triangle the top one, whatever the driver
+    /// calls them. The mask is hid-playstation's: every code from `BTN_SOUTH` to
+    /// `BTN_THUMBR` but `BTN_C` and `BTN_Z`. Control: the same mask with an Xbox
+    /// vendor keeps xpad's order.
+    #[test]
+    fn pads_that_report_by_position_have_x_on_the_left_and_y_on_top() {
+        use super::{DeviceId, Layout};
+        const NORTH: usize = 2; // joydev index, with BTN_C absent
+        const WEST: usize = 3;
+        let buttons = |vendor, product| {
+            let mut pad = Layout::from_capabilities("7fdb000000000000 0 0 0 0", "3003f");
+            pad.apply_ids(&DeviceId { vendor, product, version: 0x8100 });
+            assert_eq!(pad.buttons.len(), 13);
+            assert_eq!(pad.buttons[..2], [96, 97].map(Some), "A and B are the same on every pad");
+            (pad.buttons[WEST], pad.buttons[NORTH])
+        };
+        for (vendor, product) in [(0x054c, 0x09cc), (0x054c, 0x0ce6), (0x057e, 0x2009)] {
+            assert_eq!(buttons(vendor, product), (Some(99), Some(100)), "{vendor:04x}:{product:04x}");
+        }
+        assert_eq!(buttons(0x045e, 0x028e), (Some(100), Some(99)), "xpad sends X as BTN_NORTH");
+    }
+
+    /// #276: over Bluetooth the name says nothing, and the vendor does.
+    #[test]
+    fn a_dualshock_4_over_bluetooth_is_a_playstation_pad() {
+        use super::{family_of, type_for, DeviceId, Family};
+        let ids = |vendor| Some(DeviceId { vendor, product: 0x09cc, version: 0x8100 });
+        let name = Some("Wireless Controller");
+        assert_eq!(family_of(ids(0x054c), name), Some(Family::PlayStation));
+        assert_eq!(family_of(ids(0x1234), name), Some(Family::Unrecognised), "the name alone");
+        assert_eq!(family_of(None, Some("DualSense Wireless Controller")), Some(Family::PlayStation));
+        assert_eq!(family_of(None, None), None);
+        assert_eq!(type_for(Family::PlayStation), 1);
+        assert_eq!(type_for(Family::Xbox), 0);
     }
 
     /// The names Linux's own drivers report, classified.
@@ -1769,15 +2105,6 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted.len(), axes.len(), "duplicate axis in axis_code");
-    }
-
-    /// Full deflection is +/-1.0 and centre is 0.0. joydev's range is
-    /// `-32767..=32767`, so the scale is symmetric and needs no offset.
-    #[test]
-    fn axis_scale_is_symmetric() {
-        assert_eq!(32767i16 as f32 / JS_AXIS_MAX, 1.0);
-        assert_eq!(-32767i16 as f32 / JS_AXIS_MAX, -1.0);
-        assert_eq!(0i16 as f32 / JS_AXIS_MAX, 0.0);
     }
 
     /// The Odin 3's six axes (#113), as the capability mask lays them out:

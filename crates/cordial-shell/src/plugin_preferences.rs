@@ -211,7 +211,7 @@ fn build_page(
         let id = id.clone();
         reset.connect_clicked(move |_| {
             if let Err(e) = store.reset(&id) {
-                eprintln!("shell: could not clear {id}'s preferences: {e}");
+                tracing::warn!(target: "plugins", "could not clear {id}'s preferences: {e}");
                 return;
             }
             // Rebuilt rather than each row reset in place: a row knows its own
@@ -251,7 +251,7 @@ fn build_row(
             match store.set(&id, &fields, &key, v) {
                 Ok(()) => true,
                 Err(e) => {
-                    eprintln!("shell: could not save {id}'s {key}: {e}");
+                    tracing::warn!(target: "plugins", "could not save {id}'s {key}: {e}");
                     false
                 }
             }
@@ -316,7 +316,7 @@ fn build_row(
                 let Some(option) = options.get(row.selected() as usize) else {
                     // The index and the list have disagreed. Refusing to write
                     // beats writing whichever option happens to be first.
-                    eprintln!("shell: {} is not an option this row offers", row.selected());
+                    tracing::warn!(target: "plugins", "{} is not an option this row offers", row.selected());
                     return;
                 };
                 save(serde_json::Value::String(option.value.clone()));
@@ -413,7 +413,7 @@ mod tests {
         }
         let window = adw::PreferencesDialog::new();
         let plugin = plugin_with(serde_json::to_value(fabricated()).unwrap());
-        let dir = std::env::temp_dir().join("cordial-prefs-render-test");
+        let dir = std::env::temp_dir().join(format!("cordial-prefs-render-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 
@@ -437,6 +437,7 @@ mod tests {
         // than controls that could not keep anything.
         let page = build_page(&window, &plugin, None);
         assert!(page.is::<adw::PreferencesPage>());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

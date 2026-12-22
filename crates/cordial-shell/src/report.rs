@@ -103,13 +103,13 @@ fn save_logs(
                             "Saved. Drag the .zip into the issue."
                         }
                         Err(e) => {
-                            eprintln!("[cordial] could not save the logs: {e}");
+                            tracing::warn!(target: "cordial", "could not save the logs: {e}");
                             done(false);
                             "The logs could not be saved."
                         }
                     },
                     Ok(Err(e)) => {
-                        eprintln!("[cordial] could not build the log archive: {e}");
+                        tracing::warn!(target: "cordial", "could not build the log archive: {e}");
                         done(false);
                         "The logs could not be collected."
                     }
@@ -206,7 +206,7 @@ pub fn build(config: Rc<RefCell<ShellConfig>>) -> adw::Dialog {
                     gtk::gio::FileCreateFlags::NONE,
                     gtk::gio::Cancellable::NONE,
                 ) {
-                    eprintln!("[cordial] could not save the diagnostics: {e}");
+                    tracing::warn!(target: "cordial", "could not save the diagnostics: {e}");
                 }
             });
     });
@@ -350,7 +350,7 @@ pub fn build(config: Rc<RefCell<ShellConfig>>) -> adw::Dialog {
 fn open_issue_form(parent: Option<&gtk::Window>, url: &str) {
     gtk::UriLauncher::new(url).launch(parent, gtk::gio::Cancellable::NONE, |result| {
         if let Err(e) = result {
-            eprintln!("[cordial] could not open the issue tracker: {e}");
+            tracing::warn!(target: "cordial", "could not open the issue tracker: {e}");
         }
     });
 }

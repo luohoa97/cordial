@@ -94,8 +94,9 @@ fn mark_seen(config: &Rc<RefCell<ShellConfig>>) {
     config.borrow_mut().multi_instance_warning_seen = true;
     let path = crate::shell_config::path();
     if let Err(e) = crate::shell_config::save(&path, &config.borrow()) {
-        println!(
-            "  multi_instance_warning: could not save {} ({e}); the warning may show again",
+        tracing::warn!(
+            target: "settings",
+            "could not save {} ({e}); the warning may show again",
             path.display()
         );
     }

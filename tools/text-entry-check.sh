@@ -83,7 +83,7 @@ python3 "$ROOT/tools/headless_compositor.py" start --state "$STATE" \
 eval "$(python3 "$ROOT/tools/headless_compositor.py" env --state "$STATE")"
 trap 'python3 "$ROOT/tools/headless_compositor.py" stop --state "$STATE" >/dev/null 2>&1 || true' EXIT
 
-nohup env CORDIAL_DEV_CONTROL=1 CORDIAL_TRACE_TEXT=1 CORDIAL_INSTR=1 \
+nohup env CORDIAL_DEV_CONTROL=1 CORDIAL_LOG='info,engine=debug,input::text=trace' CORDIAL_INSTR=1 \
   ${CORDIAL_KEYS_TO_GAME_WHILE_TYPING:+CORDIAL_KEYS_TO_GAME_WHILE_TYPING="$CORDIAL_KEYS_TO_GAME_WHILE_TYPING"} \
   python3 "$ROOT/tools/headless_compositor.py" exec --state "$STATE" -- \
   "$BIN" --lib-dir "$LIB" --apk "$APK" \

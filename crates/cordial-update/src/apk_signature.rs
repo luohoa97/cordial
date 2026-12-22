@@ -523,8 +523,9 @@ pub fn verify(path: &Path) -> Result<Signer, Refusal> {
             None => break,
         };
         if std::env::var_os("CORDIAL_APKSIG_DEBUG").is_some() {
-            eprintln!(
-                "[apksig] scheme={} alg={alg:#06x} sig={} key={} signed={}",
+            tracing::info!(
+                target: "update",
+                "scheme={} alg={alg:#06x} sig={} key={} signed={}",
                 if v3.is_some() { "v3" } else { "v2" },
                 sig.len(),
                 public_key.len(),
@@ -653,8 +654,9 @@ fn pinned_under(key: &str) -> Vec<String> {
                 owned.as_str()
             }
             Err(e) => {
-                eprintln!(
-                    "cordial: could not read the certificate list at {}: {e}",
+                tracing::warn!(
+                    target: "update",
+                    "could not read the certificate list at {}: {e}",
                     Path::new(&path).display()
                 );
                 return Vec::new();
@@ -664,7 +666,7 @@ fn pinned_under(key: &str) -> Vec<String> {
     };
 
     let Ok(parsed) = serde_json::from_str::<serde_json::Value>(text) else {
-        eprintln!("cordial: the trusted-certificate list is not valid JSON");
+        tracing::warn!(target: "update", "the trusted-certificate list is not valid JSON");
         return Vec::new();
     };
 

@@ -77,7 +77,14 @@ fn the_title_bar_can_change_while_the_game_window_is_up() {
     spin(800);
     assert!(game.toolbar().reveals_top_bars());
     let compact = game.toolbar().top_bar_height();
-    assert!(compact > 0 && compact < ordinary, "compact {compact} should be shorter than {ordinary}");
+    assert_eq!(compact, 30, "the ordinary bar is {ordinary}");
+    // Nothing is cut off, and the gaps around the button match: both have been
+    // reported as the x looking off.
+    let bar = find(game.toolbar().upcast_ref(), &|w| w.css_name() == "headerbar").unwrap();
+    let close = close_button(&bar).expect("the compact bar has a close button");
+    let b = close.compute_bounds(&bar).unwrap();
+    let gaps = (b.y(), compact as f32 - b.y() - b.height(), bar.width() as f32 - b.x() - b.width());
+    assert_eq!((b.height(), gaps), (24.0, (3.0, 3.0, 3.0)), "button height, gaps above, below and right");
 
     // Control: back to the default restores exactly the height it started at,
     // so the compact sheet was removed and not merely outvoted.
@@ -125,5 +132,132 @@ fn the_window_keeps_one_row_the_engine_does_not_cover_when_no_bar_shows() {
     let (_, _, _, h_back) = game.content_rect().unwrap();
     assert_eq!(h_back + bar, game.window().height(), "bar back: the strip is gone");
     println!("visibility anchor: bar {bar}, content {h_bar} / {h_hidden} / {h_back}, window {}", game.window().height());
+    game.window().close();
+}
+
+/// Where the compositor draws title bars, the game window lets it (ADR-074):
+/// the window carries no bar of its own in any mode, Hidden asks the compositor
+/// for none, and the row ADR-056 needs is there except under KWin's own bar. The
+/// launcher keeps its own bar, which holds controls.
+///
+/// The window's height is the reading that says the *compositor* acted, and not
+/// only that Cordial asked: KWin fits its bar inside the same frame, so the
+/// surface grows by the bar when the bar goes. sway keeps its own on a tiled
+/// window whatever the window asks for.
+#[test]
+#[ignore = "requires KWin or sway; launch without CORDIAL_TITLE_BAR"]
+fn the_compositor_draws_the_game_windows_bar_where_it_can() {
+    libadwaita::init().unwrap();
+    assert_eq!(TitleBar::from_env(), TitleBar::Default, "launch this test without CORDIAL_TITLE_BAR");
+    let launcher = HostWindow::new("Cordial launcher fixture", 640, 480, &gtk4::Box::new(gtk4::Orientation::Vertical, 0));
+    let game = HostWindow::with_canvas("Cordial server-side bar fixture", 640, 480);
+    launcher.present();
+    game.present();
+    launcher.wait_until_mapped(Duration::from_secs(5)).unwrap();
+    game.wait_until_mapped(Duration::from_secs(5)).unwrap();
+    spin(600);
+
+    assert!(!launcher.server_side() && launcher.toolbar().reveals_top_bars());
+    assert!(game.server_side(), "this compositor does not offer to draw title bars");
+
+    let offers = |global: &str| {
+        let display = gtk4::gdk::Display::default().unwrap().downcast::<gdk4_wayland::WaylandDisplay>().unwrap();
+        display.query_registry(global)
+    };
+    let kwin = offers("org_kde_kwin_server_decoration_palette_manager");
+    let under_bar = if kwin { 0 } else { 1 };
+    let canvas_fills = |when: &str, row: i32| {
+        assert!(!game.toolbar().reveals_top_bars(), "{when}: no second bar inside the window");
+        let (x, y, w, h) = game.content_rect().unwrap();
+        assert_eq!((x, y), (0, 0), "{when}: the canvas starts at the surface's own corner");
+        assert_eq!((w, h + row), (game.window().width(), game.window().height()), "{when}: uncovered rows");
+        game.window().height()
+    };
+    let with_bar = canvas_fills("default", under_bar);
+
+    game.set_title_bar(TitleBar::Hidden);
+    spin(600);
+    assert!(!game.window().is_decorated());
+    let hidden = canvas_fills("hidden", 1);
+    assert!(hidden > with_bar || !kwin, "the compositor took its bar away: {with_bar} then {hidden}");
+
+    game.set_title_bar(TitleBar::Default);
+    spin(600);
+    assert_eq!(canvas_fills("default again", under_bar), with_bar);
+
+    game.set_fullscreen(true);
+    spin(800);
+    assert!(game.window().is_fullscreen());
+    canvas_fills("fullscreen", 1);
+    game.set_fullscreen(false);
+    spin(800);
+    assert_eq!(canvas_fills("after fullscreen", under_bar), with_bar);
+
+    // An `AdwDialog` has nowhere to float inside a plain window, so a web page
+    // is a window of its own here. Its `closed` is what raises the canvas again
+    // (`webview_dialog_closed`), so that has to fire in this form too.
+    let closed = std::rc::Rc::new(std::cell::Cell::new(false));
+    let dialog = libadwaita::Dialog::builder().title("page").child(&gtk4::Label::new(Some("page"))).build();
+    let seen = closed.clone();
+    dialog.connect_closed(move |_| seen.set(true));
+    dialog.present(Some(game.window()));
+    spin(600);
+    let own = dialog.root().and_downcast::<gtk4::Window>().expect("the dialog is in a window");
+    assert!(&own != game.window() && own.is_mapped());
+    assert_eq!(own.transient_for().as_ref(), Some(game.window()), "it stays above the game");
+    dialog.close();
+    spin(600);
+    assert!(closed.get(), "closing it is still reported");
+
+    println!("server-side bar: {} px, window {with_bar} / hidden {hidden}", hidden - with_bar);
+    launcher.window().close();
+    game.window().close();
+}
+
+/// A game window has one bar, and it is Cordial's or the desktop's. labwc set
+/// to let clients decorate offers the protocol and prefers not to use it, and
+/// the window came up with GTK's own bar, which the Title bar setting cannot
+/// reach (ADR-074).
+#[test]
+#[ignore = "requires a Wayland display; launch without CORDIAL_TITLE_BAR"]
+fn the_game_window_never_gets_gtks_own_bar() {
+    libadwaita::init().unwrap();
+    let game = HostWindow::with_canvas("Cordial one bar fixture", 640, 480);
+    game.present();
+    game.wait_until_mapped(Duration::from_secs(5)).unwrap();
+    spin(300);
+    assert_eq!(game.toolbar().reveals_top_bars(), !game.server_side());
+    assert!(!(game.server_side() && game.window().has_css_class("csd")), "GTK drew its own bar");
+    println!("bar drawn by: {}", if game.server_side() { "the compositor" } else { "Cordial" });
+    game.window().close();
+}
+
+/// The first mapped descendant `want` accepts, or `w` itself.
+fn find(w: &gtk4::Widget, want: &dyn Fn(&gtk4::Widget) -> bool) -> Option<gtk4::Widget> {
+    if w.is_mapped() && want(w) {
+        return Some(w.clone());
+    }
+    std::iter::successors(w.first_child(), |c| c.next_sibling()).find_map(|c| find(&c, want))
+}
+
+fn close_button(w: &gtk4::Widget) -> Option<gtk4::Widget> {
+    find(w, &|w| w.is::<gtk4::Button>() && w.has_css_class("close"))
+}
+
+/// Hyprland offers to decorate and then draws no bar, so 0.36.2 left the game
+/// with no close button there, whichever Title bar was chosen (ADR-074).
+#[test]
+#[ignore = "requires Hyprland; launch without CORDIAL_TITLE_BAR"]
+fn hyprland_gets_cordials_bar() {
+    libadwaita::init().unwrap();
+    assert_eq!(TitleBar::from_env(), TitleBar::Default, "launch this test without CORDIAL_TITLE_BAR");
+    let game = HostWindow::with_canvas("Cordial Hyprland bar fixture", 640, 480);
+    game.present();
+    game.wait_until_mapped(Duration::from_secs(5)).unwrap();
+    spin(600);
+    assert!(!game.server_side(), "Hyprland was left to draw a bar it does not have");
+    assert!(game.toolbar().reveals_top_bars() && game.toolbar().top_bar_height() > 0);
+    assert!(close_button(game.toolbar().upcast_ref()).is_some(), "the bar has no close button");
+    println!("bar on Hyprland: {} px", game.toolbar().top_bar_height());
     game.window().close();
 }

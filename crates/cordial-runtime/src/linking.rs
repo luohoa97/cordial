@@ -82,11 +82,11 @@ extern "C" fn on_open_url(request: *const c_char, out: *mut c_char, out_len: usi
 /// consequence attached.
 fn open_from_request(raw: &str) -> bool {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) else {
-        eprintln!("[linking] openURL request was not JSON");
+        tracing::warn!(target: "linking", "openURL request was not JSON");
         return false;
     };
     let Some(url) = value.get(URL_KEY).and_then(|u| u.as_str()) else {
-        eprintln!("[linking] openURL request carried no {URL_KEY:?}");
+        tracing::warn!(target: "linking", "openURL request carried no {URL_KEY:?}");
         return false;
     };
     // The URL comes from the engine, which got it from Lua, which got it from
@@ -99,7 +99,7 @@ fn open_from_request(raw: &str) -> bool {
     match cordial_plugins::urlopen::open(url) {
         Ok(()) => true,
         Err(e) => {
-            eprintln!("[linking] openURL refused: {e}");
+            tracing::warn!(target: "linking", "openURL refused: {e}");
             false
         }
     }
@@ -113,7 +113,7 @@ fn open_from_request(raw: &str) -> bool {
 pub fn arm(symbol: impl Fn(&str) -> Option<*mut c_void>) {
     let Some(set) = symbol("Java_com_roblox_universalapp_messagebus_MessageBus_setRequestHandlerRaw")
     else {
-        println!("  linking: setRequestHandlerRaw is not exported; external links will not open");
+        tracing::warn!(target: "linking", "setRequestHandlerRaw is not exported; external links will not open");
         return;
     };
     let protocol = CString::new(PROTOCOL).expect("literal");
@@ -131,10 +131,10 @@ pub fn arm(symbol: impl Fn(&str) -> Option<*mut c_void>) {
         )
     };
     if rc == 0 {
-        println!("  linking: {PROTOCOL}.{METHOD} handler bound");
+        tracing::debug!(target: "linking", "{PROTOCOL}.{METHOD} handler bound");
     } else {
         let msg = String::from_utf8_lossy(&err);
-        println!("  linking: could not bind {PROTOCOL}.{METHOD}: {}", msg.trim_end_matches('\0'));
+        tracing::warn!(target: "linking", "could not bind {PROTOCOL}.{METHOD}: {}", msg.trim_end_matches('\0'));
     }
 }
 

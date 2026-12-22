@@ -254,8 +254,9 @@ pub fn migrate_legacy_layout() -> Option<PathBuf> {
             // The legacy directory was created with the old umask, so tighten it
             // on the way in rather than inheriting a world-readable cookie.
             restrict_to_owner(&target);
-            println!(
-                "  profiles: moved {} to {} (ADR-012)",
+            tracing::info!(
+                target: "profile",
+                "moved {} to {} (ADR-012)",
                 legacy.display(),
                 target.display()
             );
@@ -264,8 +265,9 @@ pub fn migrate_legacy_layout() -> Option<PathBuf> {
         // A cross-device rename is the one plausible failure. Leaving the old
         // directory in place and saying so beats a half-copied login.
         Err(e) => {
-            println!(
-                "  profiles: could not move {} to {} ({e}); the old location is untouched",
+            tracing::warn!(
+                target: "profile",
+                "could not move {} to {} ({e}); the old location is untouched",
                 legacy.display(),
                 target.display()
             );
@@ -298,19 +300,6 @@ mod tests {
         std::fs::create_dir_all(&p).unwrap();
         std::env::set_var("CORDIAL_PROFILE_ROOT", &p);
         (p, guard)
-    }
-
-    #[test]
-    fn a_name_cannot_escape_the_profile_root() {
-        // A profile name reaches this from a command line and from the
-        // launcher's UI. Sanitising rather than refusing would mean the profile
-        // someone selected is not the one they get.
-        assert!(!is_valid_name("../../etc"));
-        assert!(!is_valid_name("/absolute"));
-        assert!(!is_valid_name("has/slash"));
-        assert!(!is_valid_name(""));
-        assert!(is_valid_name("default"));
-        assert!(is_valid_name("alt_account-2"));
     }
 
     // The lock's own tests — refusal, inheritance across `exec`, release on

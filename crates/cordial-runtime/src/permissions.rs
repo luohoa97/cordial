@@ -131,7 +131,7 @@ fn answer(method: &str, raw: &str) -> String {
         }
         _ => serde_json::json!({ "status": "DENIED", "missingPermissions": [MICROPHONE] }),
     };
-    println!("  permissions: {method} answered");
+    tracing::debug!(target: "permissions", "{method} answered");
     response.to_string()
 }
 
@@ -150,7 +150,7 @@ pub fn arm(symbol: impl Fn(&str) -> Option<*mut c_void>) {
     let respond =
         symbol("Java_com_roblox_universalapp_messagebus_MessageBus_callResponseHandlerRaw");
     let (Some(set), Some(respond)) = (set, respond) else {
-        println!("  permissions: async request natives are not exported; the microphone cannot be granted");
+        tracing::warn!(target: "permissions", "async request natives are not exported; the microphone cannot be granted");
         return;
     };
     let configured = std::env::var_os(DUAL_RESPONSE_ENV);
@@ -161,14 +161,16 @@ pub fn arm(symbol: impl Fn(&str) -> Option<*mut c_void>) {
         None
     };
     if dual_response && publish.is_none() {
-        println!(
-            "  permissions: protocol+async delivery is enabled, but \
+        tracing::warn!(
+            target: "permissions",
+            "protocol+async delivery is enabled, but \
              publishProtocolMethodResponseRaw is not exported; no permission handlers were bound"
         );
         return;
     }
-    println!(
-        "  permissions: response delivery mode {}",
+    tracing::debug!(
+        target: "permissions",
+        "response delivery mode {}",
         if dual_response {
             "protocol+async"
         } else {
@@ -205,11 +207,12 @@ pub fn arm(symbol: impl Fn(&str) -> Option<*mut c_void>) {
             )
         };
         if rc == 0 {
-            println!("  permissions: {PROTOCOL}.{method} handler bound");
+            tracing::debug!(target: "permissions", "{PROTOCOL}.{method} handler bound");
         } else {
             let msg = String::from_utf8_lossy(&err);
-            println!(
-                "  permissions: could not bind {PROTOCOL}.{method}: {}",
+            tracing::warn!(
+                target: "permissions",
+                "could not bind {PROTOCOL}.{method}: {}",
                 msg.trim_end_matches('\0')
             );
         }

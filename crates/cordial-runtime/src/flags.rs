@@ -88,15 +88,14 @@ pub enum Source {
     /// for a mode whose tables nothing on this project's hardware has
     /// measured.
     Performance,
-    /// The Settings → Frame rate limit choice, or a measurement run's
-    /// `CORDIAL_FRAME_RATE_LIMIT`. See [`FrameRateLimit`] for the whole of the
-    /// reasoning, and [`collect`] for where it sits (above plugins, below the
-    /// user's file); kept apart from [`Source::Performance`] for the same reason
-    /// that is its own variant rather than folded into [`Source::Builtin`] --
-    /// the report is read to find out why a flag has the value it has, and
-    /// "you chose a frame rate cap" is a different answer from "you chose a
-    /// worker-pool mode".
-    FrameRateLimit,
+    /// The engine's scheduler target raised to a display above 60 Hz, which the
+    /// engine does not follow by itself. Sits just above the built-in defaults
+    /// and below every plugin and the user's file, so a FastFlags override of
+    /// `DFIntTaskSchedulerTargetFps` always wins; Cordial offers no frame limit
+    /// of its own and leaves the cap to Roblox's in-game Max Frame Rate.
+    /// Kept apart from [`Source::Builtin`] because the rate is only known once
+    /// the window is on an output, and the report should say where it came from.
+    DisplayRefresh,
 }
 
 impl Source {
@@ -106,7 +105,7 @@ impl Source {
             Source::Plugin(id) => format!("plugin:{id}"),
             Source::Builtin => "built-in".into(),
             Source::Performance => "performance mode".into(),
-            Source::FrameRateLimit => "frame rate limit".into(),
+            Source::DisplayRefresh => "display refresh".into(),
         }
     }
 }
@@ -166,12 +165,12 @@ pub fn read_layer(path: &Path, source: Source) -> Option<Layer> {
     let parsed: serde_json::Value = match serde_json::from_str(&text) {
         Ok(v) => v,
         Err(e) => {
-            println!("  flags: {} is not valid JSON ({e}); ignoring", path.display());
+            tracing::warn!(target: "flags", "{} is not valid JSON ({e}); ignoring", path.display());
             return None;
         }
     };
     let Some(obj) = parsed.as_object() else {
-        println!("  flags: {} is not a JSON object; ignoring", path.display());
+        tracing::warn!(target: "flags", "{} is not a JSON object; ignoring", path.display());
         return None;
     };
     let values = obj
@@ -256,8 +255,9 @@ pub fn migrate_legacy_user_file(profile_dir: &Path) -> Option<PathBuf> {
     std::fs::create_dir_all(profile_dir).ok()?;
     match std::fs::rename(&legacy, &target) {
         Ok(()) => {
-            println!(
-                "  flags: moved {} to {} (ADR-013)",
+            tracing::info!(
+                target: "flags",
+                "moved {} to {} (ADR-013)",
                 legacy.display(),
                 target.display()
             );
@@ -267,8 +267,9 @@ pub fn migrate_legacy_user_file(profile_dir: &Path) -> Option<PathBuf> {
         // alone and saying so beats a half-written overrides document, which
         // would be reported as invalid JSON and ignored entirely.
         Err(e) => {
-            println!(
-                "  flags: could not move {} to {} ({e}); the old location is untouched",
+            tracing::warn!(
+                target: "flags",
+                "could not move {} to {} ({e}); the old location is untouched",
                 legacy.display(),
                 target.display()
             );
@@ -610,8 +611,9 @@ pub fn performance() -> Performance {
     match Performance::parse(&text) {
         Some(m) => m,
         None => {
-            println!(
-                "  flags: {PERFORMANCE_ENV}={text:?} is not a performance mode; using balanced. \
+            tracing::warn!(
+                target: "flags",
+                "{PERFORMANCE_ENV}={text:?} is not a performance mode; using balanced. \
                  Known: balanced, throughput, latency"
             );
             Performance::Balanced
@@ -631,8 +633,9 @@ fn performance_layer() -> Layer {
     let values: BTreeMap<String, String> =
         performance_flags(mode, physical_cores()).into_iter().collect();
     if !values.is_empty() {
-        println!(
-            "  flags: performance mode {} sets {} flag(s) for {} physical core(s)",
+        tracing::info!(
+            target: "flags",
+            "performance mode {} sets {} flag(s) for {} physical core(s)",
             mode.label(),
             values.len(),
             physical_cores()
@@ -641,197 +644,31 @@ fn performance_layer() -> Layer {
     Layer { source: Source::Performance, values }
 }
 
-/// The Settings row's frame-rate cap, alongside the display's own refresh and
-/// FIFO/MAILBOX ([`crate::android::vulkan`]) as the third lever `fastflags.md`
-/// says raising the frame rate takes.
+/// `DFIntTaskSchedulerTargetFps` for a display above 60 Hz, and nothing
+/// otherwise. There is no user-facing frame limit: the engine's own in-game Max
+/// Frame Rate decides how fast it runs, and a power user who wants a fixed
+/// target sets `DFIntTaskSchedulerTargetFps` in the FastFlags editor, which
+/// beats this layer.
 ///
-/// **The reset this has to survive, established rather than assumed.**
-/// `client_settings.rs`'s `apply_overrides` doc comment and
-/// `docs/analysis/flag-init.md` §47 measure the mechanism: the engine's own
-/// `DynamicFastVariableReloader` fetches Roblox's settings document again and
-/// *reapplies it*, which reverts a `DF*` override -- `DFIntTaskSchedulerTargetFps`
-/// among them -- for a key that document contains. Logs of earlier runs
-/// (signed out as well as signed in) show it finishing at about 120, 241 and
-/// 362 seconds. `FIntTaskSchedulerTargetFps`, the same name in the durable
-/// family, was measured to do nothing (§49), so there is no route around the
-/// reloader for this flag.
-///
-/// The cure is not specific to this flag, so it does not live here:
-/// [`crate::flag_reapply`] puts every user and plugin override back after each
-/// refresh, and this layer is simply one more source of overrides for it to
-/// keep (ADR-051).
-///
-/// There is no "unlimited" choice. The first draft had one, sending 9999, which
-/// was extrapolated: §49 measured this flag tracking 10, 15 and 20 and nothing
-/// above 45, and nobody has seen what the engine does with a cap that large. The
-/// only measurement of a very high value (headless, 60 Hz output) presented at
-/// about 36/s against 60/s at the display's own rate, which is a statement about
-/// that environment rather than a safety result. A finite number says what is
-/// being asked for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum FrameRateLimit {
-    /// Sets nothing. What Cordial has always done -- the engine's own default,
-    /// which tracks the display refresh closely enough in ordinary use that
-    /// nobody filed it as a cap until they went looking for one.
-    #[default]
-    Display,
-    /// `DFIntTaskSchedulerTargetFps` set to this value, and kept there.
-    Cap(u32),
-}
-
-impl FrameRateLimit {
-    pub fn parse(text: &str) -> Option<FrameRateLimit> {
-        match text.trim().to_ascii_lowercase().as_str() {
-            "" | "display" | "auto" => Some(FrameRateLimit::Display),
-            other => other.parse::<u32>().ok().filter(|n| *n > 0).map(FrameRateLimit::Cap),
-        }
-    }
-
-    pub fn label(self) -> String {
-        match self {
-            FrameRateLimit::Display => "display refresh".into(),
-            FrameRateLimit::Cap(n) => format!("{n}"),
-        }
-    }
-}
-
-/// The environment variable the shell sets to choose a [`FrameRateLimit`],
-/// following the same reasoning [`PERFORMANCE_ENV`]'s doc gives: the choice has
-/// to be settled before the first settings document is built, and an absent
-/// variable is what leaves a plugin room to have its own opinion through
-/// [`FRAME_RATE_LIMIT_KEY`].
-pub const FRAME_RATE_LIMIT_ENV: &str = "CORDIAL_FRAME_RATE_LIMIT";
-
-/// The flag-layer key a plugin may set instead, on the same footing
-/// `android::vulkan::PRESENT_MODE_KEY` gives `CordialPresentMode`: a
-/// `Cordial`-prefixed name that rides this module's layering for precedence
-/// and provenance and that `client_settings.rs::is_roblox_flag` filters back
-/// out before anything reaches Roblox's settings document.
-pub const FRAME_RATE_LIMIT_KEY: &str = "CordialFrameRateLimit";
-
-/// What the shell's `settings.set` last asked for, if it has asked (ADR-044).
-/// Beats the environment, because the environment is only what the client was
-/// launched with and the message is the user changing their mind.
-static LIVE_FRAME_RATE_LIMIT: std::sync::Mutex<Option<FrameRateLimit>> = std::sync::Mutex::new(None);
-
-/// Records a live choice and returns whether it differs from the one in force
-/// before it, which is the caller's cue to re-apply. `None` clears it, which
-/// the tests use and nothing else does.
-pub fn set_live_frame_rate_limit(choice: Option<FrameRateLimit>) -> bool {
-    let before = frame_rate_limit();
-    *LIVE_FRAME_RATE_LIMIT.lock().unwrap_or_else(|e| e.into_inner()) = choice;
-    frame_rate_limit() != before
-}
-
-/// Which choice is in force: a live change first, then the environment (what
-/// the shell sets at launch and a measurement run sets by hand), then the flag
-/// layers, then [`FrameRateLimit::Display`] -- the order [`performance`] and
-/// `android::vulkan::resolve_present_mode` already use, plus the socket on top.
-pub fn frame_rate_limit() -> FrameRateLimit {
-    if let Some(choice) = *LIVE_FRAME_RATE_LIMIT.lock().unwrap_or_else(|e| e.into_inner()) {
-        return choice;
-    }
-    if let Ok(text) = std::env::var(FRAME_RATE_LIMIT_ENV) {
-        if !text.trim().is_empty() {
-            return match FrameRateLimit::parse(&text) {
-                Some(choice) => choice,
-                None => {
-                    println!(
-                        "  flags: {FRAME_RATE_LIMIT_ENV}={text:?} is not a frame rate limit; \
-                         using display refresh. Known: display, or a number of fps"
-                    );
-                    FrameRateLimit::Display
-                }
-            };
-        }
-    }
-    let resolved = resolve(collect_without_frame_rate_limit());
-    match resolved.get(FRAME_RATE_LIMIT_KEY).and_then(|r| FrameRateLimit::parse(&r.value)) {
-        Some(choice) => choice,
-        None => FrameRateLimit::Display,
-    }
-}
-
-/// The `DFIntTaskSchedulerTargetFps` override a choice asks for, empty on
-/// [`FrameRateLimit::Display`] -- exactly [`performance_flags`]'s shape.
-pub fn frame_rate_limit_flags(choice: FrameRateLimit) -> Vec<(String, String)> {
-    match choice {
-        FrameRateLimit::Display => Vec::new(),
-        FrameRateLimit::Cap(n) => {
-            vec![("DFIntTaskSchedulerTargetFps".to_string(), n.to_string())]
-        }
-    }
-}
-
-/// [`frame_rate_limit_flags`] with the display's rate in hand, so that
-/// [`FrameRateLimit::Display`] can mean what it says.
-///
-/// **Display used to set nothing and the engine did not follow the display.**
+/// **This used to set nothing and the engine did not follow the display.**
 /// On a 120 Hz output with `nativePassCurrentDisplayRefreshRate 120` in the log
-/// (`refresh.rs`), a 2.742 client sat at 60 until a number was chosen by hand;
-/// the engine takes the rate as information, and its scheduler target is a
-/// separate flag. Above 60 the target is now the rate itself; at 60 or below,
-/// or before the rate is known, it is still nothing.
-pub fn frame_rate_limit_flags_for(choice: FrameRateLimit, display_hz: Option<f32>) -> Vec<(String, String)> {
-    match choice {
-        FrameRateLimit::Display => match crate::refresh::target_fps_for(display_hz) {
-            Some(fps) => vec![("DFIntTaskSchedulerTargetFps".to_string(), fps.to_string())],
-            None => Vec::new(),
-        },
-        FrameRateLimit::Cap(_) => frame_rate_limit_flags(choice),
+/// (`refresh.rs`), a 2.742 client sat at 60; the engine takes the rate as
+/// information, and its scheduler target is a separate flag. Above 60 the
+/// target is now the rate itself; at 60 or below, or before the rate is known,
+/// it is nothing.
+pub fn display_refresh_flags(display_hz: Option<f32>) -> Vec<(String, String)> {
+    match crate::refresh::target_fps_for(display_hz) {
+        Some(fps) => vec![("DFIntTaskSchedulerTargetFps".to_string(), fps.to_string())],
+        None => Vec::new(),
     }
 }
 
-/// The layer [`frame_rate_limit`]'s choice contributes, empty on `Display`
-/// until the display's rate is known and above 60.
-/// Above the plugins and below the user's own `flags.json`; see [`collect`].
-fn frame_rate_limit_layer() -> Layer {
-    let choice = frame_rate_limit();
+/// The layer [`display_refresh_flags`] contributes. See [`collect`] for where it
+/// sits: above Cordial's defaults, below plugins and the user's file.
+fn display_refresh_layer() -> Layer {
     let values: BTreeMap<String, String> =
-        frame_rate_limit_flags_for(choice, crate::refresh::announced()).into_iter().collect();
-    if !values.is_empty() {
-        println!("  flags: frame rate limit set to {} ({} flag(s))", choice.label(), values.len());
-    }
-    Layer { source: Source::FrameRateLimit, values }
-}
-
-/// [`collect`] without the frame-rate-limit layer itself, so [`frame_rate_limit`]
-/// can read the plugin/user layers for [`FRAME_RATE_LIMIT_KEY`] without calling
-/// itself -- `collect` calls [`frame_rate_limit_layer`], which calls
-/// [`frame_rate_limit`], and a plain `collect()` call here would recurse.
-fn collect_without_frame_rate_limit() -> Vec<Layer> {
-    let mut layers = vec![builtin_layer(), performance_layer()];
-    let profile = crate::profile::active();
-    let mut seen: std::collections::BTreeMap<String, PathBuf> = Default::default();
-    for root in plugin_dirs() {
-        let mut ids: Vec<String> = std::fs::read_dir(&root)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|e| e.path().is_dir())
-            .filter_map(|e| e.file_name().into_string().ok())
-            .collect();
-        ids.sort();
-        for id in ids {
-            if !seen.contains_key(&id) {
-                seen.insert(id, root.clone());
-            }
-        }
-    }
-    for (id, root) in seen {
-        if !cordial_plugins::enablement::is_enabled(&profile, &id) {
-            continue;
-        }
-        let shipped = root.join(&id).join("flags.json");
-        let path = if shipped.is_file() { shipped } else { plugin_dir().join(&id).join("flags.json") };
-        if let Some(layer) = read_layer(&path, Source::Plugin(id)) {
-            layers.push(layer);
-        }
-    }
-    if let Some(layer) = read_layer(&user_path(), Source::User) {
-        layers.push(layer);
-    }
-    layers
+        display_refresh_flags(crate::refresh::announced()).into_iter().collect();
+    Layer { source: Source::DisplayRefresh, values }
 }
 
 /// Physical cores, counted from the kernel's own topology.
@@ -886,7 +723,7 @@ pub fn collect() -> Vec<Layer> {
         migrate_legacy_user_file(&crate::profile::active());
     });
 
-    let mut layers = vec![builtin_layer(), performance_layer()];
+    let mut layers = vec![builtin_layer(), performance_layer(), display_refresh_layer()];
 
     // System first, so a first-party id is claimed before the user directory is
     // read and a same-id user directory cannot take it. Sorted within each root
@@ -905,8 +742,9 @@ pub fn collect() -> Vec<Layer> {
             if let Some(kept) = seen.get(&id) {
                 // Loud, and naming both paths, because the quiet version of
                 // this is indistinguishable from the plugin simply working.
-                println!(
-                    "  plugins: ignoring {} because the id {id} is already \
+                tracing::warn!(
+                    target: "plugins",
+                    "ignoring {} because the id {id} is already \
                      provided by {} -- a user plugin may not replace a \
                      first-party one, only be disabled",
                     root.join(&id).display(),
@@ -929,7 +767,7 @@ pub fn collect() -> Vec<Layer> {
     let profile = crate::profile::active();
     for (id, root) in seen {
         if !cordial_plugins::enablement::is_enabled(&profile, &id) {
-            println!("  plugins: {id} is switched off; its flags.json is not read");
+            tracing::debug!(target: "plugins", "{id} is switched off; its flags.json is not read");
             continue;
         }
         let shipped = root.join(&id).join("flags.json");
@@ -938,13 +776,6 @@ pub fn collect() -> Vec<Layer> {
             layers.push(layer);
         }
     }
-
-    // The Settings row sits above the plugins and below the user's own file. The
-    // row is the user speaking in the launcher, so it beats a plugin that
-    // carries a default for the same flag (FPS Flex ships a frame rate cap); a
-    // row left on Display refresh asks for nothing, which leaves the plugin
-    // alone. The file is still the one thing that beats it.
-    layers.push(frame_rate_limit_layer());
 
     if let Some(layer) = read_layer(&user_path(), Source::User) {
         layers.push(layer);
@@ -1106,8 +937,9 @@ pub fn device_profile() -> DeviceProfile {
                     // identity -- so a misspelt value produced a client whose
                     // own log named one identity while the engine was sent
                     // another. Both now name pc-windows-11 and both mean it.
-                    println!(
-                        "  flags: {DEVICE_PROFILE_ENV}={text:?} is not a device profile; \
+                    tracing::warn!(
+                        target: "flags",
+                        "{DEVICE_PROFILE_ENV}={text:?} is not a device profile; \
                          using pc-windows-11. Known: roblox-app, android-tablet, \
                          pc-windows-11, meta-quest"
                     );
@@ -1128,7 +960,7 @@ pub fn report(resolved: &BTreeMap<String, Resolved>) {
         return;
     }
     let conflicts: Vec<_> = resolved.iter().filter(|(_, r)| !r.overridden.is_empty()).collect();
-    println!("  flags: {} override(s) applied", resolved.len());
+    tracing::info!(target: "flags", "{} override(s) applied", resolved.len());
     for (key, r) in conflicts {
         let losers = r
             .overridden
@@ -1136,8 +968,9 @@ pub fn report(resolved: &BTreeMap<String, Resolved>) {
             .map(|(s, v)| format!("{}={v}", s.describe()))
             .collect::<Vec<_>>()
             .join(", ");
-        println!(
-            "  flags: {key} = {} from {} (overrides {losers})",
+        tracing::info!(
+            target: "flags",
+            "{key} = {} from {} (overrides {losers})",
             r.value,
             r.source.describe()
         );
@@ -1372,7 +1205,7 @@ pub(crate) mod tests {
     /// other, which is the flake this is written to avoid rather than repeat.
     pub(crate) static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    // `pub(crate)` so `frame_rate_limit_tests` (this file, below) can share the
+    // `pub(crate)` so `display_refresh_tests` (this file, below) can share the
     // same scratch-and-lock helper rather than a second copy of it -- the same
     // reasoning `ENV`'s own `pub(crate)` already gives for `plugin_host.rs`.
     pub(crate) fn scratch(tag: &str) -> (PathBuf, std::sync::MutexGuard<'static, ()>) {
@@ -1609,206 +1442,52 @@ mod performance_tests {
 }
 
 #[cfg(test)]
-mod frame_rate_limit_tests {
+mod display_refresh_tests {
     use super::*;
 
     #[test]
-    fn display_is_the_default_and_sets_nothing() {
-        assert_eq!(FrameRateLimit::default(), FrameRateLimit::Display);
-        assert!(frame_rate_limit_flags(FrameRateLimit::Display).is_empty());
-    }
-
-    #[test]
-    fn display_follows_a_fast_display_and_leaves_a_sixty_hertz_one_alone() {
-        let target = |hz| frame_rate_limit_flags_for(FrameRateLimit::Display, hz);
-        assert_eq!(
-            target(Some(120.0)),
-            vec![("DFIntTaskSchedulerTargetFps".to_string(), "120".to_string())],
-            "a 120 Hz output must not stay at the engine's 60"
-        );
-        // Controls: nothing to raise, or nothing known.
-        assert!(target(Some(60.0)).is_empty());
-        assert!(target(None).is_empty());
-        // A number chosen by hand is not overridden by the display.
-        assert_eq!(
-            frame_rate_limit_flags_for(FrameRateLimit::Cap(90), Some(144.0)),
-            vec![("DFIntTaskSchedulerTargetFps".to_string(), "90".to_string())]
-        );
-    }
-
-    #[test]
-    fn a_cap_sets_exactly_the_target_fps_flag() {
-        let v = frame_rate_limit_flags(FrameRateLimit::Cap(120));
-        assert_eq!(v, vec![("DFIntTaskSchedulerTargetFps".to_string(), "120".to_string())]);
-    }
-
-    #[test]
-    fn parse_recognises_every_spelling_the_setting_and_env_var_use() {
-        assert_eq!(FrameRateLimit::parse(""), Some(FrameRateLimit::Display));
-        assert_eq!(FrameRateLimit::parse("display"), Some(FrameRateLimit::Display));
-        assert_eq!(FrameRateLimit::parse("Auto"), Some(FrameRateLimit::Display));
-        assert_eq!(FrameRateLimit::parse("120"), Some(FrameRateLimit::Cap(120)));
-        assert_eq!(FrameRateLimit::parse(" 90 "), Some(FrameRateLimit::Cap(90)));
-        assert_eq!(FrameRateLimit::parse("240"), Some(FrameRateLimit::Cap(240)));
-    }
-
-    /// The words the shell's `FrameRateLimit::as_env` produces, written out
-    /// here because `cordial-shell` cannot be depended on from this crate. Its
-    /// `every_choice_names_itself_to_the_client` pins the same list on its side.
-    #[test]
-    fn the_shells_words_are_the_runtimes_words() {
-        let shell = [
-            ("display", FrameRateLimit::Display),
-            ("90", FrameRateLimit::Cap(90)),
-            ("120", FrameRateLimit::Cap(120)),
-            ("144", FrameRateLimit::Cap(144)),
-            ("165", FrameRateLimit::Cap(165)),
-            ("240", FrameRateLimit::Cap(240)),
-        ];
-        for (word, want) in shell {
-            assert_eq!(FrameRateLimit::parse(word), Some(want), "{word}");
+    fn at_or_below_60_hz_or_unknown_sets_nothing() {
+        for hz in [None, Some(0.0), Some(50.0), Some(59.94), Some(60.0)] {
+            assert!(display_refresh_flags(hz).is_empty(), "{hz:?}");
         }
     }
 
     #[test]
-    fn there_is_no_unlimited_spelling() {
-        for word in ["unlimited", "uncapped", "off", "9999.5", "inf"] {
-            assert_eq!(FrameRateLimit::parse(word), None, "{word}");
-        }
+    fn above_60_hz_the_target_is_the_display_rate() {
+        let v = |hz| display_refresh_flags(Some(hz));
+        let want = |n: &str| vec![("DFIntTaskSchedulerTargetFps".to_string(), n.to_string())];
+        assert_eq!(v(120.0), want("120"));
+        assert_eq!(v(143.98), want("144"));
     }
 
     #[test]
-    fn a_zero_or_negative_cap_is_not_a_real_choice() {
-        // Zero is not established to mean "uncapped" for this flag, and a
-        // negative number is not a frame rate at all, so both must be refused
-        // rather than silently becoming DFIntTaskSchedulerTargetFps=0, which
-        // nothing here has measured the effect of.
-        assert_eq!(FrameRateLimit::parse("0"), None);
-        assert_eq!(FrameRateLimit::parse("-30"), None);
-        assert_eq!(FrameRateLimit::parse("not-a-number"), None);
-    }
-
-    #[test]
-    fn a_live_choice_beats_the_environment_and_reports_whether_it_changed_anything() {
-        let (_root, _g) = super::tests::scratch("frame-rate-limit-live");
-        std::env::set_var(FRAME_RATE_LIMIT_ENV, "144");
-        assert!(set_live_frame_rate_limit(None) == false, "clearing nothing changes nothing");
-        assert_eq!(frame_rate_limit(), FrameRateLimit::Cap(144));
-
-        assert!(set_live_frame_rate_limit(Some(FrameRateLimit::Cap(240))), "144 to 240 is a change");
-        assert_eq!(frame_rate_limit(), FrameRateLimit::Cap(240));
-        assert_eq!(
-            frame_rate_limit_flags(frame_rate_limit()),
-            vec![("DFIntTaskSchedulerTargetFps".to_string(), "240".to_string())]
-        );
-
-        assert!(!set_live_frame_rate_limit(Some(FrameRateLimit::Cap(240))), "the same choice again is not");
-
-        assert!(set_live_frame_rate_limit(Some(FrameRateLimit::Display)), "back to the display is a change");
-        assert_eq!(frame_rate_limit(), FrameRateLimit::Display, "and it beats the environment's 144");
-        assert!(frame_rate_limit_flags(frame_rate_limit()).is_empty());
-
-        set_live_frame_rate_limit(None);
-        std::env::remove_var(FRAME_RATE_LIMIT_ENV);
-    }
-
-    #[test]
-    fn the_environment_variable_wins_over_the_flag_layer_which_wins_over_the_default() {
-        let (root, _g) = super::tests::scratch("frame-rate-limit-precedence");
+    fn the_removed_environment_variable_is_ignored() {
+        let (root, _g) = super::tests::scratch("display-refresh-ignores-env");
         std::env::set_var("CORDIAL_PROFILE_ROOT", &root);
-        std::env::remove_var(FRAME_RATE_LIMIT_ENV);
-        assert_eq!(frame_rate_limit(), FrameRateLimit::Display, "nothing set anywhere");
-
-        let profile = crate::profile::active();
-        std::fs::create_dir_all(&profile).unwrap();
-        write_user_layer(
-            &profile,
-            &[(FRAME_RATE_LIMIT_KEY.to_string(), "144".to_string())].into_iter().collect(),
-        )
-        .unwrap();
-        assert_eq!(
-            frame_rate_limit(),
-            FrameRateLimit::Cap(144),
-            "the flag layer should be read once the env var is absent"
+        std::env::set_var("CORDIAL_FRAME_RATE_LIMIT", "30");
+        let resolved = resolve(collect());
+        assert_ne!(
+            resolved.get("DFIntTaskSchedulerTargetFps").map(|r| r.value.as_str()),
+            Some("30"),
+            "an old launcher's variable must not cap the engine"
         );
-
-        std::env::set_var(FRAME_RATE_LIMIT_ENV, "165");
-        assert_eq!(
-            frame_rate_limit(),
-            FrameRateLimit::Cap(165),
-            "the environment must win over a flags.json entry, the same order \
-             performance() and resolve_present_mode() already use"
-        );
-
-        std::env::remove_var(FRAME_RATE_LIMIT_ENV);
+        std::env::remove_var("CORDIAL_FRAME_RATE_LIMIT");
         std::env::remove_var("CORDIAL_PROFILE_ROOT");
     }
 
     #[test]
-    fn an_unparseable_env_value_falls_back_to_display_rather_than_the_flag_layer() {
-        let _g = super::tests::ENV.lock().unwrap_or_else(|e| e.into_inner());
-        std::env::set_var(FRAME_RATE_LIMIT_ENV, "quite fast please");
-        assert_eq!(frame_rate_limit(), FrameRateLimit::Display);
-        std::env::remove_var(FRAME_RATE_LIMIT_ENV);
-    }
-
-    #[test]
-    fn the_settings_row_beats_a_plugin_and_display_leaves_the_plugin_alone() {
-        let (root, _g) = super::tests::scratch("frame-rate-limit-vs-plugin");
-        std::env::set_var("CORDIAL_PROFILE_ROOT", &root);
-        let plugins = root.join("plugins");
-        std::fs::create_dir_all(plugins.join("cap-plugin")).unwrap();
-        std::fs::write(
-            plugins.join("cap-plugin/flags.json"),
-            r#"{"DFIntTaskSchedulerTargetFps": 240}"#,
-        )
-        .unwrap();
-        std::env::set_var("CORDIAL_PLUGIN_DIR", &plugins);
-
-        std::env::set_var(FRAME_RATE_LIMIT_ENV, "display");
-        let resolved = resolve(collect());
-        assert_eq!(resolved["DFIntTaskSchedulerTargetFps"].value, "240");
-        assert_eq!(resolved["DFIntTaskSchedulerTargetFps"].source, Source::Plugin("cap-plugin".into()));
-
-        std::env::set_var(FRAME_RATE_LIMIT_ENV, "120");
-        let resolved = resolve(collect());
-        assert_eq!(resolved["DFIntTaskSchedulerTargetFps"].value, "120", "the row is the user's choice");
-        assert_eq!(resolved["DFIntTaskSchedulerTargetFps"].source, Source::FrameRateLimit);
-        assert_eq!(
-            resolved["DFIntTaskSchedulerTargetFps"].overridden,
-            vec![(Source::Plugin("cap-plugin".into()), "240".to_string())],
-            "and the report can say what it displaced"
-        );
-
-        std::env::remove_var(FRAME_RATE_LIMIT_ENV);
-        std::env::remove_var("CORDIAL_PLUGIN_DIR");
-        std::env::remove_var("CORDIAL_PROFILE_ROOT");
-    }
-
-    #[test]
-    fn collect_includes_the_frame_rate_limit_layer_and_the_user_still_wins() {
-        let (root, _g) = super::tests::scratch("frame-rate-limit-collect");
-        std::env::set_var("CORDIAL_PROFILE_ROOT", &root);
-        std::env::set_var(FRAME_RATE_LIMIT_ENV, "90");
-
-        let resolved = resolve(collect());
-        assert_eq!(resolved["DFIntTaskSchedulerTargetFps"].value, "90");
-        assert_eq!(resolved["DFIntTaskSchedulerTargetFps"].source, Source::FrameRateLimit);
-
-        // A user override of the same key still wins -- the same precedence
-        // `the_user_beats_a_plugin` asserts for a plugin, one layer over.
-        let profile = crate::profile::active();
-        std::fs::create_dir_all(&profile).unwrap();
-        write_user_layer(
-            &profile,
-            &[("DFIntTaskSchedulerTargetFps".to_string(), "30".to_string())].into_iter().collect(),
-        )
-        .unwrap();
-        let resolved = resolve(collect());
-        assert_eq!(resolved["DFIntTaskSchedulerTargetFps"].value, "30");
-        assert_eq!(resolved["DFIntTaskSchedulerTargetFps"].source, Source::User);
-
-        std::env::remove_var(FRAME_RATE_LIMIT_ENV);
-        std::env::remove_var("CORDIAL_PROFILE_ROOT");
+    fn a_plugin_and_the_user_both_beat_the_display_layer() {
+        let r = resolve(vec![
+            Layer {
+                source: Source::DisplayRefresh,
+                values: [("DFIntTaskSchedulerTargetFps".to_string(), "144".to_string())].into_iter().collect(),
+            },
+            Layer {
+                source: Source::Plugin("cap".into()),
+                values: [("DFIntTaskSchedulerTargetFps".to_string(), "90".to_string())].into_iter().collect(),
+            },
+        ]);
+        assert_eq!(r["DFIntTaskSchedulerTargetFps"].value, "90");
+        assert_eq!(r["DFIntTaskSchedulerTargetFps"].source, Source::Plugin("cap".into()));
     }
 }

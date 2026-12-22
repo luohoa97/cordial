@@ -232,7 +232,7 @@ pub fn install() -> Option<&'static str> {
         return None;
     }
     DEFAULT_REGISTERED.store(true, std::sync::atomic::Ordering::Release);
-    println!("[android] editor font: registered {FAMILY} from the APK");
+    tracing::debug!(target: "fonts", "editor font: registered {FAMILY} from the APK");
     Some(FAMILY)
 }
 
@@ -263,7 +263,7 @@ pub fn face_for_id(id: i32) -> Option<&'static Face> {
 
 /// Say once, per distinct id, which face an id was drawn in.
 ///
-/// Not behind `CORDIAL_TRACE_TEXT`, because the report this exists for could
+/// Not under `input::text` tracing, because the report this exists for could
 /// not be answered without it: text drawn slanted in one game's chat box
 /// needed the number the game asked for, and a person who plays on a desktop
 /// launcher is not going to start a terminal with a trace variable set. The
@@ -275,7 +275,7 @@ fn log_resolved(id: i32, face: &Face) {
     let seen = SEEN.get_or_init(|| Mutex::new(HashSet::new()));
     let mut seen = seen.lock().unwrap_or_else(|e| e.into_inner());
     if seen.insert(id) {
-        eprintln!("[cordial] editor font: {}", describe_resolved(id, face));
+        tracing::debug!(target: "fonts", "editor font: {}", describe_resolved(id, face));
     }
 }
 
@@ -341,8 +341,9 @@ pub fn font_slot() -> Option<u8> {
         match parse_font_slot(raw.as_deref()) {
             Ok(slot) => slot,
             Err(bad) => {
-                eprintln!(
-                    "[cordial] CORDIAL_TEXTBOX_FONT_SLOT={bad} is not one of \
+                tracing::warn!(
+                    target: "fonts",
+                    "CORDIAL_TEXTBOX_FONT_SLOT={bad} is not one of \
                      {CANDIDATE_SLOTS:?} or \"none\"; using slot {DEFAULT_FONT_SLOT}"
                 );
                 Some(DEFAULT_FONT_SLOT)
@@ -416,13 +417,15 @@ pub fn log_unresolved(id: i32, drawn: Option<&Face>) {
         return;
     }
     match drawn {
-        Some(face) => eprintln!(
-            "[cordial] editor font: id {id} has no row in the APK's font-mappings.json; \
+        Some(face) => tracing::warn!(
+            target: "fonts",
+            "editor font: id {id} has no row in the APK's font-mappings.json; \
              drawing {} instead",
             face.family
         ),
-        None => eprintln!(
-            "[cordial] editor font: id {id} has no row in the APK's font-mappings.json \
+        None => tracing::warn!(
+            target: "fonts",
+            "editor font: id {id} has no row in the APK's font-mappings.json \
              and no shipped face could be registered; the editor keeps whatever family \
              the process already had"
         ),
@@ -467,8 +470,9 @@ fn table() -> &'static Table {
 fn build_table() -> Table {
     let started = std::time::Instant::now();
     let Some(bytes) = super::asset::read_asset(MAPPINGS) else {
-        eprintln!(
-            "[android] editor font: assets/{MAPPINGS} is not in this APK; \
+        tracing::warn!(
+            target: "fonts",
+            "editor font: assets/{MAPPINGS} is not in this APK; \
              every box keeps the process-wide family"
         );
         return empty_table();
@@ -476,8 +480,9 @@ fn build_table() -> Table {
     let entries = match parse_mappings(bytes) {
         Ok(entries) => entries,
         Err(why) => {
-            eprintln!(
-                "[android] editor font: assets/{MAPPINGS} did not parse ({why}); \
+            tracing::warn!(
+                target: "fonts",
+                "editor font: assets/{MAPPINGS} did not parse ({why}); \
                  every box keeps the process-wide family"
             );
             return empty_table();
@@ -518,8 +523,9 @@ fn build_table() -> Table {
     // this tracks it; the constant is only reached when the table is unusable.
     let default = pick_default(&by_id);
 
-    println!(
-        "[android] editor font: {} ids resolved ({} manifest rows) to {} faces in {} ms{}",
+    tracing::debug!(
+        target: "fonts",
+        "editor font: {} ids resolved ({} manifest rows) to {} faces in {} ms{}",
         by_id.len(),
         entries.len(),
         faces.len() - failed,
@@ -550,8 +556,9 @@ fn rows_to_faces(
         // second id the first one's number.
         let Some(Some(face)) = faces.get(file) else { continue };
         if !admit(*id, face) {
-            eprintln!(
-                "[android] editor font: id {id} maps to {file}, which is italic, and id {id} \
+            tracing::warn!(
+                target: "fonts",
+                "editor font: id {id} maps to {file}, which is italic, and id {id} \
                  is not an italic font; drawing the default face for it instead"
             );
             continue;
@@ -590,8 +597,9 @@ fn add_missing_source_sans(
         // is not what this id names, and a wrong face drawn confidently is the
         // stub that lies.
         if face.italic || face.weight != weight {
-            eprintln!(
-                "[android] editor font: {file} reads as weight {} italic {}, not the upright \
+            tracing::warn!(
+                target: "fonts",
+                "editor font: {file} reads as weight {} italic {}, not the upright \
                  weight {weight} that id {id} names; id {id} keeps the default face",
                 face.weight, face.italic
             );

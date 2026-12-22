@@ -11,6 +11,7 @@
 //! client whose buttons are the wrong size, which is much harder to trace back
 //! than a crash.
 
+use cordial_linker_sys::game_activity::host_locale;
 use std::ffi::{c_char, c_void};
 use std::sync::Mutex;
 
@@ -30,6 +31,7 @@ struct Config {
 
 impl Default for Config {
     fn default() -> Self {
+        let (language, country) = host_locale(None);
         Config {
             // Android's density-independent pixel is 1/160 inch. A 1280x720
             // window on a typical desktop is roughly its own size in dp, because
@@ -42,8 +44,8 @@ impl Default for Config {
             // emphatically in that bucket, and it is what makes the client lay
             // itself out as a tablet rather than a phone.
             screen_size: SCREENSIZE_XLARGE,
-            language: *b"en",
-            country: *b"US",
+            language,
+            country,
         }
     }
 }
@@ -59,30 +61,6 @@ pub fn set_screen(width_dp: i32, height_dp: i32) {
     }
     if height_dp > 0 {
         cfg.screen_height_dp = height_dp;
-    }
-}
-
-/// Adopt the host locale, matching what `NativeLocaleJavaInterface` reports.
-pub fn set_locale(tag: &str) {
-    // Tags arrive as `en_au`, `en_AU` or `en`. Android wants the two-letter
-    // language and country separately, uppercased for the country.
-    let mut parts = tag.split(['_', '-']);
-    let language = parts.next().unwrap_or("en");
-    let country = parts.next().unwrap_or("US");
-
-    let mut guard = CURRENT.lock().unwrap_or_else(|e| e.into_inner());
-    let cfg = guard.get_or_insert_with(Config::default);
-    if language.len() >= 2 {
-        cfg.language = [
-            language.as_bytes()[0].to_ascii_lowercase(),
-            language.as_bytes()[1].to_ascii_lowercase(),
-        ];
-    }
-    if country.len() >= 2 {
-        cfg.country = [
-            country.as_bytes()[0].to_ascii_uppercase(),
-            country.as_bytes()[1].to_ascii_uppercase(),
-        ];
     }
 }
 
@@ -137,6 +115,7 @@ extern "C" fn config_get_language(config: *mut c_void, out: *mut c_char) {
     // API requires.
     unsafe {
         let h = &*(config as *const Handle);
+        super::trace(format_args!("AConfiguration_getLanguage -> {}", h.config.language.escape_ascii()));
         *out = h.config.language[0] as c_char;
         *out.add(1) = h.config.language[1] as c_char;
     }
@@ -149,6 +128,7 @@ extern "C" fn config_get_country(config: *mut c_void, out: *mut c_char) {
     // SAFETY: as above.
     unsafe {
         let h = &*(config as *const Handle);
+        super::trace(format_args!("AConfiguration_getCountry -> {}", h.config.country.escape_ascii()));
         *out = h.config.country[0] as c_char;
         *out.add(1) = h.config.country[1] as c_char;
     }
@@ -197,16 +177,22 @@ pub fn overrides() -> Vec<(&'static str, *mut c_void)> {
 mod tests {
     use super::*;
 
+    /// The parser is `native/host_locale.h`, which all four routes share.
     #[test]
     fn locale_splits_into_language_and_country() {
-        set_locale("en_au");
-        let c = current();
-        assert_eq!(&c.language, b"en");
-        assert_eq!(&c.country, b"AU", "country is uppercased, per the API");
-
-        set_locale("de");
-        let c = current();
-        assert_eq!(&c.language, b"de");
+        for (name, language, country) in [
+            (c"en_CA.UTF-8", b"en", b"CA"),
+            (c"pt-br", b"pt", b"BR"),
+            (c"sr_RS@latin", b"sr", b"RS"),
+            (c"eo.UTF-8", b"eo", b"\0\0"),
+            (c"fil_PH", b"\0\0", b"PH"),
+            (c"en_", b"en", b"\0\0"),
+            (c"C.UTF-8", b"en", b"US"),
+            (c"POSIX", b"en", b"US"),
+            (c"", b"en", b"US"),
+        ] {
+            assert_eq!(host_locale(Some(name)), (*language, *country), "{name:?}");
+        }
     }
 
     #[test]

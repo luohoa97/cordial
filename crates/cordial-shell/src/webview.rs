@@ -153,8 +153,8 @@ const BRIDGE_PROBE: &str = "cordialBridgeProbe";
 ///    itself instead of silently returning `undefined`.
 ///
 /// Off by default: this reports the page's own property accesses, which is
-/// exactly the kind of behavioural detail `CORDIAL_TRACE_BRIDGE`'s doc already
-/// argues should not be on unless asked for.
+/// exactly the kind of behavioural detail the `bridge` trace's comment in
+/// `forward_bridge_message` already argues should not be on unless asked for.
 fn bridge_probe_enabled() -> bool {
     std::env::var_os("CORDIAL_WEBVIEW_BRIDGE_PROBE").is_some()
 }
@@ -273,12 +273,12 @@ pub fn close_current() -> bool {
         Some(dialog) => {
             let accepted = dialog.close();
             if !accepted {
-                eprintln!("[webview] close_current: the open dialog did not accept the close request");
+                tracing::warn!(target: "webview", "close_current: the open dialog did not accept the close request");
             }
             accepted
         }
         None => {
-            eprintln!("[webview] close_current: no web window is currently open");
+            tracing::debug!(target: "webview", "close_current: no web window is currently open");
             false
         }
     }
@@ -362,8 +362,9 @@ fn forward_script_message(
     // logged, never the value -- a JS type says nothing about what the page
     // and the engine were mid-conversation about.
     let Some(command) = command.filter(|command| !command.is_empty()) else {
-        eprintln!(
-            "[webview] rejected a malformed {} bridge command (arrived as {})",
+        tracing::warn!(
+            target: "webview",
+            "rejected a malformed {} bridge command (arrived as {})",
             handler.name(),
             describe_value_shape(value),
         );
@@ -373,24 +374,23 @@ fn forward_script_message(
     let current_uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
     let verdict = webview_policy::evaluate(&current_uri);
     if let Err(reason) = webview_policy::bridge_message_acceptable(&verdict, command.len()) {
-        eprintln!("[webview] rejected a bridge message (host {}): {reason}", verdict.host);
+        tracing::warn!(target: "webview", "rejected a bridge message (host {}): {reason}", verdict.host);
         return;
     }
     // Named, not quoted: the module and function the page called, and the
     // feature for a sign-in check, so a report says what the page asked of the
-    // app even without `CORDIAL_TRACE_BRIDGE`. A sign-in that stalls after the
+    // app even without `bridge` tracing. A sign-in that stalls after the
     // window opened was indistinguishable from one where the page never spoke
     // (#83), and the difference is the whole diagnosis.
-    eprintln!(
-        "[webview] bridge command {} ({} bytes, via {})",
-        webview_policy::describe_command(&command).as_deref().unwrap_or("(not a hybrid command)"),
-        command.len(),
-        handler.name(),
-    );
+    let described = webview_policy::describe_command(&command)
+        .unwrap_or_else(|| "(not a hybrid command)".into());
+    tracing::debug!(target: "webview", "bridge command {described} ({} bytes, via {})", command.len(), handler.name());
+    report(|r| bump(&mut r.bridge, described));
     match BRIDGE_SINK.get() {
         Some(sink) => sink(&command),
-        None => eprintln!(
-            "[webview] a bridge message passed policy (host {}, {} bytes), but no sink is \
+        None => tracing::warn!(
+            target: "webview",
+            "a bridge message passed policy (host {}, {} bytes), but no sink is \
              installed to forward it -- see set_bridge_sink's doc",
             verdict.host,
             command.len()
@@ -417,15 +417,15 @@ fn acknowledge_captcha_event(view: &webkit6::WebView, command: &str) {
     };
     let name = event.kind.name();
     let Some(script) = webview_captcha::callback_script(&event.callback_id) else {
-        eprintln!("[webview] {name} arrived with no callback id; there is nothing to answer");
+        tracing::warn!(target: "webview", "{name} arrived with no callback id; there is nothing to answer");
         return;
     };
     let kind = event.kind;
     view.evaluate_javascript(&script, None, None, gtk4::gio::Cancellable::NONE, move |result| {
         let answered = matches!(&result, Ok(value) if value.is_boolean() && value.to_boolean());
         match &result {
-            Ok(_) => eprintln!("[webview] {name} answered: {answered}"),
-            Err(e) => eprintln!("[webview] {name} could not be answered: {e}"),
+            Ok(_) => tracing::debug!(target: "webview", "{name} answered: {answered}"),
+            Err(e) => tracing::warn!(target: "webview", "{name} could not be answered: {e}"),
         }
         if answered && kind == webview_captcha::CaptchaEventKind::Success {
             close_current();
@@ -439,7 +439,7 @@ fn acknowledge_captcha_event(view: &webkit6::WebView, command: &str) {
 /// seeing rather than one that resolves itself silently.
 pub fn set_bridge_sink(f: impl Fn(&str) + Send + Sync + 'static) {
     if BRIDGE_SINK.set(std::sync::Arc::new(f)).is_err() {
-        eprintln!("[webview] set_bridge_sink called twice; keeping the first sink installed");
+        tracing::warn!(target: "webview", "set_bridge_sink called twice; keeping the first sink installed");
     }
 }
 
@@ -466,6 +466,10 @@ pub struct WindowRequest {
     /// happen before a value reaches a `Set-Cookie` header; this field only
     /// carries the already-checked result.
     pub roblox_session_cookie: Option<String>,
+    /// `dark`, `light` or `system`, for the site's own `RBXThemeOverride`
+    /// cookie. The site otherwise keeps its theme in local storage, which this
+    /// window starts without, so every page opened light whatever Roblox used.
+    pub theme: Option<&'static str>,
     /// The `User-Agent` this window's `WebKitWebView` should send, or `None`
     /// to leave WebKitGTK's own default in place.
     ///
@@ -500,8 +504,9 @@ pub struct WindowRequest {
 pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) -> Option<adw::Dialog> {
     let policy = webview_policy::evaluate(&request.url);
     if !policy.allowed {
-        eprintln!(
-            "[webview] refused to open {} (scheme {}, host {})",
+        tracing::warn!(
+            target: "webview",
+            "refused to open {} (scheme {}, host {})",
             if request.url.len() > 120 { "a very long address" } else { &request.url },
             policy.scheme,
             policy.host,
@@ -531,10 +536,21 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
             // whether the session made it into the view, never what it was.
             cookie_manager.add_cookie(&cookie, gtk4::gio::Cancellable::NONE, |result| {
                 if let Err(e) = result {
-                    eprintln!("[webview] could not seed the session cookie: {e}");
+                    tracing::warn!(target: "webview", "could not seed the session cookie: {e}");
                 }
             });
         }
+    }
+
+    if let (Some(theme), Some(cookies)) = (request.theme, network_session.cookie_manager()) {
+        // Not `HttpOnly`: the page's own script is what reads it.
+        let mut cookie = webkit6::soup::Cookie::new("RBXThemeOverride", theme, ".roblox.com", "/", -1);
+        cookie.set_secure(true);
+        cookies.add_cookie(&cookie, gtk4::gio::Cancellable::NONE, |result| {
+            if let Err(e) = result {
+                tracing::warn!(target: "webview", "could not set the page theme: {e}");
+            }
+        });
     }
 
     // Registered unconditionally, whatever `policy` said about the opening
@@ -571,6 +587,7 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
     // the fact, and there is no reason to find out when the ordering below
     // never needs to.
     let settings = webkit6::Settings::new();
+    settings.set_enable_developer_extras(false);
     if let Some(ua) = &request.user_agent {
         settings.set_user_agent(Some(ua));
     }
@@ -608,6 +625,7 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
     // for the bridge is wherever it ended up rather than where it started.
     install_navigation_policy(&view);
     install_nav_probe(&view);
+    install_window_report(&view);
 
     // **A page opening a second window got none of the above at all, until
     // now.** `window.open()` and a `target="_blank"` link both fire WebKit's
@@ -641,11 +659,12 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
             const ASK: &str = "(window.Roblox && Roblox.Hybrid && Roblox.Hybrid.Bridge) \
                 ? String(Roblox.Hybrid.Bridge.isNative) : 'no Roblox.Hybrid.Bridge on this page'";
             view.evaluate_javascript(ASK, None, None, gtk4::gio::Cancellable::NONE, |r| match r {
-                Ok(value) => eprintln!(
-                    "[webview] the page's hybrid bridge is native: {}",
+                Ok(value) => tracing::debug!(
+                    target: "webview",
+                    "the page's hybrid bridge is native: {}",
                     value.to_str()
                 ),
-                Err(e) => eprintln!("[webview] could not ask the page whether its bridge is native: {e}"),
+                Err(e) => tracing::warn!(target: "webview", "could not ask the page whether its bridge is native: {e}"),
             });
         });
     });
@@ -693,17 +712,18 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
                     Ok(value) => {
                         let answer = value.to_str();
                         if answer.starts_with("undefined") {
-                            eprintln!(
-                                "[webview] this WebKitGTK build has no WebAuthn \
+                            tracing::info!(
+                                target: "webview",
+                                "this WebKitGTK build has no WebAuthn \
                                  (PublicKeyCredential/navigator.credentials/isSecureContext = \
                                  {answer}) -- a passkey sign-in cannot complete in this window; \
                                  see docs/analysis/webview-surface.md section 9"
                             );
                         } else {
-                            eprintln!("[webview] WebAuthn is present in this build ({answer})");
+                            tracing::debug!(target: "webview", "WebAuthn is present in this build ({answer})");
                         }
                     }
-                    Err(e) => eprintln!("[webview] could not ask the page about WebAuthn: {e}"),
+                    Err(e) => tracing::warn!(target: "webview", "could not ask the page about WebAuthn: {e}"),
                 }
             });
 
@@ -759,12 +779,13 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
                         None,
                         gtk4::gio::Cancellable::NONE,
                         |r| match r {
-                            Ok(value) => eprintln!(
-                                "[webview] bridge self-test: {} (a `forwarded a bridge message` \
+                            Ok(value) => tracing::info!(
+                                target: "webview",
+                                "bridge self-test: {} (a `forwarded a bridge message` \
                                  line below is the round trip; its absence is the finding)",
                                 value.to_str()
                             ),
-                            Err(e) => eprintln!("[webview] bridge self-test could not run: {e}"),
+                            Err(e) => tracing::warn!(target: "webview", "bridge self-test could not run: {e}"),
                         },
                     );
                 };
@@ -844,18 +865,20 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
                         move |r| {
                             let found = matches!(&r, Ok(value) if value.to_str().starts_with("clicked"));
                             match &r {
-                                Ok(value) => eprintln!(
-                                    "[webview] click probe (CORDIAL_WEBVIEW_CLICK_PROBE=1): {}",
+                                Ok(value) => tracing::info!(
+                                    target: "webview",
+                                    "click probe (CORDIAL_WEBVIEW_CLICK_PROBE=1): {}",
                                     value.to_str()
                                 ),
-                                Err(e) => eprintln!("[webview] click probe could not run: {e}"),
+                                Err(e) => tracing::warn!(target: "webview", "click probe could not run: {e}"),
                             }
                             if found || r.is_err() {
                                 return;
                             }
                             if attempts_left == 0 {
-                                eprintln!(
-                                    "[webview] click probe: giving up after 5 attempts over ~7.5s"
+                                tracing::warn!(
+                                    target: "webview",
+                                    "click probe: giving up after 5 attempts over ~7.5s"
                                 );
                                 return;
                             }
@@ -875,11 +898,7 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
     // `showDomainAsTitle` exists because a user in a payment flow needs to be
     // able to see who they are actually talking to. When the engine asks for it,
     // the host wins over whatever title the page would like to call itself.
-    let title = if request.show_domain_as_title {
-        policy.host.clone()
-    } else {
-        request.title.clone().unwrap_or_else(|| policy.host.clone())
-    };
+    let title = cordial_webview_core::dialog_title(request.show_domain_as_title, request.title.as_deref(), &policy.host);
     header.set_title_widget(Some(&adw::WindowTitle::new(&title, "")));
     header.set_visible(!request.hide_header);
     header.set_show_start_title_buttons(request.back_button_visible);
@@ -907,6 +926,7 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
     *CURRENT_DIALOG.0.borrow_mut() = Some(dialog.clone());
     let tracked = dialog.clone();
     dialog.connect_closed(move |_| {
+        finish_window_report();
         let mut slot = CURRENT_DIALOG.0.borrow_mut();
         if slot.as_ref() == Some(&tracked) {
             *slot = None;
@@ -1339,6 +1359,90 @@ fn console_log_enabled() -> bool {
     std::env::var_os("CORDIAL_WEBVIEW_CONSOLE_LOG").is_some()
 }
 
+/// `CORDIAL_WEBVIEW_PRESS_PROBE=1` -- count press events reaching the page.
+///
+/// Diagnostic only, for issue #293: a press-and-hold security check that
+/// would not respond at all. The probe reports what each frame can see about
+/// its own input (pointer type, touch points, `PointerEvent` presence) and
+/// counts `pointerdown`/`mousedown`/`touchstart` and their releases, with
+/// the hold duration between them. Zero counts while a user is pressing
+/// means the input never reached the page; a `pointerdown` that arrives
+/// with no `touchstart` on a page that only binds touch events means the
+/// challenge, not the window, is refusing the hold. Either way the answer is
+/// a fact about the page, not a guess about it.
+fn press_probe_enabled() -> bool {
+    std::env::var_os("CORDIAL_WEBVIEW_PRESS_PROBE").is_some()
+}
+
+const PRESS_PROBE: &str = "cordialPressProbe";
+
+/// [`press_probe_enabled`]'s script, as a `UserScript` rather than an
+/// `evaluate_javascript` call.
+///
+/// Injected at document start into **every frame**, not only the top one:
+/// the top-frame version this replaced could see a press on the page around
+/// the challenge but not one aimed at a challenge living in a cross-origin
+/// iframe, which is exactly where a press-and-hold button is likely to be.
+/// Every report carries the frame's own `location.href` (and whether it is
+/// the top frame), so a count from the challenge's frame is not mistaken for
+/// one from the page hosting it. The script only reports; it registers no
+/// handler of its own, changes no page state, and posts through
+/// [`PRESS_PROBE`], which [`register_bridge`] registers only while the
+/// switch is on. The hold duration is measured between the frame's own
+/// press and release, so a hold that reaches the button but is too short
+/// reads differently from one that never arrived.
+fn press_probe_script() -> String {
+    r#"(() => {
+  const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.cordialPressProbe;
+  if (!h) { return; }
+  let isTop = false;
+  try { isTop = window.self === window.top; } catch (_) {}
+  const here = { href: location.href, isTop: isTop };
+  const caps = Object.assign({}, here, {
+    pointerEvent: typeof window.PointerEvent !== "undefined",
+    maxTouchPoints: navigator.maxTouchPoints,
+    hasTouchStart: "ontouchstart" in window,
+    pointerFine: matchMedia("(pointer: fine)").matches,
+    pointerCoarse: matchMedia("(pointer: coarse)").matches,
+    hoverHover: matchMedia("(hover: hover)").matches,
+    webdriver: navigator.webdriver === true,
+    userAgent: navigator.userAgent
+  });
+  h.postMessage("press-probe capabilities " + JSON.stringify(caps));
+  if (window.__cordialPressProbeInstalled) { return; }
+  window.__cordialPressProbeInstalled = true;
+  const counts = { pointerdown: 0, pointerup: 0, mousedown: 0, mouseup: 0, touchstart: 0, touchend: 0 };
+  let last = null;
+  let downAt = null;
+  let lastHoldMs = null;
+  let maxHoldMs = 0;
+  const record = (e) => {
+    last = { type: e.type, pointerType: e.pointerType || null, button: e.button,
+             target: e.target && e.target.tagName ? e.target.tagName : null,
+             x: Math.round(e.clientX || 0), y: Math.round(e.clientY || 0) };
+  };
+  for (const type of Object.keys(counts)) {
+    document.addEventListener(type, (e) => {
+      counts[type]++;
+      record(e);
+      if (type === "pointerdown" || type === "mousedown" || type === "touchstart") {
+        downAt = performance.now();
+      } else if ((type === "pointerup" || type === "mouseup" || type === "touchend") && downAt !== null) {
+        lastHoldMs = Math.round(performance.now() - downAt);
+        maxHoldMs = Math.max(maxHoldMs, lastHoldMs);
+        downAt = null;
+      }
+    }, true);
+  }
+  setInterval(() => {
+    h.postMessage("press-probe counts " + JSON.stringify({
+      frame: here, counts: counts, last: last, lastHoldMs: lastHoldMs, maxHoldMs: maxHoldMs,
+      heldNow: downAt !== null
+    }));
+  }, 1000);
+})()"#.to_string()
+}
+
 /// Register the two bridge handler names and inject [`bridge_shim`] into
 /// `user_content`. Shared between [`open`]'s own top-level view and
 /// [`create_popup_view`], because a popup with no bridge handlers registered
@@ -1347,21 +1451,24 @@ fn console_log_enabled() -> bool {
 fn register_bridge(user_content: &webkit6::UserContentManager) {
     for handler in [BRIDGE_EXECUTE_ROBLOX, BRIDGE_ROBLOX_WK_HYBRID] {
         if !user_content.register_script_message_handler(handler, None) {
-            eprintln!("[webview] could not register the {handler} bridge handler");
+            tracing::warn!(target: "webview", "could not register the {handler} bridge handler");
         }
     }
     // Registered only under the probe switch: a handler nothing ever asks for
     // is harmless to leave registered, but there is no reason to hand a page
     // an extra name to enumerate when [`bridge_probe_enabled`] is off.
     if bridge_probe_enabled() && !user_content.register_script_message_handler(BRIDGE_PROBE, None) {
-        eprintln!("[webview] could not register the {BRIDGE_PROBE} diagnostic handler");
+        tracing::warn!(target: "webview", "could not register the {BRIDGE_PROBE} diagnostic handler");
+    }
+    if press_probe_enabled() && !user_content.register_script_message_handler(PRESS_PROBE, None) {
+        tracing::warn!(target: "webview", "could not register the {PRESS_PROBE} diagnostic handler");
     }
     // Independent of `bridge_probe_enabled()` -- see [`hybrid_launch_enabled`]'s
     // own doc for why the fix's own status reporting cannot depend on the
     // diagnostic probe being on.
     if hybrid_launch_enabled() && !user_content.register_script_message_handler(HYBRID_LAUNCH_LOG, None)
     {
-        eprintln!("[webview] could not register the {HYBRID_LAUNCH_LOG} handler");
+        tracing::warn!(target: "webview", "could not register the {HYBRID_LAUNCH_LOG} handler");
     }
 
     // **`TopFrame` is load-bearing, not a leftover.** It pairs with the origin
@@ -1416,8 +1523,9 @@ fn register_bridge(user_content: &webkit6::UserContentManager) {
     // plus the origin attribution this API does not obviously offer -- not
     // this switch left on.
     let frames = if std::env::var_os("CORDIAL_WEBVIEW_BRIDGE_ALL_FRAMES").is_some() {
-        eprintln!(
-            "[webview] CORDIAL_WEBVIEW_BRIDGE_ALL_FRAMES=1: injecting the bridge shim into every \
+        tracing::info!(
+            target: "webview",
+            "CORDIAL_WEBVIEW_BRIDGE_ALL_FRAMES=1: injecting the bridge shim into every \
              frame, diagnostic-only -- see register_bridge's doc before treating this as a fix"
         );
         webkit6::UserContentInjectedFrames::AllFrames
@@ -1431,6 +1539,19 @@ fn register_bridge(user_content: &webkit6::UserContentManager) {
         &[],
         &[],
     ));
+    // The press probe is a separate script, and deliberately `AllFrames`
+    // regardless of `frames` above: it only reports, and the frame it is
+    // blind to is the one the measurement is about. Diagnostic only, and
+    // only while `CORDIAL_WEBVIEW_PRESS_PROBE` is set.
+    if press_probe_enabled() {
+        user_content.add_script(&webkit6::UserScript::new(
+            &press_probe_script(),
+            webkit6::UserContentInjectedFrames::AllFrames,
+            webkit6::UserScriptInjectionTime::Start,
+            &[],
+            &[],
+        ));
+    }
 }
 
 /// Wire `script-message-received` on `user_content` to [`forward_script_message`]
@@ -1455,8 +1576,8 @@ fn wire_bridge_messages(user_content: &webkit6::UserContentManager, view: &webki
     }
     // The probe's own channel. Printed directly and unconditionally once a
     // message arrives -- [`bridge_probe_enabled`] is already the opt-in, the
-    // same way `CORDIAL_TRACE_BRIDGE` and `CORDIAL_WEBVIEW_CONSOLE_LOG` are
-    // their own gates, so there is no second flag to check here.
+    // same way `CORDIAL_WEBVIEW_CONSOLE_LOG` is its own gate, so there is no
+    // second flag to check here.
     if bridge_probe_enabled() {
         user_content.connect_script_message_received(Some(BRIDGE_PROBE), move |_manager, value| {
             let text = value
@@ -1465,8 +1586,23 @@ fn wire_bridge_messages(user_content: &webkit6::UserContentManager, view: &webki
                 .flatten()
                 .and_then(|bytes| std::str::from_utf8(bytes.as_ref()).ok().map(str::to_owned));
             match text {
-                Some(text) => println!("[webview] bridge probe (CORDIAL_WEBVIEW_BRIDGE_PROBE=1): {text}"),
-                None => eprintln!("[webview] bridge probe message arrived in an unexpected shape"),
+                Some(text) => tracing::info!(target: "webview", "bridge probe (CORDIAL_WEBVIEW_BRIDGE_PROBE=1): {text}"),
+                None => tracing::warn!(target: "webview", "bridge probe message arrived in an unexpected shape"),
+            }
+        });
+    }
+    // The press probe's own channel, printed the same way as the bridge
+    // probe's: the switch is already the opt-in.
+    if press_probe_enabled() {
+        user_content.connect_script_message_received(Some(PRESS_PROBE), move |_manager, value| {
+            let text = value
+                .is_string()
+                .then(|| value.to_string_as_bytes())
+                .flatten()
+                .and_then(|bytes| std::str::from_utf8(bytes.as_ref()).ok().map(str::to_owned));
+            match text {
+                Some(text) => tracing::info!(target: "webview", "press probe (CORDIAL_WEBVIEW_PRESS_PROBE=1): {text}"),
+                None => tracing::warn!(target: "webview", "press probe message arrived in an unexpected shape"),
             }
         });
     }
@@ -1481,11 +1617,244 @@ fn wire_bridge_messages(user_content: &webkit6::UserContentManager, view: &webki
                 .flatten()
                 .and_then(|bytes| std::str::from_utf8(bytes.as_ref()).ok().map(str::to_owned));
             match text {
-                Some(text) => println!("[webview] hybrid launch: {text}"),
-                None => eprintln!("[webview] hybrid launch status message arrived in an unexpected shape"),
+                Some(text) => tracing::debug!(target: "webview", "hybrid launch: {text}"),
+                None => tracing::warn!(target: "webview", "hybrid launch status message arrived in an unexpected shape"),
             }
         });
     }
+}
+
+// ---------------------------------------------------- what a report needs, always
+//
+// #293 took a round trip to learn the reporter's GPU, which variables changed
+// anything, and that the page had accepted the hold and then been refused.
+// None of that needed an opt-in. What follows runs for every window `open`
+// builds, prints no query string, cookie or page text, and touches nothing
+// inside the page: presses are counted from GTK's side, because the challenge
+// pages look for injected script (HUMAN's own documentation says so), and an
+// instrument that changes the verdict is not one. The in-page probe
+// ([`press_probe_enabled`]) stays opt-in for that reason.
+
+/// One web window's account of itself, printed as one line when it closes.
+#[derive(Default)]
+struct WindowReport {
+    opened: Option<std::time::Instant>,
+    presses: u32,
+    releases: u32,
+    held_since: Option<std::time::Instant>,
+    longest_hold: std::time::Duration,
+    bridge: Vec<(String, u32)>,
+    hosts: Vec<(String, u32)>,
+    refused: Vec<(String, u32)>,
+    blocked: u32,
+    unresponsive: u32,
+    ended: Option<String>,
+}
+
+thread_local! {
+    // ponytail: one report per process, which is one window at a time in
+    // practice (`CURRENT_DIALOG`); a second `open` before the first closes
+    // restarts it. Key it by dialog if two ever coexist.
+    static REPORT: std::cell::RefCell<Option<WindowReport>> = const { std::cell::RefCell::new(None) };
+}
+
+fn report(f: impl FnOnce(&mut WindowReport)) {
+    REPORT.with(|r| {
+        if let Some(r) = r.borrow_mut().as_mut() {
+            f(r);
+        }
+    });
+}
+
+fn bump(list: &mut Vec<(String, u32)>, key: String) {
+    match list.iter_mut().find(|(k, _)| *k == key) {
+        Some(entry) => entry.1 += 1,
+        None => list.push((key, 1)),
+    }
+}
+
+fn counted(list: &[(String, u32)], cap: usize) -> String {
+    if list.is_empty() {
+        return "none".into();
+    }
+    let mut shown: Vec<String> = list
+        .iter()
+        .take(cap)
+        .map(|(k, n)| if *n > 1 { format!("{k} x{n}") } else { k.clone() })
+        .collect();
+    if list.len() > cap {
+        shown.push(format!("{} more", list.len() - cap));
+    }
+    shown.join(", ")
+}
+
+/// The vendor of the GPU the firmware put the display on. Web windows draw on
+/// the desktop's GPU, not on the device the game picks, so the game's own
+/// `vulkan: physical device` line does not answer this.
+fn display_gpu() -> String {
+    let Ok(entries) = std::fs::read_dir("/sys/class/drm") else { return "unknown".into() };
+    for entry in entries.flatten() {
+        let dev = entry.path().join("device");
+        let read = |f: &str| std::fs::read_to_string(dev.join(f)).unwrap_or_default().trim().to_lowercase();
+        if read("boot_vga") != "1" {
+            continue;
+        }
+        let vendor = read("vendor");
+        return match vendor.as_str() {
+            "0x10de" => "NVIDIA".into(),
+            "0x1002" => "AMD".into(),
+            "0x8086" => "Intel".into(),
+            _ => vendor,
+        };
+    }
+    "unknown".into()
+}
+
+/// The variables that change how WebKit and GTK draw. Every one of them was
+/// asked about in #293, and two of them were the answer.
+fn drawing_overrides() -> String {
+    let set: Vec<String> = [
+        "WEBKIT_DISABLE_COMPOSITING_MODE",
+        "WEBKIT_DISABLE_DMABUF_RENDERER",
+        "GSK_RENDERER",
+    ]
+    .iter()
+    .filter_map(|name| std::env::var(name).ok().map(|v| format!("{name}={v}")))
+    .collect();
+    if set.is_empty() { "no drawing overrides".into() } else { set.join(" ") }
+}
+
+fn host_of(uri: &str) -> String {
+    glib::Uri::parse(uri, glib::UriFlags::NONE)
+        .ok()
+        .and_then(|u| u.host().map(|h| h.to_string()))
+        .unwrap_or_default()
+}
+
+/// Start [`WindowReport`] for `view`, and wire the observers that fill it.
+fn install_window_report(view: &webkit6::WebView) {
+    REPORT.with(|r| {
+        *r.borrow_mut() = Some(WindowReport { opened: Some(std::time::Instant::now()), ..Default::default() })
+    });
+
+    // At realize, because the GTK renderer is chosen with the window.
+    view.connect_realize(|v| {
+        let renderer = v
+            .native()
+            .and_then(|n| n.renderer())
+            .map(|r| r.type_().name().to_string())
+            .unwrap_or_else(|| "unknown".into());
+        tracing::info!(
+            target: "webview",
+            "environment: WebKitGTK {}.{}.{}, display GPU {}, GTK renderer {renderer}, {}",
+            webkit6::functions::major_version(),
+            webkit6::functions::minor_version(),
+            webkit6::functions::micro_version(),
+            display_gpu(),
+            drawing_overrides(),
+        );
+    });
+
+    // Capture phase and always `Proceed`: it sees each press before WebKit
+    // does and never keeps one from it. This is what separates "the press
+    // never reached the window" from "WebKit had it and nothing visible
+    // happened", which in #293 took a second report to ask.
+    let presses = gtk4::EventControllerLegacy::new();
+    presses.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    presses.connect_event(|_, event| {
+        use gtk4::gdk::EventType;
+        match event.event_type() {
+            EventType::ButtonPress | EventType::TouchBegin => report(|r| {
+                r.presses += 1;
+                r.held_since = Some(std::time::Instant::now());
+            }),
+            EventType::ButtonRelease | EventType::TouchEnd => report(|r| {
+                r.releases += 1;
+                if let Some(at) = r.held_since.take() {
+                    r.longest_hold = r.longest_hold.max(at.elapsed());
+                }
+            }),
+            _ => {}
+        }
+        glib::Propagation::Proceed
+    });
+    view.add_controller(presses);
+
+    view.connect_web_process_terminated(|_, reason| {
+        tracing::warn!(target: "webview", "the web process ended: {reason:?}");
+        report(|r| r.ended = Some(format!("{reason:?}")));
+    });
+    view.connect_is_web_process_responsive_notify(|v| {
+        if v.is_web_process_responsive() {
+            tracing::info!(target: "webview", "the web process is responding again");
+        } else {
+            tracing::warn!(target: "webview", "the web process stopped responding");
+            report(|r| r.unresponsive += 1);
+        }
+    });
+
+    // Host and masked path, never the query: a sign-in address can carry a
+    // one-time ticket. An answer outside 2xx/3xx is printed as it happens,
+    // because "the page answered and the server refused it" (Sober #2413's
+    // 403 from `challenge/v1/continue`) is the line that ends a diagnosis.
+    view.connect_resource_load_started(|_, resource, request| {
+        let uri = request.uri().map(|u| u.to_string()).unwrap_or_default();
+        let host = host_of(&uri);
+        if host.is_empty() {
+            return;
+        }
+        let place = format!("{host}{}", webview_policy::loggable_path(&uri));
+        resource.connect_finished({
+            let place = place.clone();
+            move |r| {
+                // 0 is a load that failed, and `failed` has already said so.
+                let status = r.response().map(|resp| resp.status_code()).unwrap_or(0);
+                if status == 0 {
+                    return;
+                }
+                report(|rep| bump(&mut rep.hosts, host.clone()));
+                if !(200..400).contains(&status) {
+                    tracing::info!(target: "webview", "request answered {status}: {place}");
+                    report(|rep| bump(&mut rep.refused, format!("{status} {place}")));
+                }
+            }
+        });
+        resource.connect_failed(move |_, err| {
+            // A page abandoning its own request is not a failure worth a line.
+            if err.matches(webkit6::NetworkError::Cancelled) {
+                return;
+            }
+            tracing::info!(target: "webview", "request failed: {place}: {err}");
+            report(|rep| bump(&mut rep.refused, format!("failed {place}")));
+        });
+    });
+}
+
+/// Print [`WindowReport`] as one line and end it. The line a maintainer
+/// reads first: how long, whether presses arrived, what the page told the
+/// app, what the server refused.
+fn finish_window_report() {
+    let Some(r) = REPORT.with(|r| r.borrow_mut().take()) else { return };
+    let open_s = r.opened.map(|t| t.elapsed().as_secs()).unwrap_or(0);
+    let process = match (&r.ended, r.unresponsive) {
+        (Some(reason), _) => format!("ended ({reason})"),
+        (None, 0) => "responsive throughout".into(),
+        (None, n) => format!("stopped responding {n} time(s)"),
+    };
+    tracing::info!(
+        target: "webview",
+        "window summary: open {open_s} s; presses reaching the view {} (released {}, \
+         longest hold {:.1} s); bridge: {}; refused: {}; blocked navigations {}; web process {}; \
+         hosts: {}",
+        r.presses,
+        r.releases,
+        r.longest_hold.as_secs_f32(),
+        counted(&r.bridge, 12),
+        counted(&r.refused, 8),
+        r.blocked,
+        process,
+        counted(&r.hosts, 10),
+    );
 }
 
 /// Approve or refuse a navigation, or a request to open a new window, against
@@ -1528,8 +1897,9 @@ fn install_navigation_policy(view: &webkit6::WebView) {
                     .map(|u| u.to_string())
                     .unwrap_or_default();
                 let status = resp.response().map(|r| r.status_code());
-                println!(
-                    "[webview] nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): decide-policy Response \
+                tracing::info!(
+                    target: "webview",
+                    "nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): decide-policy Response \
                      uri={uri} status={status:?}"
                 );
             }
@@ -1561,8 +1931,9 @@ fn install_navigation_policy(view: &webkit6::WebView) {
             // logging all of them unconditionally would just be noise on
             // every ordinary page load.
             if nav_probe_enabled() {
-                println!(
-                    "[webview] nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): decide-policy {kind:?} \
+                tracing::info!(
+                    target: "webview",
+                    "nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): decide-policy {kind:?} \
                      ALLOWED uri={uri}"
                 );
             }
@@ -1573,9 +1944,19 @@ fn install_navigation_policy(view: &webkit6::WebView) {
             } else {
                 "navigation"
             };
-            eprintln!(
-                "[webview] blocked {what} to scheme {} host {}",
-                verdict.scheme, verdict.host
+            // The path too: "scheme about host none" could not say whether a
+            // refused `about:` address was `srcdoc`, `blank#...` or something
+            // else, and that was the whole question when a sign-in check kept
+            // failing (see `webview_policy::evaluate`).
+            // `loggable_path` drops the query and fragment and masks
+            // identifiers, so this carries no ticket.
+            report(|r| r.blocked += 1);
+            tracing::warn!(
+                target: "webview",
+                "blocked {what} to scheme {} host {} path {}",
+                verdict.scheme,
+                verdict.host,
+                webview_policy::loggable_path(&uri)
             );
             decision.ignore();
         }
@@ -1641,14 +2022,16 @@ fn install_nav_probe(view: &webkit6::WebView) {
             use glib::translate::ToGlibPtr;
             let same = ToGlibPtr::<*mut webkit6::ffi::WebKitWebContext>::to_glib_none(&a).0
                 == ToGlibPtr::<*mut webkit6::ffi::WebKitWebContext>::to_glib_none(&b).0;
-            println!(
-                "[webview] nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): this view's WebContext is \
+            tracing::info!(
+                target: "webview",
+                "nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): this view's WebContext is \
                  {} the default one the scheme handlers are registered on",
                 if same { "the same as" } else { "DIFFERENT FROM" }
             );
         }
-        (view_ctx, default_ctx) => println!(
-            "[webview] nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): WebContext check inconclusive \
+        (view_ctx, default_ctx) => tracing::info!(
+            target: "webview",
+            "nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): WebContext check inconclusive \
              (view has one: {}, default exists: {})",
             view_ctx.is_some(),
             default_ctx.is_some()
@@ -1656,8 +2039,9 @@ fn install_nav_probe(view: &webkit6::WebView) {
     }
     view.connect_load_changed(|v, event| {
         let uri = v.uri().map(|u| u.to_string()).unwrap_or_default();
-        println!(
-            "[webview] nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): load-changed {event:?} uri={uri}"
+        tracing::info!(
+            target: "webview",
+            "nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): load-changed {event:?} uri={uri}"
         );
     });
     // One subresource can fire many of these (a redirect chain, a retried
@@ -1669,22 +2053,25 @@ fn install_nav_probe(view: &webkit6::WebView) {
     // this file needed to see.
     view.connect_resource_load_started(|_v, resource, request| {
         let uri = request.uri().map(|u| u.to_string()).unwrap_or_default();
-        println!(
-            "[webview] nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): resource-load-started uri={uri}"
+        tracing::info!(
+            target: "webview",
+            "nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): resource-load-started uri={uri}"
         );
         resource.connect_finished({
             let uri = uri.clone();
             move |r| {
                 let status = r.response().map(|resp| resp.status_code());
-                println!(
-                    "[webview] nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): resource finished \
+                tracing::info!(
+                    target: "webview",
+                    "nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): resource finished \
                      uri={uri} status={status:?}"
                 );
             }
         });
         resource.connect_failed(move |_r, err| {
-            println!(
-                "[webview] nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): resource FAILED uri={uri} \
+            tracing::info!(
+                target: "webview",
+                "nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): resource FAILED uri={uri} \
                  error={err}"
             );
         });
@@ -1728,8 +2115,9 @@ fn install_scheme_probe() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         let Some(ctx) = webkit6::WebContext::default() else {
-            eprintln!(
-                "[webview] nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): no default WebContext, \
+            tracing::warn!(
+                target: "webview",
+                "nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): no default WebContext, \
                  cannot register roblox/roblox-player scheme handlers"
             );
             return;
@@ -1737,8 +2125,9 @@ fn install_scheme_probe() {
         for scheme in ["roblox", "roblox-player"] {
             ctx.register_uri_scheme(scheme, |request| {
                 let uri = request.uri().map(|u| u.to_string()).unwrap_or_default();
-                println!(
-                    "[webview] nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): scheme request uri={uri}"
+                tracing::info!(
+                    target: "webview",
+                    "nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): scheme request uri={uri}"
                 );
                 let mut err = glib::Error::new(
                     gtk4::gio::IOErrorEnum::Failed,
@@ -1747,8 +2136,9 @@ fn install_scheme_probe() {
                 request.finish_error(&mut err);
             });
         }
-        println!(
-            "[webview] nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): registered scheme handlers for \
+        tracing::info!(
+            target: "webview",
+            "nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): registered scheme handlers for \
              roblox, roblox-player"
         );
     });
@@ -1797,8 +2187,9 @@ fn install_popup_handling(view: &webkit6::WebView, chrome_parent: gtk4::Widget, 
             .map(|u| u.to_string())
             .unwrap_or_default();
         let verdict = webview_policy::evaluate(&uri);
-        eprintln!(
-            "[webview] the page asked to open a new window (host {}, scheme {}); {}",
+        tracing::info!(
+            target: "webview",
+            "the page asked to open a new window (host {}, scheme {}); {}",
             verdict.host,
             verdict.scheme,
             if verdict.allowed { "creating one" } else { "refusing" },
@@ -1867,6 +2258,7 @@ fn create_popup_view(
     // to compile with E0034, and the `Some(..)` pattern below only makes sense
     // for the WebKit one.
     if let Some(settings) = webkit6::prelude::WebViewExt::settings(&view) {
+        settings.set_enable_developer_extras(false);
         if let Some(ua) = &user_agent {
             settings.set_user_agent(Some(ua));
         }

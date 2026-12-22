@@ -313,8 +313,9 @@ pub fn header_button(
                                 installing.set(false);
                                 match outcome {
                                     Ok(version) => {
-                                        println!(
-                                            "[update] installed Roblox {version} in the background"
+                                        tracing::info!(
+                                            target: "update",
+                                            "installed Roblox {version} in the background"
                                         );
                                         // The badge has to go out, for the
                                         // same reason it does after the
@@ -328,8 +329,9 @@ pub fn header_button(
                                         dress(&button, &last.borrow(), automatic);
                                     }
                                     Err(why) => {
-                                        println!(
-                                            "[update] a background update did not install: {why}"
+                                        tracing::warn!(
+                                            target: "update",
+                                            "a background update did not install: {why}"
                                         );
                                         // The bar has to give the icon back
                                         // on this path too, or it sits there
@@ -340,8 +342,9 @@ pub fn header_button(
                             },
                         );
                     }
-                    Plan::CheckAndAsk { why } => println!(
-                        "[update] a newer Roblox build has been published; not downloading: {}",
+                    Plan::CheckAndAsk { why } => tracing::info!(
+                        target: "update",
+                        "a newer Roblox build has been published; not downloading: {}",
                         why.unwrap_or_else(|| "Auto update is Ask".into())
                     ),
                     Plan::DoNotCheck => {}
@@ -561,7 +564,7 @@ fn check(then: impl Fn(Checked) + 'static) {
                     Some(entries)
                 }
                 Err(why) => {
-                    println!("[update] the release-notes page did not answer: {why}");
+                    tracing::warn!(target: "update", "the release-notes page did not answer: {why}");
                     entries_why = Some(format!(
                         "Changelog unavailable: Roblox's release notes ({}).",
                         short_reason(&why.to_string())
@@ -644,7 +647,7 @@ pub(crate) fn on_worker_reporting<T: Send + 'static, P: Send + 'static>(
     });
 }
 
-fn on_worker<T: Send + 'static>(
+pub(crate) fn on_worker<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
     then: impl Fn(T) + 'static,
 ) {
@@ -868,6 +871,7 @@ pub fn present(
         // screen before the scrollbar takes over.
         .default_height(660)
         .build();
+    cordial_shell::host_window::disable_gtk_inspector(&window);
 
     // **A banner rather than an accent-filled header button.** The interface
     // guidelines reserve `.suggested-action` for the primary affirmative
@@ -1954,25 +1958,12 @@ mod tests {
         assert!(body.contains("one you asked for"), "{body}");
     }
 
-    /// **This test used to assert the opposite** -- that the page said the
-    /// settings could not act yet -- and it was right to, for as long as
-    /// nothing here downloaded anything. Controls that look live and govern
-    /// nothing are the interface version of a stub returning success.
-    ///
-    /// ADR-025 made the page able to act, so the invariant moves rather than
-    /// disappears: **the fetch is never named without the sentence that makes
-    /// it acceptable.** "Cordial downloads from APKPure" on its own is the
-    /// interface version of a different lie -- one that sounds like Cordial
-    /// trusts a mirror, which is exactly what it does not do.
-    #[test]
-    fn the_settings_description_names_the_mirror_and_the_check_together() {
-        assert!(SETTINGS_DESCRIPTION.contains("APKPure"), "{SETTINGS_DESCRIPTION}");
-        assert!(SETTINGS_DESCRIPTION.contains("signing certificate"), "{SETTINGS_DESCRIPTION}");
-    }
-
-    /// The same rule, applied to every string that offers the fetch. A new one
-    /// that names the mirror and forgets the check fails here rather than in
-    /// front of somebody deciding whether to press it.
+    /// **The fetch is never named without the sentence that makes it
+    /// acceptable** (ADR-025). "Cordial downloads from APKPure" on its own
+    /// sounds like Cordial trusts a mirror, which is exactly what it does not
+    /// do. Applied to every string that offers the fetch, so a new one that
+    /// forgets the check fails here rather than in front of somebody deciding
+    /// whether to press it.
     #[test]
     fn nothing_offers_the_download_without_saying_what_is_checked() {
         for text in [SETTINGS_DESCRIPTION, FETCH_EXPLAINS] {

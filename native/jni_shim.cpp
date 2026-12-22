@@ -2,6 +2,8 @@
 //
 // As with shim.cpp: translation only, no policy.
 
+#include "cordial_log.h"
+
 #include <jnivm.h>
 
 extern "C" void cordial_register_android_classes(void* env);
@@ -91,7 +93,7 @@ bool g_trace_invoke = false;
 
 void note(const char* what, JavaVM* vm) {
     if (g_trace_invoke) {
-        fprintf(stderr, "[jni] %s(vm=%p)%s\n", what, (void*)vm,
+        cordial_logf(CORDIAL_LOG_INFO, "jni", "%s(vm=%p)%s", what, (void*)vm,
                 vm == &g_traced_vm ? " [ours]" : " [NOT ours]");
     }
 }
@@ -150,7 +152,7 @@ void* cordial_jni_create_vm() {
     JavaVM* vm = &g_traced_vm;
     // libjnivm recovers its VM from JavaVM::functions->reserved0. If that is not
     // set, every callback Roblox makes throws before it does anything.
-    fprintf(stderr, "[jni] JavaVM=%p functions=%p reserved0=%p (expect %p)\n",
+    cordial_logf(CORDIAL_LOG_DEBUG, "jni", "JavaVM=%p functions=%p reserved0=%p (expect %p)",
             (void*)vm, (void*)(vm ? vm->functions : nullptr),
             vm && vm->functions ? vm->functions->reserved0 : nullptr,
             (void*)g_vm.get());

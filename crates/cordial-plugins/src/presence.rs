@@ -346,16 +346,6 @@ fn handshake(stream: &mut UnixStream, client_id: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-/// `CORDIAL_TRACE_PRESENCE=1` — print what Discord answers to each activity.
-///
-/// Off by default because the reply echoes the whole stored activity, which
-/// on a game presence names the place and the server instance; that belongs
-/// in a developer's terminal on request and not in every user's log.
-fn trace_enabled() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("CORDIAL_TRACE_PRESENCE").as_deref() == Ok("1"))
-}
-
 static NONCE: AtomicU64 = AtomicU64::new(1);
 
 fn next_nonce() -> String {
@@ -384,7 +374,7 @@ impl DiscordPresence {
 
     fn log_unavailable_once(&mut self, why: &str) {
         if !self.unavailable_logged {
-            println!("  presence: {why}; presence.set will keep failing (silently, after this) until it is");
+            tracing::info!(target: "presence", "{why}; presence.set will keep failing (silently, after this) until it is");
             self.unavailable_logged = true;
         }
     }
@@ -458,9 +448,11 @@ impl DiscordPresence {
         // log said `ok` and there was no way to tell from inside Cordial
         // whether Discord had stored anything.
         let reply: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-        if trace_enabled() {
-            eprintln!("[presence] discord replied: {reply}");
-        }
+        // `CORDIAL_LOG=presence=trace`. Trace rather than debug because the
+        // reply echoes the whole stored activity, which on a game presence
+        // names the place and the server instance; that belongs in a
+        // developer's terminal on request and not in every user's log.
+        tracing::trace!(target: "presence", "discord replied: {reply}");
         if reply["evt"] == json!("ERROR") {
             // Not a dead socket, so the connection is kept: Discord is
             // answering, it just did not like this payload. Dropping it here

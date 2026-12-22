@@ -227,8 +227,8 @@ fn pick(entries: &[Entry], choice: Choice<'_>, trusted: &[String]) -> Result<Bui
 fn verify_store() {
     for (version, verdict) in store::ensure_verified(&store::root(), &cordial_update::apk_signature::pinned()) {
         match verdict {
-            Ok(fingerprint) => println!("  shell: checked Roblox {version}: signed by {fingerprint}"),
-            Err(why) => println!("  shell: Roblox {version} was not launchable: {why}"),
+            Ok(fingerprint) => tracing::debug!(target: "update", "checked Roblox {version}: signed by {fingerprint}"),
+            Err(why) => tracing::warn!(target: "update", "Roblox {version} was not launchable: {why}"),
         }
     }
 }
@@ -310,7 +310,7 @@ fn locate_with(
     // launch, which is slow rather than wrong.
     if let Some((fingerprint, stamp)) = fresh_signer {
         if let Err(e) = cordial_update::cache::record_signer_stamped(&engine_cache(), &fingerprint, &stamp) {
-            println!("  shell: verified {} but could not record it: {e}", build.apk.display());
+            tracing::warn!(target: "update", "verified {} but could not record it: {e}", build.apk.display());
         }
     }
     Ok(build)
@@ -336,8 +336,9 @@ fn locate_verified(apk: PathBuf) -> Result<Build, NotFound> {
     let cache = engine_cache();
     let stale = cache.join(LIBRARY).is_file() && !cordial_update::cache::is_current(&cache, &apk);
     if stale {
-        println!(
-            "  shell: {} was extracted from a different {}; re-extracting",
+        tracing::info!(
+            target: "update",
+            "{} was extracted from a different {}; re-extracting",
             cache.display(),
             apk.display()
         );
@@ -361,7 +362,7 @@ fn locate_verified(apk: PathBuf) -> Result<Build, NotFound> {
             // and an extraction that then failed would claim a cache that is
             // not there, which is the same class of lie in the other direction.
             if let Err(e) = cordial_update::cache::write_stamp(&cache, &apk) {
-                println!("  shell: extracted {LIBRARY} but could not stamp the cache: {e}");
+                tracing::warn!(target: "update", "extracted {LIBRARY} but could not stamp the cache: {e}");
             }
             // The extracted engine, not the archive `from` names: scanning the
             // archive finds nothing -- measured, `split_config.x86_64.apk`
@@ -369,12 +370,12 @@ fn locate_verified(apk: PathBuf) -> Result<Build, NotFound> {
             match cordial_update::engine::version_of(&cache.join(LIBRARY)) {
                 Some(version) => {
                     if let Err(e) = cordial_update::cache::record_version(&cache, &version) {
-                        println!("  shell: extracted {LIBRARY} but could not record its version: {e}");
+                        tracing::warn!(target: "update", "extracted {LIBRARY} but could not record its version: {e}");
                     }
                 }
-                None => println!("  shell: could not read a version out of the extracted {LIBRARY}"),
+                None => tracing::warn!(target: "update", "could not read a version out of the extracted {LIBRARY}"),
             }
-            println!("  shell: extracted {LIBRARY} from {} into {}", from.display(), cache.display());
+            tracing::debug!(target: "update", "extracted {LIBRARY} from {} into {}", from.display(), cache.display());
             Ok(Build { apk, lib_dir: cache })
         }
         Err(e) => Err(NotFound::Unusable(e)),

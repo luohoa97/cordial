@@ -198,7 +198,7 @@ impl Shell {
                             }
                             crate::settings::persist(&config, &path);
                             refresh();
-                            println!("  shell: browser account matched; launching saved profile");
+                            tracing::debug!(target: "launch", "browser account matched; launching saved profile");
                             if window.activate_action("win.launch", None).is_err() {
                                 join.banner
                                     .set_title("Roblox link waiting — press Roblox to join");
@@ -206,7 +206,7 @@ impl Shell {
                             }
                         }
                         Some(_) | None => {
-                            println!("  shell: browser account routing needs a profile choice");
+                            tracing::info!(target: "launch", "browser account routing needs a profile choice");
                             join.banner.set_title(
                                 "Roblox link waiting — choose a profile and press Roblox",
                             );

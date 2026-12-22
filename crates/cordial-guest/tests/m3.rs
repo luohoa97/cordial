@@ -109,6 +109,15 @@ fn m3_signal_child() {
         "guest" => {
             let _ = guest_call(&rt, img.addr() + guest::GUEST_LOAD, &[0x10], &[]);
         }
+        // Guest code calling through a pointer to nothing, from a host entry
+        // as libjnivm calls JNI_OnLoad: the translator has no code to fetch.
+        "branch" => {
+            let p = host_entry(&rt, "guest_strlen", img.addr() + guest::GUEST_STRLEN, vec![Ty::I64, Ty::I64],
+                               Ret::Int(Ty::I64), None).unwrap();
+            // SAFETY: the entry was built for exactly this signature.
+            let f: extern "C" fn(u64, u64) -> u64 = unsafe { std::mem::transmute(p) };
+            f(0x10, c"x".as_ptr() as u64);
+        }
         // Stack overflow on the thread whose alternate signal stack dynarmic
         // replaced: Rust's own handler must still recognise the guard page.
         "overflow" => {
@@ -151,5 +160,20 @@ fn m3_stack_overflow_after_jit_is_still_named_by_rust() {
     let (st, err) = child("overflow");
     assert!(err.contains("jit up"), "{err}");
     assert!(err.contains("has overflowed its stack"), "{err}");
+    assert_eq!(st.signal(), Some(6), "{st:?}\n{err}");
+}
+
+/// A guest branch to an unmapped address is a guest fault that names the
+/// guest PC and the last stub calls, not a host SIGSEGV inside the
+/// translator's code fetch with only a host rip to go on (#154).
+#[test]
+#[cfg_attr(cordial_guest_no_image, ignore = "no arm64 test image here; cordial-guest's build warning says why")]
+fn m3_guest_branch_to_nothing_is_named() {
+    use std::os::unix::process::ExitStatusExt;
+    let (st, err) = child("branch");
+    assert!(err.contains("jit up"), "{err}");
+    assert!(err.contains("NoExecuteFault"), "{err}");
+    assert!(err.contains("guest pc 0x10 "), "{err}");
+    assert!(err.contains("last stub calls"), "{err}");
     assert_eq!(st.signal(), Some(6), "{st:?}\n{err}");
 }

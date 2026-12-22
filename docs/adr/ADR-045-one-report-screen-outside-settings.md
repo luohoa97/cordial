@@ -58,7 +58,8 @@ finish. See [`docs/doctor.md`](../doctor.md).
 The screen has a **Save logs…** row beside Save to a file, and the "Open an
 issue" row asks whether to save the logs before it opens the form. Both write
 one `.zip` ([`log_export.rs`](../../crates/cordial-shell/src/log_export.rs)):
-the diagnostics and checks, the launcher's own output this session, the last
+the diagnostics and checks, the launcher's own output this session and the
+previous one, the last
 client run's output and command line, the last `[cordial] health:` lines, the
 newest `*_last.log` of the active profile's phone and Quest builds (each cut to
 its last 2 MiB), and a note on whether `coredumpctl` knows a dump of
@@ -66,11 +67,20 @@ its last 2 MiB), and a note on whether `coredumpctl` knows a dump of
 session cookie included.
 
 - **The launcher never kept a log.** `session_log.rs` now tees the launcher's
-  stdout and stderr through pipes into a 3,000-line in-memory ring, and keeps
-  the last client's tail buffer (the one the crash page reads) and a health
-  ring. Nothing is written to disk until the user saves. `CORDIAL_NO_LOG_CAPTURE=1`
+  stdout and stderr through pipes, and keeps the last client's tail buffer
+  (the one the crash page reads) and a health ring. `CORDIAL_NO_LOG_CAPTURE=1`
   turns the tee off. A cost: the two streams stop being terminals, so GLib
   stops colouring its warnings.
+- **Amended 2026-12-21: the tee now writes to disk.** It first fed a
+  3,000-line in-memory ring and nothing reached the disk until the user saved,
+  which lost the run being reported whenever the user restarted Cordial after
+  a crash to report it. Each session now writes
+  `$XDG_STATE_HOME/cordial/logs/cordial-<YYYYMMDDTHHMMSS>.log` (mode 0600, the
+  last ten kept, rolled to `.log.1` past 16 MiB), and the archive carries the
+  last 2 MiB of this session's and the previous session's file. Every line is
+  stamped RFC 3339 with milliseconds and offset, and passed through
+  `Redactor::redact_line` before the write, without the learning pass, since a
+  file in the user's home is one they will attach without reading.
 - **Redaction happens at export, over all sources at once**, so an id first
   seen on the engine's join line is the same `<user-id-1>` everywhere. Rules
   are in the module header: session and chat lines, learned ids and names,

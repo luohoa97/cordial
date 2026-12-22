@@ -226,6 +226,27 @@ fn roblox_in(dir: &std::path::Path) -> String {
     }
 }
 
+/// Which runtime Play starts, and for Cordial (rosemary) the macOS build it
+/// would run. The `Roblox` row is the Android build whichever this says.
+fn runtime() -> String {
+    let config = crate::shell_config::load(&crate::shell_config::path());
+    runtime_from(
+        crate::launch::effective_runtime(config.game_runtime.as_deref()),
+        config.rosemary_build.as_deref(),
+        &cordial_update::store::macos_root(),
+    )
+}
+
+fn runtime_from(runtime: Option<&str>, pinned: Option<&str>, macos_root: &Path) -> String {
+    if runtime != Some("rosemary") {
+        return "Cordial (android)".into();
+    }
+    match cordial_update::mac::install::playable(macos_root, pinned) {
+        Some(build) => format!("Cordial (rosemary), macOS build {build}"),
+        None => "Cordial (rosemary), no macOS build kept".into(),
+    }
+}
+
 /// The Quest build, the OpenXR runtime "Play in VR" would use, and WiVRn's
 /// server when that is the runtime (ADR-053).
 fn vr() -> String {
@@ -263,6 +284,7 @@ pub fn report() -> String {
         // a public repository, never a path.
         ("Build", cordial_shell::version::origin().text()),
         ("Roblox", roblox()),
+        ("Runtime", runtime()),
         ("System", uname()),
         ("Distro", distro()),
         ("Session", session()),
@@ -306,8 +328,10 @@ mod tests {
         // literal that have to be remembered together: the literal was 6 when
         // a seventh row was added, and the failure it produced said nothing
         // about which row was new.
-        const LABELS: [&str; 10] =
-            ["Cordial", "Licence", "Install", "Build", "Roblox", "System", "Distro", "Session", "Graphics", "VR"];
+        const LABELS: [&str; 11] = [
+            "Cordial", "Licence", "Install", "Build", "Roblox", "Runtime", "System", "Distro", "Session",
+            "Graphics", "VR",
+        ];
         let text = report();
         for label in LABELS {
             let line = text
@@ -318,6 +342,22 @@ mod tests {
             assert!(!value.is_empty(), "{label} has no value in:\n{text}");
         }
         assert_eq!(text.lines().count(), LABELS.len(), "unexpected line count:\n{text}");
+    }
+
+    #[test]
+    fn the_runtime_row_names_the_macos_build_that_would_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert_eq!(runtime_from(None, None, root), "Cordial (android)");
+        assert_eq!(runtime_from(Some("rosemary"), None, root), "Cordial (rosemary), no macOS build kept");
+        let build = root.join("version-0123456789abcdef");
+        std::fs::create_dir_all(build.join("RobloxPlayer.app/Contents/MacOS")).unwrap();
+        std::fs::write(build.join("RobloxPlayer.app/Contents/MacOS/RobloxPlayer"), "").unwrap();
+        std::fs::write(build.join("verified"), "").unwrap();
+        assert_eq!(
+            runtime_from(Some("rosemary"), None, root),
+            "Cordial (rosemary), macOS build version-0123456789abcdef"
+        );
     }
 
     /// **Nothing here may carry a home directory.**

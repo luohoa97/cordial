@@ -217,11 +217,65 @@ pub fn hold(logs_dir: &Path) -> Outcome {
     let since = STARTED.get().copied().unwrap_or_else(|| SystemTime::now() - Duration::from_secs(120));
     let mut p = LogProbe::new(logs_dir, since);
     let outcome = wait(|| p.probe(), DEFAULT_TIMEOUT, FIND_LOG_FOR, || std::thread::sleep(TICK));
-    println!("  post gate: {}", describe(outcome));
+    tracing::info!(target: "startup", "post gate: {}", describe(outcome));
     if matches!(outcome, Outcome::Seen { .. }) {
         std::thread::sleep(settle());
     }
     outcome
+}
+
+/// How long a restored session gets to announce Home before it is treated as
+/// one that will not (it routed to `Landing`, say).
+const HOME_WITHIN: Duration = Duration::from_secs(2);
+
+/// How long to wait for `HOME_PAGE_INTERACTIVE` once Home is announced.
+/// `CORDIAL_POST_INTERACTIVE_MS` overrides it.
+const INTERACTIVE_WITHIN: Duration = Duration::from_secs(30);
+
+/// Whether the post should wait for the home page rather than the first render
+/// step (ADR-076).
+///
+/// Not when a link is waiting. The post restarts the engine's Lua app, and the
+/// link is published at the first sign-in, so a post held past that throws the
+/// join away and leaves the user on Home.
+pub fn waits_for_home(signed_in_at_start: bool, has_link: bool) -> bool {
+    signed_in_at_start && !has_link
+}
+
+/// Hold the calling thread until the home page is interactive, so the post does
+/// not land while a slow network still has startup HTTP outstanding (ADR-076).
+/// A session that does not announce Home falls back to [`hold`].
+///
+/// Call it from a thread that is not the pump.
+pub fn hold_for_home(logs_dir: &Path) {
+    use cordial_linker_sys::game_activity::{home_interactive, home_ready};
+    let until = |count: fn() -> u32, limit: Duration| {
+        wait(
+            || if count() == 0 { Probe::NotYet } else { Probe::Seen },
+            limit,
+            limit,
+            || std::thread::sleep(TICK),
+        )
+    };
+    if matches!(until(home_ready, HOME_WITHIN), Outcome::TimedOut { .. }) {
+        hold(logs_dir);
+        return;
+    }
+    let limit = std::env::var("CORDIAL_POST_INTERACTIVE_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map_or(INTERACTIVE_WITHIN, Duration::from_millis);
+    match until(home_interactive, limit) {
+        Outcome::TimedOut { waited } => tracing::info!(
+            target: "startup",
+            "post gate: the home page was not interactive after {} ms; posting anyway",
+            waited.as_millis()
+        ),
+        Outcome::Seen { waited } => {
+            tracing::info!(target: "startup", "post gate: home page interactive after {} ms; posting", waited.as_millis())
+        }
+        _ => tracing::info!(target: "startup", "post gate: the home page was already interactive; posting"),
+    }
 }
 
 fn settle() -> Duration {
@@ -250,6 +304,13 @@ pub fn describe(o: Outcome) -> String {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn a_waiting_link_keeps_the_early_post() {
+        assert!(waits_for_home(true, false));
+        assert!(!waits_for_home(true, true), "the post would restart the app under the join");
+        assert!(!waits_for_home(false, false));
+    }
 
     #[test]
     fn a_marker_cut_across_two_chunks_is_still_found() {

@@ -211,7 +211,7 @@ pub fn init_push(
             // the capability, and the author would go looking for the wrong
             // problem.
             Err(e) => {
-                println!("  plugin {plugin_id}: settings not delivered ({e})");
+                tracing::warn!(target: "plugins", "plugin {plugin_id}: settings not delivered ({e})");
                 None
             }
         },
@@ -233,7 +233,7 @@ pub fn init_push(
             match prefs.effective_for(plugin_id, fields) {
                 Ok(values) => Some(serde_json::to_value(values).unwrap_or_default()),
                 Err(e) => {
-                    println!("  plugin {plugin_id}: preferences not delivered ({e})");
+                    tracing::warn!(target: "plugins", "plugin {plugin_id}: preferences not delivered ({e})");
                     None
                 }
             }

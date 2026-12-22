@@ -213,6 +213,8 @@ pub fn init() -> Result<(), String> {
         }
     }
     gtk::gdk::set_allowed_backends("x11");
+    // See `host_window::adopt_user_locale_for_gtk`.
+    gtk::disable_setlocale();
     gtk::init().map_err(|e| format!("GTK would not initialise on X11: {e}"))?;
     let display = gtk::gdk::Display::default().ok_or("GTK has no default display")?;
     if display.type_().name() != "GdkX11Display" {
@@ -285,6 +287,7 @@ impl X11Editor {
         gtk::style_context_add_provider_for_display(&gdk_display, &background, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
 
         let window = gtk::Window::builder().decorated(false).title("Cordial text editor").build();
+        crate::host_window::disable_gtk_inspector(&window);
         window.add_css_class("cordial-x11-editor");
         window.set_child(Some(core.widget()));
         window.set_default_size(1, 1);
@@ -326,8 +329,9 @@ impl X11Editor {
             key_forward,
             scale: Cell::new(1),
         };
-        eprintln!(
-            "[x11-editor] ready: compositing {} ({}), engine window {engine:#x}",
+        tracing::debug!(
+            target: "input::text",
+            "X11 editor: ready: compositing {} ({}), engine window {engine:#x}",
             if composited { "on" } else { "off" },
             if composited { "the editor is transparent over the box" } else { "the editor is opaque over the box" },
         );
@@ -587,7 +591,7 @@ impl X11Editor {
                 let mut st = self.st.borrow_mut();
                 st.refocused += 1;
                 if st.refocused <= 3 {
-                    eprintln!("[x11-editor] took keyboard focus from {holder:#x} for the box");
+                    tracing::debug!(target: "input::text", "X11 editor: took keyboard focus from {holder:#x} for the box");
                 }
             } else {
                 // Somebody else's window has focus: the user left. Hide rather
@@ -636,7 +640,7 @@ impl X11Editor {
             was
         };
         if was {
-            eprintln!("[x11-editor] hidden: focus is not on the game window");
+            tracing::debug!(target: "input::text", "X11 editor: hidden: focus is not on the game window");
             self.hide(true);
         }
     }

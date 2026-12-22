@@ -45,9 +45,8 @@ use cordial_plugins::sign;
 use cordial_plugins::source::LocalFileSource;
 use cordial_plugins::unpack;
 
-use crate::audio_devices;
 use crate::install;
-use crate::shell_config::{self, AppearanceScheme, AudioInput, AudioOutput, ShellConfig, ThrottleWhen};
+use crate::shell_config::{self, AppearanceScheme, ShellConfig, ThrottleWhen};
 
 /// What a plugin asks for, and what this profile has actually given it.
 ///
@@ -210,12 +209,80 @@ fn add_appearance_groups(page: &adw::PreferencesPage, config: Rc<RefCell<ShellCo
         scheme.apply();
         config.borrow_mut().appearance = scheme;
         if let Err(e) = crate::shell_config::save(&config_path, &config.borrow()) {
-            eprintln!("shell: could not save {}: {e}", config_path.display());
+            tracing::warn!(target: "settings", "could not save {}: {e}", config_path.display());
         }
     });
 
     group.add(&row);
     page.add(&group);
+
+    // ---- which runtime Play starts (ADR-066) --------------------------------
+    //
+    // Listed only when Cordial (rosemary) can actually be launched: its runtime
+    // next to the shell and a Rosemary on PATH or in CORDIAL_ROSEMARY. A row that
+    // offered a runtime Play would then refuse is worse than no row. The stored
+    // value is applied at the next Play, and anything unknown falls back to Android.
+    let rosemary_unavailable = crate::launch::rosemary_unavailable_reason();
+    if crate::launch::rosemary_launchable() || rosemary_unavailable.is_some() || cordial_shell::vr::HOST_SUPPORTED {
+        let runtime_group = adw::PreferencesGroup::builder().title("Runtime").build();
+        // (stored value, label), in combo order. Android is stored as nothing.
+        // A runtime is listed only when it can run here.
+        let mut choices: Vec<(Option<&'static str>, &'static str)> = vec![(None, "Cordial (android)")];
+        if crate::launch::rosemary_launchable() {
+            choices.push((Some("rosemary"), "Cordial (rosemary, experimental)"));
+        }
+        if cordial_shell::vr::HOST_SUPPORTED {
+            choices.push((Some(crate::runtime_versions::ANDROID_VR_ID), "Cordial (android VR)"));
+        }
+        let runtime_model = gtk::StringList::new(&choices.iter().map(|(_, label)| *label).collect::<Vec<_>>());
+        let stored = config_for_bar.borrow().game_runtime.clone();
+        let selected = choices.iter().position(|(value, _)| *value == stored.as_deref()).unwrap_or(0) as u32;
+        // What Cordial (rosemary) does not do yet, said where the choice is made
+        // rather than row by row: the runtime declares every live setting
+        // unsupported (ADR-066), so a row left unlabelled would save a value
+        // and change nothing, which is a stub that reports success.
+        const APPLIES_NEXT_PLAY: &str = "Applies the next time you press Play.";
+        const ROSEMARY_LIMITS: &str = "Experimental, and off unless you choose it. Applies the next time you press Play. Settings Cordial (rosemary) cannot use yet are greyed out below with the reason. MangoHUD, shaders, plugins and quit when you leave a game apply to it.";
+        const VR_NOTE: &str = "Play starts Roblox's Quest build in an OpenXR session. Import the build on the Version page first. Text entry, haptics and leaving a game are not finished; use an alt account.";
+        let subtitle_for = |value: Option<&str>| match value {
+            Some("rosemary") => ROSEMARY_LIMITS,
+            Some(_) => VR_NOTE,
+            None => APPLIES_NEXT_PLAY,
+        };
+        let runtime_row = adw::ComboRow::builder()
+            .title("Game runtime")
+            .subtitle(subtitle_for(choices.get(selected as usize).and_then(|c| c.0)))
+            .model(&runtime_model)
+            .selected(selected)
+            .build();
+        runtime_row.set_subtitle_lines(6);
+        {
+            let config = config_for_bar.clone();
+            let config_path = config_path_for_bar.clone();
+            runtime_row.connect_selected_notify(move |row| {
+                let value = choices.get(row.selected() as usize).and_then(|c| c.0);
+                row.set_subtitle(subtitle_for(value));
+                if let Some(dialog) = row.ancestor(adw::PreferencesDialog::static_type()) {
+                    apply_runtime_support(&dialog, value);
+                }
+                config.borrow_mut().game_runtime = value.map(str::to_string);
+                if let Err(e) = crate::shell_config::save(&config_path, &config.borrow()) {
+                    tracing::warn!(target: "settings", "could not save the runtime choice: {e}");
+                }
+            });
+        }
+        runtime_group.add(&runtime_row);
+        // Listed but not selectable: a runtime that is missing for a reason
+        // the user can do nothing about is said so, rather than left out and
+        // asked about in Discord. The combo cannot grey one entry, so it is a
+        // row of its own.
+        if let Some(reason) = &rosemary_unavailable {
+            runtime_group.add(
+                &adw::ActionRow::builder().title("Cordial (rosemary, experimental)").subtitle(reason.as_str()).sensitive(false).build(),
+            );
+        }
+        page.add(&runtime_group);
+    }
 
     // ---- the game window's chrome ------------------------------------------
     //
@@ -239,13 +306,13 @@ fn add_appearance_groups(page: &adw::PreferencesPage, config: Rc<RefCell<ShellCo
             // unlike a switch, a combo that snapped back would hide which value
             // is actually stored. Saying so is the honest half.
             if let Err(e) = crate::shell_config::save(&config_path, &config.borrow()) {
-                eprintln!("shell: could not save the title bar choice: {e}");
+                tracing::warn!(target: "settings", "could not save the title bar choice: {e}");
             }
         });
     }
     bar_row.set_subtitle("Hidden removes the title bar without fullscreen.");
     bar_row.add_suffix(&detail(
-        "Hidden also removes the window controls. Use your desktop's window shortcuts to move or close the game.",
+        "Hidden also removes the window controls. Use your desktop's window shortcuts to move or close the game. Where your desktop draws the title bar, as KDE Plasma does, Compact is the same as Default.",
     ));
     window_group.add(&bar_row);
     page.add(&window_group);
@@ -338,7 +405,7 @@ fn detail(text: &str) -> gtk::MenuButton {
 /// launch later and blames the launch.
 pub fn persist(config: &Rc<RefCell<ShellConfig>>, path: &Rc<PathBuf>) {
     if let Err(e) = shell_config::save(path, &config.borrow()) {
-        eprintln!("shell: could not save {}: {e}", path.display());
+        tracing::warn!(target: "settings", "could not save {}: {e}", path.display());
     }
 }
 
@@ -381,7 +448,7 @@ fn build_subtitle(latest: Option<&cordial_update::store::Entry>, overridden: boo
 /// and forgotten. **Import from Sober is offered only when Sober's directory
 /// holds a build the store does not**, and nothing on the page says Cordial
 /// depends on Sober.
-fn build_build_row(
+pub(crate) fn build_build_row(
     window: &gtk::Window,
     on_changed: Rc<dyn Fn()>,
 ) -> (Vec<adw::ActionRow>, Rc<crate::download_progress::Meter>) {
@@ -436,7 +503,16 @@ fn build_build_row(
             let blocked = install::updates_blocked().is_some();
             download.set_sensitive(!blocked);
             import_file.set_sensitive(!blocked);
-            sober_row.set_visible(cordial_update::provider::import::sober_offer(&entries).is_some());
+            // Off the GTK thread, hidden until it answers: `sober_offer` streams
+            // Sober's 116 MB engine past a version scanner, which blocked
+            // opening Settings for about half a second whenever Sober is
+            // installed (about 0.4 ms when it is not).
+            sober_row.set_visible(false);
+            let sober_row = sober_row.clone();
+            crate::updater::on_worker(
+                || cordial_update::provider::import::sober_offer(&cordial_update::store::list()).is_some(),
+                move |offered| sober_row.set_visible(offered),
+            );
             import_sober.set_sensitive(!blocked);
             // The list of what is kept changes when this row's answer does.
             on_changed();
@@ -601,6 +677,7 @@ fn build_roblox_page(
     parent: &impl IsA<gtk::Window>,
     config: Rc<RefCell<ShellConfig>>,
 ) -> adw::PreferencesPage {
+    let _ = parent;
     let page =
         adw::PreferencesPage::builder()
             .title("Roblox")
@@ -608,31 +685,9 @@ fn build_roblox_page(
             .icon_name("applications-games-symbolic")
             .build();
 
-    let group = adw::PreferencesGroup::builder()
-        .title("Roblox build")
-        // Kept, shortened, because it is the one thing on this page a user
-        // cannot work out from the controls: that leaving both empty is a
-        // working state rather than an unfinished one. The "and never will"
-        // half was the project talking about itself.
-        .description("Cordial downloads Roblox and keeps its own copy.")
-        .build();
-
-    let (store_group, redraw_store) = crate::roblox_store::build_group(parent.as_ref());
-    let (build_rows, meter) = build_build_row(parent.as_ref(), redraw_store);
-    for row in &build_rows {
-        group.add(row);
-    }
-    group.add(meter.widget());
-
-    // **There is no "Engine directory" row, and that is a removal rather than
-    // an omission.** It was a second path to choose, beside the APK, for a file
-    // Cordial extracts from that APK itself into its own cache and keeps in
-    // step with it. Nobody needed to choose it, and a chosen one was used
-    // as it stood and never compared with the APK.
-    page.add(&group);
-    // What is kept, where each came from, who uses it. Redrawn by the row above
-    // whenever a download or an import lands.
-    page.add(&store_group);
+    // The build rows (download, import from a file, import from Sober) and the
+    // list of builds live on the Version page now, inside the Cordial (android)
+    // row, so there is one place for everything about a build.
 
     // The update settings were a group on this page, on the argument that they
     // govern the build the two rows above point at. They are a page of their own
@@ -884,11 +939,82 @@ fn build_session_group(
     group
 }
 
+/// "Launch command" -- a program to start the client behind and extra
+/// environment variables (issue #259). Text rows that save on Enter or the apply
+/// button, and only when the text passes `launch_wrapper`'s rules, so the file
+/// never holds something the next Play would refuse. Applies to every runtime
+/// (ADR-071); the group description says what will actually be started.
+fn build_launch_command_group(
+    config: Rc<RefCell<ShellConfig>>,
+    config_path: Rc<PathBuf>,
+) -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::builder().title("Launch command").build();
+    let wrapper = adw::EntryRow::builder()
+        .title("Launch wrapper, for example prime-run or gamemoderun")
+        .text(config.borrow().launch_wrapper.as_str())
+        .show_apply_button(true)
+        .build();
+    let env = adw::EntryRow::builder()
+        .title("Environment variables, NAME=value separated by spaces")
+        .text(config.borrow().launch_env.as_str())
+        .show_apply_button(true)
+        .build();
+    group.add(&wrapper);
+    group.add(&env);
+
+    // What Play would start with the text as it is now, or why it would refuse.
+    // GameMode is already requested by the client itself, so it needs no wrapper.
+    let describe = |wrapper_text: &str, env_text: &str| -> Result<String, String> {
+        let extras = crate::launch_wrapper::resolve(&ShellConfig {
+            launch_wrapper: wrapper_text.to_string(),
+            launch_env: env_text.to_string(),
+            ..ShellConfig::default()
+        })?;
+        let vars: String = extras.env.iter().map(|(k, _)| format!("{k}=… ")).collect();
+        Ok(format!("Will run: {vars}{}cordial-run … {NEXT_LAUNCH}", extras.prefix()))
+    };
+    let show = {
+        let group = group.downgrade();
+        move |result: &Result<String, String>| {
+            if let Some(group) = group.upgrade() {
+                group.set_description(Some(&glib::markup_escape_text(match result {
+                    Ok(t) | Err(t) => t,
+                })));
+            }
+        }
+    };
+    show(&describe(&config.borrow().launch_wrapper, &config.borrow().launch_env));
+
+    let save = Rc::new(move |config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>, wrapper: &adw::EntryRow, env: &adw::EntryRow| {
+        let (w, e) = (wrapper.text().trim().to_string(), env.text().trim().to_string());
+        let result = describe(&w, &e);
+        show(&result);
+        for row in [wrapper, env] {
+            if result.is_err() { row.add_css_class("error") } else { row.remove_css_class("error") }
+        }
+        if result.is_ok() {
+            {
+                let mut c = config.borrow_mut();
+                c.launch_wrapper = w;
+                c.launch_env = e;
+            }
+            persist(config, config_path);
+        }
+    });
+    for row in [&wrapper, &env] {
+        let (config, config_path, save, wrapper, env) =
+            (config.clone(), config_path.clone(), save.clone(), wrapper.clone(), env.clone());
+        // `apply` is the button that appears once the text changed, and Enter.
+        row.connect_apply(move |_| save(&config, &config_path, &wrapper, &env));
+    }
+    group
+}
+
 fn build_performance_group(
     config: Rc<RefCell<ShellConfig>>,
     config_path: Rc<PathBuf>,
 ) -> adw::PreferencesGroup {
-    // No group description here or on Audio below: Graphics, the first group
+    // No group description here: Graphics, the first group
     // on this same page, already says "takes effect the next time you press
     // Roblox", and this page has no search (search_enabled(false)), so every
     // reader meets that sentence before reaching this one. Saying it a third
@@ -1097,169 +1223,6 @@ fn build_performance_group(
     group.add(&vkbasalt);
 
     group
-}
-
-/// The entries an output picker should show, and which one is selected.
-///
-/// Split out from the widget so the awkward case can be checked without a
-/// window: **a device that has gone away must keep its row**. Somebody who
-/// chose their USB headset and then unplugged it must not open settings, see
-/// "System default" selected, close it again, and have quietly lost the
-/// choice — which is what a naive "look the name up in the live list" would
-/// do. So a stored name the session no longer has is appended as its own
-/// entry, labelled as not connected, and selected.
-///
-/// Returns the labels in row order and the `node.name` behind each row after
-/// the leading "System default", which is what `AudioOutput::index_in` and
-/// `AudioOutput::from_index` are indexed against.
-fn output_picker_rows(
-    sinks: &[audio_devices::Sink],
-    chosen: &AudioOutput,
-) -> (Vec<String>, Vec<String>) {
-    let mut labels = vec!["System default".to_string()];
-    let mut names = Vec::with_capacity(sinks.len());
-    for sink in sinks {
-        labels.push(audio_devices::row_label(sink));
-        names.push(sink.node_name.clone());
-    }
-
-    if !chosen.is_system_default() && !names.iter().any(|n| n == chosen.0.trim()) {
-        // Named by its `node.name` rather than by a remembered description,
-        // because no description was ever stored -- see `AudioOutput`, which
-        // explains why storing one would have been the wrong thing to persist.
-        // A routing name is not pretty, and it is the true answer to "which
-        // device did I pick?" when the device is not there to say.
-        labels.push(format!("{} (not connected)", chosen.0.trim()));
-        names.push(chosen.0.trim().to_string());
-    }
-    (labels, names)
-}
-
-/// "Audio" — which output Roblox plays through.
-fn build_audio_group(
-    config: Rc<RefCell<ShellConfig>>,
-    config_path: Rc<PathBuf>,
-) -> adw::PreferencesGroup {
-    // No description: the Graphics group is first on the General page this
-    // group is added to, and it already carries "takes effect the next time
-    // you press Roblox" -- with no search on this dialog
-    // (search_enabled(false)), every reader meets that sentence before this
-    // group, so repeating it here is the boilerplate the Appearance group's
-    // own history argues against.
-    let group = adw::PreferencesGroup::builder().title("Audio").build();
-
-    let sinks = audio_devices::sinks();
-    let chosen = config.borrow().audio_output.clone();
-    let (labels, names) = output_picker_rows(&sinks, &chosen);
-
-    // Nothing to choose between, and the reason is not the user's fault. An
-    // empty list means no PipeWire session was reachable, which is the same
-    // condition under which Roblox gets no audio at all -- so the row says
-    // that rather than offering a menu with one entry that would not work
-    // either.
-    if sinks.is_empty() {
-        let row = adw::ActionRow::builder()
-            .title("Output device")
-            // Insensitive, so this cannot move behind a `detail` button and is
-            // shortened in place instead. The half that is kept is the one
-            // that redirects: the problem is not this setting.
-            .subtitle("No PipeWire devices found, so Roblox has nowhere to send sound either.")
-            .sensitive(false)
-            .build();
-        row.set_subtitle_lines(2);
-        group.add(&row);
-        return group;
-    }
-
-    let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
-    let model = gtk::StringList::new(&label_refs);
-    let row = adw::ComboRow::builder()
-        .title("Output device")
-        // The half that is misleading if omitted, twice over. First: this is
-        // Cordial's routing, not Roblox's own device list -- the in-game
-        // picker is FMOD's and cannot be filled from here (see `AudioOutput`).
-        // Second: "System default" is a standing instruction rather than a
-        // snapshot, so somebody who switches their desktop's default while
-        // playing will find the game follows, which is what they want and not
-        // what a picker usually implies.
-        .subtitle("Where Roblox's sound goes. Nothing else on the desktop moves with it.")
-        .model(&model)
-        .selected(chosen.index_in(&names))
-        .build();
-    row.set_subtitle_lines(2);
-    row.add_suffix(&detail(
-        "System default is a standing instruction rather than a snapshot: change your \
-         desktop's default while playing and the game follows.\n\nThis is Cordial's \
-         routing, not Roblox's own device list. The in-game picker belongs to the \
-         engine's audio library and cannot be filled from here.",
-    ));
-
-    {
-        let config = config.clone();
-        let config_path = config_path.clone();
-        // Moved into the closure: the model outlives this function and the row
-        // is indexed against exactly the list it was built from, including the
-        // "not connected" entry. Re-reading the live sinks on selection would
-        // reindex against a different list.
-        let names = names.clone();
-        row.connect_selected_notify(move |row| {
-            config.borrow_mut().audio_output = AudioOutput::from_index(row.selected(), &names);
-            persist(&config, &config_path);
-        });
-    }
-    group.add(&row);
-    group.add(&build_microphone_row(config, config_path));
-    group
-}
-
-/// The Microphone row beside the output one: which input Roblox's voice chat
-/// records from. The rows, the stored form and the "not connected" rule are the
-/// output picker's, through [`output_picker_rows`] and `AudioInput`, so the two
-/// cannot disagree about what a missing device looks like.
-///
-/// **Listing the microphones opens none.** `audio_devices::sources` walks the
-/// registry and nothing else, which `audio_devices.rs` pins with a test, so
-/// opening Settings does not light the desktop's recording indicator.
-fn build_microphone_row(
-    config: Rc<RefCell<ShellConfig>>,
-    config_path: Rc<PathBuf>,
-) -> gtk::Widget {
-    let sources = audio_devices::sources();
-    let chosen = config.borrow().audio_input.clone();
-    let (labels, names) = output_picker_rows(&sources, &chosen);
-
-    if sources.is_empty() {
-        let row = adw::ActionRow::builder()
-            .title("Microphone")
-            .subtitle("No microphones found.")
-            .sensitive(false)
-            .build();
-        return row.upcast();
-    }
-
-    let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
-    let model = gtk::StringList::new(&label_refs);
-    let row = adw::ComboRow::builder()
-        .title("Microphone")
-        .subtitle("Where Roblox's voice chat records from. Choosing one does not turn it on.")
-        .model(&model)
-        .selected(chosen.index_in(&names))
-        .build();
-    row.set_subtitle_lines(2);
-    row.add_suffix(&detail(
-        "The microphone is opened only while Roblox is recording, and closed again when it \
-         stops. Choosing a device here does not open it.\n\nSystem default follows your \
-         desktop's default microphone. This is Cordial's routing, not Roblox's own device \
-         list. A change takes effect straight away if you are already in voice chat.",
-    ));
-    {
-        let names = names.clone();
-        row.connect_selected_notify(move |row| {
-            config.borrow_mut().audio_input = AudioInput::from_index(row.selected(), &names);
-            persist(&config, &config_path);
-        });
-    }
-    row.upcast()
 }
 
 /// "General" — ordinary client settings.
@@ -1488,56 +1451,6 @@ fn build_general_page(
     }
     group.add(&present);
 
-    // Order has to match FrameRateLimit::index/from_index, so the model is
-    // built from `ALL` rather than listed a second time.
-    //
-    // Display refresh first and the default: on a 60 Hz output it sets nothing,
-    // and above 60 it holds the engine's target at the display's rate (it did
-    // not follow the display by itself). There is no recommendation to put
-    // first -- nothing on this project's hardware has measured a cap above 60,
-    // because the only output it has measured on is a 60 Hz one.
-    let frame_rate_labels: Vec<&str> =
-        crate::shell_config::FrameRateLimit::ALL.iter().map(|c| c.row_label()).collect();
-    let frame_rate_model = gtk::StringList::new(&frame_rate_labels);
-    let frame_rate = adw::ComboRow::builder()
-        .title("Frame rate limit")
-        // What a user can act on: what it does and the caveat that would
-        // otherwise read as the setting not working. Applies to a running game
-        // (ADR-044), so it carries no "next launch" note. The mechanics -- the
-        // flag, and putting it back after the engine's own settings refresh --
-        // are in `cordial_runtime::flag_reapply`.
-        .subtitle(
-            "Holds the engine's frame cap at this value. A value above your display's refresh \
-             needs a monitor that fast. Display refresh follows your monitor's rate. Going back to \
-             it can take up to two minutes.",
-        )
-        .model(&frame_rate_model)
-        .selected(config.borrow().frame_rate_limit.index())
-        .build();
-    frame_rate.set_subtitle_lines(3);
-    frame_rate.add_suffix(&detail(
-        "This is a different lever from Frame pacing above: Frame pacing decides whether a \
-         finished frame waits for your display's refresh, and this decides how fast the engine \
-         tries to produce one in the first place. Frame pacing on FIFO still queues each present \
-         against the display clock, so raising this alone will not get past your panel's rate.\n\n\
-         Roblox's own client refetches its settings about every two minutes and puts its own \
-         value back. Cordial hands the engine your choice again right after each refresh, so \
-         the limit holds for the whole session. Changing the row applies to a game that is \
-         already running. Picking another cap takes effect at once; going back to Display \
-         refresh waits for the next of those refreshes, because the engine does not unset a \
-         flag that Roblox's settings leave out.",
-    ));
-    {
-        let config = config.clone();
-        let config_path = config_path.clone();
-        frame_rate.connect_selected_notify(move |row| {
-            config.borrow_mut().frame_rate_limit =
-                crate::shell_config::FrameRateLimit::from_index(row.selected());
-            persist(&config, &config_path);
-        });
-    }
-    group.add(&frame_rate);
-
     // A switch rather than a combo, because it is one question with two
     // answers, and it lives beside Frame pacing rather than under Performance
     // because it decides what Cordial tells the engine about the machine --
@@ -1573,52 +1486,10 @@ fn build_general_page(
     }
     group.add(&gamepad);
 
-    // Two switches, because the sound is a separate decision. The first records
-    // every session from its first frame; F9 in the game window starts and stops
-    // a recording whether or not it is on. Both are read at launch.
-    let record = adw::SwitchRow::builder()
-        .title("Record gameplay")
-        .subtitle("Saves each session as a video. F9 in the game starts and stops one at any time.")
-        .active(config.borrow().record_session)
-        .build();
-    record.set_subtitle_lines(2);
-    record.add_suffix(&detail(
-        "Needs ffmpeg. Files go to Videos/Cordial, or to the profile's recordings \
-         folder inside the Flatpak, which cannot see Videos.\n\nThe engine's own \
-         Record Video button does nothing on Android, so this reads the frames \
-         Cordial presents. It costs a few milliseconds per captured frame.\n\n\
-         F9 in the game window starts and stops a recording, and the window \
-         title shows REC while one runs. CORDIAL_RECORD_KEY changes the key, or \
-         turns it off with the value off.",
-    ));
-    {
-        let config = config.clone();
-        let config_path = config_path.clone();
-        record.connect_active_notify(move |row| {
-            config.borrow_mut().record_session = row.is_active();
-            persist(&config, &config_path);
-        });
-    }
-    group.add(&record);
-    let record_audio = adw::SwitchRow::builder()
-        .title("Record sound too")
-        .subtitle("The game's own sound. Other programs are not recorded.")
-        .active(config.borrow().record_audio)
-        .build();
-    {
-        let config = config.clone();
-        let config_path = config_path.clone();
-        record_audio.connect_active_notify(move |row| {
-            config.borrow_mut().record_audio = row.is_active();
-            persist(&config, &config_path);
-        });
-    }
-    group.add(&record_audio);
-
     page.add(&group);
-    page.add(&build_audio_group(config.clone(), config_path.clone()));
     page.add(&build_performance_group(config.clone(), config_path.clone()));
-    page.add(&build_session_group(config, config_path));
+    page.add(&build_session_group(config.clone(), config_path.clone()));
+    page.add(&build_launch_command_group(config, config_path));
     page
 }
 
@@ -1920,7 +1791,7 @@ fn build_plugin_row(
                 if response == "remove" {
                     match unpack::uninstall(&root, &id) {
                         Ok(()) => group.remove(&expander),
-                        Err(e) => eprintln!("shell: could not remove plugin {id}: {e}"),
+                        Err(e) => tracing::warn!(target: "plugins", "could not remove plugin {id}: {e}"),
                     }
                     // After the files, and only if asked. Ordered this way so a
                     // failure to delete the plugin does not silently take the
@@ -1929,7 +1800,7 @@ fn build_plugin_row(
                     if also_delete.as_ref().is_some_and(|c| c.is_active()) {
                         if let Some(dir) = profile_for_forget.as_ref() {
                             if let Err(e) = plugin_data::forget(dir, &id) {
-                                eprintln!("shell: could not delete {id}'s saved data: {e}");
+                                tracing::warn!(target: "plugins", "could not delete {id}'s saved data: {e}");
                             }
                         }
                     }
@@ -1963,7 +1834,7 @@ fn build_plugin_row(
                     // to what is actually on disk: a switch that stays where
                     // the user left it while the file says otherwise is a lie
                     // the user has no way to see.
-                    eprintln!("shell: could not record that {id} is {}: {e}", if on { "on" } else { "off" });
+                    tracing::warn!(target: "plugins", "could not record that {id} is {}: {e}", if on { "on" } else { "off" });
                     row.set_active(!on);
                     return;
                 }
@@ -2006,7 +1877,7 @@ fn build_plugin_row(
             cap_row.connect_active_notify(move |row| {
                 let on = row.is_active();
                 if let Err(e) = grants::set(&grants::path_in(&dir), &id, cap, on) {
-                    eprintln!("shell: could not record {id}'s {} grant: {e}", cap.name());
+                    tracing::warn!(target: "plugins", "could not record {id}'s {} grant: {e}", cap.name());
                     row.set_active(!on);
                     return;
                 }
@@ -2020,7 +1891,7 @@ fn build_plugin_row(
                     // subtitle text is a cosmetic miss, not a reason to
                     // refuse a grant that was otherwise recorded correctly.
                     if let Err(e) = denials::clear(&denials::path_in(&dir), &id, cap) {
-                        eprintln!("shell: could not clear {id}'s recorded {} denial: {e}", cap.name());
+                        tracing::warn!(target: "plugins", "could not clear {id}'s recorded {} denial: {e}", cap.name());
                     }
                     row.set_subtitle(&capability_row_subtitle(cap, false));
                 }
@@ -2199,10 +2070,10 @@ impl BuiltinConsent {
             due.iter().map(|(i, _)| entries[*i].plugin.manifest.id.as_str()).collect();
         for id in &ids {
             if let Err(e) = consent::mark_asked(&seen_path, id) {
-                eprintln!("shell: could not record that {id} has been asked about: {e}");
+                tracing::warn!(target: "plugins", "could not record that {id} has been asked about: {e}");
             }
         }
-        println!("  shell: consent dialog presented for built-ins {ids:?}");
+        tracing::debug!(target: "plugins", "consent dialog presented for built-ins {ids:?}");
 
         state.showing.set(true);
         let indices: Vec<usize> = due.iter().map(|(i, _)| *i).collect();
@@ -2403,8 +2274,9 @@ fn build_install_group(
                                         let path = grants::path_in(profile_dir);
                                         for cap in &requested {
                                             if let Err(e) = grants::set(&path, &id, *cap, true) {
-                                                eprintln!(
-                                                    "shell: could not record {id}'s {} grant: {e}",
+                                                tracing::warn!(
+                                                    target: "plugins",
+                                                    "could not record {id}'s {} grant: {e}",
                                                     cap.name()
                                                 );
                                             }
@@ -2526,7 +2398,7 @@ fn park_new_plugin_disabled(profile_dir: Option<&PathBuf>, plugin: &Plugin) {
     }
     let Some(profile_dir) = profile_dir else { return };
     if let Err(e) = enablement::set_enabled(profile_dir, &plugin.manifest.id, false) {
-        eprintln!("shell: could not park {} as disabled: {e}", plugin.manifest.id);
+        tracing::warn!(target: "plugins", "could not park {} as disabled: {e}", plugin.manifest.id);
     }
 }
 
@@ -2651,8 +2523,9 @@ fn build_marketplace_entry_row(
                         for step in &plan.steps {
                             for cap in &step.capabilities {
                                 if let Err(e) = grants::set(&grants_path, &step.id, *cap, true) {
-                                    eprintln!(
-                                        "shell: could not record {}'s {} grant: {e}",
+                                    tracing::warn!(
+                                        target: "plugins",
+                                        "could not record {}'s {} grant: {e}",
                                         step.id,
                                         cap.name()
                                     );
@@ -2693,7 +2566,7 @@ fn build_marketplace_entry_row(
                                 button.set_label("Installed");
                             }
                             Err(e) => {
-                                eprintln!("shell: marketplace install of {entry_id} failed: {e}");
+                                tracing::warn!(target: "plugins", "marketplace install of {entry_id} failed: {e}");
                                 row_for_status.set_subtitle(&format!("Install failed: {e}"));
                             }
                         }
@@ -2974,7 +2847,7 @@ fn build_plugins_page(
     //
     // **Shown only when it is missing**, because a row that is always there
     // asking you to download something is noise on every other machine. Arch
-    // packages `deno` and Cordial depends on it there; Fedora and Debian have
+    // packages `deno`, as an optional dependency of Cordial; Fedora and Debian have
     // no such package, and inside the Flatpak there is no host to install one
     // on at all -- so for most installs this row is the only route a plugin
     // has to ever run. See `cordial_update::deno`.
@@ -3140,7 +3013,7 @@ fn build_plugins_page(
                     // per-plugin switch takes: a switch resting somewhere the
                     // file disagrees with is a lie the user cannot see. The
                     // groups follow the switch, so they are put back with it.
-                    eprintln!("shell: could not record that plugins are {}: {e}", if on { "on" } else { "off" });
+                    tracing::warn!(target: "plugins", "could not record that plugins are {}: {e}", if on { "on" } else { "off" });
                     row.set_active(!on);
                 }
             }
@@ -3421,7 +3294,7 @@ fn confirm_remove_dev_folder(
                         // disappears while `shell.json` still lists the folder
                         // would come back next launch with no explanation.
                         config.borrow_mut().unpacked_plugins = previous;
-                        eprintln!("shell: could not save {}: {e}", config_path.display());
+                        tracing::warn!(target: "settings", "could not save {}: {e}", config_path.display());
                         let failed = adw::AlertDialog::builder()
                             .heading("Could not remove it")
                             .body(format!("Cordial could not save its settings: {e}"))
@@ -3481,6 +3354,57 @@ fn add_get_plugins_groups(
 pub(crate) const CONTENT_WIDTH: i32 = 640;
 pub(crate) const CONTENT_HEIGHT: i32 = 720;
 
+/// Settings Cordial (rosemary) cannot honour yet, by the row's title, with the
+/// reason shown under it. A row is listed only when it is read at the point it
+/// would have to act: a setting the launcher applies for every runtime
+/// (MangoHUD, shaders, quit when you leave, plugins) is not here. Why: ADR-071.
+const ROSEMARY_UNSUPPORTED: &[(&str, &str)] = &[
+    ("Title bar", "Cordial (rosemary) draws its own window."),
+    ("Renderer", "Cordial (rosemary) translates Metal itself, so there is no backend to choose."),
+    ("Graphics optimisation", "Tunes the Android phone build."),
+    ("Frame pacing", "Handled inside Rosemary."),
+    ("Frame rate limit", "Not passed to the macOS client yet."),
+    ("Controllers", "Rosemary passes every connected controller to Roblox itself; this switch is for the Android client's experimental support."),
+    ("Forward browser sign-in tickets to the engine", "Rosemary takes the plain link."),
+];
+
+/// Grey out, or restore, the rows in `ROSEMARY_UNSUPPORTED` under `root`,
+/// according to the runtime stored in `game_runtime`.
+fn apply_runtime_support(root: &gtk::Widget, runtime: Option<&str>) {
+    let rosemary = runtime == Some("rosemary");
+    let mut next = root.first_child();
+    while let Some(widget) = next {
+        apply_runtime_support(&widget, runtime);
+        if let Some(row) = widget.downcast_ref::<adw::ActionRow>() {
+            let title = row.title();
+            if let Some((_, reason)) = ROSEMARY_UNSUPPORTED.iter().find(|(t, _)| *t == title.as_str()) {
+                // The original subtitle is kept on the row so switching back
+                // restores it exactly.
+                const KEY: &str = "cordial-original-subtitle";
+                let original: String = unsafe {
+                    match row.data::<String>(KEY) {
+                        Some(p) => p.as_ref().clone(),
+                        None => {
+                            let now = row.subtitle().map(|s| s.to_string()).unwrap_or_default();
+                            row.set_data(KEY, now.clone());
+                            now
+                        }
+                    }
+                };
+                if rosemary {
+                    row.set_sensitive(false);
+                    row.set_subtitle_lines(0);
+                    row.set_subtitle(&format!("{reason} {original}").trim().to_string());
+                } else {
+                    row.set_sensitive(true);
+                    row.set_subtitle(&original);
+                }
+            }
+        }
+        next = widget.next_sibling();
+    }
+}
+
 /// Builds the settings dialog: Roblox, Updates, Version, General, Plugins, FastFlags, one
 /// `AdwPreferencesPage` each.
 ///
@@ -3499,6 +3423,7 @@ pub fn build_preferences_window(
     config: Rc<RefCell<ShellConfig>>,
     config_path: Rc<PathBuf>,
 ) -> adw::PreferencesDialog {
+    let runtime_at_open = crate::launch::effective_runtime(config.borrow().game_runtime.as_deref()).map(str::to_string);
     let window = adw::PreferencesDialog::builder()
         .title("Settings")
         .search_enabled(false)
@@ -3514,7 +3439,7 @@ pub fn build_preferences_window(
     window.add(&crate::updater::build_update_page(config.clone(), config_path.clone()));
     // Beside Updates, because the question it answers -- which build, and can I
     // go back -- is the one somebody an update just broke arrives with.
-    window.add(&crate::roblox_versions::build_version_page(config.clone()));
+    window.add(&crate::roblox_versions::build_version_page(parent.as_ref(), config.clone(), (*config_path).clone()));
     // Only where the Quest build can run, after the pages about the phone
     // build: VR is a second way to play, not a setting of the first (ADR-053).
     if cordial_shell::vr::HOST_SUPPORTED {
@@ -3534,6 +3459,9 @@ pub fn build_preferences_window(
     add_developer_group(parent, &window, config, config_path, &plugins, &installed, &master);
     window.add(&plugins);
     window.add(&build_fastflags_page(config_for_flags, &window));
+    // Rows the chosen runtime cannot honour are greyed with a reason, never
+    // left to save a value that changes nothing (ADR-071).
+    apply_runtime_support(window.upcast_ref::<gtk::Widget>(), runtime_at_open.as_deref());
 
     window
 }
@@ -4027,80 +3955,6 @@ mod tests {
 
     fn granted(names: &[&str]) -> BTreeSet<Capability> {
         names.iter().map(|n| Capability::parse(n).expect("a real capability name")).collect()
-    }
-
-    fn sink(node_name: &str, description: &str, is_default: bool) -> audio_devices::Sink {
-        audio_devices::Sink {
-            node_name: node_name.into(),
-            description: description.into(),
-            is_default,
-        }
-    }
-
-    fn two_sinks() -> Vec<audio_devices::Sink> {
-        vec![
-            sink("alsa_output.pci-0000_00_1f.3.analog-stereo", "Built-in Audio", true),
-            sink("alsa_output.usb-Generic_USB_Audio-00.analog-stereo", "USB Headset", false),
-        ]
-    }
-
-    #[test]
-    fn the_picker_leads_with_system_default_and_marks_which_device_that_is() {
-        let (labels, names) = output_picker_rows(&two_sinks(), &AudioOutput::default());
-        assert_eq!(labels[0], "System default");
-        // Both readable at once: the standing instruction, and where it
-        // currently points. A picker that showed only the first makes somebody
-        // guess where their sound is going.
-        assert_eq!(labels[1], "Built-in Audio (current system default)");
-        assert_eq!(labels[2], "USB Headset");
-        assert_eq!(names.len(), 2, "the leading entry is not a device and has no name");
-        assert_eq!(AudioOutput::default().index_in(&names), 0);
-    }
-
-    #[test]
-    fn a_chosen_device_that_is_present_selects_its_own_row() {
-        let sinks = two_sinks();
-        let chosen = AudioOutput("alsa_output.usb-Generic_USB_Audio-00.analog-stereo".into());
-        let (labels, names) = output_picker_rows(&sinks, &chosen);
-        assert_eq!(labels.len(), 3, "nothing extra is added for a device that is here");
-        assert_eq!(chosen.index_in(&names), 2);
-    }
-
-    #[test]
-    fn a_chosen_device_that_has_been_unplugged_keeps_its_row_and_stays_selected() {
-        // The failure this exists to prevent, in one test: open settings with
-        // the headset unplugged, and a picker that only listed live devices
-        // would show "System default" selected. Close the window and the
-        // choice is gone -- silently, and only discovered the next time the
-        // headset is plugged in and the sound comes out of the speakers.
-        let gone = AudioOutput("bluez_output.AC_12_2F_9E_00_11.1".into());
-        let (labels, names) = output_picker_rows(&two_sinks(), &gone);
-        assert_eq!(labels.len(), 4);
-        assert_eq!(labels[3], "bluez_output.AC_12_2F_9E_00_11.1 (not connected)");
-        assert_eq!(gone.index_in(&names), 3);
-        // And selecting that row back gives the same value, so merely opening
-        // and closing the window is a no-op.
-        assert_eq!(AudioOutput::from_index(3, &names), gone);
-    }
-
-    #[test]
-    fn an_empty_session_offers_only_the_system_default_row() {
-        // `build_audio_group` shows an insensitive explanation instead of a
-        // menu in this case; what is checked here is that the row-building
-        // half does not invent a device to fill the gap.
-        let (labels, names) = output_picker_rows(&[], &AudioOutput::default());
-        assert_eq!(labels, vec!["System default".to_string()]);
-        assert!(names.is_empty());
-    }
-
-    #[test]
-    fn every_row_the_picker_offers_can_be_selected_and_read_back() {
-        let gone = AudioOutput("alsa_output.somewhere-else".into());
-        let (labels, names) = output_picker_rows(&two_sinks(), &gone);
-        for index in 0..labels.len() as u32 {
-            let chosen = AudioOutput::from_index(index, &names);
-            assert_eq!(chosen.index_in(&names), index, "row {index} did not survive the trip");
-        }
     }
 
     #[test]

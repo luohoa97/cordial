@@ -288,6 +288,11 @@ fn publish(id: &Identity) {
 /// through the function pointer [`cordial_linker_sys::game_activity::identity_set_sinks`]
 /// installs, and it holds to that contract.
 pub unsafe extern "C" fn observe_login(data: *const std::ffi::c_char) {
+    // Before the identity gate: a link held for the sign-in (#151) needs to know
+    // the shell signed in whether or not this module is keeping the identity.
+    if !data.is_null() {
+        crate::deeplink::note_sign_in();
+    }
     if data.is_null() || !enabled() {
         return;
     }
@@ -299,8 +304,9 @@ pub unsafe extern "C" fn observe_login(data: *const std::ffi::c_char) {
         // Said out loud, with a size rather than the payload. A notification
         // that arrived and did not parse is a different failure from one that
         // never arrived, and only one of them is Cordial's to fix.
-        println!(
-            "  [identity] a login notification of {} bytes did not carry a usable identity",
+        tracing::warn!(
+            target: "identity",
+            "[identity] a login notification of {} bytes did not carry a usable identity",
             data.len()
         );
         return;
@@ -321,15 +327,16 @@ pub unsafe extern "C" fn observe_login(data: *const std::ffi::c_char) {
     // handful of small writes per session buys that.
     let dir = crate::profile::active();
     match save(&dir, &id) {
-        Ok(()) => println!(
-            "  [identity] signed in; saved to {} (username {} bytes)",
+        Ok(()) => tracing::info!(
+            target: "identity",
+            "[identity] signed in; saved to {} (username {} bytes)",
             where_kept(),
             id.username().len()
         ),
         // Named at the moment it happens rather than left to be discovered next
         // launch: "you are still signed out tomorrow" is a surprise, and this
         // is the only place that knows why.
-        Err(e) => eprintln!("[identity] the identity was not saved: {e}"),
+        Err(e) => tracing::warn!(target: "identity", "[identity] the identity was not saved: {e}"),
     }
 }
 
@@ -348,9 +355,9 @@ pub extern "C" fn observe_logout() {
     cordial_linker_sys::game_activity::identity_clear();
     let dir = crate::profile::active();
     match erase(&dir) {
-        Ok(()) if had => println!("  [identity] signed out; the saved identity is gone"),
+        Ok(()) if had => tracing::info!(target: "identity", "[identity] signed out; the saved identity is gone"),
         Ok(()) => {}
-        Err(e) => eprintln!("[identity] could not remove the saved identity: {e}"),
+        Err(e) => tracing::warn!(target: "identity", "[identity] could not remove the saved identity: {e}"),
     }
 }
 
@@ -368,14 +375,15 @@ pub extern "C" fn observe_logout() {
 /// library is even loaded, and it does.
 pub fn restore() -> bool {
     if !enabled() {
-        println!("  [identity] off (CORDIAL_SKIP_IDENTITY); the mirrors will report nobody");
+        tracing::info!(target: "identity", "[identity] off (CORDIAL_SKIP_IDENTITY); the mirrors will report nobody");
         return false;
     }
     let dir = crate::profile::active();
     let Some(id) = load(&dir) else { return false };
     publish(&id);
-    println!(
-        "  [identity] restored a signed-in user from {} (username {} bytes)",
+    tracing::debug!(
+        target: "identity",
+        "[identity] restored a signed-in user from {} (username {} bytes)",
         where_kept(),
         id.username().len()
     );
@@ -420,7 +428,7 @@ pub unsafe fn push_user_id(set_native: *mut std::ffi::c_void) -> bool {
     ) } {
         Ok(()) => true,
         Err(e) => {
-            eprintln!("[identity] nativeSetUserId failed: {e}");
+            tracing::warn!(target: "identity", "[identity] nativeSetUserId failed: {e}");
             false
         }
     }

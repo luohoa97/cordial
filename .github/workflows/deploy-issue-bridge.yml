@@ -29,6 +29,11 @@ on:
   # otherwise.
   workflow_dispatch:
 
+# The deploy authenticates to Cloudflare with its own API token; the GitHub
+# token only needs to check the tree out.
+permissions:
+  contents: read
+
 concurrency:
   # Two deploys racing would leave whichever finished last serving, which is
   # not necessarily the newer commit.
@@ -39,11 +44,11 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: denoland/setup-deno@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: v2.x
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
 

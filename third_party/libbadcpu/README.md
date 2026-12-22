@@ -1,4 +1,8 @@
-# libbadcpu (vendored)
+# libbadcpu (vendored, not used)
+
+Nothing links this. What Cordial runs on old processors is
+`crates/cordial-runtime/src/old_cpu.rs`
+([ADR-043](../../docs/adr/ADR-043-the-roblox-build-is-the-binarys-architecture.md)).
 
 x86-64 CPU **feature** emulator. Installs a `SIGILL` handler, decodes the faulting
 instruction, emulates it in software, and advances `RIP` past it. This lets Roblox's

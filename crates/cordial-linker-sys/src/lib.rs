@@ -41,14 +41,11 @@ mod ffi {
         ) -> *mut c_void;
         pub fn cordial_linker_update_ld_library_path(path: *const c_char);
         pub fn cordial_linker_dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
-        // EXPERIMENTAL, cordial-agent-defer: see docs/analysis/flag-init.md
-        // §26 and patches/README.md. Not called from the default load path.
+        // `CORDIAL_TIME_CTORS` only; see patches/README.md. Not called from the
+        // default load path.
         pub fn cordial_linker_defer_next_ctors(defer: c_int);
         pub fn cordial_linker_run_deferred_ctors(handle: *mut c_void);
         pub fn cordial_linker_defer_available() -> c_int;
-        // docs/analysis/flag-init.md §31. Metadata only — see the comment on
-        // the Rust wrapper below.
-        pub fn cordial_linker_set_realpath(handle: *mut c_void, path: *const c_char);
         // docs/vr/dynarmic-design.md §2 and patches/0006.
         pub fn cordial_linker_set_guest_machine(machine: c_int) -> c_int;
         pub fn cordial_linker_mark_guest(handle: *mut c_void, machine: c_int) -> c_int;
@@ -276,23 +273,6 @@ pub fn defer_next_ctors(defer: bool) {
 /// library that was never deferred (or already constructed) is harmless.
 pub fn run_deferred_ctors(lib: Library) {
     unsafe { ffi::cordial_linker_run_deferred_ctors(lib.0) }
-}
-
-/// docs/analysis/flag-init.md §31: overrides what `dladdr()` reports as
-/// `lib`'s own path (`Dl_info::dli_fname`), by writing the linker's internal
-/// `soinfo::realpath_` directly. Nothing is reopened, remapped, or copied —
-/// every byte the engine reads still comes from wherever it was actually
-/// mapped from. Meant to be called after [`defer_next_ctors`] +
-/// [`dlopen`] and before [`run_deferred_ctors`], so the override is visible
-/// to any constructor-time code that asks the linker "what is my own path" —
-/// which is the one form of self-location available before `JNI_OnLoad`,
-/// since `RbxStorage::init`'s failing `stat("")` calls run during ELF
-/// construction, strictly earlier.
-pub fn set_realpath(lib: Library, path: &str) {
-    let Ok(c) = CString::new(path) else { return };
-    // SAFETY: `cordial_linker_set_realpath` copies the string; `c` need not
-    // outlive the call.
-    unsafe { ffi::cordial_linker_set_realpath(lib.0, c.as_ptr()) }
 }
 
 fn last_error() -> String {
@@ -632,6 +612,7 @@ pub mod game_activity {
             n: usize,
         ) -> c_int;
         fn cordial_set_display_size(width: c_int, height: c_int);
+        fn cordial_host_locale(name: *const c_char, language: *mut u8, country: *mut u8);
         fn cordial_set_display_physical_mm(width_mm: c_int, height_mm: c_int);
         fn cordial_set_ui_mode_night(night: c_int);
         fn cordial_get_fint(
@@ -1896,6 +1877,22 @@ pub mod game_activity {
         unsafe { cordial_set_ui_mode_night(night as c_int) }
     }
 
+    /// The host's language and country, two letters each and zeros for "not set".
+    /// `name` parses that locale name instead.
+    pub fn host_locale(name: Option<&std::ffi::CStr>) -> ([u8; 2], [u8; 2]) {
+        let (mut language, mut country) = ([0; 2], [0; 2]);
+        // SAFETY: the name is null or NUL-terminated and only read, and each
+        // buffer is the two bytes the C side writes.
+        unsafe {
+            cordial_host_locale(
+                name.map_or(std::ptr::null(), std::ffi::CStr::as_ptr),
+                language.as_mut_ptr(),
+                country.as_mut_ptr(),
+            )
+        }
+        (language, country)
+    }
+
     pub fn set_display_size(width: i32, height: i32) {
         // SAFETY: writes two ints behind a mutex-free but single-threaded
         // startup path, the same one `set_init_params` already runs on.
@@ -2587,7 +2584,7 @@ pub mod game_activity {
             err: *mut c_char, n: usize,
         ) -> c_int;
         fn cordial_input_gamepad_button(
-            f: *mut c_void, id: c_int, key_code: c_int, action: c_int,
+            f: *mut c_void, id: c_int, key_code: c_int, value: c_int,
             err: *mut c_char, n: usize,
         ) -> c_int;
         fn cordial_input_gamepad_axis(
@@ -2621,6 +2618,7 @@ pub mod game_activity {
         fn cordial_games_loaded() -> u32;
         fn cordial_experience_starts() -> u32;
         fn cordial_home_ready() -> u32;
+        fn cordial_home_interactive() -> u32;
         fn cordial_flags_failed() -> u32;
         fn cordial_last_place() -> i64;
         fn cordial_game_activity_window_focus(
@@ -2886,6 +2884,14 @@ pub mod game_activity {
     pub fn home_ready() -> u32 {
         // SAFETY: a plain atomic load on the C++ side.
         unsafe { cordial_home_ready() }
+    }
+
+    /// How many times the engine has reported `HOME_PAGE_INTERACTIVE` — later
+    /// than `home_ready`, and the point at which the home feed has been laid
+    /// out. The late post waits for this on a slow network.
+    pub fn home_interactive() -> u32 {
+        // SAFETY: a plain atomic load on the C++ side.
+        unsafe { cordial_home_interactive() }
     }
 
     /// The place id of the most recent load, or 0 if none has been reported.
@@ -3277,7 +3283,7 @@ pub mod game_activity {
     ///
     /// **This build ships no type-less connect**, so there is no way to announce
     /// a pad without naming a type, and no evidence available here says what the
-    /// ordinals are. See `android::gamepad::gamepad_type`.
+    /// ordinals are. See `android::gamepad::type_for`.
     ///
     /// # Safety
     ///
@@ -3321,11 +3327,11 @@ pub mod game_activity {
         if rc == 0 { Ok(()) } else { Err(take_err(err)) }
     }
 
-    /// `nativeGamepadButtonEvent(I id, I keyCode, I action)`.
+    /// `nativeGamepadButtonEvent(I id, I keyCode, I value)`.
     ///
-    /// `key_code` is read as an Android `KeyEvent.KEYCODE_BUTTON_*` and `action`
-    /// as `ACTION_DOWN`/`ACTION_UP`. INFERRED from the Android platform contract
-    /// the Java caller would have been working to; nothing observed it.
+    /// `key_code` is an Android `KeyEvent.KEYCODE_BUTTON_*`. `value` is 1 while
+    /// the button is held and 0 once it is released, **not** `ACTION_DOWN`/
+    /// `ACTION_UP`, which are the other way round. See ADR-064.
     ///
     /// # Safety
     ///
@@ -3336,12 +3342,12 @@ pub mod game_activity {
     /// native with from the process's own `JavaVM`, not from anything passed
     /// here -- so the one thing this call cannot check is that `native` really
     /// is that resolved export and not a stale, null-masked, or wrong pointer.
-    pub unsafe fn gamepad_button(native: *mut c_void, id: i32, key_code: i32, action: i32) -> Result<(), String> {
+    pub unsafe fn gamepad_button(native: *mut c_void, id: i32, key_code: i32, value: i32) -> Result<(), String> {
         let mut err = vec![0u8; 512];
         // SAFETY: as above.
         let rc = unsafe {
             cordial_input_gamepad_button(
-                native, id, key_code, action,
+                native, id, key_code, value,
                 err.as_mut_ptr() as *mut c_char, err.len(),
             )
         };
@@ -3908,5 +3914,22 @@ pub mod accessibility {
     pub fn test_clear() {
         // SAFETY: no arguments, no aliasing concerns.
         unsafe { cordial_accessibility_test_clear() };
+    }
+}
+
+/// `native/cordial_log.h`'s two functions, for this crate's own test binary.
+/// The real ones are in `cordial-runtime`'s `log_ffi.rs`, which this crate
+/// does not link, and the textbox tests reach `android_classes.cpp`, which
+/// logs through them. Tracing is off here, so nothing reaches `cordial_log`.
+#[cfg(test)]
+mod log_stubs {
+    use std::ffi::{c_char, c_int};
+
+    #[no_mangle]
+    extern "C" fn cordial_log(_level: c_int, _target: *const c_char, _message: *const c_char) {}
+
+    #[no_mangle]
+    extern "C" fn cordial_log_enabled(_level: c_int, _target: *const c_char) -> bool {
+        false
     }
 }

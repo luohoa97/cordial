@@ -25,10 +25,23 @@
 //! That line closes the refresh (it follows the flag-cache write), and it is in
 //! every earlier log that ran past two minutes, signed in or out, at about 120,
 //! 241 and 362 seconds. So the re-apply is triggered by it, and not by a timer
-//! that has to guess. `game_log::poll` calls [`note_engine_refresh`]; a worker
-//! thread does the work, because building the document means reading and
-//! re-serialising about 1.3 MB of JSON and the call hands the engine the same
-//! amount, and none of that belongs on the pump.
+//! that has to guess, and it follows the line at once. It used to wait a 250 ms
+//! debounce, which left every frame at ~17 ms for ~16 frames after each refresh
+//! until the apply landed: 23 to 41 % of all 12-25 ms hitches, measured in
+//! three Phantom Forces recordings at 240 fps.
+//! `game_log::poll` calls [`note_engine_refresh`]; a worker thread does the
+//! work, because building the document means reading and re-serialising about
+//! 1.3 MB of JSON and the call hands the engine the same amount, and none of
+//! that belongs on the pump.
+//!
+//! **The early apply is confirmed once.** The debounce existed so the engine
+//! could finish its own bookkeeping before the document landed; if it overwrites
+//! the early apply the player sits at Roblox's value for two minutes, far worse
+//! than the frames the debounce cost. So a refresh-triggered apply is followed
+//! by exactly one more apply [`MIN_GAP`] later ([`Reason::Confirm`]). A refresh
+//! line or a live request landing in between takes that slot instead, a
+//! confirmation never schedules another, and nothing confirms a live change or
+//! the fallback timer.
 //!
 //! **A timer exists only as a net.** If a process has gone [`FALLBACK_AFTER`]
 //! without ever seeing the refresh line, the line is evidently not reaching us
@@ -47,12 +60,6 @@ use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::flags::{Resolved, Source};
-
-/// How long after the refresh line to wait before re-applying. The line is
-/// written once the reloader has finished, so this is slack for the engine to be
-/// done with its own bookkeeping and for a burst of lines to coalesce, not a
-/// delay the mechanism depends on.
-pub const DEBOUNCE: Duration = Duration::from_millis(250);
 
 /// The shortest gap between two re-applies, whatever asks. Bounds the log to a
 /// line every couple of seconds at worst and the engine to one document per gap
@@ -88,6 +95,9 @@ pub fn needs_reapply(resolved: &BTreeMap<String, Resolved>) -> bool {
 pub enum Reason {
     /// The engine's own log said its settings refresh finished.
     Refresh,
+    /// The one confirmation a [`Reason::Refresh`] apply schedules, [`MIN_GAP`]
+    /// after it, in case the engine's bookkeeping overwrote the early apply.
+    Confirm,
     /// A live setting changed what is wanted, so the engine is told now.
     Requested,
     /// No refresh line has ever been seen and the interval ran out.
@@ -98,6 +108,7 @@ impl Reason {
     fn describe(self) -> &'static str {
         match self {
             Reason::Refresh => "engine settings refresh seen",
+            Reason::Confirm => "refresh apply confirmed",
             Reason::Requested => "live change",
             Reason::Fallback => "no refresh line seen, timer",
         }
@@ -108,29 +119,29 @@ impl Reason {
 /// a clock or an engine. The caller supplies `now`.
 #[derive(Debug, Clone)]
 pub struct Trigger {
-    debounce: Duration,
     min_gap: Duration,
     fallback: Duration,
     started: Instant,
     refresh_pending: Option<Instant>,
     requested: bool,
+    confirm_pending: bool,
     refreshes_seen: u64,
     last_applied: Option<Instant>,
 }
 
 impl Trigger {
     pub fn new(now: Instant) -> Self {
-        Self::with_timing(now, DEBOUNCE, MIN_GAP, FALLBACK_AFTER)
+        Self::with_timing(now, MIN_GAP, FALLBACK_AFTER)
     }
 
-    pub fn with_timing(now: Instant, debounce: Duration, min_gap: Duration, fallback: Duration) -> Self {
+    pub fn with_timing(now: Instant, min_gap: Duration, fallback: Duration) -> Self {
         Trigger {
-            debounce,
             min_gap,
             fallback,
             started: now,
             refresh_pending: None,
             requested: false,
+            confirm_pending: false,
             refreshes_seen: 0,
             last_applied: None,
         }
@@ -147,7 +158,9 @@ impl Trigger {
         self.requested = true;
     }
 
-    /// Whether, and why, a re-apply is due at `now`.
+    /// Whether, and why, a re-apply is due at `now`. A refresh line is due at
+    /// once; the confirmation follows it only once the gap has passed, and a
+    /// request or a newer refresh line takes the slot first.
     pub fn due(&self, now: Instant) -> Option<Reason> {
         if let Some(last) = self.last_applied {
             if now.saturating_duration_since(last) < self.min_gap {
@@ -157,8 +170,11 @@ impl Trigger {
         if self.requested {
             return Some(Reason::Requested);
         }
-        if let Some(seen) = self.refresh_pending {
-            return (now.saturating_duration_since(seen) >= self.debounce).then_some(Reason::Refresh);
+        if self.refresh_pending.is_some() {
+            return Some(Reason::Refresh);
+        }
+        if self.confirm_pending {
+            return Some(Reason::Confirm);
         }
         if self.refreshes_seen == 0 {
             let since = self.last_applied.unwrap_or(self.started);
@@ -170,10 +186,14 @@ impl Trigger {
     }
 
     /// The re-apply is starting. Clears what asked for it, so a refresh that
-    /// lands while it runs is still pending afterwards and gets its own.
+    /// lands while it runs is still pending afterwards and gets its own. A
+    /// refresh-triggered apply schedules exactly one confirmation [`MIN_GAP`]
+    /// later, also when a live change asked at the same moment; an apply without
+    /// a refresh behind it does not, and a confirmation schedules nothing, so
+    /// the net never chains.
     pub fn begin(&mut self, now: Instant) {
         self.requested = false;
-        self.refresh_pending = None;
+        self.confirm_pending = self.refresh_pending.take().is_some();
         self.last_applied = Some(now);
     }
 
@@ -186,7 +206,12 @@ impl Trigger {
             return Some(later(self.started));
         }
         if let Some(seen) = self.refresh_pending {
-            return Some(later(seen + self.debounce));
+            return Some(later(seen));
+        }
+        if self.confirm_pending {
+            // The confirmation can only fall once the gap from the last apply
+            // passes; `last_applied` is at or after `started`, so this is it.
+            return Some(gap_end.unwrap_or(self.started));
         }
         if self.refreshes_seen == 0 {
             return Some(later(self.last_applied.unwrap_or(self.started) + self.fallback));
@@ -242,7 +267,7 @@ pub fn request_apply() {
 /// runs from here and a live request made before now is not repeated.
 pub fn start(hooks: Hooks) {
     if !enabled() {
-        println!("  [reapply] CORDIAL_NO_FLAG_REDELIVERY is set: overrides are not re-applied after the engine's settings refresh");
+        tracing::info!(target: "flags", "CORDIAL_NO_FLAG_REDELIVERY is set: overrides are not re-applied after the engine's settings refresh");
         return;
     }
     static STARTED: std::sync::Once = std::sync::Once::new();
@@ -286,20 +311,15 @@ fn run_once(reason: Reason, hooks: &Hooks) {
         Ok(Some(doc)) => doc,
         Ok(None) => return,
         Err(why) => {
-            println!("  [reapply] {}: not re-applied: {why}", reason.describe());
+            tracing::warn!(target: "flags", "{}: not re-applied: {why}", reason.describe());
             return;
         }
     };
     let t = Instant::now();
     let outcome = (hooks.call)(&doc.body);
     let call = t.elapsed();
-    let result = match outcome {
-        Ok(code) => format!("nativeInitClientSettings -> {code}"),
-        Err(e) => format!("nativeInitClientSettings failed: {e}"),
-    };
-    println!(
-        "  [reapply] {}: {result} ({} override(s), {} bytes; base {}, load {} ms, merge {} ms, call {} ms)",
-        reason.describe(),
+    let cost = format!(
+        "({} override(s), {} bytes; base {}, load {} ms, merge {} ms, call {} ms)",
         doc.overrides,
         doc.body.len(),
         doc.source,
@@ -307,6 +327,14 @@ fn run_once(reason: Reason, hooks: &Hooks) {
         doc.merge.as_millis(),
         call.as_millis(),
     );
+    match outcome {
+        Ok(code) => {
+            tracing::debug!(target: "flags", "re-applied {}: nativeInitClientSettings -> {code} {cost}", reason.describe())
+        }
+        Err(e) => {
+            tracing::warn!(target: "flags", "re-apply {}: nativeInitClientSettings failed: {e} {cost}", reason.describe())
+        }
+    }
 }
 
 #[cfg(test)]
@@ -336,7 +364,7 @@ mod tests {
 
     #[test]
     fn a_cordial_key_is_never_sent_so_it_is_not_one_either() {
-        let r = resolve(vec![layer(Source::User, &[("CordialFrameRateLimit", "144")])]);
+        let r = resolve(vec![layer(Source::User, &[("CordialSomething", "144")])]);
         assert!(!needs_reapply(&r));
     }
 
@@ -356,7 +384,7 @@ mod tests {
         for source in [
             Source::Plugin("hide-gui".into()),
             Source::Performance,
-            Source::FrameRateLimit,
+            Source::DisplayRefresh,
         ] {
             let r = resolve(vec![layer(source.clone(), &[("DFIntTaskSchedulerTargetFps", "144")])]);
             assert!(needs_reapply(&r), "{source:?}");
@@ -379,12 +407,7 @@ mod tests {
     }
 
     fn trigger(base: Instant) -> Trigger {
-        Trigger::with_timing(
-            base,
-            Duration::from_millis(250),
-            Duration::from_secs(2),
-            Duration::from_secs(150),
-        )
+        Trigger::with_timing(base, Duration::from_secs(2), Duration::from_secs(150))
     }
 
     #[test]
@@ -396,22 +419,71 @@ mod tests {
     }
 
     #[test]
-    fn a_refresh_is_acted_on_after_the_debounce_and_not_before() {
+    fn a_refresh_is_acted_on_at_once() {
         let t0 = Instant::now();
         let mut t = trigger(t0);
         t.refresh_seen(at(t0, 120_500));
-        assert_eq!(t.due(at(t0, 120_600)), None);
-        assert_eq!(t.due(at(t0, 120_750)), Some(Reason::Refresh));
+        assert_eq!(t.due(at(t0, 120_500)), Some(Reason::Refresh), "no debounce: the line applies at once");
+        t.begin(at(t0, 120_500));
+        assert_eq!(t.due(at(t0, 120_500)), None, "the minimum gap holds the next one");
     }
 
     #[test]
-    fn a_burst_of_refresh_lines_is_one_apply() {
+    fn a_burst_of_refresh_lines_is_bounded_by_the_minimum_gap() {
         let t0 = Instant::now();
         let mut t = trigger(t0);
         t.refresh_seen(at(t0, 120_000));
+        assert_eq!(t.due(at(t0, 120_000)), Some(Reason::Refresh), "the first line applies at once");
+        t.begin(at(t0, 120_000));
         t.refresh_seen(at(t0, 120_100));
-        t.begin(at(t0, 120_250));
-        assert_eq!(t.due(at(t0, 125_000)), None, "begin consumed both");
+        assert_eq!(t.due(at(t0, 120_100)), None, "the second line waits out the gap");
+        assert_eq!(t.due(at(t0, 121_999)), None);
+        assert_eq!(t.due(at(t0, 122_000)), Some(Reason::Refresh), "and applies when the gap passes");
+        t.begin(at(t0, 122_000));
+        assert_eq!(t.due(at(t0, 123_999)), None);
+        assert_eq!(t.due(at(t0, 124_000)), Some(Reason::Confirm), "one confirmation, and no chain");
+        t.begin(at(t0, 124_000));
+        assert_eq!(t.due(at(t0, 126_000)), None, "the confirmation schedules nothing");
+    }
+
+    #[test]
+    fn a_request_during_the_wait_replaces_the_confirmation() {
+        let t0 = Instant::now();
+        let mut t = trigger(t0);
+        t.refresh_seen(at(t0, 120_000));
+        t.begin(at(t0, 120_000));
+        t.request();
+        assert_eq!(t.due(at(t0, 121_999)), None, "inside the gap");
+        assert_eq!(t.due(at(t0, 122_000)), Some(Reason::Requested), "the request takes the slot");
+        t.begin(at(t0, 122_000));
+        assert_eq!(t.due(at(t0, 124_000)), None, "no confirmation follows a live change");
+        assert_eq!(t.due(at(t0, 900_000)), None);
+    }
+
+    #[test]
+    fn a_refresh_that_lands_with_a_request_is_still_confirmed() {
+        let t0 = Instant::now();
+        let mut t = trigger(t0);
+        t.refresh_seen(at(t0, 120_000));
+        t.request();
+        assert_eq!(t.due(at(t0, 120_000)), Some(Reason::Requested));
+        t.begin(at(t0, 120_000));
+        assert_eq!(t.due(at(t0, 122_000)), Some(Reason::Confirm), "the engine may still overwrite the early apply");
+        t.begin(at(t0, 122_000));
+        assert_eq!(t.due(at(t0, 900_000)), None);
+    }
+
+    #[test]
+    fn a_refresh_line_during_the_wait_replaces_the_confirmation() {
+        let t0 = Instant::now();
+        let mut t = trigger(t0);
+        t.refresh_seen(at(t0, 120_000));
+        t.begin(at(t0, 120_000));
+        t.refresh_seen(at(t0, 121_000));
+        assert_eq!(t.due(at(t0, 121_999)), None, "inside the gap");
+        assert_eq!(t.due(at(t0, 122_000)), Some(Reason::Refresh), "the new line takes the slot");
+        t.begin(at(t0, 122_000));
+        assert_eq!(t.due(at(t0, 124_000)), Some(Reason::Confirm), "the new apply gets its own one");
     }
 
     #[test]
@@ -444,7 +516,7 @@ mod tests {
         t.request();
         assert_eq!(t.due(at(t0, 5_000)), Some(Reason::Requested));
         t.begin(at(t0, 5_000));
-        assert_eq!(t.due(at(t0, 60_000)), None, "the request also consumed the refresh");
+        assert_eq!(t.due(at(t0, 60_000)), Some(Reason::Confirm), "the request also consumed the refresh, which still gets its confirmation");
     }
 
     #[test]
@@ -460,8 +532,12 @@ mod tests {
         // One refresh line proves the trigger works; the net comes down.
         let mut t = trigger(t0);
         t.refresh_seen(at(t0, 120_500));
-        t.begin(at(t0, 120_750));
-        assert_eq!(t.due(at(t0, 900_000)), None);
+        assert_eq!(t.due(at(t0, 120_500)), Some(Reason::Refresh), "the line applies at once");
+        t.begin(at(t0, 120_500));
+        assert_eq!(t.due(at(t0, 122_499)), None, "inside the gap");
+        assert_eq!(t.due(at(t0, 122_500)), Some(Reason::Confirm), "the one confirmation");
+        t.begin(at(t0, 122_500));
+        assert_eq!(t.due(at(t0, 900_000)), None, "and the fallback never comes back");
     }
 
     #[test]
@@ -470,9 +546,9 @@ mod tests {
         let mut t = trigger(t0);
         assert_eq!(t.next_deadline(), Some(at(t0, 150_000)), "the net, for a client with no evidence");
         t.refresh_seen(at(t0, 1_000));
-        assert_eq!(t.next_deadline(), Some(at(t0, 1_250)));
+        assert_eq!(t.next_deadline(), Some(at(t0, 1_000)), "a refresh line is due at once");
         t.begin(at(t0, 1_250));
-        assert_eq!(t.next_deadline(), None, "a client whose trigger works waits for the next line");
+        assert_eq!(t.next_deadline(), Some(at(t0, 3_250)), "the confirmation waits out the gap");
         t.request();
         assert_eq!(t.next_deadline(), Some(at(t0, 3_250)), "a request waits out the gap");
     }
@@ -550,9 +626,10 @@ mod tests {
             }),
         };
         run_once(Reason::Refresh, &hooks);
+        run_once(Reason::Confirm, &hooks);
         run_once(Reason::Fallback, &hooks);
         run_once(Reason::Requested, &hooks);
-        assert_eq!(*forced.lock().unwrap(), vec![false, false, true]);
+        assert_eq!(*forced.lock().unwrap(), vec![false, false, false, true]);
     }
 
     #[test]
@@ -562,7 +639,6 @@ mod tests {
         let s: &'static Shared = Box::leak(Box::new(Shared {
             trigger: Mutex::new(Trigger::with_timing(
                 Instant::now(),
-                Duration::from_millis(20),
                 Duration::from_millis(30),
                 Duration::from_secs(3600),
             )),
@@ -585,11 +661,11 @@ mod tests {
         s.trigger.lock().unwrap().refresh_seen(Instant::now());
         s.wake.notify_all();
         std::thread::sleep(Duration::from_millis(250));
-        assert_eq!(calls.load(Ordering::SeqCst), 1, "one refresh, one call");
+        assert_eq!(calls.load(Ordering::SeqCst), 2, "one refresh: the apply and its one confirmation");
 
         s.trigger.lock().unwrap().request();
         s.wake.notify_all();
         std::thread::sleep(Duration::from_millis(250));
-        assert_eq!(calls.load(Ordering::SeqCst), 2, "a live request is another");
+        assert_eq!(calls.load(Ordering::SeqCst), 3, "a live request is another");
     }
 }

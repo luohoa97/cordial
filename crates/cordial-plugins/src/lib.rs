@@ -31,6 +31,7 @@ pub mod flag_document;
 pub mod grants;
 pub mod health;
 pub mod host;
+pub mod mac_stage;
 pub mod manifest;
 pub mod marketplace;
 pub mod notify;

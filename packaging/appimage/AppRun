@@ -146,18 +146,11 @@ export WEBKIT_INJECTED_BUNDLE_PATH="${APPDIR}/usr/lib/webkitgtk-6.0/injected-bun
 # The block immediately below adds the merged bind Ubuntu's layout needs.
 # Re-measured the same way afterwards, at the same one-bwrap-layer depth a
 # real launch uses: the spawn error above is gone and WebKitNetworkProcess
-# starts. It does not yet add up to a working web view -- WebProcess now
-# gets far enough to try setting up rendering and aborts instead, `Could not
-# create default EGL display: EGL_BAD_PARAMETER`, reproduced with WebKitGTK's
-# own process sandbox disabled and with software rendering forced, so it is
-# not this file's mount namespace and not GPU acceleration specifically.
-# What it is has not been established -- this host has no real
-# `/usr/lib/x86_64-linux-gnu` to test against, so even the single-layer
-# repro above stands on a directory this file fakes into existence with an
-# extra bwrap layer around the outside, and that scaffolding has not been
-# ruled out either. Treat the path-bind defect this block fixes as fixed,
-# and the web view as still not verified end-to-end, until this is chased
-# on a host that actually has the directory.
+# starts. WebProcess then aborted with `EGL_BAD_PARAMETER`, which was the
+# bundled libwayland-client and is fixed by not bundling it (ADR-032). The web
+# view is still not verified end-to-end, and on a host with no
+# `/usr/lib/x86_64-linux-gnu`, such as Arch, the block below binds nothing
+# there and the helpers are not found.
 if [ -z "${CORDIAL_APPIMAGE_WRAPPED:-}" ] \
    && [ -z "${CORDIAL_APPIMAGE_NO_WRAP:-}" ] \
    && [ -d "${APPDIR}/usr/libexec/webkitgtk-6.0" ] \

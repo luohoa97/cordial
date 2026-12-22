@@ -79,8 +79,9 @@ pub fn migrate_legacy_into(profile_dir: &Path) -> Option<PathBuf> {
     std::fs::create_dir_all(profile_dir).ok()?;
     match std::fs::rename(&legacy, &target) {
         Ok(()) => {
-            println!(
-                "  plugin grants: moved {} to {}; other profiles start at default deny",
+            tracing::info!(
+                target: "plugins",
+                "plugin grants: moved {} to {}; other profiles start at default deny",
                 legacy.display(),
                 target.display()
             );
@@ -90,8 +91,9 @@ pub fn migrate_legacy_into(profile_dir: &Path) -> Option<PathBuf> {
         // the old file alone beats a half-written grants document, which would
         // be read as granting nothing at all.
         Err(e) => {
-            println!(
-                "  plugin grants: could not move {} to {} ({e}); the old location is untouched",
+            tracing::warn!(
+                target: "plugins",
+                "plugin grants: could not move {} to {} ({e}); the old location is untouched",
                 legacy.display(),
                 target.display()
             );
@@ -135,7 +137,7 @@ pub fn load(path: &Path) -> BTreeMap<String, BTreeSet<Capability>> {
     match parse(&text) {
         Ok(g) => g,
         Err(e) => {
-            println!("  plugin grants: {} is not usable ({e}); granting nothing", path.display());
+            tracing::warn!(target: "plugins", "plugin grants: {} is not usable ({e}); granting nothing", path.display());
             BTreeMap::new()
         }
     }

@@ -94,18 +94,20 @@ pub fn inspect(path: &Path) -> Storage {
 pub fn report(files_dir: &Path) {
     let path = files_dir.join("appData/rbx-storage.db");
     match inspect(&path) {
-        Storage::Present { bytes, pages, rows } => println!(
-            "[storage] rbx-storage.db: {bytes} bytes, {pages} pages, {rows} rows across its tables \
+        Storage::Present { bytes, pages, rows } => tracing::debug!(
+            target: "disk",
+            "rbx-storage.db: {bytes} bytes, {pages} pages, {rows} rows across its tables \
              ({})",
             path.display()
         ),
-        Storage::Missing => println!(
-            "[storage] no rbx-storage.db at {} -- the engine's own RbxStorage::init line logs \
+        Storage::Missing => tracing::info!(
+            target: "disk",
+            "no rbx-storage.db at {} -- the engine's own RbxStorage::init line logs \
              before its log file is open, so this is the only report of it there is",
             path.display()
         ),
         Storage::Unreadable(why) => {
-            println!("[storage] rbx-storage.db at {}: {why}", path.display())
+            tracing::warn!(target: "disk", "rbx-storage.db at {}: {why}", path.display())
         }
     }
 }

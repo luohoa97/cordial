@@ -84,7 +84,7 @@ pub fn report(base_document: &str, overrides: &Map<String, Value>) {
     let Ok(doc) = serde_json::from_str::<Value>(base_document) else { return };
     let Some(base) = doc.get("applicationSettings").and_then(Value::as_object) else { return };
     for line in warnings(base, overrides) {
-        println!("  flags: {line}");
+        tracing::warn!(target: "flags", "{line}");
     }
 }
 

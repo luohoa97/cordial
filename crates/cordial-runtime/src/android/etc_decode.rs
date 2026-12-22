@@ -292,15 +292,8 @@ pub struct Surface<'a> {
     pub rows_of_blocks: usize,
 }
 
-pub fn decode_region(
-    format: EtcFormat,
-    src: &Surface<'_>,
-    width: usize,
-    height: usize,
-    dst: &mut [u8],
-) -> Result<(), String> {
-    let bb = format.block_bytes();
-    let tb = format.texel_bytes();
+/// The region's size in blocks, once the source is known to hold all of it.
+fn check_source(format: EtcFormat, src: &Surface<'_>, width: usize, height: usize) -> Result<(usize, usize), String> {
     let bw = width.div_ceil(4);
     let bh = height.div_ceil(4);
     if bw > src.row_blocks || bh > src.rows_of_blocks {
@@ -309,35 +302,121 @@ pub fn decode_region(
             src.row_blocks, src.rows_of_blocks
         ));
     }
-    let need = ((bh - 1) * src.row_blocks + bw) * bb;
+    let need = ((bh - 1) * src.row_blocks + bw) * format.block_bytes();
     if src.data.len() < need {
         return Err(format!("source has {} bytes, region needs {need}", src.data.len()));
     }
-    if dst.len() < width * height * tb {
-        return Err(format!("destination has {} bytes, region needs {}", dst.len(), width * height * tb));
+    Ok((bw, bh))
+}
+
+/// Re-encode a region of ETC2 as BC1 (`Rgb8`, `Rgb8A1`) or BC3 (`Rgba8`),
+/// `width.div_ceil(4)` blocks to a row with no padding. The blocks are the
+/// same size as the source's and cover the same 4x4 texels, so a partial block
+/// at a small mip is re-encoded whole, as the driver expects. EAC is not
+/// handled: BC4 and BC5 hold 8 bits where EAC holds 11.
+pub fn transcode_region(
+    format: EtcFormat,
+    src: &Surface<'_>,
+    width: usize,
+    height: usize,
+    dst: &mut [u8],
+) -> Result<(), String> {
+    use super::bc_encode::{bc1, bc4};
+    let (bw, bh) = check_source(format, src, width, height)?;
+    let bb = format.block_bytes();
+    if dst.len() < bw * bh * bb {
+        return Err(format!("destination has {} bytes, region needs {}", dst.len(), bw * bh * bb));
     }
-    let mut texels = [0u8; 64];
+    let mut px = [[0u8; 4]; 16];
     for by in 0..bh {
         for bx in 0..bw {
-            let off = (by * src.row_blocks + bx) * bb;
-            decode_block(format, &src.data[off..off + bb], &mut texels);
-            for y in 0..4 {
-                let py = by * 4 + y;
-                if py >= height {
-                    break;
+            let s = &src.data[(by * src.row_blocks + bx) * bb..][..bb];
+            let d = &mut dst[(by * bw + bx) * bb..][..bb];
+            match format {
+                EtcFormat::Rgb8 | EtcFormat::Rgb8A1 => {
+                    let punch = format == EtcFormat::Rgb8A1;
+                    decode_etc2_rgb(s, punch, &mut px);
+                    d.copy_from_slice(&bc1(&px, punch));
                 }
-                for x in 0..4 {
-                    let px = bx * 4 + x;
-                    if px >= width {
-                        break;
-                    }
-                    let d = (py * width + px) * tb;
-                    let s = (y * 4 + x) * tb;
-                    dst[d..d + tb].copy_from_slice(&texels[s..s + tb]);
+                EtcFormat::Rgba8 => {
+                    decode_etc2_rgb(&s[8..16], false, &mut px);
+                    decode_eac_alpha(&s[0..8], &mut px);
+                    d[0..8].copy_from_slice(&bc4(&px.map(|p| p[3])));
+                    d[8..16].copy_from_slice(&bc1(&px, false));
                 }
+                _ => return Err(format!("{format:?} is not re-encoded as BC")),
             }
         }
     }
+    Ok(())
+}
+
+pub fn decode_region(
+    format: EtcFormat,
+    src: &Surface<'_>,
+    width: usize,
+    height: usize,
+    dst: &mut [u8],
+) -> Result<(), String> {
+    let (bw, bh) = check_source(format, src, width, height)?;
+    let bb = format.block_bytes();
+    let tb = format.texel_bytes();
+    if dst.len() < width * height * tb {
+        return Err(format!("destination has {} bytes, region needs {}", dst.len(), width * height * tb));
+    }
+    std::thread_local! {
+        static ROW_BUF: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    let row_bytes = width * tb;
+    let written_bytes = (bw * 4).min(width) * tb;
+    let mut texels = [0u8; 64];
+    ROW_BUF.with(|cell| {
+        let mut buf = cell.borrow_mut();
+        let needed = 4 * row_bytes;
+        if buf.len() < needed {
+            buf.resize(needed, 0);
+        }
+        // Decode one 4-row band of blocks into cached RAM, then flush whole scanlines so
+        // staging buffers mapped as write-combining receive sequential bursts.
+        for by in 0..bh {
+            let Some(rem_rows) = height.checked_sub(by * 4) else {
+                break;
+            };
+            let rows = rem_rows.min(4);
+            if rows == 0 {
+                break;
+            }
+            for bx in 0..bw {
+                let Some(rem_cols) = width.checked_sub(bx * 4) else {
+                    continue;
+                };
+                let cols = rem_cols.min(4);
+                if cols == 0 {
+                    continue;
+                }
+                let off = (by * src.row_blocks + bx) * bb;
+                decode_block(format, &src.data[off..off + bb], &mut texels);
+                let copy_bytes = cols * tb;
+                let dst_x = bx * 4 * tb;
+                for y in 0..rows {
+                    let s = y * 4 * tb;
+                    let d = y * row_bytes + dst_x;
+                    buf[d..d + copy_bytes].copy_from_slice(&texels[s..s + copy_bytes]);
+                }
+            }
+            let dst_base = by * 4 * row_bytes;
+            if written_bytes == row_bytes {
+                let band_bytes = rows * row_bytes;
+                dst[dst_base..dst_base + band_bytes].copy_from_slice(&buf[..band_bytes]);
+            } else if written_bytes > 0 {
+                for y in 0..rows {
+                    let s = y * row_bytes;
+                    let d = dst_base + s;
+                    dst[d..d + written_bytes].copy_from_slice(&buf[s..s + written_bytes]);
+                }
+            }
+        }
+    });
     Ok(())
 }
 

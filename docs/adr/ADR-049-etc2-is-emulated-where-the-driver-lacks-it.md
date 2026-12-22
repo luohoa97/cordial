@@ -1,4 +1,4 @@
-# ADR-049: ETC2/EAC is decoded on the CPU where the driver lacks the feature
+# ADR-049: ETC2/EAC uses RADV driver emulation or the CPU fallback where needed
 
 **Status:** accepted
 **Supersedes:** the "nothing is translated" half of [ADR-042](ADR-042-texture-format-query-observability.md); its counters and the test-only mask stand
@@ -21,6 +21,20 @@ emulation below the same line reads `ETC1 1 ETC2 1`. ADR-042 named that exact
 observation as what would change its mind.
 
 ## Decision
+
+Mesa RADV has a driver-side ETC2 emulation option, `vk_require_etc2`. When
+this option is enabled on hardware without native ETC2 support, RADV exposes
+ETC2 through its own emulation path. This is distinct from the CPU fallback
+below: Cordial should prefer the RADV path where available rather than force
+its own decoder. Mesa documents the option as implementing emulated ETC2 on
+hardware that does not support it: https://docs.mesa3d.org/drivers/radv.html.
+
+`cordial-run` sets `vk_require_etc2=true` once in `crates/cordial-runtime/src/bin/load.rs`,
+before Vulkan probing or worker threads are started. It does not override an
+explicit caller-provided `vk_require_etc2` value. `CORDIAL_NO_GPU_ETC2=1`
+opts out of this RADV request. The existing `CORDIAL_NO_ETC_EMULATION=1` and
+`CORDIAL_FORCE_ETC_EMULATION=1` controls continue to govern Cordial's CPU shim.
+Other Vulkan drivers may ignore this Mesa-specific option.
 
 On a physical device whose `textureCompressionETC2` is false, Cordial answers
 as though it were true and serves the engine's ETC2 and EAC images itself:
@@ -57,6 +71,8 @@ the passthroughs are traced.
 
 ## Controls
 
+- `CORDIAL_NO_GPU_ETC2=1` leaves `vk_require_etc2` unset; use this to compare
+  RADV's driver emulation with Cordial's CPU fallback.
 - `CORDIAL_NO_ETC_EMULATION=1` turns it off; the engine then sees `ETC1 0
   ETC2 0` on NVIDIA again.
 - `CORDIAL_FORCE_ETC_EMULATION=1` turns it on for a driver that has ETC2
@@ -64,6 +80,67 @@ the passthroughs are traced.
   without NVIDIA hardware (the same family as `CORDIAL_FORCE_GPU_VENDOR`). It
   is named in `cordial-run --help` and set by no packaging script. If both are
   set, `NO` wins.
+
+## ETC2 is re-encoded as BC where the driver has BC (2026-12-21, issue #292)
+
+Decoding to RGBA8 costs 32 bits a texel for a texture Roblox sent at 4 (RGB)
+or 8 (with alpha). Where the CPU path is in use and the device has
+`textureCompressionBC`, which every desktop driver without ETC2 has, the six
+ETC2 formats are now created as BC1 (RGB and punch-through alpha) or BC3
+(full alpha), sRGB kept, and each uploaded block is decoded and re-encoded on
+the way through. The blocks are the same size as the ETC2 ones, so the staging
+layout and the image memory match what Roblox meant. EAC stays on its 16-bit
+substitute: BC4 and BC5 would cut it from 11 bits to 8. `textureCompressionBC`
+is switched on in `vkCreateDevice` if the engine did not ask for it.
+
+Telling the engine the truth instead (BC yes, ETC2 no) was tried first and
+does not help: Roblox then sends PNG and uncompressed KTX2, not BC
+([comment on #292](https://github.com/luohoa97/cordial/issues/292#issuecomment-7891261792)).
+
+The encoder is `bc_encode.rs`: principal axis, one least-squares refit, exact
+tables for single-colour blocks. On 976 real ETC2 textures from a Phantom
+Forces asset cache (400 Mtexels) it is 38.2 dB PSNR against the ETC2 decode
+overall, 41.1 median, 32.0 at the 5th percentile. Single-threaded it costs
+11.5 ns a texel including the decode, against 3.7 for the decode alone.
+
+Measured in the same session on an RX 6800 XT with the CPU path forced
+(`CORDIAL_NO_GPU_ETC2=1`), Phantom Forces main menu, 120 to 150 s after the
+join, engine VRAM from `fdinfo`:
+
+| | Runs | Peak VRAM |
+|---|---|---|
+| BC | 4 | 314, 315, 326, 335 MiB |
+| RGBA8 (`CORDIAL_NO_ETC_BC=1`) | 3 | 375, 392, 422 MiB |
+| RADV `vk_require_etc2` | 2 | 371, 456 MiB |
+
+One more run of each CPU arm in Free Camera, with the map loaded: 318 MiB as
+BC, 335 MiB as RGBA8. Phantom Forces picks a map per server, so whole-process
+VRAM is confounded by which one loaded; the exact figure is the client's own
+count. The most any join reached was 130 MiB of ETC2 as RGBA8, held in 17 MiB
+as BC. Phantom Forces is mostly flat colours, so a place with more texture
+detail will gain more, and none has been measured.
+
+At the first 64 MiB-of-RGBA8 mark the ETC2 images held 8 to 9 MiB as BC.
+Converting them took 54 to 89 ms for 21 to 27 Mtexels, against 28 to 55 ms
+for 27 to 36 Mtexels decoded to RGBA8: about twice the CPU time.
+
+**BC is automatic only below 7 GiB of device-local memory.** Twice the CPU
+time while textures load buys nothing on a card with memory to spare, and the
+CPU path is already this project's main source of stutter. The cards it is
+for are 2 to 6 GB; an 8 GB card reports a heap a little under 8 GiB and stays
+on RGBA8. An unknown size counts as small. `CORDIAL_FORCE_ETC_BC=1` and
+`CORDIAL_NO_ETC_BC=1` override it, `NO` winning, like the emulation switches.
+The client logs which one is in use and why (`ETC2 textures are decoded to
+RGBA8 (16368 MiB of video memory, BC below 7168 MiB)` on the RX 6800 XT), and
+logs the live emulated texture size each time it passes another 64 MiB of
+RGBA8. The 7 GiB line is a judgement, not a measurement: no card under it has
+run this code.
+
+**AMD keeps RADV's own emulation by default.** It holds both the ETC2 data
+and a decoded copy, so BC would save more there, but it decodes on the GPU and
+the 2026-12-19 stutter measurements found the CPU path stutters more. On a
+2 to 4 GB AMD card, `CORDIAL_NO_GPU_ETC2=1` selects the BC path. Whether that
+is the better trade on such a card has not been measured.
 
 ## Failure behaviour
 

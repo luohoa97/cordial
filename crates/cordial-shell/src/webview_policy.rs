@@ -91,11 +91,43 @@ fn is_roblox_host(host: &str) -> bool {
 
 /// Decide what `uri` may do.
 ///
-/// `about:blank` is allowed because a window has to start somewhere before its
-/// real address is set, and it carries no content and no origin. It is not
-/// privileged.
+/// Two inert `about:` documents a page creates for itself may load, optionally
+/// followed by a query or fragment, and are never privileged. `about:blank` is
+/// where a window starts before its real address is set, and where a
+/// script-built frame begins. `about:srcdoc` is the address the HTML
+/// specification gives an `<iframe srcdoc="...">`, whose markup comes from the
+/// parent page itself. Neither fetches anything, and both take the origin of
+/// the document that made them, so loading one lets nothing new in. Every
+/// other `about:` address is still refused. Neither gains the bridge: an inline
+/// frame never receives the bridge shim, which is injected into the top frame
+/// only (`register_bridge` in `webview.rs`), and these documents are not
+/// privileged at the top either.
+///
+/// Why this is wider than the exact string `about:blank` (2026-12-13): signing
+/// in on Roblox 2.749.0.1427 reached the security check at
+/// `/challenge/cdn/hybrid`, and the check rejected every answer and asked for
+/// another. Over the same minutes the log showed
+/// `[webview] blocked navigation to scheme about host none` eleven times
+/// across two openings of the check. A plain `about:blank` would have been
+/// allowed, so every one of those refusals was some other `about:` form, and
+/// the forms a page produces by itself are an inline frame's `about:srcdoc`
+/// and `about:blank` with a fragment or query. Measured in Roblox's own player
+/// log, which records the check's `challengeDisplayed` and
+/// `challengeCompleted` bridge messages: before this change, 2 of 2 openings
+/// were displayed and never completed; after it, the check completed
+/// (`captchav2`) on two accounts, one opening each. Not repeated with the
+/// change reverted. The refusal line in `webview.rs` now prints the path, so
+/// any refusal left names the form it was.
+///
+/// The check is written inline rather than as a helper because `main.rs`
+/// compiles this module a second time without calling it, and every item in
+/// it is reported there as never used.
 pub fn evaluate(uri: &str) -> UriPolicy {
-    if uri == "about:blank" {
+    let inert_about = ["about:blank", "about:srcdoc"].iter().any(|base| {
+        uri.strip_prefix(base)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['#', '?']))
+    });
+    if inert_about {
         return UriPolicy {
             allowed: true,
             privileged_bridge_allowed: false,
@@ -311,6 +343,40 @@ mod tests {
         let p = evaluate("about:blank");
         assert!(p.allowed);
         assert!(!p.privileged_bridge_allowed);
+    }
+
+    #[test]
+    fn an_iframe_srcdoc_document_loads_but_is_not_privileged() {
+        // The sign-in security check's own frames; refusing this made the
+        // check fail every attempt with "please try again".
+        let p = evaluate("about:srcdoc");
+        assert!(p.allowed);
+        assert!(!p.privileged_bridge_allowed);
+    }
+
+    #[test]
+    fn the_inert_about_documents_may_carry_a_query_or_fragment() {
+        for uri in ["about:blank#x", "about:blank?x", "about:srcdoc#frame-1", "about:srcdoc?"] {
+            let p = evaluate(uri);
+            assert!(p.allowed, "{uri}");
+            assert!(!p.privileged_bridge_allowed, "{uri}");
+        }
+    }
+
+    #[test]
+    fn every_other_about_address_is_still_refused() {
+        for uri in [
+            "about:",
+            "about:config",
+            "about:blankx",
+            "about:srcdocx",
+            "about:srcdoc/../config",
+            "about:blank/x",
+            "about://blank",
+            " about:blank",
+        ] {
+            assert!(!evaluate(uri).allowed, "{uri:?} was allowed");
+        }
     }
 
     #[test]

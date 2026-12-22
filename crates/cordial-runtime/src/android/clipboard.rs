@@ -38,7 +38,7 @@
 //! `CORDIAL_SKIP_CLIPBOARD=1` is the control: the Java classes are still
 //! registered and the subscription is still made, so a run with it set differs
 //! from one without in exactly whether anything acts on a message.
-//! `CORDIAL_TRACE_CLIPBOARD=1` reports transfers by size and direction.
+//! `CORDIAL_LOG=clipboard=trace` reports transfers by size and direction.
 
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
@@ -74,10 +74,6 @@ const MAX_BYTES: usize = 64 * 1024;
 /// and `identity.rs` split the same way.
 pub fn enabled() -> bool {
     std::env::var_os("CORDIAL_SKIP_CLIPBOARD").is_none()
-}
-
-fn trace() -> bool {
-    std::env::var_os("CORDIAL_TRACE_CLIPBOARD").is_some()
 }
 
 // SAFETY: all of these live in `native/clipboard.cpp`, linked into this binary
@@ -246,29 +242,29 @@ extern "C" fn on_payload(json: *const c_char) {
     // SAFETY: the C side passes a NUL-terminated string that outlives the call.
     let json = unsafe { CStr::from_ptr(json) };
     let Ok(json) = json.to_str() else {
-        eprintln!("[clipboard] the engine published something that is not UTF-8; ignored");
+        tracing::warn!(target: "clipboard", "the engine published something that is not UTF-8; ignored");
         return;
     };
     match text_from_payload(json) {
         Ok(extracted) => {
             if extracted.text.len() > MAX_BYTES {
-                eprintln!(
-                    "[clipboard] refusing {} bytes from the engine; the limit is {MAX_BYTES}",
+                tracing::warn!(
+                    target: "clipboard",
+                    "refusing {} bytes from the engine; the limit is {MAX_BYTES}",
                     extracted.text.len()
                 );
                 return;
             }
-            if trace() {
-                eprintln!(
-                    "[clipboard] engine -> host: {} bytes from the payload's {:?} member",
-                    extracted.text.len(),
-                    extracted.key
-                );
-            }
+            tracing::trace!(
+                target: "clipboard",
+                "engine -> host: {} bytes from the payload's {:?} member",
+                extracted.text.len(),
+                extracted.key
+            );
             *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(extracted);
         }
         // Loud, because the alternative is a copy that silently does nothing.
-        Err(e) => eprintln!("[clipboard] cannot use the engine's setClipboardText payload: {e}"),
+        Err(e) => tracing::warn!(target: "clipboard", "cannot use the engine's setClipboardText payload: {e}"),
     }
 }
 
@@ -281,12 +277,13 @@ pub fn pump_pending() {
         return;
     };
     match set_host_text(&extracted.text) {
-        Ok(()) => println!(
-            "[clipboard] {} bytes onto the host clipboard (from the payload's {:?} member)",
+        Ok(()) => tracing::debug!(
+            target: "clipboard",
+            "{} bytes onto the host clipboard (from the payload's {:?} member)",
             extracted.text.len(),
             extracted.key
         ),
-        Err(e) => println!("[clipboard] could not reach the host clipboard: {e}"),
+        Err(e) => tracing::warn!(target: "clipboard", "could not reach the host clipboard: {e}"),
     }
 }
 
@@ -387,9 +384,7 @@ pub fn paste_into_engine(handle: i64) -> Result<usize, String> {
         ));
     }
     let Some(which) = linker::game_activity::focused_textbox() else {
-        if trace() {
-            eprintln!("[clipboard] host -> engine: {} bytes, but no box has focus", text.len());
-        }
+        tracing::trace!(target: "clipboard", "host -> engine: {} bytes, but no box has focus", text.len());
         return Ok(0);
     };
     // Control characters are dropped by `edit_text_buffer` as a whole insert
@@ -409,9 +404,7 @@ pub fn paste_into_engine(handle: i64) -> Result<usize, String> {
     super::input::pass_text(which, &contents, caret);
     super::input::deliver_surface_redraw(handle);
     let n = flattened.chars().count();
-    if trace() {
-        eprintln!("[clipboard] host -> engine: {n} characters into the focused box");
-    }
+    tracing::trace!(target: "clipboard", "host -> engine: {n} characters into the focused box");
     Ok(n)
 }
 
@@ -528,15 +521,16 @@ pub fn arm() {
     let lib = match linker::dlopen("libroblox.so", 0x2 /* RTLD_NOW */) {
         Ok(lib) => lib,
         Err(e) => {
-            println!("[clipboard] cannot reach the engine's symbols: {e}");
+            tracing::warn!(target: "clipboard", "cannot reach the engine's symbols: {e}");
             return;
         }
     };
     let Some(subscribe) =
         lib.symbol("Java_com_roblox_universalapp_messagebus_MessageBus_doSubscribeRaw")
     else {
-        println!(
-            "[clipboard] doSubscribeRaw is not exported; copying out of Roblox will do nothing"
+        tracing::warn!(
+            target: "clipboard",
+            "doSubscribeRaw is not exported; copying out of Roblox will do nothing"
         );
         return;
     };
@@ -551,7 +545,7 @@ pub fn arm() {
     let sink = if enabled() {
         Some(on_payload as extern "C" fn(*const c_char))
     } else {
-        println!("[clipboard] bridge off (CORDIAL_SKIP_CLIPBOARD); subscribing anyway, as a control");
+        tracing::info!(target: "clipboard", "bridge off (CORDIAL_SKIP_CLIPBOARD); subscribing anyway, as a control");
         None
     };
 
@@ -569,7 +563,7 @@ pub fn arm() {
         )
     };
     if rc != 0 {
-        println!("[clipboard] doSubscribeRaw failed: {}", take_err(err));
+        tracing::warn!(target: "clipboard", "doSubscribeRaw failed: {}", take_err(err));
         return;
     }
     // SAFETY: reads a value the subscribe call above stored, keyed by the same
@@ -580,12 +574,14 @@ pub fn arm() {
         let _ = IS_CONNECTED_NATIVE.set(f as usize);
     }
     match connected() {
-        Some(true) => println!("[clipboard] subscribed to {SET_CLIPBOARD_TEXT}; the bus says it is live"),
-        Some(false) => println!(
-            "[clipboard] subscribed to {SET_CLIPBOARD_TEXT}, but the bus says the connection is not live"
+        Some(true) => tracing::debug!(target: "clipboard", "subscribed to {SET_CLIPBOARD_TEXT}; the bus says it is live"),
+        Some(false) => tracing::warn!(
+            target: "clipboard",
+            "subscribed to {SET_CLIPBOARD_TEXT}, but the bus says the connection is not live"
         ),
-        None => println!(
-            "[clipboard] subscribed to {SET_CLIPBOARD_TEXT}; nothing here can confirm it (no Connection came back)"
+        None => tracing::debug!(
+            target: "clipboard",
+            "subscribed to {SET_CLIPBOARD_TEXT}; nothing here can confirm it (no Connection came back)"
         ),
     }
 }

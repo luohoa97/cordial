@@ -148,8 +148,8 @@ impl Manager {
                 let reader = ApkReader::open(&self.apk).ok()?;
                 let zip = zip::ZipArchive::new(reader).ok()?;
                 if trace_assets_enabled() {
-                    eprintln!(
-                        "[asset] indexed {} entries in {}",
+                    tracing::trace!(target: "assets",
+                        "indexed {} entries in {}",
                         zip.len(),
                         self.apk.display()
                     );
@@ -192,33 +192,27 @@ pub fn read_asset(name: &str) -> Option<&'static [u8]> {
     MANAGER.get()?.read(name)
 }
 
-/// `CORDIAL_TRACE_ASSETS=1` is the one env var this module's tracing is
-/// documented to key off; `CORDIAL_TRACE` is accepted too where it was
-/// already wired in, but never required — `CORDIAL_TRACE=1` wraps variadic
-/// functions with fixed-arity declarations and aborts the engine
-/// (AGENTS.md), so a trace line gated on it alone is not reachable without
-/// killing the client. That was true of the miss line below until this
-/// change: it checked `CORDIAL_TRACE` only, so a miss — the empty-string
-/// signature this investigation is chasing — could never actually be
-/// observed. See docs/analysis/flag-init.md §34, "What is left after
-/// twenty-four".
+/// `CORDIAL_LOG=assets=trace`. It used to accept bare `CORDIAL_TRACE` as well,
+/// which is not a verbosity switch: `CORDIAL_TRACE=1` wraps variadic functions
+/// with fixed-arity declarations and aborts the engine (AGENTS.md), so a line
+/// gated on it is not reachable without killing the client. The miss line
+/// below was once gated on that alone, so a miss — the empty-string signature
+/// docs/analysis/flag-init.md §34 was chasing — could never actually be
+/// observed.
 fn trace_assets_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| {
-        std::env::var_os("CORDIAL_TRACE_ASSETS").is_some()
-            || std::env::var_os("CORDIAL_TRACE").is_some()
-    })
+    *ENABLED.get_or_init(|| tracing::enabled!(target: "assets", tracing::Level::TRACE))
 }
 
 impl Manager {
     /// Read `assets/<name>`, consulting the overlay stack before the APK, and
     /// caching whichever bytes win. Every outcome — cache, overlay, APK, or
-    /// miss — is traced under `CORDIAL_TRACE_ASSETS=1` so a miss is visible,
+    /// miss — is traced under `CORDIAL_LOG=assets=trace` so a miss is visible,
     /// not just a hit.
     fn read(&self, name: &str) -> Option<&'static [u8]> {
         if let Some(bytes) = self.cache.lock().ok()?.get(name) {
             if trace_assets_enabled() {
-                eprintln!("[asset] hit (cache): {name}");
+                tracing::trace!(target: "assets", "hit (cache): {name}");
             }
             // Not re-recorded: the first request for this name already
             // recorded which layer answered it, and overwriting that with
@@ -241,7 +235,7 @@ impl Manager {
                 // the client, which means nobody could confirm an overlay was
                 // working except by looking at the screen.
                 if trace_assets_enabled() {
-                    eprintln!("[asset] hit (overlay): {name} from {}", source.describe());
+                    tracing::trace!(target: "assets", "hit (overlay): {name} from {}", source.describe());
                 }
                 record(name, Served::Overlay(source));
                 let leaked: &'static [u8] = Vec::leak(bytes);
@@ -261,14 +255,14 @@ impl Manager {
             Some(bytes)
         })() else {
             if trace_assets_enabled() {
-                eprintln!("[asset] miss: {name}");
+                tracing::trace!(target: "assets", "miss: {name}");
             }
             record(name, Served::Missing);
             return None;
         };
 
         if trace_assets_enabled() {
-            eprintln!("[asset] hit (apk): {name}");
+            tracing::trace!(target: "assets", "hit (apk): {name}");
         }
         record(name, Served::Apk);
 
@@ -655,8 +649,9 @@ pub fn start_watcher() -> bool {
                     // pointers into bytes it has already been given, so a name
                     // already served keeps what it was served until the next
                     // launch.
-                    println!(
-                        "  overlay: reloaded, {} file(s) across {} layer(s); {} already loaded \
+                    tracing::debug!(
+                        target: "assets",
+                        "overlay: reloaded, {} file(s) across {} layer(s); {} already loaded \
                          and unchanged until the next launch",
                         report.files, report.layers, report.already_cached
                     );
@@ -670,7 +665,7 @@ pub fn start_watcher() -> bool {
 /// happened.
 ///
 /// Split out of the thread so the decision is testable without spawning
-/// anything or sleeping — the loop around it is a sleep and a `println`, and
+/// anything or sleeping — the loop around it is a sleep and a log line, and
 /// this is the part that can be wrong.
 fn watch_tick(last: &mut (usize, std::time::SystemTime)) -> Option<Reload> {
     let now = roots_signature();
@@ -869,7 +864,7 @@ fn redirect_bytes(name: &str, for_write: bool) -> Option<Vec<u8>> {
 //
 // Always on, and a set rather than a log, because that is what makes it free:
 // a name already seen costs one hash lookup and no allocation. The stderr
-// tracing under `CORDIAL_TRACE_ASSETS=1` is unchanged and separate — it is a
+// tracing under `CORDIAL_LOG=assets=trace` is unchanged and separate — it is a
 // stream, this is a summary, and only the summary can answer "what was never
 // asked for".
 
@@ -1168,7 +1163,7 @@ fn extract_archive_to<R: Read + Seek>(
     // Said out loud, because until now this was silent either way and a user
     // whose first launch after an update took an extra second had nothing to
     // attribute it to.
-    println!("  assets: {} is not extracted from {}; extracting", dir.display(), apk.display());
+    tracing::info!(target: "assets", "{} is not extracted from {}; extracting", dir.display(), apk.display());
 
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut written = 0usize;
@@ -1204,7 +1199,7 @@ fn extract_archive_to<R: Read + Seek>(
     // treats as "extract again" -- the recoverable direction.
     cordial_update::cache::write_stamp(dir, apk)
         .map_err(|e| format!("extracted {written} assets but could not stamp {}: {e}", dir.display()))?;
-    println!("  assets: extracted {written} files into {}", dir.display());
+    tracing::debug!(target: "assets", "extracted {written} files into {}", dir.display());
     Ok(dir.to_path_buf())
 }
 
@@ -1244,7 +1239,7 @@ extern "C" fn asset_manager_open(
     _mode: c_int,
 ) -> *mut c_void {
     let Some(manager) = MANAGER.get() else {
-        eprintln!("[asset] open before an APK was set — pass --apk");
+        tracing::warn!(target: "assets", "open before an APK was set — pass --apk");
         return std::ptr::null_mut();
     };
     // SAFETY: the API contract is a NUL-terminated path.
@@ -1256,7 +1251,7 @@ extern "C" fn asset_manager_open(
 
 /// Not an error worth failing on: Android's asset manager returns null for a
 /// missing asset and callers probe for optional files. `read` already traced
-/// the miss (under `CORDIAL_TRACE_ASSETS=1`) with the name.
+/// the miss (under `CORDIAL_LOG=assets=trace`) with the name.
 fn open_asset(manager: &Manager, name: &str) -> Option<Asset> {
     manager.read(name).map(|bytes| Asset { bytes })
 }
@@ -1386,7 +1381,7 @@ fn list_dir<'a>(entries: impl Iterator<Item = &'a str>, dir: &str) -> Vec<String
 
 extern "C" fn asset_manager_open_dir(_mgr: *mut c_void, dir_name: *const c_char) -> *mut c_void {
     let Some(manager) = MANAGER.get() else {
-        eprintln!("[asset] openDir before an APK was set — pass --apk");
+        tracing::warn!(target: "assets", "openDir before an APK was set — pass --apk");
         return std::ptr::null_mut();
     };
     // SAFETY: the API contract is a NUL-terminated path.
@@ -1408,7 +1403,7 @@ fn open_dir(manager: &Manager, dir: &str) -> Option<AssetDir> {
         .filter_map(|n| std::ffi::CString::new(n).ok())
         .collect();
     if trace_assets_enabled() {
-        eprintln!("[asset] openDir: {dir:?} -> {} files", names.len());
+        tracing::trace!(target: "assets", "openDir: {dir:?} -> {} files", names.len());
     }
     Some(AssetDir { names, next: 0 })
 }

@@ -22,6 +22,116 @@ This file is the handover. It says what is blocking, how to work on it, and —
 the part worth reading even if you are in a hurry — **what has already been
 ruled out**.
 
+## Slow HTTP stalls the late post; wait for `HOME_PAGE_INTERACTIVE`, 2026-11-08
+
+A local HTTP proxy that delays every connection by 12 s, with `flag_cache.dat`
+set aside, reproduces the "skeleton on some launches" shape deterministically at
+3840x2159 in nested headless KWin. The client reaches `RootSwitchNavigator`, the
+late post is made, and it then presents 1-2 frames for the rest of a 60 s run.
+
+Arms, one launch each, presents at 2 / 12 / 60 s:
+
+| arm | presents | note |
+|---|---|---|
+| ADR-065 gate, async | 1 / 1 / 2 | |
+| gate off, sync 250 ms | 0 / 0 / 1 | |
+| async, Home + 80 ms | 0 / 0 / 1 | |
+| no post | 2 / 150 / 2935 | healthy, but no `ClientRunInfo` / `RbxStorage::init` in the engine log |
+| post at Home + 20 s | 1 / 148 / 3036 | 5 s pause at 447 frames, then recovered |
+| post at `HOME_PAGE_INTERACTIVE` | 1 / 149 / 4496 | post at 24.4 s, then healthy |
+
+The early post wedges the render thread while startup HTTP is outstanding; the
+no-post arm proves the feed can be laid out without the call, but it is not the
+same client. Waiting for the engine's own `HOME_PAGE_INTERACTIVE` before posting
+fixes the permanent stall and costs about 5 s of pause on the slow arm instead.
+On an ordinary network it is not visible: warm and cold launches announced the
+marker at 616 and 675 ms, and presented 1355 and 1319 frames in the first 30 s.
+Signed-out and `Landing` sessions never announce Home and keep ADR-065.
+
+Repeated 2026-12-21 on 2.749.0.1427, three launches each: ADR-065's gate now stalls
+for 24 to 26 s and recovers, and the wait draws steadily 9 to 11 s after Home. A
+launch carrying a link keeps ADR-065's gate, because a post made after sign-in
+restarts the Lua app and loses the join.
+See [ADR-076](adr/ADR-076-the-late-post-waits-for-the-home-page-on-a-slow-network.md).
+
+## #109: the startup crash is a locale that is not installed, 2026-12-19
+
+Reproduced on demand, official 0.27.0 and Roblox 2.742.0.1059:
+`LANG=en_US.UTF-8 LC_TIME=ru_RU.UTF-8` on a host without `ru_RU` gives the five
+reported frames exactly (`0x61dc1e8`, `0x24f50d9`, `0x22fe070`, `0x22fdf03`,
+`0x22fddc2`). A missing `LANG` does the same.
+
+While the app bridge initialises, the engine calls `newlocale(LC_ALL_MASK, "")`.
+bionic always answers; glibc returns null when any `LC_*` names a locale that is
+not installed. The engine's init then stops before it builds the app's
+controllers, and `StartLuaAppDM` calls one of them through a null pointer. That
+libc++ turns the null into a C++ exception is `INFERRED`.
+
+`bionic_newlocale` now answers `""` with C.UTF-8, as bionic does and as the
+arm64 guest already did. With the same missing locale, 3 of 3 launches reached
+Landing with it and 0 of 3 without it.
+
+**Ruled out:** a decimal comma (`ru_RU`, `de_DE`, `fi_FI` and `tr_TR` all start
+when they are installed), the GPU, and FastFlags (both switches on the crashing
+path have the same value in a healthy launch).
+
+Roblox 2.746.0.1266, the build in #143, crashes the same way: 2 of 2 launches
+without the fix, 0 of 2 with it. 2.749.0.1427 reached Landing with the locale
+missing even without the fix, so a launch crash there needs its own evidence.
+That the reporters' locales were missing is `INFERRED`: nobody has
+posted `locale` output.
+
+## Cold builds use ccache and sccache when installed, 2026-11-09
+
+Cargo's `target/` makes the edit loop cheap and everything else expensive: a
+`cargo clean`, a fresh checkout, and the `target-toolbox/`/`target-nix/`
+directories the recipes keep all compile the workspace from nothing. The tree
+now hands CMake `ccache`, or `sccache`, through `cmake/CompilerCache.cmake`
+when one is installed, unless `CMAKE_<LANG>_COMPILER_LAUNCHER` names another.
+Rust is opt-in with `RUSTC_WRAPPER=sccache`; a project-level wrapper was tried
+and dropped because it overrode the user's own. Neither is required,
+`CORDIAL_COMPILER_CACHE=off` is the native opt-out, and the Flatpak, Nix and
+distro builds are unchanged.
+
+Three cold `cargo build --release` runs, 12 cores, same target path: 120 s with
+no cache, 135–149 s filling empty caches, 34–36 s warm (180 of 184 rustc
+invocations and 106 of 106 native objects hit). The edit loop is unchanged by
+design — sccache passes incremental compilations through without caching them.
+See [ADR-067](adr/ADR-067-compiler-caches-are-launchers-not-a-build-requirement.md).
+
+## #122: overlapping Home tiles are a decimal comma reaching the engine, 2026-11-09
+
+Reproduced on CachyOS, GNOME Wayland, Intel Arc 140V, Roblox 2.742.0.1059, the
+0.34.1 `.pkg.tar.zst`, `LANG=es_ES.UTF-8` and an empty `flags.json`. The second
+row of "Recommended for You" drew over the first.
+
+The same binary and profile with `LC_NUMERIC=C` drew the grid correctly. With
+the fix built, `cordial-run` drew it correctly in all 5 launches that reached
+Home (3 with the session's locale, 2 with `LC_ALL=es_ES.UTF-8`), against 2 of 2
+broken for the package alternated between them. `cordial-run` now takes the
+user's locale once, before the engine has a thread, and stops GTK re-applying it
+when the window opens. Which libc call the layout goes through is `INFERRED`:
+nothing looked inside the engine.
+
+**Only `LC_CTYPE` and `LC_MESSAGES` are the user's; every other category stays
+C.** Those launches were of a build that reset `LC_NUMERIC` alone, which left
+`strftime`, another libc call the engine imports, writing `sáb, 06 dic 2025`
+under `es_ES`. That was measured in a standalone GTK program, not in the client,
+and whether the engine builds a date that way is `INFERRED`. Still open: under
+`tr_TR`, `LC_CTYPE` makes `strcasecmp("ID", "id")` non-zero.
+
+**`FFlagUIGpuGradient` is not what this was on this machine.** It was never set
+here. It may still matter for a build or GPU not measured here; the reports on
+#122 that it helped or did not are unexplained by this. Nor is "Flatpak against
+native" the distinction: the same symptom was reported from the Flatpak, and
+whether a given runtime has the user's locale is `INFERRED`.
+
+**The `SIGBUS` seen while measuring this is older and is not this fix.** Killing
+a client and relaunching at once crashed with a write to an empty
+`LocalStorage/memProfStorage<previous pid>.json`, the killed client's own file:
+2 of 7 relaunches of the fixed build and 1 of 10 of the unfixed 0.34.1 package.
+Only reached by killing the client; not investigated further.
+
 ## #92: two startup regimes, a stall that is Cordial's own sleep, and the freeze's window, 2026-10-16
 
 Fourteen signed-in launches of `CordialTest` (Roblox 2.742.0.1059, nested headless
@@ -1542,8 +1652,8 @@ its own `PT_INTERP` -- a loader shim at the AppRun boundary only ever
 intercepts the first process, leaving those broken while every top-level
 smoke test passes. That failure shape is worse than the bug it fixes.
 
-**The web view's mount-namespace bind was re-measured with a real display,
-and it is a fix and a new open question, not a fix and a close.** Ubuntu's
+**The web view's mount-namespace bind was re-measured with a real
+display.** Ubuntu's
 `libwebkitgtk-6.0.so` bakes in a single directory for both the helper
 processes and the injected bundle, `/usr/lib/x86_64-linux-gnu/webkitgtk-6.0`,
 where Fedora's split the two. With only the old Fedora-path binds, launching
@@ -1553,14 +1663,10 @@ path, failed exactly as the mismatch predicts: `Failed to spawn child
 process ".../WebKitNetworkProcess" (No such file or directory)`. `AppRun` now
 binds the merged path too; re-measured the same way, `WebKitNetworkProcess`
 starts. The `WebProcess` it hands off to then aborts on its own, `Could not
-create default EGL display: EGL_BAD_PARAMETER`, for a reason not yet
-established -- reproduced with WebKitGTK's own sandbox disabled and with
-software rendering forced, so it is neither AppRun's mount namespace nor GPU
-acceleration specifically. This dev host has no real
-`/usr/lib/x86_64-linux-gnu` (Fedora keeps the split layout), so even that
-repro stands on the directory faked into existence with an extra bwrap layer
-purely for the test, and that scaffolding has not been ruled out either. See
-ADR-032 for the full account.
+create default EGL display: EGL_BAD_PARAMETER`. **That was the bundled
+`libwayland-client`** (#153), no longer bundled. Still open: no page has been
+seen drawn, and on a host with no `/usr/lib/x86_64-linux-gnu`, such as Arch,
+the helpers are not found. See ADR-032 for the full account.
 
 **NixOS is a separate thing and was misdiagnosed in public.** An AppImage fails
 there because there is no FHS -- no `/lib64/ld-linux-x86-64.so.2` for the
@@ -1572,6 +1678,9 @@ game; see CONTRIBUTING.md), and it needs
 `nix run "github:luohoa97/cordial?submodules=1"`.
 
 ## Open: the gamepad-ordinal probe ran; the pre-login shell is not a readout of `gamepadType`, 2026-08-30
+
+**Partly answered 2026-12-20:** 1 is PlayStation, from a user's DualShock 4 in a
+game (#276, ADR-064). The other values are still open.
 
 `android/gamepad.rs`'s module comment proposes settling `RBX::GamepadType`'s
 ordinals by announcing `CORDIAL_GAMEPAD_PROBE=1 CORDIAL_GAMEPAD_TYPE=N` and

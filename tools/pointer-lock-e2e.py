@@ -216,7 +216,7 @@ def main():
 
         env = comp.host_env({"GDK_BACKEND": "wayland",
                              "CORDIAL_DEV_CONTROL": "1",
-                             "CORDIAL_TRACE_MOUSE": "1"})
+                             "CORDIAL_LOG": "info,engine=debug,input::mouse=trace"})
         log = open(log_path, "w")
         client = subprocess.Popen(
             [binary, "--lib-dir", lib, "--apk", apk, "--host-libc",

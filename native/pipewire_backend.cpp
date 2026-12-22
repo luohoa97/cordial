@@ -31,7 +31,7 @@
 // ...) are real, exported, and therefore looked up by name.
 
 #include "pipewire_backend.h"
-#include "record_tap.h"
+#include "cordial_log.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -122,10 +122,10 @@ bool load_library() {
     void* handle = dlopen("libpipewire-0.3.so.0", RTLD_NOW | RTLD_GLOBAL);
     if (!handle) handle = dlopen("libpipewire-0.3.so", RTLD_NOW | RTLD_GLOBAL);
     if (!handle) {
-        std::fprintf(stderr,
-            "I/Cordial-Audio           libpipewire-0.3 not found (%s); PipeWire cannot be "
+        cordial_logf(CORDIAL_LOG_INFO, "audio",
+            "libpipewire-0.3 not found (%s); PipeWire cannot be "
             "used. Another backend is used if one answers; the `host backend:` line says "
-            "which. Install PipeWire's client library to enable it.\n",
+            "which. Install PipeWire's client library to enable it.",
             dlerror());
         return false;
     }
@@ -162,10 +162,10 @@ bool load_library() {
     for (const Entry& e : entries) {
         *e.slot = dlsym(handle, e.name);
         if (!*e.slot) {
-            std::fprintf(stderr,
-                "E/Cordial-Audio           libpipewire-0.3 is missing '%s'; treating the "
+            cordial_logf(CORDIAL_LOG_ERROR, "audio",
+                "libpipewire-0.3 is missing '%s'; treating the "
                 "whole library as unusable rather than calling through a null pointer. "
-                "No audio output.\n", e.name);
+                "No audio output.", e.name);
             dlclose(handle);
             return false;
         }
@@ -240,13 +240,13 @@ Session* connect_session(bool first_attempt) {
 
     pw_thread_loop* loop = g_lib.thread_loop_new("cordial-pipewire", nullptr);
     if (!loop) {
-        std::fprintf(stderr,
-            "E/Cordial-Audio           pw_thread_loop_new failed; no audio output.\n");
+        cordial_logf(CORDIAL_LOG_ERROR, "audio",
+            "pw_thread_loop_new failed; no audio output.");
         return nullptr;
     }
     if (g_lib.thread_loop_start(loop) < 0) {
-        std::fprintf(stderr,
-            "E/Cordial-Audio           pw_thread_loop_start failed; no audio output.\n");
+        cordial_logf(CORDIAL_LOG_ERROR, "audio",
+            "pw_thread_loop_start failed; no audio output.");
         g_lib.thread_loop_destroy(loop);
         return nullptr;
     }
@@ -255,8 +255,8 @@ Session* connect_session(bool first_attempt) {
 
     pw_context* context = g_lib.context_new(g_lib.thread_loop_get_loop(loop), nullptr, 0);
     if (!context) {
-        std::fprintf(stderr,
-            "E/Cordial-Audio           pw_context_new failed; no audio output.\n");
+        cordial_logf(CORDIAL_LOG_ERROR, "audio",
+            "pw_context_new failed; no audio output.");
         g_lib.thread_loop_unlock(loop);
         g_lib.thread_loop_stop(loop);
         g_lib.thread_loop_destroy(loop);
@@ -274,10 +274,10 @@ Session* connect_session(bool first_attempt) {
         // PipeWire did not answer. Printed for the first attempt only, since a
         // later one is the same answer a few seconds on.
         if (first_attempt) {
-            std::fprintf(stderr,
-                "I/Cordial-Audio           PipeWire: no session reachable (is a PipeWire "
+            cordial_logf(CORDIAL_LOG_INFO, "audio",
+                "PipeWire: no session reachable (is a PipeWire "
                 "daemon running, and is PIPEWIRE_RUNTIME_DIR/XDG_RUNTIME_DIR set?). It is "
-                "asked again the next time sound is wanted.\n");
+                "asked again the next time sound is wanted.");
         }
         g_lib.thread_loop_unlock(loop);
         g_lib.context_destroy(context);
@@ -307,9 +307,9 @@ Session* connect_session(bool first_attempt) {
         };
         e.error = [](void* data, uint32_t id, int, int res, const char* message) {
             auto* s = static_cast<Session*>(data);
-            std::fprintf(stderr,
-                "E/Cordial-Audio           PipeWire core reported an error "
-                "(id=%u res=%d %s).\n", id, res, message ? message : "");
+            cordial_logf(CORDIAL_LOG_ERROR, "audio",
+                "PipeWire core reported an error "
+                "(id=%u res=%d %s).", id, res, message ? message : "");
             s->sync_failed = true;
             g_lib.thread_loop_signal(s->loop, false);
         };
@@ -323,10 +323,10 @@ Session* connect_session(bool first_attempt) {
 
     if (!reachable) {
         if (!session->sync_failed && first_attempt) {
-            std::fprintf(stderr,
-                "W/Cordial-Audio           PipeWire did not answer within 3s; treating "
+            cordial_logf(CORDIAL_LOG_WARN, "audio",
+                "PipeWire did not answer within 3s; treating "
                 "the session as unreachable for now. It is asked again the next time "
-                "sound is wanted.\n");
+                "sound is wanted.");
         }
         g_lib.thread_loop_lock(loop);
         spa_hook_remove(&session->core_listener);
@@ -352,10 +352,10 @@ Session* connect_session(bool first_attempt) {
     // Nothing is lost by dropping the promise: which backend is in use is
     // announced by `cordial_audio_backend_announce` on its own line, from the
     // place that actually decides it.
-    std::fprintf(stderr,
-        "I/Cordial-Audio           PipeWire session reachable: the client library loaded "
+    cordial_logf(CORDIAL_LOG_DEBUG, "audio",
+        "PipeWire session reachable: the client library loaded "
         "and a core round trip completed. This one session is shared by every audio path "
-        "that reaches PipeWire.\n");
+        "that reaches PipeWire.");
     return session;
 }
 
@@ -482,12 +482,12 @@ uint32_t fill_pcm(std::deque<PendingBuffer>& pending, uint8_t* dst, uint32_t wan
 
 namespace {
 
-/// `CORDIAL_TRACE_AUDIO=1` prints a running tally every second: buffers
+/// `CORDIAL_LOG=audio=trace` prints a running tally every second: buffers
 /// enqueued, buffers drained, and how many frames were silence-padded for
 /// lack of a fed queue. Off by default — this is a diagnostic for chasing a
 /// stalled or underrunning stream, not routine output.
 bool trace_audio_enabled() {
-    static const bool enabled = std::getenv("CORDIAL_TRACE_AUDIO") != nullptr;
+    static const bool enabled = cordial_log_enabled(CORDIAL_LOG_TRACE, "audio");
     return enabled;
 }
 
@@ -505,15 +505,7 @@ struct PlaybackStream::Impl {
     uint32_t enqueued_index = 0;
     uint64_t underrun_frames = 0; // diagnostic counter, not surfaced through the OpenSL API
 
-    /// The recorder's copy of this player's output (ADR-059). Set in `open`
-    /// before the stream connects, so `process` never sees it half-made, and
-    /// cleared in `close` after the stream is destroyed, when `process` can no
-    /// longer run.
-    tap::Source* tap_src = nullptr;
-    tap::Fmt tap_fmt = tap::Fmt::None;
-    uint32_t tap_channels = 0;
-
-    // CORDIAL_TRACE_AUDIO=1 bookkeeping only; untouched otherwise.
+    // `audio` trace bookkeeping only; untouched otherwise.
     uint64_t trace_process_cycles = 0;
     uint64_t trace_drains = 0;
     std::chrono::steady_clock::time_point trace_last_report{};
@@ -528,8 +520,8 @@ struct PlaybackStream::Impl {
         // as the graph reconfigures (e.g. the default sink changing) and is
         // not, by itself, evidence of anything wrong.
         if (state == PW_STREAM_STATE_ERROR) {
-            std::fprintf(stderr,
-                "E/Cordial-OpenSLES         PipeWire stream entered the error state (%s).\n",
+            cordial_logf(CORDIAL_LOG_ERROR, "audio",
+                "PipeWire stream entered the error state (%s).",
                 error ? error : "no reason given");
         }
     }
@@ -568,12 +560,6 @@ struct PlaybackStream::Impl {
         if (padded != 0) {
             underrun_frames += padded / (bytes_per_frame ? bytes_per_frame : 1);
         }
-        // After the fill, so an underrun's silence is recorded as silence, and
-        // outside the lock: the tap never waits.
-        if (tap_src && bytes_per_frame != 0) {
-            tap::push(tap_src, dst, want / bytes_per_frame, tap_channels, tap_fmt);
-        }
-
         buf->datas[0].chunk->offset = 0;
         buf->datas[0].chunk->stride = bytes_per_frame;
         buf->datas[0].chunk->size = want;
@@ -590,9 +576,9 @@ struct PlaybackStream::Impl {
             auto now = std::chrono::steady_clock::now();
             if (now - trace_last_report >= std::chrono::seconds(1)) {
                 trace_last_report = now;
-                std::fprintf(stderr,
-                    "D/Cordial-OpenSLES         audio trace: %llu buffers enqueued, %llu process "
-                    "cycles, %llu drained, %llu underrun frames padded with silence\n",
+                cordial_logf(CORDIAL_LOG_TRACE, "audio",
+                    "PipeWire stream trace: %llu buffers enqueued, %llu process "
+                    "cycles, %llu drained, %llu underrun frames padded with silence",
                     static_cast<unsigned long long>(enqueued_index),
                     static_cast<unsigned long long>(trace_process_cycles),
                     static_cast<unsigned long long>(trace_drains),
@@ -673,9 +659,9 @@ std::vector<DeviceInfo> enumerate_devices() {
     pw_registry* registry = pw_core_get_registry(session->core, PW_VERSION_REGISTRY, 0);
     if (!registry) {
         g_lib.thread_loop_unlock(session->loop);
-        std::fprintf(stderr,
-            "E/Cordial-OpenSLES         pw_core_get_registry failed; reporting no audio "
-            "devices rather than a guess at what is attached.\n");
+        cordial_logf(CORDIAL_LOG_ERROR, "audio",
+            "pw_core_get_registry failed; reporting no audio "
+            "devices rather than a guess at what is attached.");
         return {};
     }
 
@@ -763,9 +749,9 @@ std::vector<DeviceInfo> enumerate_devices() {
     g_lib.thread_loop_unlock(session->loop);
 
     if (!listed) {
-        std::fprintf(stderr,
-            "E/Cordial-OpenSLES         PipeWire did not finish listing its devices; "
-            "reporting the %zu found so far rather than a fabricated list.\n",
+        cordial_logf(CORDIAL_LOG_ERROR, "audio",
+            "PipeWire did not finish listing its devices; "
+            "reporting the %zu found so far rather than a fabricated list.",
             scan.devices.size());
     }
 
@@ -821,11 +807,11 @@ std::string resolve_input_target(const std::string& requested) {
     bool fell_back = false;
     std::string target = testing::choose_input_target(requested, sources, &fell_back);
     if (fell_back) {
-        std::fprintf(stderr,
-            "W/Cordial-OpenSLES         input device '%s' is not in this PipeWire session "
+        cordial_logf(CORDIAL_LOG_WARN, "audio",
+            "input device '%s' is not in this PipeWire session "
             "(%zu source(s) present); falling back to the system default microphone. The "
             "choice is kept, so replugging the device and starting voice chat again will "
-            "use it.\n",
+            "use it.",
             requested.c_str(), sources.size());
     }
     return target;
@@ -849,11 +835,11 @@ std::string resolve_output_target(const std::string& requested) {
         // into nowhere. Falling back to the default is the recoverable
         // behaviour; saying nothing about it would make a user's unplugged
         // headset indistinguishable from a Cordial bug.
-        std::fprintf(stderr,
-            "W/Cordial-OpenSLES         output device '%s' is not in this PipeWire session "
+        cordial_logf(CORDIAL_LOG_WARN, "audio",
+            "output device '%s' is not in this PipeWire session "
             "(%zu sink(s) present); falling back to the system default so that audio still "
             "plays somewhere. The choice is kept, so replugging the device and relaunching "
-            "will use it again.\n",
+            "will use it again.",
             requested.c_str(), sinks.size());
     }
     return target;
@@ -1029,8 +1015,8 @@ OutputSwitch retarget_streams_impl(const std::string& requested, bool capture) {
                                                     PW_KEY_TARGET_OBJECT, "Spa:String",
                                                     target.c_str());
             if (rc < 0) {
-                std::fprintf(stderr,
-                    "W/Cordial-Audio           could not move PipeWire node %u (%s).\n", node,
+                cordial_logf(CORDIAL_LOG_WARN, "audio",
+                    "could not move PipeWire node %u (%s).", node,
                     spa_strerror(rc));
                 if (result.note.empty()) {
                     result.note = "at least one stream could not be moved";
@@ -1047,8 +1033,8 @@ OutputSwitch retarget_streams_impl(const std::string& requested, bool capture) {
     g_lib.proxy_destroy(reinterpret_cast<pw_proxy*>(registry));
     g_lib.thread_loop_unlock(session->loop);
 
-    std::fprintf(stderr,
-        "I/Cordial-Audio           %s %s -> %s: %zu %s stream(s) re-linked.\n",
+    cordial_logf(CORDIAL_LOG_INFO, "audio",
+        "%s %s -> %s: %zu %s stream(s) re-linked.",
         capture ? "input" : "output", capture ? "source" : "sink",
         to_default ? "the system default" : target.c_str(), result.moved, noun);
     return result;
@@ -1175,8 +1161,8 @@ struct CallbackStream::Impl {
                                   const char* error) {
         (void)data;
         if (state == PW_STREAM_STATE_ERROR) {
-            std::fprintf(stderr,
-                "E/Cordial-AAudio          PipeWire stream entered the error state (%s).\n",
+            cordial_logf(CORDIAL_LOG_ERROR, "audio",
+                "PipeWire stream entered the error state (%s).",
                 error ? error : "no reason given");
         }
     }
@@ -1226,9 +1212,9 @@ bool CallbackStream::open(uint32_t sample_bits, bool is_float, const char* node_
     // still left at zero, and those two really are filled in by the graph.
     spa_audio_format wanted = SPA_AUDIO_FORMAT_F32_LE;
     if (sample_bits != 0 && !map_aaudio_format(sample_bits, is_float, wanted)) {
-        std::fprintf(stderr,
-            "E/Cordial-AAudio          no PipeWire format for %u-bit %s samples; refusing to "
-            "open a stream rather than substituting a nearby one.\n",
+        cordial_logf(CORDIAL_LOG_ERROR, "audio",
+            "no PipeWire format for %u-bit %s samples; refusing to "
+            "open a stream rather than substituting a nearby one.",
             sample_bits, is_float ? "float" : "integer");
         return false;
     }
@@ -1273,8 +1259,8 @@ bool CallbackStream::open(uint32_t sample_bits, bool is_float, const char* node_
     impl_->stream = g_lib.stream_new_simple(g_lib.thread_loop_get_loop(session->loop), name, props,
                                              &Impl::events(), impl_);
     if (!impl_->stream) {
-        std::fprintf(stderr,
-            "E/Cordial-AAudio          pw_stream_new_simple failed; no audio.\n");
+        cordial_logf(CORDIAL_LOG_ERROR, "audio",
+            "pw_stream_new_simple failed; no audio.");
         g_lib.thread_loop_unlock(session->loop);
         return false;
     }
@@ -1306,8 +1292,8 @@ bool CallbackStream::open(uint32_t sample_bits, bool is_float, const char* node_
         params, 1);
 
     if (rc < 0) {
-        std::fprintf(stderr,
-            "E/Cordial-AAudio          pw_stream_connect failed (%s); no audio.\n",
+        cordial_logf(CORDIAL_LOG_ERROR, "audio",
+            "pw_stream_connect failed (%s); no audio.",
             spa_strerror(rc));
         g_lib.stream_destroy(impl_->stream);
         impl_->stream = nullptr;
@@ -1332,10 +1318,10 @@ bool CallbackStream::open(uint32_t sample_bits, bool is_float, const char* node_
     const bool ready = impl_->negotiated.load(std::memory_order_acquire) &&
                        impl_->burst.load(std::memory_order_relaxed) != 0;
     if (!ready) {
-        std::fprintf(stderr,
-            "E/Cordial-AAudio          PipeWire did not negotiate a format and turn a cycle "
+        cordial_logf(CORDIAL_LOG_ERROR, "audio",
+            "PipeWire did not negotiate a format and turn a cycle "
             "within 3s (format %s, first cycle %s); refusing the stream rather than "
-            "reporting a rate nobody agreed to.\n",
+            "reporting a rate nobody agreed to.",
             impl_->negotiated.load(std::memory_order_acquire) ? "yes" : "no",
             impl_->burst.load(std::memory_order_relaxed) != 0 ? "yes" : "no");
         g_lib.stream_destroy(impl_->stream);
@@ -1432,9 +1418,9 @@ struct CaptureStream::Impl {
                                  const char* error) {
         if (state == PW_STREAM_STATE_ERROR) {
             static_cast<Impl*>(data)->failed.store(true, std::memory_order_release);
-            std::fprintf(stderr,
-                "E/Cordial-OpenSLES         PipeWire capture stream entered the error state "
-                "(%s); recording will deliver no samples.\n", error ? error : "no reason given");
+            cordial_logf(CORDIAL_LOG_ERROR, "audio",
+                "PipeWire capture stream entered the error state "
+                "(%s); recording will deliver no samples.", error ? error : "no reason given");
         }
     }
 
@@ -1508,9 +1494,9 @@ bool CaptureStream::open(uint32_t rate_hz, uint32_t channels, const std::string&
     // deliver, which a second, silently-degraded capture stream would be a
     // quieter version of.
     if (g_open_capture_streams.load() != 0) {
-        std::fprintf(stderr,
-            "E/Cordial-OpenSLES         refusing a second capture stream while %u is already "
-            "open; Cordial does not support two microphone paths recording at once.\n",
+        cordial_logf(CORDIAL_LOG_ERROR, "audio",
+            "refusing a second capture stream while %u is already "
+            "open; Cordial does not support two microphone paths recording at once.",
             g_open_capture_streams.load());
         return false;
     }
@@ -1518,9 +1504,9 @@ bool CaptureStream::open(uint32_t rate_hz, uint32_t channels, const std::string&
     Session* session = get_session();
     if (!session) return false;
     if (channels == 0 || channels > SPA_AUDIO_MAX_CHANNELS || rate_hz == 0) {
-        std::fprintf(stderr,
-            "E/Cordial-OpenSLES         refusing to open a capture stream at %u Hz / %u "
-            "channels; nothing will be recorded.\n", rate_hz, channels);
+        cordial_logf(CORDIAL_LOG_ERROR, "audio",
+            "refusing to open a capture stream at %u Hz / %u "
+            "channels; nothing will be recorded.", rate_hz, channels);
         return false;
     }
 
@@ -1562,9 +1548,9 @@ bool CaptureStream::open(uint32_t rate_hz, uint32_t channels, const std::string&
                                              &Impl::events(), impl_);
     if (!impl_->stream) {
         g_lib.thread_loop_unlock(session->loop);
-        std::fprintf(stderr,
-            "E/Cordial-OpenSLES         pw_stream_new_simple failed for capture; nothing "
-            "will be recorded.\n");
+        cordial_logf(CORDIAL_LOG_ERROR, "audio",
+            "pw_stream_new_simple failed for capture; nothing "
+            "will be recorded.");
         return false;
     }
 
@@ -1601,9 +1587,9 @@ bool CaptureStream::open(uint32_t rate_hz, uint32_t channels, const std::string&
     g_lib.thread_loop_unlock(session->loop);
 
     if (rc < 0) {
-        std::fprintf(stderr,
-            "E/Cordial-OpenSLES         pw_stream_connect failed for capture (%s); nothing "
-            "will be recorded.\n", spa_strerror(rc));
+        cordial_logf(CORDIAL_LOG_ERROR, "audio",
+            "pw_stream_connect failed for capture (%s); nothing "
+            "will be recorded.", spa_strerror(rc));
         g_lib.thread_loop_lock(session->loop);
         g_lib.stream_destroy(impl_->stream);
         g_lib.thread_loop_unlock(session->loop);
@@ -1614,9 +1600,9 @@ bool CaptureStream::open(uint32_t rate_hz, uint32_t channels, const std::string&
     g_open_capture_streams.fetch_add(1);
     // After the unlock, for the lock order the registry's comment sets out.
     register_live_capture(impl_->stream);
-    std::fprintf(stderr,
-        "I/Cordial-OpenSLES         microphone opened: %u Hz, %u channel(s), source '%s'. "
-        "%u capture stream(s) now open.\n",
+    cordial_logf(CORDIAL_LOG_INFO, "audio",
+        "microphone opened: %u Hz, %u channel(s), source '%s'. "
+        "%u capture stream(s) now open.",
         rate_hz, channels, target_node_name.empty() ? "(PipeWire default)" : target_node_name.c_str(),
         g_open_capture_streams.load());
     // A change of microphone that landed while this stream was connecting went
@@ -1651,8 +1637,8 @@ void CaptureStream::close() {
         impl_->buffered.clear();
     }
     uint32_t remaining = g_open_capture_streams.fetch_sub(1) - 1;
-    std::fprintf(stderr,
-        "I/Cordial-OpenSLES         microphone closed; %u capture stream(s) now open.\n",
+    cordial_logf(CORDIAL_LOG_INFO, "audio",
+        "microphone closed; %u capture stream(s) now open.",
         remaining);
 }
 
@@ -1699,26 +1685,20 @@ bool PlaybackStream::open(uint32_t rate_hz, uint32_t channels, uint32_t bits_per
 
     spa_audio_format format;
     if (!map_format(bits_per_sample, container_bits, big_endian, format)) {
-        std::fprintf(stderr,
-            "E/Cordial-OpenSLES         unsupported PCM layout: %u-bit samples in a "
-            "%u-bit container; no audio for this player.\n", bits_per_sample, container_bits);
+        cordial_logf(CORDIAL_LOG_ERROR, "audio",
+            "unsupported PCM layout: %u-bit samples in a "
+            "%u-bit container; no audio for this player.", bits_per_sample, container_bits);
         return false;
     }
     if (channels == 0 || channels > SPA_AUDIO_MAX_CHANNELS) {
-        std::fprintf(stderr,
-            "E/Cordial-OpenSLES         unsupported channel count %u; no audio for this "
-            "player.\n", channels);
+        cordial_logf(CORDIAL_LOG_ERROR, "audio",
+            "unsupported channel count %u; no audio for this "
+            "player.", channels);
         return false;
     }
 
     impl_->bytes_per_frame = channels * (container_bits / 8);
     impl_->max_pending = max_pending_buffers > 0 ? max_pending_buffers : 2;
-    // Integer PCM only: OpenSL ES' simple buffer queue has no float format here.
-    // Eight- and 24-bit players are not copied for the recorder (`Fmt::None`).
-    impl_->tap_fmt = (!big_endian && bits_per_sample == container_bits)
-                         ? tap::fmt_for(container_bits, false)
-                         : tap::Fmt::None;
-    impl_->tap_channels = channels;
 
     static std::atomic<uint32_t> next_id{0};
     char name[64];
@@ -1741,15 +1721,12 @@ bool PlaybackStream::open(uint32_t rate_hz, uint32_t channels, uint32_t bits_per
                                    "Cordial (Roblox via OpenSL ES)", PW_KEY_TARGET_OBJECT,
                                    target.c_str(), nullptr);
 
-    if (impl_->tap_fmt != tap::Fmt::None) impl_->tap_src = tap::attach(rate_hz);
     impl_->stream = g_lib.stream_new_simple(g_lib.thread_loop_get_loop(session->loop), name, props,
                                              &Impl::events(), impl_);
     if (!impl_->stream) {
-        tap::detach(impl_->tap_src);
-        impl_->tap_src = nullptr;
-        std::fprintf(stderr,
-            "E/Cordial-OpenSLES         pw_stream_new_simple failed; no audio for this "
-            "player.\n");
+        cordial_logf(CORDIAL_LOG_ERROR, "audio",
+            "pw_stream_new_simple failed; no audio for this "
+            "player.");
         g_lib.thread_loop_unlock(session->loop);
         return false;
     }
@@ -1784,15 +1761,13 @@ bool PlaybackStream::open(uint32_t rate_hz, uint32_t channels, uint32_t bits_per
     g_lib.thread_loop_unlock(session->loop);
 
     if (rc < 0) {
-        std::fprintf(stderr,
-            "E/Cordial-OpenSLES         pw_stream_connect failed (%s); no audio for this "
-            "player.\n", spa_strerror(rc));
+        cordial_logf(CORDIAL_LOG_ERROR, "audio",
+            "pw_stream_connect failed (%s); no audio for this "
+            "player.", spa_strerror(rc));
         g_lib.thread_loop_lock(session->loop);
         g_lib.stream_destroy(impl_->stream);
         g_lib.thread_loop_unlock(session->loop);
         impl_->stream = nullptr;
-        tap::detach(impl_->tap_src);
-        impl_->tap_src = nullptr;
         return false;
     }
 
@@ -1813,9 +1788,6 @@ void PlaybackStream::close() {
         g_lib.thread_loop_unlock(session->loop);
     }
     impl_->stream = nullptr;
-    // Only now: with the stream destroyed `process` cannot run again.
-    tap::detach(impl_->tap_src);
-    impl_->tap_src = nullptr;
 }
 
 bool PlaybackStream::enqueue(const void* data, uint32_t size, void* buffer_context) {
@@ -1902,11 +1874,11 @@ namespace cordial::audio {
 
 bool pipewire_available() {
     static const bool warned = [] {
-        std::fprintf(stderr,
-            "E/Cordial-Audio           built without pipewire-devel present at configure "
+        cordial_logf(CORDIAL_LOG_ERROR, "audio",
+            "built without pipewire-devel present at configure "
             "time (see native/CMakeLists.txt); there is no audio at all, by either the "
             "OpenSL ES or the AAudio path -- both reach PipeWire through this. Install "
-            "pipewire-devel and reconfigure to enable it.\n");
+            "pipewire-devel and reconfigure to enable it.");
         return true;
     }();
     (void)warned;
@@ -2045,9 +2017,9 @@ void seed_output_device_locked() {
     // environment must not end up asking for a sink literally called "".
     g_output_device = v ? v : "";
     if (!g_output_device.empty()) {
-        std::fprintf(stderr,
-            "I/Cordial-OpenSLES         output device: playback will be aimed at PipeWire "
-            "sink '%s' (CORDIAL_AUDIO_SINK). Unset it to follow the system default.\n",
+        cordial_logf(CORDIAL_LOG_INFO, "audio",
+            "output device: playback will be aimed at PipeWire "
+            "sink '%s' (CORDIAL_AUDIO_SINK). Unset it to follow the system default.",
             g_output_device.c_str());
     }
 }
@@ -2066,7 +2038,7 @@ OutputSwitch set_output_device(const std::string& name) {
         seed_output_device_locked();
         g_output_device = name;
     }
-    std::fprintf(stderr, "I/Cordial-Audio           output device set to %s.\n",
+    cordial_logf(CORDIAL_LOG_INFO, "audio", "output device set to %s.",
                  name.empty() ? "the system default" : ("'" + name + "'").c_str());
     OutputSwitch result = retarget_live_streams(name);
 
@@ -2107,9 +2079,9 @@ void seed_input_device_locked() {
     if (!g_input_device.empty()) {
         // Says what was asked for and not that a microphone was opened: nothing
         // is, until Roblox starts recording.
-        std::fprintf(stderr,
-            "I/Cordial-OpenSLES         input device: recording will be aimed at PipeWire "
-            "source '%s' (CORDIAL_AUDIO_SOURCE). Unset it to follow the system default.\n",
+        cordial_logf(CORDIAL_LOG_INFO, "audio",
+            "input device: recording will be aimed at PipeWire "
+            "source '%s' (CORDIAL_AUDIO_SOURCE). Unset it to follow the system default.",
             g_input_device.c_str());
     }
 }
@@ -2128,7 +2100,7 @@ OutputSwitch set_input_device(const std::string& name) {
         seed_input_device_locked();
         g_input_device = name;
     }
-    std::fprintf(stderr, "I/Cordial-Audio           input device set to %s.\n",
+    cordial_logf(CORDIAL_LOG_INFO, "audio", "input device set to %s.",
                  name.empty() ? "the system default" : ("'" + name + "'").c_str());
     OutputSwitch result = retarget_live_capture(name);
 
@@ -2180,10 +2152,10 @@ const char* host_backend_name() {
         // PulseAudio and then ALSA behind this name; until one of them exists,
         // a run that asked for one should be told it did not get it rather
         // than left to infer it from silence.
-        std::fprintf(stderr,
-            "W/Cordial-Audio           CORDIAL_AUDIO_HOST=%s is not a backend this build has "
+        cordial_logf(CORDIAL_LOG_WARN, "audio",
+            "CORDIAL_AUDIO_HOST=%s is not a backend this build has "
             "(pipewire, pulse, alsa, oss); using pipewire. See "
-            "docs/adr/ADR-023-host-audio-backends.md.\n",
+            "docs/adr/ADR-023-host-audio-backends.md.",
             value);
         return "pipewire";
     }();
@@ -2244,85 +2216,12 @@ bool host_backend_available() {
 
 namespace {
 
-/// An `OutputStream` that copies what the engine's fill callback produced into
-/// the recorder's ring (`record_tap.h`, ADR-059), and otherwise is the stream it
-/// holds.
-///
-/// **Here and not in each backend,** because every host backend takes the same
-/// `FillCallback` and none of them is the place that knows the engine's output
-/// is worth copying. Wrapping the callback means PipeWire, PulseAudio, ALSA and
-/// OSS are recorded identically, from the buffer they are all about to be
-/// handed. The copy is taken from `dst` after the engine filled it, on the
-/// backend's own audio thread, and costs a relaxed load when nothing is being
-/// recorded.
-class TappedOutputStream final : public OutputStream {
-public:
-    explicit TappedOutputStream(std::unique_ptr<OutputStream> inner) : inner_(std::move(inner)) {}
-    ~TappedOutputStream() override { close(); }
-
-    bool open(uint32_t sample_bits, bool is_float, const char* node_description,
-              const char* target_node_name, FillCallback cb, void* user) override {
-        cb_ = cb;
-        user_ = user;
-        if (!inner_->open(sample_bits, is_float, node_description, target_node_name,
-                          &TappedOutputStream::fill, this)) {
-            return false;
-        }
-        // The format is what the backend settled on, read back after `open`,
-        // never what was asked for: the engine's buffer has the former.
-        channels_ = inner_->channels();
-        fmt_ = tap::fmt_for(inner_->sample_bits(), inner_->sample_is_float());
-        src_.store(fmt_ == tap::Fmt::None ? nullptr : tap::attach(inner_->rate_hz()),
-                   std::memory_order_release);
-        return true;
-    }
-
-    void close() override {
-        // Cut the pushes off first, then let the backend stop its thread, and
-        // only then hand the slot back: the reader must never be pointed at a
-        // slot a late callback is still writing.
-        tap::Source* src = src_.exchange(nullptr, std::memory_order_acq_rel);
-        inner_->close();
-        tap::detach(src);
-    }
-
-    bool is_open() const override { return inner_->is_open(); }
-    void set_running(bool running) override { inner_->set_running(running); }
-    bool is_running() const override { return inner_->is_running(); }
-    uint32_t rate_hz() const override { return inner_->rate_hz(); }
-    uint32_t channels() const override { return inner_->channels(); }
-    uint32_t sample_bits() const override { return inner_->sample_bits(); }
-    bool sample_is_float() const override { return inner_->sample_is_float(); }
-    uint32_t burst_frames() const override { return inner_->burst_frames(); }
-    uint64_t silence_cycles() const override { return inner_->silence_cycles(); }
-
-private:
-    static bool fill(void* dst, uint32_t frames, void* self) {
-        auto* t = static_cast<TappedOutputStream*>(self);
-        if (!t->cb_) return false;
-        const bool filled = t->cb_(dst, frames, t->user_);
-        if (filled) {
-            tap::push(t->src_.load(std::memory_order_acquire), dst, frames, t->channels_, t->fmt_);
-        }
-        return filled;
-    }
-
-    std::unique_ptr<OutputStream> inner_;
-    FillCallback cb_ = nullptr;
-    void* user_ = nullptr;
-    uint32_t channels_ = 0;
-    tap::Fmt fmt_ = tap::Fmt::None;
-    std::atomic<tap::Source*> src_{nullptr};
-};
-
 std::unique_ptr<OutputStream> make_host_output_stream();
 
 } // namespace
 
 std::unique_ptr<OutputStream> make_output_stream() {
-    auto inner = make_host_output_stream();
-    if (!inner) return inner;
-    return std::make_unique<TappedOutputStream>(std::move(inner));
+    return make_host_output_stream();
 }
 
 namespace {
@@ -2341,17 +2240,17 @@ std::unique_ptr<OutputStream> make_host_output_stream() {
         if (oss_available()) {
             if (auto stream = make_oss_stream()) return stream;
         }
-        std::fprintf(stderr,
-            "W/Cordial-Audio           CORDIAL_AUDIO_HOST=oss, but /dev/dsp would not open "
-            "(set CORDIAL_AUDIO_DEVICE for another node); using pipewire.\n");
+        cordial_logf(CORDIAL_LOG_WARN, "audio",
+            "CORDIAL_AUDIO_HOST=oss, but /dev/dsp would not open "
+            "(set CORDIAL_AUDIO_DEVICE for another node); using pipewire.");
     }
     if (std::strcmp(effective_backend_name(), "alsa") == 0) {
         if (alsa_available()) {
             if (auto stream = make_alsa_stream()) return stream;
         }
-        std::fprintf(stderr,
-            "W/Cordial-Audio           CORDIAL_AUDIO_HOST=alsa, but no ALSA device would "
-            "open; using pipewire.\n");
+        cordial_logf(CORDIAL_LOG_WARN, "audio",
+            "CORDIAL_AUDIO_HOST=alsa, but no ALSA device would "
+            "open; using pipewire.");
     }
     if (std::strcmp(effective_backend_name(), "pulse") == 0) {
         // Asked before falling back, not after: `pulse_available()` connects to
@@ -2362,9 +2261,9 @@ std::unique_ptr<OutputStream> make_host_output_stream() {
         if (pulse_available()) {
             if (auto stream = make_pulse_stream()) return stream;
         }
-        std::fprintf(stderr,
-            "W/Cordial-Audio           CORDIAL_AUDIO_HOST=pulse, but no PulseAudio server "
-            "answered; using pipewire.\n");
+        cordial_logf(CORDIAL_LOG_WARN, "audio",
+            "CORDIAL_AUDIO_HOST=pulse, but no PulseAudio server "
+            "answered; using pipewire.");
     }
     return std::make_unique<CallbackStream>();
 }
@@ -2383,221 +2282,3 @@ std::unique_ptr<OutputStream> make_host_output_stream() {
 #include <cstring>
 #include <thread>
 #include <vector>
-
-// ------------------------------------------------------- the picker's window
-//
-// Outside both branches of the `#ifdef`, because both define
-// `enumerate_devices` and this is only a projection of it. A build without
-// pipewire-devel therefore still exports these symbols and still answers
-// honestly — zero sinks — rather than failing to link the shell that calls
-// them.
-
-extern "C" {
-
-size_t cordial_audio_sinks(CordialAudioSink** out) {
-    if (!out) return 0;
-    *out = nullptr;
-
-    std::vector<cordial::audio::DeviceInfo> devices = cordial::audio::enumerate_devices();
-
-    size_t count = 0;
-    for (const cordial::audio::DeviceInfo& d : devices) {
-        if (!d.is_source && !d.node_name.empty()) ++count;
-    }
-    if (count == 0) return 0;
-
-    auto* list = static_cast<CordialAudioSink*>(std::calloc(count, sizeof(CordialAudioSink)));
-    if (!list) return 0;
-
-    size_t i = 0;
-    for (const cordial::audio::DeviceInfo& d : devices) {
-        if (d.is_source || d.node_name.empty()) continue;
-        // `strdup` rather than handing out pointers into the vector, which
-        // dies at the closing brace. Each string is freed individually below.
-        list[i].node_name = ::strdup(d.node_name.c_str());
-        // A sink with no `node.description` is unusual and not impossible —
-        // a hand-written null-sink in a config file has none. Showing the
-        // routing name is worse than showing a description and much better
-        // than showing an empty row the user cannot tell apart from the next
-        // empty row.
-        list[i].description =
-            ::strdup(d.description.empty() ? d.node_name.c_str() : d.description.c_str());
-        list[i].is_default = d.is_default ? 1 : 0;
-        ++i;
-    }
-    *out = list;
-    return count;
-}
-
-size_t cordial_audio_sources(CordialAudioSink** out) {
-    if (!out) return 0;
-    *out = nullptr;
-
-    // The same registry walk as the sinks, filtered the other way. Enumeration
-    // only: nothing here constructs a `CaptureStream`, which is the rule at the
-    // top of `audio_classes.cpp` and is pinned by the shell's own test of this
-    // call reading `cordial_audio_capture_streams` before and after.
-    std::vector<cordial::audio::DeviceInfo> devices = cordial::audio::enumerate_devices();
-
-    size_t count = 0;
-    for (const cordial::audio::DeviceInfo& d : devices) {
-        if (d.is_source && !d.node_name.empty()) ++count;
-    }
-    if (count == 0) return 0;
-
-    auto* list = static_cast<CordialAudioSink*>(std::calloc(count, sizeof(CordialAudioSink)));
-    if (!list) return 0;
-
-    size_t i = 0;
-    for (const cordial::audio::DeviceInfo& d : devices) {
-        if (!d.is_source || d.node_name.empty()) continue;
-        list[i].node_name = ::strdup(d.node_name.c_str());
-        list[i].description =
-            ::strdup(d.description.empty() ? d.node_name.c_str() : d.description.c_str());
-        list[i].is_default = d.is_default ? 1 : 0;
-        ++i;
-    }
-    *out = list;
-    return count;
-}
-
-unsigned cordial_audio_capture_streams(void) { return cordial::audio::active_capture_streams(); }
-
-size_t cordial_audio_set_input(const char* name, char* note, size_t note_len) {
-    const cordial::audio::OutputSwitch r =
-        cordial::audio::set_input_device(name ? std::string(name) : std::string());
-    if (note && note_len > 0) {
-        std::snprintf(note, note_len, "%s", r.note.c_str());
-    }
-    return r.moved;
-}
-
-size_t cordial_audio_input(char* out, size_t out_len) {
-    const std::string now = cordial::audio::configured_input_device();
-    if (out && out_len > 0) std::snprintf(out, out_len, "%s", now.c_str());
-    return now.size();
-}
-
-size_t cordial_audio_set_output(const char* name, char* note, size_t note_len) {
-    const cordial::audio::OutputSwitch r =
-        cordial::audio::set_output_device(name ? std::string(name) : std::string());
-    if (note && note_len > 0) {
-        std::snprintf(note, note_len, "%s", r.note.c_str());
-    }
-    return r.moved;
-}
-
-size_t cordial_audio_output(char* out, size_t out_len) {
-    const std::string now = cordial::audio::configured_output_device();
-    if (out && out_len > 0) std::snprintf(out, out_len, "%s", now.c_str());
-    return now.size();
-}
-
-void cordial_audio_sinks_free(CordialAudioSink* sinks, size_t count) {
-    if (!sinks) return;
-    for (size_t i = 0; i < count; ++i) {
-        std::free(const_cast<char*>(sinks[i].node_name));
-        std::free(const_cast<char*>(sinks[i].description));
-    }
-    std::free(sinks);
-}
-
-} // extern "C"
-
-// -------------------------------------------------- the recorder's audio tap
-//
-// What `recording.rs` reads (ADR-059). Here because this is the file every
-// stream class lives in, and outside both arms of the `#ifdef` so a build with
-// no PipeWire still answers: it simply never has a stream to copy.
-
-extern "C" {
-
-/// Start (1) or stop (0) copying the engine's sound. Starting discards what the
-/// rings hold, so a recording does not begin with sound from before it.
-void cordial_record_tap_enable(int on) { cordial::audio::tap::enable(on != 0); }
-
-/// `frames` frames of 48 kHz stereo float, interleaved, of the recording's
-/// timeline from output position `pos` (frames since `cordial_record_tap_enable`
-/// was called with 1): every open stream mixed, and silence where there is none.
-/// One reader at a time, asking for positions a little behind the wall clock.
-void cordial_record_tap_read(float* dst, size_t frames, uint64_t pos) {
-    if (!dst) return;
-    cordial::audio::tap::read_mix(dst, static_cast<uint32_t>(frames), pos);
-}
-
-/// Streams currently being copied, and frames refused by full rings since the
-/// process began. Both exist so a recording that came out silent can say whether
-/// the engine had a stream open at all.
-unsigned cordial_record_tap_streams(void) {
-    unsigned n = 0;
-    for (auto& s : cordial::audio::tap::state().sources) {
-        if (s.live.load(std::memory_order_acquire)) ++n;
-    }
-    return n;
-}
-
-uint64_t cordial_record_tap_dropped(void) {
-    uint64_t n = 0;
-    for (auto& s : cordial::audio::tap::state().sources) n += s.dropped.load(std::memory_order_relaxed);
-    return n;
-}
-
-/// Put `frames` frames of 48 kHz stereo float into the tap as though a stream
-/// had played them. **For tests and the development control surface only**: it
-/// is how the recorder's pump, encoder and file are exercised with a sound whose
-/// samples are known, in a process where no engine is making any. Nothing in
-/// the engine's own path calls it. It claims one slot, once, and keeps it.
-void cordial_record_tap_inject(const float* stereo, size_t frames) {
-    static cordial::audio::tap::Source* src = cordial::audio::tap::attach(cordial::audio::tap::kOutRate);
-    cordial::audio::tap::push(src, stereo, static_cast<uint32_t>(frames), 2, cordial::audio::tap::Fmt::F32);
-}
-
-/// Play a quiet sine through Cordial's own output path for `seconds`: the
-/// stream `make_output_stream` makes for AAudio, the tap and the host backend
-/// included. **A development aid** (`devctl tone`): it is how a recording's
-/// sound is checked in a client whose engine is silent, against a tone of known
-/// frequency and a different one from another program. The level is capped at
-/// 0.05 in here, not left to the caller. Returns 0 once the tone is playing.
-int cordial_audio_dev_tone(double hz, double amp, double seconds) {
-    if (!(hz >= 20.0 && hz <= 20000.0) || !(amp > 0.0) || !(seconds > 0.0)) return -1;
-    if (amp > 0.05) amp = 0.05;
-    if (seconds > 30.0) seconds = 30.0;
-    struct Tone {
-        std::unique_ptr<cordial::audio::OutputStream> stream;
-        double phase = 0.0, step = 0.0;
-        float amp = 0.0f;
-        uint32_t channels = 2;
-    };
-    auto* tone = new Tone();
-    tone->stream = cordial::audio::make_output_stream();
-    tone->amp = static_cast<float>(amp);
-    auto fill = [](void* dst, uint32_t frames, void* user) -> bool {
-        auto* t = static_cast<Tone*>(user);
-        auto* out = static_cast<float*>(dst);
-        for (uint32_t i = 0; i < frames; ++i) {
-            const float v = t->amp * static_cast<float>(std::sin(t->phase));
-            t->phase += t->step;
-            for (uint32_t c = 0; c < t->channels; ++c) out[i * t->channels + c] = v;
-        }
-        return true;
-    };
-    // Float asked for; a backend that settles on anything else cannot be driven
-    // by the loop above, and playing noise would be worse than saying so.
-    if (!tone->stream || !tone->stream->open(32, true, "Cordial dev tone", "", fill, tone) ||
-        !tone->stream->sample_is_float() || tone->stream->sample_bits() != 32) {
-        if (tone->stream) tone->stream->close();
-        delete tone;
-        return -2;
-    }
-    tone->channels = tone->stream->channels();
-    tone->step = 2.0 * 3.14159265358979323846 * hz / tone->stream->rate_hz();
-    tone->stream->set_running(true);
-    std::thread([tone, seconds] {
-        std::this_thread::sleep_for(std::chrono::duration<double>(seconds));
-        tone->stream->close();
-        delete tone;
-    }).detach();
-    return 0;
-}
-
-} // extern "C"

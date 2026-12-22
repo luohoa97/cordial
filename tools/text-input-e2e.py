@@ -333,7 +333,7 @@ def main():
         env = comp.host_env({
             "GDK_BACKEND": "wayland",
             "CORDIAL_DEV_CONTROL": "1",
-            "CORDIAL_TRACE_TEXT": "1",
+            "CORDIAL_LOG": "info,engine=debug,input::text=trace",
             # The readback. Safe here and nowhere else: this harness types its
             # own known strings into a search box and never touches a sign-in
             # field. It also puts the clipboard in the log, so the log stays in
@@ -1600,7 +1600,7 @@ def run_x11(case, dev, xs, log_path, args):
     def x1():
         print("\n-- X1. the editor started on this display")
         case.check("the log says the X11 text editor started",
-                   "[android] X11 text editor: a GTK window" in log(), editor_on)
+                   "X11 text editor: a GTK window" in log(), editor_on)
         case.check("the engine is on the X11 backend",
                    "display backend: X11 (forced by CORDIAL_X11" in log(), True)
 
@@ -1863,7 +1863,7 @@ def main_x11(args):
         env = dict(os.environ)
         for k in ("WAYLAND_DISPLAY", "XDG_SESSION_TYPE", "GDK_BACKEND"):
             env.pop(k, None)
-        env.update(DISPLAY=xs.display, CORDIAL_X11="1", CORDIAL_DEV_CONTROL="1", CORDIAL_TRACE_TEXT="1",
+        env.update(DISPLAY=xs.display, CORDIAL_X11="1", CORDIAL_DEV_CONTROL="1", CORDIAL_LOG="info,engine=debug,input::text=trace",
                    CORDIAL_TRACE_TEXT_SHOW_PASSWORDS="1",
                    XDG_DATA_HOME=f"{xdg_root}/data", XDG_CACHE_HOME=f"{xdg_root}/cache",
                    XDG_CONFIG_HOME=f"{xdg_root}/config")

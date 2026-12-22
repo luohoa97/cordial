@@ -59,6 +59,7 @@ pub fn function_overrides() -> Vec<(&'static str, *mut c_void)> {
         // Selector numbering differs wholesale between the two libcs.
         f!("sysconf", bionic_sysconf),
         f!("pathconf", bionic_pathconf),
+        f!("newlocale", bionic_newlocale),
         // Plain ctype, but the Quest build's platform loader is the first thing
         // to import it, and as a Generic libc symbol it resolved only under
         // `--host-libc`. Implemented rather than forwarded; see the function.
@@ -101,17 +102,19 @@ pub fn function_overrides() -> Vec<(&'static str, *mut c_void)> {
     // OpenSL ES. Data symbols, so a missing one fails the DT_NEEDED walk rather
     // than the first audio call — see `opensles_overrides`.
     v.extend(opensles_overrides());
-    // `pthread_create`, forwarded untouched unless `CORDIAL_TRACE_THREADS=1` —
+    // `pthread_create`, forwarded untouched unless `linker::threads` is traced —
     // see `thread_overrides` and `native/thread_trace.cpp`.
     v.extend(thread_overrides());
-    if std::env::var_os("CORDIAL_TRACE_PATHS").is_some() {
+    // The C++ wrappers keep their own bool rather than asking the filter on
+    // every `stat`, so the answer is pushed in once here.
+    if tracing::enabled!(target: "linker::paths", tracing::Level::TRACE) {
         extern "C" {
             fn cordial_set_path_trace(on: c_int);
         }
         // SAFETY: sets one bool in system_paths.cpp.
         unsafe { cordial_set_path_trace(1) };
     }
-    if std::env::var_os("CORDIAL_TRACE_THREADS").is_some() {
+    if tracing::enabled!(target: "linker::threads", tracing::Level::TRACE) {
         extern "C" {
             fn cordial_set_thread_trace(on: c_int);
         }
@@ -550,8 +553,8 @@ extern "C" fn system_property_get(name: *const c_char, value: *mut c_char) -> c_
     let key = unsafe { cstr(name) };
     let found = property_value(&key);
 
-    // `CORDIAL_TRACE_PROPS=1` names every property the engine asks for and what
-    // it was told.
+    // `CORDIAL_LOG=linker::props=trace` names every property the engine asks
+    // for and what it was told.
     //
     // An unknown key returns the empty string, and an empty string handed to
     // something that then builds a path out of it is indistinguishable from a
@@ -559,12 +562,11 @@ extern "C" fn system_property_get(name: *const c_char, value: *mut c_char) -> c_
     // construction on exactly that shape -- three `stat("")` in a row -- and
     // system properties are one of the few things readable that early on
     // Android and absent here. See docs/analysis/flag-init.md §26.
-    if std::env::var_os("CORDIAL_TRACE_PROPS").is_some() {
-        eprintln!(
-            "[props] {key} = {}",
-            if found.is_empty() { "<empty, not in table>" } else { found }
-        );
-    }
+    tracing::trace!(
+        target: "linker::props",
+        "{key} = {}",
+        if found.is_empty() { "<empty, not in table>" } else { found }
+    );
 
     // The reply is at most PROP_VALUE_MAX bytes, NUL included, so the helper's
     // own length check is satisfied by the buffer the ABI promises. It writes
@@ -618,14 +620,49 @@ extern "C" fn bionic_sysconf(name: c_int) -> i64 {
         // SAFETY: `glibc` came from the generated table and is a valid selector.
         Sysconf::Host(glibc) => unsafe { sysconf(glibc) },
         Sysconf::Unsupported(sym) => {
-            eprintln!("[bionic] sysconf({sym}) has no glibc equivalent; returning -1");
+            tracing::warn!(target: "linker", "sysconf({sym}) has no glibc equivalent; returning -1");
             -1
         }
         Sysconf::Unknown => {
-            eprintln!("[bionic] sysconf({name}) is not a selector bionic defines; returning -1");
+            tracing::warn!(target: "linker", "sysconf({name}) is not a selector bionic defines; returning -1");
             -1
         }
     }
+}
+
+/// bionic's `newlocale`: `""` is its one built-in UTF-8 locale, not the user's.
+///
+/// The engine builds a C++ `std::locale("")` while it sets up its app, which
+/// cannot fail on Android. glibc reads `LANG` and `LC_*` instead and returns
+/// null when any of them names a locale that is not installed, as a desktop's
+/// region setting can without generating it. On Roblox 2.742 that left the app
+/// half built and `StartLuaAppDM` called through a null pointer (#109).
+///
+/// `base` is ignored, as bionic ignores it.
+extern "C" fn bionic_newlocale(mask: c_int, name: *const c_char, _base: libc::locale_t) -> libc::locale_t {
+    let null = std::ptr::null_mut();
+    if mask & !libc::LC_ALL_MASK != 0 || name.is_null() {
+        set_errno(libc::EINVAL);
+        return null;
+    }
+    // SAFETY: a non-null C string from the engine.
+    let utf8 = match unsafe { CStr::from_ptr(name) }.to_bytes() {
+        b"" | b"C.UTF-8" | b"en_US.UTF-8" => true,
+        b"C" | b"POSIX" => false,
+        _ => {
+            set_errno(libc::ENOENT);
+            return null;
+        }
+    };
+    // "C" last, because glibc builds it in and C.UTF-8 is a file that a host
+    // may lack.
+    let names: &[&CStr] = if utf8 { &[c"C.UTF-8", c"C"] } else { &[c"C"] };
+    names
+        .iter()
+        // SAFETY: NUL-terminated literals, and a null base asks for a new locale.
+        .map(|n| unsafe { libc::newlocale(libc::LC_ALL_MASK, n.as_ptr(), null) })
+        .find(|l| !l.is_null())
+        .unwrap_or(null)
 }
 
 /// What a bionic `sysconf` selector means on this host.
@@ -1271,6 +1308,38 @@ mod foreign_alloc_tests {
     #[test]
     fn vasprintf_is_overridden() {
         assert!(!find("vasprintf").is_null());
+    }
+}
+
+#[cfg(test)]
+mod newlocale_tests {
+    use super::*;
+
+    /// Runs itself again with a locale nobody has installed (#109), because the
+    /// environment cannot be changed safely under the other tests.
+    #[test]
+    fn newlocale_works_when_the_users_locale_is_not_installed() {
+        const MISSING: &str = "xx_XX.UTF-8";
+        if std::env::var("LC_ALL").as_deref() != Ok(MISSING) {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "bionic::newlocale_tests::newlocale_works_when_the_users_locale_is_not_installed"])
+                .env("LC_ALL", MISSING)
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && text.contains("1 passed"), "{text}");
+            return;
+        }
+        let null = std::ptr::null_mut();
+        // SAFETY: literals and a null base. The host's answer is the control.
+        assert!(unsafe { libc::newlocale(libc::LC_ALL_MASK, c"".as_ptr(), null) }.is_null());
+        for name in [c"", c"C", c"POSIX", c"C.UTF-8", c"en_US.UTF-8"] {
+            let l = bionic_newlocale(libc::LC_ALL_MASK, name.as_ptr(), null);
+            assert!(!l.is_null(), "{name:?}");
+            // SAFETY: made just above and freed once.
+            unsafe { libc::freelocale(l) };
+        }
+        assert!(bionic_newlocale(libc::LC_ALL_MASK, c"ru_RU.UTF-8".as_ptr(), null).is_null());
     }
 }
 

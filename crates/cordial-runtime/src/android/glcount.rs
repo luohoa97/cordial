@@ -141,7 +141,7 @@ extern "C" fn swap_buffers_timed(a: *mut c_void, b: *mut c_void) -> *mut c_void 
     };
     let r = f(a, b);
     let after = t0.elapsed().as_secs_f64();
-    eprintln!("[swap-trace] enter={before:.4}s return={after:.4}s blocked={:.4}s", after - before);
+    tracing::info!(target: "instr", "enter={before:.4}s return={after:.4}s blocked={:.4}s", after - before);
     r
 }
 

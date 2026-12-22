@@ -152,67 +152,20 @@ fn fetch_json(url: &str, what: &str) -> Option<serde_json::Value> {
         Ok(body) => match serde_json::from_str(&body) {
             Ok(value) => Some(value),
             Err(e) => {
-                println!("  presence: the {what} lookup returned something unreadable: {e}");
+                tracing::warn!(target: "presence", "the {what} lookup returned something unreadable: {e}");
                 None
             }
         },
         Err(e) => {
-            println!("  presence: could not look up the {what}: {e}");
+            tracing::warn!(target: "presence", "could not look up the {what}: {e}");
             None
         }
     }
 }
 
-/// Whether a string is a Roblox CDN image URL.
-///
-/// **The guard that lets a URL cross the plugin boundary at all.** Cordial
-/// resolves ids here, in the runtime, because this is the crate with an HTTP
-/// client -- so what reaches the presence broker is a URL rather than an id,
-/// and a URL from a plugin is exactly the "publish an arbitrary link under
-/// Cordial's name and icon" that the buttons are guarded against. Restricting
-/// it to Roblox's own CDN keeps that guarantee: the worst a plugin can do is
-/// show a different Roblox picture.
-pub fn is_roblox_image_url(url: &str) -> bool {
-    let Some(rest) = url.strip_prefix("https://") else {
-        return false;
-    };
-    let host = rest.split('/').next().unwrap_or_default();
-    // A suffix test alone would accept `evil-rbxcdn.com`, so the dot is part
-    // of the pattern and a bare `rbxcdn.com` is allowed on its own.
-    (host == "rbxcdn.com" || host.ends_with(".rbxcdn.com"))
-        && !host.contains('@')
-        && !host.is_empty()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_real_roblox_cdn_url_is_accepted() {
-        assert!(is_roblox_image_url(
-            "https://tr.rbxcdn.com/180DAY-39d551a26b403913451abaa2ca1ad9b9/420/420/Image/Png/noFilter"
-        ));
-        assert!(is_roblox_image_url("https://rbxcdn.com/x.png"));
-    }
-
-    /// **A look-alike host must not pass.** This is the whole value of the
-    /// guard: it is what stops a plugin turning a resolved-image field back
-    /// into an arbitrary link under Cordial's name.
-    #[test]
-    fn a_lookalike_host_is_refused() {
-        for bad in [
-            "https://evil-rbxcdn.com/x.png",
-            "https://rbxcdn.com.evil.test/x.png",
-            "http://tr.rbxcdn.com/x.png",
-            "https://user@evil.test/x.png",
-            "https://example.test/x.png",
-            "tr.rbxcdn.com/x.png",
-            "",
-        ] {
-            assert!(!is_roblox_image_url(bad), "{bad:?} must be refused");
-        }
-    }
 
     /// An asset id is validated before it becomes part of a URL, so a
     /// malformed one costs no request at all.

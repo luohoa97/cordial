@@ -76,6 +76,7 @@
 #include <vector>
 #include <unordered_map>
 
+#include "cordial_log.h"
 #include "permissions_transport.h"
 
 namespace cordial {
@@ -136,8 +137,9 @@ Subscription& subscription_for(const std::string& message_id) {
     return *slot;
 }
 
+// `CORDIAL_LOG=clipboard=trace`.
 bool trace() {
-    return getenv("CORDIAL_TRACE_CLIPBOARD") != nullptr;
+    return cordial_log_enabled(CORDIAL_LOG_TRACE, "clipboard");
 }
 
 } // namespace
@@ -180,7 +182,7 @@ public:
         const std::string json =
             payload ? static_cast<const std::string&>(*payload) : std::string();
         if (trace()) {
-            fprintf(stderr, "[messagebus] %s published %zu bytes%s\n",
+            cordial_logf(CORDIAL_LOG_TRACE, "clipboard", "messagebus: %s published %zu bytes%s",
                     (cb && !cb->message_id.empty()) ? cb->message_id.c_str() : "(unknown id)",
                     json.size(), (cb && cb->sink) ? "" : " and nothing is listening");
         }
@@ -265,7 +267,7 @@ public:
             answered = h->sink(json.c_str(), out, sizeof out) != 0;
         }
         if (trace()) {
-            fprintf(stderr, "[messagebus] request %s: %zu bytes in, %s\n",
+            cordial_logf(CORDIAL_LOG_TRACE, "clipboard", "messagebus: request %s: %zu bytes in, %s",
                     (h && !h->method_id.empty()) ? h->method_id.c_str() : "(unknown)",
                     json.size(), answered ? "answered" : "no handler");
         }
@@ -329,7 +331,7 @@ public:
 
         char out[1024] = {0};
         const bool answered = h && h->sink && h->sink(payload.c_str(), out, sizeof out) != 0;
-        fprintf(stderr, "[messagebus] async request %s.%s: %s\n", protocol, method,
+        cordial_logf(CORDIAL_LOG_DEBUG, "bridge", "async request %s.%s: %s", protocol, method,
                 answered ? "answering" : "no answer");
         if (!answered || !h->respond || !env) {
             return;
@@ -348,7 +350,7 @@ public:
             auto jresp = std::make_shared<String>(std::string(out));
             auto jtelemetry = std::make_shared<String>(std::string("{}"));
             const bool dual = permissions::uses_dual_response(h->dual_response, protocol);
-            fprintf(stderr, "[messagebus] async response %s.%s: transport=%s\n", protocol,
+            cordial_logf(CORDIAL_LOG_DEBUG, "bridge", "async response %s.%s: transport=%s", protocol,
                     method, dual ? "protocol+async" : "async");
             permissions::deliver_response({
                 env->GetJNIEnv(),
@@ -364,10 +366,10 @@ public:
                 h->dual_response,
             });
         } catch (const std::exception& e) {
-            fprintf(stderr, "[messagebus] async response %s.%s failed: %s\n", protocol,
+            cordial_logf(CORDIAL_LOG_WARN, "bridge", "async response %s.%s failed: %s", protocol,
                     method, e.what());
         } catch (...) {
-            fprintf(stderr, "[messagebus] async response %s.%s failed\n", protocol, method);
+            cordial_logf(CORDIAL_LOG_WARN, "bridge", "async response %s.%s failed", protocol, method);
         }
     }
 

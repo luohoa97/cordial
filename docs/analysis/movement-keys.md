@@ -122,8 +122,12 @@ afterwards; see below.
 `input::NewGameSeed` hands the engine a zero-delta pointer hover at the last
 place a pointer was seen, four times a second from the engine's
 experience-start announcement until eight seconds after the last thing it
-announced, which for a join is its load. Not sent when no pointer has ever been
-seen, so a touchscreen-only machine is not told it has a mouse. The decision is
+announced, which for a join is its load. With no pointer ever seen it hovers at
+the window's centre, unless the engine was told at startup that there is a
+touchscreen: a touchscreen-only machine is not told it has a mouse. The centre is not recorded
+as a seen pointer, so every such join hovers at the current window's centre.
+(Until 2026-12 it was not sent at all without a pointer; see "A join with no
+pointer at all".) The decision is
 a pure function with tests; the delivery is the same native a real mouse move
 uses. `CORDIAL_NO_GAME_SEED=1` or `gameseed off` on the control socket turns it
 off, which is how the table above had a control inside one session.
@@ -160,10 +164,116 @@ second, so both ran with the seed on *and* a hover stream. Both walked. They
 are not evidence for the seed; the hover stream explains them, and the counts
 above were taken after releasing the key and checking the stream was gone.
 
+## A join with no pointer at all (2026-12-17)
+
+Bee Swarm Simulator (place 1537690962), started with `--play --place-id` on a
+headless TigerVNC Xvnc with `CORDIAL_X11=1`, nobody moving a mouse, Roblox
+2.749.0.1427. Without a seen pointer the seed did not fire, and the game's own
+ControlScript died within seconds of the join (`MasterControl:121:
+attempt to index nil with 'Current'`, from `ClientSessionInit` through
+`CameraTools.DisablePlayerMovement`), leaving its loading screen up for good.
+Dead movement keys and this crash are taken to be the same input state, on the
+evidence below and the baseplate that follows it, which is `INFERRED`.
+
+Before the change, one start at a time, classified from the engine log and a
+screenshot at 90-240 s:
+
+| Input during the join | Joins | Seed line | Crash | Game loaded |
+|---|---|---|---|---|
+| none | 16 | 0 | 15 (the 16th froze first) | 0 |
+| pointer moved over the window (xdotool) | 8 | 8 | 0 | 7 (the 8th was #151's tear-down) |
+| none, `CORDIAL_INPUT_TOUCH=1` | 6 | 0 | 0 | 6, touch interface |
+
+With the change (the build also carried #168, so that joins did not depend on
+#151; the seed code is the same), the same binary, interleaved, no pointer:
+
+| Arm | Joins | Centre seed line | Crash | Game loaded |
+|---|---|---|---|---|
+| default | 8 | 8 | 0 | 8, desktop interface |
+| `CORDIAL_NO_GAME_SEED=1` | 4 | 0 | 4 | 0 |
+| `CORDIAL_INPUT_TOUCH=1` | 3 | 0 | 0 | 3, touch interface |
+
+Repeated on the final change, rebased onto 0.34.2 (6968eb6) and with the
+centre no longer recorded as a seen pointer, again carrying #168: one binary,
+arms interleaved, no pointer, `CORDIAL_DEV_CONTROL=1` in every arm. The
+baseplate is `[UP] Just a baseplate.` (123974602339071), which runs the
+standard PlayerModule, scored with the W-hold screenshot pairs used above, read
+by eye. The Wayland seat is a nested `kwin_wayland --virtual`, which advertises
+a keyboard and no pointer or touchscreen; its window was 1824x938, and the seed
+hovered at (912, 469).
+
+| Place, display | Arm | Joins | Centre seed | Result |
+|---|---|---|---|---|
+| Bee Swarm Simulator, Xvnc | default | 4 | 4 | 4 loaded, desktop interface |
+| | `CORDIAL_NO_GAME_SEED=1` | 2 | 0 | 2 crashed at `MasterControl:121` |
+| | `CORDIAL_INPUT_TOUCH=1` | 2 | 0 | 2 loaded, touch interface |
+| Baseplate, Xvnc | default | 3 | 3 | 3 walked on W |
+| | `CORDIAL_NO_GAME_SEED=1` | 3 | 0 | 0 walked |
+| Bee Swarm Simulator, Wayland | default | 3 | 3 | 3 loaded, desktop interface |
+| | `CORDIAL_NO_GAME_SEED=1` | 2 | 0 | 2 crashed at `MasterControl:121` |
+
+No baseplate join showed a thumbstick or jump button, with the seed or
+without, so on that place a missing seed shows as dead movement keys and not as
+phone controls. Every seed line now carries "no pointer seen yet"; before, only
+the first of each client's four did.
+
+### A gamepad and no pointer (2026-12-17)
+
+Xvnc, no pointer, `CORDIAL_DEV_CONTROL=1`, the control socket's synthetic pad
+connected before the join and after the engine started. "Idle" means the pad
+sent nothing until 12 s after the load; "moved" means the left stick was wiggled
+from the connect until 8 s after the load. Then the left stick was held up for
+2.5 s between screenshots, read by eye as well as scored.
+
+| Place | Pad during the load | Seed | Joins | Result |
+|---|---|---|---|---|
+| Bee Swarm Simulator | idle | on | 3 | 3 loaded and walked; a mouse cursor until the first stick input |
+| | idle | off | 3 | 0 loaded, all at `MasterControl.Thumbstick:35: attempt to index nil with 'Visible'` |
+| | moved | on | 3 | 3 loaded and walked; gamepad interface at once, no cursor |
+| | moved | off | 3 | the same as with the seed |
+| Baseplate | idle | on | 4 | 4 walked; a mouse cursor until the first stick input |
+| | idle | off | 3 | 3 walked, no cursor |
+| | moved | on | 3 | 3 walked; gamepad interface at once, no cursor |
+| | moved | off | 6 | the same as with the seed |
+
+So a connected pad that has sent nothing does not stand in for the seed: the
+game still picks the touch thumbstick. Input from the pad during the load does.
+The first stick input replaces the cursor with the gamepad interface in every
+run. That is why the seed does not look for a gamepad: skipping it when one is
+connected would bring the hang back for a player who has not touched it yet. A
+D-pad hint on the baseplate's own "options" button came and went in both arms
+(4 of 7 with the seed, 6 of 9 without).
+
+A tenth join with the stick moving (Bee Swarm Simulator, seed on) is left out:
+the client disconnected a second after joining and went back to Home. Earlier
+starts without #168 did the same; the cause is not known.
+
+### A touchscreen and no pointer (2026-12-17)
+
+Bee Swarm Simulator on the nested `kwin_wayland --virtual`, behind
+`tools/touch-compositor/wl-touch-proxy.py`, which gives the seat a touchscreen
+either from the start or, with `--touch-later`, about a quarter of a second
+after the window opened. It stands in for hardware nobody here has, and no
+contact was sent.
+
+| Touchscreen | Build | Joins | Seed | Result |
+|---|---|---|---|---|
+| from the start | before and after the fix below | 4 | none | 4 loaded, touch controls |
+| none (control) | before | 2 | centre | 2 loaded, desktop interface |
+| added after startup | before | 5 | none | 0 loaded, all at `MasterControl:121` |
+| added after startup | after | 3 | centre | 3 loaded, desktop interface |
+
+The third row was a bug. A late touchscreen called `report_touchscreen(true)`,
+which the engine never reads, so it went on believing there was no touchscreen
+while the seed stopped. That call is gone, and the seed follows what the engine
+was told. The last two joins of the third row alternated with the fourth.
+
 ## Still open
 
-- Whether the seed holds in a second place and on a client that has not just
-  played several games.
+- A third place, a real touchscreen, a real Wayland desktop seat with a mouse
+  nobody moves, a real gamepad, and a client that has just played several games.
+- A touchscreen on X11. It should reach Cordial as ordinary pointer motion, and
+  so as a seen pointer, once it is touched. `INFERRED`.
 - `devctl text` leaving a key held, and so a 60 Hz hover stream, for any test
   that types before it joins.
 - Whether the Movement Mode list in Roblox's settings means anything here.

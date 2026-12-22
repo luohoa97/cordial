@@ -20,6 +20,8 @@ sha2 = "0.10"
 tar = { version = "0.4", default-features = false }
 zbus = { version = "5.18.0", features = ["blocking"] }
 zstd = "0.13"
+# `presence`'s trace (ADR-075). Already in the tree through zbus.
+tracing = "0.1"
 
 [dev-dependencies]
 base64 = "0.23.1"

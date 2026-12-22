@@ -207,7 +207,7 @@ pub fn arm() {
         let main_tid = unsafe { libc::syscall(libc::SYS_gettid) } as i64;
         let spawned = std::thread::Builder::new().name("startup-watch".into()).spawn(move || watch(main_tid));
         if let Err(e) = spawned {
-            eprintln!("shell: could not start the startup watchdog: {e}");
+            tracing::warn!(target: "startup", "could not start the startup watchdog: {e}");
         }
     });
 }
@@ -245,7 +245,9 @@ fn watch(main_tid: i64) {
         .map(|k| (k, std::env::var(k).ok()))
         .collect();
     let stack = thread_stack(main_tid);
-    eprintln!("{}", stalled_report(stage, waited + Duration::from_secs(1), busy, &env, stack.as_deref()));
+    for line in stalled_report(stage, waited + Duration::from_secs(1), busy, &env, stack.as_deref()).lines() {
+        tracing::warn!(target: "startup", "{line}");
+    }
 }
 
 #[cfg(test)]

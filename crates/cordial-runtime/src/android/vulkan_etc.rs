@@ -1,7 +1,7 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::{c_char, c_void, CStr};
-use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::atomic::{AtomicI64, AtomicPtr, AtomicU64, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, RwLock};
 
 use super::etc_decode::{self, EtcFormat, Surface};
 use super::glcount;
@@ -41,10 +41,13 @@ const BUFFER_USAGE_TRANSFER_SRC: u32 = 0x1;
 const MEMORY_DEVICE_LOCAL: u32 = 0x1;
 const MEMORY_HOST_VISIBLE: u32 = 0x2;
 const MEMORY_HOST_COHERENT: u32 = 0x4;
+const MEMORY_HOST_CACHED: u32 = 0x8;
 const WHOLE_SIZE: u64 = u64::MAX;
 
 const STAGING_CHUNK: u64 = 8 << 20;
 const STAGING_ALIGN: u64 = 16;
+const MAX_POOLED_STAGING_BYTES: u64 = 64 << 20;
+const MAX_POOLED_CHUNK_BYTES: u64 = 16 << 20;
 
 pub fn disabled() -> bool {
     static OFF: OnceLock<bool> = OnceLock::new();
@@ -91,6 +94,65 @@ pub fn etc_format(format: u32) -> Option<(EtcFormat, u32, &'static str)> {
         156 => (EtcFormat::Rg11Signed, 78, "EAC_R11G11_SNORM"),
         _ => return None,
     })
+}
+
+/// The BC format an ETC2 format is re-encoded as when the driver has BC (issue
+/// #292): BC1 for RGB and punch-through alpha, BC3 for full alpha, each the
+/// same block size as the ETC2 it replaces. EAC has no entry and stays on its
+/// 16-bit substitute, because BC4 and BC5 would drop it from 11 bits to 8.
+fn bc_format(format: u32) -> Option<u32> {
+    Some(match format {
+        147 => 131, // BC1_RGB_UNORM
+        148 => 132, // BC1_RGB_SRGB
+        149 => 133, // BC1_RGBA_UNORM
+        150 => 134, // BC1_RGBA_SRGB
+        151 => 137, // BC3_UNORM
+        152 => 138, // BC3_SRGB
+        _ => return None,
+    })
+}
+
+/// [`etc_format`] with the substitute the device will actually be given.
+fn etc_format_on(format: u32, bc: bool) -> Option<(EtcFormat, u32, &'static str)> {
+    let (kind, sub, name) = etc_format(format)?;
+    Some((kind, bc.then(|| bc_format(format)).flatten().unwrap_or(sub), name))
+}
+
+fn env_on(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|v| v != "0")
+}
+
+/// Below this much device-local memory, ETC2 is re-encoded as BC by default.
+///
+/// BC costs about twice the CPU time of RGBA8 while textures load (ADR-049),
+/// and on a card with memory to spare that buys nothing. The cards it is for
+/// are 2 to 6 GB; 7 GiB keeps every 8 GB card, which reports a heap a little
+/// under 8 GiB, on the faster path.
+const BC_BELOW_VRAM: u64 = 7 << 30;
+
+/// Whether to re-encode as BC on a device that emulates ETC2 and has BC.
+/// `CORDIAL_NO_ETC_BC` wins over `CORDIAL_FORCE_ETC_BC`, as the emulation
+/// switches do; with neither, it follows the size of video memory, and an
+/// unknown size counts as small, because running out is the worse failure.
+fn bc_wanted(vram: Option<u64>, force: bool, off: bool) -> bool {
+    !off && (force || vram.is_none_or(|v| v < BC_BELOW_VRAM))
+}
+
+/// The largest device-local heap, which is the card's own memory on a
+/// discrete GPU and the carve-out on an integrated one.
+fn device_local_bytes(pd: *mut c_void) -> Option<u64> {
+    let f: extern "C" fn(*mut c_void, *mut c_void) =
+        as_fn(super::vulkan::host_instance_proc(c"vkGetPhysicalDeviceMemoryProperties") as usize)?;
+    // VkPhysicalDeviceMemoryProperties: 32 eight-byte memory types after the
+    // count, then the heap count at 260 and sixteen 16-byte heaps from 264.
+    let mut raw = [0u8; 520];
+    f(pd, raw.as_mut_ptr() as *mut c_void);
+    let heaps = (rd::<u32>(raw.as_ptr() as *const c_void, 260) as usize).min(16);
+    let base = raw.as_ptr() as *const c_void;
+    (0..heaps)
+        .filter(|i| rd::<u32>(base, 264 + i * 16 + 8) & 1 != 0) // VK_MEMORY_HEAP_DEVICE_LOCAL_BIT
+        .map(|i| rd::<u64>(base, 264 + i * 16))
+        .max()
 }
 
 fn rd<T: Copy>(base: *const c_void, offset: usize) -> T {
@@ -260,17 +322,30 @@ fn host_features(pd: *mut c_void) -> Option<[u32; FEATURE_COUNT]> {
 }
 
 pub fn emulate_for(pd: *mut c_void) -> bool {
+    decide(pd).0
+}
+
+/// Whether ETC2 on this physical device is re-encoded as BC rather than
+/// decoded to RGBA8. Only ever true where it is emulated at all.
+fn bc_for(pd: *mut c_void) -> bool {
+    decide(pd).1
+}
+
+fn decide(pd: *mut c_void) -> (bool, bool) {
     if disabled() || pd.is_null() {
-        return false;
+        return (false, false);
     }
-    static SEEN: Mutex<Vec<(usize, bool)>> = Mutex::new(Vec::new());
+    static SEEN: Mutex<Vec<(usize, bool, bool)>> = Mutex::new(Vec::new());
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(&(_, e)) = seen.iter().find(|(p, _)| *p == pd as usize) {
-        return e;
+    if let Some(&(_, e, bc)) = seen.iter().find(|(p, _, _)| *p == pd as usize) {
+        return (e, bc);
     }
-    let emulate = match host_features(pd) {
+    let decision = match host_features(pd) {
         Some(f) => {
             let e = should_emulate(f[FEATURE_ETC2] != 0, forced());
+            let vram = if e { device_local_bytes(pd) } else { None };
+            let (force_bc, no_bc) = (env_on("CORDIAL_FORCE_ETC_BC"), env_on("CORDIAL_NO_ETC_BC"));
+            let bc = e && f[FEATURE_BC] != 0 && bc_wanted(vram, force_bc, no_bc);
             trace(format_args!(
                 "physical device {pd:p}: host textureCompressionETC2={} ASTC_LDR={} BC={}; {}",
                 f[FEATURE_ETC2],
@@ -282,21 +357,42 @@ pub fn emulate_for(pd: *mut c_void) -> bool {
                     _ => "native ETC2, emulation off",
                 }
             ));
+            static SAID: std::sync::Once = std::sync::Once::new();
+            if e {
+                let mib = vram.map_or("unknown".to_string(), |v| format!("{} MiB", v >> 20));
+                let why = if f[FEATURE_BC] == 0 {
+                    "the driver has no BC".to_string()
+                } else if no_bc {
+                    "CORDIAL_NO_ETC_BC is set".to_string()
+                } else if force_bc {
+                    "CORDIAL_FORCE_ETC_BC is set".to_string()
+                } else {
+                    format!("{mib} of video memory, BC below {} MiB", BC_BELOW_VRAM >> 20)
+                };
+                SAID.call_once(|| {
+                    tracing::info!(
+                        target: "vulkan",
+                        "vulkan-etc: ETC2 textures are {} ({why})",
+                        if bc { "re-encoded as BC1/BC3" } else { "decoded to RGBA8" }
+                    )
+                });
+            }
             if e && f[FEATURE_ETC2] != 0 {
-                println!(
-                    "[android] vulkan-etc: CORDIAL_FORCE_ETC_EMULATION is set; decoding ETC2/EAC on the CPU \
+                tracing::info!(
+                    target: "vulkan",
+                    "vulkan-etc: CORDIAL_FORCE_ETC_EMULATION is set; decoding ETC2/EAC on the CPU \
                      although this driver has it natively"
                 );
             }
-            e
+            (e, bc)
         }
         None => {
             trace(format_args!("physical device {pd:p}: no vkGetPhysicalDeviceFeatures, emulation off"));
-            false
+            (false, false)
         }
     };
-    seen.push((pd as usize, emulate));
-    emulate
+    seen.push((pd as usize, decision.0, decision.1));
+    decision
 }
 
 extern "C" fn get_features(pd: *mut c_void, out: *mut u32) {
@@ -343,7 +439,7 @@ pub fn patch_format_properties(
     out: *mut c_void,
     host: extern "C" fn(*mut c_void, u32, *mut c_void),
 ) {
-    let Some((_, sub, name)) = etc_format(format) else { return };
+    let Some((_, sub, name)) = etc_format_on(format, bc_for(pd)) else { return };
     if out.is_null() || !emulate_for(pd) {
         return;
     }
@@ -360,7 +456,7 @@ extern "C" fn get_format_props2(pd: *mut c_void, format: u32, out: *mut c_void) 
     let Some(f) = as_fn::<extern "C" fn(*mut c_void, u32, *mut c_void)>(H_FORMAT_PROPS2.load(Relaxed)) else {
         return;
     };
-    let etc = etc_format(format);
+    let etc = etc_format_on(format, bc_for(pd));
     let emulate = etc.is_some() && emulate_for(pd);
     let Some((_, sub, name)) = etc.filter(|_| emulate) else {
         f(pd, format, out);
@@ -411,7 +507,7 @@ extern "C" fn get_image_format_props(
     let Some(f) = as_fn::<ImageFormatPropsFn>(H_IMAGE_FORMAT_PROPS.load(Relaxed)) else {
         return VK_ERROR_INITIALIZATION_FAILED;
     };
-    let Some((_, sub, name)) = etc_format(format) else {
+    let Some((_, sub, name)) = etc_format_on(format, bc_for(pd)) else {
         return f(pd, format, kind, tiling, usage, flags, out);
     };
     if !emulate_for(pd) {
@@ -446,7 +542,7 @@ extern "C" fn get_image_format_props2(pd: *mut c_void, info: *const c_void, out:
         return f(pd, info, out);
     }
     let format: u32 = rd(info, 16);
-    let Some((_, sub, name)) = etc_format(format) else {
+    let Some((_, sub, name)) = etc_format_on(format, bc_for(pd)) else {
         return f(pd, info, out);
     };
     let (kind, tiling, usage, flags): (u32, u32, u32, u32) = (rd(info, 20), rd(info, 24), rd(info, 28), rd(info, 32));
@@ -487,7 +583,7 @@ struct StrippedDeviceInfo {
 /// field cleared for the duration of the call and put back on drop.
 pub struct Stripped {
     copy: Option<Box<StrippedDeviceInfo>>,
-    restore: Vec<usize>,
+    restore: Vec<(usize, u32)>,
 }
 
 impl Stripped {
@@ -499,11 +595,11 @@ impl Stripped {
 
 impl Drop for Stripped {
     fn drop(&mut self) {
-        for &at in &self.restore {
-            // SAFETY: `at` is the address of the ETC2 feature word inside the
+        for &(at, was) in &self.restore {
+            // SAFETY: `at` is the address of a feature word inside the
             // caller's `VkPhysicalDeviceFeatures2`, which outlives the
             // `vkCreateDevice` call this guard lives within.
-            unsafe { std::ptr::write_unaligned(at as *mut u32, 1) };
+            unsafe { std::ptr::write_unaligned(at as *mut u32, was) };
         }
     }
 }
@@ -512,12 +608,14 @@ pub fn strip_device_features(pd: *mut c_void, info: *const c_void) -> Option<Str
     if info.is_null() {
         return None;
     }
-    strip_with(emulate_for(pd), info)
+    strip_with(emulate_for(pd), bc_for(pd), info)
 }
 
 /// The decision and the rewrite, without the physical-device query, so the
-/// chain handling can be tested.
-fn strip_with(emulate: bool, info: *const c_void) -> Option<Stripped> {
+/// chain handling can be tested. With `bc`, `textureCompressionBC` is switched
+/// on as well, because the ETC2 images are about to be created as BC whether
+/// or not the engine asked for it.
+fn strip_with(emulate: bool, bc: bool, info: *const c_void) -> Option<Stripped> {
     let enabled: *const c_void = rd(info, 64);
     let head: *const c_void = rd(info, 8);
     let f2 = chain_find(head, ST_PHYSICAL_DEVICE_FEATURES_2);
@@ -541,6 +639,7 @@ fn strip_with(emulate: bool, info: *const c_void) -> Option<Stripped> {
         if via_features {
             c.features = rd(enabled, 0);
             c.features[FEATURE_ETC2] = 0;
+            c.features[FEATURE_BC] |= u32::from(bc);
             let p = c.features.as_ptr() as usize;
             c.info[64..72].copy_from_slice(&p.to_ne_bytes());
         }
@@ -548,6 +647,10 @@ fn strip_with(emulate: bool, info: *const c_void) -> Option<Stripped> {
             c.features2 = rd(f2, 0);
             let at = 16 + FEATURE_ETC2 * 4;
             c.features2[at..at + 4].copy_from_slice(&0u32.to_ne_bytes());
+            if bc {
+                let at = 16 + FEATURE_BC * 4;
+                c.features2[at..at + 4].copy_from_slice(&1u32.to_ne_bytes());
+            }
             let p = c.features2.as_ptr() as usize;
             c.info[8..16].copy_from_slice(&p.to_ne_bytes());
         }
@@ -566,7 +669,14 @@ fn strip_with(emulate: bool, info: *const c_void) -> Option<Stripped> {
         // SAFETY: `f2` is a live `VkPhysicalDeviceFeatures2` in the caller's
         // chain, and the word is restored before `vkCreateDevice` returns.
         unsafe { std::ptr::write_unaligned(at as *mut u32, 0) };
-        s.restore.push(at);
+        s.restore.push((at, 1));
+        let at = (f2 as usize) + 16 + FEATURE_BC * 4;
+        let was: u32 = rd(at as *const c_void, 0);
+        if bc && was == 0 {
+            // SAFETY: as above.
+            unsafe { std::ptr::write_unaligned(at as *mut u32, 1) };
+            s.restore.push((at, was));
+        }
         trace(format_args!("vkCreateDevice: Features2 is not the first pNext node; its ETC2 bit is cleared in place for the call"));
     }
     trace(format_args!("vkCreateDevice: textureCompressionETC2 stripped before the host driver sees it"));
@@ -584,6 +694,9 @@ struct Dev {
     map_memory: extern "C" fn(usize, u64, u64, u64, u32, *mut *mut c_void) -> i32,
     copy_buffer_to_image: extern "C" fn(*mut c_void, u64, u64, i32, u32, *const c_void),
     memory_types: Vec<u32>,
+    chunk_pool: Mutex<Vec<Chunk>>,
+    /// ETC2 images on this device are BC, see [`bc_for`].
+    bc: bool,
 }
 
 static DEV: AtomicPtr<Dev> = AtomicPtr::new(std::ptr::null_mut());
@@ -623,6 +736,8 @@ pub fn device_created(pd: *mut c_void, device: *mut c_void) {
             map_memory: as_fn(get(c"vkMapMemory"))?,
             copy_buffer_to_image: as_fn(get(c"vkCmdCopyBufferToImage"))?,
             memory_types,
+            chunk_pool: Mutex::new(Vec::new()),
+            bc: bc_for(pd),
         })
     })();
     match dev {
@@ -647,21 +762,30 @@ fn active_device(device: usize) -> Option<&'static Dev> {
     active().filter(|d| d.device == device)
 }
 
+fn device_bc(device: *mut c_void) -> bool {
+    active_device(device as usize).is_some_and(|d| d.bc)
+}
+
 fn forget_device() {
     let Some(dev) = active() else { return };
-    let cmds: Vec<CmdState> = {
-        let mut st = state();
-        st.images.clear();
-        st.buffers.clear();
-        st.mapped.clear();
-        st.cmd_pool.clear();
-        st.cmds.drain().map(|(_, c)| c).collect()
-    };
+    let st = state();
+    st.images.write().unwrap_or_else(|e| e.into_inner()).clear();
+    st.buffers.write().unwrap_or_else(|e| e.into_inner()).clear();
+    st.mapped.write().unwrap_or_else(|e| e.into_inner()).clear();
+    st.cmd_pool.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    let cmds: Vec<Arc<Mutex<CmdState>>> = st.cmds.lock().unwrap_or_else(|e| e.into_inner()).drain().map(|(_, c)| c).collect();
     LIVE_CMDS.store(0, Relaxed);
     LIVE_IMAGES.store(0, Relaxed);
+    LIVE_BYTES.store(0, Relaxed);
+    LIVE_RGBA_BYTES.store(0, Relaxed);
     let n = cmds.len();
-    for c in cmds {
-        release_cmd(dev, c);
+    for cmd_arc in cmds {
+        let c = std::mem::take(&mut *cmd_arc.lock().unwrap_or_else(|e| e.into_inner()));
+        destroy_cmd_chunks(dev, c);
+    }
+    let pooled: Vec<Chunk> = std::mem::take(&mut *dev.chunk_pool.lock().unwrap_or_else(|e| e.into_inner()));
+    for chunk in pooled {
+        destroy_chunk(dev, chunk);
     }
     DEV.store(std::ptr::null_mut(), Release);
     trace(format_args!("device 0x{:x}: emulation state dropped, {n} command buffer(s) of staging freed", dev.device));
@@ -684,6 +808,11 @@ struct EmuImage {
     substitute: u32,
     width: u32,
     height: u32,
+    /// Re-encoded as BC rather than decoded; see [`bc_format`].
+    bc: bool,
+    /// Bytes of texture this image holds as created, and as RGBA8 would have.
+    bytes: u64,
+    rgba_bytes: u64,
 }
 
 struct Chunk {
@@ -706,6 +835,7 @@ struct Pending {
 #[derive(Clone, Copy)]
 struct Job {
     format: EtcFormat,
+    bc: bool,
     row_blocks: usize,
     rows_of_blocks: usize,
     layer_stride: usize,
@@ -724,16 +854,16 @@ struct CmdState {
 
 #[derive(Default)]
 struct State {
-    images: HashMap<u64, EmuImage>,
-    buffers: HashMap<u64, (u64, u64)>,
-    mapped: HashMap<u64, (usize, u64, u64)>,
-    cmd_pool: HashMap<usize, u64>,
-    cmds: HashMap<usize, CmdState>,
+    images: RwLock<HashMap<u64, EmuImage>>,
+    buffers: RwLock<HashMap<u64, (u64, u64)>>,
+    mapped: RwLock<HashMap<u64, (usize, u64, u64)>>,
+    cmd_pool: Mutex<HashMap<usize, u64>>,
+    cmds: Mutex<HashMap<usize, Arc<Mutex<CmdState>>>>,
 }
 
-fn state() -> MutexGuard<'static, State> {
-    static STATE: OnceLock<Mutex<State>> = OnceLock::new();
-    STATE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+fn state() -> &'static State {
+    static STATE: OnceLock<State> = OnceLock::new();
+    STATE.get_or_init(Default::default)
 }
 
 static LIVE_CMDS: AtomicUsize = AtomicUsize::new(0);
@@ -744,7 +874,52 @@ fn is_emulated(image: u64) -> Option<EmuImage> {
     if LIVE_IMAGES.load(Relaxed) == 0 {
         return None;
     }
-    state().images.get(&image).copied()
+    state().images.read().unwrap_or_else(|e| e.into_inner()).get(&image).copied()
+}
+
+/// The texel payload of an emulated image as created, and the same image as
+/// RGBA8 (or the EAC substitute), summed over its mips and layers. Computed,
+/// not asked of the driver, so it leaves out alignment and padding.
+fn image_bytes(kind: EtcFormat, bc: bool, extent: [u32; 3], mips: u32, layers: u32) -> (u64, u64) {
+    let (mut bytes, mut rgba) = (0u64, 0u64);
+    for level in 0..mips.min(32) {
+        let w = u64::from((extent[0] >> level).max(1));
+        let h = u64::from((extent[1] >> level).max(1));
+        let d = u64::from((extent[2] >> level).max(1));
+        let texels = w * h * d * kind.texel_bytes() as u64;
+        rgba += texels;
+        bytes += if bc { w.div_ceil(4) * h.div_ceil(4) * d * kind.block_bytes() as u64 } else { texels };
+    }
+    (bytes * u64::from(layers), rgba * u64::from(layers))
+}
+
+static LIVE_BYTES: AtomicI64 = AtomicI64::new(0);
+static LIVE_RGBA_BYTES: AtomicI64 = AtomicI64::new(0);
+static REPORTED_PEAK_MIB: AtomicI64 = AtomicI64::new(0);
+static CONVERTED_TEXELS: AtomicU64 = AtomicU64::new(0);
+
+/// Keep a running total of emulated texture memory, and say so in the log each
+/// time its high-water mark passes another 64 MiB of RGBA8. Issue #292 asked
+/// how much video memory these textures take before anything was built to
+/// shrink it; this is the reading, and it costs two atomics per image. The
+/// mark is the RGBA8 size, the same whether or not the images are BC, so the
+/// lines of two runs with and without `CORDIAL_NO_ETC_BC` line up.
+fn note_live(bytes: i64, rgba_bytes: i64) {
+    let live = LIVE_BYTES.fetch_add(bytes, Relaxed) + bytes;
+    let rgba = LIVE_RGBA_BYTES.fetch_add(rgba_bytes, Relaxed) + rgba_bytes;
+    let mib = rgba >> 20;
+    let mark = REPORTED_PEAK_MIB.load(Relaxed);
+    if mib >= mark + 64 && REPORTED_PEAK_MIB.compare_exchange(mark, mib, Relaxed, Relaxed).is_ok() {
+        tracing::info!(
+            target: "vulkan",
+            "vulkan-etc: emulated textures live: {} MiB as stored, {mib} MiB as RGBA8, {} images; \
+             {:.1} Mtexels converted in {} ms",
+            live >> 20,
+            LIVE_IMAGES.load(Relaxed),
+            CONVERTED_TEXELS.load(Relaxed) as f64 / 1e6,
+            DECODE_US.load(Relaxed) / 1000
+        );
+    }
 }
 
 /// A `VkDeviceImageMemoryRequirements` and the `VkImageCreateInfo` it points at,
@@ -758,7 +933,7 @@ struct SubstitutedImageInfo {
 /// The copy, if `info` asks about an ETC2/EAC image. The memory requirements of
 /// the image the driver will actually be given are the substitute's, and the
 /// raw format would have the driver sizing a format it does not support.
-fn substitute_image_info(info: *const c_void) -> Option<Box<SubstitutedImageInfo>> {
+fn substitute_image_info(info: *const c_void, bc: bool) -> Option<Box<SubstitutedImageInfo>> {
     if info.is_null() {
         return None;
     }
@@ -766,7 +941,7 @@ fn substitute_image_info(info: *const c_void) -> Option<Box<SubstitutedImageInfo
     if create.is_null() {
         return None;
     }
-    let (_, sub, _) = etc_format(rd(create, 24))?;
+    let (_, sub, _) = etc_format_on(rd(create, 24), bc)?;
     let mut c = Box::new(SubstitutedImageInfo { info: rd(info, 0), create: rd(create, 0) });
     c.create[24..28].copy_from_slice(&sub.to_ne_bytes());
     let p = c.create.as_ptr() as usize;
@@ -779,7 +954,7 @@ extern "C" fn get_device_image_requirements(device: *mut c_void, info: *const c_
     else {
         return;
     };
-    match device_emulates(device).then(|| substitute_image_info(info)).flatten() {
+    match device_emulates(device).then(|| substitute_image_info(info, device_bc(device))).flatten() {
         Some(c) => {
             trace(format_args!("vkGetDeviceImageMemoryRequirements: ETC2/EAC image sized as its substitute"));
             f(device, c.info.as_ptr() as *const c_void, out)
@@ -799,7 +974,7 @@ extern "C" fn get_device_image_sparse_requirements(
     ) else {
         return;
     };
-    match device_emulates(device).then(|| substitute_image_info(info)).flatten() {
+    match device_emulates(device).then(|| substitute_image_info(info, device_bc(device))).flatten() {
         Some(c) => f(device, c.info.as_ptr() as *const c_void, count, out),
         None => f(device, info, count, out),
     }
@@ -815,7 +990,8 @@ extern "C" fn create_image(device: *mut c_void, info: *const c_void, alloc: *con
         return f(device, info, alloc, out);
     }
     let format: u32 = rd(info, 24);
-    let Some((kind, sub, name)) = etc_format(format) else {
+    let bc = device_bc(device);
+    let Some((kind, sub, name)) = etc_format_on(format, bc) else {
         return f(device, info, alloc, out);
     };
     let flags: u32 = rd(info, 16);
@@ -854,11 +1030,22 @@ extern "C" fn create_image(device: *mut c_void, info: *const c_void, alloc: *con
     let rc = f(device, copy.as_ptr() as *const c_void, alloc, out);
     if rc == VK_SUCCESS && !out.is_null() {
         let image: u64 = rd(out as *const c_void, 0);
-        state().images.insert(
+        let (bytes, rgba_bytes) = image_bytes(kind, bc, extent, mips, layers);
+        state().images.write().unwrap_or_else(|e| e.into_inner()).insert(
             image,
-            EmuImage { format: kind, etc: format, substitute: sub, width: extent[0], height: extent[1] },
+            EmuImage {
+                format: kind,
+                etc: format,
+                substitute: sub,
+                width: extent[0],
+                height: extent[1],
+                bc,
+                bytes,
+                rgba_bytes,
+            },
         );
         LIVE_IMAGES.fetch_add(1, Relaxed);
+        note_live(bytes as i64, rgba_bytes as i64);
         glcount::ETC_IMAGE_EMULATED.fetch_add(1, Relaxed);
         trace(format_args!("vkCreateImage({describe}): EMULATED as format {sub}, image=0x{image:x}"));
     } else {
@@ -868,8 +1055,11 @@ extern "C" fn create_image(device: *mut c_void, info: *const c_void, alloc: *con
 }
 
 extern "C" fn destroy_image(device: *mut c_void, image: u64, alloc: *const c_void) {
-    if LIVE_IMAGES.load(Relaxed) != 0 && state().images.remove(&image).is_some() {
-        LIVE_IMAGES.fetch_sub(1, Relaxed);
+    if LIVE_IMAGES.load(Relaxed) != 0 {
+        if let Some(emu) = state().images.write().unwrap_or_else(|e| e.into_inner()).remove(&image) {
+            LIVE_IMAGES.fetch_sub(1, Relaxed);
+            note_live(-(emu.bytes as i64), -(emu.rgba_bytes as i64));
+        }
     }
     if let Some(f) = as_fn::<extern "C" fn(*mut c_void, u64, *const c_void)>(H_DESTROY_IMAGE.load(Relaxed)) {
         f(device, image, alloc);
@@ -891,7 +1081,7 @@ extern "C" fn create_image_view(device: *mut c_void, info: *const c_void, alloc:
     };
     let view_format: u32 = rd(info, 36);
     let view_type: u32 = rd(info, 32);
-    let sub = match etc_format(view_format) {
+    let sub = match etc_format_on(view_format, emu.bc) {
         Some((kind, sub, _)) if kind == emu.format => sub,
         _ => {
             unhandled(format_args!(
@@ -925,45 +1115,224 @@ fn hash(data: &[u8]) -> u64 {
     h
 }
 
-fn run_job(job: &Job, src: &[u8]) -> Result<(), String> {
-    let dst = slice_mut(job.dst as *mut c_void, job.dst_len);
-    let tb = job.format.texel_bytes();
-    let bb = job.format.block_bytes();
-    let per_layer = job.width * job.height * tb;
-    let block_rows = job.height.div_ceil(4);
-    let threads = if job.width * job.height >= 256 * 256 {
-        std::thread::available_parallelism().map_or(1, |n| n.get()).min(8)
+struct BandTask {
+    format: EtcFormat,
+    bc: bool,
+    src_ptr: usize,
+    src_len: usize,
+    row_blocks: usize,
+    rows_of_blocks: usize,
+    dst_ptr: usize,
+    dst_len: usize,
+    width: usize,
+    height: usize,
+}
+
+struct DecodeBatch {
+    tasks: Vec<BandTask>,
+    next: AtomicUsize,
+    done: AtomicUsize,
+    first_err: Mutex<Option<String>>,
+    finish_mu: Mutex<()>,
+    finish_cv: Condvar,
+}
+
+struct DecodePool {
+    queue: Mutex<VecDeque<Arc<DecodeBatch>>>,
+    cv: Condvar,
+    worker_count: usize,
+}
+
+fn process_batch(batch: &DecodeBatch) {
+    let total = batch.tasks.len();
+    loop {
+        let idx = batch.next.fetch_add(1, Relaxed);
+        if idx >= total {
+            break;
+        }
+        let task = &batch.tasks[idx];
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let src = slice(task.src_ptr as *const c_void, task.src_len);
+            let dst = slice_mut(task.dst_ptr as *mut c_void, task.dst_len);
+            let surface = Surface {
+                data: src,
+                row_blocks: task.row_blocks,
+                rows_of_blocks: task.rows_of_blocks,
+            };
+            convert(task.format, task.bc, &surface, task.width, task.height, dst)
+        }));
+        match res {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                let mut err = batch.first_err.lock().unwrap_or_else(|e| e.into_inner());
+                if err.is_none() {
+                    *err = Some(e);
+                }
+            }
+            Err(_) => {
+                let mut err = batch.first_err.lock().unwrap_or_else(|e| e.into_inner());
+                if err.is_none() {
+                    *err = Some("decode thread panicked".into());
+                }
+            }
+        }
+        if batch.done.fetch_add(1, Release) + 1 == total {
+            // Acquire the wait mutex before signaling so `wait_done` cannot miss
+            // the condition transition between checking `done` and sleeping.
+            let _guard = batch.finish_mu.lock().unwrap_or_else(|e| e.into_inner());
+            batch.finish_cv.notify_all();
+        }
+    }
+}
+
+fn decode_pool() -> &'static DecodePool {
+    static POOL: OnceLock<DecodePool> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+        let worker_count = threads.saturating_sub(1);
+        let pool = DecodePool {
+            queue: Mutex::new(VecDeque::new()),
+            cv: Condvar::new(),
+            worker_count,
+        };
+        pool
+    })
+}
+
+fn ensure_decode_workers() -> &'static DecodePool {
+    static STARTED: OnceLock<()> = OnceLock::new();
+    let pool = decode_pool();
+    STARTED.get_or_init(|| {
+        for i in 0..pool.worker_count {
+            let _ = std::thread::Builder::new().name(format!("etc-decode-{i}")).spawn(move || loop {
+                let batch = {
+                    let mut q = pool.queue.lock().unwrap_or_else(|e| e.into_inner());
+                    loop {
+                        if let Some(front) = q.front() {
+                            break Arc::clone(front);
+                        }
+                        q = pool.cv.wait(q).unwrap_or_else(|e| e.into_inner());
+                    }
+                };
+                process_batch(&batch);
+                let mut q = pool.queue.lock().unwrap_or_else(|e| e.into_inner());
+                if q.front().is_some_and(|front| Arc::ptr_eq(front, &batch))
+                    && batch.next.load(Relaxed) >= batch.tasks.len()
+                {
+                    q.pop_front();
+                }
+            });
+        }
+    });
+    pool
+}
+
+impl Job {
+    /// Bytes of output for one layer, and for one row of 4x4 blocks: tightly
+    /// packed blocks when re-encoding as BC, scanlines when decoding.
+    fn out_layout(&self) -> (usize, usize) {
+        if self.bc {
+            let row = self.width.div_ceil(4) * self.format.block_bytes();
+            (row * self.height.div_ceil(4), row)
+        } else {
+            let tb = self.format.texel_bytes();
+            (self.width * self.height * tb, 4 * self.width * tb)
+        }
+    }
+}
+
+fn convert(format: EtcFormat, bc: bool, src: &Surface<'_>, w: usize, h: usize, dst: &mut [u8]) -> Result<(), String> {
+    if bc {
+        etc_decode::transcode_region(format, src, w, h, dst)
     } else {
-        1
-    };
-    let band = block_rows.div_ceil(threads).max(1);
+        etc_decode::decode_region(format, src, w, h, dst)
+    }
+}
+
+fn run_job(job: &Job, src: &[u8]) -> Result<(), String> {
+    if job.width == 0 || job.height == 0 || job.layers == 0 {
+        return Ok(());
+    }
+    let dst = slice_mut(job.dst as *mut c_void, job.dst_len);
+    let bb = job.format.block_bytes();
+    let (per_layer, band_row_bytes) = job.out_layout();
+    let block_rows = job.height.div_ceil(4);
+    let total_texels = job.width * job.height * job.layers;
+    let parallel = total_texels >= 256 * 256;
+    let pool = if parallel { Some(ensure_decode_workers()) } else { None };
+    let worker_threads = pool.map_or(1, |p| p.worker_count + 1);
+    if worker_threads <= 1 {
+        for (layer, out) in dst.chunks_mut(per_layer).take(job.layers).enumerate() {
+            let data = src.get(layer * job.layer_stride..).ok_or("layer outside the source")?;
+            let surface = Surface { data, row_blocks: job.row_blocks, rows_of_blocks: job.rows_of_blocks };
+            convert(job.format, job.bc, &surface, job.width, job.height, out)?;
+        }
+        return Ok(());
+    }
+    let bands_per_layer = if job.width * job.height >= 256 * 256 { worker_threads } else { 1 };
+    let band = block_rows.div_ceil(bands_per_layer).max(1);
+    let mut tasks = Vec::with_capacity(job.layers * bands_per_layer);
     for (layer, out) in dst.chunks_mut(per_layer).take(job.layers).enumerate() {
         let data = src.get(layer * job.layer_stride..).ok_or("layer outside the source")?;
-        if threads == 1 {
-            let surface = Surface { data, row_blocks: job.row_blocks, rows_of_blocks: job.rows_of_blocks };
-            etc_decode::decode_region(job.format, &surface, job.width, job.height, out)?;
-            continue;
+        for (i, rows) in out.chunks_mut(band * band_row_bytes).enumerate() {
+            let first = i * band;
+            let height = (job.height - first * 4).min(band * 4);
+            let band_src = data.get(first * job.row_blocks * bb..).ok_or("band outside the source")?;
+            tasks.push(BandTask {
+                format: job.format,
+                bc: job.bc,
+                src_ptr: band_src.as_ptr() as usize,
+                src_len: band_src.len(),
+                row_blocks: job.row_blocks,
+                rows_of_blocks: job.rows_of_blocks.saturating_sub(first),
+                dst_ptr: rows.as_mut_ptr() as usize,
+                dst_len: rows.len(),
+                width: job.width,
+                height,
+            });
         }
-        let results: Vec<Result<(), String>> = std::thread::scope(|s| {
-            let handles: Vec<_> = out
-                .chunks_mut(band * 4 * job.width * tb)
-                .enumerate()
-                .map(|(i, rows)| {
-                    let first = i * band;
-                    s.spawn(move || {
-                        let height = (job.height - first * 4).min(band * 4);
-                        let surface = Surface {
-                            data: data.get(first * job.row_blocks * bb..).ok_or("band outside the source")?,
-                            row_blocks: job.row_blocks,
-                            rows_of_blocks: job.rows_of_blocks.saturating_sub(first),
-                        };
-                        etc_decode::decode_region(job.format, &surface, job.width, height, rows)
-                    })
-                })
-                .collect();
-            handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("decode thread panicked".into()))).collect()
-        });
-        results.into_iter().collect::<Result<(), String>>()?;
+    }
+    if tasks.len() <= 1 {
+        for t in &tasks {
+            let band_src = slice(t.src_ptr as *const c_void, t.src_len);
+            let rows = slice_mut(t.dst_ptr as *mut c_void, t.dst_len);
+            let surface = Surface {
+                data: band_src,
+                row_blocks: t.row_blocks,
+                rows_of_blocks: t.rows_of_blocks,
+            };
+            convert(t.format, t.bc, &surface, t.width, t.height, rows)?;
+        }
+        return Ok(());
+    }
+    let total = tasks.len();
+    let batch = Arc::new(DecodeBatch {
+        tasks,
+        next: AtomicUsize::new(0),
+        done: AtomicUsize::new(0),
+        first_err: Mutex::new(None),
+        finish_mu: Mutex::new(()),
+        finish_cv: Condvar::new(),
+    });
+    let pool = pool.expect("worker_threads > 1 guarantees pool");
+    {
+        let mut q = pool.queue.lock().unwrap_or_else(|e| e.into_inner());
+        q.push_back(Arc::clone(&batch));
+        pool.cv.notify_all();
+    }
+    process_batch(&batch);
+    {
+        let mut guard = batch.finish_mu.lock().unwrap_or_else(|e| e.into_inner());
+        while batch.done.load(Acquire) < total {
+            guard = batch.finish_cv.wait(guard).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+    {
+        let mut q = pool.queue.lock().unwrap_or_else(|e| e.into_inner());
+        q.retain(|b| !Arc::ptr_eq(b, &batch));
+    }
+    if let Some(e) = batch.first_err.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        return Err(e);
     }
     Ok(())
 }
@@ -986,12 +1355,55 @@ fn source_bytes(
     Ok(slice((ptr + (mem_offset - map_offset) as usize) as *const c_void, len))
 }
 
+fn copy_source_bytes(
+    mapped: &RwLock<HashMap<u64, (usize, u64, u64)>>,
+    memory: u64,
+    mem_offset: u64,
+    len: usize,
+    out: &mut Vec<u8>,
+) -> Result<(), String> {
+    let map = mapped.read().unwrap_or_else(|e| e.into_inner());
+    let src = source_bytes(&map, memory, mem_offset, len)?;
+    out.clear();
+    out.extend_from_slice(src);
+    Ok(())
+}
+
+fn select_staging_memory_type(memory_types: &[u32], type_bits: u32) -> Option<u32> {
+    let wanted = MEMORY_HOST_VISIBLE | MEMORY_HOST_COHERENT;
+    let pick = |require: u32, avoid: u32| {
+        memory_types
+            .iter()
+            .enumerate()
+            .find(|&(i, &f)| {
+                i < 32 && (type_bits & (1u32 << i)) != 0 && f & (wanted | require) == (wanted | require) && f & avoid == 0
+            })
+            .map(|(i, _)| i as u32)
+    };
+    // Prefer cached host RAM so sequential write-combined bursts aren't needed and
+    // any CPU readback stays off uncached WC pages.
+    pick(MEMORY_HOST_CACHED, MEMORY_DEVICE_LOCAL)
+        .or_else(|| pick(MEMORY_HOST_CACHED, 0))
+        .or_else(|| pick(0, MEMORY_DEVICE_LOCAL))
+        .or_else(|| pick(0, 0))
+}
+
 fn staging(dev: &Dev, cmd: &mut CmdState, len: u64) -> Result<(u64, u64, usize), String> {
     if let Some(c) = cmd.chunks.last_mut() {
         let at = c.used.div_ceil(STAGING_ALIGN) * STAGING_ALIGN;
         if at + len <= c.size {
             c.used = at + len;
             return Ok((c.buffer, at, c.mapped + at as usize));
+        }
+    }
+    {
+        let mut pool = dev.chunk_pool.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(idx) = pool.iter().rposition(|c| c.size >= len) {
+            let mut c = pool.swap_remove(idx);
+            c.used = len;
+            let res = (c.buffer, 0, c.mapped);
+            cmd.chunks.push(c);
+            return Ok(res);
         }
     }
     let size = len.max(STAGING_CHUNK);
@@ -1007,15 +1419,7 @@ fn staging(dev: &Dev, cmd: &mut CmdState, len: u64) -> Result<(u64, u64, usize),
     let mut req = [0u64; 3];
     (dev.buffer_requirements)(dev.device, buffer, &mut req);
     let bits = req[2] as u32;
-    let wanted = MEMORY_HOST_VISIBLE | MEMORY_HOST_COHERENT;
-    let pick = |avoid: u32| {
-        dev.memory_types
-            .iter()
-            .enumerate()
-            .find(|(i, &f)| bits & (1 << i) != 0 && f & wanted == wanted && f & avoid == 0)
-            .map(|(i, _)| i as u32)
-    };
-    let Some(type_index) = pick(MEMORY_DEVICE_LOCAL).or_else(|| pick(0)) else {
+    let Some(type_index) = select_staging_memory_type(&dev.memory_types, bits) else {
         (dev.destroy_buffer)(dev.device, buffer, std::ptr::null());
         return Err("no host-visible coherent memory type for staging".into());
     };
@@ -1041,10 +1445,28 @@ fn staging(dev: &Dev, cmd: &mut CmdState, len: u64) -> Result<(u64, u64, usize),
     Ok((buffer, 0, mapped as usize))
 }
 
-fn release_cmd(dev: &Dev, cmd: CmdState) {
+fn destroy_chunk(dev: &Dev, c: Chunk) {
+    (dev.destroy_buffer)(dev.device, c.buffer, std::ptr::null());
+    (dev.free_memory)(dev.device, c.memory, std::ptr::null());
+}
+
+fn destroy_cmd_chunks(dev: &Dev, cmd: CmdState) {
     for c in cmd.chunks {
-        (dev.destroy_buffer)(dev.device, c.buffer, std::ptr::null());
-        (dev.free_memory)(dev.device, c.memory, std::ptr::null());
+        destroy_chunk(dev, c);
+    }
+}
+
+fn release_cmd(dev: &Dev, cmd: CmdState) {
+    let mut pool = dev.chunk_pool.lock().unwrap_or_else(|e| e.into_inner());
+    let mut pooled_bytes: u64 = pool.iter().map(|c| c.size).sum();
+    for mut c in cmd.chunks {
+        if c.size <= MAX_POOLED_CHUNK_BYTES && pooled_bytes + c.size <= MAX_POOLED_STAGING_BYTES {
+            pooled_bytes += c.size;
+            c.used = 0;
+            pool.push(c);
+        } else {
+            destroy_chunk(dev, c);
+        }
     }
 }
 
@@ -1053,28 +1475,27 @@ fn release_cmds(cmds: &[usize]) {
         return;
     }
     let Some(dev) = active() else { return };
-    let mut released = Vec::new();
-    {
-        let mut st = state();
-        for c in cmds {
-            if let Some(s) = st.cmds.remove(c) {
-                released.push(s);
-            }
-        }
-    }
+    let released: Vec<Arc<Mutex<CmdState>>> = {
+        let mut cmds_map = state().cmds.lock().unwrap_or_else(|e| e.into_inner());
+        cmds.iter().filter_map(|c| cmds_map.remove(c)).collect()
+    };
     if released.is_empty() {
         return;
     }
     LIVE_CMDS.fetch_sub(released.len(), Relaxed);
-    let bytes: u64 = released.iter().flat_map(|c| c.chunks.iter()).map(|c| c.size).sum();
-    let regions: usize = released.iter().map(|c| c.pending.len()).sum();
+    let mut taken = Vec::with_capacity(released.len());
+    for cmd_arc in released {
+        taken.push(std::mem::take(&mut *cmd_arc.lock().unwrap_or_else(|e| e.into_inner())));
+    }
+    let bytes: u64 = taken.iter().flat_map(|c| c.chunks.iter()).map(|c| c.size).sum();
+    let regions: usize = taken.iter().map(|c| c.pending.len()).sum();
     trace(format_args!(
         "staging released: {} command buffer(s), {regions} region(s), {} KiB; {} still holding staging",
-        released.len(),
+        taken.len(),
         bytes / 1024,
         LIVE_CMDS.load(Relaxed)
     ));
-    for s in released {
+    for s in taken {
         release_cmd(dev, s);
     }
 }
@@ -1116,38 +1537,66 @@ fn emulate_copy(
     let layers = region.layer_count.max(1) as usize;
     let last_layer = (h.div_ceil(4).saturating_sub(1) * row_blocks + w.div_ceil(4)) * fmt.block_bytes();
     let src_len = (layers - 1) * layer_stride + last_layer;
-    let dst_len = w * h * layers * fmt.texel_bytes();
+    let bc = emu.bc && bc_format(emu.etc).is_some();
 
-    let mut guard = state();
-    let st = &mut *guard;
-    let &(memory, bind_offset) =
-        st.buffers.get(&src_buffer).ok_or_else(|| format!("source buffer 0x{src_buffer:x} has no recorded binding"))?;
+    let st = state();
+    let &(memory, bind_offset) = st
+        .buffers
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&src_buffer)
+        .ok_or_else(|| format!("source buffer 0x{src_buffer:x} has no recorded binding"))?;
     let mem_offset = bind_offset + region.buffer_offset;
-    let entry = st.cmds.entry(cmd as usize).or_insert_with(|| {
-        LIVE_CMDS.fetch_add(1, Relaxed);
-        CmdState::default()
-    });
-    let (buffer, offset, dst) = staging(dev, entry, dst_len as u64)?;
-    let job = Job { format: fmt, row_blocks, rows_of_blocks, layer_stride, layers, width: w, height: h, dst, dst_len };
-    let note;
-    let (decoded, h64, note) = match source_bytes(&st.mapped, memory, mem_offset, src_len) {
-        Ok(bytes) => {
-            let t = std::time::Instant::now();
-            let hv = hash(bytes);
-            run_job(&job, bytes)?;
-            let us = t.elapsed().as_micros() as u64;
-            DECODE_US.fetch_add(us as usize, Relaxed);
-            note = format!("decoded at record in {us} us ({} ms total)", DECODE_US.load(Relaxed) / 1000);
-            (true, hv, note.as_str())
-        }
-        Err(e) => {
-            slice_mut(dst as *mut c_void, dst_len).fill(0);
-            unhandled(format_args!("source not readable at record time ({e}); will retry at submit"));
-            (false, 0, "deferred to submit")
-        }
+
+    std::thread_local! {
+        static SRC_BUF: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    let cmd_arc = {
+        let mut cmds = st.cmds.lock().unwrap_or_else(|e| e.into_inner());
+        Arc::clone(cmds.entry(cmd as usize).or_insert_with(|| {
+            LIVE_CMDS.fetch_add(1, Relaxed);
+            Arc::new(Mutex::new(CmdState::default()))
+        }))
     };
-    entry.pending.push(Pending { memory, mem_offset, len: src_len, hash: h64, decoded, job });
-    drop(guard);
+    let mut job =
+        Job { format: fmt, bc, row_blocks, rows_of_blocks, layer_stride, layers, width: w, height: h, dst: 0, dst_len: 0 };
+    let dst_len = job.out_layout().0 * layers;
+    let (buffer, offset, dst) = {
+        let mut cs = cmd_arc.lock().unwrap_or_else(|e| e.into_inner());
+        staging(dev, &mut cs, dst_len as u64)?
+    };
+    (job.dst, job.dst_len) = (dst, dst_len);
+    let (decoded, h64, note) = SRC_BUF.with(|cell| -> Result<(bool, u64, std::borrow::Cow<'static, str>), String> {
+        let mut src_buf = cell.borrow_mut();
+        match copy_source_bytes(&st.mapped, memory, mem_offset, src_len, &mut src_buf) {
+            Ok(()) => {
+                let t = std::time::Instant::now();
+                let hv = hash(&src_buf);
+                run_job(&job, &src_buf)?;
+                let us = t.elapsed().as_micros() as u64;
+                CONVERTED_TEXELS.fetch_add((w * h * layers) as u64, Relaxed);
+                DECODE_US.fetch_add(us as usize, Relaxed);
+                Ok((
+                    true,
+                    hv,
+                    std::borrow::Cow::Owned(format!(
+                        "decoded at record in {us} us ({} ms total)",
+                        DECODE_US.load(Relaxed) / 1000
+                    )),
+                ))
+            }
+            Err(e) => {
+                slice_mut(dst as *mut c_void, dst_len).fill(0);
+                unhandled(format_args!("source not readable at record time ({e}); will retry at submit"));
+                Ok((false, 0, std::borrow::Cow::Borrowed("deferred to submit")))
+            }
+        }
+    })?;
+    cmd_arc
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .pending
+        .push(Pending { memory, mem_offset, len: src_len, hash: h64, decoded, job });
     let out = BufferImageCopy { buffer_offset: offset, buffer_row_length: 0, buffer_image_height: 0, ..*region };
     (dev.copy_buffer_to_image)(cmd, buffer, image, layout, 1, &out as *const BufferImageCopy as *const c_void);
     glcount::ETC_REGION_DECODED.fetch_add(1, Relaxed);
@@ -1376,7 +1825,7 @@ extern "C" fn bind_buffer_memory(device: *mut c_void, buffer: u64, memory: u64, 
     };
     let rc = f(device, buffer, memory, offset);
     if rc == VK_SUCCESS && active_device(device as usize).is_some() {
-        state().buffers.insert(buffer, (memory, offset));
+        state().buffers.write().unwrap_or_else(|e| e.into_inner()).insert(buffer, (memory, offset));
     }
     rc
 }
@@ -1388,10 +1837,10 @@ extern "C" fn bind_buffer_memory2(device: *mut c_void, count: u32, infos: *const
     };
     let rc = f(device, count, infos);
     if rc == VK_SUCCESS && !infos.is_null() && active_device(device as usize).is_some() {
-        let mut st = state();
+        let mut buffers = state().buffers.write().unwrap_or_else(|e| e.into_inner());
         for i in 0..count as usize {
             let base = (infos as *const u8).wrapping_add(i * 40) as *const c_void;
-            st.buffers.insert(rd(base, 16), (rd(base, 24), rd(base, 32)));
+            buffers.insert(rd(base, 16), (rd(base, 24), rd(base, 32)));
         }
     }
     rc
@@ -1399,7 +1848,7 @@ extern "C" fn bind_buffer_memory2(device: *mut c_void, count: u32, infos: *const
 
 extern "C" fn destroy_buffer(device: *mut c_void, buffer: u64, alloc: *const c_void) {
     if active_device(device as usize).is_some() {
-        state().buffers.remove(&buffer);
+        state().buffers.write().unwrap_or_else(|e| e.into_inner()).remove(&buffer);
     }
     if let Some(f) = as_fn::<extern "C" fn(*mut c_void, u64, *const c_void)>(H_DESTROY_BUFFER.load(Relaxed)) {
         f(device, buffer, alloc);
@@ -1422,7 +1871,7 @@ extern "C" fn map_memory(
     let rc = f(device, memory, offset, size, flags, out);
     if rc == VK_SUCCESS && !out.is_null() && active_device(device as usize).is_some() {
         let p: usize = rd(out as *const c_void, 0);
-        state().mapped.insert(memory, (p, offset, size));
+        state().mapped.write().unwrap_or_else(|e| e.into_inner()).insert(memory, (p, offset, size));
     }
     rc
 }
@@ -1436,14 +1885,14 @@ extern "C" fn map_memory2(device: *mut c_void, info: *const c_void, out: *mut *m
     let rc = f(device, info, out);
     if rc == VK_SUCCESS && !info.is_null() && !out.is_null() && active_device(device as usize).is_some() {
         let p: usize = rd(out as *const c_void, 0);
-        state().mapped.insert(rd(info, 24), (p, rd(info, 32), rd(info, 40)));
+        state().mapped.write().unwrap_or_else(|e| e.into_inner()).insert(rd(info, 24), (p, rd(info, 32), rd(info, 40)));
     }
     rc
 }
 
 extern "C" fn unmap_memory(device: *mut c_void, memory: u64) {
     if active_device(device as usize).is_some() {
-        state().mapped.remove(&memory);
+        state().mapped.write().unwrap_or_else(|e| e.into_inner()).remove(&memory);
     }
     if let Some(f) = as_fn::<extern "C" fn(*mut c_void, u64)>(H_UNMAP_MEMORY.load(Relaxed)) {
         f(device, memory);
@@ -1452,7 +1901,7 @@ extern "C" fn unmap_memory(device: *mut c_void, memory: u64) {
 
 extern "C" fn free_memory(device: *mut c_void, memory: u64, alloc: *const c_void) {
     if active_device(device as usize).is_some() {
-        state().mapped.remove(&memory);
+        state().mapped.write().unwrap_or_else(|e| e.into_inner()).remove(&memory);
     }
     if let Some(f) = as_fn::<extern "C" fn(*mut c_void, u64, *const c_void)>(H_FREE_MEMORY.load(Relaxed)) {
         f(device, memory, alloc);
@@ -1463,15 +1912,24 @@ fn check_pending(cmds: impl Iterator<Item = usize>) {
     if LIVE_CMDS.load(Relaxed) == 0 {
         return;
     }
-    let mut st = state();
-    let st = &mut *st;
+    let st = state();
+    let cmd_arcs: Vec<Arc<Mutex<CmdState>>> = {
+        let map = st.cmds.lock().unwrap_or_else(|e| e.into_inner());
+        cmds.filter_map(|c| map.get(&c).cloned()).collect()
+    };
+    if cmd_arcs.is_empty() {
+        return;
+    }
     let (mut same, mut gone) = (0usize, 0usize);
-    for c in cmds {
-        let Some(cs) = st.cmds.get_mut(&c) else { continue };
-        for p in &mut cs.pending {
-            let bytes = match source_bytes(&st.mapped, p.memory, p.mem_offset, p.len) {
-                Ok(b) => b,
-                Err(e) => {
+    std::thread_local! {
+        static SUBMIT_BUF: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    SUBMIT_BUF.with(|cell| {
+        let mut src_buf = cell.borrow_mut();
+        for cmd_arc in cmd_arcs {
+            let mut cs = cmd_arc.lock().unwrap_or_else(|e| e.into_inner());
+            for p in &mut cs.pending {
+                if let Err(e) = copy_source_bytes(&st.mapped, p.memory, p.mem_offset, p.len, &mut src_buf) {
                     gone += 1;
                     if !p.decoded {
                         unhandled(format_args!("submit: deferred ETC region still unreadable ({e}); texels stay zero"));
@@ -1479,31 +1937,31 @@ fn check_pending(cmds: impl Iterator<Item = usize>) {
                     }
                     continue;
                 }
-            };
-            let h = hash(bytes);
-            if p.decoded && h == p.hash {
-                same += 1;
-                continue;
-            }
-            match run_job(&p.job, bytes) {
-                Ok(()) => {
-                    if p.decoded {
-                        glcount::ETC_LATE_WRITE.fetch_add(1, Relaxed);
-                    }
-                    trace(format_args!(
-                        "submit: ETC region re-decoded ({}), mem 0x{:x}+{} {} B",
-                        if p.decoded { "source changed after recording" } else { "deferred at record" },
-                        p.memory,
-                        p.mem_offset,
-                        p.len
-                    ));
-                    p.decoded = true;
-                    p.hash = h;
+                let h = hash(&src_buf);
+                if p.decoded && h == p.hash {
+                    same += 1;
+                    continue;
                 }
-                Err(e) => unhandled(format_args!("submit: decode failed: {e}")),
+                match run_job(&p.job, &src_buf) {
+                    Ok(()) => {
+                        if p.decoded {
+                            glcount::ETC_LATE_WRITE.fetch_add(1, Relaxed);
+                        }
+                        trace(format_args!(
+                            "submit: ETC region re-decoded ({}), mem 0x{:x}+{} {} B",
+                            if p.decoded { "source changed after recording" } else { "deferred at record" },
+                            p.memory,
+                            p.mem_offset,
+                            p.len
+                        ));
+                        p.decoded = true;
+                        p.hash = h;
+                    }
+                    Err(e) => unhandled(format_args!("submit: decode failed: {e}")),
+                }
             }
         }
-    }
+    });
     if same + gone > 0 {
         trace(format_args!(
             "submit: {same} ETC region(s) verified unchanged since recording, {gone} whose source was no longer mapped"
@@ -1559,9 +2017,9 @@ extern "C" fn allocate_command_buffers(device: *mut c_void, info: *const c_void,
     if rc == VK_SUCCESS && !info.is_null() && !out.is_null() && active_device(device as usize).is_some() {
         let pool: u64 = rd(info, 16);
         let n: u32 = rd(info, 28);
-        let mut st = state();
+        let mut cmd_pool = state().cmd_pool.lock().unwrap_or_else(|e| e.into_inner());
         for i in 0..n as usize {
-            st.cmd_pool.insert(rd(out as *const c_void, i * 8), pool);
+            cmd_pool.insert(rd(out as *const c_void, i * 8), pool);
         }
     }
     rc
@@ -1592,20 +2050,20 @@ extern "C" fn free_command_buffers(device: *mut c_void, pool: u64, count: u32, c
     if !cmds.is_null() && active_device(device as usize).is_some() {
         let list: Vec<usize> = (0..count as usize).map(|i| rd(cmds as *const c_void, i * 8)).collect();
         release_cmds(&list);
-        let mut st = state();
+        let mut cmd_pool = state().cmd_pool.lock().unwrap_or_else(|e| e.into_inner());
         for c in &list {
-            st.cmd_pool.remove(c);
+            cmd_pool.remove(c);
         }
     }
     f(device, pool, count, cmds);
 }
 
 fn cmds_of_pool(pool: u64, forget: bool) -> Vec<usize> {
-    let mut st = state();
-    let list: Vec<usize> = st.cmd_pool.iter().filter(|(_, &p)| p == pool).map(|(&c, _)| c).collect();
+    let mut cmd_pool = state().cmd_pool.lock().unwrap_or_else(|e| e.into_inner());
+    let list: Vec<usize> = cmd_pool.iter().filter(|(_, &p)| p == pool).map(|(&c, _)| c).collect();
     if forget {
         for c in &list {
-            st.cmd_pool.remove(c);
+            cmd_pool.remove(c);
         }
     }
     list
@@ -1661,6 +2119,7 @@ mod tests {
         let rows_of_blocks = height.div_ceil(4);
         Job {
             format: EtcFormat::Rgba8,
+            bc: false,
             row_blocks,
             rows_of_blocks,
             layer_stride: row_blocks * rows_of_blocks * 16,
@@ -1760,16 +2219,16 @@ mod tests {
         let mut info = [0u64; 4];
         info[2] = create.as_ptr() as u64;
 
-        let sub = substitute_image_info(info.as_ptr() as *const c_void).expect("an ETC2 format is substituted");
+        let sub = substitute_image_info(info.as_ptr() as *const c_void, false).expect("an ETC2 format is substituted");
         assert_eq!(rd::<u32>(sub.create.as_ptr() as *const c_void, 24), 37);
         assert_eq!(rd::<usize>(sub.info.as_ptr() as *const c_void, 16), sub.create.as_ptr() as usize);
         assert_eq!(word_at(&create, 24), 147, "the engine's own create info is not modified");
 
         word(&mut create, 24, 37);
-        assert!(substitute_image_info(info.as_ptr() as *const c_void).is_none());
+        assert!(substitute_image_info(info.as_ptr() as *const c_void, false).is_none());
         info[2] = 0;
-        assert!(substitute_image_info(info.as_ptr() as *const c_void).is_none());
-        assert!(substitute_image_info(std::ptr::null()).is_none());
+        assert!(substitute_image_info(info.as_ptr() as *const c_void, false).is_none());
+        assert!(substitute_image_info(std::ptr::null(), false).is_none());
     }
 
     /// A `VkDeviceCreateInfo` whose chain is `[other node] -> Features2`, with
@@ -1791,11 +2250,92 @@ mod tests {
     fn features2_behind_another_node_is_cleared_for_the_call_and_put_back() {
         let (info, _other, f2) = chain_with_features2_second();
         let at = 16 + FEATURE_ETC2 * 4;
-        let stripped = strip_with(true, info.as_ptr() as *const c_void).expect("an ETC2 feature in the chain is stripped");
+        let stripped = strip_with(true, false, info.as_ptr() as *const c_void).expect("an ETC2 feature in the chain is stripped");
         assert_eq!(word_at(&f2, at), 0, "the driver must not see the feature enabled");
         assert_eq!(stripped.as_ptr(info.as_ptr() as *const c_void), info.as_ptr() as *const c_void);
         drop(stripped);
         assert_eq!(word_at(&f2, at), 1, "the engine's structure is restored");
+    }
+
+    #[test]
+    fn re_encoding_as_bc_switches_bc_on_for_the_call_and_puts_it_back() {
+        let (info, _other, f2) = chain_with_features2_second();
+        let (etc, bc) = (16 + FEATURE_ETC2 * 4, 16 + FEATURE_BC * 4);
+        let stripped = strip_with(true, true, info.as_ptr() as *const c_void).expect("stripped");
+        assert_eq!((word_at(&f2, etc), word_at(&f2, bc)), (0, 1), "the driver sees BC on and ETC2 off");
+        drop(stripped);
+        assert_eq!((word_at(&f2, etc), word_at(&f2, bc)), (1, 0), "the engine's structure is restored");
+
+        let mut features = [0u32; FEATURE_COUNT];
+        features[FEATURE_ETC2] = 1;
+        let mut info = [0u64; 9];
+        info[8] = features.as_ptr() as u64;
+        let stripped = strip_with(true, true, info.as_ptr() as *const c_void).expect("stripped");
+        let given: *const u32 = rd(stripped.as_ptr(info.as_ptr() as *const c_void), 64);
+        let given = unsafe { std::slice::from_raw_parts(given, FEATURE_COUNT) };
+        assert_eq!((given[FEATURE_ETC2], given[FEATURE_BC]), (0, 1));
+        assert_eq!((features[FEATURE_ETC2], features[FEATURE_BC]), (1, 0), "no write to the caller's array");
+    }
+
+    #[test]
+    fn bc_is_automatic_below_seven_gib_and_both_switches_override() {
+        let gib = |g: u64| Some(g << 30);
+        assert!(bc_wanted(gib(2), false, false));
+        assert!(bc_wanted(gib(6), false, false));
+        assert!(!bc_wanted(Some((8 << 30) - (16 << 20)), false, false), "an 8 GB card's heap is under 8 GiB");
+        assert!(!bc_wanted(gib(16), false, false));
+        assert!(bc_wanted(None, false, false), "unknown size counts as small");
+        assert!(bc_wanted(gib(16), true, false));
+        assert!(!bc_wanted(gib(2), false, true));
+        assert!(!bc_wanted(gib(2), true, true), "NO wins over FORCE");
+    }
+
+    #[test]
+    fn bc_replaces_etc2_only_and_keeps_srgb() {
+        let subs: Vec<u32> = (147..=156).map(|f| etc_format_on(f, true).unwrap().1).collect();
+        assert_eq!(subs, [131, 132, 133, 134, 137, 138, 70, 71, 77, 78]);
+        assert_eq!(etc_format_on(147, false).unwrap().1, 37);
+    }
+
+    #[test]
+    fn a_bc_job_writes_whole_blocks_in_bands_like_one_pass() {
+        let (w, h, layers): (usize, usize, usize) = (514, 262, 2);
+        let blocks = w.div_ceil(4) * h.div_ceil(4) * layers;
+        let mut seed = 0x9e37_79b9_u32;
+        let src: Vec<u8> = (0..blocks * 16)
+            .map(|_| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (seed >> 24) as u8
+            })
+            .collect();
+        let mut banded = vec![0u8; blocks * 16];
+        let mut job = job_for(w, h, layers, &mut banded);
+        job.bc = true;
+        assert_eq!(job.out_layout().0 * layers, banded.len());
+        run_job(&job, &src).unwrap();
+        let mut single = vec![0u8; blocks * 16];
+        let per_layer = single.len() / layers;
+        for (layer, out) in single.chunks_mut(per_layer).enumerate() {
+            let surface = Surface {
+                data: &src[layer * job.layer_stride..],
+                row_blocks: job.row_blocks,
+                rows_of_blocks: job.rows_of_blocks,
+            };
+            etc_decode::transcode_region(EtcFormat::Rgba8, &surface, w, h, out).unwrap();
+        }
+        assert!(banded == single);
+    }
+
+    #[test]
+    fn image_bytes_count_blocks_for_bc_and_texels_for_rgba() {
+        // 256x256 with 9 mips: RGBA8 is 4 bytes a texel; BC3 one byte, and
+        // the 2x2 and 1x1 mips still take a whole block each.
+        let (bc, rgba) = image_bytes(EtcFormat::Rgba8, true, [256, 256, 1], 9, 1);
+        let texels: u64 = (0..9).map(|l| (256u64 >> l) * (256u64 >> l)).sum();
+        assert_eq!(rgba, texels * 4);
+        let blocks: u64 = (0..9).map(|l| ((256u64 >> l).div_ceil(4)).pow(2)).sum();
+        assert_eq!(bc, blocks * 16);
+        assert_eq!(image_bytes(EtcFormat::Rgb8, false, [64, 64, 1], 1, 6), (64 * 64 * 4 * 6, 64 * 64 * 4 * 6));
     }
 
     #[test]
@@ -1806,13 +2346,13 @@ mod tests {
         let mut info = [0u64; 9];
         info[1] = f2.as_ptr() as u64;
         let original = info.as_ptr() as *const c_void;
-        let stripped = strip_with(true, original).expect("stripped");
+        let stripped = strip_with(true, false, original).expect("stripped");
         assert_eq!(word_at(&f2, 16 + FEATURE_ETC2 * 4), 1, "no write to the caller's structure");
         let given = stripped.as_ptr(original);
         assert_ne!(given, original);
         let copied_head: *const c_void = rd(given, 8);
         assert_eq!(rd::<u32>(copied_head, 16 + FEATURE_ETC2 * 4), 0);
-        assert!(strip_with(false, original).is_none(), "nothing is stripped when not emulating");
+        assert!(strip_with(false, false, original).is_none(), "nothing is stripped when not emulating");
     }
 
     // The hooks keep their host function in process-wide statics, so the tests
@@ -1878,5 +2418,53 @@ mod tests {
         data[4098] = 7;
         data[0] = 6;
         assert_ne!(before, hash(&data));
+    }
+
+    #[test]
+    fn staging_memory_type_prefers_host_cached_over_uncached_wc_and_device_local() {
+        let radv_polaris = [
+            MEMORY_DEVICE_LOCAL,
+            MEMORY_DEVICE_LOCAL,
+            MEMORY_HOST_VISIBLE | MEMORY_HOST_COHERENT,
+            MEMORY_DEVICE_LOCAL | MEMORY_HOST_VISIBLE | MEMORY_HOST_COHERENT,
+            MEMORY_DEVICE_LOCAL | MEMORY_HOST_VISIBLE | MEMORY_HOST_COHERENT,
+            MEMORY_HOST_VISIBLE | MEMORY_HOST_COHERENT | MEMORY_HOST_CACHED,
+            MEMORY_HOST_VISIBLE | MEMORY_HOST_COHERENT | MEMORY_HOST_CACHED,
+        ];
+        assert_eq!(select_staging_memory_type(&radv_polaris, 0b111_1111), Some(5));
+        assert_eq!(select_staging_memory_type(&radv_polaris, 0b101_1111), Some(6));
+        assert_eq!(select_staging_memory_type(&radv_polaris, 0b001_1111), Some(2));
+        assert_eq!(select_staging_memory_type(&radv_polaris, 0b001_1000), Some(3));
+        assert_eq!(select_staging_memory_type(&radv_polaris, 0b000_0011), None);
+    }
+
+    #[test]
+    fn parallel_run_job_matches_single_threaded_decode() {
+        let w = 256usize;
+        let h = 256usize;
+        let blocks = (w / 4) * (h / 4);
+        let mut src = vec![0u8; blocks * 16];
+        for (i, b) in src.iter_mut().enumerate() {
+            *b = ((i * 73) ^ (i >> 3)) as u8;
+        }
+        let mut expected = vec![0u8; w * h * 4];
+        let surface = Surface { data: &src, row_blocks: w / 4, rows_of_blocks: h / 4 };
+        etc_decode::decode_region(EtcFormat::Rgba8, &surface, w, h, &mut expected).unwrap();
+
+        let mut actual = vec![0u8; w * h * 4];
+        let job = Job {
+            format: EtcFormat::Rgba8,
+            bc: false,
+            row_blocks: w / 4,
+            rows_of_blocks: h / 4,
+            layer_stride: src.len(),
+            layers: 1,
+            width: w,
+            height: h,
+            dst: actual.as_mut_ptr() as usize,
+            dst_len: actual.len(),
+        };
+        run_job(&job, &src).unwrap();
+        assert_eq!(actual, expected);
     }
 }
