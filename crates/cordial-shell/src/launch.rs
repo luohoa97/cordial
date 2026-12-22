@@ -1439,7 +1439,8 @@ fn describe(loader: &Path, lib_dir: &Path, apk: &Path, run: &str, join_url: Opti
 
 #[cfg(test)]
 mod tests {
-    /// The two tests below share `STARTED`; one asserts nothing live is left.
+    /// For every test that adds to `STARTED`. [`stop_clients`] ends everything in
+    /// it, another test's client included, and one test asserts nothing live is left.
     static SIGNALS: Mutex<()> = Mutex::new(());
 
     #[test]
@@ -1594,6 +1595,7 @@ mod tests {
         // real for `loader_path`'s lookup, and cheap enough to run inside
         // `cargo test --workspace` rather than behind `--ignored`, unlike
         // `a_launch_really_starts_the_client` below.
+        let _serial = SIGNALS.lock().unwrap_or_else(|e| e.into_inner());
         let _env_guard = ENV.lock().unwrap_or_else(|e| e.into_inner());
         let _root_guard = crate::PROFILE_ROOT_ENV.lock().unwrap_or_else(|e| e.into_inner());
 
