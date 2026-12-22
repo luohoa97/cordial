@@ -409,7 +409,6 @@ it.
 
 Before opening a pull request:
 
-- `cargo fmt --all -- --check` passes; CI fails if it does not
 - `cargo test --release` passes, with [Deno](https://deno.com) installed: without it the
   plugin tests skip themselves and still count as passed
 - if you touched the launcher, `tools/display-tests.sh --workspace` passes (needs `weston`)

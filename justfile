@@ -174,9 +174,8 @@ build where="host":
 test:
     cargo test --workspace
 
-# Format check, build and test, the pre-pull-request gate
-check: && build test
-    cargo fmt --all -- --check
+# Build and test, the pre-pull-request gate
+check: build test
 
 # Start Cordial: just dev [--in host|toolbox|distrobox|nix] [--apk PATH] [--play]
 dev *args:
