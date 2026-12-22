@@ -25,8 +25,7 @@
 
 // This crate's 15 unsafe sites are not the ABI edge ADR-036 carves out for
 // `cordial-runtime`/`cordial-linker-sys`, but they are the same *kind* of
-// boundary in miniature: `audio_devices.rs` calls the one C ABI
-// `native/pipewire_backend.h` exposes, `profile.rs` takes the ADR-012 lock
+// boundary in miniature: `profile.rs` takes the ADR-012 lock
 // with `flock`/`fcntl`/`kill` on a raw fd and pid, and `host_window.rs` sets
 // an environment variable before GTK reads it, which `glib` marks unsafe
 // because `setenv` is not thread-safe against a concurrent `getenv`. None of
@@ -37,23 +36,24 @@
 // see ADR-036's discussion of why that trade was rejected workspace-wide.
 #![allow(unsafe_code)]
 
-mod build_remote;
 pub mod branding;
+mod build_remote;
 pub mod doctor;
-pub mod frame_rate_limit;
 pub mod freeze_recovery;
 // Which display backend a gamescope session gets; the launcher, `--doctor` and
 // the loader all ask it, so it is here and not in any one of them.
-pub mod gamescope;
 pub mod editor;
+pub mod gamescope;
 pub mod host_window;
-pub mod x11_editor;
 pub mod json_highlight;
 pub mod log_export;
+pub mod x11_editor;
+pub use cordial_log as logging;
+pub mod network;
+pub mod rosemary_login;
 pub mod runtime_session;
 pub mod session_log;
 pub mod startup_watch;
-pub mod network;
 // What Cordial does only when the GPU is NVIDIA's, and the parsing the shell and
 // the runtime both need for it. In the library half for the reason `network`
 // is: `cordial-runtime` already depends on this crate and needs the same
@@ -62,15 +62,15 @@ pub mod nvidia;
 pub mod plugin_listing;
 pub mod plugin_preferences;
 pub mod profile;
+/// The headset half of getting the Quest build: `adb`, behind a trait so each
+/// state the setup pages handle is tested without a headset.
+pub mod quest_adb;
 pub mod stacking_gate;
+pub mod title_bar;
 /// What "Play in VR" needs from the machine: the Quest build, an OpenXR
 /// runtime, WiVRn's server (ADR-053). In the library so `--doctor` and the
 /// launcher read the same answers.
 pub mod vr;
-/// The headset half of getting the Quest build: `adb`, behind a trait so each
-/// state the setup pages handle is tested without a headset.
-pub mod quest_adb;
-pub mod title_bar;
 // Not pulled in by `host_window` or `network` -- registered here on its own
 // so `cordial-runtime` can reach it as `cordial_shell::refresh_watch`, which
 // `refresh_watch.rs`'s own header names as the one thing left to do before
@@ -93,58 +93,116 @@ pub mod secrets;
 // both here, the way `host_window` already is, is what makes that crate able
 // to call them at all -- `main.rs` no longer declares its own copies, and
 // nothing there used to reference them either.
+pub mod gtk_renderer;
 /// Remembered window geometry. In the library rather than the shell binary
 /// because the window Roblox runs in is built by `cordial-runtime`, which
 /// depends on this crate and has to read and write the same records.
 pub mod version;
-pub mod gtk_renderer;
 pub mod vulkan_probe;
-pub mod window_state;
 pub mod webview_policy;
-pub mod webview_captcha;
+pub mod window_state;
+pub use cordial_webview_core::captcha as webview_captcha;
 #[cfg(feature = "webview")]
 pub mod webview;
 
-/// Whether the desktop is asking for a dark appearance.
+/// How long to wait for the settings portal before deciding nobody is there.
 ///
-/// Read from libadwaita's style manager, which is driven by
-/// `org.freedesktop.appearance`'s `color-scheme` — the same source the rest of
-/// the session uses, rather than a second opinion invented here.
+/// ADR-002 budgets the shell's first paint in milliseconds and this call sits in
+/// front of it, so the number is a compromise rather than a safety margin: on a
+/// session with a portal the reply comes back in about a millisecond and this is
+/// never reached, and on one without it the bus refuses immediately rather than
+/// hanging. What it actually bounds is the case in between — a portal that is
+/// starting, or wedged — where half a second of default theming is a better
+/// outcome than a launcher that appears to have failed to start.
+const PORTAL_TIMEOUT_MS: i32 = 500;
+
+/// The desktop's `org.freedesktop.appearance color-scheme`, asked for directly.
 ///
-/// This exists because `native/init_params.cpp` hardcoded Android's `uiMode`
-/// night field to "no" and Roblox believed it, so the client stayed light
-/// however the desktop was set. The engine was never ignoring the setting; it
-/// was being told the wrong one.
+/// The launcher's `system_scheme` uses only the *presence* of an answer and
+/// [`prefers_dark`] the value, so this does not interpret it. `ReadOne` first because
+/// it is what current portals implement, then `Read`, which older ones offer and
+/// which boxes the value one variant deeper; either shape is unwrapped by
+/// following `v` down until something that is not a variant comes out.
 ///
-/// **False when libadwaita is not initialised**, which is the honest answer for
-/// a runtime started without the shell: no style manager means nobody has said,
-/// and guessing dark would be as wrong as guessing light. `is_initialized`
-/// rather than an unwrap, because this is called from the engine bring-up path
-/// where a panic would take the client down over a colour.
+/// Through `gio`: the shell already holds a GDBus connection through GTK, so
+/// this portal query reuses it. The shared secret backend uses `zbus` separately.
+pub fn portal_colour_scheme() -> Option<u32> {
+    use gtk4::gio;
+    use gtk4::glib::prelude::*;
+
+    let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).ok()?;
+    let arguments = ("org.freedesktop.appearance", "color-scheme").to_variant();
+
+    for method in ["ReadOne", "Read"] {
+        let Ok(reply) = bus.call_sync(
+            Some("org.freedesktop.portal.Desktop"),
+            "/org/freedesktop/portal/desktop",
+            "org.freedesktop.portal.Settings",
+            method,
+            Some(&arguments),
+            None,
+            gio::DBusCallFlags::NONE,
+            PORTAL_TIMEOUT_MS,
+            gio::Cancellable::NONE,
+        ) else {
+            continue;
+        };
+        let mut value = reply.child_value(0);
+        // `as_variant` logs a GLib critical when asked of anything else.
+        while value.type_() == gtk4::glib::VariantTy::VARIANT {
+            let Some(inner) = value.as_variant() else { break };
+            value = inner;
+        }
+        if let Some(scheme) = value.get::<u32>() {
+            return Some(scheme);
+        }
+    }
+    None
+}
+
+/// Whether the desktop is asking for a dark appearance, which the runtime
+/// passes to Roblox as the system theme.
+///
+/// The settings portal first, because it is the only one of the two that sees
+/// the host from inside the Flatpak, and the one Plasma answers directly. Then
+/// GSettings, for a session with no portal. Neither goes through libadwaita:
+/// this runs in `cordial-run` before GTK is up, where
+/// `libadwaita::is_initialized()` panics.
 pub fn prefers_dark() -> bool {
-    // **`libadwaita::is_initialized()` panics if GTK is not up**, so it cannot
-    // be used as the guard -- calling it early takes the process down with
-    // "Gtk has to be initialized before using libadwaita". That is exactly what
-    // happened when this was first called before `initializeNativeCode`, which
-    // is where it has to be called from: the engine bakes `uiMode` into its
-    // Configuration there, so anything read afterwards is read too late.
-    //
-    // So the setting is read through `gio`, which needs no display connection
-    // and no `gtk_init`. `org.gnome.desktop.interface color-scheme` is the same
-    // key the desktop's own appearance follows and the one libadwaita's style
-    // manager watches, so this is the same answer from one layer down rather
-    // than a second opinion.
-    //
-    // False when the schema is absent -- a desktop that does not publish it has
-    // not said, and guessing dark would be as wrong as guessing light.
+    dark_from(portal_colour_scheme(), gsettings_colour_scheme().as_deref())
+}
+
+/// A portal answer of 0 is "no preference", which is what GNOME reports for its
+/// light style, so anything but 1 is light. With no portal, only an explicit
+/// `prefer-light` is light: not knowing is dark, the same guess the launcher
+/// makes for itself (`shell_config::system_scheme`).
+fn dark_from(portal: Option<u32>, gsettings: Option<&str>) -> bool {
+    match (portal, gsettings) {
+        (Some(scheme), _) => scheme == 1,
+        (None, Some(scheme)) => scheme != "prefer-light",
+        (None, None) => true,
+    }
+}
+
+fn gsettings_colour_scheme() -> Option<String> {
     use gtk4::gio;
     use gtk4::prelude::SettingsExt;
     const SCHEMA: &str = "org.gnome.desktop.interface";
-    let Some(source) = gio::SettingsSchemaSource::default() else {
-        return false;
-    };
-    if source.lookup(SCHEMA, true).is_none() {
-        return false;
+    gio::SettingsSchemaSource::default()?.lookup(SCHEMA, true)?;
+    Some(gio::Settings::new(SCHEMA).string("color-scheme").to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dark_from;
+
+    #[test]
+    fn the_portal_outranks_gsettings_and_silence_is_dark() {
+        assert!(dark_from(Some(1), Some("prefer-light")));
+        assert!(!dark_from(Some(2), Some("prefer-dark")));
+        assert!(!dark_from(Some(0), None));
+        assert!(!dark_from(None, Some("prefer-light")));
+        assert!(dark_from(None, Some("prefer-dark")));
+        assert!(dark_from(None, None));
     }
-    gio::Settings::new(SCHEMA).string("color-scheme") == "prefer-dark"
 }

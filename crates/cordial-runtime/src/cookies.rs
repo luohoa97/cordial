@@ -342,8 +342,9 @@ fn load_from(store: Store, dir: &Path) -> Vec<(String, Jar)> {
         out.push((host.to_string(), Jar::from_stored(jar)));
     }
     if stale > 0 {
-        println!(
-            "  [cookies] discarded {stale} record(s) in an old on-disk format; \
+        tracing::warn!(
+            target: "cookies",
+            "[cookies] discarded {stale} record(s) in an old on-disk format; \
              they would have been accepted by the engine and silently ignored. \
              Signing in again will write the store in the current format."
         );
@@ -463,11 +464,9 @@ pub fn flush(reason: &str) {
     let mut records: Vec<(String, Jar)> = Vec::new();
     for host in hosts {
         // SAFETY: `native as *mut std::ffi::c_void` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-        match unsafe { cordial_linker_sys::game_activity::cookies_for_domain(
-            native as *mut std::ffi::c_void,
-            SETTINGS,
-            &host,
-        ) } {
+        match unsafe {
+            cordial_linker_sys::game_activity::cookies_for_domain(native as *mut std::ffi::c_void, SETTINGS, &host)
+        } {
             // Converted on the way out, not on the way in. The store holds the
             // form the engine will accept back, so a restore is a straight
             // hand-over and the one place that has to understand the engine's
@@ -481,7 +480,7 @@ pub fn flush(reason: &str) {
             Ok(_) => {}
             // Hosts and sizes are safe to name and are the only way anyone
             // diagnoses a jar that will not round-trip. The value never is.
-            Err(e) => eprintln!("[cookies] {host}: {e}"),
+            Err(e) => tracing::warn!(target: "cookies", "[cookies] {host}: {e}"),
         }
     }
     if records.is_empty() {
@@ -491,8 +490,9 @@ pub fn flush(reason: &str) {
         // Not on the periodic tick, though: a signed-out session would repeat
         // it every thirty seconds for the life of the client.
         if reason != "periodic" {
-            println!(
-                "  [cookies] {reason}: the engine's jar is empty for all \
+            tracing::debug!(
+                target: "cookies",
+                "[cookies] {reason}: the engine's jar is empty for all \
                  {} host(s) tried ({observed} observed); nothing saved",
                 SEED_HOSTS.len() + observed
             );
@@ -504,8 +504,9 @@ pub fn flush(reason: &str) {
     match save(&dir, &records) {
         Ok(()) => {
             let bytes: usize = records.iter().map(|(_, j)| j.len()).sum();
-            println!(
-                "  [cookies] {reason}: saved {} domain(s), {bytes} bytes to {}",
+            tracing::debug!(
+                target: "cookies",
+                "[cookies] {reason}: saved {} domain(s), {bytes} bytes to {}",
                 records.len(),
                 where_kept()
             );
@@ -514,7 +515,7 @@ pub fn flush(reason: &str) {
         // A session that was not stored is something the user has to hear about
         // while they can still do something about it; the alternative is them
         // assuming they are signed in and finding out at the next launch.
-        Err(e) => eprintln!("[cookies] the session was not saved: {e}"),
+        Err(e) => tracing::warn!(target: "cookies", "[cookies] the session was not saved: {e}"),
     }
 }
 
@@ -563,32 +564,22 @@ fn shape(jar: &Jar) -> String {
 /// [`cordial_linker_sys::game_activity::cookies_for_domain`] document.
 pub unsafe fn probe(set_native: *mut std::ffi::c_void, get_native: *mut std::ffi::c_void, when: &str) {
     const MARKER: &str = "CORDIALPROBE=1";
-    println!("  [cookies] probe at {when}: set the marker, then read it back");
-    for domain in [
-        "roblox.com",
-        ".roblox.com",
-        "www.roblox.com",
-        "https://roblox.com",
-        "https://www.roblox.com/",
-    ] {
+    tracing::info!(target: "cookies", "[cookies] probe at {when}: set the marker, then read it back");
+    for domain in ["roblox.com", ".roblox.com", "www.roblox.com", "https://roblox.com", "https://www.roblox.com/"] {
         // SAFETY: `set_native` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-        let set = unsafe { cordial_linker_sys::game_activity::call_static_strings(
-            set_native,
-            SETTINGS,
-            &[domain, MARKER],
-        ) };
+        let set =
+            unsafe { cordial_linker_sys::game_activity::call_static_strings(set_native, SETTINGS, &[domain, MARKER]) };
         // SAFETY: `get_native` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-        let got = unsafe { cordial_linker_sys::game_activity::cookies_for_domain(
-            get_native, SETTINGS, domain,
-        ) };
+        let got = unsafe { cordial_linker_sys::game_activity::cookies_for_domain(get_native, SETTINGS, domain) };
         match (set, got) {
-            (Ok(()), Ok(jar)) => println!(
-                "    {domain:<26} set ok, read back {} bytes, {}",
+            (Ok(()), Ok(jar)) => tracing::info!(
+                target: "cookies",
+                "{domain:<26} set ok, read back {} bytes, {}",
                 jar.len(),
                 shape(&jar)
             ),
-            (Ok(()), Err(e)) => println!("    {domain:<26} set ok, read failed: {e}"),
-            (Err(e), _) => println!("    {domain:<26} set failed: {e}"),
+            (Ok(()), Err(e)) => tracing::info!(target: "cookies", "{domain:<26} set ok, read failed: {e}"),
+            (Err(e), _) => tracing::info!(target: "cookies", "{domain:<26} set failed: {e}"),
         }
     }
 }
@@ -630,13 +621,11 @@ pub unsafe fn restore(set_native: *mut std::ffi::c_void) -> usize {
     let mut restored = 0;
     for (host, jar) in &records {
         // SAFETY: `set_native` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-        match unsafe { cordial_linker_sys::game_activity::call_static_strings(
-            set_native,
-            SETTINGS,
-            &[host.as_str(), jar.expose()],
-        ) } {
+        match unsafe {
+            cordial_linker_sys::game_activity::call_static_strings(set_native, SETTINGS, &[host.as_str(), jar.expose()])
+        } {
             Ok(()) => restored += 1,
-            Err(e) => eprintln!("[cookies] {host}: nativeSetMultipleCookies failed: {e}"),
+            Err(e) => tracing::warn!(target: "cookies", "[cookies] {host}: nativeSetMultipleCookies failed: {e}"),
         }
     }
 
@@ -655,23 +644,22 @@ pub unsafe fn restore(set_native: *mut std::ffi::c_void) -> usize {
             // fine" for a jar that had actually thrown the session away.
             let wanted = jar.expose().split("; ").filter(|p| !p.is_empty()).count();
             // SAFETY: `pull as *mut std::ffi::c_void` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-            match unsafe { cordial_linker_sys::game_activity::cookies_for_domain(
-                pull as *mut std::ffi::c_void,
-                SETTINGS,
-                host,
-            ) } {
+            match unsafe {
+                cordial_linker_sys::game_activity::cookies_for_domain(pull as *mut std::ffi::c_void, SETTINGS, host)
+            } {
                 Ok(back) => {
                     let got = to_settable(&back).split("; ").filter(|p| !p.is_empty()).count();
                     if got >= wanted {
-                        println!("  [cookies] {host}: engine holds {got} cookie(s) after restore");
+                        tracing::debug!(target: "cookies", "[cookies] {host}: engine holds {got} cookie(s) after restore");
                     } else {
-                        println!(
-                            "  [cookies] {host}: wrote {wanted} cookie(s) but the engine holds \
+                        tracing::warn!(
+                            target: "cookies",
+                            "[cookies] {host}: wrote {wanted} cookie(s) but the engine holds \
                              {got}; the session did not take"
                         );
                     }
                 }
-                Err(e) => println!("  [cookies] {host}: could not read back: {e}"),
+                Err(e) => tracing::warn!(target: "cookies", "[cookies] {host}: could not read back: {e}"),
             }
         }
     }
@@ -784,14 +772,7 @@ mod tests {
     fn escaping_round_trips_every_separator_it_has_to() {
         // Including a literal backslash, which is what makes the escape
         // reversible rather than merely usually reversible.
-        for original in [
-            "a\tb",
-            "a\nb",
-            "a\\b",
-            "a\\tb",
-            "trailing\\",
-            ".roblox.com\tTRUE\t/\tTRUE\t0\tname\tvalue",
-        ] {
+        for original in ["a\tb", "a\nb", "a\\b", "a\\tb", "trailing\\", ".roblox.com\tTRUE\t/\tTRUE\t0\tname\tvalue"] {
             assert_eq!(unescape(&escape(original)), original, "on {original:?}");
         }
     }
@@ -846,5 +827,35 @@ mod tests {
         let shown = format!("{jar:?}");
         assert!(!shown.contains("secret"), "Debug must not reveal a session");
         assert!(shown.contains("33 bytes"), "but it must still be useful: {shown}");
+    }
+
+    /// One record as `nativeGetCookiesForDomain` hands it out, in the shape
+    /// measured above [`to_settable`].
+    fn record(name: &str, value: &str) -> String {
+        format!("#HttpOnly_.roblox.com\tTRUE\t/\tFALSE\t0\t{name}\t{value}")
+    }
+
+    #[test]
+    fn what_the_engine_hands_out_becomes_what_it_takes_back() {
+        // Get this wrong and the engine accepts the jar, keeps nothing, and
+        // the next launch is signed out with no error anywhere.
+        let jar = [
+            record(".ROBLOSECURITY", "_|WARNING:-DO-NOT-SHARE-THIS.|_ABC=="),
+            record("GuestData", "UserID=-1"),
+            record("RBXEmpty", ""),
+        ]
+        .join("; ");
+        assert_eq!(
+            to_settable(&Jar::from_stored(jar)),
+            ".ROBLOSECURITY=_|WARNING:-DO-NOT-SHARE-THIS.|_ABC==; GuestData=UserID=-1; RBXEmpty="
+        );
+    }
+
+    #[test]
+    fn a_record_that_is_not_netscape_shaped_is_skipped_and_the_rest_kept() {
+        let jar =
+            ["a=b".to_string(), "too\tfew\tfields".into(), record("", "nameless"), record("kept", "yes")].join("; ");
+        assert_eq!(to_settable(&Jar::from_stored(jar)), "kept=yes");
+        assert_eq!(to_settable(&Jar::from_stored(String::new())), "");
     }
 }

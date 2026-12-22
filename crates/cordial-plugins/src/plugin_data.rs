@@ -135,16 +135,11 @@ pub fn forget(profile_dir: &Path, id: &str) -> Result<(), String> {
 /// document directly here rather than looping `set` over every capability: the
 /// loop would rewrite the file once per capability, and a process killed
 /// half way through it would leave a plugin holding some of what it had.
-fn save_grants(
-    path: &Path,
-    all: &BTreeMap<String, std::collections::BTreeSet<Capability>>,
-) -> std::io::Result<()> {
-    let as_names: BTreeMap<&str, Vec<&str>> = all
-        .iter()
-        .map(|(id, caps)| (id.as_str(), caps.iter().map(|c| c.name()).collect()))
-        .collect();
-    let text = serde_json::to_string_pretty(&as_names)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+fn save_grants(path: &Path, all: &BTreeMap<String, std::collections::BTreeSet<Capability>>) -> std::io::Result<()> {
+    let as_names: BTreeMap<&str, Vec<&str>> =
+        all.iter().map(|(id, caps)| (id.as_str(), caps.iter().map(|c| c.name()).collect())).collect();
+    let text =
+        serde_json::to_string_pretty(&as_names).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -248,10 +243,7 @@ mod tests {
         assert!(!f.is_empty(), "and is still data worth offering to delete");
 
         forget(&dir, "fps-flex").unwrap();
-        assert!(
-            grants::load(&grants::path_in(&dir)).get("fps-flex").is_none(),
-            "the grant is withdrawn"
-        );
+        assert!(!grants::load(&grants::path_in(&dir)).contains_key("fps-flex"), "the grant is withdrawn");
     }
 
     #[test]

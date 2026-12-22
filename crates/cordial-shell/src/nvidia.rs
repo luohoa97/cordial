@@ -216,9 +216,7 @@ pub fn gate(real_vendor_id: u32, real_packed_driver: u32, over: Option<VendorOve
 /// the client ended up using. Both sides go through this function and
 /// [`vendor_from_identity_line`] so they cannot drift apart.
 pub fn identity_line(name: &str, real_vendor_id: u32, device_id: u32, g: &Gate) -> String {
-    let mut line = format!(
-        "[android] vulkan: physical device \"{name}\" vendor 0x{real_vendor_id:04x} device 0x{device_id:04x}"
-    );
+    let mut line = format!("physical device \"{name}\" vendor 0x{real_vendor_id:04x} device 0x{device_id:04x}");
     if g.overridden {
         line.push_str(&format!(
             " -- gating as vendor 0x{:04x} driver {} ({FORCE_VENDOR_ENV}, test only)",
@@ -226,14 +224,17 @@ pub fn identity_line(name: &str, real_vendor_id: u32, device_id: u32, g: &Gate) 
             g.driver.text()
         ));
     } else if is_nvidia(real_vendor_id) {
-        line.push_str(&format!(" driver {} (packed; see the kernel module's version for the exact one)", g.driver.text()));
+        line.push_str(&format!(
+            " driver {} (packed; see the kernel module's version for the exact one)",
+            g.driver.text()
+        ));
     }
     line
 }
 
 /// The vendor id the gate used, read back out of an [`identity_line`].
 pub fn vendor_from_identity_line(line: &str) -> Option<u32> {
-    let rest = line.split("[android] vulkan: physical device ").nth(1)?;
+    let rest = line.split("physical device \"").nth(1)?;
     // A test override, when there is one, is what the runtime gated on.
     if let Some(after) = rest.split(" -- gating as vendor 0x").nth(1) {
         let hex: String = after.chars().take_while(|c| c.is_ascii_hexdigit()).collect();
@@ -246,11 +247,10 @@ pub fn vendor_from_identity_line(line: &str) -> Option<u32> {
 
 /// The line the client prints when the advisory applies. Its own marker so the
 /// launcher does not have to re-derive the driver series from text.
-pub const ADVISORY_MARKER: &str = "[android] vulkan: NVIDIA advisory:";
+pub const ADVISORY_MARKER: &str = "NVIDIA advisory:";
 
 /// The line the client prints when the present-modes retry gave up.
-pub const PRESENT_MODES_GAVE_UP_MARKER: &str =
-    "[android] vulkan: NVIDIA present-modes query still failing";
+pub const PRESENT_MODES_GAVE_UP_MARKER: &str = "NVIDIA present-modes query still failing";
 
 /// What the engine itself prints when that same call fails, from Sober #171 and
 /// #289 (`[FLog::Graphics] VULKAN ERROR: vkGetPhysicalDeviceSurfacePresentModesKHR(...)
@@ -305,11 +305,7 @@ pub struct Retried {
 /// caller only uses it when the gate says NVIDIA.
 ///
 /// Generic over the sleep so a test can watch the schedule without waiting.
-pub fn retry(
-    mut call: impl FnMut() -> i32,
-    mut sleep: impl FnMut(u64),
-    retryable: impl Fn(i32) -> bool,
-) -> Retried {
+pub fn retry(mut call: impl FnMut() -> i32, mut sleep: impl FnMut(u64), retryable: impl Fn(i32) -> bool) -> Retried {
     let mut rc = call();
     let mut attempts = 1;
     for delay in RETRY_DELAYS_MS {
@@ -404,7 +400,9 @@ pub fn sandbox_extension_versions(gl_dir: &Path) -> Vec<String> {
         let name = entry.file_name().to_string_lossy().to_string();
         let Some(rest) = name.strip_prefix("nvidia-") else { continue };
         let parts: Vec<&str> = rest.split('-').collect();
-        if (2..=3).contains(&parts.len()) && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())) {
+        if (2..=3).contains(&parts.len())
+            && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+        {
             found.push(parts.join("."));
         }
     }
@@ -765,10 +763,7 @@ mod tests {
     #[test]
     fn the_diagnostics_line_says_unknown_things_plainly_and_never_blank() {
         assert_eq!(graphics_line_for(None, &FlatpakGl::NoNvidiaModule), "no NVIDIA kernel module loaded");
-        assert_eq!(
-            graphics_line_for(Some("580.65.06"), &FlatpakGl::NotFlatpak),
-            "NVIDIA 580.65.06 (kernel module)"
-        );
+        assert_eq!(graphics_line_for(Some("580.65.06"), &FlatpakGl::NotFlatpak), "NVIDIA 580.65.06 (kernel module)");
         let line = graphics_line_for(Some("580.65.06"), &FlatpakGl::Missing { host: "580.65.06".into() });
         assert!(line.contains("NO matching"), "{line}");
         let line = graphics_line_for(Some("550.163.01"), &FlatpakGl::NotFlatpak);

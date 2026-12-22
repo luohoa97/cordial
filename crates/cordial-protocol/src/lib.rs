@@ -19,5 +19,5 @@ pub use frame::{decode_line, encode_line, DecodeError, ErrorBody, Event, Frame, 
 pub use lines::{LineReader, Next, MAX_LINE};
 pub use manifest::{Manifest, Placeholders};
 pub use queue::EventQueue;
-pub use settings::{Accel, FrameRateLimit, Throttle, TitleBar, Update};
+pub use settings::{Accel, Throttle, TitleBar, Update};
 pub use version::{negotiate, Capabilities, Negotiated, Protocol};

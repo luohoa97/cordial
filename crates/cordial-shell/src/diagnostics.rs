@@ -120,10 +120,7 @@ fn install_method() -> String {
     // where it is. The top-level directory only -- never the path, which under
     // `$HOME` is usually somebody's name, and this block is written to be
     // pasted in public.
-    let root = std::path::Path::new(&shown)
-        .components()
-        .nth(1)
-        .map(|c| c.as_os_str().to_string_lossy().to_string());
+    let root = std::path::Path::new(&shown).components().nth(1).map(|c| c.as_os_str().to_string_lossy().to_string());
     match root.as_deref() {
         Some("usr") | Some("opt") => "unknown (installed under /usr or /opt, no package owns it)".into(),
         Some("home") | Some("var") | Some("root") => "unknown (a local copy, not from a package)".into(),
@@ -226,6 +223,27 @@ fn roblox_in(dir: &std::path::Path) -> String {
     }
 }
 
+/// Which runtime Play starts, and for Cordial (rosemary) the macOS build it
+/// would run. The `Roblox` row is the Android build whichever this says.
+fn runtime() -> String {
+    let config = crate::shell_config::load(&crate::shell_config::path());
+    runtime_from(
+        crate::launch::effective_runtime(config.game_runtime.as_deref()),
+        config.rosemary_build.as_deref(),
+        &cordial_update::store::macos_root(),
+    )
+}
+
+fn runtime_from(runtime: Option<&str>, pinned: Option<&str>, macos_root: &Path) -> String {
+    if runtime != Some("rosemary") {
+        return "Cordial (android)".into();
+    }
+    match cordial_update::mac::install::playable(macos_root, pinned) {
+        Some(build) => format!("Cordial (rosemary), macOS build {build}"),
+        None => "Cordial (rosemary), no macOS build kept".into(),
+    }
+}
+
 /// The Quest build, the OpenXR runtime "Play in VR" would use, and WiVRn's
 /// server when that is the runtime (ADR-053).
 fn vr() -> String {
@@ -263,6 +281,7 @@ pub fn report() -> String {
         // a public repository, never a path.
         ("Build", cordial_shell::version::origin().text()),
         ("Roblox", roblox()),
+        ("Runtime", runtime()),
         ("System", uname()),
         ("Distro", distro()),
         ("Session", session()),
@@ -306,18 +325,34 @@ mod tests {
         // literal that have to be remembered together: the literal was 6 when
         // a seventh row was added, and the failure it produced said nothing
         // about which row was new.
-        const LABELS: [&str; 10] =
-            ["Cordial", "Licence", "Install", "Build", "Roblox", "System", "Distro", "Session", "Graphics", "VR"];
+        const LABELS: [&str; 11] = [
+            "Cordial", "Licence", "Install", "Build", "Roblox", "Runtime", "System", "Distro", "Session", "Graphics",
+            "VR",
+        ];
         let text = report();
         for label in LABELS {
-            let line = text
-                .lines()
-                .find(|l| l.starts_with(label))
-                .unwrap_or_else(|| panic!("no {label} line in:\n{text}"));
+            let line =
+                text.lines().find(|l| l.starts_with(label)).unwrap_or_else(|| panic!("no {label} line in:\n{text}"));
             let value = line[label.len()..].trim();
             assert!(!value.is_empty(), "{label} has no value in:\n{text}");
         }
         assert_eq!(text.lines().count(), LABELS.len(), "unexpected line count:\n{text}");
+    }
+
+    #[test]
+    fn the_runtime_row_names_the_macos_build_that_would_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert_eq!(runtime_from(None, None, root), "Cordial (android)");
+        assert_eq!(runtime_from(Some("rosemary"), None, root), "Cordial (rosemary), no macOS build kept");
+        let build = root.join("version-0123456789abcdef");
+        std::fs::create_dir_all(build.join("RobloxPlayer.app/Contents/MacOS")).unwrap();
+        std::fs::write(build.join("RobloxPlayer.app/Contents/MacOS/RobloxPlayer"), "").unwrap();
+        std::fs::write(build.join("verified"), "").unwrap();
+        assert_eq!(
+            runtime_from(Some("rosemary"), None, root),
+            "Cordial (rosemary), macOS build version-0123456789abcdef"
+        );
     }
 
     /// **Nothing here may carry a home directory.**
@@ -332,10 +367,7 @@ mod tests {
         if let Some(home) = std::env::var_os("HOME") {
             let home = home.to_string_lossy().to_string();
             if !home.is_empty() && home != "/" {
-                assert!(
-                    !text.contains(&home),
-                    "the diagnostics block leaked {home}:\n{text}"
-                );
+                assert!(!text.contains(&home), "the diagnostics block leaked {home}:\n{text}");
             }
         }
     }
@@ -397,7 +429,11 @@ mod roblox_version_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    fn kept(version: &str, runnable: bool, source: Option<cordial_update::store::Source>) -> cordial_update::store::Entry {
+    fn kept(
+        version: &str,
+        runnable: bool,
+        source: Option<cordial_update::store::Source>,
+    ) -> cordial_update::store::Entry {
         cordial_update::store::Entry {
             version: version.into(),
             dir: std::path::PathBuf::from("/x").join(version),

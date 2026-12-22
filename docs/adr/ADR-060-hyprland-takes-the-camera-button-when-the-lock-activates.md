@@ -25,6 +25,8 @@ second was not quite right.
 Read from Hyprland 0.56.2's source and then seen on the wire in a real,
 nested Hyprland (below).
 
+(0.57 differs; see the update at the end.)
+
 1. `onNewConstraint` activates a lock only when the *keyboard-focused* surface
    is the constrained one. That is the window's main surface, never the canvas
    subsurface, which is why the lock has to be on the toplevel.
@@ -137,4 +139,33 @@ released early. Elsewhere a lock leaves held buttons alone and nothing changed.
   way out.
 - The tool exercises one virtual pointer in one nested Hyprland. A real mouse
   and a touchpad produce the same `onMouseButton` path; that is `INFERRED`.
-- Hyprland versions other than 0.56.2 are untested.
+- Hyprland 0.56.2 and 0.57.2 are tested; others are not.
+
+## Update, 2026-12-20: Hyprland 0.57 locks the canvas, not the toplevel
+
+0.57 looks a constraint up on the surface with *pointer* focus
+(`hyprwm/Hyprland#16311`), which over the game is the canvas. A lock on the
+toplevel is never answered there, so every camera drag and shift lock ran on a
+free cursor. Found by AxxzyWasTaken (#166) and KlevVid1 (#237).
+
+Cordial now starts on the canvas on Hyprland. If no `locked` arrives within
+200 ms with the pointer over the canvas, it tries the other surface, and it stops
+switching at the first `locked` of the run. `CORDIAL_POINTER_LOCK_SURFACE` still
+fixes the surface. A lock on the canvas moves no focus, so 0.57 releases no
+buttons: the hold above never starts, and a chord takes the lock like anywhere
+else.
+
+Measured with `tools/hyprland-drag-e2e.py`, signed out, in nested Hyprland:
+
+| Binary | 0.57.2 | 0.56.2 |
+|---|---|---|
+| Before (308bb5d) | no lock is ever confirmed | passes |
+| This change | passes, no switch | passes, one switch to the toplevel |
+
+On 0.56.2 a chord, shift lock and quick clicks were also each tried as the first
+input of a run, before the surface is settled. A real mouse and a signed-in game
+were not tried.
+
+Rejected: asking Hyprland for its version over its IPC socket (#237). The Flatpak
+cannot see that socket, so the fallback is needed anyway and is enough alone.
+Moving every Hyprland to the canvas (#166) breaks 0.56 without a setting.

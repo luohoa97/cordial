@@ -40,11 +40,7 @@ pub fn set_files_dir(dir: &Path) {
 
 /// Where the host's fonts live. Searched in order; later entries do not
 /// override earlier ones, so a user font never shadows a system one by accident.
-const FONT_DIRS: &[&str] = &[
-    "/usr/share/fonts",
-    "/usr/local/share/fonts",
-    "/run/host/usr/share/fonts",
-];
+const FONT_DIRS: &[&str] = &["/usr/share/fonts", "/usr/local/share/fonts", "/run/host/usr/share/fonts"];
 
 /// Android font file names worth answering for, and the host fonts that will
 /// stand in when the exact name is missing.
@@ -54,10 +50,7 @@ const FONT_DIRS: &[&str] = &[
 /// AOSP font set; answering them costs a symlink each and turns a future hard
 /// failure into a slightly wrong glyph.
 const ALIASES: &[(&str, &[&str])] = &[
-    (
-        "NotoSansCJK-Regular.ttc",
-        &["NotoSansCJK-Regular.ttc", "NotoSansCJKjp-Regular.otf"],
-    ),
+    ("NotoSansCJK-Regular.ttc", &["NotoSansCJK-Regular.ttc", "NotoSansCJKjp-Regular.otf"]),
     ("Roboto-Regular.ttf", &["NotoSans-Regular.ttf", "DejaVuSans.ttf"]),
     ("Roboto-Bold.ttf", &["NotoSans-Bold.ttf", "DejaVuSans-Bold.ttf"]),
     ("DroidSans.ttf", &["NotoSans-Regular.ttf", "DejaVuSans.ttf"]),
@@ -117,10 +110,7 @@ fn is_font(p: &Path) -> bool {
 }
 
 /// Pick the host file that should answer for an Android font name.
-fn resolve<'a>(
-    candidates: &[&str],
-    fonts: &'a BTreeMap<String, PathBuf>,
-) -> Option<&'a PathBuf> {
+fn resolve<'a>(candidates: &[&str], fonts: &'a BTreeMap<String, PathBuf>) -> Option<&'a PathBuf> {
     candidates.iter().find_map(|c| fonts.get(*c))
 }
 
@@ -129,7 +119,7 @@ fn resolve<'a>(
 /// Never fails the launch: a client that starts with the wrong glyphs is more
 /// useful than one that refuses to start because a font was missing. If nothing
 /// can be linked the redirect is still armed, so the engine's lookups land in a
-/// directory Cordial controls and show up in `CORDIAL_TRACE_PATHS=1` as a miss
+/// directory Cordial controls and show up under `linker::paths` tracing as a miss
 /// there — which is a far better diagnostic than a miss in a `/system` that
 /// cannot exist.
 pub fn install() -> PathBuf {
@@ -161,7 +151,7 @@ pub fn install() -> PathBuf {
     }
 
     if std::env::var_os("CORDIAL_ANDROID_TRACE").is_some() {
-        println!("[android] /system served from {} ({linked} fonts)", root.display());
+        tracing::debug!(target: "fonts", "/system served from {} ({linked} fonts)", root.display());
     }
 
     if let Ok(c) = CString::new(root.to_string_lossy().as_bytes()) {
@@ -202,10 +192,7 @@ mod tests {
     fn an_alias_prefers_the_exact_name_over_a_stand_in() {
         let mut fonts = BTreeMap::new();
         fonts.insert("DejaVuSans.ttf".to_string(), PathBuf::from("/h/DejaVuSans.ttf"));
-        fonts.insert(
-            "NotoSans-Regular.ttf".to_string(),
-            PathBuf::from("/h/NotoSans-Regular.ttf"),
-        );
+        fonts.insert("NotoSans-Regular.ttf".to_string(), PathBuf::from("/h/NotoSans-Regular.ttf"));
         // Roboto-Regular's candidate list puts NotoSans first, so it wins even
         // though DejaVu is also present.
         let got = resolve(&["NotoSans-Regular.ttf", "DejaVuSans.ttf"], &fonts);

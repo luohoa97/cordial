@@ -130,9 +130,7 @@ fn unzip_interpreter(archive: &Path, dir: &Path) -> Result<PathBuf, String> {
 
     let file = std::fs::File::open(archive).map_err(|e| format!("{}: {e}", archive.display()))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("not a usable archive: {e}"))?;
-    let mut entry = zip
-        .by_name(ENTRY)
-        .map_err(|_| format!("the archive has no {ENTRY:?} in it"))?;
+    let mut entry = zip.by_name(ENTRY).map_err(|_| format!("the archive has no {ENTRY:?} in it"))?;
 
     let mut bytes = Vec::with_capacity(entry.size() as usize);
     entry.read_to_end(&mut bytes).map_err(|e| format!("reading {ENTRY}: {e}"))?;
@@ -148,19 +146,14 @@ fn unzip_interpreter(archive: &Path, dir: &Path) -> Result<PathBuf, String> {
 
 fn executable(path: &Path) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
-    let mut perms = std::fs::metadata(path)
-        .map_err(|e| format!("{}: {e}", path.display()))?
-        .permissions();
+    let mut perms = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?.permissions();
     perms.set_mode(0o755);
     std::fs::set_permissions(path, perms).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// A `Refusal` in the words a person reads, since this one reaches Settings.
 fn describe(refusal: Refusal) -> String {
-    match refusal {
-        Refusal::NoSource(why) | Refusal::NotHttps(why) | Refusal::Blocked(why) => why,
-        other => format!("{other:?}"),
-    }
+    refusal.to_string()
 }
 
 #[cfg(test)]
@@ -226,8 +219,7 @@ mod tests {
         {
             let f = std::fs::File::create(&archive).unwrap();
             let mut w = zip::ZipWriter::new(f);
-            w.start_file::<_, ()>("something-else", zip::write::SimpleFileOptions::default())
-                .unwrap();
+            w.start_file::<_, ()>("something-else", zip::write::SimpleFileOptions::default()).unwrap();
             w.finish().unwrap();
         }
 
@@ -266,5 +258,23 @@ mod tests {
         assert!(text.contains(VERSION), "got: {text}");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// This printed the enum's `Debug` form, so a download that failed its
+    /// checksum told Settings `HashMismatch { url: "...", ... }`.
+    #[test]
+    fn a_refusal_reaches_settings_as_a_sentence() {
+        let url = "https://example.invalid/deno.zip".to_string();
+        let refusals = [
+            Refusal::HashMismatch { url: url.clone(), expected: "aa".into(), actual: "bb".into() },
+            Refusal::TooLarge { url: url.clone(), limit: 1 },
+            Refusal::NotHttps(url),
+            Refusal::Io { path: "/x".into(), why: "No space left on device".into() },
+        ];
+        for refusal in refusals {
+            let debug = format!("{refusal:?}");
+            let shown = describe(refusal);
+            assert!(shown.contains(' ') && !shown.contains('{') && shown != debug, "{shown}");
+        }
     }
 }

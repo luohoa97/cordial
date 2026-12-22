@@ -103,8 +103,7 @@ pub fn releases() -> Result<Vec<Release>, Unreachable> {
 pub fn latest() -> Result<Release, Unreachable> {
     releases()?.into_iter().max_by_key(|r| r.major).ok_or(Unreachable::Malformed {
         url: CATEGORY.into(),
-        why: "the release-notes category listed no topic titled \"Release Notes for <number>\""
-            .into(),
+        why: "the release-notes category listed no topic titled \"Release Notes for <number>\"".into(),
     })
 }
 
@@ -138,21 +137,14 @@ pub fn parse_releases(value: &serde_json::Value) -> Result<Vec<Release>, String>
                 title,
                 id: t.get("id")?.as_u64()?,
                 slug: t.get("slug")?.as_str()?.to_string(),
-                created_at: t
-                    .get("created_at")
-                    .and_then(|c| c.as_str())
-                    .unwrap_or_default()
-                    .to_string(),
+                created_at: t.get("created_at").and_then(|c| c.as_str()).unwrap_or_default().to_string(),
             })
         })
         .collect();
     if out.is_empty() {
-        return Err(format!(
-            "{} topics were listed and none was titled \"Release Notes for <number>\"",
-            topics.len()
-        ));
+        return Err(format!("{} topics were listed and none was titled \"Release Notes for <number>\"", topics.len()));
     }
-    out.sort_by(|a, b| b.major.cmp(&a.major));
+    out.sort_by_key(|n| std::cmp::Reverse(n.major));
     Ok(out)
 }
 
@@ -168,11 +160,7 @@ pub fn parse_notes(value: &serde_json::Value) -> Result<Notes, String> {
         .ok_or("no post_stream.posts[0].cooked")?;
     Ok(Notes {
         title: value.get("title").and_then(|t| t.as_str()).unwrap_or_default().to_string(),
-        created_at: value
-            .get("created_at")
-            .and_then(|t| t.as_str())
-            .unwrap_or_default()
-            .to_string(),
+        created_at: value.get("created_at").and_then(|t| t.as_str()).unwrap_or_default().to_string(),
         html: html.to_string(),
     })
 }
@@ -183,11 +171,7 @@ pub fn parse_notes(value: &serde_json::Value) -> Result<Notes, String> {
 /// Notes for": the category has been titled several ways over the years and the
 /// number is the part that has not moved.
 fn major_in_title(title: &str) -> Option<u32> {
-    title
-        .split(|c: char| !c.is_ascii_digit())
-        .filter(|s| !s.is_empty())
-        .next_back()
-        .and_then(|s| s.parse().ok())
+    title.split(|c: char| !c.is_ascii_digit()).rfind(|s| !s.is_empty()).and_then(|s| s.parse().ok())
 }
 
 // ------------------------------------------------- the Creator Hub docs table
@@ -309,13 +293,11 @@ pub fn docs_notes() -> Result<(DocsSource, Vec<Entry>), Unreachable> {
 
     let nav_url = docs_data_url(&build_id, "/updates");
     let nav = http::get_json(&nav_url)?;
-    let (source, path) =
-        pick_release(&nav).map_err(|why| Unreachable::Malformed { url: nav_url, why })?;
+    let (source, path) = pick_release(&nav).map_err(|why| Unreachable::Malformed { url: nav_url, why })?;
 
     let page_url = docs_data_url(&build_id, &path);
     let value = http::get_json(&page_url)?;
-    let entries =
-        parse_docs_notes(&value).map_err(|why| Unreachable::Malformed { url: page_url, why })?;
+    let entries = parse_docs_notes(&value).map_err(|why| Unreachable::Malformed { url: page_url, why })?;
     Ok((source, entries))
 }
 
@@ -352,9 +334,7 @@ fn pick_release(nav: &serde_json::Value) -> Result<(DocsSource, String), String>
         .filter_map(|(_, path)| date_of_updates_path(path).map(|date| (date, *path)))
         .max_by_key(|(date, _)| date.clone())
         .map(|(date, path)| (DocsSource::Newest { date }, path.to_string()))
-        .ok_or_else(|| {
-            "no entry titled \"Current release\" and no /updates/<date> entry either".into()
-        })
+        .ok_or_else(|| "no entry titled \"Current release\" and no /updates/<date> entry either".into())
 }
 
 /// Walk the navigation tree for every `{title, path}` pair, at any depth.
@@ -366,10 +346,9 @@ fn pick_release(nav: &serde_json::Value) -> Result<(DocsSource, String), String>
 fn collect_nav_items<'a>(value: &'a serde_json::Value, out: &mut Vec<(&'a str, &'a str)>) {
     match value {
         serde_json::Value::Object(map) => {
-            if let (Some(title), Some(path)) = (
-                map.get("title").and_then(|v| v.as_str()),
-                map.get("path").and_then(|v| v.as_str()),
-            ) {
+            if let (Some(title), Some(path)) =
+                (map.get("title").and_then(|v| v.as_str()), map.get("path").and_then(|v| v.as_str()))
+            {
                 out.push((title, path));
             }
             for v in map.values() {
@@ -434,16 +413,8 @@ fn collect_entries(value: &serde_json::Value, out: &mut Vec<Entry>) {
                 if !text.is_empty() {
                     out.push(Entry {
                         text,
-                        kind: map
-                            .get("ReleaseNotesType")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("Notes")
-                            .to_string(),
-                        status: map
-                            .get("Status")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or_default()
-                            .to_string(),
+                        kind: map.get("ReleaseNotesType").and_then(|v| v.as_str()).unwrap_or("Notes").to_string(),
+                        status: map.get("Status").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
                     });
                 }
             }
@@ -531,8 +502,7 @@ fn display_of(reference: &str) -> String {
     }
     // Only the documented prefixes are unwrapped. A backticked `true` or a bare
     // code sample has no dots to strip and must survive untouched.
-    const PREFIXES: [&str; 6] =
-        ["Class.", "Enum.", "Datatype.", "Global.", "Library.", "Property."];
+    const PREFIXES: [&str; 6] = ["Class.", "Enum.", "Datatype.", "Global.", "Library.", "Property."];
     if PREFIXES.iter().any(|p| reference.starts_with(p)) {
         if let Some(last) = reference.rsplit('.').next() {
             return last.to_string();
@@ -576,11 +546,7 @@ pub fn render_entries(entries: &[Entry]) -> String {
             if e.status.eq_ignore_ascii_case("Live") || e.status.is_empty() {
                 out.push_str(&format!("  • {}\n", e.text));
             } else {
-                out.push_str(&format!(
-                    "  • {} <i>({})</i>\n",
-                    e.text,
-                    escape(&e.status)
-                ));
+                out.push_str(&format!("  • {} <i>({})</i>\n", e.text, escape(&e.status)));
             }
         }
     }
@@ -867,10 +833,7 @@ mod tests {
         // `/t/<id>.json` answers 403. Measured, and not obvious enough to be
         // left to whoever next edits this line.
         let releases = parse_releases(&serde_json::from_str(LISTING).unwrap()).unwrap();
-        assert_eq!(
-            releases[0].url(),
-            "https://devforum.roblox.com/t/release-notes-for-732/4763851.json"
-        );
+        assert_eq!(releases[0].url(), "https://devforum.roblox.com/t/release-notes-for-732/4763851.json");
         assert!(!releases[0].web_url().ends_with(".json"));
     }
 

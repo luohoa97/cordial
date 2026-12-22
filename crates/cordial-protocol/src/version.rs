@@ -69,9 +69,7 @@ impl std::error::Error for NegotiateError {}
 /// A capability one side lacks is simply absent from the result, and a caller
 /// never sends a request for it: unsupported is never faked.
 pub fn intersect(ours: &Capabilities, theirs: &Capabilities) -> Capabilities {
-    ours.iter()
-        .filter_map(|(name, a)| theirs.get(name).map(|b| (name.clone(), (*a).min(*b))))
-        .collect()
+    ours.iter().filter_map(|(name, a)| theirs.get(name).map(|b| (name.clone(), (*a).min(*b)))).collect()
 }
 
 /// Agree on a protocol and a capability set.

@@ -114,6 +114,14 @@ std::string host_of(const std::string& url) {
 
 } // namespace
 
+/// Mark the jar changed, so the looper's next flush saves it. The host is one
+/// the flush asks about anyway; a null sink means persistence is off.
+void sync_cookies() {
+    if (g_host_sink) {
+        g_host_sink("roblox.com");
+    }
+}
+
 /// `com.roblox.universalapp.cookie.JNICookieProtocol$OnSetCookieHandler`
 ///
 /// The interface the engine calls back through. The `$` is not decoration —

@@ -45,8 +45,7 @@ pub fn path_in(profile_dir: &Path) -> PathBuf {
 /// what a plugin may do, so the safer failure is to lose one historical entry
 /// rather than the whole file's worth of otherwise-legible ones.
 fn parse(text: &str) -> Result<BTreeMap<String, BTreeSet<Capability>>, String> {
-    let raw: BTreeMap<String, Vec<String>> =
-        serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let raw: BTreeMap<String, Vec<String>> = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let mut out = BTreeMap::new();
     for (plugin, names) in raw {
         let caps: BTreeSet<Capability> = names.iter().filter_map(|n| Capability::parse(n)).collect();
@@ -69,10 +68,8 @@ pub fn load(path: &Path) -> BTreeMap<String, BTreeSet<Capability>> {
 }
 
 fn render(record: &BTreeMap<String, BTreeSet<Capability>>) -> String {
-    let raw: BTreeMap<&str, Vec<&str>> = record
-        .iter()
-        .map(|(id, caps)| (id.as_str(), caps.iter().map(|c| c.name()).collect()))
-        .collect();
+    let raw: BTreeMap<&str, Vec<&str>> =
+        record.iter().map(|(id, caps)| (id.as_str(), caps.iter().map(|c| c.name()).collect())).collect();
     serde_json::to_string_pretty(&raw).expect("a set of capability names always serialises")
 }
 

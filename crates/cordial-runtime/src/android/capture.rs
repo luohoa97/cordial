@@ -284,24 +284,12 @@ struct DeviceFns {
     get_buffer_memory_requirements: extern "C" fn(u64, u64, *mut MemoryRequirements),
     allocate_memory: extern "C" fn(u64, *const MemoryAllocateInfo, *const c_void, *mut u64) -> i32,
     bind_buffer_memory: extern "C" fn(u64, u64, u64, u64) -> i32,
-    create_command_pool:
-        extern "C" fn(u64, *const CommandPoolCreateInfo, *const c_void, *mut u64) -> i32,
+    create_command_pool: extern "C" fn(u64, *const CommandPoolCreateInfo, *const c_void, *mut u64) -> i32,
     reset_command_pool: extern "C" fn(u64, u64, u32) -> i32,
-    allocate_command_buffers:
-        extern "C" fn(u64, *const CommandBufferAllocateInfo, *mut u64) -> i32,
+    allocate_command_buffers: extern "C" fn(u64, *const CommandBufferAllocateInfo, *mut u64) -> i32,
     begin_command_buffer: extern "C" fn(u64, *const CommandBufferBeginInfo) -> i32,
-    cmd_pipeline_barrier: extern "C" fn(
-        u64,
-        u32,
-        u32,
-        u32,
-        u32,
-        *const c_void,
-        u32,
-        *const c_void,
-        u32,
-        *const ImageMemoryBarrier,
-    ),
+    cmd_pipeline_barrier:
+        extern "C" fn(u64, u32, u32, u32, u32, *const c_void, u32, *const c_void, u32, *const ImageMemoryBarrier),
     cmd_copy_image_to_buffer: extern "C" fn(u64, u64, i32, u64, u32, *const BufferImageCopy),
     end_command_buffer: extern "C" fn(u64) -> i32,
     queue_submit: extern "C" fn(u64, u32, *const SubmitInfo, u64) -> i32,
@@ -333,10 +321,7 @@ pub fn capture(
     swapchain: u64,
     image_index: u32,
     get_device_proc_addr: extern "C" fn(u64, *const std::ffi::c_char) -> *mut c_void,
-    get_physical_device_memory_properties: extern "C" fn(
-        *mut c_void,
-        *mut PhysicalDeviceMemoryProperties,
-    ),
+    get_physical_device_memory_properties: extern "C" fn(*mut c_void, *mut PhysicalDeviceMemoryProperties),
     physical_device: *mut c_void,
 ) {
     let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
@@ -354,7 +339,7 @@ pub fn capture(
         &path,
     );
     if let Err(ref e) = r {
-        println!("[android] vulkan: capture failed: {e}");
+        tracing::warn!(target: "vulkan", "capture failed: {e}");
     }
     finish(r);
 }
@@ -374,8 +359,7 @@ fn do_capture(
 
 /// The image the engine is presenting, as a [`Target`]: the swapchain's own
 /// list of images indexed by the present's `pImageIndices`, in the layout the
-/// engine leaves it in. Shared by the screenshot and the recorder, which both
-/// read the same frame at the same moment.
+/// engine leaves it in.
 pub fn frame_target(
     queue: u64,
     swapchain: u64,
@@ -450,21 +434,17 @@ pub fn capture_target(
     let Some(path) = path else { return };
     let r = copy_to_png(target, gdpa, gpdmp, physical_device, &path);
     if let Err(ref e) = r {
-        println!("[android] vulkan: capture failed: {e}");
+        tracing::warn!(target: "vulkan", "capture failed: {e}");
     }
     finish(r);
 }
 
 /// Reads one image back into host memory, and keeps what it allocated to do it.
 ///
-/// `copy_to_png` used to create a buffer, a memory allocation, a command pool
-/// and a command buffer, use them once and destroy them -- deliberately, for a
-/// screenshot taken a handful of times a run. A recording takes thirty a
-/// second, and paying four allocations for each of them is the cost the
-/// screenshot design explicitly declined to carry all session. So the same copy
-/// is split in two: [`Readback::new`] allocates, and [`Readback::read`] records
-/// and submits. The screenshot path still builds one, reads once and drops it,
-/// which is the old behaviour exactly.
+/// Allocates a buffer, a memory allocation, a command pool and a command
+/// buffer for one copy: [`Readback::new`] allocates, and [`Readback::read`]
+/// records and submits. The screenshot path builds one, reads once and drops it,
+/// so nothing is carried between screenshots.
 ///
 /// Sized for one extent. A swapchain that is recreated at another size needs a
 /// new `Readback`; reading a different rectangle into this one is refused
@@ -577,8 +557,12 @@ impl Readback {
         let mut req = MemoryRequirements { size: 0, alignment: 0, memory_type_bits: 0, _pad: 0 };
         (rb.f.get_buffer_memory_requirements)(device, buffer, &mut req);
 
-        // SAFETY: the driver fills this out entirely; it is read-only afterwards.
-        let mut props: PhysicalDeviceMemoryProperties = unsafe { std::mem::zeroed() };
+        let mut props = PhysicalDeviceMemoryProperties {
+            memory_type_count: 0,
+            memory_types: [MemoryType { property_flags: 0, heap_index: 0 }; 32],
+            memory_heap_count: 0,
+            memory_heaps: [[0; 2]; 16],
+        };
         (gpdmp)(physical_device, &mut props);
         let wanted = MEMORY_HOST_VISIBLE | MEMORY_HOST_COHERENT;
         let type_index = (0..props.memory_type_count)
@@ -633,9 +617,7 @@ impl Readback {
         // Mapped once and left mapped. The memory is host-coherent, so nothing
         // needs invalidating between reads.
         let mut ptr: *mut c_void = std::ptr::null_mut();
-        if (rb.f.map_memory)(device, memory, 0, rb.size as u64, 0, &mut ptr) != VK_SUCCESS
-            || ptr.is_null()
-        {
+        if (rb.f.map_memory)(device, memory, 0, rb.size as u64, 0, &mut ptr) != VK_SUCCESS || ptr.is_null() {
             return Err("vkMapMemory failed".into());
         }
         rb.mapped = ptr as *const u8;
@@ -789,8 +771,7 @@ fn copy_to_png(
 /// 44/50 are B8G8R8A8_UNORM/SRGB, 37/43 are R8G8B8A8_UNORM/SRGB. Anything else
 /// is reported rather than guessed at, because a silently swapped red and blue
 /// channel is exactly the kind of wrong-but-plausible output this project keeps
-/// having to retract. The recorder asks too, so a video and a screenshot of the
-/// same frame cannot disagree about which channel is which.
+/// having to retract.
 pub fn is_bgra(format: u32) -> Result<bool, String> {
     match format {
         44 | 50 => Ok(true),
@@ -904,4 +885,89 @@ fn crc32_continue(prev: u32, data: &[u8]) -> u32 {
         c = t[((c ^ x as u32) & 0xff) as usize] ^ (c >> 8);
     }
     c ^ 0xffff_ffff
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The published check values, so the checksums are held to the standards
+    /// rather than to themselves.
+    #[test]
+    fn the_checksums_are_the_standard_ones() {
+        assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
+        assert_eq!(crc32_continue(crc32(b"1234"), b"56789"), 0xcbf4_3926);
+        assert_eq!(adler32(b"Wikipedia"), 0x11e6_0398);
+    }
+
+    /// Split a PNG into its chunks, checking each one's length and CRC.
+    fn chunks(png: &[u8]) -> Vec<(&[u8], &[u8])> {
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        let (mut rest, mut out) = (&png[8..], Vec::new());
+        while !rest.is_empty() {
+            let n = u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize;
+            assert_eq!(rest[8 + n..12 + n], crc32(&rest[4..8 + n]).to_be_bytes());
+            out.push((&rest[4..8], &rest[8..8 + n]));
+            rest = &rest[12 + n..];
+        }
+        out
+    }
+
+    /// Undo a zlib stream of stored blocks.
+    fn unstore(z: &[u8]) -> Vec<u8> {
+        assert_eq!(u16::from_be_bytes([z[0], z[1]]) % 31, 0, "zlib header check");
+        let (mut i, mut out) = (2, Vec::new());
+        loop {
+            let last = z[i];
+            assert!(last <= 1, "not a stored block");
+            let n = u16::from_le_bytes([z[i + 1], z[i + 2]]);
+            assert_eq!(!n, u16::from_le_bytes([z[i + 3], z[i + 4]]));
+            out.extend_from_slice(&z[i + 5..][..n as usize]);
+            i += 5 + n as usize;
+            if last == 1 {
+                break;
+            }
+        }
+        assert_eq!(z[i..], adler32(&out).to_be_bytes(), "the checksum ends the stream");
+        out
+    }
+
+    /// Both channel orders must give the same picture, at a size past the
+    /// 65,535 bytes one stored block holds, which every real frame is.
+    #[test]
+    fn a_frame_larger_than_one_block_is_written_with_its_colours_right() {
+        let (w, h) = (200u32, 120u32);
+        let rgb = |x: u32, y: u32| [x as u8, y as u8, 200];
+        let mut want = Vec::new();
+        let (mut rgba, mut bgra) = (Vec::new(), Vec::new());
+        for y in 0..h {
+            want.push(0);
+            for x in 0..w {
+                let [r, g, b] = rgb(x, y);
+                want.extend_from_slice(&[r, g, b]);
+                rgba.extend_from_slice(&[r, g, b, 7]);
+                bgra.extend_from_slice(&[b, g, r, 7]);
+            }
+        }
+        assert!(want.len() > 65535);
+
+        let path = std::env::temp_dir().join(format!("cordial-capture-{}.png", std::process::id()));
+        let path = path.to_str().unwrap();
+        for (format, pixels) in [(37, &rgba), (43, &rgba), (44, &bgra), (50, &bgra)] {
+            write_png(path, w, h, pixels, format).unwrap();
+            let png = std::fs::read(path).unwrap();
+            let parts = chunks(&png);
+            assert_eq!(parts.iter().map(|p| p.0).collect::<Vec<_>>(), [b"IHDR", b"IDAT", b"IEND"]);
+            assert_eq!(parts[0].1, [0, 0, 0, 200, 0, 0, 0, 120, 8, 2, 0, 0, 0]);
+            assert!(unstore(parts[1].1) == want, "format {format} changed the picture");
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn an_unknown_format_is_refused_and_writes_nothing() {
+        let path = std::env::temp_dir().join(format!("cordial-capture-bad-{}.png", std::process::id()));
+        assert!(write_png(path.to_str().unwrap(), 1, 1, &[0; 4], 64).is_err());
+        assert!(!path.exists());
+    }
 }

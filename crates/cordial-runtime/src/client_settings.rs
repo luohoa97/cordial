@@ -103,8 +103,7 @@ const URL: &str = "https://clientsettingscdn.roblox.com/v2/settings/application/
 /// `CORDIAL_ENGINE_SETTINGS=0` exists because a future rollout could reverse
 /// which endpoint works, and this file cannot tell that from either
 /// document's shape alone.
-const ENGINE_URL: &str =
-    "https://clientsettingscdn.roblox.com/v2/settings-compressed/application/GoogleAndroidApp.zst";
+const ENGINE_URL: &str = "https://clientsettingscdn.roblox.com/v2/settings-compressed/application/GoogleAndroidApp.zst";
 
 /// How long a cached copy is used before refetching.
 ///
@@ -139,8 +138,7 @@ fn engine_cache_path() -> PathBuf {
 /// both ask the same compressed endpoint, so one decompressor.
 fn fetch_and_decompress(url: &str) -> Result<String, String> {
     let raw = cordial_update::http::get_bytes(url).map_err(|e| e.to_string())?;
-    let decompressed =
-        zstd::stream::decode_all(std::io::Cursor::new(raw)).map_err(|e| format!("zstd decode: {e}"))?;
+    let decompressed = zstd::stream::decode_all(std::io::Cursor::new(raw)).map_err(|e| format!("zstd decode: {e}"))?;
     String::from_utf8(decompressed).map_err(|e| format!("not utf-8: {e}"))
 }
 
@@ -229,7 +227,7 @@ pub fn load_reporting(explicit: Option<&str>) -> (Option<String>, Source) {
     let start = std::time::Instant::now();
     let (body, source) = load_base(explicit);
     let elapsed = start.elapsed();
-    println!("  client settings: load_base took {}ms ({source})", elapsed.as_millis());
+    tracing::debug!(target: "flags", "client settings: load_base took {}ms ({source})", elapsed.as_millis());
     if let Some(dir) = history::dir() {
         history::record(&dir, body.as_deref(), &source);
     }
@@ -248,7 +246,7 @@ fn load_base(explicit: Option<&str>) -> (Option<String>, Source) {
             // call site but the default one -- throws the `Source` away.
             Err(e) => {
                 let why = format!("--client-settings {path}: {e}");
-                println!("  client settings: {why}");
+                tracing::warn!(target: "flags", "client settings: {why}");
                 (None, Source::Nothing(why))
             }
         };
@@ -424,10 +422,6 @@ pub(crate) fn is_roblox_flag(key: &str) -> bool {
 /// [`crate::flag_reapply`] hands the engine the document again right after each
 /// refresh, so a `DF*` override holds for the whole run (ADR-051).
 ///
-/// `CORDIAL_EXPERIMENT_RESETTLE_MS` in `bin/load.rs` is the hook the
-/// second-call measurement was run with. It is deliberately not wired to
-/// anything a user can press.
-///
 /// **Established since:** a later fetch does revert an override a second time --
 /// the engine's log shows the reloader finishing at about 120, 241 and 362
 /// seconds, signed in or out. Whether the reloader merges or replaces is still
@@ -447,7 +441,7 @@ fn apply_overrides(doc: String) -> String {
             merged
         }
         Err(why) => {
-            println!("  flags: {why}; ignoring overrides");
+            tracing::warn!(target: "flags", "{why}; ignoring overrides");
             doc
         }
     }
@@ -525,12 +519,8 @@ pub fn reapply_document(force: bool) -> Result<Option<Reapply>, String> {
 
 /// Merge overrides into `applicationSettings`, returning the document and how
 /// many were applied. Split out from layer resolution so it can be tested.
-fn merge(
-    doc: &str,
-    overrides: serde_json::Map<String, serde_json::Value>,
-) -> Result<(String, usize), &'static str> {
-    let mut parsed: serde_json::Value =
-        serde_json::from_str(doc).map_err(|_| "the settings document did not parse")?;
+fn merge(doc: &str, overrides: serde_json::Map<String, serde_json::Value>) -> Result<(String, usize), &'static str> {
+    let mut parsed: serde_json::Value = serde_json::from_str(doc).map_err(|_| "the settings document did not parse")?;
     let app = parsed
         .get_mut("applicationSettings")
         .and_then(serde_json::Value::as_object_mut)
@@ -615,21 +605,19 @@ mod history {
     }
 
     /// Writes `bytes` under `dir` as `<millis>-<size>-<tag>.json`. Best-effort
-    /// and silent on failure beyond a printed line: a diagnostic that could
+    /// and silent on failure beyond a logged line: a diagnostic that could
     /// abort a launch would be worse than the blank screen it exists to
-    /// explain, and `println!` rather than a logger for the same reason the
-    /// rest of this launch path uses it -- `appData/logs/*.log` is the
-    /// engine's, this process's own stdout is Cordial's.
+    /// explain.
     fn save(dir: &Path, tag: &str, bytes: &[u8]) {
         if let Err(e) = std::fs::create_dir_all(dir) {
-            println!("  settings history: {}: {e}", dir.display());
+            tracing::warn!(target: "flags", "settings history: {}: {e}", dir.display());
             return;
         }
         let name = format!("{}-{}-{tag}.json", stamp_millis(), bytes.len());
         let path = dir.join(&name);
         match std::fs::write(&path, bytes) {
-            Ok(()) => println!("  settings history: wrote {name}"),
-            Err(e) => println!("  settings history: {}: {e}", path.display()),
+            Ok(()) => tracing::debug!(target: "flags", "settings history: wrote {name}"),
+            Err(e) => tracing::warn!(target: "flags", "settings history: {}: {e}", path.display()),
         }
     }
 
@@ -645,12 +633,7 @@ mod history {
     /// Split from [`record`] so the engine-side fetch can be swapped out in a
     /// test: this is a unit test, not an integration test, and it should not
     /// depend on this host's network reaching a real Roblox CDN to pass.
-    fn record_with(
-        dir: &Path,
-        body: Option<&str>,
-        source: &Source,
-        fetch: impl FnOnce() -> Result<String, String>,
-    ) {
+    fn record_with(dir: &Path, body: Option<&str>, source: &Source, fetch: impl FnOnce() -> Result<String, String>) {
         if let Some(body) = body {
             let tag = match source {
                 Source::Explicit => "cordial-androidapp-explicit",
@@ -665,7 +648,7 @@ mod history {
         }
         match fetch() {
             Ok(decompressed) => save(dir, "engine-googleandroidapp", decompressed.as_bytes()),
-            Err(why) => println!("  settings history: engine copy: {why}"),
+            Err(why) => tracing::warn!(target: "flags", "settings history: engine copy: {why}"),
         }
     }
 
@@ -727,9 +710,7 @@ mod history {
         fn record_tags_the_cordial_side_document_with_its_source() {
             let dir = std::env::temp_dir().join("cordial-settings-history-test-tagged");
             let _ = std::fs::remove_dir_all(&dir);
-            record_with(&dir, Some("{}"), &Source::StaleCache, || {
-                Err("no network in a unit test".into())
-            });
+            record_with(&dir, Some("{}"), &Source::StaleCache, || Err("no network in a unit test".into()));
             let entries: Vec<_> = std::fs::read_dir(&dir)
                 .unwrap()
                 .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -792,11 +773,8 @@ mod tests {
         // Roblox stores every value as a string, so a config file written with
         // a bare `7` or `true` has to work rather than be a silent no-op.
         let doc = r#"{"applicationSettings":{}}"#;
-        let (out, _) = merge(
-            doc,
-            map(&[("FIntA", serde_json::json!(7)), ("FFlagB", serde_json::json!(true))]),
-        )
-        .unwrap();
+        let (out, _) =
+            merge(doc, map(&[("FIntA", serde_json::json!(7)), ("FFlagB", serde_json::json!(true))])).unwrap();
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
         assert_eq!(v["applicationSettings"]["FIntA"], "7");
         assert_eq!(v["applicationSettings"]["FFlagB"], "true");

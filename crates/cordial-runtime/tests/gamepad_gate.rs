@@ -21,7 +21,7 @@
 //! `profile_configuration.rs` records for its own single test.
 //!
 //! The environment cases need child processes rather than more tests. Both
-//! `enabled()` and `gamepad_type()` cache into a `OnceLock`, so a process gets
+//! `enabled()` and `type_override()` cache into a `OnceLock`, so a process gets
 //! one answer for its whole life and cannot be asked a second question.
 
 use std::process::Command;
@@ -66,20 +66,10 @@ fn a_missing_native_refuses_the_whole_set_and_arms_nothing() {
     );
 
     // Two missing, to show the report is not a special case for one name.
-    let missing = set_gamepad_natives(
-        std::ptr::null_mut(),
-        fake(2),
-        fake(3),
-        fake(4),
-        fake(5),
-        std::ptr::null_mut(),
-    );
+    let missing = set_gamepad_natives(std::ptr::null_mut(), fake(2), fake(3), fake(4), fake(5), std::ptr::null_mut());
     assert_eq!(
         missing,
-        vec![
-            "nativeGamepadConnectEventWithGamepadType",
-            "nativeSetGamepadSupportedMotionWithGamepadType"
-        ]
+        vec!["nativeGamepadConnectEventWithGamepadType", "nativeSetGamepadSupportedMotionWithGamepadType"]
     );
     assert!(!gamepad_natives_ready());
 
@@ -91,7 +81,7 @@ fn a_missing_native_refuses_the_whole_set_and_arms_nothing() {
 
 /// Re-run this test binary as a child, with `vars` set, and hand back its stderr.
 ///
-/// A child rather than a thread because `enabled()` and `gamepad_type()` are
+/// A child rather than a thread because `enabled()` and `type_override()` are
 /// `OnceLock`s: the first read in a process fixes the answer for that process.
 /// Asking twice in one process asks the same question twice.
 fn poll_in_child(vars: &[(&str, &str)]) -> String {
@@ -108,6 +98,7 @@ fn poll_in_child(vars: &[(&str, &str)]) -> String {
     // the off case a false pass, and now an inherited `=0` would make the
     // on case a false failure.
     cmd.env_remove("CORDIAL_GAMEPAD");
+    cmd.env_remove("CORDIAL_LOG");
     cmd.env_remove("CORDIAL_GAMEPAD_PROBE");
     cmd.env_remove("CORDIAL_GAMEPAD_TYPE");
     for (k, v) in vars {
@@ -123,7 +114,7 @@ fn poll_in_child(vars: &[(&str, &str)]) -> String {
 /// worth keeping rather than deleting.** The old contract was off-by-default,
 /// on the argument that announcing a pad with an unverified `gamepadType`
 /// would "draw controller glyphs at users who have no controller, from an
-/// ordinal that is still a guess". The ordinal is still a guess. What that
+/// ordinal that is still a guess". For most brands it still is. What that
 /// argument left out is the cost: no controller support of any kind, on a
 /// runtime whose users include handhelds. Sober #584 and #1810 are the same
 /// wrong-ordinal symptom on the neighbouring runtime and neither reports a
@@ -159,10 +150,10 @@ fn the_host_poll_runs_unless_switched_off() {
 
 /// The type argument must reach the announce, because it is the whole experiment.
 ///
-/// `gamepadType`'s ordinals are unestablished -- no capture in `docs/traces/`
-/// has a pad in it, and this build ships no type-less connect native. The way
-/// out is to sweep `CORDIAL_GAMEPAD_TYPE=N` and photograph which N makes the
-/// engine draw PlayStation glyphs. If the variable stops being read, that sweep
+/// Only PlayStation's `gamepadType` is established -- no capture in
+/// `docs/traces/` has a pad in it, and this build ships no type-less connect
+/// native. The way to the others is to sweep `CORDIAL_GAMEPAD_TYPE=N` with the
+/// pad in hand and see which N draws its glyphs. If the variable stops being read, that sweep
 /// silently measures one value N times and the ordinals stay unknown while
 /// looking investigated.
 ///
@@ -171,11 +162,7 @@ fn the_host_poll_runs_unless_switched_off() {
 /// the variable is read, and why `poll_in_child` clears it.
 #[test]
 fn the_type_argument_reaches_the_announce() {
-    let out = poll_in_child(&[
-        ("CORDIAL_GAMEPAD", "1"),
-        ("CORDIAL_GAMEPAD_PROBE", "1"),
-        ("CORDIAL_GAMEPAD_TYPE", "7"),
-    ]);
+    let out = poll_in_child(&[("CORDIAL_GAMEPAD", "1"), ("CORDIAL_GAMEPAD_PROBE", "1"), ("CORDIAL_GAMEPAD_TYPE", "7")]);
     assert!(
         out.contains("gamepadType=7"),
         "CORDIAL_GAMEPAD_TYPE=7 did not reach the announce, so the ordinal sweep \
@@ -198,6 +185,8 @@ fn poll_child_hook() {
     if std::env::var_os("CORDIAL_GAMEPAD_POLL_CHILD").is_none() {
         return;
     }
+    // What `cordial-run` does first; without it every line below is dropped.
+    cordial_shell::logging::init(false);
     // `poll()` returns before the probe unless the gate is armed -- which is the
     // property the first test in this file exists to protect, so arming it here
     // is deliberate rather than a workaround.
@@ -210,8 +199,6 @@ fn poll_child_hook() {
     // declines, and nothing is ever dereferenced. If that ordering is ever
     // changed so the cast happens first, this test turns into a wild call
     // through the address 1 and the crash will point straight at the change.
-    cordial_runtime::android::input::set_gamepad_natives(
-        fake(1), fake(2), fake(3), fake(4), fake(5), fake(6),
-    );
+    cordial_runtime::android::input::set_gamepad_natives(fake(1), fake(2), fake(3), fake(4), fake(5), fake(6));
     cordial_runtime::android::gamepad::poll();
 }

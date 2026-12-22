@@ -134,14 +134,8 @@ fn compositor_offers_dmabuf() -> Option<bool> {
     // SAFETY: `display` is a live connection; the registry proxy dies with it,
     // so the listener's pointer to `found` is never used after `disconnect`.
     let ok = unsafe {
-        let registry = marshal_flags(
-            display,
-            WL_DISPLAY_GET_REGISTRY,
-            registry_interface,
-            1,
-            0,
-            std::ptr::null_mut::<c_void>(),
-        );
+        let registry =
+            marshal_flags(display, WL_DISPLAY_GET_REGISTRY, registry_interface, 1, 0, std::ptr::null_mut::<c_void>());
         !registry.is_null()
             && add_listener(
                 registry,
@@ -187,15 +181,17 @@ pub fn withhold_vulkan() -> bool {
         let offers = compositor_offers_dmabuf();
         let withhold = withholds_vulkan(wayland, automatic, offers, forced);
         if withhold {
-            eprintln!(
-                "[android] vulkan: withheld: the compositor advertises no zwp_linux_dmabuf_v1, so a \
+            tracing::warn!(
+                target: "vulkan",
+                "withheld: the compositor advertises no zwp_linux_dmabuf_v1, so a \
                  hardware Vulkan device cannot present to it (Mesa answers VK_ERROR_SURFACE_LOST_KHR) \
                  and the engine mishandles that at startup (issue #63); using OpenGL ES instead. \
                  {FORCE_ENV}=1 keeps Vulkan."
             );
         } else if offers == Some(false) {
-            eprintln!(
-                "[android] vulkan: the compositor advertises no zwp_linux_dmabuf_v1; Vulkan is kept \
+            tracing::warn!(
+                target: "vulkan",
+                "the compositor advertises no zwp_linux_dmabuf_v1; Vulkan is kept \
                  as requested, and a hardware device will report VK_ERROR_SURFACE_LOST_KHR (issue #63)"
             );
         }

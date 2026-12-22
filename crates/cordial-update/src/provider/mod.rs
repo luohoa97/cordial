@@ -218,7 +218,7 @@ pub enum Want {
 ///
 /// Sober's copy is not a source. See the module documentation and [`import`].
 pub fn all() -> Vec<Box<dyn Provider>> {
-    vec![Box::new(mirror::ApkPure::default())]
+    vec![Box::new(mirror::ApkPure)]
 }
 
 /// The source named `name`, for a user who has chosen one.
@@ -287,11 +287,7 @@ fn free_bytes(path: &Path) -> Option<u64> {
     while !probe.exists() {
         probe = probe.parent()?.to_path_buf();
     }
-    let output = std::process::Command::new("df")
-        .args(["-Pk", "--output=avail"])
-        .arg(&probe)
-        .output()
-        .ok()?;
+    let output = std::process::Command::new("df").args(["-Pk", "--output=avail"]).arg(&probe).output().ok()?;
     let text = String::from_utf8(output.stdout).ok()?;
     text.lines().nth(1)?.trim().parse::<u64>().ok().map(|kb| kb * 1024)
 }
@@ -418,17 +414,10 @@ pub(crate) fn obtain_from(
 
         let certificate = verify_archives(&archives, cancel, trusted, progress)?;
 
-        return Ok(Obtained {
-            archives,
-            version,
-            provider: source.name(),
-            certificate_sha256: certificate,
-        });
+        return Ok(Obtained { archives, version, provider: source.name(), certificate_sha256: certificate });
     }
 
-    Err(Unreachable::NoSource {
-        why: format!("no source had a Roblox build.\n  {}", absent.join("\n  ")),
-    })
+    Err(Unreachable::NoSource { why: format!("no source had a Roblox build.\n  {}", absent.join("\n  ")) })
 }
 
 /// The signature check, on every distinct file a source returned, and the
@@ -450,14 +439,10 @@ fn verify_archives(
         // Verification hashes a few hundred megabytes; a user who has asked
         // to stop should not wait through it.
         cancel.check()?;
-        progress(Progress::Verifying {
-            file: file.file_name().unwrap_or_default().to_string_lossy().to_string(),
-        });
-        let signer = crate::apk_signature::verify_signed_by(file, trusted).map_err(|e| {
-            Unreachable::Refused {
-                what: file.file_name().unwrap_or_default().to_string_lossy().to_string(),
-                why: e.to_string(),
-            }
+        progress(Progress::Verifying { file: file.file_name().unwrap_or_default().to_string_lossy().to_string() });
+        let signer = crate::apk_signature::verify_signed_by(file, trusted).map_err(|e| Unreachable::Refused {
+            what: file.file_name().unwrap_or_default().to_string_lossy().to_string(),
+            why: e.to_string(),
         })?;
         // **The two halves must share a certificate.** Each being signed by
         // some pinned key is not enough: two archives signed by different
@@ -477,9 +462,7 @@ fn verify_archives(
             Some(_) => {}
         }
     }
-    certificate.ok_or_else(|| Unreachable::NoSource {
-        why: "the source returned no archives at all".into(),
-    })
+    certificate.ok_or_else(|| Unreachable::NoSource { why: "the source returned no archives at all".into() })
 }
 
 /// Refuse before any network activity when there is no room for a build.
@@ -586,8 +569,7 @@ pub(crate) fn obtain_into_store_from(
     progress: &mut dyn FnMut(Progress),
 ) -> Result<String, Unreachable> {
     cancel.check()?;
-    std::fs::create_dir_all(root)
-        .map_err(|e| Unreachable::NoSource { why: format!("{}: {e}", root.display()) })?;
+    std::fs::create_dir_all(root).map_err(|e| Unreachable::NoSource { why: format!("{}: {e}", root.display()) })?;
     ensure_room(root)?;
     // Its own lock rather than the install's: this writes only under `root`,
     // and a download for the store should not stop an update from running.
@@ -611,8 +593,7 @@ pub(crate) fn obtain_into_store_from(
             signer: certificate,
             version_code: Some(version.code).filter(|c| *c != 0),
         };
-        crate::install::file_into_store(&archive_names(&archives), root, &filing, cancel)
-            .map_err(from_install)
+        crate::install::file_into_store(&archive_names(&archives), root, &filing, cancel).map_err(from_install)
     })();
 
     let _ = std::fs::remove_dir_all(&staging);
@@ -682,10 +663,7 @@ pub(crate) fn update_store_from(
     cancel.check()?;
     let newest = source.newest(progress)?;
     let kept = crate::store::list_in(&store.root);
-    let version = match kept
-        .iter()
-        .find(|e| e.launchable() && crate::version::same_build(&newest.name, &e.version))
-    {
+    let version = match kept.iter().find(|e| e.launchable() && crate::version::same_build(&newest.name, &e.version)) {
         Some(have) => have.version.clone(),
         None => obtain_into_store_from(source, &newest, &store.root, trusted, cancel, progress)?,
     };
@@ -709,13 +687,13 @@ fn after_filing(store: &crate::install::Store, version: &str, slot: &Path) {
             .max_by(|a, b| crate::store::compare(&a.version, &b.version));
         if let Some(entry) = newest {
             if let Err(e) = crate::store::point_current_at(slot, &entry.dir) {
-                println!("[update] could not point {} at Roblox {}: {e}", slot.display(), entry.version);
+                tracing::warn!(target: "update", "could not point {} at Roblox {}: {e}", slot.display(), entry.version);
             }
         }
     }
     let dropped = crate::store::gc_in(&store.root, &store.protect, crate::store::SPARE);
     if !dropped.is_empty() {
-        println!("[update] filed Roblox {version}; removed builds nothing uses: {}", dropped.join(", "));
+        tracing::info!(target: "update", "filed Roblox {version}; removed builds nothing uses: {}", dropped.join(", "));
     }
 }
 
@@ -756,8 +734,7 @@ pub fn import_into_store_trusting(
     progress: &mut dyn FnMut(Progress),
 ) -> Result<String, Unreachable> {
     cancel.check()?;
-    std::fs::create_dir_all(root)
-        .map_err(|e| Unreachable::NoSource { why: format!("{}: {e}", root.display()) })?;
+    std::fs::create_dir_all(root).map_err(|e| Unreachable::NoSource { why: format!("{}: {e}", root.display()) })?;
     ensure_room(root)?;
     let _lock = exclusive(
         &root.join(".downloading"),
@@ -802,8 +779,7 @@ mod tests {
             version: "2.738.0.1397".into(),
             bytes: 1,
         };
-        let trusted =
-            vec!["44932ea35a17a267372d71b54d1a0cb3da0dca5113e94406ae2fe18090ba1477".to_string()];
+        let trusted = vec!["44932ea35a17a267372d71b54d1a0cb3da0dca5113e94406ae2fe18090ba1477".to_string()];
         let refused = check_import(&found, &trusted, &Cancel::new(), &mut |_| {}).unwrap_err();
         assert!(matches!(refused, Unreachable::Refused { .. }), "{refused}");
         let _ = std::fs::remove_dir_all(&dir);
@@ -891,8 +867,7 @@ mod tests {
         let store = crate::install::Store { root: root.clone(), protect: vec![] };
         // The mirror says three components, the store keeps four: one build.
         let slot = dir.join("lib/x86_64");
-        let version =
-            update_store_from(&Never("2.738.1397"), &store, &[], &slot, &Cancel::new(), &mut |_| {}).unwrap();
+        let version = update_store_from(&Never("2.738.1397"), &store, &[], &slot, &Cancel::new(), &mut |_| {}).unwrap();
         assert_eq!(version, "2.738.0.1397");
         assert!(std::fs::symlink_metadata(&slot).is_ok(), "the scratch slot was the one pointed");
         let _ = std::fs::remove_dir_all(&dir);
@@ -920,10 +895,14 @@ mod tests {
             bytes: 1,
         };
         let root = dir.join("builds");
-        let trusted =
-            vec!["44932ea35a17a267372d71b54d1a0cb3da0dca5113e94406ae2fe18090ba1477".to_string()];
+        let trusted = vec!["44932ea35a17a267372d71b54d1a0cb3da0dca5113e94406ae2fe18090ba1477".to_string()];
         let refused = import_into_store_trusting(
-            &found, crate::store::Source::Sober, &root, &trusted, &Cancel::new(), &mut |_| {},
+            &found,
+            crate::store::Source::Sober,
+            &root,
+            &trusted,
+            &Cancel::new(),
+            &mut |_| {},
         )
         .unwrap_err();
         assert!(matches!(refused, Unreachable::Refused { .. }), "{refused}");
@@ -1046,8 +1025,7 @@ mod tests {
         ) -> Result<Archives, Unreachable> {
             let path = into.join("base.apk");
             let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-            w.start_file("lib/x86_64/libroblox.so", zip::write::SimpleFileOptions::default())
-                .unwrap();
+            w.start_file("lib/x86_64/libroblox.so", zip::write::SimpleFileOptions::default()).unwrap();
             use std::io::Write;
             w.write_all(b"\x7fELF this is not Roblox 9999.9.9").unwrap();
             let bytes = w.finish().unwrap().into_inner();
@@ -1089,8 +1067,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("scratch");
         let mut noise = |_: Progress| {};
 
-        let trusted =
-            vec!["44932ea35a17a267372d71b54d1a0cb3da0dca5113e94406ae2fe18090ba1477".to_string()];
+        let trusted = vec!["44932ea35a17a267372d71b54d1a0cb3da0dca5113e94406ae2fe18090ba1477".to_string()];
         let e = obtain_from(vec![Box::new(Hostile)], Want::Newest, &Cancel::new(), &trusted, &dir, &mut noise)
             .expect_err("an unsigned archive must never be accepted, whatever produced it");
 
@@ -1115,8 +1092,7 @@ mod tests {
     fn a_hostile_provider_cannot_get_a_build_into_the_store_either() {
         let root = std::env::temp_dir().join(format!("cordial-hostile-store-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let trusted =
-            vec!["44932ea35a17a267372d71b54d1a0cb3da0dca5113e94406ae2fe18090ba1477".to_string()];
+        let trusted = vec!["44932ea35a17a267372d71b54d1a0cb3da0dca5113e94406ae2fe18090ba1477".to_string()];
         let e = obtain_into_store_from(
             &Hostile,
             &Available { name: "9999.9.9".into(), code: 1 },
@@ -1173,7 +1149,7 @@ mod tests {
             vec![Box::new(Genuine(apk))],
             Want::Newest,
             &Cancel::new(),
-            &[signer.certificate_sha256.clone()],
+            std::slice::from_ref(&signer.certificate_sha256),
             &dir,
             &mut noise,
         )
@@ -1184,9 +1160,9 @@ mod tests {
     }
 
     fn real_apk() -> Option<std::path::PathBuf> {
-        let p = std::env::var_os("HOME").map(std::path::PathBuf::from)?.join(
-            ".var/app/org.vinegarhq.Sober/data/sober/packages/x86_64/com.roblox.client/base.apk",
-        );
+        let p = std::env::var_os("HOME")
+            .map(std::path::PathBuf::from)?
+            .join(".var/app/org.vinegarhq.Sober/data/sober/packages/x86_64/com.roblox.client/base.apk");
         p.is_file().then_some(p)
     }
 
@@ -1195,8 +1171,7 @@ mod tests {
         let dir = std::env::temp_dir().join("cordial-obtain-unknown");
         std::fs::create_dir_all(&dir).expect("scratch");
         let mut noise = |_: Progress| {};
-        let e = obtain(Some("no-such-source"), Want::Any, &Cancel::new(), &dir, &mut noise)
-            .unwrap_err();
+        let e = obtain(Some("no-such-source"), Want::Any, &Cancel::new(), &dir, &mut noise).unwrap_err();
         assert!(e.to_string().contains("no-such-source"), "{e}");
         assert!(e.to_string().contains("apkpure"), "the error should list what does exist: {e}");
     }

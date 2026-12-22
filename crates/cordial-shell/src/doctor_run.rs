@@ -12,8 +12,8 @@
 //! `diagnostics::roblox` does.
 
 use crate::install;
-use cordial_update::store::{self, Entry};
 use cordial_shell::doctor::{self, check, Check, Inputs, Level};
+use cordial_update::store::{self, Entry};
 use std::time::Duration;
 
 /// Every check, in the order a reader wants them: can it run at all, then the
@@ -28,6 +28,48 @@ pub fn checks(offline: bool) -> Vec<Check> {
         let setting = config.vr_openxr_runtime.as_deref();
         out.extend(doctor::vr(&cordial_shell::vr::Readiness::gather(setting), setting.is_some()));
     }
+    out.extend(rosemary(crate::launch::effective_runtime(config.game_runtime.as_deref()) == Some("rosemary")));
+    out
+}
+
+/// Cordial (rosemary) (ADR-066): its runtime, a Rosemary to run, and a kept
+/// macOS build. Silent unless the user chose it or it is installed, because a
+/// doctor that lists three missing pieces of something nobody asked for reads
+/// as a broken launcher (the same rule as the VR lines). Chosen and incomplete
+/// is `Fail`: Play would refuse.
+fn rosemary(chosen: bool) -> Vec<Check> {
+    let runtime = crate::launch::rosemary_runtime_path();
+    if !chosen && runtime.is_err() {
+        return Vec::new();
+    }
+    let missing = if chosen { Level::Fail } else { Level::Info };
+    let mut out = Vec::new();
+    out.push(match &runtime {
+        Ok(path) => check(Level::Ok, format!("Rosemary: cordial-rosemary is at {}", path.display()), ""),
+        Err(why) => check(
+            missing,
+            "Rosemary: cordial-rosemary, the macOS runtime, is missing",
+            format!("{why}\nInstall it beside cordial-shell."),
+        ),
+    });
+    let found = cordial_update::rosemary::present_now();
+    out.push(match found {
+        Some(path) => check(Level::Ok, format!("Rosemary: rosemary is at {}", path.display()), ""),
+        None => check(
+            missing,
+            "Rosemary: no Rosemary is downloaded, on PATH, or named by CORDIAL_ROSEMARY",
+            "Press Play with Cordial (rosemary) chosen and Cordial downloads it (ADR-068), or point CORDIAL_ROSEMARY at the executable.",
+        ),
+    });
+    let root = store::macos_root();
+    out.push(match cordial_update::mac::install::kept(&root).last() {
+        Some(upload) => check(Level::Ok, format!("Rosemary: macOS build {upload} is kept"), ""),
+        None => check(
+            missing,
+            "Rosemary: no macOS Roblox build has been downloaded",
+            "Open Settings, then Versions, and download the macOS build.",
+        ),
+    });
     out
 }
 
@@ -65,11 +107,9 @@ fn roblox(offline: bool) -> Vec<Check> {
         return out;
     }
     match newest_online(Duration::from_secs(5)) {
-        Some(newest) if cordial_update::version::is_newer(&newest, &installed) => out.push(check(
-            Level::Info,
-            format!("Roblox {newest} is available"),
-            "Settings, Updates installs it.",
-        )),
+        Some(newest) if cordial_update::version::is_newer(&newest, &installed) => {
+            out.push(check(Level::Info, format!("Roblox {newest} is available"), "Settings, Updates installs it."))
+        }
         Some(_) => out.push(check(Level::Ok, "Roblox is the newest build on offer", "")),
         None => out.push(check(
             Level::Warn,
@@ -124,10 +164,7 @@ fn store_checks(entries: &[Entry], overridden: Option<&std::path::Path>) -> (Vec
         );
     };
     let how = latest.provenance.map(|p| p.label()).unwrap_or_else(|| "source not recorded".into());
-    (
-        vec![check(Level::Ok, format!("Roblox {} ({how})", latest.version), "")],
-        Some(latest.version.clone()),
-    )
+    (vec![check(Level::Ok, format!("Roblox {} ({how})", latest.version), "")], Some(latest.version.clone()))
 }
 
 /// The newest build any source can supply, or `None` if nothing answered in
@@ -182,7 +219,11 @@ mod tests {
 
         let (out, installed) = store_checks(&[entry("2.736.0.1408", true), entry("2.738.0.1397", true)], None);
         assert_eq!(out[0].level, Level::Ok);
-        assert!(out[0].what.contains("2.738.0.1397") && out[0].what.contains("Downloaded on 4 Oct 2026"), "{:?}", out[0]);
+        assert!(
+            out[0].what.contains("2.738.0.1397") && out[0].what.contains("Downloaded on 4 Oct 2026"),
+            "{:?}",
+            out[0]
+        );
         assert_eq!(installed.as_deref(), Some("2.738.0.1397"));
     }
 

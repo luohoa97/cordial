@@ -157,9 +157,15 @@ impl Input {
             }
             _ => String::new(),
         };
-        Some(format!("{kind} {} {}: state {value} changedSinceLastSync {} isActive {} lastChangeTime {}{since}{}",
-                     self.action(action), self.path(sub), s.changed, s.active, s.last_change,
-                     if old.is_none() { " (first read)" } else { "" }))
+        Some(format!(
+            "{kind} {} {}: state {value} changedSinceLastSync {} isActive {} lastChangeTime {}{since}{}",
+            self.action(action),
+            self.path(sub),
+            s.changed,
+            s.active,
+            s.last_change,
+            if old.is_none() { " (first read)" } else { "" }
+        ))
     }
 
     /// One `xrLocateSpace` result: a line when the flags change, and the
@@ -180,9 +186,16 @@ impl Input {
             return None;
         }
         w.1 += 1;
-        Some(format!("xrLocateSpace {} in {} at {time}: flags {flags:#x} [{}] (was {}) pos ({:.3}, {:.3}, {:.3})",
-                     self.space(space), self.space(base), flag_names(flags),
-                     old.map_or("first".into(), |o| format!("{:#x}", o.0)), pose[4], pose[5], pose[6]))
+        Some(format!(
+            "xrLocateSpace {} in {} at {time}: flags {flags:#x} [{}] (was {}) pos ({:.3}, {:.3}, {:.3})",
+            self.space(space),
+            self.space(base),
+            flag_names(flags),
+            old.map_or("first".into(), |o| format!("{:#x}", o.0)),
+            pose[4],
+            pose[5],
+            pose[6]
+        ))
     }
 
     /// Once a second, the counts, and whether to look at the interaction
@@ -195,8 +208,10 @@ impl Input {
         }
         self.since = Some(now);
         let w = std::mem::take(&mut self.window);
-        let mut s = format!("1s: syncs {} haptic applies {} stops {} events {} locates {}", w.syncs, w.applies,
-                            w.stops, w.events, w.locates);
+        let mut s = format!(
+            "1s: syncs {} haptic applies {} stops {} events {} locates {}",
+            w.syncs, w.applies, w.stops, w.events, w.locates
+        );
         let mut gets: Vec<_> = w.gets.iter().collect();
         gets.sort();
         for (k, n) in gets {
@@ -213,8 +228,12 @@ impl Input {
         let mut spaces: Vec<_> = w.spaces.iter().collect();
         spaces.sort_by_key(|(k, _)| **k);
         for (sp, (n, fl, d, deg)) in spaces {
-            s += &format!("; space {} located {n}x, flag changes {fl}, largest step {:.1} mm {:.2} deg",
-                          self.space(*sp), d * 1000.0, deg);
+            s += &format!(
+                "; space {} located {n}x, flag changes {fl}, largest step {:.1} mm {:.2} deg",
+                self.space(*sp),
+                d * 1000.0,
+                deg
+            );
         }
         Some((s, self.session != 0 && self.instance != 0))
     }
@@ -224,7 +243,11 @@ impl Input {
 fn flag_names(f: u64) -> String {
     let names = [(1, "ORIENTATION_VALID"), (2, "POSITION_VALID"), (4, "ORIENTATION_TRACKED"), (8, "POSITION_TRACKED")];
     let v: Vec<&str> = names.iter().filter(|(b, _)| f & b != 0).map(|(_, n)| *n).collect();
-    if v.is_empty() { "none".into() } else { v.join("|") }
+    if v.is_empty() {
+        "none".into()
+    } else {
+        v.join("|")
+    }
 }
 
 fn event_name(ty: u32) -> String {
@@ -257,8 +280,9 @@ fn path_string(instance: u64, path: u64) -> Option<String> {
     let mut n = 0u32;
     // SAFETY: the loader's xrPathToString, with a host buffer.
     let r = unsafe { std::mem::transmute::<usize, F>(f)(instance, path, buf.len() as u32, &mut n, buf.as_mut_ptr()) };
-    // SAFETY: the runtime wrote a NUL-terminated string on success.
-    (r == 0).then(|| unsafe { CStr::from_ptr(buf.as_ptr()) }.to_string_lossy().into_owned())
+    // Ends at the buffer if a runtime leaves out the NUL, rather than reading on.
+    let bytes: Vec<u8> = buf.iter().map(|&c| c as u8).take_while(|&b| b != 0).collect();
+    (r == 0).then(|| String::from_utf8_lossy(&bytes).into_owned())
 }
 
 fn name_path(instance: u64, path: u64) -> String {
@@ -285,8 +309,11 @@ fn check_profiles() {
     type F = unsafe extern "C" fn(u64, u64, *mut u8) -> i32;
     type S = unsafe extern "C" fn(u64, *const c_char, *mut u64) -> i32;
     static GET: OnceLock<Option<(usize, usize)>> = OnceLock::new();
-    let Some((get, s2p)) = *GET.get_or_init(|| Some((host_export("xrGetCurrentInteractionProfile")?,
-                                                      host_export("xrStringToPath")?))) else { return };
+    let Some((get, s2p)) =
+        *GET.get_or_init(|| Some((host_export("xrGetCurrentInteractionProfile")?, host_export("xrStringToPath")?)))
+    else {
+        return;
+    };
     let (instance, session) = {
         let g = INPUT.lock().unwrap_or_else(|e| e.into_inner());
         (g.instance, g.session)
@@ -351,8 +378,9 @@ fn state_hook(kind: &'static str) -> Observe {
         let g = |m: &str| v[1] as usize + off("XrActionStateGetInfo", m);
         // SAFETY: the guest's XrActionStateGetInfo and the state the runtime
         // just wrote.
-        let (action, sub, s) = unsafe { (*(g("action") as *const u64), *(g("subactionPath") as *const u64),
-                                         read_state(kind, v[2] as usize)) };
+        let (action, sub, s) = unsafe {
+            (*(g("action") as *const u64), *(g("subactionPath") as *const u64), read_state(kind, v[2] as usize))
+        };
         if let Some(line) = with(|i| i.state(kind, action, sub, s)) {
             log(line);
         }
@@ -401,15 +429,29 @@ pub(super) fn hook(name: &str) -> Option<Observe> {
             let g = |m: &str| v[1] as usize + off("XrActionCreateInfo", m);
             // SAFETY: the guest's XrActionCreateInfo and the handle just written.
             let (n, ty, count, subs, h) = unsafe {
-                (cstr(g("actionName")), *(g("actionType") as *const i32), *(g("countSubactionPaths") as *const u32),
-                 *(g("subactionPaths") as *const u64), *(v[2] as *const u64))
+                (
+                    cstr(g("actionName")),
+                    *(g("actionType") as *const i32),
+                    *(g("countSubactionPaths") as *const u32),
+                    *(g("subactionPaths") as *const u64),
+                    *(v[2] as *const u64),
+                )
             };
-            let ty = match ty { 1 => "boolean", 2 => "float", 3 => "vector2f", 4 => "pose", 100 => "vibration", _ => "?" };
-            let paths: Vec<String> = (0..count as usize).map(|k| {
-                // SAFETY: `count` XrPaths at `subs`.
-                let p = unsafe { *((subs as usize + k * 8) as *const u64) };
-                with(|i| i.path(p))
-            }).collect();
+            let ty = match ty {
+                1 => "boolean",
+                2 => "float",
+                3 => "vector2f",
+                4 => "pose",
+                100 => "vibration",
+                _ => "?",
+            };
+            let paths: Vec<String> = (0..count as usize)
+                .map(|k| {
+                    // SAFETY: `count` XrPaths at `subs`.
+                    let p = unsafe { *((subs as usize + k * 8) as *const u64) };
+                    with(|i| i.path(p))
+                })
+                .collect();
             log(format!("xrCreateAction '{n}' ({ty}) = {h:#x}, subaction paths [{}]", paths.join(", ")));
             with(|i| i.actions.insert(h, n));
         }),
@@ -420,20 +462,30 @@ pub(super) fn hook(name: &str) -> Option<Observe> {
             let g = |m: &str| v[1] as usize + off("XrInteractionProfileSuggestedBinding", m);
             // SAFETY: the guest's XrInteractionProfileSuggestedBinding.
             let (prof, n, arr) = unsafe {
-                (*(g("interactionProfile") as *const u64), *(g("countSuggestedBindings") as *const u32),
-                 *(g("suggestedBindings") as *const u64))
+                (
+                    *(g("interactionProfile") as *const u64),
+                    *(g("countSuggestedBindings") as *const u32),
+                    *(g("suggestedBindings") as *const u64),
+                )
             };
-            let pairs: Vec<String> = (0..n as usize).map(|k| {
-                let e = arr as usize + k * 16;
-                // SAFETY: `n` XrActionSuggestedBinding of 16 bytes.
-                let (a, b) = unsafe {
-                    (*((e + off("XrActionSuggestedBinding", "action")) as *const u64),
-                     *((e + off("XrActionSuggestedBinding", "binding")) as *const u64))
-                };
-                with(|i| format!("{} -> {}", i.action(a), i.path(b)))
-            }).collect();
-            log(format!("xrSuggestInteractionProfileBindings {} -> result {r}: {}", with(|i| i.path(prof)),
-                        pairs.join(", ")));
+            let pairs: Vec<String> = (0..n as usize)
+                .map(|k| {
+                    let e = arr as usize + k * 16;
+                    // SAFETY: `n` XrActionSuggestedBinding of 16 bytes.
+                    let (a, b) = unsafe {
+                        (
+                            *((e + off("XrActionSuggestedBinding", "action")) as *const u64),
+                            *((e + off("XrActionSuggestedBinding", "binding")) as *const u64),
+                        )
+                    };
+                    with(|i| format!("{} -> {}", i.action(a), i.path(b)))
+                })
+                .collect();
+            log(format!(
+                "xrSuggestInteractionProfileBindings {} -> result {r}: {}",
+                with(|i| i.path(prof)),
+                pairs.join(", ")
+            ));
         }),
         "xrCreateActionSpace" => Box::new(|v, r| {
             if r != 0 || v[1] == 0 || v[2] == 0 {
@@ -441,7 +493,8 @@ pub(super) fn hook(name: &str) -> Option<Observe> {
             }
             let g = |m: &str| v[1] as usize + off("XrActionSpaceCreateInfo", m);
             // SAFETY: the guest's XrActionSpaceCreateInfo and the handle.
-            let (a, p, h) = unsafe { (*(g("action") as *const u64), *(g("subactionPath") as *const u64), *(v[2] as *const u64)) };
+            let (a, p, h) =
+                unsafe { (*(g("action") as *const u64), *(g("subactionPath") as *const u64), *(v[2] as *const u64)) };
             let name = with(|i| {
                 i.session = v[0];
                 format!("{} {}", i.action(a), i.path(p))
@@ -455,11 +508,18 @@ pub(super) fn hook(name: &str) -> Option<Observe> {
             }
             // SAFETY: the guest's XrReferenceSpaceCreateInfo and the handle.
             let (t, h) = unsafe {
-                (*((v[1] as usize + off("XrReferenceSpaceCreateInfo", "referenceSpaceType")) as *const i32),
-                 *(v[2] as *const u64))
+                (
+                    *((v[1] as usize + off("XrReferenceSpaceCreateInfo", "referenceSpaceType")) as *const i32),
+                    *(v[2] as *const u64),
+                )
             };
-            let t = match t { 1 => "VIEW".to_owned(), 2 => "LOCAL".into(), 3 => "STAGE".into(),
-                              1_000_426_000 => "LOCAL_FLOOR".into(), t => format!("type {t}") };
+            let t = match t {
+                1 => "VIEW".to_owned(),
+                2 => "LOCAL".into(),
+                3 => "STAGE".into(),
+                1_000_426_000 => "LOCAL_FLOOR".into(),
+                t => format!("type {t}"),
+            };
             log(format!("xrCreateReferenceSpace {t} = {h:#x}"));
             with(|i| {
                 i.session = v[0];
@@ -497,8 +557,7 @@ pub(super) fn hook(name: &str) -> Option<Observe> {
             // then an XrPosef of seven floats.
             let (flags, pose) = unsafe {
                 let q = (p + off("XrSpaceLocation", "pose")) as *const f32;
-                (*((p + off("XrSpaceLocation", "locationFlags")) as *const u64),
-                 std::array::from_fn(|k| *q.add(k)))
+                (*((p + off("XrSpaceLocation", "locationFlags")) as *const u64), std::array::from_fn(|k| *q.add(k)))
             };
             if let Some(line) = with(|i| i.locate(v[0], v[1], v[2] as i64, flags, pose)) {
                 log(line);
@@ -514,8 +573,11 @@ pub(super) fn hook(name: &str) -> Option<Observe> {
                 let o = i.view_flags.replace(f);
                 (o != Some(f)).then_some(o)
             }) {
-                log(format!("xrLocateViews: view state flags {f:#x} [{}] (was {})", flag_names(f),
-                            old.map_or("first".into(), |o| format!("{o:#x}"))));
+                log(format!(
+                    "xrLocateViews: view state flags {f:#x} [{}] (was {})",
+                    flag_names(f),
+                    old.map_or("first".into(), |o| format!("{o:#x}"))
+                ));
             }
         }),
         "xrGetCurrentInteractionProfile" => Box::new(|v, r| {
@@ -526,8 +588,11 @@ pub(super) fn hook(name: &str) -> Option<Observe> {
                 0
             };
             let inst = with(|i| i.instance);
-            log(format!("xrGetCurrentInteractionProfile {} (engine) -> result {r}, {}", name_path(inst, v[1]),
-                        name_path(inst, prof)));
+            log(format!(
+                "xrGetCurrentInteractionProfile {} (engine) -> result {r}, {}",
+                name_path(inst, v[1]),
+                name_path(inst, prof)
+            ));
         }),
         "xrPollEvent" => Box::new(|v, r| {
             if r != 0 || v[1] == 0 {
@@ -560,8 +625,10 @@ pub(super) fn haptic(apply: Option<(i64, f32, f32)>, action: u64, path: u64, for
         (i.action(action), i.path(path))
     });
     match apply {
-        Some((d, f, amp)) => log(format!("haptic apply {a} {p}: {d} ns, {f} Hz, amplitude {amp}{}",
-                                         if forwarded { "" } else { " (answered here as a repeat)" })),
+        Some((d, f, amp)) => log(format!(
+            "haptic apply {a} {p}: {d} ns, {f} Hz, amplitude {amp}{}",
+            if forwarded { "" } else { " (answered here as a repeat)" }
+        )),
         None => log(format!("haptic stop {a} {p}")),
     }
 }
@@ -616,7 +683,10 @@ mod tests {
     fn locate_flags_and_steps() {
         let mut i = Input::default();
         let id = [0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0];
-        assert!(i.locate(9, 1, 0, 0xf, id).unwrap().contains("ORIENTATION_VALID|POSITION_VALID|ORIENTATION_TRACKED|POSITION_TRACKED"));
+        assert!(i
+            .locate(9, 1, 0, 0xf, id)
+            .unwrap()
+            .contains("ORIENTATION_VALID|POSITION_VALID|ORIENTATION_TRACKED|POSITION_TRACKED"));
         let moved = [0.0, 0.0, 0.0, 1.0, 0.003, 1.0, 0.004];
         assert_eq!(i.locate(9, 1, 0, 0xf, moved), None);
         let dropped = i.locate(9, 1, 0, 0x3, moved).unwrap();

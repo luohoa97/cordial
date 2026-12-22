@@ -35,9 +35,7 @@ use std::path::{Path, PathBuf};
 /// switch rather than a supported arrangement; it is honoured here anyway,
 /// because a switch that half the program obeys is worse than one nothing does.
 pub fn path_in(profile_dir: &Path) -> PathBuf {
-    std::env::var_os("CORDIAL_FLAGS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| profile_dir.join("flags.json"))
+    std::env::var_os("CORDIAL_FLAGS").map(PathBuf::from).unwrap_or_else(|| profile_dir.join("flags.json"))
 }
 
 /// Parse the text of a flags document into name/value pairs.
@@ -59,11 +57,9 @@ pub fn parse(text: &str) -> Result<BTreeMap<String, String>, String> {
     if text.trim().is_empty() {
         return Ok(BTreeMap::new());
     }
-    let parsed: serde_json::Value =
-        serde_json::from_str(text).map_err(|e| format!("not valid JSON: {e}"))?;
-    let obj = parsed
-        .as_object()
-        .ok_or_else(|| "the document must be a JSON object of flag names to values".to_string())?;
+    let parsed: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("not valid JSON: {e}"))?;
+    let obj =
+        parsed.as_object().ok_or_else(|| "the document must be a JSON object of flag names to values".to_string())?;
 
     let mut values = BTreeMap::new();
     for (key, value) in obj {
@@ -228,9 +224,8 @@ pub struct Imported {
 /// An entry that fails is reported in `skipped` and the others are kept.
 pub fn import(text: &str) -> Result<Imported, String> {
     let parsed: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("not valid JSON: {e}"))?;
-    let object = parsed
-        .as_object()
-        .ok_or_else(|| "the document must be a JSON object of flag names to values".to_string())?;
+    let object =
+        parsed.as_object().ok_or_else(|| "the document must be a JSON object of flag names to values".to_string())?;
 
     let (format, entries) = match object.get("fflags") {
         Some(serde_json::Value::Object(inner)) => (Format::Sober, inner),
@@ -292,10 +287,7 @@ pub fn describe_skipped(imported: &Imported) -> String {
 pub fn sober_config_candidates() -> Vec<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config"));
-    vec![
-        home.join(".var/app/org.vinegarhq.Sober/config/sober/config.json"),
-        config.join("sober/config.json"),
-    ]
+    vec![home.join(".var/app/org.vinegarhq.Sober/config/sober/config.json"), config.join("sober/config.json")]
 }
 
 /// A sentence for what an import did, for a toast or a terminal.

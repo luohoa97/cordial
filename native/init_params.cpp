@@ -27,6 +27,8 @@
 #include <jnivm.h>
 
 #include "insets.h"
+#include "host_locale.h"
+#include "cordial_log.h"
 #include <vector>
 #include <sys/statvfs.h>
 
@@ -266,9 +268,9 @@ static DeviceIdentity device_identity() {
         // in `flags.rs`: this translation unit is the one that actually
         // reaches the engine, so a value it did not understand has to be
         // visible from a run of the client alone.
-        fprintf(stderr,
-                "[cordial] CORDIAL_DEVICE_PROFILE=\"%s\" is not a device profile; using "
-                "pc-windows-11. Known: roblox-app, android-tablet, pc-windows-11, meta-quest\n",
+        cordial_logf(CORDIAL_LOG_WARN, "cordial",
+                "CORDIAL_DEVICE_PROFILE=\"%s\" is not a device profile; using "
+                "pc-windows-11. Known: roblox-app, android-tablet, pc-windows-11, meta-quest",
                 e);
         return DeviceIdentity::PcWindows11;
     }();
@@ -636,8 +638,8 @@ public:
 // declared `cordial::cordial::ui_mode_night_bits` -- a different function from
 // the `cordial::ui_mode_night_bits` defined at the bottom, and one nothing
 // anywhere defines. It never became a link error because `Configuration::Create`
-// has no callers at all and `--gc-sections` discards the reference before the
-// linker looks at it; adding a second function the same way, called from
+// had no callers then and `--gc-sections` discarded the reference before the
+// linker looked at it; adding a second function the same way, called from
 // `PlatformParams::Create`, which *is* live, is what surfaced it.
 
 /// The desktop's dark/light preference as `Configuration.uiMode` night bits.
@@ -704,15 +706,9 @@ public:
     /// the inconsistency the `kSource*`/`kToolType*` pairing in
     /// `game_activity.cpp` exists to avoid.
     ///
-    /// **This reaches nothing today, and saying so is the point.**
-    /// `Configuration::Create` below has no callers anywhere in the tree --
-    /// only `Register` does -- so no instance of this class is ever built from
-    /// it. The object the engine is actually handed at `initializeNativeCode`
-    /// is a *different* `cordial::Configuration`, the empty one in
-    /// `native/game_activity.cpp`, which has no fields at all. So this is a
-    /// hardcoded answer made honest in a builder nothing runs, not a fix; the
-    /// field it keeps consistent with is `isTouchDevice`, which is measured
-    /// being read and does reach the engine.
+    /// The engine reads this once, inside `initializeNativeCode`. Whether the
+    /// seat has reported its touchscreen by then is untested; `isTouchDevice`
+    /// is the field measured to matter.
     jint touchscreen = kTouchscreenNoTouch;
     jint keyboard = kKeyboardQwerty;
     jint keyboardHidden = kKeyboardHiddenNo;
@@ -786,44 +782,19 @@ public:
 
 /// `com.roblox.platform.util.DeviceUtils`
 ///
-/// **This is not an Android expectation Cordial fails to answer: no dex in the
-/// shipping APK declares the class.** Checked 2026-10-15 against all three dex
-/// files of 2.742.0.1059 -- neither `DeviceUtils` nor
-/// `getScreenPhysicalSizeInMillimeters` occurs in any of them. So the engine's
-/// `getViewportDisplaySize: Failed to find class 'DeviceUtils'`, logged three
-/// times on every run, healthy or not, is what a real device would log as well
-/// (INFERRED: there is nothing for it to find, and the trace has no FLog
-/// lines to compare). It is also what rules it out as the cause of the crashes
-/// in #34 and #35, which were attributed to it.
+/// The dex of 2.749.0.1427 declares the getter static, taking a `Context`, and
+/// the engine calls it three times per start. The hook here used to take no
+/// argument, so it never matched and the engine logged `Call to
+/// getScreenPhysicalSizeInMillimeters returned null` whatever the size was
+/// (issue #279).
 ///
-/// **And the engine never asks jnivm for it.** A gdb session on 2.742.0.1059
-/// that logged every call to both `FindClass` instantiations and every
-/// `GetMethodID` showed about 35 distinct class names, none of them this one,
-/// and no lookup of `getScreenPhysicalSizeInMillimeters`, though the error was
-/// logged three times in the same run. That fits registering the class never
-/// changing the log; how the failing lookup is made is not known (INFERRED
-/// that it does not go through `FindClass` at all). The earlier note here that
-/// jnivm "holds the class and the engine's FindClass does not reach it" had
-/// the right observation and a wrong picture of where the lookup is.
-///
-/// The engine's string for the method is `(Landroid/content/Context;)
-/// Landroid/graphics/Point;`, so the hook below, which takes no argument, would
-/// not match it even if the lookup were ever reached.
-///
-/// Kept, because the contract is read off the engine's own strings and costs
-/// nothing while unreachable. What must not happen is somebody reading it as
-/// working or as a gap: **the getter has never been observed to run, and
-/// nothing in the APK would run it either.**
-///
-/// **Null when the size is unknown, never a guess.** The engine has a distinct
-/// handler for `returned null`, so admitting ignorance is a state it already
-/// understands; inventing a plausible screen size would be a stub that lies,
-/// and the engine would size its UI by it. A compositor that reports no
-/// physical size for an output -- common for virtual and remote ones -- gets
-/// the null.
+/// **Null when the size is unknown, never a guess.** The engine has a handler
+/// for that. A compositor that reports no physical size for an output, common
+/// for virtual and remote ones, gets the null, and so does X11.
 class DeviceUtils : public Object {
 public:
-    static std::shared_ptr<Point> getScreenPhysicalSizeInMillimeters(ENV* env, Class*) {
+    static std::shared_ptr<Point> getScreenPhysicalSizeInMillimeters(ENV* env, Class*,
+                                                                     std::shared_ptr<Object>) {
         const int w = g_width_mm.load(std::memory_order_relaxed);
         const int h = g_height_mm.load(std::memory_order_relaxed);
         if (w <= 0 || h <= 0) {
@@ -835,8 +806,14 @@ public:
     static void Register(ENV* env) {
         env->GetClass<DeviceUtils>("com/roblox/platform/util/DeviceUtils");
         auto c = env->GetClass("com/roblox/platform/util/DeviceUtils");
+        // libjnivm derives the descriptor from the C++ signature, so `Object`
+        // is named `Context` while this is hooked and put back after, as
+        // `register_shared_preferences` does. A `Context` class of our own
+        // would bind, then throw on the activity the engine actually passes.
+        env->GetClass<Object>("android/content/Context");
         c->Hook(env, "getScreenPhysicalSizeInMillimeters",
                 &DeviceUtils::getScreenPhysicalSizeInMillimeters);
+        env->GetClass<Object>("java/lang/Object");
     }
 };
 
@@ -987,14 +964,14 @@ public:
 /// `java.util.Locale`
 ///
 /// Reached as `configuration.getLocales().get(0)`. The engine reads all four
-/// components; script and variant are legitimately empty for a plain en-US.
+/// components; script and variant are legitimately empty for a POSIX locale.
 class JavaLocale : public Object {
 public:
-    std::shared_ptr<String> getLanguage(ENV*) { return S("en"); }
-    std::shared_ptr<String> getCountry(ENV*) { return S("US"); }
+    std::shared_ptr<String> getLanguage(ENV*) { return S(host_locale().language.c_str()); }
+    std::shared_ptr<String> getCountry(ENV*) { return S(host_locale().country.c_str()); }
     std::shared_ptr<String> getScript(ENV*) { return S(""); }
     std::shared_ptr<String> getVariant(ENV*) { return S(""); }
-    std::shared_ptr<String> toString(ENV*) { return S("en_US"); }
+    std::shared_ptr<String> toString(ENV*) { return S(host_locale().tag().c_str()); }
 
     static std::shared_ptr<JavaLocale> Create(ENV* env) {
         auto p = std::make_shared<JavaLocale>();
@@ -1303,11 +1280,11 @@ class NativeHelper : public Object {
 public:
     static void onFlagsFailed(ENV*, Object*) {
         cordial_note_flags_failed();
-        fprintf(stderr,
-            "[roblox] flags: engine reported onFlagsFailed (the flag data did "
+        cordial_logf(CORDIAL_LOG_INFO, "roblox",
+            "flags: engine reported onFlagsFailed (the flag data did "
             "load, and this blocks neither startup nor the content store — "
             "what the verdict actually tests is still unknown; see "
-            "docs/analysis/flag-init.md)\n");
+            "docs/analysis/flag-init.md)");
     }
     /// The buffer is the flag cache the engine hands back for the app to keep.
     /// On Android that is where `flag_cache.dat` comes from — Sober's log writes
@@ -1321,11 +1298,11 @@ public:
     /// called. `tools/hook_descriptors.py` is what found it, and this was one of
     /// only two such hooks left in the tree.
     static void onFlagsLoaded(ENV*, Object*, std::shared_ptr<jnivm::ByteBuffer> buf) {
-        fprintf(stderr, "[roblox] flags loaded (%lld bytes)\n",
+        cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "flags loaded (%lld bytes)",
                 buf ? static_cast<long long>(buf->capacity) : -1LL);
     }
     static void onAppReady(ENV*, Object*, std::shared_ptr<String> s) {
-        fprintf(stderr, "[roblox] app ready: %s\n", s ? s->c_str() : "");
+        cordial_logf(CORDIAL_LOG_INFO, "roblox", "app ready: %s", s ? s->c_str() : "");
         if (s && std::string(s->c_str()) == "Home") cordial_note_home_ready();
     }
 
@@ -1352,11 +1329,11 @@ public:
     // question, only an announcement, and the honest response to an
     // announcement is to have received it.
     static void onExperienceStart(ENV*, Object*) {
-        fprintf(stderr, "[roblox] experience start\n");
+        cordial_logf(CORDIAL_LOG_INFO, "roblox", "experience start");
         cordial_note_experience_start();
     }
     static void onGameLoaded(ENV*, Object*, jlong place_id) {
-        fprintf(stderr, "[roblox] game loaded: place %lld\n",
+        cordial_logf(CORDIAL_LOG_INFO, "roblox", "game loaded: place %lld",
                 static_cast<long long>(place_id));
         // The same counter `gameLoadedCallback` bumps, for the join watchdog.
         // Both callbacks mean the join completed and different builds have been
@@ -1368,12 +1345,12 @@ public:
     /// counted rather than printed. A log line is a file somebody pastes into
     /// an issue.
     static void onDidLogInReceived(ENV*, Object*, std::shared_ptr<String> s) {
-        fprintf(stderr, "[roblox] logged in (%zu bytes, not shown)\n",
+        cordial_logf(CORDIAL_LOG_INFO, "roblox", "logged in (%zu bytes, not shown)",
                 s ? s->length() : 0u);
     }
     static void onScreenOrientationChanged(ENV*, Object*, jint orientation,
                                            jboolean locked) {
-        fprintf(stderr, "[roblox] orientation %d (locked: %s)\n",
+        cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "orientation %d (locked: %s)",
                 static_cast<int>(orientation), locked ? "yes" : "no");
     }
 
@@ -1396,45 +1373,45 @@ public:
     /// established**; it is answered because an unanswered callback next to the
     /// one we are investigating is a variable nobody should be leaving in.
     static void onEngineInitialized(ENV*, Object*) {
-        fprintf(stderr, "[roblox] engine initialised\n");
+        cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "engine initialised");
     }
     static void onDidLogOutReceived(ENV*, Object*) {
-        fprintf(stderr, "[roblox] logged out\n");
+        cordial_logf(CORDIAL_LOG_INFO, "roblox", "logged out");
     }
     static void onDidSwitchAccountReceived(ENV*, Object*) {
-        fprintf(stderr, "[roblox] account switched\n");
+        cordial_logf(CORDIAL_LOG_INFO, "roblox", "account switched");
     }
     static void onLuaAppDidReturn(ENV*, Object*) {
-        fprintf(stderr, "[roblox] lua app returned\n");
+        cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "lua app returned");
     }
     static void onRestartLuaApp(ENV*, Object*) {
-        fprintf(stderr, "[roblox] lua app restart requested\n");
+        cordial_logf(CORDIAL_LOG_INFO, "roblox", "lua app restart requested");
     }
     static void onScanQrCode(ENV*, Object*) {
-        fprintf(stderr, "[roblox] QR scan requested (Cordial has no camera yet)\n");
+        cordial_logf(CORDIAL_LOG_WARN, "roblox", "QR scan requested (Cordial has no camera yet)");
     }
     /// Counted, not printed, for the same reason as `onDidLogInReceived`: this
     /// carries a sign-up identifier and log files end up in issues.
     static void onDidSignUp(ENV*, Object*, std::shared_ptr<String> s) {
-        fprintf(stderr, "[roblox] signed up (%zu bytes, not shown)\n",
+        cordial_logf(CORDIAL_LOG_INFO, "roblox", "signed up (%zu bytes, not shown)",
                 s ? s->length() : 0u);
     }
     static void onGameStreamingStatusChanged(ENV*, Object*, std::shared_ptr<String> s) {
-        fprintf(stderr, "[roblox] game streaming status: %s\n", s ? s->c_str() : "");
+        cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "game streaming status: %s", s ? s->c_str() : "");
     }
     static void onScreenshotReady(ENV*, Object*, std::shared_ptr<String> s) {
-        fprintf(stderr, "[roblox] screenshot ready: %s\n", s ? s->c_str() : "");
+        cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "screenshot ready: %s", s ? s->c_str() : "");
     }
     static void onMotionEventListening(ENV*, Object*, std::shared_ptr<String> s) {
-        fprintf(stderr, "[roblox] motion event listening: %s\n", s ? s->c_str() : "");
+        cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "motion event listening: %s", s ? s->c_str() : "");
     }
     static void onExperienceStop(ENV*, Object*, jdouble seconds) {
-        fprintf(stderr, "[roblox] experience stop (%.3f s)\n",
+        cordial_logf(CORDIAL_LOG_INFO, "roblox", "experience stop (%.3f s)",
                 static_cast<double>(seconds));
     }
     static void setAppUpgradeStatus(ENV*, Object*, jint status, jint flags,
                                     std::shared_ptr<String> a, std::shared_ptr<String> b) {
-        fprintf(stderr, "[roblox] app upgrade status %d/%d %s %s\n",
+        cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "app upgrade status %d/%d %s %s",
                 static_cast<int>(status), static_cast<int>(flags),
                 a ? a->c_str() : "", b ? b->c_str() : "");
     }
@@ -1507,7 +1484,7 @@ public:
             // Reporting zero would be the lie that is suspected of causing this
             // in the first place, so say nothing is known by failing loudly in
             // the log rather than quietly claiming a full disk.
-            fprintf(stderr, "[roblox] getAllocatableBytes: statvfs failed\n");
+            cordial_logf(CORDIAL_LOG_WARN, "disk", "getAllocatableBytes: statvfs failed");
             return 0;
         }
         auto bytes = static_cast<jlong>(vfs.f_bavail) * static_cast<jlong>(vfs.f_frsize);
@@ -1580,7 +1557,7 @@ public:
     }
 };
 
-/// `CORDIAL_TRACE_PARAM_READS=1`: name each `PlatformParams` and `DeviceParams`
+/// `CORDIAL_LOG=param_reads=trace`: name each `PlatformParams` and `DeviceParams`
 /// field the engine actually reads off Cordial's own object.
 ///
 /// This exists to settle a premise the whole "Roblox thinks you're mobile" line
@@ -1604,12 +1581,12 @@ public:
 /// ordinary client keeps the plain field hooks it has always had and the probe
 /// cannot change what it is measuring.
 static bool trace_param_reads() {
-    static const bool on = getenv("CORDIAL_TRACE_PARAM_READS") != nullptr;
+    static const bool on = cordial_log_enabled(CORDIAL_LOG_TRACE, "param_reads");
     return on;
 }
 
-static void note_param_read(const char* klass, const char* field) {
-    fprintf(stderr, "[cordial] param read: %s.%s\n", klass, field);
+static void note_param_read(const char* klass, const char* field, const char* value = "") {
+    cordial_logf(CORDIAL_LOG_TRACE, "param_reads", "%s.%s%s%s", klass, field, *value ? " = " : "", value);
 }
 
 /// `com.roblox.engine.jni.model.DeviceParams`
@@ -1633,7 +1610,7 @@ public:
         auto p = std::make_shared<DeviceParams>();
         p->appBuildVariant = S("release");
         p->appVersion = S("");
-        p->country = S("US");
+        p->country = S(host_locale().country.c_str());
         p->deviceName = S("Cordial");
         p->deviceSku = S("cordial");
         p->manufacturer = S("Cordial");
@@ -1693,8 +1670,14 @@ public:
                 note_param_read("DeviceParams", "osVersion");
                 return o ? static_cast<DeviceParams*>(o)->osVersion : nullptr;
             });
+            c->HookInstanceGetterFunction(env, "country",
+                                          [](Object* o) -> std::shared_ptr<String> {
+                auto value = o ? static_cast<DeviceParams*>(o)->country : nullptr;
+                note_param_read("DeviceParams", "country", value ? value->c_str() : "null");
+                return value;
+            });
 #define F(name) c->HookInstance(env, #name, &DeviceParams::name)
-            F(appBuildVariant); F(appVersion); F(country); F(deviceSku);
+            F(appBuildVariant); F(appVersion); F(deviceSku);
             F(displayResolution); F(manufacturer); F(networkType);
             F(socModel); F(testDeviceName); F(cpu64Bit); F(isChrome); F(isLowRamDevice);
             F(deviceTotalMemoryMB); F(displayPhysicalWidthPixels); F(displayPhysicalHeightPixels);
@@ -1770,9 +1753,9 @@ public:
                 if (parsed > 0.0f && parsed <= 8.0f) {
                     scale = parsed;
                 } else {
-                    fprintf(stderr,
-                            "[android] CORDIAL_DPI_SCALE=%s is not a scale between 0 and 8;"
-                            " using 1.0\n", v);
+                    cordial_logf(CORDIAL_LOG_WARN, "display",
+                            "CORDIAL_DPI_SCALE=%s is not a scale between 0 and 8;"
+                            " using 1.0", v);
                 }
             }
             p->dpiScale = scale;
@@ -1850,6 +1833,9 @@ public:
     jboolean get_isTablet(ENV*) { return isTablet; }
     jboolean get_isVrDevice(ENV*) { return isVrDevice; }
     std::shared_ptr<AndroidActivity> get_vrContext(ENV*) { return vrContext; }
+    /// What a pioneer place is, nothing here knows. Zero is "no place", and
+    /// what an unanswered call already returned.
+    jlong get_pioneerPlaceId(ENV*) { return 0; }
 
     static std::shared_ptr<InitParams> Create(ENV* env, const char* assets, int width, int height) {
         auto p = std::make_shared<InitParams>();
@@ -1874,8 +1860,8 @@ public:
         // be seen to agree; `CORDIAL_PLATFORM_NAME` shows up here too.
         const char* platform_name();  // native/android_classes.cpp
         std::string ua = build_user_agent();
-        fprintf(stderr,
-                "[cordial] device identity: %s (isTablet=%s, platform=%s, User-Agent: %s)\n",
+        cordial_logf(CORDIAL_LOG_INFO, "startup",
+                "device identity: %s (isTablet=%s, platform=%s, User-Agent: %s)",
                 device_identity_label(),
                 device_identity() == DeviceIdentity::AndroidTablet ? "true" : "false",
                 platform_name(), ua.c_str());
@@ -1930,7 +1916,7 @@ public:
         // uses whichever the generated class provided.
 #define G(name) c->HookInstanceFunction(env, #name, &InitParams::get_##name)
         G(baseURL); G(buildVariant); G(userAgent); G(deviceParams); G(platformParams);
-        G(isPotato); G(isTablet); G(isVrDevice); G(vrContext);
+        G(isPotato); G(isTablet); G(isVrDevice); G(vrContext); G(pioneerPlaceId);
 #undef G
     }
 };
@@ -1994,7 +1980,7 @@ public:
         p->appUserId = identity_user_id();
         p->isUnder13 = identity_is_under13();
         p->membershipType = identity_membership_type();
-        fprintf(stderr, "[cordial] app start as %s\n",
+        cordial_logf(CORDIAL_LOG_INFO, "startup", "app start as %s",
                 identity_known() ? "a signed-in user" : "nobody signed in");
         p->vrContext = AndroidActivity::Create(env);
         to_jni(env, p);
@@ -2067,7 +2053,7 @@ public:
     jint joinRequestType = 0;
     jboolean isUnder13 = false;
 
-#define READ(name) fprintf(stderr, "[cordial] StartGameParams read: %s\n", #name)
+#define READ(name) cordial_logf(CORDIAL_LOG_DEBUG, "startup", "StartGameParams read: %s", #name)
     std::shared_ptr<String> get_accessCode(ENV*) { READ(accessCode); return accessCode; }
     std::shared_ptr<String> get_callId(ENV*) { READ(callId); return callId; }
     std::shared_ptr<String> get_eventId(ENV*) { READ(eventId); return eventId; }
@@ -2185,6 +2171,10 @@ static void hook_activity_resources(ENV* env, const char* klass) {
     }
 }
 
+std::shared_ptr<Object> make_configuration(ENV* env) {
+    return Configuration::Create(env, g_width, g_height);
+}
+
 void register_init_params_classes(ENV* env) {
     JavaLocale::Register(env);
     LocaleList::Register(env);
@@ -2206,8 +2196,6 @@ void register_init_params_classes(ENV* env) {
     DeviceUtils::Register(env);
     WindowInsetsCompatType::Register(env);
     AndroidActivity::Register(env);
-    // These classes are registered by register_game_activity_classes, which runs
-    // first; only the descriptor-correct hook belongs here.
     if (auto cfg = env->GetClass("android/content/res/Configuration")) {
         cfg->HookInstanceFunction(env, "getLocales", &configuration_get_locales);
     }
@@ -2856,8 +2844,8 @@ extern "C" void cordial_set_touchscreen_present(int present) {
 // against a mangled `U cordial::...` at the call site. That is the second half
 // of the same latent link failure the declarations near `Configuration`
 // describe -- `ui_mode_night_bits` has had it since it was written and only
-// escaped notice because its one caller is dead code that `--gc-sections`
-// throws away. The linkage specification is the smallest honest fix; splitting
+// escaped notice because its one caller was dead code that `--gc-sections`
+// threw away. The linkage specification is the smallest honest fix; splitting
 // the surrounding block would move a dozen unrelated entry points.
 extern "C++" {
 namespace cordial {
@@ -2870,10 +2858,9 @@ bool host_has_touchscreen() {
     // got as far as looking" are different runs and both report false.
     static std::once_flag said;
     std::call_once(said, [reported] {
-        printf("[android] host touchscreen: %s (%s)\n", reported > 0 ? "yes" : "no",
+        cordial_logf(CORDIAL_LOG_INFO, "input", "host touchscreen: %s (%s)", reported > 0 ? "yes" : "no",
                reported < 0 ? "no display backend reported a seat"
                             : "reported by the display backend");
-        fflush(stdout);
     });
     return reported > 0;
 }
@@ -2886,6 +2873,17 @@ jint ui_mode_night_bits() {
 }
 } // namespace cordial
 } // extern "C++"
+
+/// `AConfiguration`'s half of the host locale: two bytes each, not terminated,
+/// and zero for "not set", which is also where a three-letter language goes.
+/// `name` is a locale to parse instead of the host's, for the test.
+extern "C" void cordial_host_locale(const char* name, char language[2], char country[2]) {
+    const cordial::HostLocale l = name ? cordial::parse_locale(name) : cordial::host_locale();
+    memset(language, 0, 2);
+    memset(country, 0, 2);
+    if (l.language.size() == 2) memcpy(language, l.language.data(), 2);
+    if (l.country.size() == 2) memcpy(country, l.country.data(), 2);
+}
 
 extern "C" void cordial_set_display_size(int width, int height) {
     if (width > 0 && height > 0) {

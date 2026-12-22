@@ -13,15 +13,11 @@ fn matching_browser_account_never_maps_profile_picker() {
     }
     // When the browser join resolves and invokes the existing launch action.
     let task = shell
-        .queue_with_lookup(
-            "roblox-player:1+launchmode:play+gameinfo:FAKE+placelauncherurl:x".into(),
-            |_| Some("browser-account".into()),
-        )
+        .queue_with_lookup("roblox-player:1+launchmode:play+gameinfo:FAKE+placelauncherurl:x".into(), |_| {
+            Some("browser-account".into())
+        })
         .unwrap();
-    assert!(
-        !shell.window.is_visible(),
-        "lookup must not reveal the picker"
-    );
+    assert!(!shell.window.is_visible(), "lookup must not reveal the picker");
     glib::MainContext::default().block_on(task).unwrap();
     // Then a player is launched without ever mapping the picker.
     assert_eq!(launches.get(), 1);
@@ -37,10 +33,7 @@ fn unmatched_browser_account_reveals_manual_picker() {
     let (shell, launches, _root) = super::tests::fallback_shell();
     // When lookup completes without a match.
     let task = shell
-        .queue_with_lookup(
-            "roblox-player:1+launchmode:play+gameinfo:FAKE+placelauncherurl:x".into(),
-            |_| None,
-        )
+        .queue_with_lookup("roblox-player:1+launchmode:play+gameinfo:FAKE+placelauncherurl:x".into(), |_| None)
         .unwrap();
     assert!(!shell.window.is_visible());
     glib::MainContext::default().block_on(task).unwrap();
@@ -80,15 +73,11 @@ fn failed_hidden_launch_reveals_recovery_ui() {
     shell.config.borrow_mut().roblox.apk = Some(root.path().join("missing.apk"));
     let toasts = adw::ToastOverlay::new();
     // When the real launch path refuses that installation before spawning.
-    super::super::launch_now(
-        &shell.window.clone().upcast(),
-        &toasts,
-        &shell.config,
-        &shell.join,
-    );
+    super::super::launch_now(&shell.window.clone().upcast(), &toasts, &shell.config, &shell.join);
     // Then the recovery dialog has a visible parent.
     assert!(shell.window.is_visible());
     assert_eq!(launches.get(), 0);
+    super::super::browser_lifecycle_tests::draw_windows();
     shell.window.close();
 }
 
@@ -146,10 +135,10 @@ fn hidden_application_stays_alive_until_browser_launch_dispatch() {
             });
             actions.add_action(&launch);
             shell.window.insert_action_group("win", Some(&actions));
-            let _task = shell.queue_with_lookup(
-                "roblox-player:1+launchmode:play+gameinfo:FAKE+placelauncherurl:x".into(),
-                |_| Some("browser-account".into()),
-            );
+            let _task = shell
+                .queue_with_lookup("roblox-player:1+launchmode:play+gameinfo:FAKE+placelauncherurl:x".into(), |_| {
+                    Some("browser-account".into())
+                });
         });
     }
     let timed_out = Rc::new(Cell::new(false));
@@ -188,10 +177,9 @@ fn closing_visible_picker_cancels_pending_browser_launch() {
     let shell = super::super::build(&app, config, Rc::new(root.path().join("shell.json")), false);
     shell.present();
     let task = shell
-        .queue_with_lookup(
-            "roblox-player:1+launchmode:play+gameinfo:FAKE+placelauncherurl:x".into(),
-            |_| Some("browser-account".into()),
-        )
+        .queue_with_lookup("roblox-player:1+launchmode:play+gameinfo:FAKE+placelauncherurl:x".into(), |_| {
+            Some("browser-account".into())
+        })
         .unwrap();
     // When the user closes the picker before lookup completion.
     shell.window.close();

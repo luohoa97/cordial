@@ -10,7 +10,9 @@ use cordial_protocol::conformance::{
     RuntimeOpts,
 };
 use cordial_protocol::msg::{self, caps, names, ClientIdent, Hello, HelloReply, RuntimeIdent};
-use cordial_protocol::{decode_line, encode_line, Code, DecodeError, Frame, LineReader, Negotiated, Next, Protocol, Reply};
+use cordial_protocol::{
+    decode_line, encode_line, Code, DecodeError, Frame, LineReader, Negotiated, Next, Protocol, Reply, MAX_LINE,
+};
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -126,7 +128,11 @@ impl Runtime {
                             let answer = HelloReply {
                                 protocol: Protocol::CURRENT,
                                 runtime: RuntimeIdent { id: self.id.clone(), version: "0.1".into() },
-                                client: ClientIdent { name: "Reference".into(), version: "1".into(), build: "1".into() },
+                                client: ClientIdent {
+                                    name: "Reference".into(),
+                                    version: "1".into(),
+                                    build: "1".into(),
+                                },
                                 caps: [caps::LIFECYCLE, caps::SETTINGS, caps::STATE, caps::EVENTS_CORE]
                                     .iter()
                                     .chain(self.flaws.offers_diagnostics.then_some(&caps::DIAGNOSTICS))
@@ -137,24 +143,37 @@ impl Runtime {
                             let old = self.controller.lock().unwrap().replace((mine.clone(), writer.clone()));
                             if let Some((flag, old_writer)) = old {
                                 if !self.flaws.silent_supersede {
-                                    let bye = Frame::Event(msg::event(names::BYE, self.n.fetch_add(1, Ordering::SeqCst), &msg::Bye { reason: "superseded".into() }));
+                                    let bye = Frame::Event(msg::event(
+                                        names::BYE,
+                                        self.n.fetch_add(1, Ordering::SeqCst),
+                                        &msg::Bye { reason: "superseded".into() },
+                                    ));
                                     let _ = old_writer.lock().unwrap().write_all(encode_line(&bye).as_bytes());
                                 }
                                 flag.store(true, Ordering::SeqCst);
-                            }
-                            if !send(&Frame::Reply(msg::reply_ok(req.id, &answer))) {
-                                return;
                             }
                             let (n1, n2) = if self.flaws.repeats_counters {
                                 (1, 1)
                             } else {
                                 (self.n.fetch_add(1, Ordering::SeqCst), self.n.fetch_add(1, Ordering::SeqCst))
                             };
-                            let events = [
-                                Frame::Event(msg::event(names::ENGINE_VERSION, n1, &msg::EngineVersion { version: "1".into() })),
+                            // One write, numbered before it. Sent one at a time,
+                            // the next controller could say hello on seeing the
+                            // reply, and its `bye` could take a number before
+                            // these events and reach the wire after them.
+                            let greeting: String = [
+                                Frame::Reply(msg::reply_ok(req.id, &answer)),
+                                Frame::Event(msg::event(
+                                    names::ENGINE_VERSION,
+                                    n1,
+                                    &msg::EngineVersion { version: "1".into() },
+                                )),
                                 Frame::Event(msg::event(names::GAME_LEFT, n2, &msg::GameLeft { at: 5 })),
-                            ];
-                            if !events.iter().all(&send) {
+                            ]
+                            .iter()
+                            .map(encode_line)
+                            .collect();
+                            if writer.lock().unwrap().write_all(greeting.as_bytes()).is_err() {
                                 return;
                             }
                             continue;
@@ -238,6 +257,36 @@ fn a_runtime_that_survives_garbage_by_ignoring_it_is_caught() {
     assert!(failed(&report, "over 64 KiB closes the connection"), "{report}");
 }
 
+/// Delivers an over-length line and then reports a broken pipe, which is what
+/// the harness sees when the peer closes while it is still writing.
+struct ClosesMidLine(Box<dyn Write + Send>);
+
+impl Write for ClosesMidLine {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        let n = self.0.write(data)?;
+        if data.len() > MAX_LINE {
+            Err(io::ErrorKind::BrokenPipe.into())
+        } else {
+            Ok(n)
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
+
+#[test]
+fn a_close_before_the_whole_line_is_written_counts_as_a_close() {
+    for tolerates_garbage in [false, true] {
+        let rt = Runtime::new("org.example.reference", Flaws { tolerates_garbage, ..Flaws::default() });
+        let mut connect = rt.connector();
+        let mut connect = || connect().map(|l| Link::new(l.reader, ClosesMidLine(l.writer)));
+        let report = run_against_runtime(&mut connect, &opts());
+        assert_eq!(failed(&report, "over 64 KiB closes the connection"), tolerates_garbage, "{report}");
+    }
+}
+
 #[test]
 fn a_runtime_that_answers_before_the_handshake_is_caught() {
     let report = run_runtime(Flaws { skips_not_ready: true, ..Flaws::default() }, opts());
@@ -266,8 +315,12 @@ fn a_runtime_that_fails_a_message_for_an_unknown_key_is_caught() {
 fn diagnostics_are_checked_when_offered_and_bounded() {
     let good = run_runtime(Flaws { offers_diagnostics: true, ..Flaws::default() }, opts());
     assert!(good.ok(), "{good}");
-    assert!(good.cases.iter().any(|c| c.name.contains("diagnostics.get is bounded") && c.outcome == Outcome::Pass), "{good}");
-    let bad = run_runtime(Flaws { offers_diagnostics: true, too_many_diagnostic_lines: true, ..Flaws::default() }, opts());
+    assert!(
+        good.cases.iter().any(|c| c.name.contains("diagnostics.get is bounded") && c.outcome == Outcome::Pass),
+        "{good}"
+    );
+    let bad =
+        run_runtime(Flaws { offers_diagnostics: true, too_many_diagnostic_lines: true, ..Flaws::default() }, opts());
     assert!(failed(&bad, "diagnostics.get is bounded"), "{bad}");
 }
 
@@ -278,10 +331,7 @@ fn a_capability_the_runtime_did_not_offer_is_skipped_not_failed() {
     let report = run_runtime(Flaws::default(), opts());
     assert!(!report.cases.iter().any(|c| c.name.contains("flags")), "{report}");
     // ... while a read-only verb it did not enable is probed, and refused.
-    assert!(
-        report.cases.iter().any(|c| c.name.contains("did not enable") && c.outcome == Outcome::Pass),
-        "{report}"
-    );
+    assert!(report.cases.iter().any(|c| c.name.contains("did not enable") && c.outcome == Outcome::Pass), "{report}");
 }
 
 #[test]
@@ -332,8 +382,15 @@ struct LauncherFlaws {
 fn launcher_session(link: Link, manifest_id: &str, flaws: LauncherFlaws) {
     let mut writer = link.writer;
     let mut lines = LineReader::new(link.reader);
-    let ours: std::collections::BTreeMap<String, u32> = [(caps::LIFECYCLE, 1), (caps::SETTINGS, 1)].iter().map(|(n, v)| (n.to_string(), *v)).collect();
-    let hello = Hello { protocol: Protocol::CURRENT, cordial: "test".into(), session: "ab12cd34".into(), caps: ours.clone(), reattach: false };
+    let ours: std::collections::BTreeMap<String, u32> =
+        [(caps::LIFECYCLE, 1), (caps::SETTINGS, 1)].iter().map(|(n, v)| (n.to_string(), *v)).collect();
+    let hello = Hello {
+        protocol: Protocol::CURRENT,
+        cordial: "test".into(),
+        session: "ab12cd34".into(),
+        caps: ours.clone(),
+        reattach: false,
+    };
     let first = Frame::Request(msg::request(1, names::HELLO, &hello));
     if writer.write_all(encode_line(&first).as_bytes()).is_err() {
         return;
@@ -375,7 +432,9 @@ fn launcher_session(link: Link, manifest_id: &str, flaws: LauncherFlaws) {
                     return;
                 }
                 if n.caps.contains_key(caps::SETTINGS) {
-                    let set = msg::SettingsSet::new(vec![cordial_protocol::Update::Throttle(cordial_protocol::settings::Throttle::Off)]);
+                    let set = msg::SettingsSet::new(vec![cordial_protocol::Update::Throttle(
+                        cordial_protocol::settings::Throttle::Off,
+                    )]);
                     let req = Frame::Request(cordial_protocol::Request::new(2, names::SETTINGS_SET, set.to_payload()));
                     if writer.write_all(encode_line(&req).as_bytes()).is_err() {
                         return;
@@ -383,10 +442,8 @@ fn launcher_session(link: Link, manifest_id: &str, flaws: LauncherFlaws) {
                 }
                 live = Some(n);
             }
-            Frame::Event(e) => {
-                if msg::check(msg::Kind::Event, &e.ev, &e.p).is_err() && flaws.closes_on_range_errors {
-                    return;
-                }
+            Frame::Event(e) if msg::check(msg::Kind::Event, &e.ev, &e.p).is_err() && flaws.closes_on_range_errors => {
+                return;
             }
             _ => {}
         }

@@ -18,6 +18,7 @@
 //
 //     clang++ -std=c++20 -O1 -DCORDIAL_HAVE_PULSE=1 -I native \
 //       native/pulse_backend_probe.cpp native/pulse_backend.cpp -ldl -o /tmp/pulse-probe
+#include "cordial_log_probe.h"
 #include "pipewire_backend.h"
 #include <cmath>
 #include <cstdio>

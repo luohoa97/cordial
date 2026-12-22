@@ -64,8 +64,7 @@ const MAX_BODY: u64 = 8 * 1024 * 1024;
 pub fn get_text(url: &str) -> Result<String, Unreachable> {
     let host = url_policy::host_of(url)?;
     let agent = url_policy::agent(CONNECT, TIMEOUT);
-    let (final_url, mut response) =
-        url_policy::walk(&agent, url, &url_policy::Allowed::exactly(host), &[])?;
+    let (final_url, mut response) = url_policy::walk(&agent, url, &url_policy::Allowed::exactly(host), &[])?;
 
     let status = response.status().as_u16();
     let body = response
@@ -92,8 +91,7 @@ pub fn get_text(url: &str) -> Result<String, Unreachable> {
 pub fn get_bytes(url: &str) -> Result<Vec<u8>, Unreachable> {
     let host = url_policy::host_of(url)?;
     let agent = url_policy::agent(CONNECT, TIMEOUT);
-    let (final_url, mut response) =
-        url_policy::walk(&agent, url, &url_policy::Allowed::exactly(host), &[])?;
+    let (final_url, mut response) = url_policy::walk(&agent, url, &url_policy::Allowed::exactly(host), &[])?;
 
     let status = response.status().as_u16();
     if !(200..300).contains(&status) {
@@ -123,6 +121,5 @@ pub fn get_bytes(url: &str) -> Result<Vec<u8>, Unreachable> {
 /// into a transport error would do exactly that.
 pub fn get_json(url: &str) -> Result<serde_json::Value, Unreachable> {
     let body = get_text(url)?;
-    serde_json::from_str(&body)
-        .map_err(|e| Unreachable::Malformed { url: url.to_string(), why: e.to_string() })
+    serde_json::from_str(&body).map_err(|e| Unreachable::Malformed { url: url.to_string(), why: e.to_string() })
 }

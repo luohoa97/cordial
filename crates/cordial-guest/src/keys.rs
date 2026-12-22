@@ -67,9 +67,8 @@ const DESTRUCTOR_ROUNDS: usize = 4;
 /// 3:  .quad key_map
 /// ```
 const GETSPECIFIC: [u32; 20] = [
-    0x52010009, 0x7102013f, 0x540001c2, 0x580001eb, 0x8b09116b, 0xf940016c, 0xd53bd04a, 0x9102014a,
-    0x8b09114a, 0x360000cc, 0xf940014d, 0xeb0d019f, 0x54000061, 0xf9400540, 0xd65f03c0, 0xf900055f,
-    0xd2800000, 0xd65f03c0, 0, 0,
+    0x52010009, 0x7102013f, 0x540001c2, 0x580001eb, 0x8b09116b, 0xf940016c, 0xd53bd04a, 0x9102014a, 0x8b09114a,
+    0x360000cc, 0xf940014d, 0xeb0d019f, 0x54000061, 0xf9400540, 0xd65f03c0, 0xf900055f, 0xd2800000, 0xd65f03c0, 0, 0,
 ];
 const GETSPECIFIC_LITERAL: usize = 18;
 
@@ -95,8 +94,8 @@ const GETSPECIFIC_LITERAL: usize = 18;
 /// 3:  .quad key_map
 /// ```
 const SETSPECIFIC: [u32; 18] = [
-    0x52010009, 0x7102013f, 0x54000162, 0x580001ab, 0x8b09116b, 0xf940016c, 0x360000ec, 0xd53bd04a,
-    0x9102014a, 0x8b09114a, 0xa900054c, 0x52800000, 0xd65f03c0, 0x528002c0, 0xd65f03c0, 0xd503201f, 0, 0,
+    0x52010009, 0x7102013f, 0x54000162, 0x580001ab, 0x8b09116b, 0xf940016c, 0x360000ec, 0xd53bd04a, 0x9102014a,
+    0x8b09114a, 0xa900054c, 0x52800000, 0xd65f03c0, 0x528002c0, 0xd65f03c0, 0xd503201f, 0, 0,
 ];
 const SETSPECIFIC_LITERAL: usize = 16;
 
@@ -131,8 +130,10 @@ impl Runtime {
     /// any import.
     pub fn key_functions(&self) -> (u64, u64) {
         let m = self.keys.addr();
-        (self.register_code("pthread_getspecific", &with_literal(GETSPECIFIC, GETSPECIFIC_LITERAL, m)),
-         self.register_code("pthread_setspecific", &with_literal(SETSPECIFIC, SETSPECIFIC_LITERAL, m)))
+        (
+            self.register_code("pthread_getspecific", &with_literal(GETSPECIFIC, GETSPECIFIC_LITERAL, m)),
+            self.register_code("pthread_setspecific", &with_literal(SETSPECIFIC, SETSPECIFIC_LITERAL, m)),
+        )
     }
 
     /// `pthread_key_create`: the key, or EAGAIN once all `KEYS` are in use.
@@ -180,7 +181,11 @@ impl Runtime {
             let (s, d) = unsafe {
                 (tls.add(KEY_DATA_WORD + 2 * i).read_volatile(), tls.add(KEY_DATA_WORD + 2 * i + 1).read_volatile())
             };
-            if seq & 1 == 1 && s == seq { d } else { 0 }
+            if seq & 1 == 1 && s == seq {
+                d
+            } else {
+                0
+            }
         })
     }
 }
@@ -199,7 +204,11 @@ pub fn key_clean_all(rt: &Arc<Runtime>) -> Result<(), Fault> {
             let data = with_thread_tls(rt, |tls| unsafe {
                 let s = tls.add(KEY_DATA_WORD + 2 * i);
                 let d = s.add(1);
-                (s.read_volatile() == seq).then(|| d.read_volatile()).unwrap_or(0)
+                if s.read_volatile() == seq {
+                    d.read_volatile()
+                } else {
+                    0
+                }
             });
             if data.unwrap_or(0) == 0 {
                 continue;

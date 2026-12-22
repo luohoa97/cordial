@@ -227,10 +227,7 @@ impl Checked {
 /// It takes no config path, unlike everything else in the shell that opens a
 /// window: nothing this button leads to writes a setting any more. The APK
 /// picker it used to carry is on the Roblox page in Settings and nowhere else.
-pub fn header_button(
-    parent: &impl IsA<gtk::Window>,
-    config: Rc<RefCell<ShellConfig>>,
-) -> gtk::Button {
+pub fn header_button(parent: &impl IsA<gtk::Window>, config: Rc<RefCell<ShellConfig>>) -> gtk::Button {
     let parent = parent.as_ref().clone();
     let button = gtk::Button::from_icon_name(PACKAGE_ICON);
     let last: Rc<RefCell<Option<Checked>>> = Rc::new(RefCell::new(None));
@@ -313,8 +310,9 @@ pub fn header_button(
                                 installing.set(false);
                                 match outcome {
                                     Ok(version) => {
-                                        println!(
-                                            "[update] installed Roblox {version} in the background"
+                                        tracing::info!(
+                                            target: "update",
+                                            "installed Roblox {version} in the background"
                                         );
                                         // The badge has to go out, for the
                                         // same reason it does after the
@@ -328,8 +326,9 @@ pub fn header_button(
                                         dress(&button, &last.borrow(), automatic);
                                     }
                                     Err(why) => {
-                                        println!(
-                                            "[update] a background update did not install: {why}"
+                                        tracing::warn!(
+                                            target: "update",
+                                            "a background update did not install: {why}"
                                         );
                                         // The bar has to give the icon back
                                         // on this path too, or it sits there
@@ -340,8 +339,9 @@ pub fn header_button(
                             },
                         );
                     }
-                    Plan::CheckAndAsk { why } => println!(
-                        "[update] a newer Roblox build has been published; not downloading: {}",
+                    Plan::CheckAndAsk { why } => tracing::info!(
+                        target: "update",
+                        "a newer Roblox build has been published; not downloading: {}",
                         why.unwrap_or_else(|| "Auto update is Ask".into())
                     ),
                     Plan::DoNotCheck => {}
@@ -394,13 +394,9 @@ pub fn header_button(
 /// two shapes depending on a setting elsewhere.
 fn dressing(last: &Option<Checked>, automatic: Automatic) -> (&'static str, &'static str, bool) {
     match last {
-        Some(checked) if checked.update_available() => {
-            (UPDATE_ICON, "Roblox has published a newer build", true)
-        }
+        Some(checked) if checked.update_available() => (UPDATE_ICON, "Roblox has published a newer build", true),
         Some(_) => (PACKAGE_ICON, "Roblox build", false),
-        None if automatic == Automatic::Manual => {
-            (PACKAGE_ICON, "Check for a Roblox update", false)
-        }
+        None if automatic == Automatic::Manual => (PACKAGE_ICON, "Check for a Roblox update", false),
         None => (PACKAGE_ICON, "Roblox build", false),
     }
 }
@@ -492,7 +488,7 @@ fn dress(button: &gtk::Button, last: &Option<Checked>, automatic: Automatic) {
 fn short_reason(why: &str) -> String {
     if let Some(at) = why.find("HTTP ") {
         let tail = &why[at..];
-        let end = tail.find(|c: char| c == ':' || c == '\n').unwrap_or(tail.len());
+        let end = tail.find([':', '\n']).unwrap_or(tail.len());
         return tail[..end].trim().to_string();
     }
     // No status in it -- a DNS failure, a timeout. Take the first line and
@@ -556,12 +552,11 @@ fn check(then: impl Fn(Checked) + 'static) {
                     // message: the entries below did arrive, and are shown.
                     // This says only that the label this window looked for
                     // was not the one Roblox's navigation used.
-                    entries_why =
-                        Some(format!("Showing the newest notes listed, week of {date}."));
+                    entries_why = Some(format!("Showing the newest notes listed, week of {date}."));
                     Some(entries)
                 }
                 Err(why) => {
-                    println!("[update] the release-notes page did not answer: {why}");
+                    tracing::warn!(target: "update", "the release-notes page did not answer: {why}");
                     entries_why = Some(format!(
                         "Changelog unavailable: Roblox's release notes ({}).",
                         short_reason(&why.to_string())
@@ -644,10 +639,7 @@ pub(crate) fn on_worker_reporting<T: Send + 'static, P: Send + 'static>(
     });
 }
 
-fn on_worker<T: Send + 'static>(
-    work: impl FnOnce() -> T + Send + 'static,
-    then: impl Fn(T) + 'static,
-) {
+pub(crate) fn on_worker<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static, then: impl Fn(T) + 'static) {
     let (tx, rx) = mpsc::channel::<T>();
     std::thread::spawn(move || {
         // The window may already be closed; nobody is owed this answer.
@@ -749,12 +741,7 @@ pub fn present(
     // `title-2` rather than `title-1`: at this window's width a full release
     // heading on one line is most of the card, and the larger size wrapped it
     // across two before the notes had said anything.
-    let notes_title = gtk::Label::builder()
-        .xalign(0.0)
-        .wrap(true)
-        .css_classes(["title-2"])
-        .label("Fetching…")
-        .build();
+    let notes_title = gtk::Label::builder().xalign(0.0).wrap(true).css_classes(["title-2"]).label("Fetching…").build();
 
     // Selectable so a line can be quoted into an issue without a screenshot,
     // and the full text rather than the eight lines a row used to allow.
@@ -836,11 +823,7 @@ pub fn present(
     // cannot be dropped: without it a window showing only a changelog and a
     // button implies "up to date", which is the one thing this check is unable
     // to establish for the Android build.
-    let status_line = gtk::Label::builder()
-        .xalign(0.0)
-        .wrap(true)
-        .css_classes(["dim-label", "caption"])
-        .build();
+    let status_line = gtk::Label::builder().xalign(0.0).wrap(true).css_classes(["dim-label", "caption"]).build();
 
     let footer = gtk::Box::new(gtk::Orientation::Vertical, 12);
     footer.set_margin_top(12);
@@ -868,6 +851,7 @@ pub fn present(
         // screen before the scrollbar takes over.
         .default_height(660)
         .build();
+    cordial_shell::host_window::disable_gtk_inspector(&window);
 
     // **A banner rather than an accent-filled header button.** The interface
     // guidelines reserve `.suggested-action` for the primary affirmative
@@ -1154,18 +1138,19 @@ pub fn present(
                 {
                     let cancel = cancel.clone();
                     move |report: &dyn Fn(cordial_update::provider::Progress)| {
-                    // `Newest`. The mirror is the only source now (ADR-054), so
-                    // this and `Any` ask the same question; it is spelled for
-                    // what the button means. Sober's copy used to win under
-                    // `Any` and an Update press then reinstalled the build
-                    // already in use -- that is gone with the source.
-                    cordial_update::provider::update_store(
-                    &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions()),
-                    &cancel,
-                    &mut |p| report(p),
-                )
+                        // `Newest`. The mirror is the only source now (ADR-054), so
+                        // this and `Any` ask the same question; it is spelled for
+                        // what the button means. Sober's copy used to win under
+                        // `Any` and an Update press then reinstalled the build
+                        // already in use -- that is gone with the source.
+                        cordial_update::provider::update_store(
+                            &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions()),
+                            &cancel,
+                            &mut |p| report(p),
+                        )
                         .map_err(|e| e.to_string())
-                }},
+                    }
+                },
                 {
                     let header = button_for_badge.clone();
                     move |step| {
@@ -1188,53 +1173,54 @@ pub fn present(
                     }
                     button.set_sensitive(true);
                     match outcome {
-                    Ok(version) => {
-                        finishing.finish(&version);
-                        // **The badge is cleared here and nowhere else.**
-                        // Nothing else re-runs the comparison: `last` holds the
-                        // answer from a check that ran before this download
-                        // existed, so without this the header button keeps its
-                        // arrow and its accent for the rest of the session --
-                        // still pointing at an update the user has just
-                        // installed. Local and free: no request, just the
-                        // version now on disk.
-                        if let Some(checked) = done_last.borrow_mut().as_mut() {
-                            checked.reread_installed();
+                        Ok(version) => {
+                            finishing.finish(&version);
+                            // **The badge is cleared here and nowhere else.**
+                            // Nothing else re-runs the comparison: `last` holds the
+                            // answer from a check that ran before this download
+                            // existed, so without this the header button keeps its
+                            // arrow and its accent for the rest of the session --
+                            // still pointing at an update the user has just
+                            // installed. Local and free: no request, just the
+                            // version now on disk.
+                            if let Some(checked) = done_last.borrow_mut().as_mut() {
+                                checked.reread_installed();
+                            }
+                            dress(&done_button, &done_last.borrow(), automatic);
+                            // **And this window, not only the header button.**
+                            // `paint` is the one place that turns a `Checked` into
+                            // what is on screen, so a refresh that skips it leaves
+                            // the installed-build line reading the version that was
+                            // there before the download -- the update visibly
+                            // succeeds and the window goes on insisting nothing has
+                            // changed. Reported exactly that way: Cordial does not
+                            // get the memo the APK was updated.
+                            done_paint(&done_last.borrow());
                         }
-                        dress(&done_button, &done_last.borrow(), automatic);
-                        // **And this window, not only the header button.**
-                        // `paint` is the one place that turns a `Checked` into
-                        // what is on screen, so a refresh that skips it leaves
-                        // the installed-build line reading the version that was
-                        // there before the download -- the update visibly
-                        // succeeds and the window goes on insisting nothing has
-                        // changed. Reported exactly that way: Cordial does not
-                        // get the memo the APK was updated.
-                        done_paint(&done_last.borrow());
+                        Err(why) if why == cordial_update::Unreachable::Cancelled.to_string() => {
+                            // **A cancel is not a failure and must not look like
+                            // one.** It used to take the error path: red text, and
+                            // STORES underneath explaining where Roblox publishes
+                            // its builds -- advice for somebody who could not
+                            // download, shown to somebody who chose not to.
+                            finishing.stopped();
+                            dress(&done_button, &done_last.borrow(), automatic);
+                            button.set_label(DOWNLOAD);
+                            button.add_css_class("suggested-action");
+                            line.set_visible(true);
+                        }
+                        Err(why) => {
+                            // Verbatim, then what to do about it. A mirror being
+                            // down and a machine having no network look identical
+                            // from in here and only one is the user's to fix.
+                            finishing.failed(&format!("{why}\n\n{STORES}"));
+                            dress(&done_button, &done_last.borrow(), automatic);
+                            button.set_label(DOWNLOAD);
+                            button.add_css_class("suggested-action");
+                            line.set_visible(true);
+                        }
                     }
-                    Err(why) if why == cordial_update::Unreachable::Cancelled.to_string() => {
-                        // **A cancel is not a failure and must not look like
-                        // one.** It used to take the error path: red text, and
-                        // STORES underneath explaining where Roblox publishes
-                        // its builds -- advice for somebody who could not
-                        // download, shown to somebody who chose not to.
-                        finishing.stopped();
-                        dress(&done_button, &done_last.borrow(), automatic);
-                        button.set_label(DOWNLOAD);
-                        button.add_css_class("suggested-action");
-                        line.set_visible(true);
-                    }
-                    Err(why) => {
-                        // Verbatim, then what to do about it. A mirror being
-                        // down and a machine having no network look identical
-                        // from in here and only one is the user's to fix.
-                        finishing.failed(&format!("{why}\n\n{STORES}"));
-                        dress(&done_button, &done_last.borrow(), automatic);
-                        button.set_label(DOWNLOAD);
-                        button.add_css_class("suggested-action");
-                        line.set_visible(true);
-                    }
-                }},
+                },
             );
         });
     }
@@ -1302,7 +1288,6 @@ fn action_label(checked: &Option<Checked>) -> &'static str {
     }
 }
 
-
 /// "Updates" — a page of its own, and what it says about a download it cannot
 /// perform.
 ///
@@ -1317,10 +1302,7 @@ fn action_label(checked: &Option<Checked>) -> &'static str {
 /// `software-update-available-symbolic` for the same reason the header-bar
 /// button wears it: the second icon *means* an update is waiting, and this page
 /// exists whether or not one is.
-pub fn build_update_page(
-    config: Rc<RefCell<ShellConfig>>,
-    config_path: Rc<PathBuf>,
-) -> adw::PreferencesPage {
+pub fn build_update_page(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::builder()
         .title("Updates")
         // The name `open_on_start` addresses this page by. Without it
@@ -1374,15 +1356,12 @@ fn build_source_group(_config: Rc<RefCell<ShellConfig>>) -> adw::PreferencesGrou
 
     group.add(&build_architecture_row());
 
-    let source_row = adw::ActionRow::builder()
-        .title("Download source")
-        .subtitle(source_line(&Source::configured()))
-        .build();
+    let source_row =
+        adw::ActionRow::builder().title("Download source").subtitle(source_line(&Source::configured())).build();
     source_row.set_subtitle_lines(8);
     group.add(&source_row);
 
-    let connection_row =
-        adw::ActionRow::builder().title("This connection").subtitle("Asking NetworkManager…").build();
+    let connection_row = adw::ActionRow::builder().title("This connection").subtitle("Asking NetworkManager…").build();
     connection_row.set_subtitle_lines(4);
     group.add(&connection_row);
 
@@ -1411,8 +1390,7 @@ fn architecture_name(abi: &str) -> &str {
 
 /// The one line under "Roblox build". Says why there is no dropdown, because a
 /// read-only row beside an updater reads as a control that has gone missing.
-const BUILD_ARCHITECTURE_SUBTITLE: &str =
-    "Other builds need translation, which Cordial cannot do yet.";
+const BUILD_ARCHITECTURE_SUBTITLE: &str = "Other builds need translation, which Cordial cannot do yet.";
 
 /// Which architecture's Roblox build Cordial installs. Informational only.
 ///
@@ -1423,10 +1401,7 @@ const BUILD_ARCHITECTURE_SUBTITLE: &str =
 /// control that changes nothing. ADR-043 records the decision and what would
 /// reopen it.
 fn build_architecture_row() -> adw::ActionRow {
-    let row = adw::ActionRow::builder()
-        .title("Roblox build")
-        .subtitle(BUILD_ARCHITECTURE_SUBTITLE)
-        .build();
+    let row = adw::ActionRow::builder().title("Roblox build").subtitle(BUILD_ARCHITECTURE_SUBTITLE).build();
     let value = gtk::Label::builder()
         .label(format!("{} (this computer)", architecture_name(cordial_update::apk::HOST_ABI)))
         .css_classes(["dim-label"])
@@ -1442,24 +1417,15 @@ fn build_architecture_row() -> adw::ActionRow {
 /// `StringList` in the order the enum's `index` defines, `selected` from the
 /// saved value, and one `connect_selected_notify` that writes the config and
 /// persists it. The switches follow `build_performance_group`'s.
-fn build_update_group(
-    config: Rc<RefCell<ShellConfig>>,
-    config_path: Rc<PathBuf>,
-) -> adw::PreferencesGroup {
+fn build_update_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>) -> adw::PreferencesGroup {
     // Not "Updates" — the page is called that now, and a group repeating its own
     // page's title is a heading that says nothing.
-    let group = adw::PreferencesGroup::builder()
-        .title("Automatic updates")
-        .description(SETTINGS_DESCRIPTION)
-        .build();
+    let group = adw::PreferencesGroup::builder().title("Automatic updates").description(SETTINGS_DESCRIPTION).build();
 
     // Order has to match Automatic::index/from_index; the labels come from the
     // enum so the wording lives in one file rather than two.
-    let model = gtk::StringList::new(&[
-        Automatic::Background.label(),
-        Automatic::Ask.label(),
-        Automatic::Manual.label(),
-    ]);
+    let model =
+        gtk::StringList::new(&[Automatic::Background.label(), Automatic::Ask.label(), Automatic::Manual.label()]);
     let automatic = adw::ComboRow::builder()
         .title("Auto update")
         .subtitle(AUTO_UPDATE_SUBTITLE)
@@ -1538,8 +1504,7 @@ const STORES: &str = "Try again, or choose an APK yourself on the Roblox page in
 /// One string and not two, because the second half is the whole of why the
 /// first half is acceptable. "Cordial downloads from APKPure" alone reads as
 /// Cordial trusting a mirror, which is the one thing it does not do.
-const FETCH_EXPLAINS: &str =
-    "Builds come from APKPure, and install only if Roblox's signing certificate signed them.";
+const FETCH_EXPLAINS: &str = "Builds come from APKPure, and install only if Roblox's signing certificate signed them.";
 
 /// Said on the installed-build group, where the picker used to be.
 ///
@@ -1547,8 +1512,7 @@ const FETCH_EXPLAINS: &str =
 /// nothing about it reads as a control that failed to appear. Which build a
 /// profile runs is chosen on the Version page, and a file or Sober's build is
 /// imported on the Roblox page (ADR-054).
-const INSTALLED_DESCRIPTION: &str =
-    "Which build a profile runs is chosen on the Version page in Settings.";
+const INSTALLED_DESCRIPTION: &str = "Which build a profile runs is chosen on the Version page in Settings.";
 
 /// The top row: which of the three states this is, and why.
 fn status_lines(checked: &Option<Checked>, automatic: Automatic) -> (String, String) {
@@ -1606,7 +1570,6 @@ fn status_lines(checked: &Option<Checked>, automatic: Automatic) -> (String, Str
     }
 }
 
-
 /// Which Roblox version this is, when that is knowable at all.
 ///
 /// It is not, in the ordinary case, and the row says why rather than showing
@@ -1647,17 +1610,21 @@ fn check_outcome(checked: &Checked) -> (String, bool) {
             (format!("Could not check: {why}"), true)
         }
         (Some(here), Some(latest)) => (
-            format!("Checked just now: nothing newer. This build is engine {here}, and Roblox's \
-                     newest is {latest}."),
+            format!(
+                "Checked just now: nothing newer. This build is engine {here}, and Roblox's \
+                     newest is {latest}."
+            ),
             false,
         ),
         // The ordinary state, and the one that must not be rounded to "up to
         // date". It still reports that the check happened and what it learned,
         // which is the half that was missing.
         (None, Some(latest)) => (
-            format!("Checked just now: Roblox's newest release notes are for engine {latest}. \
+            format!(
+                "Checked just now: Roblox's newest release notes are for engine {latest}. \
                      Which engine this APK is cannot be read, so whether it is current is not \
-                     something Cordial can say."),
+                     something Cordial can say."
+            ),
             false,
         ),
     }
@@ -1718,10 +1685,7 @@ fn source_line(configured: &Result<Source, Refusal>) -> String {
 /// a window to read is the shape of bug that makes people go to the DevForum
 /// instead. The two share `heading` so they cannot title the same release
 /// differently.
-fn release_lines_full(
-    release: &Result<(Release, Notes), Unreachable>,
-    entries: Option<&[Entry]>,
-) -> (String, String) {
+fn release_lines_full(release: &Result<(Release, Notes), Unreachable>, entries: Option<&[Entry]>) -> (String, String) {
     match release {
         // The Creator Hub table when it answered, the announcement post when it
         // did not. The post is a covering note — "732 has landed, enjoy" and a
@@ -1762,10 +1726,7 @@ mod tests {
         // and the host's own value must be one of the two this build can be.
         assert_eq!(architecture_name("arm64-v8a"), "arm64");
         assert_eq!(architecture_name("x86_64"), "x86_64");
-        assert!(matches!(
-            architecture_name(cordial_update::apk::HOST_ABI),
-            "arm64" | "x86_64"
-        ));
+        assert!(matches!(architecture_name(cordial_update::apk::HOST_ABI), "arm64" | "x86_64"));
     }
     use cordial_update::Sha256Hash;
 
@@ -1844,10 +1805,7 @@ mod tests {
             },
             release: match latest {
                 Some(major) => Ok((release(major), notes(major))),
-                None => Err(Unreachable::Transport {
-                    url: changelog::CATEGORY.into(),
-                    why: "no route to host".into(),
-                }),
+                None => Err(Unreachable::Transport { url: changelog::CATEGORY.into(), why: "no route to host".into() }),
             },
             // The docs table is deliberately absent in these fixtures: every
             // test here is about the version comparison or the button, and the
@@ -1954,25 +1912,12 @@ mod tests {
         assert!(body.contains("one you asked for"), "{body}");
     }
 
-    /// **This test used to assert the opposite** -- that the page said the
-    /// settings could not act yet -- and it was right to, for as long as
-    /// nothing here downloaded anything. Controls that look live and govern
-    /// nothing are the interface version of a stub returning success.
-    ///
-    /// ADR-025 made the page able to act, so the invariant moves rather than
-    /// disappears: **the fetch is never named without the sentence that makes
-    /// it acceptable.** "Cordial downloads from APKPure" on its own is the
-    /// interface version of a different lie -- one that sounds like Cordial
-    /// trusts a mirror, which is exactly what it does not do.
-    #[test]
-    fn the_settings_description_names_the_mirror_and_the_check_together() {
-        assert!(SETTINGS_DESCRIPTION.contains("APKPure"), "{SETTINGS_DESCRIPTION}");
-        assert!(SETTINGS_DESCRIPTION.contains("signing certificate"), "{SETTINGS_DESCRIPTION}");
-    }
-
-    /// The same rule, applied to every string that offers the fetch. A new one
-    /// that names the mirror and forgets the check fails here rather than in
-    /// front of somebody deciding whether to press it.
+    /// **The fetch is never named without the sentence that makes it
+    /// acceptable** (ADR-025). "Cordial downloads from APKPure" on its own
+    /// sounds like Cordial trusts a mirror, which is exactly what it does not
+    /// do. Applied to every string that offers the fetch, so a new one that
+    /// forgets the check fails here rather than in front of somebody deciding
+    /// whether to press it.
     #[test]
     fn nothing_offers_the_download_without_saying_what_is_checked() {
         for text in [SETTINGS_DESCRIPTION, FETCH_EXPLAINS] {
@@ -2049,10 +1994,7 @@ mod tests {
         // What the mirror can actually supply for x86-64.
         state.obtainable = Some("2.734.917".to_string());
 
-        assert!(
-            !state.update_available(),
-            "the newest obtainable build is installed, so nothing is waiting"
-        );
+        assert!(!state.update_available(), "the newest obtainable build is installed, so nothing is waiting");
         assert!(
             state.newer_announced_than_obtainable(),
             "and the window should still be able to explain why 735 is not on offer"
@@ -2078,8 +2020,7 @@ mod tests {
         // Nothing waiting, checks off: the standing condition surfaces, with
         // somewhere to go about it.
         let current = checked(Some("2.732.9999"), Some(732));
-        let (text, has_button) =
-            banner_text(&Some(current.clone()), Automatic::Manual).expect("a banner");
+        let (text, has_button) = banner_text(&Some(current.clone()), Automatic::Manual).expect("a banner");
         assert!(text.contains("Automatic update checks are off"), "{text}");
         assert!(has_button, "a banner naming a setting must offer a way to it");
 
@@ -2149,8 +2090,6 @@ mod tests {
         assert!(INSTALLED_DESCRIPTION.contains("Version page in Settings"), "{INSTALLED_DESCRIPTION}");
     }
 
-
-
     #[test]
     fn an_unknown_roblox_version_says_why_rather_than_guessing() {
         let line = version_line(None);
@@ -2167,10 +2106,7 @@ mod tests {
     #[test]
     fn the_unknown_version_line_does_not_claim_nothing_was_ever_fetched() {
         let line = version_line(None);
-        assert!(
-            !line.contains("has fetched none"),
-            "the line names a specific, unverifiable cause: {line}"
-        );
+        assert!(!line.contains("has fetched none"), "the line names a specific, unverifiable cause: {line}");
     }
 
     /// `CORDIAL_APK` is process-wide, so the test that sets it is kept apart
@@ -2258,16 +2194,13 @@ mod tests {
         let context = glib::MainContext::default();
         let _guard = context.acquire().expect("the test thread can own the default context");
         let landed = Rc::new(Cell::new(false));
-        on_worker(
-            || checked(Some("0.700.1.7001000"), Some(732)),
-            {
-                let landed = landed.clone();
-                move |checked: Checked| {
-                    assert!(checked.update_available());
-                    landed.set(true);
-                }
-            },
-        );
+        on_worker(|| checked(Some("0.700.1.7001000"), Some(732)), {
+            let landed = landed.clone();
+            move |checked: Checked| {
+                assert!(checked.update_available());
+                landed.set(true);
+            }
+        });
 
         let started = Instant::now();
         while !landed.get() && started.elapsed() < Duration::from_secs(5) {

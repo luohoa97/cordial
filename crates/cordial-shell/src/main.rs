@@ -16,7 +16,7 @@
 //! keeps the area behind the engine's canvas the desktop's actual background
 //! colour instead of a flash of white while a resize catches up.
 
-// This binary compiles its own copies of `audio_devices.rs` and
+// This binary compiles its own copy of
 // `root_warning.rs` (see the `mod` lines below) rather than depending on the
 // `cordial_shell` lib crate for them, so `[lints] workspace = true`'s
 // `unsafe_code = "deny"` applies to this crate root independently of the
@@ -25,42 +25,35 @@
 // for why cordial-shell carries the allow at all.
 #![allow(unsafe_code)]
 
-mod audio_devices;
+mod browser_account;
 mod chooser;
 mod cli;
 mod crash;
 mod deep_link;
-mod browser_account;
 mod diagnostics;
 mod doctor_run;
-mod flag_import;
 mod download_progress;
+mod flag_import;
 mod install;
 mod instructions;
 mod launch;
+mod launch_wrapper;
 mod live;
 mod migration;
 mod multi_instance_warning;
 mod profile_switcher;
-mod refresh_watch;
+mod quest_wizard;
 mod report;
-mod roblox_store;
 mod roblox_versions;
 mod root_warning;
+mod runtime_update;
+mod runtime_versions;
 mod settings;
 mod shell_config;
 mod updater;
 mod vr_settings;
-mod quest_wizard;
-mod x11_notice;
-// The window itself needs webkitgtk6.0-devel, which an immutable host does not
-// have; the policy beside it needs nothing and is always compiled, because it is
-// the part that has to be right and it should be under test everywhere.
-#[cfg(feature = "webview")]
-mod webview;
-mod webview_policy;
-mod webview_captcha;
 mod window;
+mod x11_notice;
 use cordial_shell::window_state;
 
 /// Guards `CORDIAL_PROFILE_ROOT` across every test in this binary that points
@@ -228,6 +221,8 @@ fn main() -> libadwaita::glib::ExitCode {
     // Problem -> Save logs) wants what it has printed. After every flag that
     // answers and exits, so those keep their plain stdout.
     cordial_shell::session_log::install();
+    // After the tee, so colour is decided on the teed stream (ADR-075).
+    cordial_shell::logging::init(false);
 
     // Both flags, and the second one is the load-bearing one.
     //
@@ -300,7 +295,7 @@ fn main() -> libadwaita::glib::ExitCode {
             let links = match cli::parse(&arguments) {
                 Ok(parsed) => parsed.links,
                 Err(message) => {
-                    println!("  shell: ignoring the command line: {message}");
+                    tracing::warn!(target: "cordial", "ignoring the command line: {message}");
                     Vec::new()
                 }
             };
@@ -334,6 +329,31 @@ fn main() -> libadwaita::glib::ExitCode {
         });
     }
 
+    // A shell that is signalled has no window to come back to, so the games it
+    // started are asked to stop with it (issue #270; `launch::stop_clients` says
+    // why closing the window is different). The flag is polled on the GTK loop
+    // because a signal handler can do nothing else safely. The conditional
+    // shutdown is registered first so that a second signal ends a shell too
+    // wedged to run the poll, which a plain handler would have made unkillable
+    // by anything short of SIGKILL.
+    {
+        let signalled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+            let _ = signal_hook::flag::register_conditional_shutdown(signal, 1, signalled.clone());
+            let _ = signal_hook::flag::register(signal, signalled.clone());
+        }
+        let app = app.clone();
+        libadwaita::glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+            if !signalled.load(std::sync::atomic::Ordering::SeqCst) {
+                return libadwaita::glib::ControlFlow::Continue;
+            }
+            let stopped = launch::stop_clients();
+            tracing::info!(target: "cordial", "terminated by a signal; asked {stopped} client(s) to stop, quitting");
+            app.quit();
+            libadwaita::glib::ControlFlow::Break
+        });
+    }
+
     let code = app.run();
     // What a game started from the command line failed at, if it did: a launcher
     // that could not start the client says so on stderr and exits with it, where
@@ -353,7 +373,7 @@ fn queue(shell: &Rc<RefCell<Option<window::Shell>>>, raw: &str) {
     match deep_link::accept(raw) {
         Ok(url) => match shell.borrow().as_ref() {
             Some(shell) => {
-                println!("  shell: received Roblox link");
+                tracing::debug!(target: "deeplink", "received Roblox link");
                 // A game started from the command line has no picker to fall
                 // back to, so the browser account routing that might need one
                 // is skipped: the profile was named.
@@ -367,13 +387,13 @@ fn queue(shell: &Rc<RefCell<Option<window::Shell>>>, raw: &str) {
             // unreachable rather than merely unlikely — and said out loud,
             // because a link silently going nowhere is the failure this whole
             // path exists to avoid.
-            None => println!("  shell: no window to receive Roblox link"),
+            None => tracing::warn!(target: "deeplink", "no window to receive Roblox link"),
         },
         // Reported rather than swallowed: somebody whose browser opens Cordial
         // and appears to do nothing has no other way to find out that the link
         // was refused, or why.
         Err(why) => {
-            println!("  shell: ignoring {why}");
+            tracing::warn!(target: "deeplink", "ignoring {why}");
             if let Some(shell) = shell.borrow().as_ref() {
                 shell.present();
             }
@@ -411,7 +431,7 @@ fn start(app: &libadwaita::Application, shell: &Rc<RefCell<Option<window::Shell>
     migrated.print();
     if migrated.config_changed() {
         if let Err(e) = shell_config::save(&config_path, &config.borrow()) {
-            eprintln!("shell: could not save {}: {e}", config_path.display());
+            tracing::warn!(target: "settings", "could not save {}: {e}", config_path.display());
         }
     }
 
@@ -434,8 +454,9 @@ fn start(app: &libadwaita::Application, shell: &Rc<RefCell<Option<window::Shell>
                 // one too, and under gamescope there is no sign-in to recover
                 // with (docs/partydeck.md), so the console is told.
                 if !cordial_shell::profile::list().iter().any(|p| p == profile) {
-                    eprintln!(
-                        "cordial: profile {profile:?} does not exist yet, so it starts signed out"
+                    tracing::warn!(
+                        target: "profile",
+                        "profile {profile:?} does not exist yet, so it starts signed out"
                     );
                 }
             }
@@ -461,8 +482,7 @@ fn start(app: &libadwaita::Application, shell: &Rc<RefCell<Option<window::Shell>
         // shows no launcher, and a watchdog waiting for one would be wrong.
         cordial_shell::startup_watch::arm();
     }
-    *shell.borrow_mut() =
-        Some(window::build(app, config, config_path, migrated.offer_newest() && !playing));
+    *shell.borrow_mut() = Some(window::build(app, config, config_path, migrated.offer_newest() && !playing));
     cordial_shell::startup_watch::stage("built the window; waiting for GTK to map it");
     // `--place-id`: waiting as the link the next launch carries, with no banner
     // shown to anybody and no window raised.

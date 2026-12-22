@@ -78,6 +78,10 @@ flatpak run --command=wivrn-server io.github.wivrn.wivrn --no-manage-active-runt
 
 **Settings → VR → Runtime** lists your system's active runtime, WiVRn's Flatpak, SteamVR and anything in `share/openxr/1/`, or **Another runtime** for a manifest file. The choice is given to the game for that launch only. Cordial never changes your system's active runtime.
 
+### Or choose Cordial (android VR) as the runtime
+
+**Settings → Runtime → Game runtime → Cordial (android VR)** makes the ordinary Play button start the VR session, and **Settings → Version** lists the imported Quest builds under the same name, with the import steps as the last row. It is the same launch as Play in VR, so it needs the same Quest build and OpenXR runtime. Not tried on a headset yet: the row, the picker and the launch mapping have been compiled by CI and nothing more.
+
 ### Press Play in VR
 
 **Settings → VR → Play in VR**, at the top of the page. If it is greyed, the line under it says what is missing: no Quest build imported yet, no OpenXR runtime found, or WiVRn's server not running. The launcher itself only has the Roblox button. Why: [ADR-053](adr/ADR-053-vr-is-a-mode-of-the-android-runtime.md).

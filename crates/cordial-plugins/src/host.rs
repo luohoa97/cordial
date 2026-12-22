@@ -22,6 +22,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::sync::{Arc, Mutex};
 
+/// The longest request line a plugin may send, newline included. Four times
+/// the 1 MiB `settings.set` accepts (`settings::MAX_BYTES`), so no request the
+/// broker would take comes near it.
+pub const MAX_REQUEST_LINE: u64 = 4 * 1024 * 1024;
+
 /// A plugin's stdin, shareable across threads.
 ///
 /// A real host runs one thread per plugin, blocking on that plugin's own
@@ -261,17 +266,14 @@ impl Plugin {
         // Failing here, with the kind the caller checks for, is what makes the
         // "started" line honest and puts the reason in Settings.
         if !crate::sandbox::interpreter_present() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                "deno is not on PATH",
-            ));
+            return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "deno is not on PATH"));
         }
         let sandbox = crate::sandbox::available();
-        println!("[plugin] {id}: {}", sandbox.describe());
+        tracing::debug!(target: "plugins", "plugin {id}: {}", sandbox.describe());
         if reload {
             // Said, because a plugin restarting on its own is behaviour
             // somebody will otherwise attribute to a crash.
-            println!("[plugin] {id}: reloading on change (Deno --watch)");
+            tracing::info!(target: "plugins", "plugin {id}: reloading on change (Deno --watch)");
         }
         let mut child = crate::sandbox::command(sandbox, entry, reload)
             .stdin(Stdio::piped())
@@ -304,10 +306,19 @@ impl Plugin {
     }
 
     /// Read one request from the plugin. `None` at end of stream.
+    ///
+    /// Capped at [`MAX_REQUEST_LINE`]: a bare `read_line` keeps growing its
+    /// buffer until a newline arrives, so a plugin holding no capability at all
+    /// could write without one and grow the client until the OOM killer picked
+    /// something. Over the cap is an error, which ends the serving loop.
     pub fn next_request(&mut self) -> Option<Result<Request, String>> {
+        use std::io::Read;
         let mut line = String::new();
-        match self.stdout.read_line(&mut line) {
+        match (&mut self.stdout).take(MAX_REQUEST_LINE + 1).read_line(&mut line) {
             Ok(0) => None,
+            Ok(n) if n as u64 > MAX_REQUEST_LINE => {
+                Some(Err(format!("a request line ran past {MAX_REQUEST_LINE} bytes")))
+            }
             Ok(_) => Some(serde_json::from_str(line.trim()).map_err(|e| e.to_string())),
             Err(e) => Some(Err(e.to_string())),
         }
@@ -452,10 +463,7 @@ impl Drop for Plugin {
 /// call it — a handler receives an already-authorised request or nothing.
 pub fn authorise(broker: &mut Broker, plugin: &str, req: &Request) -> Result<(), Response> {
     match required_capability(&req.method) {
-        None => Err(Response::Error {
-            id: req.id,
-            message: format!("unknown method {:?}", req.method),
-        }),
+        None => Err(Response::Error { id: req.id, message: format!("unknown method {:?}", req.method) }),
         Some(cap) if !broker.allows(plugin, cap) => {
             Err(Response::Denied { id: req.id, capability: cap.name().to_string() })
         }
@@ -522,8 +530,7 @@ impl Session {
     /// plugin a handshake saying it holds nothing.
     pub fn add_plugin(&mut self, mut plugin: Plugin) {
         let granted = self.broker.granted(&plugin.id);
-        let push =
-            settings::init_push(self.settings.as_ref(), &plugin.preferences, &plugin.id, &granted);
+        let push = settings::init_push(self.settings.as_ref(), &plugin.preferences, &plugin.id, &granted);
         // Best effort, like every other push: a plugin that has already died
         // is not a reason to fail adopting it, and the write error would only
         // repeat what the next read of its stdout is about to say.
@@ -563,7 +570,7 @@ impl Session {
             // which meant a typo at a call site became an event no plugin
             // could match and nothing said so.
             other => {
-                println!("[plugin] ignoring unknown lifecycle event {other:?}");
+                tracing::warn!(target: "plugins", "ignoring unknown lifecycle event {other:?}");
                 return;
             }
         };
@@ -590,19 +597,16 @@ impl Session {
     /// and forgot to gate.
     pub fn publish_core(&mut self, event: &crate::core_events::CoreEvent) -> Delivered {
         let Some(needed) = crate::core_events::capability_for(event.name) else {
-            println!(
-                "[plugin] core event {:?} has no capability in the table, so nobody receives it",
+            tracing::warn!(
+                target: "plugins",
+                "core event {:?} has no capability in the table, so nobody receives it",
                 event.name
             );
             return Delivered::default();
         };
 
-        let recipients: Vec<String> = self
-            .plugins
-            .keys()
-            .filter(|id| self.broker.granted(id).contains(&needed))
-            .cloned()
-            .collect();
+        let recipients: Vec<String> =
+            self.plugins.keys().filter(|id| self.broker.granted(id).contains(&needed)).cloned().collect();
 
         let push = Push { event: event.wire_name(), payload: event.payload.clone() };
         let mut delivered = Delivered::default();
@@ -635,11 +639,7 @@ impl Session {
 
     /// Total events each plugin was too slow to receive, for a report.
     pub fn dropped_by_plugin(&self) -> Vec<(String, u64)> {
-        self.plugins
-            .iter()
-            .map(|(id, p)| (id.clone(), p.dropped()))
-            .filter(|(_, n)| *n > 0)
-            .collect()
+        self.plugins.iter().map(|(id, p)| (id.clone(), p.dropped())).filter(|(_, n)| *n > 0).collect()
     }
 
     /// Authorise, then perform, one call from `plugin_id`.
@@ -683,22 +683,13 @@ impl Session {
             // the other end of the pipe, and it is the only id `serve` is
             // given — a plugin naming another one in its params reads and
             // writes its own document. See settings.rs.
-            "settings.get" | "settings.set" => {
-                settings::serve(self.settings.as_ref(), plugin_id, req)
-            }
+            "settings.get" | "settings.set" => settings::serve(self.settings.as_ref(), plugin_id, req),
             // ADR-020. The declarations come from the adopted plugin's own
             // manifest, so a plugin that was never adopted -- or was adopted
             // without one -- reads an empty page rather than somebody else's.
             "preferences.get" => {
-                let declared = self
-                    .plugins
-                    .get(plugin_id)
-                    .map(|p| p.preferences.clone())
-                    .unwrap_or_default();
-                let store = self
-                    .settings
-                    .as_ref()
-                    .map(|s| crate::preferences::Store::new(s.profile_dir()));
+                let declared = self.plugins.get(plugin_id).map(|p| p.preferences.clone()).unwrap_or_default();
+                let store = self.settings.as_ref().map(|s| crate::preferences::Store::new(s.profile_dir()));
                 crate::preferences::serve(store.as_ref(), &declared, plugin_id, req)
             }
             "events.publish" => self.publish(plugin_id, req),
@@ -796,13 +787,10 @@ mod tests {
             eprintln!("skipping: deno is not installed");
             return;
         }
-        let entry = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/events_subscriber.ts");
+        let entry = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/events_subscriber.ts");
         let mut session = Session::default();
         session.broker.grant("wedged", [Capability::LifecycleRead]);
-        session
-            .plugins
-            .insert("wedged".into(), Plugin::spawn("wedged", &entry).expect("deno should start"));
+        session.plugins.insert("wedged".into(), Plugin::spawn("wedged", &entry).expect("deno should start"));
 
         // Comfortably more than QUEUE_DEPTH and more than a pipe will take,
         // with a payload big enough that it cannot all be buffered.
@@ -810,10 +798,8 @@ mod tests {
         let started = std::time::Instant::now();
         let mut dropped = 0usize;
         for _ in 0..4000 {
-            let d = session.publish_core(&crate::core_events::CoreEvent::new(
-                crate::core_events::CLIENT_READY,
-                big.clone(),
-            ));
+            let d = session
+                .publish_core(&crate::core_events::CoreEvent::new(crate::core_events::CLIENT_READY, big.clone()));
             dropped += d.dropped;
         }
         let took = started.elapsed();
@@ -827,10 +813,7 @@ mod tests {
         // And the loss is counted rather than silent -- that is the whole
         // trade this design makes.
         assert!(dropped > 0, "a consumer this far behind should have missed something");
-        assert_eq!(
-            session.dropped_by_plugin().first().map(|(id, _)| id.as_str()),
-            Some("wedged")
-        );
+        assert_eq!(session.dropped_by_plugin().first().map(|(id, _)| id.as_str()), Some("wedged"));
         eprintln!("published 4000 in {took:?}, {dropped} dropped");
     }
 
@@ -841,8 +824,7 @@ mod tests {
             eprintln!("skipping: deno is not installed");
             return;
         }
-        let entry = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/events_subscriber.ts");
+        let entry = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/events_subscriber.ts");
         let mut session = Session::default();
         session.broker.grant("listener", [Capability::LifecycleRead]);
         // Granted something else entirely. A plugin with capabilities is not
@@ -850,12 +832,8 @@ mod tests {
         // two -- which is exactly what a single "may receive events" grant
         // would do once the table grows past lifecycle.
         session.broker.grant("bystander", [Capability::Log]);
-        session
-            .plugins
-            .insert("listener".into(), Plugin::spawn("listener", &entry).expect("deno"));
-        session
-            .plugins
-            .insert("bystander".into(), Plugin::spawn("bystander", &entry).expect("deno"));
+        session.plugins.insert("listener".into(), Plugin::spawn("listener", &entry).expect("deno"));
+        session.plugins.insert("bystander".into(), Plugin::spawn("bystander", &entry).expect("deno"));
 
         let d = session.publish_core(&crate::core_events::CoreEvent::new(
             crate::core_events::CLIENT_LAUNCH,
@@ -882,8 +860,7 @@ mod tests {
             eprintln!("skipping: deno is not installed");
             return;
         }
-        let entry = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/events_subscriber.ts");
+        let entry = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/events_subscriber.ts");
         let mut plugin = Plugin::spawn("writer-clone-test", &entry).expect("deno should start");
 
         // The clone is what a publishing plugin's own serving thread would
@@ -916,6 +893,36 @@ mod tests {
         let joined = logs.join("\n");
         assert!(joined.contains("push: cross-thread/proof"), "got:\n{joined}");
         assert!(joined.contains(r#""from":"another thread""#), "got:\n{joined}");
+    }
+
+    /// A plugin is a process the user installed, not one they audited, and the
+    /// host reading its stdout lives in the client. Peak RSS is process-wide,
+    /// so this is only meaningful run on its own (`--exact`).
+    #[test]
+    fn a_line_with_no_end_is_refused_without_being_buffered_whole() {
+        if std::process::Command::new("deno").arg("--version").output().is_err() {
+            eprintln!("skipping: deno is not installed");
+            return;
+        }
+        let peak = || {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap();
+            let line = status.lines().find(|l| l.starts_with("VmHWM:")).unwrap().to_string();
+            line.split_whitespace().nth(1).unwrap().parse::<u64>().unwrap() / 1024
+        };
+        let entry = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/endless_line.ts");
+        let mut plugin = Plugin::spawn("endless-line", &entry).expect("deno should start");
+        let before = peak();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let got = plugin.next_request();
+            plugin.kill();
+            let _ = tx.send(got.map(|r| r.is_err()));
+        });
+        let got = rx.recv_timeout(std::time::Duration::from_secs(30));
+        let grew = peak().saturating_sub(before);
+        println!("peak RSS grew by {grew} MiB");
+        assert_eq!(got, Ok(Some(true)), "next_request should refuse the line, not keep reading it");
+        assert!(grew < 64, "the host buffered {grew} MiB of one line");
     }
 
     #[test]
@@ -1000,7 +1007,8 @@ mod tests {
     fn session_lets_a_plugin_declare_then_publish_on_its_own_type() {
         let mut session = Session::new();
         session.broker.grant("flag-manager", [Capability::EventsDeclare, Capability::EventsPublish]);
-        let declared = session.handle("flag-manager", &call("events.declare", serde_json::json!({"name": "profile-changed"})));
+        let declared =
+            session.handle("flag-manager", &call("events.declare", serde_json::json!({"name": "profile-changed"})));
         let event_type = match declared {
             Response::Ok { result, .. } => result["type"].as_str().unwrap().to_string(),
             other => panic!("expected declare to succeed, got {other:?}"),
@@ -1038,16 +1046,11 @@ mod tests {
         session.broker.grant("victim", [Capability::SettingsWrite]);
         session.broker.grant("thief", [Capability::SettingsRead]);
 
-        let stored = session.handle(
-            "victim",
-            &call("settings.set", serde_json::json!({"settings": {"secret": "cookie"}})),
-        );
+        let stored =
+            session.handle("victim", &call("settings.set", serde_json::json!({"settings": {"secret": "cookie"}})));
         assert!(matches!(stored, Response::Ok { .. }), "{stored:?}");
 
-        let res = session.handle(
-            "thief",
-            &call("settings.get", serde_json::json!({"plugin": "victim"})),
-        );
+        let res = session.handle("thief", &call("settings.get", serde_json::json!({"plugin": "victim"})));
         match res {
             Response::Ok { result, .. } => {
                 assert!(result.get("secret").is_none(), "read another plugin's settings: {result}");
@@ -1064,8 +1067,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let mut session = Session::with_profile(&dir);
         session.broker.grant("reader", [Capability::SettingsRead]);
-        let res = session
-            .handle("reader", &call("settings.set", serde_json::json!({"settings": {"a": 1}})));
+        let res = session.handle("reader", &call("settings.set", serde_json::json!({"settings": {"a": 1}})));
         match res {
             Response::Denied { capability, .. } => assert_eq!(capability, "settings.write"),
             other => panic!("expected a denial, got {other:?}"),
@@ -1078,8 +1080,7 @@ mod tests {
         // tell the plugin the user's choice was saved when it went nowhere.
         let mut session = Session::new();
         session.broker.grant("themer", [Capability::SettingsWrite]);
-        let res = session
-            .handle("themer", &call("settings.set", serde_json::json!({"settings": {}})));
+        let res = session.handle("themer", &call("settings.set", serde_json::json!({"settings": {}})));
         match res {
             Response::Error { message, .. } => assert!(message.contains("profile"), "{message}"),
             other => panic!("expected an explicit failure, got {other:?}"),

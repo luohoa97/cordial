@@ -172,19 +172,23 @@ pub fn probe(table: &symtab::SymbolTable) -> Result<Report, String> {
     }
 
     let config_attribs = [
-        EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
-        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
-        EGL_RED_SIZE, 8,
-        EGL_GREEN_SIZE, 8,
-        EGL_BLUE_SIZE, 8,
-        EGL_ALPHA_SIZE, 8,
+        EGL_SURFACE_TYPE,
+        EGL_PBUFFER_BIT,
+        EGL_RENDERABLE_TYPE,
+        EGL_OPENGL_ES2_BIT,
+        EGL_RED_SIZE,
+        8,
+        EGL_GREEN_SIZE,
+        8,
+        EGL_BLUE_SIZE,
+        8,
+        EGL_ALPHA_SIZE,
+        8,
         EGL_NONE,
     ];
     let mut config: Config = std::ptr::null_mut();
     let mut count = 0;
-    if (api.choose_config)(display, config_attribs.as_ptr(), &mut config, 1, &mut count) == 0
-        || count == 0
-    {
+    if (api.choose_config)(display, config_attribs.as_ptr(), &mut config, 1, &mut count) == 0 || count == 0 {
         (api.terminate)(display);
         return Err("no EGL config with a GLES2-capable pbuffer".into());
     }
@@ -208,52 +212,27 @@ pub fn probe(table: &symtab::SymbolTable) -> Result<Report, String> {
         return Err(format!("eglMakeCurrent failed ({:#x})", (api.get_error)()));
     }
 
-    let report_strings = (
-        api.string(GL_VENDOR),
-        api.string(GL_RENDERER),
-        api.string(GL_VERSION),
-    );
+    let report_strings = (api.string(GL_VENDOR), api.string(GL_RENDERER), api.string(GL_VERSION));
 
     (api.viewport)(0, 0, W, H);
-    (api.clear_color)(
-        WANT[0] as f32 / 255.0,
-        WANT[1] as f32 / 255.0,
-        WANT[2] as f32 / 255.0,
-        WANT[3] as f32 / 255.0,
-    );
+    (api.clear_color)(WANT[0] as f32 / 255.0, WANT[1] as f32 / 255.0, WANT[2] as f32 / 255.0, WANT[3] as f32 / 255.0);
     (api.clear)(GL_COLOR_BUFFER_BIT);
 
     let mut pixel = [0u8; 4];
-    (api.read_pixels)(
-        W / 2,
-        H / 2,
-        1,
-        1,
-        GL_RGBA,
-        GL_UNSIGNED_BYTE,
-        pixel.as_mut_ptr() as *mut c_void,
-    );
+    (api.read_pixels)(W / 2, H / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel.as_mut_ptr() as *mut c_void);
 
     (api.terminate)(display);
 
     // Allow one LSB of slack per channel: the config may not be exactly 8 bits
     // per component, and an off-by-one from quantisation is not a failure.
-    let matches = pixel
-        .iter()
-        .zip(WANT.iter())
-        .all(|(got, want)| got.abs_diff(*want) <= 1);
+    let matches = pixel.iter().zip(WANT.iter()).all(|(got, want)| got.abs_diff(*want) <= 1);
     if !matches {
         return Err(format!(
             "cleared to {WANT:02x?} but read back {pixel:02x?} — the context is live but not rasterising as expected"
         ));
     }
 
-    Ok(Report {
-        vendor: report_strings.0,
-        renderer: report_strings.1,
-        version: report_strings.2,
-        pixel,
-    })
+    Ok(Report { vendor: report_strings.0, renderer: report_strings.1, version: report_strings.2, pixel })
 }
 
 /// Open a host window and render into it through `eglCreateWindowSurface`.
@@ -262,10 +241,7 @@ pub fn probe(table: &symtab::SymbolTable) -> Result<Report, String> {
 /// window created here, and the engine's EGL surface is built on it. The pbuffer
 /// probe proves the GL stack; this proves the *window system* half, which is the
 /// part that cannot be tested headless.
-pub fn probe_window(
-    table: &symtab::SymbolTable,
-    seconds: u64,
-) -> Result<Report, String> {
+pub fn probe_window(table: &symtab::SymbolTable, seconds: u64) -> Result<Report, String> {
     use crate::android::window;
 
     let host = window::open(1280, 720, &crate::window_title("GL probe"))?;
@@ -285,28 +261,27 @@ pub fn probe_window(
     }
 
     let config_attribs = [
-        EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
-        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
-        EGL_RED_SIZE, 8,
-        EGL_GREEN_SIZE, 8,
-        EGL_BLUE_SIZE, 8,
-        EGL_ALPHA_SIZE, 8,
+        EGL_SURFACE_TYPE,
+        EGL_WINDOW_BIT,
+        EGL_RENDERABLE_TYPE,
+        EGL_OPENGL_ES2_BIT,
+        EGL_RED_SIZE,
+        8,
+        EGL_GREEN_SIZE,
+        8,
+        EGL_BLUE_SIZE,
+        8,
+        EGL_ALPHA_SIZE,
+        8,
         EGL_NONE,
     ];
     let mut config: Config = std::ptr::null_mut();
     let mut count = 0;
-    if (api.choose_config)(display, config_attribs.as_ptr(), &mut config, 1, &mut count) == 0
-        || count == 0
-    {
+    if (api.choose_config)(display, config_attribs.as_ptr(), &mut config, 1, &mut count) == 0 || count == 0 {
         return Err("no EGL config with a GLES2-capable window surface".into());
     }
 
-    let surface = (api.create_window_surface)(
-        display,
-        config,
-        host.egl_native_window(),
-        std::ptr::null(),
-    );
+    let surface = (api.create_window_surface)(display, config, host.egl_native_window(), std::ptr::null());
     if surface.is_null() {
         return Err(format!("eglCreateWindowSurface failed ({:#x})", (api.get_error)()));
     }
@@ -320,11 +295,7 @@ pub fn probe_window(
         return Err(format!("eglMakeCurrent failed ({:#x})", (api.get_error)()));
     }
 
-    let strings = (
-        api.string(GL_VENDOR),
-        api.string(GL_RENDERER),
-        api.string(GL_VERSION),
-    );
+    let strings = (api.string(GL_VENDOR), api.string(GL_RENDERER), api.string(GL_VERSION));
 
     // Animate rather than clearing once. A static colour cannot be told apart
     // from a window the compositor painted itself; a changing one can.
@@ -339,11 +310,7 @@ pub fn probe_window(
         (api.clear)(GL_COLOR_BUFFER_BIT);
 
         if frame == 0 {
-            (api.read_pixels)(
-                w / 2, h / 2, 1, 1,
-                GL_RGBA, GL_UNSIGNED_BYTE,
-                pixel.as_mut_ptr() as *mut c_void,
-            );
+            (api.read_pixels)(w / 2, h / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel.as_mut_ptr() as *mut c_void);
         }
         if (api.swap_buffers)(display, surface) == 0 {
             return Err(format!("eglSwapBuffers failed ({:#x})", (api.get_error)()));
@@ -354,10 +321,5 @@ pub fn probe_window(
     (api.terminate)(display);
     host.close();
 
-    Ok(Report {
-        vendor: strings.0,
-        renderer: strings.1,
-        version: strings.2,
-        pixel,
-    })
+    Ok(Report { vendor: strings.0, renderer: strings.1, version: strings.2, pixel })
 }

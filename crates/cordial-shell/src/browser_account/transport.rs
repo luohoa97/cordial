@@ -14,11 +14,8 @@ pub(super) struct SessionCookie(String);
 
 impl SessionCookie {
     pub(super) fn from_value(value: &str) -> Option<Self> {
-        (!value.is_empty()
-            && value
-                .bytes()
-                .all(|byte| (0x21..=0x7e).contains(&byte) && !b"\",;\\".contains(&byte)))
-        .then(|| Self(format!(".ROBLOSECURITY={value}")))
+        (!value.is_empty() && value.bytes().all(|byte| (0x21..=0x7e).contains(&byte) && !b"\",;\\".contains(&byte)))
+            .then(|| Self(format!(".ROBLOSECURITY={value}")))
     }
 
     fn from_pair(pair: &str) -> Option<Self> {
@@ -38,8 +35,7 @@ pub(super) fn lookup(ticket: &LaunchTicket) -> Option<AccountId> {
 
 fn lookup_at(ticket: &LaunchTicket, endpoints: &Endpoints<'_>) -> Option<AccountId> {
     let agent = agent();
-    let body =
-        serde_json::to_vec(&serde_json::json!({"authenticationTicket": ticket.secret})).ok()?;
+    let body = serde_json::to_vec(&serde_json::json!({"authenticationTicket": ticket.secret})).ok()?;
     let response = agent
         .post(endpoints.redeem)
         .header("RBXAuthenticationNegotiation", "1")
@@ -49,14 +45,10 @@ fn lookup_at(ticket: &LaunchTicket, endpoints: &Endpoints<'_>) -> Option<Account
     if !response.status().is_success() {
         return None;
     }
-    let mut sessions = response
-        .headers()
-        .get_all("set-cookie")
-        .iter()
-        .filter_map(|header| {
-            let pair = header.to_str().ok()?.split(';').next()?.trim();
-            SessionCookie::from_pair(pair)
-        });
+    let mut sessions = response.headers().get_all("set-cookie").iter().filter_map(|header| {
+        let pair = header.to_str().ok()?.split(';').next()?.trim();
+        SessionCookie::from_pair(pair)
+    });
     let cookie = sessions.next()?;
     if sessions.next().is_some() {
         return None;
@@ -72,18 +64,10 @@ pub(super) fn authenticated_at(cookie: &SessionCookie, endpoint: &str) -> Option
     authenticated_with_agent(&agent(), cookie, endpoint)
 }
 
-fn authenticated_with_agent(
-    agent: &ureq::Agent,
-    cookie: &SessionCookie,
-    endpoint: &str,
-) -> Option<AccountId> {
+fn authenticated_with_agent(agent: &ureq::Agent, cookie: &SessionCookie, endpoint: &str) -> Option<AccountId> {
     // Redirects are disabled: a response may not choose where this credential
     // is sent. Neither the cookie nor the response body is logged.
-    let mut response = agent
-        .get(endpoint)
-        .header("Cookie", &cookie.0)
-        .call()
-        .ok()?;
+    let mut response = agent.get(endpoint).header("Cookie", &cookie.0).call().ok()?;
     if !response.status().is_success() {
         return None;
     }
@@ -91,23 +75,12 @@ fn authenticated_with_agent(
     struct AuthenticatedUser {
         id: AccountId,
     }
-    let text = response
-        .body_mut()
-        .with_config()
-        .limit(16 * 1024)
-        .read_to_string()
-        .ok()?;
-    serde_json::from_str::<AuthenticatedUser>(&text)
-        .ok()
-        .map(|user| user.id)
+    let text = response.body_mut().with_config().limit(16 * 1024).read_to_string().ok()?;
+    serde_json::from_str::<AuthenticatedUser>(&text).ok().map(|user| user.id)
 }
 
 fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(10)))
-        .max_redirects(0)
-        .build()
-        .into()
+    ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(10))).max_redirects(0).build().into()
 }
 
 #[cfg(test)]

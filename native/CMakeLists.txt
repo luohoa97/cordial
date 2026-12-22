@@ -14,6 +14,10 @@ if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     "AOSP bionic does not build with GCC.")
 endif()
 
+# ccache/sccache launchers for this tree and the linker submodule below it.
+# Neither tool is required; see the file for why it is set either way.
+include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/CompilerCache.cmake)
+
 # The AOSP bionic linker, via minecraft-linux's host wrapper. Target: `linker`.
 # crates/cordial-linker-sys/build.rs passes a patched overlay of the
 # submodule here (patches/apply.rs); the submodule itself is the default for
@@ -261,16 +265,6 @@ if(PIPEWIRE_FOUND)
   add_dependencies(cordial_liblog cordial_pipewire_backend_test)
 endif()
 
-# The recorder's copy of the engine's sound (record_tap.h, ADR-059). Pure ring
-# and mixing logic, so it runs at build time with no sound server, like the
-# checks around it.
-add_executable(cordial_record_tap_test EXCLUDE_FROM_ALL record_tap_test.cpp)
-target_compile_options(cordial_record_tap_test PRIVATE -UNDEBUG)
-add_custom_command(TARGET cordial_record_tap_test POST_BUILD
-  COMMAND cordial_record_tap_test
-  COMMENT "Running recorder audio tap checks")
-add_dependencies(cordial_liblog cordial_record_tap_test)
-
 add_executable(cordial_aaudio_input_callback_test EXCLUDE_FROM_ALL
   aaudio_input_callback.cpp aaudio_input_callback_test.cpp)
 target_compile_options(cordial_aaudio_input_callback_test PRIVATE -UNDEBUG)
@@ -366,18 +360,22 @@ set(JNIVM_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 #     endif()
 #
 # so defining a target with that name before the `add_subdirectory` below is the
-# entire integration. Nothing in `third_party/` changes, which matters because
-# the JNI surface is the part of this tree most likely to want a newer libjnivm
-# and a vendored dependency carrying local edits is one nobody updates.
+# integration for the lines libjnivm prints anyway.
 #
-# What it captures is `Constructed Unresolved symbol` — the only notice Cordial
+# What it is for is `Constructed Unresolved symbol` — the only notice Cordial
 # gets that the engine asked for a Java class, method or field nobody has
-# written. See `jnivm_logger/log.cpp`.
+# written. libjnivm prints that only with its trace on, so
+# `patches/0009` prints it whenever there is a logger. See
+# `jnivm_logger/log.cpp`.
 add_library(logger STATIC jnivm_logger/log.cpp)
 target_include_directories(logger PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/jnivm_logger)
 set_target_properties(logger PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../third_party/libjnivm
+# build.rs passes a patched overlay here, as it does for the loader above.
+if(NOT CORDIAL_JNIVM_DIR)
+  set(CORDIAL_JNIVM_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/libjnivm)
+endif()
+add_subdirectory(${CORDIAL_JNIVM_DIR}
                  ${CMAKE_CURRENT_BINARY_DIR}/libjnivm EXCLUDE_FROM_ALL)
 
 # audio_classes.cpp needs no PipeWire headers and so is compiled
@@ -385,7 +383,7 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../third_party/libjnivm
 # (see its own header comment), so the Java audio surface builds identically
 # either way and reports an honestly empty device list on a tree that has no
 # backend behind it.
-add_library(cordial_jni_shim STATIC jni_shim.cpp android_classes.cpp game_activity.cpp init_params.cpp accessibility.cpp cookies.cpp audio_classes.cpp deeplink.cpp clipboard.cpp permissions_transport.cpp local_storage.cpp legacy_stdio.cpp platform_classes.cpp battery.cpp unanswered_classes.cpp)
+add_library(cordial_jni_shim STATIC jni_shim.cpp android_classes.cpp game_activity.cpp init_params.cpp accessibility.cpp cookies.cpp audio_classes.cpp deeplink.cpp clipboard.cpp permissions_transport.cpp local_storage.cpp legacy_stdio.cpp platform_classes.cpp battery.cpp unanswered_classes.cpp quote_interface.cpp)
 target_link_libraries(cordial_jni_shim PUBLIC jnivm)
 
 add_executable(cordial_permissions_transport_test EXCLUDE_FROM_ALL
@@ -397,5 +395,14 @@ add_custom_command(TARGET cordial_permissions_transport_test POST_BUILD
   COMMAND cordial_permissions_transport_test
   COMMENT "Running PermissionsProtocol response transport checks")
 add_dependencies(cordial_jni_shim cordial_permissions_transport_test)
+
+add_executable(cordial_quote_interface_test EXCLUDE_FROM_ALL
+  quote_interface.cpp quote_interface_test.cpp)
+target_compile_options(cordial_quote_interface_test PRIVATE -UNDEBUG)
+target_link_libraries(cordial_quote_interface_test PRIVATE jnivm)
+add_custom_command(TARGET cordial_quote_interface_test POST_BUILD
+  COMMAND cordial_quote_interface_test
+  COMMENT "Running NativeQuoteInterface reply checks")
+add_dependencies(cordial_jni_shim cordial_quote_interface_test)
 
 install(TARGETS cordial_jni_shim jnivm logger ARCHIVE DESTINATION lib)

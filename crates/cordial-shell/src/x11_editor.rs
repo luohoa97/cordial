@@ -122,7 +122,8 @@ struct X {
     raise: unsafe extern "C" fn(Display, Window) -> c_int,
     set_input_focus: unsafe extern "C" fn(Display, Window, c_int, c_ulong) -> c_int,
     get_input_focus: unsafe extern "C" fn(Display, *mut Window, *mut c_int) -> c_int,
-    translate: unsafe extern "C" fn(Display, Window, Window, c_int, c_int, *mut c_int, *mut c_int, *mut Window) -> c_int,
+    translate:
+        unsafe extern "C" fn(Display, Window, Window, c_int, c_int, *mut c_int, *mut c_int, *mut Window) -> c_int,
     change_attributes: unsafe extern "C" fn(Display, Window, c_ulong, *mut XSetWindowAttributes) -> c_int,
     get_attributes: unsafe extern "C" fn(Display, Window, *mut XWindowAttributes) -> c_int,
     query_tree: unsafe extern "C" fn(Display, Window, *mut Window, *mut Window, *mut *mut Window, *mut c_uint) -> c_int,
@@ -213,6 +214,8 @@ pub fn init() -> Result<(), String> {
         }
     }
     gtk::gdk::set_allowed_backends("x11");
+    // See `host_window::adopt_user_locale_for_gtk`.
+    gtk::disable_setlocale();
     gtk::init().map_err(|e| format!("GTK would not initialise on X11: {e}"))?;
     let display = gtk::gdk::Display::default().ok_or("GTK has no default display")?;
     if display.type_().name() != "GdkX11Display" {
@@ -274,7 +277,11 @@ impl X11Editor {
         }
         let core = EditorCore::new();
         let composited = gdk_display.is_composited() && gdk_display.is_rgba();
-        gtk::style_context_add_provider_for_display(&gdk_display, &sheet_provider(), gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+        gtk::style_context_add_provider_for_display(
+            &gdk_display,
+            &sheet_provider(),
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
         gtk::style_context_add_provider_for_display(
             &gdk_display,
             core.colour_provider(),
@@ -282,9 +289,14 @@ impl X11Editor {
         );
         let background = gtk::CssProvider::new();
         background.load_from_string(&window_sheet(None));
-        gtk::style_context_add_provider_for_display(&gdk_display, &background, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+        gtk::style_context_add_provider_for_display(
+            &gdk_display,
+            &background,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+        );
 
         let window = gtk::Window::builder().decorated(false).title("Cordial text editor").build();
+        crate::host_window::disable_gtk_inspector(&window);
         window.add_css_class("cordial-x11-editor");
         window.set_child(Some(core.widget()));
         window.set_default_size(1, 1);
@@ -326,8 +338,9 @@ impl X11Editor {
             key_forward,
             scale: Cell::new(1),
         };
-        eprintln!(
-            "[x11-editor] ready: compositing {} ({}), engine window {engine:#x}",
+        tracing::debug!(
+            target: "input::text",
+            "X11 editor: ready: compositing {} ({}), engine window {engine:#x}",
             if composited { "on" } else { "off" },
             if composited { "the editor is transparent over the box" } else { "the editor is opaque over the box" },
         );
@@ -587,7 +600,7 @@ impl X11Editor {
                 let mut st = self.st.borrow_mut();
                 st.refocused += 1;
                 if st.refocused <= 3 {
-                    eprintln!("[x11-editor] took keyboard focus from {holder:#x} for the box");
+                    tracing::debug!(target: "input::text", "X11 editor: took keyboard focus from {holder:#x} for the box");
                 }
             } else {
                 // Somebody else's window has focus: the user left. Hide rather
@@ -636,7 +649,7 @@ impl X11Editor {
             was
         };
         if was {
-            eprintln!("[x11-editor] hidden: focus is not on the game window");
+            tracing::debug!(target: "input::text", "X11 editor: hidden: focus is not on the game window");
             self.hide(true);
         }
     }
@@ -664,7 +677,13 @@ impl X11Editor {
     }
 }
 
-fn forward(sink: &std::rc::Rc<RefCell<Option<KeyForward>>>, keyval: u32, keycode: u32, state: u32, down: bool) -> glib::Propagation {
+fn forward(
+    sink: &std::rc::Rc<RefCell<Option<KeyForward>>>,
+    keyval: u32,
+    keycode: u32,
+    state: u32,
+    down: bool,
+) -> glib::Propagation {
     match sink.borrow().as_ref() {
         Some(cb) if cb(keyval, keycode, state, down) => glib::Propagation::Stop,
         _ => glib::Propagation::Proceed,
@@ -682,7 +701,9 @@ fn sheet_provider() -> gtk::CssProvider {
 /// bare Xvfb), which is invisible text on a light box.
 fn window_sheet(opaque: Option<u32>) -> String {
     match opaque {
-        None => ".cordial-x11-editor, .cordial-x11-editor.background { background: transparent; box-shadow: none; }".into(),
+        None => {
+            ".cordial-x11-editor, .cordial-x11-editor.background { background: transparent; box-shadow: none; }".into()
+        }
         Some(rgb) => format!(
             ".cordial-x11-editor, .cordial-x11-editor.background {{ background: #{rgb:06x}; box-shadow: none; }}"
         ),

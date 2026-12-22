@@ -39,28 +39,16 @@ impl LaunchTicket {
                 .then_some((offset, key))
             })
             .collect();
-        let tickets: Vec<_> = fields
-            .iter()
-            .enumerate()
-            .filter(|(_, (_, key))| *key == "gameinfo")
-            .collect();
+        let tickets: Vec<_> = fields.iter().enumerate().filter(|(_, (_, key))| *key == "gameinfo").collect();
         let [(index, (start, _))] = tickets.as_slice() else {
             return None;
         };
-        let end = fields
-            .get(index + 1)
-            .map_or(raw.len(), |(offset, _)| *offset);
-        let modes: Vec<_> = fields
-            .iter()
-            .enumerate()
-            .filter(|(_, (_, key))| *key == "launchmode")
-            .collect();
+        let end = fields.get(index + 1).map_or(raw.len(), |(offset, _)| *offset);
+        let modes: Vec<_> = fields.iter().enumerate().filter(|(_, (_, key))| *key == "launchmode").collect();
         let [(mode_index, (mode_start, _))] = modes.as_slice() else {
             return None;
         };
-        let mode_end = fields
-            .get(mode_index + 1)
-            .map_or(raw.len(), |(offset, _)| *offset);
+        let mode_end = fields.get(mode_index + 1).map_or(raw.len(), |(offset, _)| *offset);
         if &raw[mode_start + "+launchmode:".len()..mode_end] != "play" {
             return None;
         }
@@ -72,16 +60,10 @@ impl LaunchTicket {
         {
             return None;
         }
-        let secret = percent_encoding::percent_decode_str(encoded)
-            .decode_utf8()
-            .ok()?
-            .into_owned();
+        let secret = percent_encoding::percent_decode_str(encoded).decode_utf8().ok()?.into_owned();
         if secret.is_empty() || !secret.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
             return None;
         }
-        Some(Self {
-            secret,
-            join_url: format!("{}{}", &raw[..*start], &raw[end..]),
-        })
+        Some(Self { secret, join_url: format!("{}{}", &raw[..*start], &raw[end..]) })
     }
 }

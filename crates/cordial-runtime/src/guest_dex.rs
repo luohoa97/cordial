@@ -201,8 +201,8 @@ mod tests {
 
     #[test]
     fn mangling_follows_the_jni_specification() {
-        let (s, l) = jni_names("Lcom/roblox/engine/jni/NativeGLInterface;", "nativeSet_Thing",
-                               "(Ljava/lang/String;[IJ)V");
+        let (s, l) =
+            jni_names("Lcom/roblox/engine/jni/NativeGLInterface;", "nativeSet_Thing", "(Ljava/lang/String;[IJ)V");
         assert_eq!(s, "Java_com_roblox_engine_jni_NativeGLInterface_nativeSet_1Thing");
         assert_eq!(l, format!("{s}__Ljava_lang_String_2_3IJ"));
         assert_eq!(mangle("a\u{e9}"), "a_000e9");

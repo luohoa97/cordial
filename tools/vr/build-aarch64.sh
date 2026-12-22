@@ -118,7 +118,7 @@ export PKG_CONFIG_SYSROOT_DIR="$sysroot"
 export PKG_CONFIG_LIBDIR="$sysroot/usr/lib/$triple/pkgconfig:$sysroot/usr/share/pkgconfig:$sysroot/usr/lib/pkgconfig"
 unset PKG_CONFIG_PATH
 
-# patches/0005-0008 are applied by the build scripts themselves, to a copy
+# patches/0005-0009 are applied by the build scripts themselves, to a copy
 # under the target directory (patches/apply.rs), the same as for a plain
 # `cargo build`; this script used to apply them to the submodules in place.
 

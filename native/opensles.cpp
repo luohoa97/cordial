@@ -97,6 +97,7 @@
 #include <thread>
 
 #include "pipewire_backend.h"
+#include "cordial_log.h"
 
 namespace {
 
@@ -884,10 +885,10 @@ SLresult androidconfig_SetConfiguration(SLAndroidConfigurationItf, const SLchar*
             if (pConfigValue && valueSize >= sizeof(SLuint32)) {
                 std::memcpy(&value, pConfigValue, sizeof(SLuint32));
             }
-            std::fprintf(stderr,
-                "I/Cordial-OpenSLES         SLAndroidConfigurationItf::SetConfiguration('%s', "
+            cordial_logf(CORDIAL_LOG_DEBUG, "audio",
+                "SLAndroidConfigurationItf::SetConfiguration('%s', "
                 "%u, %u bytes) — accepted and discarded; there is no Android audio path to "
-                "select on this host.\n", key.c_str(), value, valueSize);
+                "select on this host.", key.c_str(), value, valueSize);
         }
     }
     return SL_RESULT_SUCCESS;
@@ -1145,10 +1146,10 @@ SLresult record_SetRecordState(SLRecordItf self, SLuint32 state) {
                 // behind it is the stub-that-lies pattern this project keeps
                 // paying for: the engine would sit on a buffer queue that never
                 // drains, with nothing to say why.
-                std::fprintf(stderr,
-                    "E/Cordial-OpenSLES         SetRecordState(RECORDING) could not open a "
+                cordial_logf(CORDIAL_LOG_ERROR, "audio",
+                    "SetRecordState(RECORDING) could not open a "
                     "capture stream; staying STOPPED rather than reporting a recording that "
-                    "is not happening.\n");
+                    "is not happening.");
                 r->recordState.store(SL_RECORDSTATE_STOPPED);
                 return SL_RESULT_RESOURCE_ERROR;
             }
@@ -1449,10 +1450,10 @@ SLresult engine_CreateAudioRecorder(SLEngineItf, SLObjectItf* pRecorder, SLDataS
     auto* srcLocator = static_cast<const SLDataLocator_IODevice*>(pAudioSrc->pLocator);
     if (srcLocator->deviceType != SL_IODEVICE_AUDIOINPUT) return SL_RESULT_CONTENT_UNSUPPORTED;
     if (srcLocator->deviceID != SL_DEFAULTDEVICEID_AUDIOINPUT) {
-        std::fprintf(stderr,
-            "E/Cordial-OpenSLES         CreateAudioRecorder asked for input device id 0x%08X; "
+        cordial_logf(CORDIAL_LOG_ERROR, "audio",
+            "CreateAudioRecorder asked for input device id 0x%08X; "
             "only SL_DEFAULTDEVICEID_AUDIOINPUT is implemented, and serving a different "
-            "microphone than the one asked for would be worse than refusing.\n",
+            "microphone than the one asked for would be worse than refusing.",
             srcLocator->deviceID);
         return SL_RESULT_CONTENT_UNSUPPORTED;
     }
@@ -1473,9 +1474,9 @@ SLresult engine_CreateAudioRecorder(SLEngineItf, SLObjectItf* pRecorder, SLDataS
     // which is work nothing has asked for.
     if (fmt->bitsPerSample != 16 || fmt->containerSize != 16 ||
         fmt->endianness == SL_BYTEORDER_BIGENDIAN) {
-        std::fprintf(stderr,
-            "E/Cordial-OpenSLES         CreateAudioRecorder asked for %u-bit samples in a "
-            "%u-bit container; this backend records signed 16-bit native-endian PCM only.\n",
+        cordial_logf(CORDIAL_LOG_ERROR, "audio",
+            "CreateAudioRecorder asked for %u-bit samples in a "
+            "%u-bit container; this backend records signed 16-bit native-endian PCM only.",
             fmt->bitsPerSample, fmt->containerSize);
         return SL_RESULT_CONTENT_UNSUPPORTED;
     }
@@ -1502,9 +1503,9 @@ SLresult engine_CreateAudioRecorder(SLEngineItf, SLObjectItf* pRecorder, SLDataS
     // Worth a line even on the success path: this is the moment a Roblox that
     // records through OpenSL ES becomes distinguishable from one that does not,
     // and nobody has yet observed it happen. No microphone is opened here.
-    std::fprintf(stderr,
-        "I/Cordial-OpenSLES         CreateAudioRecorder(%u Hz, %u channel(s), %u buffers) — "
-        "recorder created; no capture stream exists until SetRecordState(RECORDING).\n",
+    cordial_logf(CORDIAL_LOG_DEBUG, "audio",
+        "CreateAudioRecorder(%u Hz, %u channel(s), %u buffers) — "
+        "recorder created; no capture stream exists until SetRecordState(RECORDING).",
         recorder->rateHz, recorder->channels, recorder->numBuffers);
 
     *pRecorder = reinterpret_cast<SLObjectItf>(&recorder->objectVtable);
@@ -1608,9 +1609,9 @@ uint32_t slCreateEngine(void** engine, uint32_t numOptions, const void* pEngineO
     // the PipeWire "session reachable" line below is not a substitute because
     // it is also printed by device enumeration and by `supportsAAudio()` --
     // which is why that line no longer claims anything about OpenSL ES.
-    std::fprintf(stderr,
-        "I/Cordial-OpenSLES         slCreateEngine called by the engine (%u option(s), %u "
-        "interface(s) requested).\n", numOptions, numInterfaces);
+    cordial_logf(CORDIAL_LOG_DEBUG, "audio",
+        "slCreateEngine called by the engine (%u option(s), %u "
+        "interface(s) requested).", numOptions, numInterfaces);
 
     if (engine) *engine = nullptr;
 

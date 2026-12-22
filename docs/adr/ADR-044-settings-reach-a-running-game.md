@@ -1,6 +1,6 @@
 # ADR-044: Settings that can change reach a running game
 
-**Status:** accepted; the transport in decisions 2, 3 and 5 is superseded by [ADR-055](ADR-055-the-launcher-and-the-runtime-are-two-programs.md) (2026-10-08). The classification below, the reasons in it, and everything after it stand.
+**Status:** accepted; the transport in decisions 2, 3 and 5 is superseded by [ADR-055](ADR-055-the-launcher-and-the-runtime-are-two-programs.md) (2026-10-08). The classification below, the reasons in it, and everything after it stand, except `audio_output` and `audio_input`, which [ADR-072](ADR-072-no-audio-picker-and-no-recorder.md) removed (2026-12-19).
 **Date:** 2026-09-30
 **Related:** [ADR-055](ADR-055-the-launcher-and-the-runtime-are-two-programs.md), [ADR-003](ADR-003-plugin-isolation.md), [ADR-007](ADR-007-host-resources-are-brokered.md), [ADR-012](ADR-012-profiles-and-instances.md), [ADR-019](ADR-019-development-control-surface.md), [ADR-038](ADR-038-plugin-hot-swap.md)
 
@@ -226,7 +226,8 @@ so the setting did nothing there at launch and does nothing there now.
 
 Verified against real GTK in a nested headless sway on its own display
 (`crates/cordial-shell/tests/title_bar_window.rs`, run with `--ignored`): started
-on the default bar at 46 px, Hidden gave 0 and no reveal, Compact 40, and
+on the default bar at 46 px, Hidden gave 0 and no reveal, Compact 40 (30
+since ADR-074's amendment), and
 Default again 46, so the compact sheet was removed and not just outvoted. The
 existing Hidden-at-launch fixture still passes.
 

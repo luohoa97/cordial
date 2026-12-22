@@ -26,7 +26,7 @@
 //!
 //! ```text
 //! mutter --headless --wayland --wayland-display=probe --virtual-monitor 1280x800 &
-//! WAYLAND_DISPLAY=probe CORDIAL_FORCE_POINTER_LOCK=1 CORDIAL_TRACE_MOUSE=1 \
+//! WAYLAND_DISPLAY=probe CORDIAL_FORCE_POINTER_LOCK=1 CORDIAL_LOG=input::mouse=trace \
 //!     cargo run --release --example pointer_capture_probe -- 8
 //! ```
 //!
@@ -37,10 +37,10 @@
 //! pretend to have done.
 
 fn main() {
-    let seconds: u64 = std::env::args()
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(8);
+    // The lock's trace goes through the client's subscriber; without it
+    // `CORDIAL_LOG` reads nothing here.
+    cordial_shell::logging::init(true);
+    let seconds: u64 = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(8);
 
     println!(
         "pointer capture probe: no engine is involved here. Nothing this prints is a \n\

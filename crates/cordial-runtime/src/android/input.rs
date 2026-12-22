@@ -17,7 +17,7 @@
 //! them into the keysym/button/text vocabulary this module speaks.
 
 use std::ffi::{c_ulong, c_void};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 // --------------------------------------------------------- Android vocabulary
@@ -97,39 +97,39 @@ pub fn keysym_to_android(keysym: c_ulong) -> Option<i32> {
         // -- see `dispatch_key`, where the evdev call used to sit inside the
         // `if let` this returns `None` to.
         0xffbe..=0xffc9 => 131 + (k - 0xffbe) as i32,
-        0x0020 => 62,                          // space
-        0xff0d | 0xff8d => 66,                 // Return, KP_Enter
-        0xff08 => 67,                          // BackSpace
-        0xff09 => 61,                          // Tab
-        0xff1b => 111,                         // Escape
-        0xff51 => 21,                          // Left
-        0xff52 => 19,                          // Up
-        0xff53 => 22,                          // Right
-        0xff54 => 20,                          // Down
-        0xffe1 => 59,                          // Shift_L
-        0xffe2 => 60,                          // Shift_R
-        0xffe3 => 113,                         // Control_L
-        0xffe4 => 114,                         // Control_R
-        0xffe9 => 57,                          // Alt_L
-        0xffea => 58,                          // Alt_R
-        0xffe5 => 115,                         // Caps_Lock
-        0xffff => 112,                         // Delete (forward delete)
-        0xff50 => 122,                         // Home
-        0xff57 => 123,                         // End
-        0xff55 => 92,                          // Page_Up
-        0xff56 => 93,                          // Page_Down
-        0xff63 => 124,                         // Insert
-        0x002c => 55,                          // comma
-        0x002e => 56,                          // period
-        0x002f => 76,                          // slash
-        0x003b => 74,                          // semicolon
-        0x0027 => 75,                          // apostrophe
-        0x0060 => 68,                          // grave
-        0x002d => 69,                          // minus
-        0x003d => 70,                          // equal
-        0x005b => 71,                          // bracketleft
-        0x005d => 72,                          // bracketright
-        0x005c => 73,                          // backslash
+        0x0020 => 62,          // space
+        0xff0d | 0xff8d => 66, // Return, KP_Enter
+        0xff08 => 67,          // BackSpace
+        0xff09 => 61,          // Tab
+        0xff1b => 111,         // Escape
+        0xff51 => 21,          // Left
+        0xff52 => 19,          // Up
+        0xff53 => 22,          // Right
+        0xff54 => 20,          // Down
+        0xffe1 => 59,          // Shift_L
+        0xffe2 => 60,          // Shift_R
+        0xffe3 => 113,         // Control_L
+        0xffe4 => 114,         // Control_R
+        0xffe9 => 57,          // Alt_L
+        0xffea => 58,          // Alt_R
+        0xffe5 => 115,         // Caps_Lock
+        0xffff => 112,         // Delete (forward delete)
+        0xff50 => 122,         // Home
+        0xff57 => 123,         // End
+        0xff55 => 92,          // Page_Up
+        0xff56 => 93,          // Page_Down
+        0xff63 => 124,         // Insert
+        0x002c => 55,          // comma
+        0x002e => 56,          // period
+        0x002f => 76,          // slash
+        0x003b => 74,          // semicolon
+        0x0027 => 75,          // apostrophe
+        0x0060 => 68,          // grave
+        0x002d => 69,          // minus
+        0x003d => 70,          // equal
+        0x005b => 71,          // bracketleft
+        0x005d => 72,          // bracketright
+        0x005c => 73,          // backslash
         _ => return None,
     })
 }
@@ -237,12 +237,18 @@ pub(crate) fn report_unregistered(name: &'static str) {
         d == n
     };
     if decade {
-        eprintln!(
-            "[android] {name} is not registered in the natives table (or was not \
+        let line = format!(
+            "{name} is not registered in the natives table (or was not \
              resolved at load); {n} input event(s) dropped so far, reported at \
              each power of ten. A single line early in startup is the normal \
              race against initializeNativeCode; a line that keeps returning is not."
         );
+        // One is the startup race and happens in healthy runs.
+        if n == 1 {
+            tracing::debug!(target: "input", "{line}");
+        } else {
+            tracing::warn!(target: "input", "{line}");
+        }
     }
 }
 
@@ -270,13 +276,13 @@ pub fn deliver_mouse(
     if no_agdk_touch() {
         return;
     }
-    // `CORDIAL_TRACE_MOUSE` shows the AGDK half of a click as well as the
+    // `input::mouse` tracing shows the AGDK half of a click as well as the
     // `nativePassMouseButton` half. `super::trace` is the general switch that
     // aborts the engine, so until now the action sequence a held button chord
     // produced could not be read at all.
     if trace_mouse() && action != ACTION_MOVE && action != ACTION_HOVER_MOVE {
-        eprintln!(
-            "[cordial] onTouchEventNative(action={action}, buttons={button_state}, \
+        tracing::trace!(target: "input::mouse",
+            "onTouchEventNative(action={action}, buttons={button_state}, \
              action_button={action_button})"
         );
     }
@@ -290,9 +296,7 @@ pub fn deliver_mouse(
         event_time_ms,
         down_time_ms,
     ) {
-        Ok(Some(consumed)) => {
-            super::trace(format_args!("onTouchEventNative(action={action}) -> {consumed}"))
-        }
+        Ok(Some(consumed)) => super::trace(format_args!("onTouchEventNative(action={action}) -> {consumed}")),
         Ok(None) => report_unregistered("onTouchEventNative"),
         Err(e) => super::trace(format_args!("onTouchEventNative(action={action}) failed: {e}")),
     }
@@ -357,9 +361,9 @@ fn deliver_scroll(handle: i64, x: f32, y: f32, hscroll: f32, vscroll: f32, event
         return;
     }
     match cordial_linker_sys::game_activity::scroll(handle, x, y, hscroll, vscroll, event_time_ms) {
-        Ok(Some(consumed)) => super::trace(format_args!(
-            "onTouchEventNative(ACTION_SCROLL h={hscroll} v={vscroll}) -> {consumed}"
-        )),
+        Ok(Some(consumed)) => {
+            super::trace(format_args!("onTouchEventNative(ACTION_SCROLL h={hscroll} v={vscroll}) -> {consumed}"))
+        }
         Ok(None) => report_unregistered("onTouchEventNative"),
         Err(e) => super::trace(format_args!("onTouchEventNative(ACTION_SCROLL) failed: {e}")),
     }
@@ -518,9 +522,16 @@ pub fn report_touchscreen(seat_has_touch: bool) {
         // machine has plugged in.
         (_, None) => "as the display backend found it",
     };
-    println!("[android] touchscreen: {present} ({why}); PlatformParams.isTouchDevice follows");
+    tracing::info!(target: "input", "touchscreen: {present} ({why}); PlatformParams.isTouchDevice follows");
+    TOUCHSCREEN_REPORTED.store(present, Ordering::Release);
     cordial_linker_sys::game_activity::set_touchscreen_present(present);
 }
+
+/// What [`report_touchscreen`] told the engine, kept on this side so the
+/// [`NewGameSeed`] can tell a touch-only seat (no hover without a pointer) from
+/// one with no touchscreen (hover at the centre). The value lives natively too,
+/// with no getter, and a getter would be an FFI call for a bool written here.
+static TOUCHSCREEN_REPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 // --------------------------------------------------------------------- touch
 //
@@ -591,13 +602,21 @@ fn pack_pointer_action(action: i32, index: usize) -> i32 {
 /// a down, and an engine that switches on the masked action would see a second
 /// finger where there was a first.
 fn contact_down_action(index: usize) -> i32 {
-    if index == 0 { ACTION_DOWN } else { pack_pointer_action(ACTION_POINTER_DOWN, index) }
+    if index == 0 {
+        ACTION_DOWN
+    } else {
+        pack_pointer_action(ACTION_POINTER_DOWN, index)
+    }
 }
 
 /// The action for a contact leaving from pointer `index`, given how many are
 /// down *including this one*.
 fn contact_up_action(index: usize, contacts: usize) -> i32 {
-    if contacts <= 1 { ACTION_UP } else { pack_pointer_action(ACTION_POINTER_UP, index) }
+    if contacts <= 1 {
+        ACTION_UP
+    } else {
+        pack_pointer_action(ACTION_POINTER_UP, index)
+    }
 }
 
 /// One touch event, resolved into everything both natives need.
@@ -743,8 +762,7 @@ static TOUCH: Mutex<Option<TouchContacts>> = Mutex::new(None);
 /// the reason [`GET_MOUSE_LOCKED_CENTER`] has one: it arrived later, and
 /// threading it through every position would make the existing call site harder
 /// to read than a second setter is.
-static PASS_INPUT: std::sync::atomic::AtomicPtr<c_void> =
-    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static PASS_INPUT: std::sync::atomic::AtomicPtr<c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
 pub fn set_pass_input_native(native: *mut c_void) {
     PASS_INPUT.store(native, std::sync::atomic::Ordering::Relaxed);
@@ -769,14 +787,7 @@ pub fn touch_down(handle: i64, platform_id: i64, x: f32, y: f32, surface: (i32, 
 }
 
 /// One contact moved.
-pub fn touch_motion(
-    handle: i64,
-    platform_id: i64,
-    x: f32,
-    y: f32,
-    surface: (i32, i32),
-    time_ms: i64,
-) {
+pub fn touch_motion(handle: i64, platform_id: i64, x: f32, y: f32, surface: (i32, i32), time_ms: i64) {
     if no_touch() {
         return;
     }
@@ -825,40 +836,28 @@ pub fn touch_cancel(handle: i64, surface: (i32, i32), time_ms: i64) {
 /// `NativeInputInterface` is the one this project measured the Lua interface
 /// actually hit-testing against for a click. **Which of the two moves a finger
 /// on this build has not been measured** -- nobody here has a touchscreen -- so
-/// both are driven and `CORDIAL_TRACE_TOUCH=1` prints what each was told and
+/// both are driven and `CORDIAL_LOG=input::touch=trace` prints what each was told and
 /// what it answered, which is the reading that settles it in one session.
-fn dispatch_touch(
-    handle: i64,
-    dispatch: Option<TouchDispatch>,
-    surface: (i32, i32),
-    time_ms: i64,
-    what: &str,
-) {
+fn dispatch_touch(handle: i64, dispatch: Option<TouchDispatch>, surface: (i32, i32), time_ms: i64, what: &str) {
     let Some(d) = dispatch else {
         // A move for a contact that never went down, a second down for one that
         // already has, or a cancel with nothing on the glass. All three are the
         // compositor and this side disagreeing about what is down, and all
         // three are dropped rather than guessed at.
         if trace_touch() {
-            eprintln!("[cordial] touch {what} for an unknown contact; dropped");
+            tracing::trace!(target: "input::touch", "touch {what} for an unknown contact; dropped");
         }
         return;
     };
     if handle != 0 && !no_agdk_touch() {
         if trace_touch() {
-            eprintln!("[cordial] onTouchEventNative(action={:#x}) ...", d.action);
+            tracing::trace!(target: "input::touch", "onTouchEventNative(action={:#x}) ...", d.action);
         }
-        match cordial_linker_sys::game_activity::touch_multi(
-            handle,
-            d.action,
-            &d.contacts,
-            time_ms,
-            d.down_time_ms,
-        ) {
+        match cordial_linker_sys::game_activity::touch_multi(handle, d.action, &d.contacts, time_ms, d.down_time_ms) {
             Ok(Some(consumed)) => {
                 if trace_touch() {
-                    eprintln!(
-                        "[cordial] onTouchEventNative(action={:#x}, contacts={}) -> {consumed}",
+                    tracing::trace!(target: "input::touch",
+                        "onTouchEventNative(action={:#x}, contacts={}) -> {consumed}",
                         d.action,
                         d.contacts.len()
                     );
@@ -886,21 +885,14 @@ fn dispatch_touch(
         // Before the call as well as after it, so that a crash inside the
         // native still leaves the line that names it as the log's last.
         if trace_touch() {
-            eprintln!("[cordial] nativePassInput(id={}, action={action}) ...", contact.id);
+            tracing::trace!(target: "input::touch", "nativePassInput(id={}, action={action}) ...", contact.id);
         }
         // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-        let r = unsafe { cordial_linker_sys::game_activity::pass_input(
-            f,
-            contact.id,
-            contact.x,
-            contact.y,
-            action,
-            w,
-            h,
-        ) };
+        let r =
+            unsafe { cordial_linker_sys::game_activity::pass_input(f, contact.id, contact.x, contact.y, action, w, h) };
         if trace_touch() {
-            eprintln!(
-                "[cordial] nativePassInput(id={}, x={}, y={}, action={action}, w={w}, h={h}) \
+            tracing::trace!(target: "input::touch",
+                "nativePassInput(id={}, x={}, y={}, action={action}, w={w}, h={h}) \
                  -> {r:?}",
                 contact.id, contact.x, contact.y
             );
@@ -927,16 +919,16 @@ pub fn no_touch() -> bool {
     *ON.get_or_init(|| std::env::var_os("CORDIAL_NO_TOUCH").is_some())
 }
 
-/// `CORDIAL_TRACE_TOUCH=1` -- every contact, both calls, and what each
-/// answered.
+/// `CORDIAL_LOG=input::touch=trace` -- every contact, both calls, and what
+/// each answered.
 ///
-/// Its own switch rather than riding on `CORDIAL_TRACE_MOUSE`, because the
+/// Its own target rather than riding on `input::mouse`, because the
 /// question a touch trace answers is which of the two paths carried the
 /// gesture, and on a machine with both a touchscreen and a mouse a shared
-/// switch would bury exactly that.
+/// target would bury exactly that.
 pub fn trace_touch() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("CORDIAL_TRACE_TOUCH").is_some())
+    *ON.get_or_init(|| tracing::enabled!(target: "input::touch", tracing::Level::TRACE))
 }
 
 /// Deliver one AGDK key event, the `KeyEvent` synthesis both backends drive.
@@ -975,14 +967,12 @@ pub fn deliver_key(
     }
     match r {
         Ok(Some(consumed)) => {
-            super::trace(format_args!("onKey{}Native(code={key_code}) -> {consumed}",
-                if down { "Down" } else { "Up" }))
+            super::trace(format_args!("onKey{}Native(code={key_code}) -> {consumed}", if down { "Down" } else { "Up" }))
         }
         Ok(None) => report_unregistered(if down { "onKeyDownNative" } else { "onKeyUpNative" }),
-        Err(e) => super::trace(format_args!(
-            "onKey{}Native(code={key_code}) failed: {e}",
-            if down { "Down" } else { "Up" }
-        )),
+        Err(e) => {
+            super::trace(format_args!("onKey{}Native(code={key_code}) failed: {e}", if down { "Down" } else { "Up" }))
+        }
     }
 }
 
@@ -1002,27 +992,21 @@ pub fn deliver_surface_redraw(handle: i64) {
 // the looper thread and has no access to the loaded library. Null until set, in
 // which case only the AGDK path is driven — which is what shipped before, and
 // which the interface ignores.
-static PASS_MOUSE_MOVE: std::sync::atomic::AtomicPtr<c_void> =
-    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static PASS_MOUSE_MOVE: std::sync::atomic::AtomicPtr<c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 static PASS_MOUSE_BUTTON: std::sync::atomic::AtomicPtr<c_void> =
     std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
-static PASS_MOUSE_WHEEL: std::sync::atomic::AtomicPtr<c_void> =
-    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
-static PASS_KEY_EVENT: std::sync::atomic::AtomicPtr<c_void> =
-    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
-static PASS_TEXT: std::sync::atomic::AtomicPtr<c_void> =
-    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static PASS_MOUSE_WHEEL: std::sync::atomic::AtomicPtr<c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static PASS_KEY_EVENT: std::sync::atomic::AtomicPtr<c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static PASS_TEXT: std::sync::atomic::AtomicPtr<c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 /// `syncTextboxTextAndCursorPosition2`. Separate from `PASS_TEXT` because it is
 /// a different call at a different moment, not an alternative spelling of one.
-static SYNC_TEXTBOX: std::sync::atomic::AtomicPtr<c_void> =
-    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static SYNC_TEXTBOX: std::sync::atomic::AtomicPtr<c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 /// `nativeReturnPressedFromOnScreenKeyboard`. Stored on its own, like
 /// [`GET_TEXTBOX_INFO`], because a build that does not export it must still
 /// type: [`editor_consumes_enter`] then leaves a single-line box's Enter as the
 /// raw key it has always been, rather than withholding it for a call that
 /// cannot be made.
-static RETURN_PRESSED: std::sync::atomic::AtomicPtr<c_void> =
-    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static RETURN_PRESSED: std::sync::atomic::AtomicPtr<c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 /// How many times [`return_pressed`] has been asked to speak for a box,
 /// synthetic ones included. devctl's `textbox` reports it, because "Enter did
 /// not also reach the engine as a key" and "Enter reached it once as an editor
@@ -1050,8 +1034,7 @@ static KEYBOARD_REPORTED: Mutex<Option<u32>> = Mutex::new(None);
 /// the focused box is. Read rather than written, like
 /// [`GET_MOUSE_LOCKED_CENTER`] and unlike everything above it, and resolved
 /// separately for the same reason.
-static GET_TEXTBOX_INFO: std::sync::atomic::AtomicPtr<c_void> =
-    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static GET_TEXTBOX_INFO: std::sync::atomic::AtomicPtr<c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
 pub fn set_textbox_info_native(native: *mut c_void) {
     GET_TEXTBOX_INFO.store(native, std::sync::atomic::Ordering::Relaxed);
@@ -1100,14 +1083,11 @@ pub fn set_input_natives(
 // (`src/runtime/roblox_capability_resolver.cc`, Apache-2.0). The idea, not the
 // code.
 
-static GAMEPAD_CONNECT: std::sync::atomic::AtomicPtr<c_void> =
-    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static GAMEPAD_CONNECT: std::sync::atomic::AtomicPtr<c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 static GAMEPAD_DISCONNECT: std::sync::atomic::AtomicPtr<c_void> =
     std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
-static GAMEPAD_BUTTON: std::sync::atomic::AtomicPtr<c_void> =
-    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
-static GAMEPAD_AXIS: std::sync::atomic::AtomicPtr<c_void> =
-    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static GAMEPAD_BUTTON: std::sync::atomic::AtomicPtr<c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static GAMEPAD_AXIS: std::sync::atomic::AtomicPtr<c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 static GAMEPAD_SUPPORTED_KEY: std::sync::atomic::AtomicPtr<c_void> =
     std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 static GAMEPAD_SUPPORTED_MOTION: std::sync::atomic::AtomicPtr<c_void> =
@@ -1138,8 +1118,7 @@ pub fn set_gamepad_natives(
         ("nativeSetGamepadSupportedKeyWithGamepadType", supported_key),
         ("nativeSetGamepadSupportedMotionWithGamepadType", supported_motion),
     ];
-    let missing: Vec<&'static str> =
-        all.iter().filter(|(_, p)| p.is_null()).map(|(n, _)| *n).collect();
+    let missing: Vec<&'static str> = all.iter().filter(|(_, p)| p.is_null()).map(|(n, _)| *n).collect();
     if !missing.is_empty() {
         // Deliberately not a partial store. See the comment above.
         return missing;
@@ -1172,7 +1151,7 @@ pub fn deliver_gamepad_connect(id: i32, gamepad_type: i32) {
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
     let r = unsafe { cordial_linker_sys::game_activity::gamepad_connect(f, id, gamepad_type) };
     if trace_gamepad() {
-        eprintln!("[cordial] nativeGamepadConnect(id={id}, type={gamepad_type}) -> {r:?}");
+        tracing::trace!(target: "input::gamepad", "nativeGamepadConnect(id={id}, type={gamepad_type}) -> {r:?}");
     }
 }
 
@@ -1185,20 +1164,55 @@ pub fn deliver_gamepad_disconnect(id: i32) {
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
     let r = unsafe { cordial_linker_sys::game_activity::gamepad_disconnect(f, id) };
     if trace_gamepad() {
-        eprintln!("[cordial] nativeGamepadDisconnect(id={id}) -> {r:?}");
+        tracing::trace!(target: "input::gamepad", "nativeGamepadDisconnect(id={id}) -> {r:?}");
     }
 }
 
+/// What `nativeGamepadButtonEvent` wants in its third argument: 1 while the
+/// button is held, 0 once it is released.
+///
+/// **Not** Android's `KeyEvent` action, although the JNI parameter is called
+/// `action`. Measured on 2026-10-25 against the Roblox in-game menu on build
+/// 2.741.0.1061 (the engine flag at `0x7334cb0` reads 0, so the legacy path
+/// runs): a lone `action=0` left the menu untouched, and a lone `action=1`
+/// toggled it, twice over, for `B` and for `Start`. The engine stores the
+/// argument as the event's `value` and its input pipeline reads a non-zero
+/// value as held; the legacy path also derives a `2*isDown` flag from it, but
+/// nothing observable follows that flag.
+///
+/// Sending Android's convention instead holds every button from its release
+/// until its next press. Games read that as a stuck button: #113's "the
+/// buttons start pressing on their own", and a character that jumps on release
+/// and never stops, which is what a mobile jump button does while it is held.
+const GAMEPAD_VALUE_HELD: i32 = 1;
+const GAMEPAD_VALUE_RELEASED: i32 = 0;
+
+/// Translate one Android `KeyEvent` action into the value the engine expects.
+pub fn gamepad_button_value(action: i32) -> i32 {
+    if action == ACTION_DOWN {
+        GAMEPAD_VALUE_HELD
+    } else {
+        GAMEPAD_VALUE_RELEASED
+    }
+}
+
+/// `nativeGamepadButtonEvent`. `action` is Android's `KeyEvent` action, the
+/// convention every caller here uses; the value the engine actually wants is
+/// derived by [`gamepad_button_value`].
 pub fn deliver_gamepad_button(id: i32, key_code: i32, action: i32) {
     let f = GAMEPAD_BUTTON.load(std::sync::atomic::Ordering::Relaxed);
     if f.is_null() {
         report_unregistered("nativeGamepadButtonEvent");
         return;
     }
+    let value = gamepad_button_value(action);
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-    let r = unsafe { cordial_linker_sys::game_activity::gamepad_button(f, id, key_code, action) };
+    let r = unsafe { cordial_linker_sys::game_activity::gamepad_button(f, id, key_code, value) };
     if trace_gamepad() {
-        eprintln!("[cordial] nativeGamepadButton(id={id}, key={key_code}, action={action}) -> {r:?}");
+        tracing::trace!(target: "input::gamepad",
+            "nativeGamepadButton(id={id}, key={key_code}, action={action}, \
+             value={value}) -> {r:?}"
+        );
     }
 }
 
@@ -1211,7 +1225,7 @@ pub fn deliver_gamepad_axis(id: i32, axis: i32, x: f32, y: f32, z: f32) {
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
     let r = unsafe { cordial_linker_sys::game_activity::gamepad_axis(f, id, axis, x, y, z) };
     if trace_gamepad() {
-        eprintln!("[cordial] nativeGamepadAxis(id={id}, axis={axis}, {x}, {y}, {z}) -> {r:?}");
+        tracing::trace!(target: "input::gamepad", "nativeGamepadAxis(id={id}, axis={axis}, {x}, {y}, {z}) -> {r:?}");
     }
 }
 
@@ -1222,47 +1236,40 @@ pub fn deliver_gamepad_supported_key(id: i32, key_code: i32, supported: bool, ga
         return;
     }
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-    let r = unsafe { cordial_linker_sys::game_activity::gamepad_supported_key(
-        f, id, key_code, supported, gamepad_type,
-    ) };
+    let r =
+        unsafe { cordial_linker_sys::game_activity::gamepad_supported_key(f, id, key_code, supported, gamepad_type) };
     if trace_gamepad() {
-        eprintln!(
-            "[cordial] nativeSetGamepadSupportedKey(id={id}, key={key_code}, \
+        tracing::trace!(target: "input::gamepad",
+            "nativeSetGamepadSupportedKey(id={id}, key={key_code}, \
              supported={supported}, type={gamepad_type}) -> {r:?}"
         );
     }
 }
 
-pub fn deliver_gamepad_supported_motion(
-    id: i32,
-    axis: i32,
-    source: i32,
-    supported: bool,
-    gamepad_type: i32,
-) {
+pub fn deliver_gamepad_supported_motion(id: i32, axis: i32, source: i32, supported: bool, gamepad_type: i32) {
     let f = GAMEPAD_SUPPORTED_MOTION.load(std::sync::atomic::Ordering::Relaxed);
     if f.is_null() {
         report_unregistered("nativeSetGamepadSupportedMotionWithGamepadType");
         return;
     }
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-    let r = unsafe { cordial_linker_sys::game_activity::gamepad_supported_motion(
-        f, id, axis, source, supported, gamepad_type,
-    ) };
+    let r = unsafe {
+        cordial_linker_sys::game_activity::gamepad_supported_motion(f, id, axis, source, supported, gamepad_type)
+    };
     if trace_gamepad() {
-        eprintln!(
-            "[cordial] nativeSetGamepadSupportedMotion(id={id}, axis={axis}, source={source}, \
+        tracing::trace!(target: "input::gamepad",
+            "nativeSetGamepadSupportedMotion(id={id}, axis={axis}, source={source}, \
              supported={supported}, type={gamepad_type}) -> {r:?}"
         );
     }
 }
 
-/// `CORDIAL_TRACE_GAMEPAD=1`. Its own switch rather than riding on
-/// `CORDIAL_TRACE_MOUSE`, because a pad at rest still emits a steady trickle of
+/// `CORDIAL_LOG=input::gamepad=trace`. Its own target rather than riding on
+/// `input::mouse`, because a pad at rest still emits a steady trickle of
 /// axis noise and mixing that into the mouse trace would bury it.
 pub fn trace_gamepad() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("CORDIAL_TRACE_GAMEPAD").is_some())
+    *ON.get_or_init(|| tracing::enabled!(target: "input::gamepad", tracing::Level::TRACE))
 }
 
 /// `NativeInputInterface.nativeGetMainWindowIsMouseLockedCenter()Z`, resolved
@@ -1366,25 +1373,25 @@ pub fn engine_wants_pointer_lock() -> Option<bool> {
         return None;
     }
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-    match unsafe { cordial_linker_sys::game_activity::call_static_bare_bool(
-        f,
-        "com/roblox/engine/jni/NativeInputInterface",
-    ) } {
+    match unsafe {
+        cordial_linker_sys::game_activity::call_static_bare_bool(f, "com/roblox/engine/jni/NativeInputInterface")
+    } {
         Ok(v) => {
             if trace_mouse() {
                 static LAST: Mutex<Option<bool>> = Mutex::new(None);
                 let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
                 if *last != Some(v) {
                     *last = Some(v);
-                    eprintln!("[cordial] nativeGetMainWindowIsMouseLockedCenter() -> {v}");
+                    tracing::trace!(target: "input::mouse", "nativeGetMainWindowIsMouseLockedCenter() -> {v}");
                 }
             }
             Some(v)
         }
         Err(e) => {
             FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
-            eprintln!(
-                "[cordial] nativeGetMainWindowIsMouseLockedCenter() failed ({e}); \
+            tracing::warn!(
+                target: "input::mouse",
+                "nativeGetMainWindowIsMouseLockedCenter() failed ({e}); \
                  not asking again this session. Pointer capture now depends on the \
                  mouse button alone."
             );
@@ -1443,7 +1450,7 @@ pub fn report_keyboard_state(current_geometry: (i32, i32)) {
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
     let r = unsafe { cordial_linker_sys::game_activity::update_keyboard_size(f, false, 0, h, w, 0) };
     if trace_text() {
-        eprintln!("[cordial] updateKeyboardSize(visible=false, x=0, y={h}, w={w}, h=0) -> {r:?}");
+        tracing::trace!(target: "input::text", "updateKeyboardSize(visible=false, x=0, y={h}, w={w}, h=0) -> {r:?}");
     }
 }
 
@@ -1535,8 +1542,9 @@ pub fn note_pump_tick() {
     let now = start.elapsed().as_millis() as u64;
     let last = LAST_MS.swap(now, Ordering::Relaxed);
     if last != u64::MAX && pump_gap_is_a_stall(now.saturating_sub(last), now) {
-        eprintln!(
-            "[cordial] input pump: the loop that delivers input did not run for {} ms; keys and \
+        tracing::warn!(
+            target: "input",
+            "input pump: the loop that delivers input did not run for {} ms; keys and \
              mouse that arrived meanwhile were queued and are being delivered now, none were dropped{}",
             now - last,
             pump_phase_note(now - last)
@@ -1566,11 +1574,7 @@ pub fn note_pump_phases(gtk_ms: u64, total_ms: u64) {
 /// The previous pump is the one a gap is measured from, so a stall inside GTK's
 /// loop shows up here and one outside the pump shows up as a small total.
 fn pump_phase_note(gap_ms: u64) -> String {
-    pump_phase_sentence(
-        gap_ms,
-        LAST_PUMP_GTK_MS.load(Ordering::Relaxed),
-        LAST_PUMP_TOTAL_MS.load(Ordering::Relaxed),
-    )
+    pump_phase_sentence(gap_ms, LAST_PUMP_GTK_MS.load(Ordering::Relaxed), LAST_PUMP_TOTAL_MS.load(Ordering::Relaxed))
 }
 
 fn pump_phase_sentence(gap_ms: u64, gtk_ms: u64, total_ms: u64) -> String {
@@ -1644,8 +1648,8 @@ pub fn pass_key_event(down: bool, evdev_code: i32, modifiers: i32) {
             emit_key_trace("native", down, Some(evdev_code), None, modifiers, "suppressed");
         }
         if trace_text() {
-            eprintln!(
-                "[cordial] pass_key_event suppressed: code={evdev_code} down={down} \
+            tracing::trace!(target: "input::text",
+                "pass_key_event suppressed: code={evdev_code} down={down} \
                  (a text box has focus and would eat this)"
             );
         }
@@ -1655,8 +1659,8 @@ pub fn pass_key_event(down: bool, evdev_code: i32, modifiers: i32) {
         remember_forwarded_press(evdev_code);
     }
     if trace_text() && release_of_a_forwarded_press && would_suppress {
-        eprintln!(
-            "[cordial] pass_key_event code={evdev_code} up: forwarded anyway, \
+        tracing::trace!(target: "input::text",
+            "pass_key_event code={evdev_code} up: forwarded anyway, \
              its press reached the engine before the box took focus"
         );
     }
@@ -1688,8 +1692,8 @@ pub fn pass_key_event(down: bool, evdev_code: i32, modifiers: i32) {
     // keys?" could not be answered from a driven run. `super::trace` is no use
     // for it: that is `CORDIAL_TRACE=1`, which aborts the engine.
     if trace_text() {
-        eprintln!(
-            "[cordial] pass_key_event down={down} code={key_code} mods={modifiers:#x} \
+        tracing::trace!(target: "input::text",
+            "pass_key_event down={down} code={key_code} mods={modifiers:#x} \
              focus={:?} gen={}",
             cordial_linker_sys::game_activity::focused_textbox(),
             cordial_linker_sys::game_activity::textbox_generation(),
@@ -1708,6 +1712,7 @@ pub fn pass_key_event(down: bool, evdev_code: i32, modifiers: i32) {
 /// This exists for [`idle_keepalive`] — see that function for what it is
 /// tracking held keys *for*.
 static KEYS_HELD: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+static KEYS_HELD_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 /// Codes whose press was forwarded to the engine and whose release has not
 /// been yet.
@@ -1754,6 +1759,7 @@ fn track_key_held(down: bool, evdev_code: i32) {
     } else {
         held.retain(|&c| c != evdev_code);
     }
+    KEYS_HELD_COUNT.store(held.len(), Ordering::Release);
 }
 
 /// Send a zero-delta `nativePassMouseMove` while a key is held, so the engine's
@@ -1890,8 +1896,17 @@ pub fn keepalive_wanted(policy: ThrottleWhen, focused: Option<bool>, visible: Op
 }
 
 pub fn idle_keepalive() {
-    let any_held = !KEYS_HELD.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
-    if !any_held {
+    if KEYS_HELD_COUNT.load(Ordering::Acquire) == 0 {
+        return;
+    }
+    // Engine idle throttling triggers after ~13 seconds without pointer input;
+    // a 10 Hz keepalive prevents throttling while keys are held without firing
+    // zero-delta JNI calls on every pump wakeup.
+    const KEEPALIVE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+    if since_last_mouse_move().is_some_and(|since| since < KEEPALIVE_INTERVAL) {
+        return;
+    }
+    if KEYS_HELD.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
         return;
     }
     if let Some((x, y)) = mouse_last_position() {
@@ -1957,9 +1972,14 @@ pub fn idle_keepalive() {
 /// ## What it sends, and when not to
 ///
 /// A zero-delta hover at the last place the pointer was, through the same
-/// native a mouse move uses. Only when a pointer has been seen at all: on a
-/// machine with a touchscreen and no mouse, telling the engine one exists would
-/// be a stub that lies, and the player there really is on touch.
+/// native a mouse move uses. With no pointer seen yet, at the window's centre
+/// -- but only when the engine was told there is no touchscreen: on a machine
+/// with a touchscreen and no mouse, telling the engine one exists would be a
+/// stub that lies, and the player there really is on touch. Without the centre
+/// a join nobody moves a mouse through (a headless X server, a launch from a
+/// script) got no seed at all, and Bee Swarm Simulator's ControlScript then
+/// died in `MasterControl.Disable` with its loading screen up for good:
+/// 15 of 16 such joins, 0 of 8 once the pointer moved. See [`seed_position`].
 ///
 /// Four a second for the join, which is ten to twelve seconds of events, because
 /// the cost of an extra hover is nil and the only schedule that held in every
@@ -2023,7 +2043,11 @@ impl NewGameSeed {
         }
         let first = self.sent == 0;
         self.sent = owed as u32;
-        if first { SeedDue::First } else { SeedDue::Again }
+        if first {
+            SeedDue::First
+        } else {
+            SeedDue::Again
+        }
     }
 }
 
@@ -2039,27 +2063,55 @@ pub fn set_game_seed(on: bool) {
 
 fn game_seed_enabled() -> bool {
     static ENV_OFF: OnceLock<bool> = OnceLock::new();
-    !*ENV_OFF.get_or_init(|| std::env::var_os("CORDIAL_NO_GAME_SEED").is_some())
-        && GAME_SEED_ON.load(Ordering::Acquire)
+    !*ENV_OFF.get_or_init(|| std::env::var_os("CORDIAL_NO_GAME_SEED").is_some()) && GAME_SEED_ON.load(Ordering::Acquire)
 }
 
 /// Deliver the hover [`NewGameSeed`] has decided is due. Returns whether a
 /// pointer was known to deliver it at.
 pub fn seed_pointer_for_new_game(first: bool) -> bool {
+    seed_pointer_on(super::canvas_size(), first)
+}
+
+/// [`seed_pointer_for_new_game`] with the canvas passed in, because a test has
+/// no window and `canvas_size` is `(0, 0)` there.
+fn seed_pointer_on(canvas: (i32, i32), first: bool) -> bool {
     if !game_seed_enabled() {
         return false;
     }
-    let Some((x, y)) = pointer_seen_at() else {
+    let seen = pointer_seen_at();
+    let touch = TOUCHSCREEN_REPORTED.load(Ordering::Acquire);
+    let Some((x, y)) = seed_position(seen, touch, canvas) else {
         return false;
     };
     if first {
-        println!(
-            "[android] a game is starting: handing the engine pointer hovers at ({x:.0}, {y:.0}) so its \
+        let at = if seen.is_some() { "" } else { " (no pointer seen yet: the window centre)" };
+        tracing::debug!(
+            target: "input",
+            "a game is starting: handing the engine pointer hovers at ({x:.0}, {y:.0}){at} so its \
              input state is not left at the phone default (#29)"
         );
     }
-    pass_mouse_move_delta(x, y, 0.0, 0.0);
+    // Not `pass_mouse_move_delta`, which records a seen pointer. The centre is
+    // not one: recorded, it made every later join in the session hover at the
+    // first window's centre after a resize, and dropped the note above.
+    send_mouse_move(x, y, 0.0, 0.0);
     true
+}
+
+/// Where the seed hovers: the last pointer seen, else the canvas centre when
+/// the engine was told there is no touchscreen, else nowhere.
+///
+/// The centre is not a guess about a device. With no touchscreen reported the
+/// engine has already been told the player has none, a mouse event is the only
+/// pointer event this client can deliver, and a join that gets no input at all
+/// is left at the phone default that #29 is about. A canvas of no size means no
+/// window yet, and a hover there would be at a place that does not exist.
+fn seed_position(seen: Option<(f32, f32)>, touch_reported: bool, canvas: (i32, i32)) -> Option<(f32, f32)> {
+    if seen.is_some() {
+        return seen;
+    }
+    let (w, h) = canvas;
+    (!touch_reported && w > 0 && h > 0).then(|| (w as f32 / 2.0, h as f32 / 2.0))
 }
 
 /// Enter on a single-line box, as an editor action.
@@ -2095,8 +2147,8 @@ pub fn return_pressed(which: i64) {
     let synthetic = which == cordial_linker_sys::game_activity::SYNTHETIC_TEXTBOX_HANDLE;
     if trace_text() {
         let spec = cordial_linker_sys::game_activity::focused_textbox_info();
-        eprintln!(
-            "[cordial] return pressed #{n} handle={which}{} multiline={} returnKeyType={} \
+        tracing::trace!(target: "input::text",
+            "return pressed #{n} handle={which}{} multiline={} returnKeyType={} \
              manualFocusRelease={}",
             if synthetic { " (synthetic)" } else { "" },
             spec.map_or(-1, |i| i.multiline),
@@ -2106,7 +2158,7 @@ pub fn return_pressed(which: i64) {
     }
     if synthetic {
         if trace_text() {
-            eprintln!("[cordial] nativeReturnPressedFromOnScreenKeyboard not sent: synthetic box");
+            tracing::trace!(target: "input::text", "nativeReturnPressedFromOnScreenKeyboard not sent: synthetic box");
         }
         return;
     }
@@ -2118,7 +2170,7 @@ pub fn return_pressed(which: i64) {
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded; `which` is the handle `showKeyboard` issued for the focused box.
     let r = unsafe { cordial_linker_sys::game_activity::return_pressed(f, which) };
     if trace_text() {
-        eprintln!("[cordial] nativeReturnPressedFromOnScreenKeyboard({which}) -> {r:?}");
+        tracing::trace!(target: "input::text", "nativeReturnPressedFromOnScreenKeyboard({which}) -> {r:?}");
     }
     // **Then the final text, as the soft keyboard's action listener sends it.**
     //
@@ -2145,7 +2197,7 @@ pub fn return_pressed(which: i64) {
             // SAFETY: `pass` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded; `which` is the handle `showKeyboard` issued for the focused box.
             let p = unsafe { cordial_linker_sys::game_activity::pass_text(pass, which, &text, true, caret) };
             if trace_text() {
-                eprintln!("[cordial] nativePassText({which}, <{} bytes>, finished=true) -> {p:?}", text.len());
+                tracing::trace!(target: "input::text", "nativePassText({which}, <{} bytes>, finished=true) -> {p:?}", text.len());
             }
         }
     }
@@ -2231,7 +2283,7 @@ pub fn editor_consumes_enter(down: bool, evdev: i32) -> bool {
             emit_key_trace("wayland", down, Some(evdev), None, 0, "withheld: the editor owns Enter");
         }
         if trace_text() {
-            eprintln!("[cordial] Enter code={evdev} down={down} withheld from the engine: the editor owns it");
+            tracing::trace!(target: "input::text", "Enter code={evdev} down={down} withheld from the engine: the editor owns it");
         }
     }
     consumed
@@ -2250,7 +2302,7 @@ pub fn pass_text(which: i64, text: &str, cursor: i32) {
         // SAFETY: `sync` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
         if let Err(e) = unsafe { cordial_linker_sys::game_activity::sync_textbox(sync, text, cursor) } {
             if trace_text() {
-                eprintln!("[cordial] syncTextbox failed: {e}");
+                tracing::trace!(target: "input::text", "syncTextbox failed: {e}");
             }
         }
     }
@@ -2294,9 +2346,7 @@ pub fn pass_text(which: i64, text: &str, cursor: i32) {
     // `CORDIAL_PASS_TEXT_ON_KEY=1` restores the old behaviour for anyone
     // testing this claim rather than taking it on trust.
     static PASS_TEXT_ON_KEY: OnceLock<bool> = OnceLock::new();
-    let f = if *PASS_TEXT_ON_KEY
-        .get_or_init(|| std::env::var_os("CORDIAL_PASS_TEXT_ON_KEY").is_some())
-    {
+    let f = if *PASS_TEXT_ON_KEY.get_or_init(|| std::env::var_os("CORDIAL_PASS_TEXT_ON_KEY").is_some()) {
         PASS_TEXT.load(std::sync::atomic::Ordering::Relaxed)
     } else {
         std::ptr::null_mut()
@@ -2306,20 +2356,19 @@ pub fn pass_text(which: i64, text: &str, cursor: i32) {
         // not declared anywhere Cordial can read, so it stays a knob until a run
         // settles it: `CORDIAL_PASSTEXT_FLAG=1` sends true.
         static PASS_TEXT_FLAG: OnceLock<bool> = OnceLock::new();
-        let flag = *PASS_TEXT_FLAG
-            .get_or_init(|| std::env::var_os("CORDIAL_PASSTEXT_FLAG").is_some());
+        let flag = *PASS_TEXT_FLAG.get_or_init(|| std::env::var_os("CORDIAL_PASSTEXT_FLAG").is_some());
         // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
         if let Err(e) = unsafe { cordial_linker_sys::game_activity::pass_text(f, which, text, flag, cursor) } {
             if trace_text() {
-                eprintln!("[cordial] passText failed: {e}");
+                tracing::trace!(target: "input::text", "passText failed: {e}");
             }
         }
     }
     if trace_text() {
         // The size, not the text. See `trace_text_contents` — this line used to
         // print a password in full on every keystroke of it.
-        eprintln!(
-            "[cordial] text -> {} caret={cursor} sync={} passText={}",
+        tracing::trace!(target: "input::text",
+            "text -> {} caret={cursor} sync={} passText={}",
             redacted(text),
             !sync.is_null(),
             !f.is_null()
@@ -2384,6 +2433,7 @@ fn pointer_seen_at() -> Option<(f32, f32)> {
 /// — two `f32`s in one atomic word — is about the storage and not about what
 /// the pair means.
 static PENDING_UNLOCKED_DELTA: AtomicU64 = AtomicU64::new(NO_MOUSE_POSITION);
+static PENDING_UNLOCKED_DELTA_SINCE_MS: AtomicU64 = AtomicU64::new(0);
 
 /// Forget the last reported pointer position, so the next move reports a zero
 /// delta rather than the distance from wherever the pointer was before.
@@ -2426,6 +2476,7 @@ pub fn reset_mouse_delta() {
 /// shared-global race this file's tests already go out of their way to avoid.
 pub fn forget_pending_unlocked_delta() {
     PENDING_UNLOCKED_DELTA.store(NO_MOUSE_POSITION, Ordering::Release);
+    PENDING_UNLOCKED_DELTA_SINCE_MS.store(0, Ordering::Release);
 }
 
 /// Split a new absolute position into itself and the movement since the last
@@ -2453,9 +2504,39 @@ fn mouse_delta(x: f32, y: f32) -> (f32, f32) {
 /// drop all but the last.
 pub fn accumulate_unlocked_delta(dx: f32, dy: f32) {
     let previous = PENDING_UNLOCKED_DELTA.load(Ordering::Acquire);
-    let (px, py) =
-        if previous == NO_MOUSE_POSITION { (0.0, 0.0) } else { unpack_mouse_position(previous) };
+    let (px, py) = if previous == NO_MOUSE_POSITION { (0.0, 0.0) } else { unpack_mouse_position(previous) };
     PENDING_UNLOCKED_DELTA.store(pack_mouse_position(px + dx, py + dy), Ordering::Release);
+    // Start the staleness clock unless this sample is the trailing half of an
+    // absolute report that has already gone out. A compositor that writes
+    // `wl_pointer.motion` before `relative_motion` (KWin and Mutter do) has had
+    // that movement sent through the position-difference fallback already, so
+    // flushing its relative twin 8 ms later would send it a second time. The
+    // sample still waits for the next absolute report, as it always did. The
+    // case the flush exists for, a pointer pinned at a screen edge, produces
+    // relative samples with no motion beside them, which do start the clock.
+    let now_ms = super::looper::clock_ms().saturating_add(1);
+    let trails = relative_trails_motion(LAST_POINTER_MOTION_MS.load(Ordering::Relaxed), now_ms);
+    if PENDING_UNLOCKED_DELTA_SINCE_MS.load(Ordering::Acquire) == 0 && !trails {
+        PENDING_UNLOCKED_DELTA_SINCE_MS.store(now_ms, Ordering::Release);
+    }
+}
+
+/// When `wl_pointer.motion` last arrived, on [`super::looper::clock_ms`] plus
+/// one so that `0` means never.
+static LAST_POINTER_MOTION_MS: AtomicU64 = AtomicU64::new(0);
+
+/// Record a `wl_pointer.motion`, whatever becomes of it afterwards.
+pub fn note_pointer_motion() {
+    LAST_POINTER_MOTION_MS.store(super::looper::clock_ms().saturating_add(1), Ordering::Relaxed);
+}
+
+/// How close to a `wl_pointer.motion` a `relative_motion` has to land to count
+/// as the same physical sample. Both are written in one compositor frame and
+/// read in one dispatch, so a millisecond of clock resolution plus one of slack.
+const TRAILING_WINDOW_MS: u64 = 2;
+
+fn relative_trails_motion(motion_ms: u64, now_ms: u64) -> bool {
+    motion_ms != 0 && now_ms.saturating_sub(motion_ms) <= TRAILING_WINDOW_MS
 }
 
 /// Take whatever accelerated delta has accumulated since the last absolute
@@ -2470,7 +2551,35 @@ pub fn accumulate_unlocked_delta(dx: f32, dy: f32) {
 /// something better to offer.
 fn take_pending_unlocked_delta() -> Option<(f32, f32)> {
     let previous = PENDING_UNLOCKED_DELTA.swap(NO_MOUSE_POSITION, Ordering::AcqRel);
+    PENDING_UNLOCKED_DELTA_SINCE_MS.store(0, Ordering::Release);
     (previous != NO_MOUSE_POSITION).then(|| unpack_mouse_position(previous))
+}
+
+fn stale_unlocked_delta_due(since_ms: u64, now_ms: u64, max_age_ms: u64) -> bool {
+    since_ms != 0 && now_ms.saturating_sub(since_ms) >= max_age_ms
+}
+
+/// Flush an unlocked relative-motion delta when no `wl_pointer.motion` has
+/// drained it within `max_age_ms` (for example, when an unlocked pointer is
+/// pinned against a screen edge during camera rotation and `wl_pointer.motion`
+/// stops firing). Leaves `MOUSE_LAST` intact so the next real absolute report
+/// keeps its baseline.
+///
+/// A sample that trailed a motion is not on the clock at all; see
+/// [`accumulate_unlocked_delta`]. When such a sample is followed by more
+/// relative-only ones, it is flushed with them, which sends that one sample
+/// twice. That is one sample at the moment the pointer reaches the edge.
+pub fn flush_stale_unlocked_delta(x: f32, y: f32, max_age_ms: u64) -> bool {
+    let since_ms = PENDING_UNLOCKED_DELTA_SINCE_MS.load(Ordering::Acquire);
+    let now_ms = super::looper::clock_ms().saturating_add(1);
+    if !stale_unlocked_delta_due(since_ms, now_ms, max_age_ms) {
+        return false;
+    }
+    let Some((dx, dy)) = take_pending_unlocked_delta() else {
+        return false;
+    };
+    pass_mouse_move_delta(x, y, dx, dy);
+    true
 }
 
 /// Which delta an absolute position report should carry: the desktop's own
@@ -2525,6 +2634,38 @@ pub fn pass_mouse_move(x: f32, y: f32) {
 /// and while the pointer is locked the cursor is not going anywhere.
 pub fn pass_mouse_move_delta(x: f32, y: f32, dx: f32, dy: f32) {
     POINTER_SEEN_AT.store(pack_mouse_position(x, y), Ordering::Release);
+    send_mouse_move(x, y, dx, dy);
+}
+
+/// When `nativePassMouseMove` last reached the engine, whoever sent it.
+///
+/// The keepalive's and the new-game seed's hovers count, because the engine's
+/// idle throttle answers to the call landing and not to a hand on the mouse
+/// (see [`idle_keepalive`]).
+///
+/// Milliseconds on [`super::looper::clock_ms`], plus one so that `0` can mean
+/// "never". An atomic rather than a `Mutex<Option<Instant>>` because every mouse
+/// move writes it, and the pump reads it on every wakeup.
+static LAST_MOUSE_MOVE_MS: AtomicU64 = AtomicU64::new(0);
+
+/// Whether the player has moved the mouse within `window`, or is holding a key.
+pub fn recently_active(window: std::time::Duration) -> bool {
+    KEYS_HELD_COUNT.load(Ordering::Acquire) > 0 || since_last_mouse_move().is_some_and(|since| since < window)
+}
+
+/// How long since the engine was last sent a mouse move, or `None` if it never
+/// has been.
+pub fn since_last_mouse_move() -> Option<std::time::Duration> {
+    let last = LAST_MOUSE_MOVE_MS.load(Ordering::Relaxed);
+    (last != 0).then(|| {
+        let now = super::looper::clock_ms().saturating_add(1);
+        std::time::Duration::from_millis(now.saturating_sub(last))
+    })
+}
+
+/// The native call alone, for the one caller whose position is not a pointer
+/// anybody saw: [`seed_pointer_on`]'s window centre.
+fn send_mouse_move(x: f32, y: f32, dx: f32, dy: f32) {
     let f = PASS_MOUSE_MOVE.load(std::sync::atomic::Ordering::Relaxed);
     if f.is_null() {
         report_unregistered("nativePassMouseMove");
@@ -2532,8 +2673,9 @@ pub fn pass_mouse_move_delta(x: f32, y: f32, dx: f32, dy: f32) {
     }
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
     let r = unsafe { cordial_linker_sys::game_activity::pass_mouse_move(f, x, y, dx, dy) };
+    LAST_MOUSE_MOVE_MS.store(super::looper::clock_ms().saturating_add(1), Ordering::Relaxed);
     if trace_mouse() {
-        eprintln!("[cordial] nativePassMouseMove(x={x}, y={y}, dx={dx}, dy={dy}) -> {r:?}");
+        tracing::trace!(target: "input::mouse", "nativePassMouseMove(x={x}, y={y}, dx={dx}, dy={dy}) -> {r:?}");
     }
 }
 
@@ -2558,8 +2700,8 @@ pub fn pass_mouse_button(x: f32, y: f32, down: bool, android_button: i32) {
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
     let r = unsafe { cordial_linker_sys::game_activity::pass_mouse_button(f, x, y, down, button) };
     if trace_mouse() {
-        eprintln!(
-            "[cordial] nativePassMouseButton(x={x}, y={y}, down={down}, \
+        tracing::trace!(target: "input::mouse",
+            "nativePassMouseButton(x={x}, y={y}, down={down}, \
              android={android_button}, roblox={button}) -> {r:?}"
         );
     }
@@ -2608,8 +2750,8 @@ pub fn wheel(handle: i64, x: f32, y: f32, hscroll: f32, vscroll: f32, event_time
         // answered. Which of the two paths ran matters as much as the numbers:
         // "the wheel does nothing" has two quite different causes, and this
         // line tells them apart without a debugger.
-        eprintln!(
-            "[cordial] nativePassMouseWheel(x={x}, y={y}, delta={v}) -> {passed:?}; \
+        tracing::trace!(target: "input::wheel",
+            "nativePassMouseWheel(x={x}, y={y}, delta={v}) -> {passed:?}; \
              AGDK ACTION_SCROLL h={h} v={v} handle={handle}"
         );
     }
@@ -2630,8 +2772,9 @@ fn wheel_scale() -> f32 {
         match v.to_string_lossy().trim().parse::<f32>() {
             Ok(f) if f.is_finite() && f != 0.0 => f,
             _ => {
-                eprintln!(
-                    "[cordial] CORDIAL_WHEEL_SCALE={} is not a non-zero number; using 1.0",
+                tracing::warn!(
+                    target: "input::wheel",
+                    "CORDIAL_WHEEL_SCALE={} is not a non-zero number; using 1.0",
                     v.to_string_lossy()
                 );
                 1.0
@@ -2640,10 +2783,10 @@ fn wheel_scale() -> f32 {
     })
 }
 
-/// `CORDIAL_TRACE_WHEEL=1`. Its own switch for the same reason
-/// `CORDIAL_TRACE_TEXT` has one: the question is what Cordial *sent*, and the
+/// `CORDIAL_LOG=input::wheel=trace`. Its own target for the same reason
+/// `input::text` has one: the question is what Cordial *sent*, and the
 /// general trace is documented as ABI-unsafe and aborts the engine.
-/// `CORDIAL_TRACE_MOUSE=1` — every pointer call Cordial makes into the engine.
+/// `CORDIAL_LOG=input::mouse=trace` — every pointer call Cordial makes into the engine.
 ///
 /// Added because hovering a game card shows a Play button on Sober and does not
 /// here, and nothing could say whether the hover events were arriving at all.
@@ -2659,17 +2802,17 @@ fn wheel_scale() -> f32 {
 /// inference is the first thing to doubt.
 pub fn trace_mouse() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("CORDIAL_TRACE_MOUSE").is_some())
+    *ON.get_or_init(|| tracing::enabled!(target: "input::mouse", tracing::Level::TRACE))
 }
 
 pub fn trace_wheel() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("CORDIAL_TRACE_WHEEL").is_some())
+    *ON.get_or_init(|| tracing::enabled!(target: "input::wheel", tracing::Level::TRACE))
 }
 
-/// `CORDIAL_TRACE_TEXT=1`. Text entry is the one path where the interesting
-/// question is what the host *saw*, not what the engine did, so it gets its own
-/// switch rather than riding on the general trace — which is documented as
+/// `CORDIAL_LOG=input::text=trace`. Text entry is the one path where the
+/// interesting question is what the host *saw*, not what the engine did, so it
+/// gets its own target rather than riding on the general trace — which is documented as
 /// ABI-unsafe and aborts the engine.
 /// `CORDIAL_NO_AGDK_TOUCH=1` — deliver pointer input only through Roblox's own
 /// `NativeInputInterface`, not also through AGDK's `onTouchEventNative`.
@@ -2686,7 +2829,7 @@ fn no_agdk_touch() -> bool {
 /// `CORDIAL_NO_PASS_INPUT=1` -- touch goes only through AGDK's
 /// `onTouchEventNative`, not also through `nativePassInput`. With
 /// `CORDIAL_NO_AGDK_TOUCH=1` for the other arm, three runs under
-/// `CORDIAL_TRACE_TOUCH=1` say which native a touchscreen crash is in (#36).
+/// `CORDIAL_LOG=input::touch=trace` say which native a touchscreen crash is in (#36).
 fn no_pass_input() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("CORDIAL_NO_PASS_INPUT").is_some())
@@ -2789,13 +2932,13 @@ pub fn keyboard_report_enabled() -> bool {
 
 pub fn trace_text() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("CORDIAL_TRACE_TEXT").is_some())
+    *ON.get_or_init(|| tracing::enabled!(target: "input::text", tracing::Level::TRACE))
 }
 
-/// `CORDIAL_TRACE_KEYS=1` -- one line for every key Cordial hands to the engine,
+/// `CORDIAL_LOG=input::keys=trace` -- one line for every key Cordial hands to the engine,
 /// and one for every key it withholds.
 ///
-/// Its own switch rather than more of `CORDIAL_TRACE_TEXT`, because that one is
+/// Its own target rather than more of `input::text`, because that one is
 /// a text-entry trace and prints the editor's focus beside a key rather than
 /// what became of it, and the native call's result only ever went to
 /// `super::trace`, which is `CORDIAL_TRACE=1` and aborts the engine. Written for
@@ -2808,10 +2951,10 @@ pub fn trace_text() -> bool {
 /// attaching one to an issue.
 pub fn trace_keys() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("CORDIAL_TRACE_KEYS").is_some())
+    *ON.get_or_init(|| tracing::enabled!(target: "input::keys", tracing::Level::TRACE))
 }
 
-/// One `CORDIAL_TRACE_KEYS` line. Pure, so the format is tested rather than
+/// One `input::keys` line. Pure, so the format is tested rather than
 /// remembered: a reporter's paste is only evidence if the fields mean the same
 /// thing in every line.
 ///
@@ -2834,7 +2977,7 @@ fn key_trace_line(
     let n = |v: Option<i32>| v.map_or_else(|| "-".to_string(), |v| v.to_string());
     let held: Vec<String> = held.iter().map(|c| c.to_string()).collect();
     format!(
-        "[cordial] key path={path} down={} evdev={} android={} mods={mods:#x} \
+        "key path={path} down={} evdev={} android={} mods={mods:#x} \
          result={result} held=[{}] t={t_ms}",
         down as u8,
         n(evdev),
@@ -2843,16 +2986,16 @@ fn key_trace_line(
     )
 }
 
-/// Print one key line if `CORDIAL_TRACE_KEYS` is set. Callers check
+/// Print one key line if `input::keys` is traced. Callers check
 /// [`trace_keys`] first so that building `result` costs nothing when it is off.
 fn emit_key_trace(path: &str, down: bool, evdev: Option<i32>, android: Option<i32>, mods: i32, result: &str) {
     static T0: OnceLock<std::time::Instant> = OnceLock::new();
     let t = T0.get_or_init(std::time::Instant::now).elapsed().as_millis();
     let held = KEYS_HELD.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    eprintln!("{}", key_trace_line(path, down, evdev, android, mods, result, &held, t));
+    tracing::trace!(target: "input::keys", "{}", key_trace_line(path, down, evdev, android, mods, result, &held, t));
 }
 
-/// A key the Wayland focus gate dropped, for `CORDIAL_TRACE_KEYS`. Public
+/// A key the Wayland focus gate dropped, for `input::keys`. Public
 /// because the gate lives in `wayland.rs`, where nothing else is told.
 pub fn trace_gated_key(down: bool, evdev: i32) {
     if trace_keys() {
@@ -2943,11 +3086,7 @@ impl TextField {
 
     /// Byte offset of the caret, for slicing.
     fn byte_offset(&self) -> usize {
-        self.text
-            .char_indices()
-            .nth(self.caret)
-            .map(|(i, _)| i)
-            .unwrap_or(self.text.len())
+        self.text.char_indices().nth(self.caret).map(|(i, _)| i).unwrap_or(self.text.len())
     }
 
     fn len_chars(&self) -> usize {
@@ -3038,18 +3177,13 @@ impl TextField {
             // backward from `caret_byte`, so a `want` that already landed
             // exactly on a boundary is left alone rather than over-deleting
             // one extra character.
-            (want..=caret_byte)
-                .find(|&i| self.text.is_char_boundary(i))
-                .unwrap_or(caret_byte)
+            (want..=caret_byte).find(|&i| self.text.is_char_boundary(i)).unwrap_or(caret_byte)
         };
         let end = if after == 0 {
             caret_byte
         } else {
             let want = (caret_byte + after).min(self.text.len());
-            (caret_byte..=want)
-                .rev()
-                .find(|&i| self.text.is_char_boundary(i))
-                .unwrap_or(caret_byte)
+            (caret_byte..=want).rev().find(|&i| self.text.is_char_boundary(i)).unwrap_or(caret_byte)
         };
         if start == end {
             return false;
@@ -3097,7 +3231,10 @@ pub enum Edit<'a> {
     /// `zwp_text_input_v3.delete_surrounding_text` — byte counts, not chars.
     /// See [`TextField::delete_surrounding`] for why that distinction is
     /// handled inside the buffer rather than by the caller pre-converting.
-    DeleteSurrounding { before_bytes: usize, after_bytes: usize },
+    DeleteSurrounding {
+        before_bytes: usize,
+        after_bytes: usize,
+    },
 }
 
 /// Reseed the buffer when focus has moved since it was last filled, shared by
@@ -3139,8 +3276,8 @@ fn reseed_if_needed(buf: &mut TextField) {
             // ever changes, this line is how anyone finds out. `showkb_len` is
             // the branch that does the work, and it is correct -- a box
             // refocused with content in it reports that content's length.
-            eprintln!(
-                "[cordial] textbox reseed gen={generation} ime_gen={} ime_len={} showkb_len={}",
+            tracing::trace!(target: "input::text",
+                "textbox reseed gen={generation} ime_gen={} ime_len={} showkb_len={}",
                 cordial_linker_sys::game_activity::ime_state_generation(),
                 cordial_linker_sys::game_activity::ime_state_text().chars().count(),
                 cordial_linker_sys::game_activity::textbox_text().chars().count(),
@@ -3193,9 +3330,7 @@ pub fn edit_text_buffer(edit: Edit<'_>) -> Option<(String, i32)> {
         Edit::Backspace => buf.backspace(),
         Edit::Delete => buf.delete(),
         Edit::Move(to) => buf.move_caret(to),
-        Edit::DeleteSurrounding { before_bytes, after_bytes } => {
-            buf.delete_surrounding(before_bytes, after_bytes)
-        }
+        Edit::DeleteSurrounding { before_bytes, after_bytes } => buf.delete_surrounding(before_bytes, after_bytes),
     };
 
     changed.then(|| {
@@ -3216,10 +3351,7 @@ pub fn edit_text_buffer(edit: Edit<'_>) -> Option<(String, i32)> {
 /// payload is flattened identically whichever backend ends up holding the
 /// field.
 pub fn flatten_for_field(text: &str) -> String {
-    text.replace("\r\n", "\n")
-        .chars()
-        .map(|c| if c.is_control() && c != '\n' { ' ' } else { c })
-        .collect()
+    text.replace("\r\n", "\n").chars().map(|c| if c.is_control() && c != '\n' { ' ' } else { c }).collect()
 }
 
 /// `paste`/`settext`'s shared arithmetic: flatten, reject a payload over
@@ -3228,12 +3360,7 @@ pub fn flatten_for_field(text: &str) -> String {
 /// independent of `TEXT_BUFFER` and the engine, so it can be driven against a
 /// throwaway [`TextField`] in a test instead of a running client -- see
 /// `mod tests` below.
-fn compose_replacement(
-    field: &mut TextField,
-    text: &str,
-    replace_all: bool,
-    max_bytes: usize,
-) -> Result<(), String> {
+fn compose_replacement(field: &mut TextField, text: &str, replace_all: bool, max_bytes: usize) -> Result<(), String> {
     if text.len() > max_bytes {
         return Err(format!("{} bytes; the limit is {max_bytes}", text.len()));
     }
@@ -3427,11 +3554,7 @@ impl EchoGuard {
     }
 
     fn prune(&mut self, now: std::time::Instant) {
-        while self
-            .sent
-            .front()
-            .is_some_and(|(at, _)| now.saturating_duration_since(*at) > ECHO_WINDOW)
-        {
+        while self.sent.front().is_some_and(|(at, _)| now.saturating_duration_since(*at) > ECHO_WINDOW) {
             self.sent.pop_front();
         }
     }
@@ -3492,7 +3615,7 @@ pub fn apply_engine_text() -> bool {
     let (text, arrived_under) = cordial_linker_sys::game_activity::engine_text();
     if arrived_under != cordial_linker_sys::game_activity::textbox_generation() {
         if trace_text() {
-            eprintln!("[cordial] engine text dropped: it was for a previous box");
+            tracing::trace!(target: "input::text", "engine text dropped: it was for a previous box");
         }
         return false;
     }
@@ -3505,7 +3628,7 @@ pub fn apply_engine_text() -> bool {
     // rather than left to swallow a genuine push of the same text later.
     if echo_guard(|g| g.consume_echo(&text, std::time::Instant::now())) {
         if trace_text() {
-            eprintln!("[cordial] engine text is an echo of what was sent, ignored");
+            tracing::trace!(target: "input::text", "engine text is an echo of what was sent, ignored");
         }
         return false;
     }
@@ -3515,8 +3638,8 @@ pub fn apply_engine_text() -> bool {
     let caret = caret_after_engine_text(&buf.text, buf.caret, &text);
     if trace_text() {
         // Lengths only; see `trace_text_contents`.
-        eprintln!(
-            "[cordial] engine text applied: {} -> {} chars, caret {} -> {caret}",
+        tracing::trace!(target: "input::text",
+            "engine text applied: {} -> {} chars, caret {} -> {caret}",
             buf.text.chars().count(),
             text.chars().count(),
             buf.caret
@@ -3557,10 +3680,8 @@ pub fn apply_engine_text() -> bool {
 /// digits, and a character with no entry is dropped rather than guessed at, so
 /// a missing one shows up as a missing character rather than as some other key.
 fn ascii_to_evdev(c: char) -> Option<i32> {
-    const LETTERS: [i32; 26] = [
-        30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17,
-        45, 21, 44,
-    ];
+    const LETTERS: [i32; 26] =
+        [30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44];
     Some(match c {
         'a'..='z' => LETTERS[c as usize - 'a' as usize],
         '1'..='9' => 2 + (c as i32 - '1' as i32),
@@ -3616,15 +3737,13 @@ pub fn script_click(handle: i64, x: f32, y: f32, now_ms: i64) {
 /// As a finger it is a contact *dragging*, and a `move` for a contact that is
 /// not down does nothing at all. That is not a gap: a finger has no hover, so
 /// the tracker has no contact to move and drops it (loudly under
-/// `CORDIAL_TRACE_TOUCH=1`). An MCP `click`, which pushes a move and then a
+/// `CORDIAL_LOG=input::touch=trace`). An MCP `click`, which pushes a move and then a
 /// press and a release, still works -- the move is discarded and the press
 /// starts the contact.
 pub fn script_move(handle: i64, x: f32, y: f32, now_ms: i64) {
     match synthetic_device() {
         SyntheticDevice::Mouse => pass_mouse_move(x, y),
-        SyntheticDevice::Finger => {
-            touch_motion(handle, SYNTHETIC_CONTACT, x, y, super::canvas_size(), now_ms)
-        }
+        SyntheticDevice::Finger => touch_motion(handle, SYNTHETIC_CONTACT, x, y, super::canvas_size(), now_ms),
     }
 }
 
@@ -3647,8 +3766,8 @@ pub fn script_button(handle: i64, x: f32, y: f32, down: bool, android_button: i3
         }
         SyntheticDevice::Finger => {
             if trace_touch() {
-                eprintln!(
-                    "[cordial] scripted button {android_button:#x} has no meaning to a finger; \
+                tracing::trace!(target: "input::touch",
+                    "scripted button {android_button:#x} has no meaning to a finger; \
                      dropped"
                 );
             }
@@ -3687,7 +3806,7 @@ pub fn script_type(handle: i64, text: &str, now_ms: i64) -> usize {
                 delivered += 1;
             }
         } else if trace_text() {
-            eprintln!("[cordial] script type: no focused textbox");
+            tracing::trace!(target: "input::text", "script type: no focused textbox");
         }
         if let (Some(keycode), Some(evdev)) = (keysym_to_android(keysym), evdev) {
             deliver_key(handle, false, keycode, evdev + 8, 0, 0, c as i32, t + 30, t);
@@ -3719,6 +3838,16 @@ mod tests {
     }
 
     use super::*;
+
+    /// `nativeGamepadButtonEvent` takes a held value, not Android's action: a
+    /// press is 1 and a release is 0. Delivering the action instead leaves
+    /// every button held from its release until its next press, which games
+    /// read as a stuck button (#113).
+    #[test]
+    fn a_gamepad_button_is_delivered_as_a_held_value_not_an_android_action() {
+        assert_eq!(gamepad_button_value(ACTION_DOWN), 1, "a press is held");
+        assert_eq!(gamepad_button_value(ACTION_UP), 0, "a release is not held");
+    }
 
     /// `devctl text` with no box focused must still release every key it
     /// pressed. It used to skip the release, leaving the key in `KEYS_HELD`.
@@ -4090,11 +4219,11 @@ mod tests {
         // the boundary-walk to be exercised incidentally.
         let mut f = TextField::new();
         f.seed("café".into()); // caret at 4 chars = byte 5 (é is 2 bytes)
-        // Asking for 1 byte lands between é's two bytes, mid-codepoint. The
-        // buffer clamps down to the nearest boundary at or after that point
-        // — which is the caret itself here — rather than either panicking or
-        // deleting more than the 1 byte actually requested. Nothing to
-        // delete is therefore the correct, safe answer, not a bug.
+                               // Asking for 1 byte lands between é's two bytes, mid-codepoint. The
+                               // buffer clamps down to the nearest boundary at or after that point
+                               // — which is the caret itself here — rather than either panicking or
+                               // deleting more than the 1 byte actually requested. Nothing to
+                               // delete is therefore the correct, safe answer, not a bug.
         assert!(!f.delete_surrounding(1, 0));
         assert_eq!(f.text, "café");
     }
@@ -4260,7 +4389,10 @@ mod tests {
         assert!(touchscreen_reported(true, false, None));
         assert!(!touchscreen_reported(false, false, None));
         // The override contradicts the seat in both directions.
-        assert!(touchscreen_reported(false, false, Some(true)), "a host with no touchscreen can still ask for the mobile interface");
+        assert!(
+            touchscreen_reported(false, false, Some(true)),
+            "a host with no touchscreen can still ask for the mobile interface"
+        );
         assert!(!touchscreen_reported(true, false, Some(false)), "a hybrid laptop can ask for the desktop one");
         // `CORDIAL_NO_TOUCH` wins over both, and has to: with it set nothing
         // reaches either touch native, so claiming a touchscreen would be a
@@ -4413,7 +4545,7 @@ mod tests {
 
     /// Keys are tracked independently, so releasing one does not free another.
     #[test]
-    fn one_keys_release_does_not_answer_for_another(){
+    fn one_keys_release_does_not_answer_for_another() {
         let (a, b) = (9004, 9005);
         remember_forwarded_press(a);
         assert!(!take_forwarded_press(b), "b was never pressed");
@@ -4487,12 +4619,12 @@ mod tests {
     fn a_key_trace_line_names_every_field() {
         assert_eq!(
             key_trace_line("native", true, Some(17), None, 0, "ok", &[17, 42], 1250),
-            "[cordial] key path=native down=1 evdev=17 android=- mods=0x0 \
+            "key path=native down=1 evdev=17 android=- mods=0x0 \
              result=ok held=[17,42] t=1250"
         );
         assert_eq!(
             key_trace_line("agdk", false, None, Some(51), 0x1, "err:no handle", &[], 0),
-            "[cordial] key path=agdk down=0 evdev=- android=51 mods=0x1 \
+            "key path=agdk down=0 evdev=- android=51 mods=0x1 \
              result=err:no handle held=[] t=0"
         );
     }
@@ -4582,12 +4714,59 @@ mod tests {
         assert_eq!(seed.due(1, seed_at(base, 4_101)), SeedDue::No);
     }
 
-    /// With no pointer ever seen -- a touchscreen-only seat -- there is nothing
-    /// honest to hover, and the call must say so rather than invent a mouse.
+    /// With no pointer ever seen, a touchscreen-only seat has nothing honest to
+    /// hover and must not be handed a mouse; a seat with no touchscreen (a
+    /// headless X server, where nobody moves one) gets the centre, because
+    /// without any input its join is left at the phone default.
     #[test]
-    fn no_hover_without_a_pointer() {
+    fn where_the_seed_hovers() {
+        let canvas = (1920, 1080);
+        assert_eq!(
+            seed_position(Some((10.0, 20.0)), true, canvas),
+            Some((10.0, 20.0)),
+            "a seen pointer wins, touch or not"
+        );
+        assert_eq!(seed_position(Some((10.0, 20.0)), false, canvas), Some((10.0, 20.0)));
+        assert_eq!(seed_position(None, true, canvas), None, "touch-only: no invented mouse");
+        assert_eq!(seed_position(None, false, canvas), Some((960.0, 540.0)));
+        assert_eq!(seed_position(None, false, (0, 0)), None, "no window yet");
+    }
+
+    /// The wiring around [`seed_position`]: what `report_touchscreen` told the
+    /// engine decides whether there is a centre hover, and the centre is not
+    /// then taken for a pointer somebody moved. The only test that writes
+    /// either static, so it cannot race another.
+    #[test]
+    fn the_seed_follows_the_reported_touchscreen_and_records_no_pointer() {
+        let canvas = (1920, 1080);
         let saved = POINTER_SEEN_AT.swap(NO_MOUSE_POSITION, Ordering::AcqRel);
-        assert!(!seed_pointer_for_new_game(false));
+        report_touchscreen(true);
+        assert!(!seed_pointer_on(canvas, false), "touchscreen reported, no pointer: no hover");
+        report_touchscreen(false);
+        assert!(seed_pointer_on(canvas, false), "no touchscreen reported: the centre");
+        assert_eq!(pointer_seen_at(), None, "the centre is not a seen pointer");
+        pass_mouse_move_delta(10.0, 20.0, 0.0, 0.0);
+        assert_eq!(pointer_seen_at(), Some((10.0, 20.0)), "a real move still is");
         POINTER_SEEN_AT.store(saved, Ordering::Release);
+    }
+
+    #[test]
+    fn a_relative_sample_beside_its_motion_does_not_start_the_flush_clock() {
+        // Same frame, either side of a millisecond boundary.
+        assert!(relative_trails_motion(100, 100));
+        assert!(relative_trails_motion(100, 102));
+        // A relative sample with no motion near it: the pinned-at-the-edge case.
+        assert!(!relative_trails_motion(100, 103));
+        assert!(!relative_trails_motion(100, 150));
+        // No motion has ever arrived.
+        assert!(!relative_trails_motion(0, 5));
+    }
+
+    #[test]
+    fn stale_unlocked_delta_triggers_only_after_max_age() {
+        assert!(!super::stale_unlocked_delta_due(0, 100, 8));
+        assert!(!super::stale_unlocked_delta_due(100, 105, 8));
+        assert!(super::stale_unlocked_delta_due(100, 108, 8));
+        assert!(super::stale_unlocked_delta_due(100, 150, 8));
     }
 }

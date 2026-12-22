@@ -114,44 +114,76 @@ pub enum Exception {
 impl Exception {
     fn from_raw(k: u32) -> Exception {
         use Exception::*;
-        [UnallocatedEncoding, ReservedValue, UnpredictableInstruction, WaitForInterrupt,
-         WaitForEvent, SendEvent, SendEventLocal, Yield, Breakpoint, NoExecuteFault]
-            .get(k as usize)
-            .copied()
-            .unwrap_or(Other(k))
+        [
+            UnallocatedEncoding,
+            ReservedValue,
+            UnpredictableInstruction,
+            WaitForInterrupt,
+            WaitForEvent,
+            SendEvent,
+            SendEventLocal,
+            Yield,
+            Breakpoint,
+            NoExecuteFault,
+        ]
+        .get(k as usize)
+        .copied()
+        .unwrap_or(Other(k))
     }
 }
 
 /// Why guest execution stopped other than by returning.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fault {
-    Exception { pc: u64, kind: Exception },
+    Exception {
+        pc: u64,
+        kind: Exception,
+    },
     /// An instruction dynarmic's decoder has no entry for. That covers
     /// system registers it does not model (CNTVCT_EL0, MIDR_EL1), but also
     /// every instruction family it does not implement -- LSE atomics, UDF --
     /// which design §1.3 expected to arrive as `UnallocatedEncoding`. Not
     /// emulated, so it stops rather than continuing with a made-up value.
-    InterpreterFallback { pc: u64, count: u64 },
+    InterpreterFallback {
+        pc: u64,
+        count: u64,
+    },
     /// An SVC outside the stub page -- a raw Linux syscall with arm64
     /// numbering, whatever its immediate -- on a runtime with no handler for
     /// them (`Runtime::set_syscall_handler`).
-    Syscall { pc: u64 },
+    Syscall {
+        pc: u64,
+    },
     /// An SVC inside the stub page that is not a registered stub's own.
-    UnknownSvc { imm: u32, pc: u64 },
+    UnknownSvc {
+        imm: u32,
+        pc: u64,
+    },
     /// A thunk was asked for something it cannot do faithfully.
-    Unsupported { thunk: String, why: String },
+    Unsupported {
+        thunk: String,
+        why: String,
+    },
     /// The host function behind a stub threw a C++ exception, caught at the
     /// boundary (`cg_host_call_guarded`).
-    HostException { function: String, what: String },
+    HostException {
+        function: String,
+        what: String,
+    },
     /// The guest itself asked to stop the process -- `abort`, `exit` -- and
     /// the thunk refused to take the host down from inside a callback.
-    Exit { function: String, status: i32 },
+    Exit {
+        function: String,
+        status: i32,
+    },
     /// `pthread_exit(value)`: not a fault, but the one way to leave every
     /// guest frame on the thread at once without unwinding through the
     /// translator's, which have no unwind information (design §4). It
     /// travels up like a fault to the thread's start routine, which returns
     /// `value` as the thread's result.
-    ThreadExit { value: u64 },
+    ThreadExit {
+        value: u64,
+    },
 }
 
 /// Where the guest was when a call stopped with a fault: its PC, x30 and
@@ -306,7 +338,8 @@ impl Runtime {
     pub fn register(&self, name: &str, handler: Handler) -> u64 {
         let _w = self.stub_write.lock().unwrap();
         let at = self.stub_addr(StubId(self.next_id.load(Ordering::Relaxed)));
-        let id = self.install(at, 1, Entry { name: name.to_owned(), handler })
+        let id = self
+            .install(at, 1, Entry { name: name.to_owned(), handler })
             .unwrap_or_else(|why| panic!("registering {name}: {why}"));
         // SAFETY: `install` accepted slot `id`, which is inside the mapping
         // and writable until the protect below.
@@ -326,10 +359,12 @@ impl Runtime {
         let what = name.to_owned();
         let entry = Entry {
             name: name.to_owned(),
-            handler: Box::new(move |_| Err(Fault::Unsupported {
-                thunk: what.clone(),
-                why: "guest code in the stub page was entered by SVC".into(),
-            })),
+            handler: Box::new(move |_| {
+                Err(Fault::Unsupported {
+                    thunk: what.clone(),
+                    why: "guest code in the stub page was entered by SVC".into(),
+                })
+            }),
         };
         self.install(at, slots, entry).unwrap_or_else(|why| panic!("registering {name}: {why}"));
         // SAFETY: `install` accepted `slots` unused slots from `at`, and the
@@ -656,8 +691,7 @@ static LIVE: Mutex<Vec<Live>> = Mutex::new(Vec::new());
 
 impl JitBox {
     fn new(rt: &Arc<Runtime>, tpidr: *mut u64, stack_low: u64, counts: Arc<Counts>) -> Box<JitBox> {
-        let processor = rt.free_processors.lock().unwrap().pop()
-            .expect("more live Jits than Options::max_jits");
+        let processor = rt.free_processors.lock().unwrap().pop().expect("more live Jits than Options::max_jits");
         let mut b = Box::new(JitBox {
             raw: std::ptr::null_mut(),
             rt: rt.clone(),
@@ -694,8 +728,7 @@ impl JitBox {
         b.raw = unsafe { cg_jit_new(&cfg) };
         rt.stats.jits_created.fetch_add(1, Ordering::Relaxed);
         membarrier_register();
-        // SAFETY: plain libc call.
-        let tid = unsafe { gettid() };
+        let tid = gettid();
         LIVE.lock().unwrap().push(Live { raw: b.raw, shared: b.shared.clone(), tid });
         b
     }
@@ -750,8 +783,10 @@ extern "C" fn on_svc(user: *mut c_void, jit: *mut CgJit, imm: u32) {
     // SAFETY: inside this Jit's own callback.
     let sp = unsafe { cg_jit_get_sp(jit) };
     if sp < jb.stack_low + (64 << 10) && sp + (64 << 10) >= jb.stack_low {
-        eprintln!("cordial-guest: guest stack nearly exhausted (sp {sp:#x}, low {:#x}) calling {}; last stub calls:",
-                  jb.stack_low, entry.name);
+        eprintln!(
+            "cordial-guest: guest stack nearly exhausted (sp {sp:#x}, low {:#x}) calling {}; last stub calls:",
+            jb.stack_low, entry.name
+        );
         dump_svc_ring(&jb.rt);
         return jb.fault(Fault::Unsupported {
             thunk: entry.name.clone(),
@@ -760,12 +795,18 @@ extern "C" fn on_svc(user: *mut c_void, jit: *mut CgJit, imm: u32) {
     }
     jb.counts.bump(id);
     if TRACE.load(Ordering::Relaxed) {
-        // SAFETY: plain libc call.
         // SAFETY: inside this Jit's own callback.
         let x = |i| unsafe { cg_jit_get_x(jit, i) };
-        eprintln!("[svc] {} {} x0={:#x} x1={:#x} x2={:#x} x3={:#x} lr={:#x} from {pc:#x}",
-                  // SAFETY: plain libc call.
-                  unsafe { gettid() }, entry.name, x(0), x(1), x(2), x(3), x(30));
+        eprintln!(
+            "[svc] {} {} x0={:#x} x1={:#x} x2={:#x} x3={:#x} lr={:#x} from {pc:#x}",
+            gettid(),
+            entry.name,
+            x(0),
+            x(1),
+            x(2),
+            x(3),
+            x(30)
+        );
     }
     SVC_RING.with(|r| {
         let mut r = r.borrow_mut();
@@ -920,9 +961,11 @@ pub(crate) fn invalidate_everywhere(ranges: &[(u64, u64)]) -> Result<Invalidated
         done.running += 1;
         while sh.done.load(Ordering::Acquire) < request && sh.state.load(Ordering::Acquire) == state {
             if start.elapsed() > INVALIDATE_DEADLINE {
-                return Err(format!("the Jit on thread {tid} ran translated code for {}s without reaching a halt \
+                return Err(format!(
+                    "the Jit on thread {tid} ran translated code for {}s without reaching a halt \
                                     check, so its translations of the changed range could not be dropped",
-                                   INVALIDATE_DEADLINE.as_secs()));
+                    INVALIDATE_DEADLINE.as_secs()
+                ));
             }
             std::thread::yield_now();
         }
@@ -1056,44 +1099,35 @@ impl GuestThread {
         // bionic's TLS_SLOT_THREAD_ID holds the thread's pthread_internal_t.
         // There is none for a guest thread; the host pthread_t is the one
         // identity it has, and it is at least unique and stable.
-        // SAFETY: plain libc call.
-        tls[1] = unsafe { pthread_self() };
+        tls[1] = pthread_self();
         let tpidr = Box::new(tls.as_mut_ptr() as u64);
         let stack = match NEXT_STACK.with(|s| s.take()) {
             Some(StackSpec::Given(a, n)) => Stack::Given(a, n),
             Some(StackSpec::Size(n)) => Stack::Owned(Mapping::stack(n.max(16 << 10))),
             None => Stack::Owned(Mapping::stack(rt.opts.stack_size)),
         };
-        // SAFETY: plain libc calls.
-        let (pthread, tid) = unsafe { (pthread_self(), gettid()) };
+        let (pthread, tid) = (pthread_self(), gettid());
         THREADS.lock().unwrap().push(ThreadInfo {
             pthread,
             tid,
             stack: (stack.addr(), stack.addr() + stack.len() as u64),
         });
-        Box::new(GuestThread {
-            stack,
-            counts: rt.new_counts(),
-            rt,
-            jits: Vec::new(),
-            depth: 0,
-            tpidr,
-            tls,
-        })
+        Box::new(GuestThread { stack, counts: rt.new_counts(), rt, jits: Vec::new(), depth: 0, tpidr, tls })
     }
 }
 
 impl Drop for GuestThread {
     fn drop(&mut self) {
-        // SAFETY: plain libc call.
-        let me = unsafe { pthread_self() };
+        let me = pthread_self();
         THREADS.lock().unwrap().retain(|t| t.pthread != me);
     }
 }
 
-extern "C" {
-    fn pthread_self() -> u64;
-    fn gettid() -> i32;
+// SAFETY: libc's own prototypes. The two `safe` ones take no arguments, cannot
+// fail and only read the calling thread's identity.
+unsafe extern "C" {
+    safe fn pthread_self() -> u64;
+    pub(crate) safe fn gettid() -> i32;
     fn syscall(nr: i64, ...) -> i64;
 }
 
@@ -1162,9 +1196,8 @@ pub fn thread_guest_stack() -> Option<(u64, u64)> {
 
 fn capture_fault(raw: *mut CgJit, stack: (u64, u64)) -> FaultContext {
     // SAFETY: the Jit has halted and is not executing.
-    let (pc, lr, sp, mut fp) = unsafe {
-        (cg_jit_get_pc(raw), cg_jit_get_x(raw, 30), cg_jit_get_sp(raw), cg_jit_get_x(raw, 29))
-    };
+    let (pc, lr, sp, mut fp) =
+        unsafe { (cg_jit_get_pc(raw), cg_jit_get_x(raw, 30), cg_jit_get_sp(raw), cg_jit_get_x(raw, 29)) };
     let mut ctx = FaultContext { pc, lr, sp, fp, frames: Vec::new() };
     // Only frames inside this thread's guest stack, strictly upwards, and at
     // most 32 of them: a frame pointer the guest was using as a scratch
@@ -1213,18 +1246,30 @@ pub fn guest_call_args(rt: &Arc<Runtime>, pc: u64, args: &[(Ty, u64)]) -> Result
     for &(ty, v) in args {
         if ty.is_fp() {
             let bits = if ty == Ty::F32 { v & 0xffff_ffff } else { v };
-            if vecs.len() < 8 { vecs.push([bits, 0]) } else { stack.push(bits) }
+            if vecs.len() < 8 {
+                vecs.push([bits, 0])
+            } else {
+                stack.push(bits)
+            }
         } else {
             let v = ty.extend(v);
-            if ints.len() < 8 { ints.push(v) } else { stack.push(v) }
+            if ints.len() < 8 {
+                ints.push(v)
+            } else {
+                stack.push(v)
+            }
         }
     }
     guest_call_raw(rt, pc, &ints, &vecs, &stack)
 }
 
-fn guest_call_raw(rt: &Arc<Runtime>, pc: u64, ints: &[u64], vecs: &[[u64; 2]], stack_args: &[u64])
-    -> Result<Returned, Fault>
-{
+fn guest_call_raw(
+    rt: &Arc<Runtime>,
+    pc: u64,
+    ints: &[u64],
+    vecs: &[[u64; 2]],
+    stack_args: &[u64],
+) -> Result<Returned, Fault> {
     let g = thread_for(rt);
     // SAFETY: `g` is this thread's own GuestThread, boxed so it does not
     // move. Re-entrant calls on the same thread reach it again through
@@ -1238,11 +1283,8 @@ fn guest_call_raw(rt: &Arc<Runtime>, pc: u64, ints: &[u64], vecs: &[[u64; 2]], s
             let low = t.stack.addr();
             t.jits.push(JitBox::new(rt, tpidr, low, t.counts.clone()));
         }
-        let top = if depth == 0 {
-            t.stack.addr() + t.stack.len() as u64
-        } else {
-            cg_jit_get_sp(t.jits[depth - 1].raw) & !15
-        };
+        let top =
+            if depth == 0 { t.stack.addr() + t.stack.len() as u64 } else { cg_jit_get_sp(t.jits[depth - 1].raw) & !15 };
         let sp = (top - 8 * stack_args.len() as u64) & !15;
         if depth == 0 {
             LAST_FAULT.with(|l| l.borrow_mut().clear());
@@ -1286,7 +1328,12 @@ fn guest_call_raw(rt: &Arc<Runtime>, pc: u64, ints: &[u64], vecs: &[[u64; 2]], s
             (*jb).leave();
             if hr & HALT_FAULT != 0 {
                 let f = (*jb).fault.borrow_mut().take();
-                let ctx = capture_fault(raw, bounds);
+                let mut ctx = capture_fault(raw, bounds);
+                // dynarmic has moved the PC past an exception by the time it
+                // halts, so the Jit's PC names the next instruction.
+                if let Some(Fault::Exception { pc, .. }) = f {
+                    ctx.pc = pc;
+                }
                 LAST_FAULT.with(|l| l.borrow_mut().push(ctx));
                 return Err(f.expect("halted for a fault without recording one"));
             }
@@ -1308,7 +1355,7 @@ pub fn set_trace(on: bool) {
     TRACE.store(on, Ordering::Relaxed);
 }
 
-fn dump_svc_ring(rt: &Runtime) {
+pub(crate) fn dump_svc_ring(rt: &Runtime) {
     SVC_RING.with(|r| {
         let r = r.borrow();
         for i in 0..64 {

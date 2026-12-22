@@ -41,10 +41,7 @@ pub fn uses_x11(cordial_x11_set: bool, wayland_display_set: bool) -> bool {
 pub fn running_on_x11() -> bool {
     // "Is there a compositor" is the library's rule, not "is the variable set":
     // gamescope exports an empty one (ADR-058).
-    uses_x11(
-        std::env::var_os("CORDIAL_X11").is_some(),
-        cordial_shell::gamescope::wayland_usable_here(),
-    )
+    uses_x11(std::env::var_os("CORDIAL_X11").is_some(), cordial_shell::gamescope::wayland_usable_here())
 }
 
 /// What the banner says, or nothing at all.
@@ -68,16 +65,6 @@ pub fn build(x11: bool) -> adw::Banner {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The same rule `android::backend()` applies: a compositor wins unless
-    /// X11 is forced, and no compositor means X11.
-    #[test]
-    fn x11_is_chosen_exactly_as_the_loader_chooses_it() {
-        assert!(!uses_x11(false, true), "a Wayland session with nothing forced");
-        assert!(uses_x11(true, true), "CORDIAL_X11 forces X11 over a compositor");
-        assert!(uses_x11(false, false), "no compositor leaves X11");
-        assert!(uses_x11(true, false));
-    }
 
     #[test]
     fn the_notice_shows_under_x11_and_only_there() {

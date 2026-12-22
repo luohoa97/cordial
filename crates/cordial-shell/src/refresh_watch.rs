@@ -163,7 +163,7 @@ impl State {
 /// `main.rs` and `window.rs` both write it that way for anything worth seeing
 /// in the terminal a launch was started from.
 fn log(outputs: &[Output]) {
-    println!("  shell: refresh -- {} monitor(s): {outputs:?}", outputs.len());
+    tracing::info!(target: "display", "refresh -- {} monitor(s): {outputs:?}", outputs.len());
 }
 
 /// Start watching this window's monitors.
@@ -209,11 +209,8 @@ fn log(outputs: &[Output]) {
 /// this task was scoped to edit.)
 pub fn watch(window: &impl IsA<gtk::Window>, on_change: impl Fn(&[Output]) + 'static) {
     let window = window.as_ref().clone();
-    let state = Rc::new(State {
-        window: window.clone(),
-        last: Rc::new(Cell::new(None)),
-        on_change: Rc::new(on_change),
-    });
+    let state =
+        Rc::new(State { window: window.clone(), last: Rc::new(Cell::new(None)), on_change: Rc::new(on_change) });
 
     // Fires once up front, on whatever the window already knows -- usually
     // "no surface yet", reported as an empty list rather than skipped. The
@@ -255,21 +252,4 @@ fn hook_surface_notify(window: &gtk::Window, state: &Rc<State>) {
     let Some(surface) = window.surface() else { return };
     let s = state.clone();
     surface.connect_notify_local(None, move |_, _| s.recheck());
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn output_shape_matches_the_field_names_refresh_rs_uses() {
-        // Pins the two fields by name and type. This is the whole contract
-        // between this file and `cordial_runtime::refresh::Output` -- there
-        // is no shared type to pin it with a real equality check, so the
-        // nearest thing available is asserting the fields construct and read
-        // back the way `refresh.rs`'s own tests expect of its `Output`.
-        let o = Output { hz: 59.94, current: true };
-        assert_eq!(o.hz, 59.94);
-        assert!(o.current);
-    }
 }

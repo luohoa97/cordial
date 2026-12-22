@@ -125,16 +125,18 @@ pub fn exec_nested() -> Result<std::convert::Infallible, String> {
     }
     // Said before the handover, because after it this process is gone and any
     // explanation with it.
-    eprintln!(
-        "[headless] running under `{COMPOSITOR}` with WLR_BACKENDS=headless; no window will \
+    tracing::info!(
+        target: "display",
+        "running under `{COMPOSITOR}` with WLR_BACKENDS=headless; no window will \
          appear on this session."
     );
     if std::env::var_os("CORDIAL_DEV_CONTROL").is_none() {
         // Not turned on automatically. A socket appearing because of a flag
         // about windows would be a surprise, and this project would rather say
         // the thing than do it quietly.
-        eprintln!(
-            "[headless] note: CORDIAL_DEV_CONTROL is not set, so there is no devctl socket and \
+        tracing::warn!(
+            target: "display",
+            "note: CORDIAL_DEV_CONTROL is not set, so there is no devctl socket and \
              nothing can see or drive this client -- headless, it has no window either. Set \
              CORDIAL_DEV_CONTROL=1 to attach the MCP."
         );
@@ -169,16 +171,9 @@ mod tests {
         // Order matters more than it looks: `--profile` latches the active
         // profile directory on first use, and an argument list quietly
         // reordered here would be a session written to the wrong place.
-        let out = nested_argv(&argv(&[
-            "cordial-run",
-            "--headless",
-            "--profile",
-            "agent",
-            "--run",
-            "30",
-            "--game-activity",
-        ]))
-        .expect("the flag was present");
+        let out =
+            nested_argv(&argv(&["cordial-run", "--headless", "--profile", "agent", "--run", "30", "--game-activity"]))
+                .expect("the flag was present");
         let tail: Vec<_> = out.iter().skip(3).map(|s| s.to_string_lossy().into_owned()).collect();
         assert_eq!(tail, ["--profile", "agent", "--run", "30", "--game-activity"]);
         assert_eq!(out[0], OsString::from(COMPOSITOR));

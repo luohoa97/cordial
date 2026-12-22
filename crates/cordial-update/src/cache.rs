@@ -114,15 +114,6 @@ pub fn write_stamp(cache_dir: &Path, apk: &Path) -> std::io::Result<()> {
     std::fs::write(cache_dir.join(STAMP), want)
 }
 
-/// Forget the stamp, so the next launch re-extracts.
-///
-/// Used when the engine is removed for any reason. A stamp left behind pointing
-/// at an engine that is gone is the mirror image of the bug this module exists
-/// for.
-pub fn clear_stamp(cache_dir: &Path) {
-    let _ = std::fs::remove_file(cache_dir.join(STAMP));
-}
-
 /// The Roblox version an extracted engine is known to be, if Cordial fetched it
 /// and therefore knows.
 ///
@@ -192,10 +183,7 @@ pub fn record_signer(cache_dir: &Path, fingerprint: &str, apk: &Path) -> std::io
 /// stamp stale and the next launch verifies again.
 pub fn record_signer_stamped(cache_dir: &Path, fingerprint: &str, stamp: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(cache_dir)?;
-    std::fs::write(
-        cache_dir.join(SIGNER),
-        format!("{}\n{stamp}\n", fingerprint.trim().to_ascii_lowercase()),
-    )
+    std::fs::write(cache_dir.join(SIGNER), format!("{}\n{stamp}\n", fingerprint.trim().to_ascii_lowercase()))
 }
 
 #[cfg(test)]
@@ -301,17 +289,6 @@ mod tests {
         std::fs::remove_file(&apk).unwrap();
         assert!(!is_current(&cache, &apk));
         assert!(write_stamp(&cache, &apk).is_err(), "and it cannot be stamped either");
-    }
-
-    #[test]
-    fn a_cleared_stamp_forces_a_re_extraction() {
-        let dir = scratch("cleared");
-        let apk = dir.join("base.apk");
-        std::fs::write(&apk, b"apk").unwrap();
-        let cache = dir.join("cache");
-        write_stamp(&cache, &apk).unwrap();
-        clear_stamp(&cache);
-        assert!(!is_current(&cache, &apk));
     }
 
     #[test]

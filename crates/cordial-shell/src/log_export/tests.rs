@@ -1,7 +1,11 @@
 use super::*;
 
 fn identity() -> Identity {
-    Identity { home: Some("/home/alice".into()), os_user: Some("alice".into()), profiles: vec!["default".into(), "AliceMain".into()] }
+    Identity {
+        home: Some("/home/alice".into()),
+        os_user: Some("alice".into()),
+        profiles: vec!["default".into(), "AliceMain".into()],
+    }
 }
 
 fn redactor() -> Redactor {
@@ -55,7 +59,10 @@ fn an_authentication_url_keeps_its_path_and_loses_its_query() {
     let out = r.redact_line("GET https://bob:hunter2@example.com/v1/x#frag done");
     assert_eq!(out, "GET https://example.com/v1/x#<removed> done");
     // No query, nothing to say about it.
-    assert_eq!(r.redact_line("see https://github.com/luohoa97/cordial/issues"), "see https://github.com/luohoa97/cordial/issues");
+    assert_eq!(
+        r.redact_line("see https://github.com/luohoa97/cordial/issues"),
+        "see https://github.com/luohoa97/cordial/issues"
+    );
 }
 
 #[test]
@@ -85,7 +92,7 @@ fn ids_and_names_get_one_placeholder_each_across_every_source() {
 #[test]
 fn typed_text_is_withheld_but_its_length_is_kept() {
     let r = redactor();
-    // `CORDIAL_TRACE_TEXT=1` without the show-passwords switch: a length only.
+    // `input::text` traced without the show-passwords switch: a length only.
     let counted = "[cordial] key down keysym=0x61 text=<1 bytes, 1 chars> keycode=Some(29) focus=None";
     assert_eq!(r.redact_line(counted), counted);
     // With `CORDIAL_TRACE_TEXT_SHOW_PASSWORDS`, or the accessibility trace.
@@ -94,6 +101,84 @@ fn typed_text_is_withheld_but_its_length_is_kept() {
     assert!(!out.contains("hunter2") && out.contains(r#"text="<withheld>""#), "{out}");
     let acc = r#"[accessibility] event type=16 class="android.widget.EditText" text="my password is swordfish""#;
     assert!(!r.redact_line(acc).contains("swordfish"));
+}
+
+#[test]
+fn the_text_entry_target_is_not_a_key_and_text_inside_the_message_still_is() {
+    let r = redactor();
+    let line = "DEBUG input::text: InputConnection registered with the engine";
+    assert_eq!(r.redact_line(line), line);
+    for typed in ["TRACE input::text: box text=\"swordfish\"", "TRACE input::text: text: swordfish"] {
+        assert!(!r.redact_line(typed).contains("swordfish"), "{typed}");
+    }
+}
+
+/// The redactor reads `word: value` as a key and its value, so a target that
+/// looks like one costs every line of it the first word.
+#[test]
+fn no_log_target_is_read_as_a_key() {
+    let r = redactor();
+    for target in [
+        "accessibility",
+        "assets",
+        "audio",
+        "battery",
+        "bridge",
+        "clipboard",
+        "cookies",
+        "cordial",
+        "ctl",
+        "deeplink",
+        "devctl",
+        "disk",
+        "display",
+        "engine",
+        "flags",
+        "fonts",
+        "game",
+        "gamemode",
+        "graphics",
+        "health",
+        "identity",
+        "input",
+        "input::gamepad",
+        "input::keys",
+        "input::mouse",
+        "input::text",
+        "input::touch",
+        "input::wheel",
+        "instr",
+        "jni",
+        "launch",
+        "linker",
+        "linking",
+        "live",
+        "local_storage",
+        "looper",
+        "media",
+        "native",
+        "param_reads",
+        "permissions",
+        "plugins",
+        "presence",
+        "profile",
+        "report",
+        "roblox",
+        "secrets",
+        "session",
+        "settings",
+        "startup",
+        "stats",
+        "update",
+        "vulkan",
+        "wayland",
+        "webview",
+        "window",
+        "xr",
+    ] {
+        let line = format!("2026-12-21T13:37:52.580-05:00  INFO {target}: first word stays");
+        assert_eq!(r.redact_line(&line), line);
+    }
 }
 
 #[test]
@@ -113,7 +198,9 @@ fn chat_channels_and_session_narration_are_replaced_whole() {
 #[test]
 fn the_machine_owner_and_profile_names_are_not_in_paths() {
     let r = redactor();
-    let out = r.redact_line("log at /home/alice/.local/share/cordial/instances/AliceMain/data/files/appData/logs/x_last.log for alice");
+    let out = r.redact_line(
+        "log at /home/alice/.local/share/cordial/instances/AliceMain/data/files/appData/logs/x_last.log for alice",
+    );
     assert!(!out.contains("alice") && !out.contains("AliceMain"), "{out}");
     assert!(out.contains("~/.local/share/cordial/instances/<profile>/data"), "{out}");
     // The stock profile name is information, not identity.
@@ -144,11 +231,12 @@ fn engine_logs_are_the_newest_last_logs_and_a_long_one_is_cut_to_its_end() {
     mk("2.734.0.917_20260803T000000Z_Player_ccccc_last.log", 100, "newest\n");
     mk("2.734.0.917_20260804T000000Z_Player_ddddd.log", 1, "still being written\n");
     mk("notes.txt", 1, "not a log\n");
-    let names: Vec<String> = newest_engine_logs(dir.path())
-        .iter()
-        .map(|p| p.file_name().unwrap().to_str().unwrap().to_string())
-        .collect();
-    assert_eq!(names, ["2.734.0.917_20260803T000000Z_Player_ccccc_last.log", "2.734.0.917_20260802T000000Z_Player_bbbbb_last.log"]);
+    let names: Vec<String> =
+        newest_engine_logs(dir.path()).iter().map(|p| p.file_name().unwrap().to_str().unwrap().to_string()).collect();
+    assert_eq!(
+        names,
+        ["2.734.0.917_20260803T000000Z_Player_ccccc_last.log", "2.734.0.917_20260802T000000Z_Player_bbbbb_last.log"]
+    );
 
     // With nothing rotated yet, the live log is better than none.
     let only = tempfile::tempdir().unwrap();
@@ -158,9 +246,23 @@ fn engine_logs_are_the_newest_last_logs_and_a_long_one_is_cut_to_its_end() {
 
     let big = dir.path().join("big.log");
     let line = "0123456789abcdef0123456789abcdef\n";
-    std::fs::write(&big, line.repeat((ENGINE_LOG_BYTES as usize / line.len()) + 100)).unwrap();
+    std::fs::write(&big, line.repeat((LOG_BYTES as usize / line.len()) + 100)).unwrap();
     let (text, cut) = read_tail(&big).unwrap();
-    assert!(cut && text.len() as u64 <= ENGINE_LOG_BYTES && text.starts_with("0123"), "{} {cut}", text.len());
+    assert!(cut && text.len() as u64 <= LOG_BYTES && text.starts_with("0123"), "{} {cut}", text.len());
+}
+
+#[test]
+fn the_macos_clients_logs_are_collected_and_a_link_out_of_the_prefix_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let logs = dir.path().join("rosemary/prefix/root/Users/someone/Library/Logs/Roblox");
+    std::fs::create_dir_all(logs.join("crashes")).unwrap();
+    std::fs::write(logs.join("0.1_Player_aaaaa_last.log"), "from the mac client\n").unwrap();
+    std::fs::write(logs.join("crashes/dump_last.log"), "crash\n").unwrap();
+    std::fs::write(dir.path().join("private"), "not a log\n").unwrap();
+    std::os::unix::fs::symlink(dir.path().join("private"), logs.join("0.1_Player_bbbbb_last.log")).unwrap();
+    let got = engine_logs(dir.path());
+    assert_eq!(got.len(), 1, "{:?}", got.iter().map(|l| &l.name).collect::<Vec<_>>());
+    assert_eq!((got[0].label, got[0].text.as_str()), ("mac", "from the mac client\n"));
 }
 
 #[test]
@@ -179,12 +281,16 @@ fn the_coredump_note_says_how_to_look_and_never_offers_a_core() {
 fn sample() -> Inputs {
     Inputs {
         diagnostics: "Cordial   0.27.0 (0814e2d)\nRoblox    2.737.0.1 (fetched by Cordial)\n".into(),
-        launcher: vec![
-            "10:00:00.000   shell: starting Roblox on AliceMain".into(),
-            "10:00:01.000   [cookies] roblox.com: saved 3 domain(s), 412 bytes to /home/alice/x".into(),
-            "10:00:02.000 [cordial] key down keysym=0x61 text=\"hunter2\" keycode=Some(29)".into(),
-            "10:00:03.000 launching roblox-player:1+launchmode:play+gameinfo:SYNTHETIC-NOT-A-TICKET+launchtime:1".into(),
-        ],
+        launcher: vec![LogFile {
+            label: "launcher",
+            name: "cordial-20261008T100000.log".into(),
+            text: "2026-10-08T10:00:00.000+00:00   shell: starting Roblox on AliceMain\n\
+                   2026-10-08T10:00:01.000+00:00   [cookies] roblox.com: saved 3 domain(s), 412 bytes to /home/alice/x\n\
+                   2026-10-08T10:00:02.000+00:00 [cordial] key down keysym=0x61 text=\"hunter2\" keycode=Some(29)\n\
+                   2026-10-08T10:00:03.000+00:00 launching roblox-player:1+launchmode:play+gameinfo:SYNTHETIC-NOT-A-TICKET+launchtime:1\n"
+                .into(),
+            cut: false,
+        }],
         client: Some((
             vec![
                 ".ROBLOSECURITY=super-secret-value; path=/".into(),
@@ -193,7 +299,7 @@ fn sample() -> Inputs {
             "/usr/bin/cordial-run --profile AliceMain --run 30".into(),
         )),
         health: vec!["10:00:30.000 [cordial] health: 1061 presents in 31s (34.2/s), 1061 total".into()],
-        engine: vec![EngineLog {
+        engine: vec![LogFile {
             label: "phone",
             name: "2.737.0.1_20261008T000000Z_Player_abcde_last.log".into(),
             text: "[FLog::Network] connected https://apis.roblox.com/x?token=abc123\nhi BlockyBuilder99 userid:1826805362 username:BlockyBuilder99\n"
@@ -214,7 +320,7 @@ fn the_archive_lists_what_it_should_and_nothing_secret_survives_in_any_of_it() {
         [
             "README.txt",
             "diagnostics.txt",
-            "launcher.log",
+            "launcher/cordial-20261008T100000.log",
             "client-output.log",
             "health.log",
             "engine/phone-2.737.0.1_20261008T000000Z_Player_abcde_last.log",
@@ -261,4 +367,19 @@ fn an_empty_session_still_makes_an_archive_that_says_why_it_is_thin() {
     assert!(text("client-output.log").contains("No client was started"));
     assert!(text("health.log").contains("No `[cordial] health:` line"));
     assert!(text("README.txt").contains("no Roblox engine log was found"));
+}
+
+#[test]
+fn an_unanswered_java_call_reaches_the_report_whole() {
+    // The names are the report. A method called after a cookie or a token is
+    // still a method, and the redactor reads `key=value` in these lines.
+    let redactor = Redactor::new(Identity::default());
+    for member in
+        ["Method=`syncCookiesFromEngine`, Signature=`()V`", "StaticField=`TOKEN`, Signature=`Ljava/lang/String;`"]
+    {
+        let line = format!(
+            "2026-12-21T19:26:29.052-05:00  INFO unanswered: Constructed Unresolved symbol, Class=`android/os/Build`, {member}"
+        );
+        assert_eq!(redactor.redact_line(&line), line);
+    }
 }

@@ -25,7 +25,7 @@
 //! fields that are read sit at the start, at offsets fixed by the Vulkan
 //! specification.
 
-use std::ffi::{c_char, c_void, CStr, CString};
+use std::ffi::{c_char, c_void, CString};
 use std::io::Read;
 use std::time::{Duration, Instant};
 
@@ -154,6 +154,41 @@ pub enum Failure {
     Crashed(String),
 }
 
+/// Whether Cordial should ask Mesa RADV for GPU-side ETC2/EAC emulation via
+/// `vk_require_etc2=true`.
+///
+/// Desktop AMD GPUs (Polaris/RADV) lack hardware ETC2 and report
+/// `textureCompressionETC2 = false` by default, which otherwise forces
+/// `vulkan_etc` onto CPU decoding. RADV supports `vk_require_etc2=true` via
+/// compute shaders in the driver; other Vulkan ICDs ignore it.
+///
+/// Any explicit `vk_require_etc2`, `CORDIAL_NO_GPU_ETC2`,
+/// `CORDIAL_NO_ETC_EMULATION`, or `CORDIAL_FORCE_ETC_EMULATION` leaves the
+/// choice untouched so every existing control keeps working.
+pub fn should_enable_radv_gpu_etc2(
+    vk_require_etc2: Option<&str>,
+    no_gpu_etc2: Option<&str>,
+    no_etc_emu: Option<&str>,
+    force_etc_emu: Option<&str>,
+) -> bool {
+    let active = |v: Option<&str>| v.is_some_and(|s| !s.trim().is_empty() && s.trim() != "0");
+    vk_require_etc2.is_none_or(|s| s.trim().is_empty())
+        && !active(no_gpu_etc2)
+        && !active(no_etc_emu)
+        && !active(force_etc_emu)
+}
+
+/// Read the process environment once to decide [`should_enable_radv_gpu_etc2`].
+pub fn radv_gpu_etc2_wanted() -> bool {
+    let get = |name: &str| std::env::var(name).ok();
+    should_enable_radv_gpu_etc2(
+        get("vk_require_etc2").as_deref(),
+        get("CORDIAL_NO_GPU_ETC2").as_deref(),
+        get("CORDIAL_NO_ETC_EMULATION").as_deref(),
+        get("CORDIAL_FORCE_ETC_EMULATION").as_deref(),
+    )
+}
+
 // ---------------------------------------------------------------------------
 // The probe itself. Runs in the child.
 
@@ -218,9 +253,9 @@ const STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES: u32 = 1_000_196_000;
 const API_1_1: u32 = (1 << 22) | (1 << 12);
 
 fn text_of(buf: &[c_char]) -> Option<String> {
-    // SAFETY: the buffers are zero-initialised and the driver writes at most
-    // their length; `from_ptr` stops at the first NUL, which is inside them.
-    let s = unsafe { CStr::from_ptr(buf.as_ptr()) }.to_string_lossy().trim().to_string();
+    // Ends at the buffer if a driver leaves out the NUL, rather than reading on.
+    let bytes: Vec<u8> = buf.iter().map(|&c| c as u8).take_while(|&b| b != 0).collect();
+    let s = String::from_utf8_lossy(&bytes).trim().to_string();
     (!s.is_empty()).then_some(s)
 }
 
@@ -361,11 +396,7 @@ fn list_devices(instance: VkInstance, load: &dyn Fn(VkInstance, &str) -> PfnVoid
         } else {
             continue;
         }
-        let bytes: &[u8] = {
-            // SAFETY: `raw` is 824 initialised bytes, and any bit pattern is a
-            // valid `u8`.
-            unsafe { std::slice::from_raw_parts(props.properties.raw.as_ptr().cast::<u8>(), 824) }
-        };
+        let bytes: Vec<u8> = props.properties.raw.iter().flat_map(|w| w.to_ne_bytes()).collect();
         let word = |at: usize| u32::from_ne_bytes(bytes[at..at + 4].try_into().expect("four bytes"));
         // Offsets from `VkPhysicalDeviceProperties`: apiVersion, driverVersion,
         // vendorID, deviceID, deviceType, then deviceName[256].
@@ -530,6 +561,15 @@ pub fn probe_with(exe: &std::path::Path, limit: Duration) -> Result<Vec<Device>,
 mod tests {
     use super::*;
 
+    #[test]
+    fn driver_text_stops_at_the_nul_or_at_the_buffer() {
+        let text = |s: &[u8]| text_of(&s.iter().map(|&b| b as c_char).collect::<Vec<_>>());
+        assert_eq!(text(b" RADV \0junk").as_deref(), Some("RADV"));
+        assert_eq!(text(b"\0junk"), None);
+        // No NUL at all, which `CStr::from_ptr` would have read past.
+        assert_eq!(text(b"RADV").as_deref(), Some("RADV"));
+    }
+
     fn nvidia() -> Device {
         Device {
             vendor_id: 0x10de,
@@ -563,11 +603,7 @@ mod tests {
     #[test]
     fn nvidia_and_mesa_pack_their_driver_versions_differently() {
         assert_eq!(nvidia().driver_version_text(), "555.58.2");
-        let mesa = Device {
-            vendor_id: 0x1002,
-            driver_version: (25 << 22) | (1 << 12) | 3,
-            ..nvidia()
-        };
+        let mesa = Device { vendor_id: 0x1002, driver_version: (25 << 22) | (1 << 12) | 3, ..nvidia() };
         assert_eq!(mesa.driver_version_text(), "25.1.3");
         assert_eq!(nvidia().api_version_text(), "1.3.277");
     }
@@ -636,5 +672,15 @@ mod tests {
         assert_eq!(Kind::from_raw(4), Kind::Cpu);
         assert_eq!(Kind::from_raw(0), Kind::Other);
         assert_eq!(std::mem::size_of::<Properties>(), 824);
+    }
+
+    #[test]
+    fn radv_gpu_etc2_respects_user_and_test_switches() {
+        assert!(should_enable_radv_gpu_etc2(None, None, None, None));
+        assert!(should_enable_radv_gpu_etc2(Some(""), Some("0"), Some("0"), Some("0")));
+        assert!(!should_enable_radv_gpu_etc2(Some("false"), None, None, None));
+        assert!(!should_enable_radv_gpu_etc2(None, Some("1"), None, None));
+        assert!(!should_enable_radv_gpu_etc2(None, None, Some("1"), None));
+        assert!(!should_enable_radv_gpu_etc2(None, None, None, Some("1")));
     }
 }

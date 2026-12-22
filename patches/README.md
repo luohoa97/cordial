@@ -60,8 +60,8 @@ and the client still reaches `app ready` with no crash.
 
 ## 0002 — trace guest `dlopen`/`dlsym`
 
-Inert unless `CORDIAL_TRACE_DLSYM=1`, matching the existing `CORDIAL_TRACE_DLOPEN`
-convention. It exists because a question about what the engine looks up at runtime
+Inert unless `CORDIAL_LOG=linker::dlsym=trace`, beside `native/shim.cpp`'s
+`linker::dlopen`. It exists because a question about what the engine looks up at runtime
 had been answered by inference twice, and this answers it by observation.
 
 What it established, over three identical runs to `app ready`: the engine makes
@@ -77,8 +77,9 @@ matters and what it rules out.
 Inert unless something calls the two new exports it adds
 (`mcpelauncher_defer_next_ctors`, `mcpelauncher_run_deferred_ctors`) — nothing
 in the default load path does; `cordial-run` only reaches them behind
-`CORDIAL_DEFER_CTORS=1` / `CORDIAL_DEFER_PAST_SETTINGS=1` in
-`crates/cordial-runtime/src/bin/load.rs`. Exists to test the question
+`CORDIAL_TIME_CTORS=1`. The `CORDIAL_DEFER_CTORS` and
+`CORDIAL_DEFER_PAST_SETTINGS` switches described here were removed on
+2026-12-21, their question answered. It was written to test the question
 `docs/analysis/flag-init.md` §26.1 leaves open: can `RbxStorage::init`'s
 constructor-time call be pushed past the point where Cordial has told the
 engine anything, and does that change its outcome.
@@ -120,8 +121,9 @@ which this does not intercept).
 Exists to test `docs/analysis/flag-init.md` §31: whether the engine derives
 its private data directory by walking up from its own library path the way
 an Android app locates `/data/user/0/<pkg>` from `/data/app/<pkg>/lib/<abi>/`.
-`crates/cordial-runtime/src/bin/load.rs` wires both together behind
-`CORDIAL_ANDROID_LIBPATH=1`: defer `libroblox.so`'s constructors, override its
+`crates/cordial-runtime/src/bin/load.rs` wired both together behind
+`CORDIAL_ANDROID_LIBPATH=1` until that switch was removed on 2026-12-21, so
+nothing calls `mcpelauncher_set_realpath` now: defer `libroblox.so`'s constructors, override its
 realpath to an Android-shaped `/data/app/~~.../com.roblox.client-.../lib/
 x86_64/libroblox.so`, then run the deferred constructors.
 
@@ -242,6 +244,22 @@ the same registers, and deepens the ring from 8 entries to 32, since a C++
 engine's call chains between returns routinely run deeper than eight. Measured
 in §9.9: fewer host branch misses on `RBX Worker C`, and a frame-rate effect
 inside the noise of the runs taken.
+
+## 0009 — libjnivm: say which Java member was not found
+
+Against `third_party/libjnivm`, applied by `crates/cordial-linker-sys/build.rs`
+in the same way. Logging only.
+
+libjnivm answers a Java method or field it does not have with a stub that
+returns zero, and says so (`Constructed Unresolved symbol`) only when built with
+`JNI_TRACE`. That also prints every call that worked, several thousand lines a
+second, so no release has it on and the Java section of the "what Cordial did
+not answer" report was empty for every user. The patch prints those two lines
+whenever libjnivm has a logger. They are reached when a stub is made, once per
+member, and not when it is called.
+
+`native/quote_interface_test.cpp` runs during the build and fails it if the
+message stops arriving.
 
 ## 0003, for timing
 

@@ -33,7 +33,7 @@ const NEW: &str = ".probe headerbar { min-height: 30px; padding: 0 5px; } \
                        min-width: 24px; min-height: 24px; padding: 0; margin: 2px; \
                    }";
 
-/// The shipped sheet with one pixel taken off the close button's right margin.
+/// The sheet shipped from 0.14.0 to 0.36.2: the first one with one pixel taken off the close button's right margin.
 /// Measured, across every variant tried here: the right gap comes out exactly
 /// one larger than the vertical one, because the horizontal inset is a sum of
 /// paddings while the vertical is whatever centring leaves after the bar's
@@ -51,6 +51,8 @@ const TRIM: &str = ".probe headerbar { min-height: 30px; padding: 0 6px; } \
 /// each side. Give it one uniform padding and zero everything that adds to it,
 /// and all four gaps are that padding by construction, rather than the right
 /// one being a sum and the vertical ones being whatever centring leaves over.
+/// What ships now does this one level in, on the `box`, whose own padding is
+/// what held the bar at 40 px; `tests/title_bar_window.rs` checks its gaps.
 const UNIFORM: &str = ".probe headerbar { min-height: 0; padding: 0; } \
                        .probe headerbar windowhandle { padding: 4px; } \
                        .probe headerbar windowcontrols button { \
@@ -98,9 +100,7 @@ fn find_close(w: &gtk::Widget) -> Option<gtk::Button> {
 }
 
 fn main() {
-    let app = adw::Application::builder()
-        .application_id("io.github.luohoa97.CompactBarProbe")
-        .build();
+    let app = adw::Application::builder().application_id("io.github.luohoa97.CompactBarProbe").build();
 
     app.connect_activate(|app| {
         let which = std::env::var("CORDIAL_PROBE_SHEET").unwrap_or_else(|_| "new".into());
@@ -117,11 +117,7 @@ fn main() {
         let css = gtk::CssProvider::new();
         css.load_from_string(sheet);
 
-        let window = adw::ApplicationWindow::builder()
-            .application(app)
-            .default_width(600)
-            .default_height(200)
-            .build();
+        let window = adw::ApplicationWindow::builder().application(app).default_width(600).default_height(200).build();
         window.add_css_class("probe");
 
         gtk::style_context_add_provider_for_display(
@@ -158,19 +154,14 @@ fn main() {
                     println!("gap top           : {y}");
                     println!("gap bottom        : {bottom}");
                     println!("gap right         : {right}");
-                    println!(
-                        "equal?            : {}",
-                        if y == bottom && bottom == right { "YES" } else { "NO" }
-                    );
+                    println!("equal?            : {}", if y == bottom && bottom == right { "YES" } else { "NO" });
                     // Walk up from the button naming every ancestor's right
                     // edge, so the slack can be attributed to one widget
                     // instead of guessed at from the stylesheet.
                     println!("-- right edge by ancestor --");
                     let mut cur: Option<gtk::Widget> = Some(btn.clone().upcast());
                     while let Some(node) = cur {
-                        let pt = node
-                            .compute_point(&h, &gtk::graphene::Point::new(0.0, 0.0))
-                            .expect("shares a root");
+                        let pt = node.compute_point(&h, &gtk::graphene::Point::new(0.0, 0.0)).expect("shares a root");
                         println!(
                             "  {:22} x={:4} w={:4} right_edge={:4}",
                             node.type_().name(),
@@ -178,7 +169,9 @@ fn main() {
                             node.width(),
                             pt.x().round() as i32 + node.width()
                         );
-                        if node.type_().name() == "AdwHeaderBar" { break; }
+                        if node.type_().name() == "AdwHeaderBar" {
+                            break;
+                        }
                         cur = node.parent();
                     }
                 }

@@ -34,6 +34,81 @@ static HEAD: AtomicUsize = AtomicUsize::new(0);
 /// Nanoseconds, from the same monotonic base as every other reading here.
 static LAST_NS: AtomicU64 = AtomicU64::new(0);
 
+/// Slow frames since the last [`take_hitches`].
+///
+/// The ring above holds 1024 frames, 17 seconds at 60 fps and 7 at 144, and the
+/// health line is written every thirty. A hitch in the rest of that window was
+/// in no log at all.
+static HITCHES: Hitches = Hitches::new();
+
+struct Hitches {
+    over_50ms: AtomicU32,
+    over_100ms: AtomicU32,
+    worst_us: AtomicU32,
+    idle_gaps: AtomicU32,
+    /// The interval before this one.
+    previous_us: AtomicU32,
+}
+
+/// The engine's idle throttle presents once a second, which is not a stutter.
+const IDLE_GAP_US: u32 = 500_000;
+
+impl Hitches {
+    const fn new() -> Self {
+        Hitches {
+            over_50ms: AtomicU32::new(0),
+            over_100ms: AtomicU32::new(0),
+            worst_us: AtomicU32::new(0),
+            idle_gaps: AtomicU32::new(0),
+            previous_us: AtomicU32::new(0),
+        }
+    }
+
+    /// A hitch is a slow frame at least twice as long as the one before it, so
+    /// a steady low rate is not one hitch per frame. It has to be told apart:
+    /// an idle page presents once per mouse move, and one sent 10 moves a second
+    /// was first counted as 299 hitches in 30 seconds. p50 shows a steady rate.
+    ///
+    /// `active` is asked only about a gap long enough to be the throttle. A real
+    /// freeze while nobody touches the mouse or keyboard is counted as idle too;
+    /// the two look the same from here, so the line reports that count as well.
+    fn note(&self, us: u32, active: impl FnOnce() -> bool) {
+        let previous = self.previous_us.swap(us, Ordering::Relaxed);
+        if us < 50_000 {
+            return;
+        }
+        if us >= IDLE_GAP_US && !active() {
+            self.idle_gaps.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        if us / 2 < previous {
+            return;
+        }
+        self.over_50ms.fetch_add(1, Ordering::Relaxed);
+        if us >= 100_000 {
+            self.over_100ms.fetch_add(1, Ordering::Relaxed);
+        }
+        self.worst_us.fetch_max(us, Ordering::Relaxed);
+    }
+
+    fn take(&self) -> String {
+        format!(
+            "hitches over50ms={} over100ms={} worst={:.1}ms idle_gaps={}",
+            self.over_50ms.swap(0, Ordering::Relaxed),
+            self.over_100ms.swap(0, Ordering::Relaxed),
+            self.worst_us.swap(0, Ordering::Relaxed) as f64 / 1000.0,
+            self.idle_gaps.swap(0, Ordering::Relaxed),
+        )
+    }
+}
+
+/// Every slow frame since the last call, and start counting again. For the
+/// health line only: a second caller would take its counts. `None` before the
+/// first interval, and always on GLES, which does not come through here.
+pub fn take_hitches() -> Option<String> {
+    (HEAD.load(Ordering::Relaxed) > 0).then(|| HITCHES.take())
+}
+
 fn now_ns() -> u64 {
     static BASE: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     let base = BASE.get_or_init(std::time::Instant::now);
@@ -53,6 +128,11 @@ pub fn record_present() {
     let us = ((now - last) / 1_000).min(u32::MAX as u64) as u32;
     let slot = HEAD.fetch_add(1, Ordering::Relaxed) & (RING - 1);
     INTERVALS_US[slot].store(us, Ordering::Relaxed);
+    HITCHES.note(us, || {
+        // Input just before the gap or during it. The throttle engages some time
+        // after the last mouse move, so its first gap starts later than this.
+        super::input::recently_active(std::time::Duration::from_micros(u64::from(us) + 250_000))
+    });
 }
 
 /// The distribution of the last few seconds of frame intervals.
@@ -89,4 +169,30 @@ pub fn summary() -> Option<String> {
         v[v.len() - 1] as f64 / 1000.0,
         fps
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hitches_are_counted_once_and_idle_frames_are_not_hitches() {
+        let h = Hitches::new();
+        h.note(16_667, || panic!("asked about an ordinary frame"));
+        h.note(60_000, || panic!("asked about a gap too short to be the throttle"));
+        h.note(212_000, || false);
+        h.note(16_667, || panic!("asked about an ordinary frame"));
+        // The same one-second gap, once while playing and once while idle.
+        h.note(1_000_000, || true);
+        h.note(1_000_000, || false);
+        assert_eq!(h.take(), "hitches over50ms=3 over100ms=2 worst=1000.0ms idle_gaps=1");
+        // A steady ten frames a second is one change of pace, not a hitch each.
+        h.note(16_667, || true);
+        for _ in 0..100 {
+            h.note(100_000, || true);
+        }
+        assert_eq!(h.take(), "hitches over50ms=1 over100ms=1 worst=100.0ms idle_gaps=0");
+        // The next window starts empty.
+        assert_eq!(h.take(), "hitches over50ms=0 over100ms=0 worst=0.0ms idle_gaps=0");
+    }
 }

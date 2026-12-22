@@ -148,15 +148,15 @@ pub fn read_vocabulary(mut symbol: impl FnMut(&str) -> Option<*mut c_void>) -> V
 /// start without it.
 pub fn report(v: &Vocabulary) {
     if v.entries.is_empty() && v.missing.is_empty() {
-        println!("  webview: WebViewProtocol is not exported by this build");
+        tracing::warn!(target: "webview", "WebViewProtocol is not exported by this build");
         return;
     }
-    println!("  webview: protocol vocabulary, read from the engine");
+    tracing::debug!(target: "webview", "protocol vocabulary, read from the engine");
     for (label, value) in &v.entries {
-        println!("    {label:<26} {value}");
+        tracing::debug!(target: "webview", "{label:<26} {value}");
     }
     if !v.missing.is_empty() {
-        println!("    not exported by this build: {}", v.missing.join(", "));
+        tracing::warn!(target: "webview", "not exported by this build: {}", v.missing.join(", "));
     }
 }
 
@@ -175,12 +175,8 @@ pub struct BusNatives {
 /// module, and it is still not called. See the module doc for why.
 pub fn find_bus_natives(mut symbol: impl FnMut(&str) -> Option<*mut c_void>) -> BusNatives {
     BusNatives {
-        get_message_id: symbol("Java_com_roblox_universalapp_messagebus_MessageBus_getMessageId")
-            .is_some(),
-        do_subscribe_raw: symbol(
-            "Java_com_roblox_universalapp_messagebus_MessageBus_doSubscribeRaw",
-        )
-        .is_some(),
+        get_message_id: symbol("Java_com_roblox_universalapp_messagebus_MessageBus_getMessageId").is_some(),
+        do_subscribe_raw: symbol("Java_com_roblox_universalapp_messagebus_MessageBus_doSubscribeRaw").is_some(),
     }
 }
 
@@ -190,16 +186,18 @@ pub fn find_bus_natives(mut symbol: impl FnMut(&str) -> Option<*mut c_void>) -> 
 /// grounds to subscribe from this spot. [`arm`] is the call that actually
 /// subscribes, made later once there is a bridge to subscribe against.
 pub fn report_bus_natives(n: &BusNatives) {
-    println!(
-        "  webview: MessageBus.getMessageId exported: {}",
+    tracing::debug!(
+        target: "webview",
+        "MessageBus.getMessageId exported: {}",
         n.get_message_id
     );
-    println!(
-        "  webview: MessageBus.doSubscribeRaw exported: {}",
+    tracing::debug!(
+        target: "webview",
+        "MessageBus.doSubscribeRaw exported: {}",
         n.do_subscribe_raw
     );
     if n.get_message_id && n.do_subscribe_raw {
-        println!("  webview: both natives are present; openWindow is subscribed later, from arm()");
+        tracing::debug!(target: "webview", "both natives are present; openWindow is subscribed later, from arm()");
     }
 }
 
@@ -320,9 +318,7 @@ impl OpenWindowKeys {
     /// a different fact from a build missing one, and the difference is worth
     /// seeing in a single log line rather than one `arm()` retry at a time.
     pub fn from_vocabulary(v: &Vocabulary) -> Result<Self, Vec<&'static str>> {
-        let get = |label: &'static str| {
-            v.entries.iter().find(|(l, _)| *l == label).map(|(_, value)| value.clone())
-        };
+        let get = |label: &'static str| v.entries.iter().find(|(l, _)| *l == label).map(|(_, value)| value.clone());
         let fields: [(&'static str, Option<String>); 5] = [
             ("key:url", get("key:url")),
             ("key:title", get("key:title")),
@@ -330,8 +326,7 @@ impl OpenWindowKeys {
             ("key:back-button-visible", get("key:back-button-visible")),
             ("key:show-domain-as-title", get("key:show-domain-as-title")),
         ];
-        let missing: Vec<&'static str> =
-            fields.iter().filter(|(_, v)| v.is_none()).map(|(label, _)| *label).collect();
+        let missing: Vec<&'static str> = fields.iter().filter(|(_, v)| v.is_none()).map(|(label, _)| *label).collect();
         if !missing.is_empty() {
             return Err(missing);
         }
@@ -468,7 +463,7 @@ pub fn roblox_session_cookie(dir: &std::path::Path) -> Option<String> {
     match extract_roblosecurity(jar.expose()) {
         Ok(value) => Some(value),
         Err(reason) => {
-            println!("  webview: stored session is unusable for the web window: {reason}");
+            tracing::warn!(target: "webview", "stored session is unusable for the web window: {reason}");
             None
         }
     }
@@ -504,7 +499,7 @@ static PRESENTER: OnceLock<std::sync::Arc<Presenter>> = OnceLock::new();
 /// in whichever order closures happened to run.
 pub fn set_presenter(f: impl Fn(OpenWindowRequest) + Send + Sync + 'static) {
     if PRESENTER.set(std::sync::Arc::new(f)).is_err() {
-        println!("  webview: set_presenter called twice; the first presenter installed is the one in effect");
+        tracing::debug!(target: "webview", "set_presenter called twice; the first presenter installed is the one in effect");
     }
 }
 
@@ -525,7 +520,7 @@ static CLOSE_HANDLER: OnceLock<std::sync::Arc<CloseHandler>> = OnceLock::new();
 /// a bug worth seeing, not one that resolves itself.
 pub fn set_close_handler(f: impl Fn() + Send + Sync + 'static) {
     if CLOSE_HANDLER.set(std::sync::Arc::new(f)).is_err() {
-        println!("  webview: set_close_handler called twice; keeping the first handler installed");
+        tracing::debug!(target: "webview", "set_close_handler called twice; keeping the first handler installed");
     }
 }
 
@@ -556,11 +551,12 @@ pub fn set_close_handler(f: impl Fn() + Send + Sync + 'static) {
 /// more than one window open), and the same reasoning applies to the message
 /// arriving in this direction.
 extern "C" fn on_close_window(_json: *const c_char) {
-    println!("[webview] closeWindow message arrived from the engine; closing the open web window");
+    tracing::info!(target: "webview", "closeWindow message arrived from the engine; closing the open web window");
     match CLOSE_HANDLER.get() {
         Some(close) => close(),
-        None => println!(
-            "[webview] no close handler installed (arm() ran before install_webview_presenter, \
+        None => tracing::warn!(
+            target: "webview",
+            "no close handler installed (arm() ran before install_webview_presenter, \
              or the `webview` feature is off); the window the engine asked to close will stay open"
         ),
     }
@@ -602,8 +598,9 @@ extern "C" fn on_close_window(_json: *const c_char) {
 pub fn dev_trigger_open_window(url: String) {
     match PRESENTER.get() {
         Some(present) => present(synthetic_open_window_request(url)),
-        None => println!(
-            "[webview] CORDIAL_WEBVIEW_TEST set, but no presenter is installed yet; nothing to \
+        None => tracing::warn!(
+            target: "webview",
+            "CORDIAL_WEBVIEW_TEST set, but no presenter is installed yet; nothing to \
              drive"
         ),
     }
@@ -619,10 +616,11 @@ fn synthetic_open_window_request(url: String) -> OpenWindowRequest {
     // forces it on, so one page can be opened both ways in one session and the
     // two compared (#83).
     let screen = cordial_linker_sys::game_activity::last_app_ready();
-    let native_bridge = std::env::var_os("CORDIAL_WEBVIEW_TEST_NATIVE").is_some()
-        || screen_needs_native_bridge(screen.as_deref());
-    println!(
-        "[webview] synthetic openWindow: engine screen {}, native bridge {native_bridge}",
+    let native_bridge =
+        std::env::var_os("CORDIAL_WEBVIEW_TEST_NATIVE").is_some() || screen_needs_native_bridge(screen.as_deref());
+    tracing::info!(
+        target: "webview",
+        "synthetic openWindow: engine screen {}, native bridge {native_bridge}",
         screen.as_deref().unwrap_or("(none yet)")
     );
     OpenWindowRequest {
@@ -683,11 +681,8 @@ pub fn native_bridge_user_agent(engine_ua: &str) -> Option<String> {
         return Some(engine_ua.to_string());
     }
     let after = engine_ua.split("RobloxApp/").nth(1)?;
-    let version: String =
-        after.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
-    let well_formed = !version.is_empty()
-        && version.len() <= 32
-        && version.split('.').all(|part| !part.is_empty());
+    let version: String = after.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+    let well_formed = !version.is_empty() && version.len() <= 32 && version.split('.').all(|part| !part.is_empty());
     well_formed.then(|| {
         format!(
             "Mozilla/5.0 AppleWebKit/605.1.15 (KHTML, like Gecko)  ROBLOX Android App \
@@ -727,8 +722,7 @@ const MAX_CAPTCHA_CREDENTIAL_BYTES: usize = 4096;
 /// reported as focus returning rather than as an `openWindow` window closing.
 static CAPTCHA_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-const BROADCAST_EVENT_SYMBOL: &str =
-    "Java_com_roblox_engine_jni_NativeGLInterface_nativeBroadcastEventWithNamespace";
+const BROADCAST_EVENT_SYMBOL: &str = "Java_com_roblox_engine_jni_NativeGLInterface_nativeBroadcastEventWithNamespace";
 const BROADCAST_EVENT_CLASS: &str = "com/roblox/engine/jni/NativeGLInterface";
 static BROADCAST_EVENT_NATIVE: OnceLock<usize> = OnceLock::new();
 
@@ -757,13 +751,9 @@ pub fn captcha_url(payload: &str) -> Result<String, String> {
     if payload.is_empty() || payload.len() > MAX_CAPTCHA_PAYLOAD_BYTES {
         return Err("the payload is empty or too large".into());
     }
-    let value: serde_json::Value =
-        serde_json::from_str(payload).map_err(|_| "the payload is not JSON".to_string())?;
+    let value: serde_json::Value = serde_json::from_str(payload).map_err(|_| "the payload is not JSON".to_string())?;
     let object = value.as_object().ok_or("the payload is not a JSON object")?;
-    let captcha_type = object
-        .get("captchaType")
-        .and_then(|v| v.as_str())
-        .ok_or("the payload has no captchaType")?;
+    let captcha_type = object.get("captchaType").and_then(|v| v.as_str()).ok_or("the payload has no captchaType")?;
     if captcha_type != "login" {
         return Ok(format!("{CAPTCHA_SIGNUP_URL}?{CAPTCHA_RETURN_QUERY}"));
     }
@@ -774,10 +764,7 @@ pub fn captcha_url(payload: &str) -> Result<String, String> {
         Some(_) => return Err("the login check's credential type is not one Cordial knows".into()),
         None => return Err("the login check has no credential type".into()),
     };
-    let credential = object
-        .get("cvalue")
-        .and_then(|v| v.as_str())
-        .ok_or("the login check has no credential value")?;
+    let credential = object.get("cvalue").and_then(|v| v.as_str()).ok_or("the login check has no credential value")?;
     if credential.is_empty()
         || credential.len() > MAX_CAPTCHA_CREDENTIAL_BYTES
         || credential.bytes().any(|b| b < 0x20 || b == 0x7f)
@@ -805,11 +792,7 @@ pub enum AppBridgeOutcome {
 ///
 /// `present` is the presenter, passed in so the mapping can be tested without
 /// the process-global [`PRESENTER`].
-pub fn dispatch_app_bridge(
-    kind: &str,
-    data: &str,
-    present: impl FnOnce(OpenWindowRequest),
-) -> AppBridgeOutcome {
+pub fn dispatch_app_bridge(kind: &str, data: &str, present: impl FnOnce(OpenWindowRequest)) -> AppBridgeOutcome {
     if kind != OPEN_CAPTCHA_VIEW {
         return AppBridgeOutcome::Ignored;
     }
@@ -836,29 +819,30 @@ pub fn dispatch_app_bridge(
 /// address is not either, for the reason [`on_open_window`] gives.
 extern "C" fn on_app_bridge(kind: *const c_char, data: *const c_char) {
     // SAFETY: the C side passes NUL-terminated strings that outlive the call.
-    let (Some(kind), Some(data)) = (unsafe { crate::ffi_util::borrow_request(kind) }, unsafe {
-        crate::ffi_util::borrow_request(data)
-    }) else {
-        println!("[webview] an app-bridge notification arrived with a null field");
+    let (Some(kind), Some(data)) =
+        (unsafe { crate::ffi_util::borrow_request(kind) }, unsafe { crate::ffi_util::borrow_request(data) })
+    else {
+        tracing::warn!(target: "webview", "an app-bridge notification arrived with a null field");
         return;
     };
     let (Ok(kind), Ok(data)) = (kind.to_str(), data.to_str()) else {
-        println!("[webview] an app-bridge notification was not valid UTF-8");
+        tracing::warn!(target: "webview", "an app-bridge notification was not valid UTF-8");
         return;
     };
     let outcome = dispatch_app_bridge(kind, data, |request| match PRESENTER.get() {
         Some(present) => {
             CAPTCHA_OPEN.store(true, Ordering::Release);
-            println!("[webview] OPEN_CAPTCHA_VIEW: opening the security check");
+            tracing::info!(target: "webview", "OPEN_CAPTCHA_VIEW: opening the security check");
             present(request);
         }
-        None => println!(
-            "[webview] OPEN_CAPTCHA_VIEW arrived, but no presenter is installed; the security \
+        None => tracing::warn!(
+            target: "webview",
+            "OPEN_CAPTCHA_VIEW arrived, but no presenter is installed; the security \
              check cannot be shown"
         ),
     });
     if let AppBridgeOutcome::Refused(reason) = outcome {
-        println!("[webview] OPEN_CAPTCHA_VIEW could not be opened: {reason}");
+        tracing::warn!(target: "webview", "OPEN_CAPTCHA_VIEW could not be opened: {reason}");
     }
 }
 
@@ -881,13 +865,10 @@ pub fn install_app_bridge_sink() {
 /// public one a new visitor would see.
 pub fn dev_trigger_captcha(kind: &str) {
     if kind != "signup" {
-        println!("[webview] CORDIAL_WEBVIEW_TEST_CAPTCHA={kind:?} is not a check this trigger sends (only `signup`)");
+        tracing::warn!(target: "webview", "CORDIAL_WEBVIEW_TEST_CAPTCHA={kind:?} is not a check this trigger sends (only `signup`)");
         return;
     }
-    cordial_linker_sys::game_activity::app_bridge_test_fire(
-        OPEN_CAPTCHA_VIEW,
-        r#"{"captchaType":"signup"}"#,
-    );
+    cordial_linker_sys::game_activity::app_bridge_test_fire(OPEN_CAPTCHA_VIEW, r#"{"captchaType":"signup"}"#);
 }
 
 /// Tell the engine app focus is back, after a security check closed.
@@ -898,8 +879,9 @@ pub fn dev_trigger_captcha(kind: &str) {
 /// wrong guess leaves the engine as it was.
 fn return_focus_to_engine() {
     let Some(native) = BROADCAST_EVENT_NATIVE.get() else {
-        println!(
-            "[webview] the security check closed, but {BROADCAST_EVENT_SYMBOL} was never \
+        tracing::warn!(
+            target: "webview",
+            "the security check closed, but {BROADCAST_EVENT_SYMBOL} was never \
              resolved; the engine will not be told focus is back"
         );
         return;
@@ -908,14 +890,10 @@ fn return_focus_to_engine() {
     // SAFETY: resolved under its own symbol name in `arm` and used for nothing
     // else; `call_static_strings` owns the buffers it passes for the call.
     match unsafe {
-        cordial_linker_sys::game_activity::call_static_strings(
-            f,
-            BROADCAST_EVENT_CLASS,
-            &["AppInput", "", "Focused"],
-        )
+        cordial_linker_sys::game_activity::call_static_strings(f, BROADCAST_EVENT_CLASS, &["AppInput", "", "Focused"])
     } {
-        Ok(()) => println!("[webview] the security check closed; the engine was told focus is back"),
-        Err(e) => println!("[webview] telling the engine focus is back failed: {e}"),
+        Ok(()) => tracing::debug!(target: "webview", "the security check closed; the engine was told focus is back"),
+        Err(e) => tracing::warn!(target: "webview", "telling the engine focus is back failed: {e}"),
     }
 }
 
@@ -937,21 +915,6 @@ static PUBLISH_RAW_NATIVE: OnceLock<usize> = OnceLock::new();
 /// not establish.
 static SIGNAL_JAVASCRIPT_CALLBACK_NATIVE: OnceLock<usize> = OnceLock::new();
 
-/// `CORDIAL_TRACE_BRIDGE=1` -- print a bridge command's contents rather than
-/// just its byte length.
-///
-/// Written for issue #40: the one fact missing from that whole thread was
-/// what the Servers page's Join button actually sends, and a length is not
-/// enough to answer it. Off by default for the same reason
-/// `CORDIAL_TRACE_TEXT_SHOW_PASSWORDS` is -- a bridge command is exactly as
-/// likely to carry a private-server `accessCode` as a text box is to carry a
-/// password, and `forward_bridge_message`'s own doc already makes that
-/// argument for this direction.
-pub fn trace_bridge() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("CORDIAL_TRACE_BRIDGE").is_some())
-}
-
 /// The sink `cordial_messagebus_subscribe` calls when the engine publishes
 /// `openWindow`.
 ///
@@ -971,17 +934,18 @@ extern "C" fn on_open_window(json: *const c_char) {
     // SAFETY: the C side passes a NUL-terminated string that outlives the
     // call, which is exactly `borrow_request`'s contract.
     let Some(request) = (unsafe { crate::ffi_util::borrow_request(json) }) else {
-        println!("[webview] openWindow published with a null payload");
+        tracing::warn!(target: "webview", "openWindow published with a null payload");
         return;
     };
     let bytes = request.to_bytes();
     let Ok(json) = std::str::from_utf8(bytes) else {
-        println!("[webview] openWindow message arrived: {} bytes, not valid UTF-8", bytes.len());
+        tracing::warn!(target: "webview", "openWindow message arrived: {} bytes, not valid UTF-8", bytes.len());
         return;
     };
     let Some(keys) = KEYS.get() else {
-        println!(
-            "[webview] openWindow message arrived: {} bytes, but this build's key vocabulary was \
+        tracing::warn!(
+            target: "webview",
+            "openWindow message arrived: {} bytes, but this build's key vocabulary was \
              never read (arm() must run first, and must find getUrlKey and friends)",
             bytes.len()
         );
@@ -996,8 +960,9 @@ extern "C" fn on_open_window(json: *const c_char) {
             let screen = cordial_linker_sys::game_activity::last_app_ready();
             request.native_bridge = screen_needs_native_bridge(screen.as_deref());
             let verdict = cordial_shell::webview_policy::evaluate(&request.url);
-            println!(
-                "[webview] openWindow message arrived: {} bytes, host {} (scheme {}), path {}, \
+            tracing::info!(
+                target: "webview",
+                "openWindow message arrived: {} bytes, host {} (scheme {}), path {}, \
                  privileged {}, hideHeader {}, backButtonVisible {}, showDomainAsTitle {}, \
                  engine screen {}, native bridge {}",
                 bytes.len(),
@@ -1013,14 +978,15 @@ extern "C" fn on_open_window(json: *const c_char) {
             );
             match PRESENTER.get() {
                 Some(present) => present(request),
-                None => println!(
-                    "[webview] no presenter installed; nothing will render this window. See \
+                None => tracing::warn!(
+                    target: "webview",
+                    "no presenter installed; nothing will render this window. See \
                      `set_presenter`'s doc in this module for the one remaining call site."
                 ),
             }
         }
         Err(reason) => {
-            println!("[webview] openWindow message arrived: {} bytes, but could not be parsed: {reason}", bytes.len());
+            tracing::warn!(target: "webview", "openWindow message arrived: {} bytes, but could not be parsed: {reason}", bytes.len());
         }
     }
 }
@@ -1066,16 +1032,15 @@ pub fn arm(mut symbol: impl FnMut(&str) -> Option<*mut c_void>) {
     // thing to rule out for the half that is broken, and now that the shape
     // is confirmed rather than assumed, there is no argument-list risk left
     // in trying it.
-    match symbol(
-        "Java_com_roblox_protocols_webview_WebViewProtocol_initializeAndroidWebViewProtocol",
-    ) {
+    match symbol("Java_com_roblox_protocols_webview_WebViewProtocol_initializeAndroidWebViewProtocol") {
         // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
         Some(f) => match unsafe { cordial_linker_sys::game_activity::protocol_init(f, CLASS) } {
-            Ok(()) => println!("  webview: initializeAndroidWebViewProtocol ok"),
-            Err(e) => println!("  webview: initializeAndroidWebViewProtocol failed: {e}"),
+            Ok(()) => tracing::debug!(target: "webview", "initializeAndroidWebViewProtocol ok"),
+            Err(e) => tracing::warn!(target: "webview", "initializeAndroidWebViewProtocol failed: {e}"),
         },
-        None => println!(
-            "  webview: initializeAndroidWebViewProtocol is not exported by this build"
+        None => tracing::warn!(
+            target: "webview",
+            "initializeAndroidWebViewProtocol is not exported by this build"
         ),
     }
 
@@ -1087,10 +1052,11 @@ pub fn arm(mut symbol: impl FnMut(&str) -> Option<*mut c_void>) {
     match symbol("Java_com_roblox_protocols_webview_WebViewProtocol_signalJavascriptCallback") {
         Some(f) => {
             let _ = SIGNAL_JAVASCRIPT_CALLBACK_NATIVE.set(f as usize);
-            println!("  webview: signalJavascriptCallback resolved; bridge messages can be forwarded");
+            tracing::debug!(target: "webview", "signalJavascriptCallback resolved; bridge messages can be forwarded");
         }
-        None => println!(
-            "  webview: signalJavascriptCallback is not exported by this build; bridge messages \
+        None => tracing::warn!(
+            target: "webview",
+            "signalJavascriptCallback is not exported by this build; bridge messages \
              will not be forwarded to the engine"
         ),
     }
@@ -1101,8 +1067,9 @@ pub fn arm(mut symbol: impl FnMut(&str) -> Option<*mut c_void>) {
         Some(f) => {
             let _ = BROADCAST_EVENT_NATIVE.set(f as usize);
         }
-        None => println!(
-            "  webview: {BROADCAST_EVENT_SYMBOL} is not exported by this build; a closed \
+        None => tracing::warn!(
+            target: "webview",
+            "{BROADCAST_EVENT_SYMBOL} is not exported by this build; a closed \
              security check will not hand focus back to the engine"
         ),
     }
@@ -1111,61 +1078,56 @@ pub fn arm(mut symbol: impl FnMut(&str) -> Option<*mut c_void>) {
     match OpenWindowKeys::from_vocabulary(&vocabulary) {
         Ok(keys) => {
             if KEYS.set(keys).is_err() {
-                println!("  webview: arm() called twice; keeping the first build's key vocabulary");
+                tracing::debug!(target: "webview", "arm() called twice; keeping the first build's key vocabulary");
             }
         }
-        Err(missing) => println!(
-            "  webview: this build is missing {} of openWindow's key getters ({}); a message will \
+        Err(missing) => tracing::warn!(
+            target: "webview",
+            "this build is missing {} of openWindow's key getters ({}); a message will \
              arrive and cannot be parsed until they are",
             missing.len(),
             missing.join(", ")
         ),
     }
-    let get = |label: &str| {
-        vocabulary
-            .entries
-            .iter()
-            .find(|(l, _)| *l == label)
-            .map(|(_, v)| v.clone())
-    };
+    let get = |label: &str| vocabulary.entries.iter().find(|(l, _)| *l == label).map(|(_, v)| v.clone());
     let (Some(protocol), Some(open_window_id)) = (get("protocol"), get("open-window")) else {
-        println!(
-            "  webview: cannot subscribe to openWindow without getProtocolName and \
+        tracing::warn!(
+            target: "webview",
+            "cannot subscribe to openWindow without getProtocolName and \
              getOpenWindowId (see the vocabulary reported above)"
         );
         return;
     };
 
-    let Some(get_message_id) =
-        symbol("Java_com_roblox_universalapp_messagebus_MessageBus_getMessageId")
-    else {
-        println!("  webview: MessageBus.getMessageId is not exported; not subscribing");
+    let Some(get_message_id) = symbol("Java_com_roblox_universalapp_messagebus_MessageBus_getMessageId") else {
+        tracing::warn!(target: "webview", "MessageBus.getMessageId is not exported; not subscribing");
         return;
     };
     // SAFETY: `get_message_id` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-    let bus_id = match unsafe { cordial_linker_sys::game_activity::call_static_two_strings_ret_string(
-        get_message_id,
-        BUS,
-        &protocol,
-        &open_window_id,
-    ) } {
+    let bus_id = match unsafe {
+        cordial_linker_sys::game_activity::call_static_two_strings_ret_string(
+            get_message_id,
+            BUS,
+            &protocol,
+            &open_window_id,
+        )
+    } {
         Ok(id) => id,
         Err(e) => {
-            println!("  webview: getMessageId({protocol:?}, {open_window_id:?}) failed: {e}");
+            tracing::warn!(target: "webview", "getMessageId({protocol:?}, {open_window_id:?}) failed: {e}");
             return;
         }
     };
 
-    let Some(do_subscribe_raw) =
-        symbol("Java_com_roblox_universalapp_messagebus_MessageBus_doSubscribeRaw")
-    else {
-        println!(
-            "  webview: MessageBus.doSubscribeRaw is not exported; openWindow will do nothing"
+    let Some(do_subscribe_raw) = symbol("Java_com_roblox_universalapp_messagebus_MessageBus_doSubscribeRaw") else {
+        tracing::warn!(
+            target: "webview",
+            "MessageBus.doSubscribeRaw is not exported; openWindow will do nothing"
         );
         return;
     };
     let Ok(id) = CString::new(bus_id.clone()) else {
-        println!("  webview: the bus id getMessageId returned has a NUL in it: {bus_id:?}");
+        tracing::warn!(target: "webview", "the bus id getMessageId returned has a NUL in it: {bus_id:?}");
         return;
     };
     let mut err = vec![0u8; 512];
@@ -1182,7 +1144,7 @@ pub fn arm(mut symbol: impl FnMut(&str) -> Option<*mut c_void>) {
         )
     };
     if rc != 0 {
-        println!("  webview: doSubscribeRaw failed: {}", take_err(err));
+        tracing::warn!(target: "webview", "doSubscribeRaw failed: {}", take_err(err));
         return;
     }
     // SAFETY: reads a value the subscribe call above stored, keyed by the
@@ -1193,15 +1155,18 @@ pub fn arm(mut symbol: impl FnMut(&str) -> Option<*mut c_void>) {
         let _ = IS_CONNECTED_NATIVE.set(f as usize);
     }
     match connected() {
-        Some(true) => println!(
-            "  webview: subscribed to {bus_id} ({protocol}.{open_window_id}); the bus says it \
+        Some(true) => tracing::debug!(
+            target: "webview",
+            "subscribed to {bus_id} ({protocol}.{open_window_id}); the bus says it \
              is live"
         ),
-        Some(false) => println!(
-            "  webview: subscribed to {bus_id}, but the bus says the connection is not live"
+        Some(false) => tracing::warn!(
+            target: "webview",
+            "subscribed to {bus_id}, but the bus says the connection is not live"
         ),
-        None => println!(
-            "  webview: subscribed to {bus_id}; nothing here can confirm it (no Connection came \
+        None => tracing::debug!(
+            target: "webview",
+            "subscribed to {bus_id}; nothing here can confirm it (no Connection came \
              back)"
         ),
     }
@@ -1236,30 +1201,35 @@ pub fn arm(mut symbol: impl FnMut(&str) -> Option<*mut c_void>) {
                             )
                         };
                         if rc == 0 {
-                            println!(
-                                "  webview: subscribed to {close_window_bus_id} \
+                            tracing::debug!(
+                                target: "webview",
+                                "subscribed to {close_window_bus_id} \
                                  ({protocol}.{close_window_id}); a closeWindow message will now \
                                  close the open window"
                             );
                         } else {
-                            println!(
-                                "  webview: subscribing to {close_window_bus_id} failed: {}",
+                            tracing::warn!(
+                                target: "webview",
+                                "subscribing to {close_window_bus_id} failed: {}",
                                 take_err(err)
                             );
                         }
                     }
-                    Err(_) => println!(
-                        "  webview: the close-window bus id getMessageId returned has a NUL in \
+                    Err(_) => tracing::warn!(
+                        target: "webview",
+                        "the close-window bus id getMessageId returned has a NUL in \
                          it: {close_window_bus_id:?}"
                     ),
                 },
-                Err(e) => println!(
-                    "  webview: getMessageId({protocol:?}, {close_window_id:?}) failed: {e}"
+                Err(e) => tracing::warn!(
+                    target: "webview",
+                    "getMessageId({protocol:?}, {close_window_id:?}) failed: {e}"
                 ),
             }
         }
-        None => println!(
-            "  webview: no getCloseWindowId in this build's vocabulary; a closeWindow message \
+        None => tracing::warn!(
+            target: "webview",
+            "no getCloseWindowId in this build's vocabulary; a closeWindow message \
              cannot be subscribed to"
         ),
     }
@@ -1288,39 +1258,43 @@ pub fn arm(mut symbol: impl FnMut(&str) -> Option<*mut c_void>) {
     // to close a window, a distinct feature from this one — is the next
     // thing to try.
     let Some(handle_close_id) = get("handle-window-close") else {
-        println!(
-            "  webview: no getHandleWindowCloseId in this build's vocabulary; a closed window \
+        tracing::warn!(
+            target: "webview",
+            "no getHandleWindowCloseId in this build's vocabulary; a closed window \
              will not be reported to the engine"
         );
         return;
     };
     // SAFETY: `get_message_id` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-    let close_bus_id = match unsafe { cordial_linker_sys::game_activity::call_static_two_strings_ret_string(
-        get_message_id,
-        BUS,
-        &protocol,
-        &handle_close_id,
-    ) } {
+    let close_bus_id = match unsafe {
+        cordial_linker_sys::game_activity::call_static_two_strings_ret_string(
+            get_message_id,
+            BUS,
+            &protocol,
+            &handle_close_id,
+        )
+    } {
         Ok(id) => id,
         Err(e) => {
-            println!("  webview: getMessageId({protocol:?}, {handle_close_id:?}) failed: {e}");
+            tracing::warn!(target: "webview", "getMessageId({protocol:?}, {handle_close_id:?}) failed: {e}");
             return;
         }
     };
-    let Some(publish_raw) = symbol("Java_com_roblox_universalapp_messagebus_MessageBus_publishRaw")
-    else {
-        println!(
-            "  webview: MessageBus.publishRaw is not exported; a closed window will not be \
+    let Some(publish_raw) = symbol("Java_com_roblox_universalapp_messagebus_MessageBus_publishRaw") else {
+        tracing::warn!(
+            target: "webview",
+            "MessageBus.publishRaw is not exported; a closed window will not be \
              reported to the engine"
         );
         return;
     };
     if CLOSE_BUS_ID.set(close_bus_id.clone()).is_err() {
-        println!("  webview: arm() called twice; keeping the first build's close-report bus id");
+        tracing::debug!(target: "webview", "arm() called twice; keeping the first build's close-report bus id");
     }
     let _ = PUBLISH_RAW_NATIVE.set(publish_raw as usize);
-    println!(
-        "  webview: armed to report a closed window on {close_bus_id} ({protocol}.{handle_close_id})"
+    tracing::debug!(
+        target: "webview",
+        "armed to report a closed window on {close_bus_id} ({protocol}.{handle_close_id})"
     );
 }
 
@@ -1358,8 +1332,9 @@ pub fn report_window_closed() {
         return;
     }
     let (Some(bus_id), Some(publish_raw)) = (CLOSE_BUS_ID.get(), PUBLISH_RAW_NATIVE.get()) else {
-        println!(
-            "[webview] a window closed, but this build never armed a handle-window-close report \
+        tracing::warn!(
+            target: "webview",
+            "a window closed, but this build never armed a handle-window-close report \
              (see arm()'s log above); the engine will not be told"
         );
         return;
@@ -1369,8 +1344,8 @@ pub fn report_window_closed() {
     // and never used for anything else; `call_static_strings` owns its own
     // buffers for the call.
     match unsafe { cordial_linker_sys::game_activity::call_static_strings(f, BUS, &[bus_id.as_str(), "{}"]) } {
-        Ok(()) => println!("[webview] reported window closed on {bus_id}"),
-        Err(e) => println!("[webview] reporting window closed on {bus_id} failed: {e}"),
+        Ok(()) => tracing::debug!(target: "webview", "reported window closed on {bus_id}"),
+        Err(e) => tracing::warn!(target: "webview", "reporting window closed on {bus_id} failed: {e}"),
     }
 }
 
@@ -1438,8 +1413,9 @@ fn route_as_hybrid_launch(message: &str) -> bool {
     }
     let str_field = |k: &str| object.get(k).and_then(|v| v.as_str());
     let Some(place_id) = str_field("placeId") else {
-        println!(
-            "[webview] hybrid launch payload has no string placeId; not publishing anything"
+        tracing::warn!(
+            target: "webview",
+            "hybrid launch payload has no string placeId; not publishing anything"
         );
         return true;
     };
@@ -1454,7 +1430,7 @@ fn route_as_hybrid_launch(message: &str) -> bool {
         reserved_server_access_code: str_field("reservedServerAccessCode"),
     }) {
         Ok(()) => {
-            println!("[webview] hybrid launch: handed off to deeplink::publish_hybrid_game_launch");
+            tracing::info!(target: "webview", "hybrid launch: handed off to deeplink::publish_hybrid_game_launch");
             // The join is actually on the bus now -- close the same way
             // `close-window` would have, so `WebView.handleWindowClose`
             // still reports it and the canvas-raise in `load.rs` still runs.
@@ -1464,13 +1440,14 @@ fn route_as_hybrid_launch(message: &str) -> bool {
             // ever arrives on it.
             match CLOSE_HANDLER.get() {
                 Some(close) => close(),
-                None => println!(
-                    "[webview] no close handler installed; the web window will stay open over \
+                None => tracing::warn!(
+                    target: "webview",
+                    "no close handler installed; the web window will stay open over \
                      the game that just started"
                 ),
             }
         }
-        Err(e) => println!("[webview] hybrid launch: could not publish: {e}"),
+        Err(e) => tracing::warn!(target: "webview", "hybrid launch: could not publish: {e}"),
     }
     true
 }
@@ -1509,16 +1486,20 @@ fn route_as_hybrid_launch(message: &str) -> bool {
 /// rather than silently doing nothing.
 ///
 /// **The message itself is never logged**, only its length, unless
-/// [`trace_bridge`] is on. A bridge command carries whatever the page and the
-/// engine are mid-conversation about, and `docs/analysis/webview-surface.md`
+/// `CORDIAL_LOG=bridge=trace` is set. A bridge command carries whatever the
+/// page and the engine are mid-conversation about, and `docs/analysis/webview-surface.md`
 /// §4's rule about one-time authentication tickets in a web-view url applies
 /// to this direction exactly as it does to that one -- which is why the
 /// switch is opt-in and named for what it does, the same shape as
 /// `CORDIAL_TRACE_TEXT_SHOW_PASSWORDS`.
 pub fn forward_bridge_message(message: &str) {
-    if trace_bridge() {
-        println!("[webview] bridge message (CORDIAL_TRACE_BRIDGE=1): {message}");
-    }
+    // Written for issue #40: the one fact missing from that whole thread was
+    // what the Servers page's Join button actually sends, and a length is not
+    // enough to answer it. Trace, so off by default, for the same reason
+    // `CORDIAL_TRACE_TEXT_SHOW_PASSWORDS` is a switch of its own: a bridge
+    // command is exactly as likely to carry a private-server `accessCode` as
+    // a text box is to carry a password.
+    tracing::trace!(target: "bridge", "bridge message: {message}");
     if hybrid_launch_enabled() && route_as_hybrid_launch(message) {
         return;
     }
@@ -1527,8 +1508,9 @@ pub fn forward_bridge_message(message: &str) {
         // believes its command was delivered, next to a log that said
         // nothing, is precisely the lie AGENTS.md's rule about stubs exists
         // to rule out.
-        println!(
-            "[webview] a bridge message passed policy ({} bytes), but this build never resolved \
+        tracing::warn!(
+            target: "webview",
+            "a bridge message passed policy ({} bytes), but this build never resolved \
              signalJavascriptCallback (see arm()'s log above); the engine will not receive it",
             message.len()
         );
@@ -1539,12 +1521,13 @@ pub fn forward_bridge_message(message: &str) {
     // never used for anything else; `call_static_strings` owns the buffers it
     // passes for the duration of the call.
     match unsafe { cordial_linker_sys::game_activity::call_static_strings(f, CLASS, &[message]) } {
-        Ok(()) => println!(
-            "[webview] forwarded a bridge message to signalJavascriptCallback ({} bytes); \
+        Ok(()) => tracing::debug!(
+            target: "webview",
+            "forwarded a bridge message to signalJavascriptCallback ({} bytes); \
              whether the engine acted on it is not established by this line",
             message.len()
         ),
-        Err(e) => println!("[webview] forwarding a bridge message failed: {e}"),
+        Err(e) => tracing::warn!(target: "webview", "forwarding a bridge message failed: {e}"),
     }
 }
 
@@ -1560,13 +1543,7 @@ pub fn connected() -> Option<bool> {
     let mut err = vec![0u8; 256];
     // SAFETY: the native resolved under its own name; the buffers outlive the call.
     let rc = unsafe {
-        cordial_messagebus_is_connected(
-            f,
-            ptr,
-            &mut out as *mut c_int,
-            err.as_mut_ptr() as *mut c_char,
-            err.len(),
-        )
+        cordial_messagebus_is_connected(f, ptr, &mut out as *mut c_int, err.as_mut_ptr() as *mut c_char, err.len())
     };
     (rc == 0).then_some(out != 0)
 }
@@ -1585,6 +1562,7 @@ pub fn connected() -> Option<bool> {
 pub fn to_shell_request(
     request: &OpenWindowRequest,
     roblox_session_cookie: Option<String>,
+    theme: &'static str,
 ) -> cordial_shell::webview::WindowRequest {
     cordial_shell::webview::WindowRequest {
         url: request.url.clone(),
@@ -1593,6 +1571,7 @@ pub fn to_shell_request(
         show_domain_as_title: request.show_domain_as_title,
         back_button_visible: request.back_button_visible,
         roblox_session_cookie,
+        theme: Some(theme),
         // Same string `setWebviewUserAgent` gives the engine (see
         // `load.rs`'s call, wired beside the other `NativeGLInterface`
         // natives) -- one source of truth in `user_agent()` above, so the
@@ -1607,6 +1586,27 @@ pub fn to_shell_request(
     }
 }
 
+/// The theme a web window should use, from the text of Roblox's own
+/// `appStorage.json`: the Mode chosen on this device for the signed-in account,
+/// else the account's theme, else whatever the desktop uses.
+///
+/// Derived from mocktail's `ReadRobloxThemeCache`
+/// (`src/runtime/platform_cache_migration.cc`), Copyright 2026 komaruworld,
+/// Apache-2.0. It does not know the `system` pair, which is what Mode "System"
+/// saves.
+pub fn page_theme(app_storage: &str) -> &'static str {
+    use serde_json::Value;
+    let saved: Value = serde_json::from_str(app_storage).unwrap_or_default();
+    let modes: Value =
+        saved["DeviceLevelTheme"].as_str().and_then(|m| serde_json::from_str(m).ok()).unwrap_or_default();
+    let mode = saved["UserId"].as_str().and_then(|id| modes[id].as_str());
+    match mode.or(saved["AuthenticatedTheme"].as_str()) {
+        Some("dark" | "systemDark") => "dark",
+        Some("light" | "systemLight") => "light",
+        _ => "system",
+    }
+}
+
 /// The User-Agent one window is opened with. Split from [`to_shell_request`]
 /// so the choice can be tested without a native shim to ask.
 pub fn window_user_agent(native_bridge: bool, engine_ua: Option<String>) -> Option<String> {
@@ -1615,12 +1615,13 @@ pub fn window_user_agent(native_bridge: bool, engine_ua: Option<String>) -> Opti
     }
     match engine_ua.as_deref().and_then(native_bridge_user_agent) {
         Some(ua) => {
-            println!("[webview] this window runs with the app's native bridge (Android hybrid User-Agent)");
+            tracing::debug!(target: "webview", "this window runs with the app's native bridge (Android hybrid User-Agent)");
             Some(ua)
         }
         None => {
-            println!(
-                "[webview] this window needs the app's native bridge, but the engine's \
+            tracing::warn!(
+                target: "webview",
+                "this window needs the app's native bridge, but the engine's \
                  User-Agent has no version to build one from; it keeps the engine's own"
             );
             engine_ua
@@ -1643,14 +1644,9 @@ mod tests {
             None
         });
         assert_eq!(asked.len(), STRING_GETTERS.len());
-        assert!(asked.contains(
-            &"Java_com_roblox_protocols_webview_WebViewProtocol_getUrlKey".to_string()
-        ));
-        assert!(asked.contains(
-            &"Java_com_roblox_protocols_webview_WebViewProtocol_getOpenWindowId".to_string()
-        ));
-        assert!(asked.iter().all(|n| n
-            .starts_with("Java_com_roblox_protocols_webview_WebViewProtocol_")));
+        assert!(asked.contains(&"Java_com_roblox_protocols_webview_WebViewProtocol_getUrlKey".to_string()));
+        assert!(asked.contains(&"Java_com_roblox_protocols_webview_WebViewProtocol_getOpenWindowId".to_string()));
+        assert!(asked.iter().all(|n| n.starts_with("Java_com_roblox_protocols_webview_WebViewProtocol_")));
     }
 
     /// An absent getter must be reported as absent rather than as an empty
@@ -1675,12 +1671,8 @@ mod tests {
             None
         });
         assert_eq!(asked.len(), 2);
-        assert!(asked.contains(
-            &"Java_com_roblox_universalapp_messagebus_MessageBus_getMessageId".to_string()
-        ));
-        assert!(asked.contains(
-            &"Java_com_roblox_universalapp_messagebus_MessageBus_doSubscribeRaw".to_string()
-        ));
+        assert!(asked.contains(&"Java_com_roblox_universalapp_messagebus_MessageBus_getMessageId".to_string()));
+        assert!(asked.contains(&"Java_com_roblox_universalapp_messagebus_MessageBus_doSubscribeRaw".to_string()));
     }
 
     /// Neither native being found must read as neither found, not as a partial
@@ -1898,10 +1890,8 @@ mod tests {
     /// `PRESENTER`, so it cannot race with `set_presenter_keeps_the_first_installation`.
     #[test]
     fn a_login_check_carries_the_credential_escaped() {
-        let url = captcha_url(
-            r#"{"captchaType":"login","cvalueType":"email","cvalue":"a b+c@example.com"}"#,
-        )
-        .expect("a login payload");
+        let url = captcha_url(r#"{"captchaType":"login","cvalueType":"email","cvalue":"a b+c@example.com"}"#)
+            .expect("a login payload");
         assert_eq!(
             url,
             "https://www.roblox.com/captcha/app/login?credentialsType=email\
@@ -1911,10 +1901,7 @@ mod tests {
 
     #[test]
     fn a_phone_number_is_named_phonenumber_in_the_address() {
-        let url = captcha_url(
-            r#"{"captchaType":"login","cvalueType":"phone_number","cvalue":"+15551234"}"#,
-        )
-        .unwrap();
+        let url = captcha_url(r#"{"captchaType":"login","cvalueType":"phone_number","cvalue":"+15551234"}"#).unwrap();
         assert!(url.contains("credentialsType=phonenumber&credentialsValue=%2B15551234&"), "{url}");
     }
 
@@ -1966,10 +1953,7 @@ mod tests {
 
         let mut called = false;
         for kind in ["APP_READY", "PURCHASE_ROBUX", ""] {
-            assert_eq!(
-                dispatch_app_bridge(kind, "{}", |_| called = true),
-                AppBridgeOutcome::Ignored
-            );
+            assert_eq!(dispatch_app_bridge(kind, "{}", |_| called = true), AppBridgeOutcome::Ignored);
         }
         assert!(!called);
     }
@@ -2035,8 +2019,7 @@ mod tests {
     /// never asks for it on its own.
     #[test]
     fn a_parsed_open_window_never_asks_for_the_native_bridge() {
-        let request =
-            parse_open_window(r#"{"url":"https://www.roblox.com/x"}"#, &stand_in_keys()).unwrap();
+        let request = parse_open_window(r#"{"url":"https://www.roblox.com/x"}"#, &stand_in_keys()).unwrap();
         assert!(!request.native_bridge);
     }
 
@@ -2046,6 +2029,20 @@ mod tests {
         let outcome = dispatch_app_bridge(OPEN_CAPTCHA_VIEW, "garbage", |_| called = true);
         assert!(matches!(outcome, AppBridgeOutcome::Refused(_)), "{outcome:?}");
         assert!(!called);
+    }
+
+    #[test]
+    fn a_web_window_uses_the_mode_saved_for_the_signed_in_account() {
+        let saved = |mode: &str| {
+            format!(
+                r#"{{"UserId":"7","AuthenticatedTheme":"dark","DeviceLevelTheme":"{{\"8\":\"dark\",\"7\":\"{mode}\"}}"}}"#
+            )
+        };
+        assert_eq!(page_theme(&saved("light")), "light");
+        assert_eq!(page_theme(&saved("systemLight")), "light");
+        assert_eq!(page_theme(&saved("systemDark")), "dark");
+        assert_eq!(page_theme(r#"{"UserId":"7","AuthenticatedTheme":"dark"}"#), "dark");
+        assert_eq!(page_theme("not json"), "system");
     }
 
     #[test]

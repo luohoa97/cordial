@@ -87,7 +87,7 @@ The launcher sends `hello {protocol:{major:1,minor:0}, cordial:"0.25.0", session
 | Ready | The handshake completing is the readiness signal: the runtime is up and answering. `lifecycle.ready` is an optional event meaning the engine itself is up. The built-in runtime publishes none today, so the launcher never waits for it. |
 | Run | The launcher pushes `settings.set` with every value it holds, then `flags.apply`, and events begin to flow. The built-in runtime has its settings in its launch environment already, so the launcher asks `settings.get` first and sends only the values that differ from what it reports in force. |
 | Stop | `lifecycle.stop {grace_ms}` asks for a clean exit. The launcher sends SIGTERM after the grace, and SIGKILL two seconds later. |
-| Exit, crash | **The launcher decides these, from the child's wait status.** A crashed runtime cannot report its own crash, so `lifecycle.exit` does not exist. A runtime that exits cleanly may send `bye {reason}` first and the launcher records it. The crash page quotes the captured stderr tail and names the runtime id and version. |
+| Exit, crash | **The launcher decides these, from the child's wait status.** A crashed runtime cannot send a message about it, only print ([ADR-078](adr/ADR-078-a-crash-describes-itself.md)), so `lifecycle.exit` does not exist. A runtime that exits cleanly may send `bye {reason}` first and the launcher records it. The crash page quotes the captured stderr tail and names the runtime id and version. |
 | Restart | A launcher policy, not a message: stop, then a new spawn with a new session. The signed-in startup freeze recovery is the existing example, and today the shell reads the engine log for it. A runtime may report `health {state:"stalled", what}` so the launcher need not read its log. |
 
 ## 5. Capabilities, errors and what is not offered
@@ -110,7 +110,7 @@ Error codes: `unsupported`, `invalid`, `failed`, `busy`, and `not_ready` for a r
 **Left out of version 1, so not specified yet:** `updates`, `doctor`, `session.vault`, `window`, `launch.join`, and a runtime-declared settings form. The first draft had each; each is added by an ADR and a minor bump when a second runtime needs it. The development control surface ([ADR-019](adr/ADR-019-development-control-surface.md)) is **not** part of the protocol at all: it is a runtime's own affair, behind its own environment variable.
 
 - `settings` keys are the same words the launch environment uses (`throttle: "off"`, `pointer_acceleration: "unlocked"`), so one setting has one spelling at spawn and afterwards. Which keys are live is per runtime; [ADR-044](adr/ADR-044-settings-reach-a-running-game.md) holds today's table for the built-in one. A Settings row for a key a runtime declares `unsupported` says so.
-- The resolved `flags.json` holds Roblox flag names only. Cordial's own pseudo-flags (`CordialGraphicsBackend`, `CordialFrameRateLimit`, `CordialDeviceProfile`) are stripped by the launcher and travel as typed `settings`.
+- The resolved `flags.json` holds Roblox flag names only. Cordial's own pseudo-flags (`CordialGraphicsBackend`, `CordialDeviceProfile`) are stripped by the launcher and travel as typed `settings`.
 - `assets.overlay.root` is an absolute directory the launcher has canonicalised, checked to sit inside a plugin's install directory, and confirmed to exist. The runtime treats it as read-only and confines its reads to it.
 
 ## 6. What stays in the launcher

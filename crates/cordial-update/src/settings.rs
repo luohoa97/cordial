@@ -132,7 +132,7 @@ impl Automatic {
 /// opinion about: **may a download run when the connection is metered?** Off
 /// means downloads wait for an unmetered link, which is what somebody on a data
 /// allowance wants. On means the connection is not consulted at all.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct DownloadOn {
     /// *Download on metered connection.* Off by default: reading a guess as
@@ -140,12 +140,6 @@ pub struct DownloadOn {
     /// never asked for, and the cost of being wrong the other way is a button
     /// press.
     pub metered: bool,
-}
-
-impl Default for DownloadOn {
-    fn default() -> Self {
-        DownloadOn { metered: false }
-    }
 }
 
 /// The sentence shown where a download is being held back by the connection.
@@ -158,8 +152,7 @@ impl Default for DownloadOn {
 /// reasoning, and now in [`DownloadOn::metered`]'s comment where reasoning
 /// belongs. What survives is the half that changes what somebody does: their
 /// download is waiting, and there is a button that ignores the wait.
-pub const NEVER_DOWNLOADS: &str =
-    "Downloads wait for an unmetered connection. Pressing Update always works.";
+pub const NEVER_DOWNLOADS: &str = "Downloads wait for an unmetered connection. Pressing Update always works.";
 
 /// All three controls. Serialised into whatever document the shell keeps its own
 /// preferences in; nothing here reads or writes a file, because where Cordial's
@@ -220,10 +213,7 @@ impl UpdateSettings {
         if self.download_on.metered {
             return Ok(());
         }
-        Err(format!(
-            "{}, and Download on metered connection is off.",
-            metered.describe()
-        ))
+        Err(format!("{}, and Download on metered connection is off.", metered.describe()))
     }
 }
 
@@ -244,10 +234,7 @@ mod tests {
         // must not talk it out of the setting. What it does not mean is "never
         // know": the header-bar button still checks on demand, which is the
         // whole reason the option is not called Disabled.
-        let s = UpdateSettings {
-            automatic: Automatic::Manual,
-            download_on: DownloadOn { metered: true },
-        };
+        let s = UpdateSettings { automatic: Automatic::Manual, download_on: DownloadOn { metered: true } };
         assert_eq!(s.plan(Metered::No), Plan::DoNotCheck);
         assert_eq!(s.plan(Metered::Yes), Plan::DoNotCheck);
     }
@@ -276,10 +263,7 @@ mod tests {
         // switch, off holds a download on a metered link and releases it on an
         // unmetered one, so there is no settings state that refuses forever and
         // no warning row to announce one.
-        let s = UpdateSettings {
-            automatic: Automatic::Background,
-            download_on: DownloadOn { metered: false },
-        };
+        let s = UpdateSettings { automatic: Automatic::Background, download_on: DownloadOn { metered: false } };
         assert!(s.may_download(Metered::Yes).is_err());
         assert!(s.may_download(Metered::GuessYes).is_err());
         assert!(s.may_download(Metered::GuessNo).is_err(), "a guess is metered");
@@ -306,8 +290,7 @@ mod tests {
 
     #[test]
     fn turning_the_switch_on_stops_the_connection_being_consulted() {
-        let anywhere =
-            UpdateSettings { automatic: Automatic::Background, download_on: DownloadOn { metered: true } };
+        let anywhere = UpdateSettings { automatic: Automatic::Background, download_on: DownloadOn { metered: true } };
         for metered in [Metered::No, Metered::Yes, Metered::GuessNo, Metered::GuessYes, Metered::Unknown] {
             assert_eq!(anywhere.plan(metered), Plan::CheckAndDownload, "{metered:?}");
         }
@@ -327,10 +310,7 @@ mod tests {
 
     #[test]
     fn asking_first_is_not_overridden_by_a_cheap_connection() {
-        let s = UpdateSettings {
-            automatic: Automatic::Ask,
-            download_on: DownloadOn { metered: true },
-        };
+        let s = UpdateSettings { automatic: Automatic::Ask, download_on: DownloadOn { metered: true } };
         assert_eq!(s.plan(Metered::No), Plan::CheckAndAsk { why: None });
     }
 
@@ -342,11 +322,8 @@ mod tests {
         // have to be told what the new combinations mean.
         for automatic in [Automatic::Background, Automatic::Ask, Automatic::Manual] {
             for metered_switch in [true, false] {
-                for metered in
-                    [Metered::No, Metered::Yes, Metered::GuessNo, Metered::GuessYes, Metered::Unknown]
-                {
-                    let s =
-                        UpdateSettings { automatic, download_on: DownloadOn { metered: metered_switch } };
+                for metered in [Metered::No, Metered::Yes, Metered::GuessNo, Metered::GuessYes, Metered::Unknown] {
+                    let s = UpdateSettings { automatic, download_on: DownloadOn { metered: metered_switch } };
                     // Total: no panic, no "undefined" arm to fall into.
                     let _ = s.plan(metered);
                 }
@@ -373,10 +350,7 @@ mod tests {
 
     #[test]
     fn the_stored_form_survives_a_round_trip_and_an_absent_key() {
-        let s = UpdateSettings {
-            automatic: Automatic::Ask,
-            download_on: DownloadOn { metered: true },
-        };
+        let s = UpdateSettings { automatic: Automatic::Ask, download_on: DownloadOn { metered: true } };
         let text = serde_json::to_string(&s).unwrap();
         assert!(text.contains("\"ask\""), "{text}");
         assert_eq!(serde_json::from_str::<UpdateSettings>(&text).unwrap(), s);

@@ -98,9 +98,7 @@ pub fn root() -> PathBuf {
 /// absolute paths are refused rather than sanitised — quietly rewriting a name
 /// would mean the profile someone selected is not the one they get.
 pub fn is_valid_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 64
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    !name.is_empty() && name.len() <= 64 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 pub fn dir(name: &str) -> Result<PathBuf, String> {
@@ -203,8 +201,7 @@ pub fn acquire(name: &str) -> Result<Claim, Error> {
     restrict_to_owner(&dir);
 
     let lock_path = dir.join(".lock");
-    let file =
-        File::create(&lock_path).map_err(|e| Error::Unusable(format!("{}: {e}", lock_path.display())))?;
+    let file = File::create(&lock_path).map_err(|e| Error::Unusable(format!("{}: {e}", lock_path.display())))?;
 
     // SAFETY: `file` is open for the duration of the call and outlives it.
     if unsafe { flock(file.as_raw_fd(), LOCK_EX_NB) } != 0 {
@@ -319,8 +316,9 @@ fn adopt_handed_lock(dir: &Path) -> Option<File> {
         // answer. Taking our own lock is the honest response: if the shell's
         // descriptor really did hold this profile we will be refused by it and
         // say so, rather than proceeding on a claim we cannot see.
-        println!(
-            "  profiles: {HANDED_LOCK}={raw} does not name {}; taking this profile's lock instead",
+        tracing::warn!(
+            target: "profile",
+            "{HANDED_LOCK}={raw} does not name {}; taking this profile's lock instead",
             expected.display()
         );
         return None;
@@ -333,8 +331,9 @@ fn adopt_handed_lock(dir: &Path) -> Option<File> {
         // Only reachable if the descriptor exists but the lock on it does not,
         // which the shell's own path cannot produce. Reported rather than
         // assumed away, and again the fallback re-asks the kernel.
-        println!(
-            "  profiles: the descriptor this client was handed does not hold {}; taking the lock",
+        tracing::warn!(
+            target: "profile",
+            "the descriptor this client was handed does not hold {}; taking the lock",
             expected.display()
         );
         return None;
@@ -364,6 +363,9 @@ pub struct Holder {
     pub command: String,
     /// How long it has been up, from the mtime of `/proc/<pid>`.
     pub running_for: Option<std::time::Duration>,
+    /// `ROSEMARY_PREFIX`, read while the process was alive: once it has exited
+    /// its environment is gone, but its siblings on the same prefix may not be.
+    pub prefix: Option<String>,
 }
 
 impl Holder {
@@ -375,6 +377,50 @@ impl Holder {
     /// else, and recovering from that is worse than the problem it solves.
     pub fn is_cordial(&self) -> bool {
         self.command.contains("cordial-run")
+            || self.command.contains("cordial-rosemary")
+            || self.command.contains("cordial-session")
+            || self.rosemary_prefix().is_some_and(|p| p.contains("/cordial/profiles/"))
+    }
+
+    /// The `ROSEMARY_PREFIX` this process was started with. Cordial sets it
+    /// under its own profile directory, which is how `rosemary server`, whose
+    /// command line says nothing about Cordial, is still recognised as ours.
+    fn rosemary_prefix(&self) -> Option<String> {
+        if self.prefix.is_some() {
+            return self.prefix.clone();
+        }
+        let raw = std::fs::read(format!("/proc/{}/environ", self.pid)).ok()?;
+        raw.split(|b| *b == 0)
+            .find_map(|e| e.strip_prefix(b"ROSEMARY_PREFIX="))
+            .map(|v| String::from_utf8_lossy(v).into_owned())
+    }
+
+    /// This holder and everything that belongs with it: the supervisor above
+    /// (`cordial-rosemary`, `cordial-session`), its descendants, and any other
+    /// process on the same Rosemary prefix. Ending only the holder left the
+    /// rest running.
+    fn family(&self) -> Vec<u32> {
+        let mut pids = vec![self.pid];
+        if let Some(prefix) = self.rosemary_prefix() {
+            let want = format!("ROSEMARY_PREFIX={prefix}");
+            if let Ok(dir) = std::fs::read_dir("/proc") {
+                for e in dir.flatten() {
+                    let Ok(pid) = e.file_name().to_string_lossy().parse::<u32>() else { continue };
+                    let hit = std::fs::read(e.path().join("environ"))
+                        .map(|raw| raw.split(|b| *b == 0).any(|x| x == want.as_bytes()))
+                        .unwrap_or(false);
+                    if hit && !pids.contains(&pid) {
+                        pids.push(pid);
+                    }
+                }
+            }
+        }
+        pids
+    }
+
+    /// Whether any process of the family is still running.
+    pub fn family_running(&self) -> bool {
+        self.family().iter().any(|pid| Path::new(&format!("/proc/{pid}")).exists())
     }
 
     /// Roughly how long it has been up, for a sentence rather than a log line.
@@ -398,7 +444,7 @@ impl Holder {
     /// the two-writers case this whole module exists to prevent, reintroduced
     /// by the recovery path.
     pub fn has_exited(&self) -> bool {
-        !Path::new(&format!("/proc/{}", self.pid)).exists()
+        !Path::new(&format!("/proc/{}", self.pid)).exists() && !self.family_running()
     }
 
     /// Ask this holder to stop, releasing the profile.
@@ -419,14 +465,15 @@ impl Holder {
                 self.pid, self.command
             ));
         }
-        // SAFETY: `kill` with a signal number is safe for any pid; the worst
-        // case is ESRCH, which is the process having exited already.
-        if unsafe { kill(self.pid as c_int, SIGTERM) } != 0 {
-            let e = std::io::Error::last_os_error();
-            if e.raw_os_error() == Some(ESRCH) {
-                return Ok(());
+        for pid in self.family() {
+            // SAFETY: `kill` with a signal number is safe for any pid; the worst
+            // case is ESRCH, which is the process having exited already.
+            if unsafe { kill(pid as c_int, SIGTERM) } != 0 {
+                let e = std::io::Error::last_os_error();
+                if e.raw_os_error() != Some(ESRCH) {
+                    return Err(format!("could not close process {pid}: {e}"));
+                }
             }
-            return Err(format!("could not close process {}: {e}", self.pid));
         }
         Ok(())
     }
@@ -455,13 +502,14 @@ impl Holder {
                 self.pid, self.command
             ));
         }
-        // SAFETY: as in `ask_to_stop`.
-        if unsafe { kill(self.pid as c_int, SIGKILL) } != 0 {
-            let e = std::io::Error::last_os_error();
-            if e.raw_os_error() == Some(ESRCH) {
-                return Ok(());
+        for pid in self.family() {
+            // SAFETY: as in `ask_to_stop`.
+            if unsafe { kill(pid as c_int, SIGKILL) } != 0 {
+                let e = std::io::Error::last_os_error();
+                if e.raw_os_error() != Some(ESRCH) {
+                    return Err(format!("could not force-close process {pid}: {e}"));
+                }
             }
-            return Err(format!("could not force-close process {}: {e}", self.pid));
         }
         Ok(())
     }
@@ -558,15 +606,13 @@ fn holder_of(path: &Path) -> Option<Holder> {
                 continue;
             }
             let command = std::fs::read(entry.path().join("cmdline"))
-                .map(|raw| {
-                    String::from_utf8_lossy(&raw).replace('\0', " ").trim().to_string()
-                })
+                .map(|raw| String::from_utf8_lossy(&raw).replace('\0', " ").trim().to_string())
                 .unwrap_or_default();
-            let running_for = std::fs::metadata(entry.path())
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|start| start.elapsed().ok());
-            return Some(Holder { pid, command, running_for });
+            let running_for =
+                std::fs::metadata(entry.path()).and_then(|m| m.modified()).ok().and_then(|start| start.elapsed().ok());
+            let mut holder = Holder { pid, command, running_for, prefix: None };
+            holder.prefix = holder.rosemary_prefix();
+            return Some(holder);
         }
     }
     None
@@ -683,6 +729,7 @@ pub fn engine_data_bytes(profile_dir: &Path) -> u64 {
     }
     let mut total = 0;
     walk(&engine_data_dir(profile_dir), &mut total);
+    walk(&profile_dir.join("rosemary").join("prefix"), &mut total);
     total
 }
 
@@ -694,15 +741,24 @@ pub fn engine_data_bytes(profile_dir: &Path) -> u64 {
 /// inconsistency. The rename is atomic within the profile, so an interrupted
 /// call leaves either the old directory or none, never half of one.
 pub fn clear_engine_data(profile_dir: &Path) -> Result<u64, String> {
-    let data = engine_data_dir(profile_dir);
-    if !data.exists() {
-        return Ok(0);
-    }
     let freed = engine_data_bytes(profile_dir);
-    let aside = profile_dir.join("data.clearing");
-    let _ = std::fs::remove_dir_all(&aside);
-    std::fs::rename(&data, &aside).map_err(|e| format!("{}: {e}", data.display()))?;
-    std::fs::remove_dir_all(&aside).map_err(|e| format!("{}: {e}", aside.display()))?;
+    // Always the profile's own prefix, never `ROSEMARY_PREFIX`: that variable
+    // can point at a prefix shared with something else, which is not this
+    // profile's to delete. The macOS client's prefix is stored data too (Cordial (rosemary) keeps its
+    // Roblox settings, caches and cookies there). The saved sign-in lives in the
+    // secret store and is handed to the client again at the next launch.
+    for (dir, aside_name) in [
+        (engine_data_dir(profile_dir), "data.clearing"),
+        (profile_dir.join("rosemary").join("prefix"), "rosemary-prefix.clearing"),
+    ] {
+        if !dir.exists() {
+            continue;
+        }
+        let aside = profile_dir.join(aside_name);
+        let _ = std::fs::remove_dir_all(&aside);
+        std::fs::rename(&dir, &aside).map_err(|e| format!("{}: {e}", dir.display()))?;
+        std::fs::remove_dir_all(&aside).map_err(|e| format!("{}: {e}", aside.display()))?;
+    }
     Ok(freed)
 }
 
@@ -878,11 +934,8 @@ pub fn downgrade_warning(last: Option<&str>, target: &str) -> Option<String> {
 /// the symptom -- a launch that fails on a missing directory, in a profile
 /// nobody had touched -- gives no hint of the cause.
 pub fn all_pinned_versions() -> Vec<String> {
-    let mut pinned: Vec<String> = list()
-        .iter()
-        .filter_map(|name| dir(name).ok())
-        .filter_map(|d| pinned_version(&d))
-        .collect();
+    let mut pinned: Vec<String> =
+        list().iter().filter_map(|name| dir(name).ok()).filter_map(|d| pinned_version(&d)).collect();
     pinned.sort();
     pinned.dedup();
     pinned
@@ -1011,13 +1064,19 @@ pub fn migrate_legacy_layout() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
         .unwrap_or_else(std::env::temp_dir)
         .join("cordial/instances/default");
-    let target = root().join("default");
+    move_legacy(&legacy, root().join("default"), a_client_is_running)
+}
+
+/// [`migrate_legacy_layout`] with its paths and its question passed in, so a
+/// test neither moves a real profile nor depends on whether a game is open.
+fn move_legacy(legacy: &Path, target: PathBuf, client_running: fn() -> bool) -> Option<PathBuf> {
     if !legacy.is_dir() || target.exists() {
         return None;
     }
-    if a_client_is_running() {
-        println!(
-            "  profiles: leaving {} where it is; a client is still running against it (ADR-012)",
+    if client_running() {
+        tracing::info!(
+            target: "profile",
+            "leaving {} where it is; a client is still running against it (ADR-012)",
             legacy.display()
         );
         return None;
@@ -1025,19 +1084,20 @@ pub fn migrate_legacy_layout() -> Option<PathBuf> {
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent).ok()?;
     }
-    match std::fs::rename(&legacy, &target) {
+    match std::fs::rename(legacy, &target) {
         Ok(()) => {
             // The legacy directory was created with the old umask, so tighten it
             // on the way in rather than inheriting a world-readable cookie.
             restrict_to_owner(&target);
-            println!("  profiles: moved {} to {} (ADR-012)", legacy.display(), target.display());
+            tracing::info!(target: "profile", "moved {} to {} (ADR-012)", legacy.display(), target.display());
             Some(target)
         }
         // A cross-device rename is the one plausible failure. Leaving the old
         // directory in place and saying so beats a half-copied login.
         Err(e) => {
-            println!(
-                "  profiles: could not move {} to {} ({e}); the old location is untouched",
+            tracing::warn!(
+                target: "profile",
+                "could not move {} to {} ({e}); the old location is untouched",
                 legacy.display(),
                 target.display()
             );
@@ -1053,9 +1113,9 @@ fn a_client_is_running() -> bool {
     let Ok(entries) = std::fs::read_dir("/proc") else {
         return false;
     };
-    entries.flatten().any(|e| {
-        std::fs::read_to_string(e.path().join("comm")).is_ok_and(|comm| comm.trim() == "cordial-run")
-    })
+    entries
+        .flatten()
+        .any(|e| std::fs::read_to_string(e.path().join("comm")).is_ok_and(|comm| comm.trim() == "cordial-run"))
 }
 
 /// Make a profile directory readable only by its owner.
@@ -1264,10 +1324,7 @@ mod tests {
         // nor do so if asked. A button that signals whatever holds a file open
         // is one that eventually signals something else.
         assert!(!holder.is_cordial());
-        assert!(
-            holder.ask_to_stop().is_err(),
-            "Cordial must refuse to signal a process it did not start"
-        );
+        assert!(holder.ask_to_stop().is_err(), "Cordial must refuse to signal a process it did not start");
 
         let _ = child.kill();
         let _ = child.wait();
@@ -1317,8 +1374,7 @@ mod tests {
                 // grandchild's inherited descriptor before it exists.
                 let grandchild = std::env::var_os("CORDIAL_TEST_GRANDCHILD")
                     .map(|_| std::process::Command::new("sleep").arg("10").spawn().unwrap());
-                std::fs::write(&report, format!("claimed {}", claim.profile_dir().display()))
-                    .unwrap();
+                std::fs::write(&report, format!("claimed {}", claim.profile_dir().display())).unwrap();
                 if grandchild.is_some() {
                     // Exit while it lives: whether the lock goes with this
                     // process is the question.
@@ -1348,9 +1404,8 @@ mod tests {
         let report = std::env::temp_dir().join(format!("cordial-shell-claim-report-{tag}"));
         let _ = std::fs::remove_file(&report);
 
-        let mut command = std::process::Command::new(
-            std::env::current_exe().expect("a test binary knows its own path"),
-        );
+        let mut command =
+            std::process::Command::new(std::env::current_exe().expect("a test binary knows its own path"));
         command
             .args(["--exact", "profile::tests::instance_helper", "--ignored", "--test-threads=1"])
             .env("CORDIAL_TEST_CLAIM", name)
@@ -1604,7 +1659,8 @@ mod tests {
         // Same guard as `ask_to_stop`, and worth its own test here rather than
         // trusting that the check was only copied correctly: `force_stop` is
         // the sharper signal, so a slip in this one does more damage.
-        let holder = Holder { pid: 649889, command: "/usr/bin/grep -r something".into(), running_for: None };
+        let holder =
+            Holder { pid: 649889, command: "/usr/bin/grep -r something".into(), running_for: None, prefix: None };
         let err = holder.force_stop().expect_err("a stranger's process must be refused");
         assert!(err.contains("not a Cordial client"), "{err}");
     }
@@ -1615,7 +1671,7 @@ mod tests {
         // exec'd at all, so this only has to show the parse succeeds against a
         // real `/proc/<pid>/stat` line rather than assert a particular value.
         let mut child = std::process::Command::new("sleep").arg("2").spawn().expect("sleep is on PATH");
-        let holder = Holder { pid: child.id(), command: "sleep".into(), running_for: None };
+        let holder = Holder { pid: child.id(), command: "sleep".into(), running_for: None, prefix: None };
         assert!(holder.cpu_ticks().is_some(), "a running process must have readable /proc/<pid>/stat");
         let _ = child.kill();
         let _ = child.wait();
@@ -1627,7 +1683,7 @@ mod tests {
         // has to treat "the process is gone" and "the process used no CPU" as
         // different things, so the missing case has to actually be `None`
         // rather than, say, `Some(0)`.
-        let holder = Holder { pid: 0, command: String::new(), running_for: None };
+        let holder = Holder { pid: 0, command: String::new(), running_for: None, prefix: None };
         // pid 0 is never a real process from userspace's point of view, and
         // /proc/0 does not exist.
         assert!(holder.cpu_ticks().is_none());
@@ -1642,7 +1698,7 @@ mod tests {
         // reading one.
         let mut child = std::process::Command::new("sleep").arg("2").spawn().expect("sleep is on PATH");
         std::thread::sleep(std::time::Duration::from_millis(200));
-        let holder = Holder { pid: child.id(), command: "sleep".into(), running_for: None };
+        let holder = Holder { pid: child.id(), command: "sleep".into(), running_for: None, prefix: None };
         if let Some(w) = holder.wchan() {
             assert!(!w.is_empty() && w != "0", "{w}");
         }
@@ -1710,7 +1766,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-
     /// The warning is for an older build only: the same one and a newer one
     /// are ordinary, and a profile that has recorded nothing has nothing to
     /// warn about.
@@ -1736,5 +1791,94 @@ mod tests {
         assert!(record_last_roblox_version(&dir, "../etc").is_err());
         std::fs::write(dir.join(LAST_BUILD), "../../etc/passwd").unwrap();
         assert_eq!(last_roblox_version(&dir), None);
+    }
+
+    #[test]
+    fn clearing_stored_data_takes_the_two_directories_and_nothing_else() {
+        let (root, _g) = scratch("clear");
+        let profile = root.join("p");
+        for d in ["data/files", "data.clearing", "rosemary/prefix/drive", "rosemary/other"] {
+            std::fs::create_dir_all(profile.join(d)).unwrap();
+        }
+        std::fs::write(profile.join("data/files/a"), [0; 100]).unwrap();
+        std::fs::write(profile.join("rosemary/prefix/drive/b"), [0; 20]).unwrap();
+        // What an interrupted clear leaves behind. It must not block this one.
+        std::fs::write(profile.join("data.clearing/old"), "x").unwrap();
+        for kept in ["cookies", "flags.json", "rosemary/other/c"] {
+            std::fs::write(profile.join(kept), "keep").unwrap();
+        }
+
+        assert_eq!(clear_engine_data(&profile), Ok(120));
+
+        for gone in ["data", "data.clearing", "rosemary/prefix", "rosemary-prefix.clearing"] {
+            assert!(!profile.join(gone).exists(), "{gone} must be gone");
+        }
+        for kept in ["cookies", "flags.json", "rosemary/other/c"] {
+            assert_eq!(std::fs::read_to_string(profile.join(kept)).unwrap(), "keep", "{kept}");
+        }
+        assert_eq!(clear_engine_data(&profile), Ok(0), "nothing stored is not a failure");
+    }
+
+    /// The button says "this profile's data". A prefix shared through
+    /// `ROSEMARY_PREFIX`, or a `data` somebody linked to another disk, is not
+    /// this profile's to delete.
+    #[test]
+    fn clearing_stored_data_never_reaches_outside_the_profile() {
+        let (root, _g) = scratch("clear-outside");
+        let (profile, shared, disk) = (root.join("p"), root.join("shared"), root.join("disk"));
+        for d in [&profile, &shared, &disk] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(shared.join("system.reg"), "theirs").unwrap();
+        std::fs::write(disk.join("file"), "theirs").unwrap();
+        std::os::unix::fs::symlink(&disk, profile.join("data")).unwrap();
+
+        let previous = std::env::var_os("ROSEMARY_PREFIX");
+        std::env::set_var("ROSEMARY_PREFIX", &shared);
+        let cleared = clear_engine_data(&profile);
+        match previous {
+            Some(v) => std::env::set_var("ROSEMARY_PREFIX", v),
+            None => std::env::remove_var("ROSEMARY_PREFIX"),
+        }
+
+        cleared.unwrap();
+        assert!(!profile.join("data").exists(), "the link itself goes");
+        assert!(shared.join("system.reg").is_file(), "a shared prefix is not this profile's");
+        assert!(disk.join("file").is_file(), "what the link pointed at stays");
+    }
+
+    #[test]
+    fn a_legacy_profile_is_moved_whole_and_made_private() {
+        let (root, _g) = scratch("legacy");
+        let (legacy, target) = (root.join("instances/default"), root.join("profiles/default"));
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(legacy.join("cookies"), "session").unwrap();
+        std::fs::set_permissions(&legacy, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert_eq!(move_legacy(&legacy, target.clone(), || true), None, "not underneath a running client");
+        assert!(legacy.join("cookies").is_file() && !target.exists());
+
+        assert_eq!(move_legacy(&legacy, target.clone(), || false), Some(target.clone()));
+        assert!(!legacy.exists());
+        assert_eq!(std::fs::read_to_string(target.join("cookies")).unwrap(), "session");
+        let mode = std::fs::metadata(&target).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "the old umask must not follow the session in");
+
+        assert_eq!(move_legacy(&legacy, target, || false), None, "a second launch has nothing to do");
+    }
+
+    #[test]
+    fn a_legacy_profile_never_replaces_one_already_in_use() {
+        let (root, _g) = scratch("legacy-both");
+        let (legacy, target) = (root.join("instances/default"), root.join("profiles/default"));
+        // Empty, which is the case a bare `rename` would overwrite.
+        for d in [&legacy, &target] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(legacy.join("cookies"), "old").unwrap();
+
+        assert_eq!(move_legacy(&legacy, target.clone(), || false), None);
+        assert!(legacy.join("cookies").is_file(), "the old one is left where it was");
+        assert!(!target.join("cookies").exists());
     }
 }

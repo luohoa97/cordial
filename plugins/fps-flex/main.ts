@@ -138,7 +138,9 @@ if (answers === null || typeof answers !== "object") {
 }
 
 let mode = DEFAULT_MODE;
-const wanted = typeof answers.mode === "string" ? answers.mode.trim().toLowerCase() : "";
+const wanted = typeof answers.mode === "string"
+  ? answers.mode.trim().toLowerCase()
+  : "";
 
 if (wanted && MODES.includes(wanted)) {
   mode = wanted;
@@ -160,7 +162,9 @@ const CAPS = ["240", "165", "144", "120", "60", "default"];
 const DEFAULT_CAP = "default";
 
 let cap = DEFAULT_CAP;
-const wantedCap = typeof answers.cap === "string" ? answers.cap.trim().toLowerCase() : "";
+const wantedCap = typeof answers.cap === "string"
+  ? answers.cap.trim().toLowerCase()
+  : "";
 
 if (wantedCap && CAPS.includes(wantedCap)) {
   cap = wantedCap;

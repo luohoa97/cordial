@@ -12,14 +12,7 @@ fn matching_file_profile(
     account: AccountId,
     authenticate: impl FnMut(&SessionCookie) -> Option<AccountId>,
 ) -> Option<ProfileMatch> {
-    profile::matching_profile_with(
-        profile::ProfileQuery {
-            root,
-            account,
-            store: Store::File,
-        },
-        authenticate,
-    )
+    profile::matching_profile_with(profile::ProfileQuery { root, account, store: Store::File }, authenticate)
 }
 
 #[test]
@@ -40,10 +33,7 @@ fn ticket_text_that_resembles_a_field_is_entirely_removed_from_the_join() {
     // When extracting the credential for redemption.
     let ticket = LaunchTicket::parse(raw).unwrap();
     // Then no part of that credential remains in the ticketless launch.
-    assert_eq!(
-        ticket.join_url,
-        "roblox-player:1+launchmode:play+placelauncherurl:x"
-    );
+    assert_eq!(ticket.join_url, "roblox-player:1+launchmode:play+placelauncherurl:x");
 }
 
 #[test]
@@ -71,9 +61,8 @@ fn exact_saved_account_is_selected_instead_of_last_used_profile() {
     save_profile(root.path(), "browser", 34);
     let (endpoint, server) = authenticated_server("SESSION-34", Some(34));
     // When identifying the browser's account.
-    let selected = matching_file_profile(root.path(), account(34), |cookie| {
-        transport::authenticated_at(cookie, &endpoint)
-    });
+    let selected =
+        matching_file_profile(root.path(), account(34), |cookie| transport::authenticated_at(cookie, &endpoint));
     // Then only its profile is returned.
     assert_eq!(selected.as_ref().map(ProfileMatch::name), Some("browser"));
     server.join().unwrap();
@@ -94,9 +83,8 @@ fn stale_saved_session_cannot_match_newer_identity() {
     let (endpoint, server) = authenticated_server("SESSION-A", Some(12));
     // When the saved session is checked over HTTP, then its authenticated account
     // rather than the newer identity metadata controls automatic launch.
-    let selected = matching_file_profile(root.path(), account(34), |cookie| {
-        transport::authenticated_at(cookie, &endpoint)
-    });
+    let selected =
+        matching_file_profile(root.path(), account(34), |cookie| transport::authenticated_at(cookie, &endpoint));
     assert!(selected.is_none());
     server.join().unwrap();
 }
@@ -118,11 +106,7 @@ fn missing_session_or_unknown_identity_schema_cannot_match() {
     save_profile(root.path(), "signed-out", 34);
     std::fs::remove_file(root.path().join("signed-out/cookies")).unwrap();
     save_profile(root.path(), "future", 34);
-    std::fs::write(
-        root.path().join("future/identity"),
-        r#"{"schema":2,"userId":34}"#,
-    )
-    .unwrap();
+    std::fs::write(root.path().join("future/identity"), r#"{"schema":2,"userId":34}"#).unwrap();
     // When matching, then stale or unreadable state cannot select a profile.
     assert!(matching_file_profile(root.path(), account(34), |_| Some(account(34))).is_none());
 }
@@ -187,9 +171,8 @@ fn failed_saved_session_validation_requires_manual_choice() {
     save_profile(root.path(), "browser", 34);
     let (endpoint, server) = authenticated_server("SESSION-34", None);
     // When matching through the authenticated-user endpoint.
-    let selected = matching_file_profile(root.path(), account(34), |cookie| {
-        transport::authenticated_at(cookie, &endpoint)
-    });
+    let selected =
+        matching_file_profile(root.path(), account(34), |cookie| transport::authenticated_at(cookie, &endpoint));
     // Then transport failure cannot authorise automatic launch.
     assert!(selected.is_none());
     server.join().unwrap();
@@ -198,11 +181,7 @@ fn failed_saved_session_validation_requires_manual_choice() {
 fn save_profile(root: &Path, name: &str, id: u64) {
     let dir = root.join(name);
     std::fs::create_dir(&dir).unwrap();
-    std::fs::write(
-        dir.join("identity"),
-        format!(r#"{{"schema":1,"userId":{id}}}"#),
-    )
-    .unwrap();
+    std::fs::write(dir.join("identity"), format!(r#"{{"schema":1,"userId":{id}}}"#)).unwrap();
     std::fs::write(
         dir.join("cookies"),
         format!(
@@ -224,9 +203,7 @@ fn authenticated_server(
     let endpoint = format!("http://{}/authenticated", listener.local_addr().unwrap());
     let server = std::thread::spawn(move || {
         let (mut socket, _) = listener.accept().unwrap();
-        socket
-            .set_read_timeout(Some(std::time::Duration::from_secs(3)))
-            .unwrap();
+        socket.set_read_timeout(Some(std::time::Duration::from_secs(3))).unwrap();
         let mut reader = BufReader::new(socket.try_clone().unwrap());
         let mut headers = String::new();
         loop {
@@ -243,24 +220,15 @@ fn authenticated_server(
             let (name, value) = line.split_once(':')?;
             name.eq_ignore_ascii_case("cookie").then_some(value.trim())
         });
-        assert_eq!(
-            cookie,
-            Some(format!(".ROBLOSECURITY={expected_session}").as_str())
-        );
+        assert_eq!(cookie, Some(format!(".ROBLOSECURITY={expected_session}").as_str()));
         match account_id {
             Some(id) => {
                 let body = format!(r#"{{"id":{id}}}"#);
-                write!(
-                    socket,
-                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                )
-                .unwrap();
+                write!(socket, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                    .unwrap();
             }
             None => socket
-                .write_all(
-                    b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
-                )
+                .write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
                 .unwrap(),
         }
     });

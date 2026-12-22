@@ -113,9 +113,7 @@ impl Metered {
             Metered::Yes => "This connection is metered".into(),
             Metered::No => "This connection is not metered".into(),
             Metered::GuessYes => "This connection looks metered, such as a phone hotspot".into(),
-            Metered::GuessNo => {
-                "This connection is probably not metered, but that is a guess".into()
-            }
+            Metered::GuessNo => "This connection is probably not metered, but that is a guess".into(),
             // Still carries the number. Somebody meeting this has hit a value
             // added to NetworkManager since this was written, and the number is
             // the whole of what they need to fix it.
@@ -152,20 +150,13 @@ pub fn query() -> Result<Metered, String> {
     let connection = zbus::blocking::Connection::system()
         .map_err(|e| format!("no system bus, so {SERVICE} could not be asked: {e}"))?;
     let reply = connection
-        .call_method(
-            Some(SERVICE),
-            OBJECT,
-            Some("org.freedesktop.DBus.Properties"),
-            "Get",
-            &(SERVICE, "Metered"),
-        )
+        .call_method(Some(SERVICE), OBJECT, Some("org.freedesktop.DBus.Properties"), "Get", &(SERVICE, "Metered"))
         .map_err(|e| format!("{SERVICE} did not answer Get(Metered): {e}"))?;
     // The body has to outlive the `Value` borrowed out of it, which is why this
     // is two bindings rather than a chain.
     let body = reply.body();
-    let value: zbus::zvariant::Value = body
-        .deserialize()
-        .map_err(|e| format!("{SERVICE} answered Get(Metered) with something unreadable: {e}"))?;
+    let value: zbus::zvariant::Value =
+        body.deserialize().map_err(|e| format!("{SERVICE} answered Get(Metered) with something unreadable: {e}"))?;
     match u32::try_from(&value) {
         Ok(n) => Ok(Metered::from_nm(n)),
         Err(e) => Err(format!("{SERVICE} answered Get(Metered) with {value:?}, not a u32: {e}")),
@@ -182,7 +173,7 @@ pub fn current() -> Metered {
     match query() {
         Ok(m) => m,
         Err(why) => {
-            println!("[update] treating the connection as metered: {why}");
+            tracing::info!(target: "update", "treating the connection as metered: {why}");
             Metered::Unknown
         }
     }
@@ -208,13 +199,7 @@ mod tests {
         // somebody's phone plan paying for 115 MB they did not ask for; the
         // symmetric mistake costs a button press.
         assert!(!Metered::No.is_metered());
-        for m in [
-            Metered::Unknown,
-            Metered::Yes,
-            Metered::GuessYes,
-            Metered::GuessNo,
-            Metered::Unrecognised(7),
-        ] {
+        for m in [Metered::Unknown, Metered::Yes, Metered::GuessYes, Metered::GuessNo, Metered::Unrecognised(7)] {
             assert!(m.is_metered(), "{m} must be treated as metered");
         }
     }
@@ -230,8 +215,7 @@ mod tests {
         assert!(Metered::GuessNo.describe().contains("guess"));
         // And it says so without naming a system service at somebody who asked
         // about their data allowance.
-        for m in [Metered::Unknown, Metered::Yes, Metered::No, Metered::GuessYes, Metered::GuessNo]
-        {
+        for m in [Metered::Unknown, Metered::Yes, Metered::No, Metered::GuessYes, Metered::GuessNo] {
             assert!(!m.describe().contains("NetworkManager"), "{}", m.describe());
         }
     }

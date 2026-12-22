@@ -69,15 +69,12 @@ counters! {
 /// Called once per wrapped symbol now rather than once per call; see
 /// [`forward!`] for the cache and the module doc for what it cost before.
 fn host(sym: &str) -> *mut c_void {
-    extern "C" {
-        fn dlsym(handle: *mut c_void, symbol: *const std::ffi::c_char) -> *mut c_void;
-    }
-    let Ok(c) = CString::new(sym) else {
-        return std::ptr::null_mut();
-    };
-    // SAFETY: RTLD_DEFAULT with a valid symbol name; libEGL and libGLESv2 are
-    // already loaded into the global scope by the symbol table.
-    unsafe { dlsym(std::ptr::null_mut(), c.as_ptr()) }
+    // libEGL and libGLESv2 are already loaded into the global scope by the
+    // symbol table.
+    CString::new(sym)
+        .ok()
+        .and_then(|c| crate::bionic::host_symbol(&c))
+        .map_or(std::ptr::null_mut(), |p| p as *mut c_void)
 }
 
 /// Build a counting wrapper for `sym`, or `None` if the host lacks it.
@@ -133,15 +130,15 @@ extern "C" fn swap_buffers_timed(a: *mut c_void, b: *mut c_void) -> *mut c_void 
     SWAP_BUFFERS.fetch_add(1, Ordering::Relaxed);
     let t0 = *SWAP_TRACE_T0.get_or_init(std::time::Instant::now);
     let before = t0.elapsed().as_secs_f64();
-    extern "C" {
-        fn dlsym(handle: *mut c_void, symbol: *const std::ffi::c_char) -> *mut c_void;
-    }
-    let f: extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void = unsafe {
-        std::mem::transmute(dlsym(std::ptr::null_mut(), c"eglSwapBuffers".as_ptr()))
+    let Some(f) = crate::bionic::host_symbol(c"eglSwapBuffers") else {
+        return std::ptr::null_mut(); // EGL_FALSE
     };
+    // SAFETY: resolved from the host for exactly this name; two pointers in,
+    // one register out.
+    let f = unsafe { std::mem::transmute::<usize, extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void>(f) };
     let r = f(a, b);
     let after = t0.elapsed().as_secs_f64();
-    eprintln!("[swap-trace] enter={before:.4}s return={after:.4}s blocked={:.4}s", after - before);
+    tracing::info!(target: "instr", "enter={before:.4}s return={after:.4}s blocked={:.4}s", after - before);
     r
 }
 

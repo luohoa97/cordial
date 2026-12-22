@@ -43,11 +43,7 @@ pub fn note_join_requested() {
 fn join_timeout() -> std::time::Duration {
     static SECS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     std::time::Duration::from_secs(*SECS.get_or_init(|| {
-        std::env::var("CORDIAL_JOIN_TIMEOUT")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .filter(|v| *v > 0)
-            .unwrap_or(60)
+        std::env::var("CORDIAL_JOIN_TIMEOUT").ok().and_then(|v| v.parse().ok()).filter(|v| *v > 0).unwrap_or(60)
     }))
 }
 
@@ -93,7 +89,7 @@ pub static BLOCK_EXPIRED: AtomicU64 = AtomicU64::new(0);
 /// second on one thread an atomic increment per field would be measuring the
 /// instrument rather than the engine.
 mod census {
-    use super::{c_int, AtomicU64, Ordering};
+    use super::{AtomicU64, Ordering};
 
     /// Enough for every thread the engine has been seen to poll from, with
     /// room to notice if a run ever exceeds it — `overflow` below counts the
@@ -166,10 +162,6 @@ mod census {
         c.store(c.load(Ordering::Relaxed).wrapping_add(1), Ordering::Relaxed);
     }
 
-    extern "C" {
-        fn gettid() -> c_int;
-    }
-
     thread_local! {
         /// `usize::MAX` until this thread has looked for a slot.
         static MINE: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
@@ -183,15 +175,9 @@ mod census {
             if cached != usize::MAX {
                 return cached;
             }
-            // SAFETY: `gettid` takes no arguments and returns the caller's
-            // kernel thread id.
-            let tid = unsafe { gettid() } as u64;
+            let tid = crate::ffi_util::gettid() as u64;
             for (i, s) in SLOTS_TABLE.iter().enumerate() {
-                if s
-                    .tid
-                    .compare_exchange(0, tid, Ordering::AcqRel, Ordering::Relaxed)
-                    .is_ok()
-                {
+                if s.tid.compare_exchange(0, tid, Ordering::AcqRel, Ordering::Relaxed).is_ok() {
                     m.set(i);
                     return i;
                 }
@@ -221,10 +207,9 @@ mod census {
             let prev = s.prev_calls.swap(calls, Ordering::Relaxed);
             let rate = (calls - prev) as f64 / dt;
             let samples = s.ns_samples.load(Ordering::Relaxed).max(1);
-            let name = std::fs::read_to_string(format!("/proc/self/task/{tid}/comm"))
-                .unwrap_or_default();
+            let name = std::fs::read_to_string(format!("/proc/self/task/{tid}/comm")).unwrap_or_default();
             out.push_str(&format!(
-                "[instr] poll tid={tid} ({}) {rate:.0}/s timeout[block={} zero={} 1-9={} 10+={}] \
+                "poll tid={tid} ({}) {rate:.0}/s timeout[block={} zero={} 1-9={} 10+={}] \
                  ret[empty={} wake={} cb={} ident={} unclaimed={} lastfd={}] epoll_wait~{}ns\n",
                 name.trim(),
                 s.t_block.load(Ordering::Relaxed),
@@ -242,7 +227,7 @@ mod census {
         }
         let over = OVERFLOW.load(Ordering::Relaxed);
         if over != 0 {
-            out.push_str(&format!("[instr] poll census table full; {over} calls unattributed\n"));
+            out.push_str(&format!("poll census table full; {over} calls unattributed\n"));
         }
         out
     }
@@ -343,7 +328,6 @@ fn zero_timeout_coalesce_ns() -> u64 {
 /// Zero-timeout polls answered from memory rather than from the kernel.
 pub static POLLS_COALESCED: AtomicU64 = AtomicU64::new(0);
 
-
 // Event bits.
 const EVENT_INPUT: c_int = 1 << 0;
 const EVENT_OUTPUT: c_int = 1 << 1;
@@ -382,8 +366,7 @@ struct EpollEvent {
 extern "C" {
     fn epoll_create1(flags: c_int) -> c_int;
     fn epoll_ctl(epfd: c_int, op: c_int, fd: c_int, event: *mut EpollEvent) -> c_int;
-    fn epoll_wait(epfd: c_int, events: *mut EpollEvent, maxevents: c_int, timeout: c_int)
-        -> c_int;
+    fn epoll_wait(epfd: c_int, events: *mut EpollEvent, maxevents: c_int, timeout: c_int) -> c_int;
     fn eventfd(initval: u32, flags: c_int) -> c_int;
     fn read(fd: c_int, buf: *mut c_void, count: usize) -> isize;
     fn write(fd: c_int, buf: *const c_void, count: usize) -> isize;
@@ -401,21 +384,9 @@ struct Registration {
 
 /// Push whatever the watchdog just printed out of the buffer.
 ///
-/// Rust's stdout is line-buffered only when it is a terminal. Every harness in
-/// this repository redirects it to a file or a pipe, which makes it block-
-/// buffered, and every harness then ends the run with `kill -9` -- which throws
-/// the buffer away. A watchdog whose whole purpose is to report the state of a
-/// client that is about to be killed has to flush, and this one silently did
-/// not: two runs were read as "the recovery never fired" when it may well have.
-fn flush_stdout() {
-    use std::io::Write;
-    let _ = std::io::stdout().flush();
-}
-
 /// What to try when the engine stops presenting during startup, installed by
 /// whoever holds the library handle. See [`RECOVERY_MAX_PRESENTS`].
-pub static STARTUP_RECOVERY: OnceLock<Box<dyn Fn() -> Result<(), String> + Send + Sync>> =
-    OnceLock::new();
+pub static STARTUP_RECOVERY: OnceLock<Box<dyn Fn() -> Result<(), String> + Send + Sync>> = OnceLock::new();
 
 /// `CORDIAL_STARTUP_RETRY=1`: re-drive the app bridge when the engine stops
 /// during startup. **Off, and it must stay off.**
@@ -539,13 +510,7 @@ impl Looper {
             return None;
         }
         // The owning thread, so a `loopers` reading joins onto a backtrace.
-        // SAFETY: `gettid` takes no arguments and cannot fail.
-        let tid = unsafe {
-            extern "C" {
-                fn gettid() -> c_int;
-            }
-            gettid()
-        } as i64;
+        let tid = i64::from(crate::ffi_util::gettid());
         let stats: &'static LooperStats = Box::leak(Box::new(LooperStats {
             tid,
             registered: AtomicUsize::new(0),
@@ -566,10 +531,7 @@ impl Looper {
             empty_zero_streak: AtomicU64::new(0),
         }));
 
-        let mut ev = EpollEvent {
-            events: EPOLLIN,
-            data: looper.wake as u64,
-        };
+        let mut ev = EpollEvent { events: EPOLLIN, data: looper.wake as u64 };
         // SAFETY: `epoll` and `wake` are open descriptors; `ev` is live.
         unsafe { epoll_ctl(looper.epoll, EPOLL_CTL_ADD, looper.wake, &mut ev) };
         Some(looper)
@@ -761,9 +723,16 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
     // then takes to act on it, and it is pure waiting rather than work.
     //
     // The 50 ms timeout stays, because it is what makes the loop notice
-    // `deadline`; it is now the idle period rather than the input period.
-    let watching = game_activity_handle.is_some()
-        && super::connection_fd().is_some_and(watch_input_fd);
+    // `deadline`; it is now the idle period rather than the input period. It
+    // shortens to 8 ms only on Wayland, focused, and shortly after input (see
+    // `pump_poll_timeout_ms`). X11 reports no focus and has no userspace event
+    // queue for another thread to fill, so it keeps 50 ms throughout.
+    let watching = game_activity_handle.is_some() && super::connection_fd().is_some_and(watch_input_fd);
+    if watching {
+        if let Some(l) = Looper::for_thread() {
+            INPUT_PUMP_WAKE_FD.store(l.wake, Ordering::Release);
+        }
+    }
     // The X11 editor's own connection, which is a second descriptor: GTK reads
     // it, not the engine's Xlib. Without it a key typed into the editor waited
     // out the pump's 50 ms idle timeout before anything saw it.
@@ -778,6 +747,7 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
     let start = std::time::Instant::now();
     let mut tick = start;
     let (mut p0, mut q0, mut i0) = (0u64, 0u64, 0u64);
+    let mut throttle = ThrottleWatch::default();
     let mut iters: u64 = 0;
     // `CORDIAL_SCRIPT=60:fullscreen,90:windowed,120:motion-off` -- a timeline of
     // things a human would otherwise have to do by hand, so that one launch
@@ -803,7 +773,6 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
     // The periodic health line's own bookkeeping. See where it prints.
     let mut heartbeat_at = std::time::Instant::now();
     let mut heartbeat_presents: u64 = 0;
-    let mut stall_reported = false;
     let mut recovery_tried = false;
     let join_watch = JOIN_REQUESTED.load(Ordering::Relaxed);
     // Hovers owed to the engine after each game loads; see `NewGameSeed` for
@@ -859,17 +828,19 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
         super::clipboard::arm();
     }
 
+    let freeze_watch = super::freeze_watch::start(game_activity_handle.is_some());
     while deadline.is_none_or(|d| std::time::Instant::now() < d) {
         if let Some(why) = asked_to_stop() {
-            println!("[android] ending the run: {why}");
+            tracing::info!(target: "looper", "ending the run: {why}");
             break;
         }
         iters += 1;
+        super::freeze_watch::pump_tick();
         if instr {
             let t = start.elapsed().as_secs_f64();
             while script.last().is_some_and(|(at, _)| t >= *at) {
                 let (_, action) = script.pop().expect("just peeked");
-                eprintln!("[instr] t={t:5.1}s script: {action}");
+                tracing::info!(target: "instr", "t={t:5.1}s script: {action}");
                 match action.as_str() {
                     "fullscreen" => super::backend_set_fullscreen(true),
                     "windowed" => super::backend_set_fullscreen(false),
@@ -985,6 +956,13 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                     // the process at t=10 whatever `--run` says, and with
                     // `CORDIAL_NO_CLOSE_EXIT=1` set it should not.
                     "close" => super::backend_close_window(),
+                    // `block:12` -- hold this thread, and only this one, for
+                    // twelve seconds, which is the freeze `freeze_watch` exists
+                    // to describe. SIGSTOP stops the watcher as well.
+                    _ if action.starts_with("block:") => {
+                        let secs = action["block:".len()..].parse().unwrap_or(0);
+                        std::thread::sleep(std::time::Duration::from_secs(secs));
+                    }
                     // `click:640x382` and `type:hello` — a click and a
                     // keystroke through Cordial's own input path, which is what
                     // makes the text-entry experiments runnable at all. Every
@@ -1011,7 +989,7 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                         if let Some(handle) = game_activity_handle {
                             let text = &action["type:".len()..];
                             let n = super::input::script_type(handle, text, (t * 1000.0) as i64);
-                            eprintln!("[instr] typed {n}/{} characters into a focused box", text.chars().count());
+                            tracing::info!(target: "instr", "typed {n}/{} characters into a focused box", text.chars().count());
                         }
                     }
                     // `paste` and `copy:some text` — the two halves of the
@@ -1025,19 +1003,19 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                     "paste" => {
                         if let Some(handle) = game_activity_handle {
                             match super::clipboard::paste_into_engine(handle) {
-                                Ok(0) => eprintln!("[instr] paste: no box has focus"),
-                                Ok(n) => eprintln!("[instr] pasted {n} characters into a focused box"),
-                                Err(e) => eprintln!("[instr] paste failed: {e}"),
+                                Ok(0) => tracing::info!(target: "instr", "paste: no box has focus"),
+                                Ok(n) => tracing::info!(target: "instr", "pasted {n} characters into a focused box"),
+                                Err(e) => tracing::info!(target: "instr", "paste failed: {e}"),
                             }
                         }
                     }
                     _ if action.starts_with("copy:") => {
                         match super::clipboard::publish_probe(&action["copy:".len()..]) {
-                            Ok(()) => eprintln!("[instr] published a setClipboardText on the bus"),
-                            Err(e) => eprintln!("[instr] publishing setClipboardText failed: {e}"),
+                            Ok(()) => tracing::info!(target: "instr", "published a setClipboardText on the bus"),
+                            Err(e) => tracing::info!(target: "instr", "publishing setClipboardText failed: {e}"),
                         }
                     }
-                    other => eprintln!("[instr] unknown script action {other}"),
+                    other => tracing::info!(target: "instr", "unknown script action {other}"),
                 }
             }
             if motion {
@@ -1047,16 +1025,7 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                 if let Some(handle) = game_activity_handle {
                     let (x, y) = (640.0 + 100.0 * (t as f32).sin(), 360.0 + 100.0 * (t as f32).cos());
                     let ms = (t * 1000.0) as i64;
-                    super::input::deliver_mouse(
-                        handle,
-                        super::input::ACTION_HOVER_MOVE,
-                        x,
-                        y,
-                        0,
-                        0,
-                        ms,
-                        0,
-                    );
+                    super::input::deliver_mouse(handle, super::input::ACTION_HOVER_MOVE, x, y, 0, 0, ms, 0);
                     super::input::pass_mouse_move(x, y);
                 }
             }
@@ -1064,23 +1033,12 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                 if let Some(handle) = game_activity_handle {
                     let (x, y) = (640.0 + 100.0 * (t as f32).sin(), 360.0 + 100.0 * (t as f32).cos());
                     let ms = (t * 1000.0) as i64;
-                    super::input::deliver_mouse(
-                        handle,
-                        super::input::ACTION_HOVER_MOVE,
-                        x,
-                        y,
-                        0,
-                        0,
-                        ms,
-                        0,
-                    );
+                    super::input::deliver_mouse(handle, super::input::ACTION_HOVER_MOVE, x, y, 0, 0, ms, 0);
                 }
             }
-            if motion_look {
-                if game_activity_handle.is_some() {
-                    let (x, y) = (640.0 + 100.0 * (t as f32).sin(), 360.0 + 100.0 * (t as f32).cos());
-                    super::input::pass_mouse_move(x, y);
-                }
+            if motion_look && game_activity_handle.is_some() {
+                let (x, y) = (640.0 + 100.0 * (t as f32).sin(), 360.0 + 100.0 * (t as f32).cos());
+                super::input::pass_mouse_move(x, y);
             }
             if motion_ping {
                 // Fixed position -- see `ping-on`'s own comment. Deliberately
@@ -1138,34 +1096,24 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             let now = super::glcount::QUEUE_PRESENT.load(Ordering::Relaxed);
             let secs = heartbeat_at.elapsed().as_secs_f64();
             let drawn = now.saturating_sub(heartbeat_presents);
-            println!(
+            tracing::info!(
+                target: "health",
                 "{}",
-                health_line(drawn, secs, now, super::frame_pacing::summary().as_deref())
+                health_line(
+                    drawn,
+                    secs,
+                    now,
+                    super::frame_pacing::summary().as_deref(),
+                    super::frame_pacing::take_hitches().as_deref(),
+                )
             );
-            flush_stdout();
             heartbeat_at = std::time::Instant::now();
             heartbeat_presents = now;
         }
 
-        // Catch the engine going quiet, and say everything about the moment it
-        // did -- once, unconditionally, whether or not anything is tracing.
-        //
-        // This exists because the freeze it watches for reproduces on one
-        // machine and roughly one launch in twenty on another. Twenty cold and
-        // warm runs here produced one, which is not enough to bisect against
-        // and not enough to test a fix with; the state at the moment it stops
-        // is what would settle it, and by the time anybody looks the run is
-        // usually over. So the client reports it itself.
-        //
-        // Deliberately not gated on `CORDIAL_INSTR`: the whole difficulty is
-        // that this happens when nobody was measuring. It is one line, at most
-        // once per run, and only when presents have genuinely stopped.
-        //
-        // "Stopped" means no present at all for five seconds *while the pump is
-        // still running*. It is not the idle throttle, which holds a steady
-        // 1.0/s and therefore keeps this counter moving -- distinguishing those
-        // two is the entire point, and reading 1.0/s as a freeze has already
-        // wasted a day here.
+        // The engine going quiet is reported by `freeze_watch`, from a thread
+        // that keeps running when this one does not. What is left here is the
+        // retry, which has to be made from this thread.
         {
             let now = super::glcount::QUEUE_PRESENT.load(Ordering::Relaxed);
             if now != stall_presents {
@@ -1194,15 +1142,19 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             // which ever drew a frame properly can reach it, and it says so in
             // the log when it fires -- so a run that needed it is never
             // mistaken for one that did not.
-            if std::env::var_os("CORDIAL_RECOVERY_DEBUG").is_some()
+            // Cached: this is evaluated on every pump iteration, millions a
+            // second, and an uncached `var_os` is a scan of the environment
+            // under its lock each time.
+            static RECOVERY_DEBUG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if *RECOVERY_DEBUG.get_or_init(|| std::env::var_os("CORDIAL_RECOVERY_DEBUG").is_some())
                 && stall_since.elapsed().as_millis() % 5000 < 40
             {
-                println!(
-                    "[recovery-debug] presents={now} tried={recovery_tried} armed={} stalled={:.1}s",
+                tracing::info!(
+                    target: "looper",
+                    "presents={now} tried={recovery_tried} armed={} stalled={:.1}s",
                     STARTUP_RECOVERY.get().is_some(),
                     stall_since.elapsed().as_secs_f64()
                 );
-                flush_stdout();
             }
             if startup_retry_enabled()
                 && !recovery_tried
@@ -1211,8 +1163,9 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             {
                 recovery_tried = true;
                 if let Some(retry) = STARTUP_RECOVERY.get() {
-                    println!(
-                        "[android] the engine has drawn {now} frames and stopped; \
+                    tracing::warn!(
+                        target: "looper",
+                        "the engine has drawn {now} frames and stopped; \
                          CORDIAL_STARTUP_RETRY is on, so asking the app bridge to start the Lua \
                          app again. Expect this to be the last line: the call does not return."
                     );
@@ -1221,31 +1174,17 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                     // making progress -- then the announcement is the only
                     // evidence there will be, and a buffered one dies with the
                     // process.
-                    flush_stdout();
                     match retry() {
-                        Ok(()) => println!("[android] app bridge retried"),
-                        Err(e) => println!("[android] app bridge retry failed: {e}"),
+                        Ok(()) => tracing::info!(target: "looper", "app bridge retried"),
+                        Err(e) => tracing::warn!(target: "looper", "app bridge retry failed: {e}"),
                     }
                 } else {
-                    println!(
-                        "[android] the engine stopped during startup and no recovery is armed; \
+                    tracing::warn!(
+                        target: "looper",
+                        "the engine stopped during startup and no recovery is armed; \
                          nothing to retry."
                     );
                 }
-                flush_stdout();
-            }
-            if now > 0
-                && !stall_reported
-                && stall_since.elapsed() >= std::time::Duration::from_secs(5)
-            {
-                stall_reported = true;
-                println!(
-                    "[android] the engine has presented nothing for {:.0}s after {now} frames; {}. The pump is still running, so this is not the idle throttle. Take a backtrace -- `just mcp` then cordial_backtrace, or `lldb -p {} -b -o 'thread backtrace all -c 16'`.",
-                    stall_since.elapsed().as_secs_f64(),
-                    super::backend_instr_geometry(),
-                    std::process::id(),
-                );
-                flush_stdout();
             }
         }
         // The join watchdog. A join Cordial started and the engine never
@@ -1266,8 +1205,9 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             && join_started.elapsed() >= join_timeout()
         {
             join_reported = true;
-            println!(
-                "[android] a join was requested {:.0}s ago and the engine has not reported a \
+            tracing::warn!(
+                target: "looper",
+                "a join was requested {:.0}s ago and the engine has not reported a \
                  loaded place. It may still be connecting -- this is a timeout, not a failure. \
                  If the window is showing the app shell rather than a place, the join did not \
                  take. Set CORDIAL_JOIN_TIMEOUT to change how long this waits.",
@@ -1279,26 +1219,38 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             tick = std::time::Instant::now();
             let p = super::glcount::QUEUE_PRESENT.load(Ordering::Relaxed);
             let q = POLLS.load(Ordering::Relaxed);
-            eprintln!(
-                "[instr] t={:5.1}s presents/s={:6.1} looperpolls/s={:9.0} pumps/s={:6.0} {}",
+            tracing::info!(
+                target: "instr",
+                "t={:5.1}s presents/s={:6.1} looperpolls/s={:9.0} pumps/s={:6.0} {}",
                 start.elapsed().as_secs_f64(),
                 (p - p0) as f64 / dt,
                 (q - q0) as f64 / dt,
                 (iters - i0) as f64 / dt,
                 super::backend_instr_geometry(),
             );
-            eprintln!(
-                "[instr] t={:5.1}s focus={:?} visible={:?} toplevel={} policy={:?}",
+            tracing::info!(
+                target: "instr",
+                "t={:5.1}s focus={:?} visible={:?} toplevel={} policy={:?}",
                 start.elapsed().as_secs_f64(),
                 super::backend_focused(),
                 super::backend_visible(),
                 super::wayland::instr_toplevel_state(),
                 policy,
             );
+            if let Some(line) = throttle.observe(
+                (p - p0) as f64 / dt,
+                super::input::since_last_mouse_move(),
+                super::backend_focused(),
+                super::backend_visible(),
+            ) {
+                tracing::info!(target: "instr", "t={:5.1}s {line}", start.elapsed().as_secs_f64());
+            }
             // Who is doing the polling the line above only counts. See
             // `census`: the global rate cannot tell the engine's own zero-timeout
             // loop from an undrained descriptor of ours.
-            eprint!("{}", census::report(dt));
+            for line in census::report(dt).lines() {
+                tracing::info!(target: "instr", "{line}");
+            }
             p0 = p;
             q0 = q;
             i0 = iters;
@@ -1356,8 +1308,9 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                 redraw_requested = false;
                 super::input::deliver_surface_redraw(handle);
                 if instr {
-                    eprintln!(
-                        "[instr] t={:5.1}s onSurfaceRedrawNeededNative sent",
+                    tracing::info!(
+                        target: "instr",
+                        "t={:5.1}s onSurfaceRedrawNeededNative sent",
                         start.elapsed().as_secs_f64()
                     );
                 }
@@ -1370,11 +1323,12 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             if let Some(now) = observed {
                 if focus_reported != Some(now) {
                     if let Err(e) = cordial_linker_sys::game_activity::window_focus(handle, now) {
-                        eprintln!("[android] onWindowFocusChangedNative({now}) failed: {e}");
+                        tracing::warn!(target: "looper", "onWindowFocusChangedNative({now}) failed: {e}");
                     }
                     if instr {
-                        eprintln!(
-                            "[instr] t={:5.1}s focus -> {now}",
+                        tracing::info!(
+                            target: "instr",
+                            "t={:5.1}s focus -> {now}",
                             start.elapsed().as_secs_f64()
                         );
                     }
@@ -1401,6 +1355,7 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                 Some(v) => Some(v),
                 None => super::backend_visible(),
             };
+            super::freeze_watch::set_background(visible == Some(false) || observed == Some(false));
             policy = super::input::throttle_policy();
             if super::input::keepalive_wanted(policy, observed, visible) {
                 super::input::idle_keepalive();
@@ -1427,12 +1382,34 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             // plain JNI natives each verb also drives do not take one.
             crate::devctl::apply_queued(0);
         }
-        looper_poll_once(
-            if watching { 50 } else { 8 },
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
+        let wayland = super::backend_is_wayland();
+        let mut poll_timeout = pump_poll_timeout_ms(
+            watching,
+            watching && super::backend_has_pending_events(),
+            wayland,
+            if wayland { super::backend_focused() } else { None },
+            wayland && super::input::recently_active(PUMP_ACTIVE_WINDOW),
         );
+        if poll_timeout > 0 && watching {
+            // Publish "about to sleep" first and look again second, so a render
+            // thread that queues events between the check above and the sleep
+            // either sees the flag and wakes us, or its events are seen here.
+            INPUT_PUMP_WAITING.store(true, Ordering::Release);
+            if super::backend_has_pending_events() {
+                INPUT_PUMP_WAITING.store(false, Ordering::Release);
+                poll_timeout = 0;
+            }
+        }
+        if poll_timeout == 0 {
+            // A zero-timeout poll here is real work (events to dispatch), not
+            // the engine spinning on an empty queue, so it must not count
+            // toward `looper_poll_once`'s idle-spin backoff.
+            if let Some(l) = Looper::for_thread() {
+                l.empty_zero_streak.store(0, Ordering::Relaxed);
+            }
+        }
+        looper_poll_once(poll_timeout, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut());
+        INPUT_PUMP_WAITING.store(false, Ordering::Release);
         // The engine's cookie jar is memory-only, so somebody has to write it
         // down. Driven from here rather than from the engine's own `Set-Cookie`
         // callback because that callback arrives on the engine's HTTP thread
@@ -1466,6 +1443,8 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
         super::clipboard::pump_pending();
     }
 
+    drop(freeze_watch);
+
     // Clean teardown, however the run ended — the timer expiring, the window
     // closing, or a terminating signal. The three converge here on purpose:
     // there is one shutdown sequence and three ways to reach it, rather than a
@@ -1481,11 +1460,80 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
     // left to read it out of. Unconditional rather than dirty-gated, because
     // the engine only notifies on `Set-Cookie` and a session that was restored
     // at startup and never changed would otherwise not be written back.
+    INPUT_PUMP_WAITING.store(false, Ordering::Release);
+    INPUT_PUMP_WAKE_FD.store(-1, Ordering::Release);
     crate::cookies::flush("teardown");
     if let Some(handle) = game_activity_handle {
         teardown(handle);
     }
 }
+
+static INPUT_PUMP_WAKE_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+static INPUT_PUMP_WAITING: AtomicBool = AtomicBool::new(false);
+
+/// Wake [`pump`]'s `epoll_wait` from the render thread when Vulkan/EGL WSI
+/// pulled Wayland events off the shared socket into `libwayland`'s userspace
+/// queue while the input looper is sleeping.
+pub fn wake_input_pump_if_pending() {
+    if !INPUT_PUMP_WAITING.load(Ordering::Acquire) {
+        return;
+    }
+    if !super::backend_has_pending_events() {
+        return;
+    }
+    if INPUT_PUMP_WAITING.swap(false, Ordering::AcqRel) {
+        let fd = INPUT_PUMP_WAKE_FD.load(Ordering::Acquire);
+        if fd >= 0 {
+            let one: u64 = 1;
+            // SAFETY: `fd` is the active input looper's live eventfd while
+            // `looper::pump` is running, and `one` is an 8-byte buffer.
+            unsafe { write(fd, &one as *const u64 as *const c_void, 8) };
+        }
+    }
+}
+
+/// How long [`pump`]'s main looper may sleep in `epoll_wait` before checking the
+/// display backend again.
+///
+/// On Wayland, `wl_display` is shared with Mesa's Vulkan/EGL WSI on the render
+/// thread (`vkQueuePresentKHR` / `eglSwapBuffers`). When WSI calls
+/// `wl_display_read_events`, any pointer/keyboard packets that arrived alongside
+/// its frame events are moved out of the kernel socket into `libwayland`'s
+/// userspace queue where `epoll_wait` cannot see them:
+/// - If events are already waiting in userspace right before sleeping, return
+///   `0` so they dispatch immediately.
+/// - On Wayland, while focused and within [`PUMP_ACTIVE_WINDOW`] of the last
+///   mouse move or key, cap the sleep at 8 ms (under half a 60 Hz frame) instead
+///   of 50 ms, so a socket read that [`wake_input_pump_if_pending`] does not
+///   cover (EGL's `eglSwapBuffers`, for one) cannot freeze cursor or camera
+///   motion for more than a frame. Input arriving at that rate wakes the pump
+///   anyway, so the shorter ceiling adds wakeups only in the gap after it stops.
+/// - Everywhere else keep 50 ms. X11 never reports focus, so "focused" cannot be
+///   told from "in the background" there, and it has no userspace queue for
+///   another thread to fill. An idle Wayland client also stays at 50 ms, which
+///   is what it did before this check existed.
+fn pump_poll_timeout_ms(
+    watching: bool,
+    has_pending_display_events: bool,
+    wayland: bool,
+    focus: Option<bool>,
+    recently_active: bool,
+) -> c_int {
+    if has_pending_display_events {
+        return 0;
+    }
+    if !watching {
+        return 8;
+    }
+    if wayland && focus == Some(true) && recently_active {
+        8
+    } else {
+        50
+    }
+}
+
+/// How long after the last mouse move or key the pump keeps its 8 ms ceiling.
+const PUMP_ACTIVE_WINDOW: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// The ordered names driving `teardown`, pulled out as a constant so the
 /// sequence itself — not just that *something* runs — is checkable by a test
@@ -1519,8 +1567,8 @@ fn teardown(handle: i64) {
             // trace line during teardown even with tracing off elsewhere,
             // since it is the difference between "the engine did not flush"
             // and "Cordial never asked it to".
-            Ok(None) => eprintln!("[android] {name}: not registered"),
-            Err(e) => eprintln!("[android] {name} failed: {e}"),
+            Ok(None) => tracing::warn!(target: "looper", "{name}: not registered"),
+            Err(e) => tracing::warn!(target: "looper", "{name} failed: {e}"),
         }
     }
 
@@ -1547,25 +1595,24 @@ fn teardown(handle: i64) {
     {
         let finished = finished.clone();
         let limit = teardown_limit();
-        let watchdog = std::thread::Builder::new()
-            .name("teardown-watchdog".into())
-            .spawn(move || {
-                watch_teardown(&finished, limit, || {
-                    eprintln!(
-                        "[android] the engine's shutdown sequence has not returned after {}s; \
-                         exiting without it, with status {TEARDOWN_TIMEOUT_EXIT} (issue #52). \
-                         Cookies were saved before it started.",
-                        limit.as_secs()
-                    );
-                    extern "C" {
-                        fn _exit(status: c_int) -> !;
-                    }
-                    // SAFETY: `_exit` runs no handlers and touches no memory;
-                    // the stuck thread holds nothing the kernel will not
-                    // reclaim.
-                    unsafe { _exit(TEARDOWN_TIMEOUT_EXIT) }
-                });
+        let watchdog = std::thread::Builder::new().name("teardown-watchdog".into()).spawn(move || {
+            watch_teardown(&finished, limit, || {
+                tracing::error!(
+                    target: "looper",
+                    "the engine's shutdown sequence has not returned after {}s; \
+                     exiting without it, with status {TEARDOWN_TIMEOUT_EXIT} (issue #52). \
+                     Cookies were saved before it started.",
+                    limit.as_secs()
+                );
+                extern "C" {
+                    fn _exit(status: c_int) -> !;
+                }
+                // SAFETY: `_exit` runs no handlers and touches no memory;
+                // the stuck thread holds nothing the kernel will not
+                // reclaim.
+                unsafe { _exit(TEARDOWN_TIMEOUT_EXIT) }
             });
+        });
         // **A failed spawn has to be loud, because it silences the bound.** The
         // core of a client that froze inside this sequence on 2026-10-03 and
         // stayed frozen for 47 minutes held no `teardown-watchdog` thread at
@@ -1578,8 +1625,9 @@ fn teardown(handle: i64) {
         // absent while this text claimed it. When this fires, say plainly that
         // a stuck sequence now needs a signal or a kill.
         if let Err(e) = watchdog {
-            eprintln!(
-                "[android] teardown-watchdog could not start ({e}); the engine's shutdown \
+            tracing::warn!(
+                target: "looper",
+                "teardown-watchdog could not start ({e}); the engine's shutdown \
                  sequence is unbounded in this process and a stuck one will need killing"
             );
         }
@@ -1673,18 +1721,11 @@ fn watch_input_fd(fd: c_int) -> bool {
     // suspicion. Claiming the registration makes the count mean what it says.
     {
         let mut regs = l.registrations.borrow_mut();
-        regs.push(Registration {
-            fd,
-            ident: IDENT_DISPLAY_CONNECTION,
-            callback: None,
-            data: std::ptr::null_mut(),
-        });
+        regs.push(Registration { fd, ident: IDENT_DISPLAY_CONNECTION, callback: None, data: std::ptr::null_mut() });
         l.stats.registered.store(regs.len(), Ordering::Relaxed);
         *l.stats.registered_detail.lock().unwrap_or_else(|e| e.into_inner()) = regs
             .iter()
-            .map(|r| {
-                format!("{}:{}:{}", r.fd, r.ident, if r.callback.is_some() { "cb" } else { "-" })
-            })
+            .map(|r| format!("{}:{}:{}", r.fd, r.ident, if r.callback.is_some() { "cb" } else { "-" }))
             .collect::<Vec<_>>()
             .join(",");
     }
@@ -1746,8 +1787,9 @@ extern "C" fn looper_add_fd(
     // from" is exactly what a report about a starved or spinning loop needs.
     // The census can then be read against it -- an ident that never comes back
     // is a descriptor the engine is waiting on and Cordial never feeds.
-    println!(
-        "[android] ALooper_addFd(fd={fd}, ident={ident}, events={events}, callback={})",
+    tracing::debug!(
+        target: "looper",
+        "ALooper_addFd(fd={fd}, ident={ident}, events={events}, callback={})",
         if callback.is_some() { "yes" } else { "no" },
     );
     let Some(l) = as_looper(looper) else {
@@ -1765,10 +1807,7 @@ extern "C" fn looper_add_fd(
         epoll_events |= EPOLLOUT;
     }
 
-    let mut ev = EpollEvent {
-        events: epoll_events,
-        data: fd as u64,
-    };
+    let mut ev = EpollEvent { events: epoll_events, data: fd as u64 };
     // SAFETY: `l.epoll` is open, `fd` is the caller's, `ev` is live.
     if unsafe { epoll_ctl(l.epoll, EPOLL_CTL_ADD, fd, &mut ev) } < 0 {
         return -1;
@@ -1786,9 +1825,7 @@ extern "C" fn looper_add_fd(
         l.stats.registered.store(regs.len(), Ordering::Relaxed);
         *l.stats.registered_detail.lock().unwrap_or_else(|e| e.into_inner()) = regs
             .iter()
-            .map(|r| {
-                format!("{}:{}:{}", r.fd, r.ident, if r.callback.is_some() { "cb" } else { "-" })
-            })
+            .map(|r| format!("{}:{}:{}", r.fd, r.ident, if r.callback.is_some() { "cb" } else { "-" }))
             .collect::<Vec<_>>()
             .join(",");
     }
@@ -1846,8 +1883,9 @@ fn block_forever() -> bool {
     *ON.get_or_init(|| {
         let on = matches!(std::env::var("CORDIAL_LOOPER_BLOCK").as_deref(), Ok("1") | Ok("on"));
         if on {
-            println!(
-                "[looper] CORDIAL_LOOPER_BLOCK=1: an infinite ALooper_pollOnce will sleep with no \
+            tracing::warn!(
+                target: "looper",
+                "CORDIAL_LOOPER_BLOCK=1: an infinite ALooper_pollOnce will sleep with no \
                  ceiling, as it did before 2026-08-23. If a wakeup is lost the window freezes for \
                  good rather than for one frame. This is the control, not a setting to run with."
             );
@@ -1888,11 +1926,7 @@ extern "C" fn looper_poll_once(
     // deliberately classifies on the *requested* timeout, so `t_block` still
     // counts what the engine asked for rather than what it got.
     let requested_block = timeout_millis < 0;
-    let effective_timeout = if requested_block && !block_forever() {
-        BLOCK_CEILING_MS
-    } else {
-        timeout_millis
-    };
+    let effective_timeout = if requested_block && !block_forever() { BLOCK_CEILING_MS } else { timeout_millis };
 
     // **The idle backoff.** Only the zero-timeout case, which is the one the
     // engine spins on; a blocking or finite-timeout poll is untouched.
@@ -1933,13 +1967,15 @@ extern "C" fn looper_poll_once(
     // SAFETY: `events` is a live array of the length passed.
     let n = unsafe { epoll_wait(l.epoll, events.as_mut_ptr(), events.len() as c_int, effective_timeout) };
     if let (Some(s), Some(t0)) = (seat, t0) {
-        s.ns.store(
-            s.ns.load(Ordering::Relaxed) + t0.elapsed().as_nanos() as u64,
-            Ordering::Relaxed,
-        );
+        s.ns.store(s.ns.load(Ordering::Relaxed) + t0.elapsed().as_nanos() as u64, Ordering::Relaxed);
         census::bump(&s.ns_samples);
     }
     if n < 0 {
+        // Android answers an interrupted wait as a wake, not an error. It
+        // matters since `freeze_watch` signals this thread to read its stack.
+        if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+            return POLL_WAKE;
+        }
         return POLL_ERROR;
     }
     // Remember an empty zero-timeout poll so the next few can be answered
@@ -2063,13 +2099,89 @@ pub fn overrides() -> Vec<(&'static str, *mut c_void)> {
 /// but it was reachable only over the development socket, so no user's log
 /// could carry it. The suffix is dropped, not zeroed, until enough frames have
 /// gone out for a percentile to mean anything.
-fn health_line(drawn: u64, secs: f64, total: u64, pacing: Option<&str>) -> String {
+///
+/// The distribution covers the last 1024 frames and `hitches` covers all of them
+/// since the previous line, so a stutter early in the window is still counted.
+fn health_line(drawn: u64, secs: f64, total: u64, pacing: Option<&str>, hitches: Option<&str>) -> String {
     format!(
-        "[cordial] health: {drawn} presents in {secs:.0}s ({:.1}/s), {total} total{}{}",
+        "[cordial] health: {drawn} presents in {secs:.0}s ({:.1}/s), {total} total{}{}{}",
         drawn as f64 / secs,
         if drawn == 0 { " -- nothing was drawn" } else { "" },
         pacing.map(|p| format!("; {p}")).unwrap_or_default(),
+        hitches.map(|h| format!("; {h}")).unwrap_or_default(),
     )
+}
+
+/// Says when the engine's idle throttle engages and releases (#240).
+///
+/// Scored on the measured present rate and not on a timer since the last mouse
+/// move. The collapse comes about thirteen seconds into an idle launch but
+/// within about a second of a steady stream of moves stopping
+/// ([`super::input::idle_keepalive`]), so a timer would print times that never
+/// happened.
+///
+/// That the rate fell *because* of the throttle is `INFERRED`: the engine does
+/// not say so. The line carries the rate and the gap so a reader can judge.
+#[derive(Default)]
+struct ThrottleWatch {
+    engaged: bool,
+    /// Consecutive samples at the throttled rate, and their summed rate.
+    slow: u32,
+    slow_rate: f64,
+    /// The gap since the last mouse move when the first of them was taken.
+    gap: Option<std::time::Duration>,
+}
+
+impl ThrottleWatch {
+    /// The throttle holds 1.0/s, which a one-second sample reads as 0, 1 or 2.
+    const THROTTLED_RATE: f64 = 3.0;
+    /// One slow second is a loading hitch; three in a row is a state.
+    const SAMPLES: u32 = 3;
+
+    /// Feed one sample; a line comes back only when the state changed.
+    fn observe(
+        &mut self,
+        rate: f64,
+        since_move: Option<std::time::Duration>,
+        focused: Option<bool>,
+        visible: Option<bool>,
+    ) -> Option<String> {
+        let window = format!("focused={focused:?} visible={visible:?}");
+        if rate > Self::THROTTLED_RATE {
+            self.slow = 0;
+            self.slow_rate = 0.0;
+            return std::mem::take(&mut self.engaged)
+                .then(|| format!("throttle: released, {rate:.1} presents/s ({window})"));
+        }
+        if self.engaged {
+            return None;
+        }
+        // Slow while moves are arriving is a slow client, not an idle one.
+        if since_move.is_some_and(|d| d < std::time::Duration::from_secs(1)) {
+            self.slow = 0;
+            self.slow_rate = 0.0;
+            return None;
+        }
+        // No presents at all is a stall, which the pump reports separately, or
+        // one sample falling between two throttled presents.
+        if rate == 0.0 {
+            return None;
+        }
+        if self.slow == 0 {
+            self.gap = since_move;
+        }
+        self.slow += 1;
+        self.slow_rate += rate;
+        if self.slow < Self::SAMPLES {
+            return None;
+        }
+        self.engaged = true;
+        let gap = match self.gap {
+            Some(d) => format!("after {:.1}s without a mouse move", d.as_secs_f64()),
+            None => "with no mouse move sent yet".to_string(),
+        };
+        Some(format!("throttle: engaged {gap}, {:.1} presents/s ({window})", self.slow_rate / f64::from(self.slow)))
+    }
 }
 
 #[cfg(test)]
@@ -2085,18 +2197,63 @@ mod tests {
     #[test]
     fn health_line_carries_the_frame_interval_distribution() {
         let pacing = "frames n=1024 p50=13.3ms p95=14.1ms p99=29.8ms max=51.2ms median_fps=75";
-        let line = health_line(1061, 31.0, 1061, Some(pacing));
-        assert_eq!(
-            line,
-            format!("[cordial] health: 1061 presents in 31s (34.2/s), 1061 total; {pacing}")
-        );
+        let hitches = "hitches over50ms=3 over100ms=1 worst=212.0ms idle_gaps=0";
+        let line = health_line(1061, 31.0, 1061, Some(pacing), Some(hitches));
+        assert_eq!(line, format!("[cordial] health: 1061 presents in 31s (34.2/s), 1061 total; {pacing}; {hitches}"));
         // Before 32 frames have gone out there is nothing honest to add, and the
         // line must stay exactly what it was so existing readers of it do not
         // break.
         assert_eq!(
-            health_line(0, 30.0, 0, None),
+            health_line(0, 30.0, 0, None, None),
             "[cordial] health: 0 presents in 30s (0.0/s), 0 total -- nothing was drawn"
         );
+    }
+
+    #[test]
+    fn the_throttle_watch_speaks_once_per_transition() {
+        let gap = |s: f64| Some(std::time::Duration::from_secs_f64(s));
+        let on = Some(true);
+        let mut w = ThrottleWatch::default();
+        // #240's own case: a focused, visible window nobody is touching.
+        assert_eq!(w.observe(60.0, gap(12.0), on, on), None);
+        assert_eq!(w.observe(1.0, gap(13.0), on, on), None);
+        assert_eq!(w.observe(1.0, gap(14.0), on, on), None);
+        assert_eq!(
+            w.observe(1.0, gap(15.0), on, on).as_deref(),
+            Some(
+                "throttle: engaged after 13.0s without a mouse move, 1.0 presents/s \
+                 (focused=Some(true) visible=Some(true))"
+            )
+        );
+        for s in 16..60 {
+            assert_eq!(w.observe(1.0, gap(f64::from(s)), on, on), None, "a line per tick");
+        }
+        assert_eq!(
+            w.observe(58.0, gap(0.1), on, on).as_deref(),
+            Some("throttle: released, 58.0 presents/s (focused=Some(true) visible=Some(true))")
+        );
+        assert_eq!(w.observe(60.0, gap(0.1), on, on), None);
+    }
+
+    #[test]
+    fn the_throttle_watch_ignores_hitches_stalls_and_slow_clients() {
+        let gap = Some(std::time::Duration::from_secs(20));
+        let moving = Some(std::time::Duration::from_millis(10));
+        let mut w = ThrottleWatch::default();
+        // A two-second hitch.
+        for rate in [1.0, 1.0, 60.0, 1.0, 1.0, 60.0] {
+            assert_eq!(w.observe(rate, gap, None, None), None);
+        }
+        // Presents stopped altogether.
+        for _ in 0..10 {
+            assert_eq!(w.observe(0.0, gap, None, None), None);
+        }
+        assert_eq!(w.observe(1.0, gap, None, None), None);
+        assert_eq!(w.observe(60.0, gap, None, None), None);
+        // Drawing at one a second with the mouse moving.
+        for _ in 0..10 {
+            assert_eq!(w.observe(1.0, moving, None, None), None);
+        }
     }
 
     #[test]
@@ -2235,7 +2392,10 @@ mod tests {
         let looper = looper_prepare(0);
         assert!(!looper.is_null());
         let start = std::time::Instant::now();
-        assert_eq!(looper_poll_once(50, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()), POLL_TIMEOUT);
+        assert_eq!(
+            looper_poll_once(50, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()),
+            POLL_TIMEOUT
+        );
         // A stub returning immediately would turn the engine's main loop into a
         // busy spin, which is the failure this implementation exists to avoid.
         assert!(start.elapsed().as_millis() >= 40, "pollOnce returned without waiting");
@@ -2245,10 +2405,7 @@ mod tests {
     fn wake_interrupts_a_blocked_poll() {
         let looper = looper_prepare(0);
         looper_wake(looper);
-        assert_eq!(
-            looper_poll_once(1000, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()),
-            POLL_WAKE
-        );
+        assert_eq!(looper_poll_once(1000, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()), POLL_WAKE);
     }
 
     #[test]
@@ -2270,5 +2427,26 @@ mod tests {
         assert_eq!(looper_remove_fd(looper, fd), 1);
         // SAFETY: closing the descriptor this test opened.
         unsafe { close(fd) };
+    }
+
+    #[test]
+    fn pump_poll_timeout_skips_sleep_when_display_events_are_queued() {
+        assert_eq!(pump_poll_timeout_ms(true, true, true, Some(true), true), 0);
+        assert_eq!(pump_poll_timeout_ms(true, true, true, Some(false), false), 0);
+        assert_eq!(pump_poll_timeout_ms(true, true, false, None, false), 0);
+    }
+
+    #[test]
+    fn pump_poll_timeout_is_short_only_for_a_focused_wayland_client_in_use() {
+        assert_eq!(pump_poll_timeout_ms(true, false, true, Some(true), true), 8);
+        // Idle, unfocused, or focus unknown on Wayland: the old cadence.
+        assert_eq!(pump_poll_timeout_ms(true, false, true, Some(true), false), 50);
+        assert_eq!(pump_poll_timeout_ms(true, false, true, Some(false), true), 50);
+        assert_eq!(pump_poll_timeout_ms(true, false, true, None, true), 50);
+        // X11 never reports focus and never gains from the short ceiling.
+        assert_eq!(pump_poll_timeout_ms(true, false, false, None, true), 50);
+        assert_eq!(pump_poll_timeout_ms(true, false, false, Some(true), true), 50);
+        // Not watching the display connection at all.
+        assert_eq!(pump_poll_timeout_ms(false, false, true, Some(true), true), 8);
     }
 }

@@ -405,9 +405,10 @@ cargo run --release --bin cordial-run -- \
   --host-libc --game-activity --run 30
 ```
 
-Useful switches: `CORDIAL_TRACE_TEXT=1` for text entry, `CORDIAL_TRACE_PATHS=1`
-for path-taking libc calls, `--dump-classes <file>` for the Java surface Roblox
-asked for. **`CORDIAL_TRACE=1` aborts the engine** — it wraps variadic functions
+Useful switches: `CORDIAL_LOG=input::text=trace` for text entry,
+`CORDIAL_LOG=linker::paths=trace` for path-taking libc calls (the targets are
+listed in [ADR-075](docs/adr/ADR-075-one-log-filter.md)), `--dump-classes
+<file>` for the Java surface Roblox asked for. **`CORDIAL_TRACE=1` aborts the engine** — it wraps variadic functions
 ABI-unsafely. Do not reach for it.
 
 ## Do not use present counts as a frame rate
@@ -557,6 +558,13 @@ Wayland has no window-targeted injection. To drive Cordial's own input, call
 `input::pass_key_event`/`input::pass_text` directly; Cordial is the client, so
 there is nothing to send through. To drive somebody else's window, nest a
 headless compositor on its own `WAYLAND_DISPLAY` and inject inside that.
+
+**Start that compositor with `tools/headless_compositor.py`, not a new config.**
+It runs sway or KWin (`--virtual`), picks one that has what the harness asks
+for, and keeps its sockets and bus out of the developer's session. A harness
+that needs the virtual keyboard and pointer needs sway; one that only needs a
+window and a screenshot runs under either. See
+[ADR-077](docs/adr/ADR-077-headless-harnesses-ask-for-capabilities-not-a-compositor.md).
 
 **To type real keys at Cordial's own widgets, hold the device open.**
 `tools/build-wl-holders.sh` builds two small clients that create a virtual

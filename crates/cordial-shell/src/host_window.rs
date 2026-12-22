@@ -23,6 +23,34 @@ use libadwaita::prelude::*;
 use std::ffi::c_void;
 use std::time::{Duration, Instant};
 
+/// Whether GTK's built-in Inspector (`Ctrl+Shift+I` / `Ctrl+Shift+D`) should be
+/// suppressed for Cordial windows, overridable via `CORDIAL_GTK_INSPECTOR=1`.
+pub fn should_disable_gtk_inspector(allow_env: Option<&str>) -> bool {
+    !allow_env.is_some_and(|v| !v.trim().is_empty() && v.trim() != "0")
+}
+
+/// Disable GTK's built-in interactive Inspector (`Ctrl+Shift+I` / `Ctrl+Shift+D`)
+/// on `window` so gameplay/chat shortcuts cannot open a debugger overlay.
+pub fn disable_gtk_inspector(window: &impl IsA<gtk::Window>) {
+    static ALLOW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let allow = *ALLOW.get_or_init(|| {
+        let env = std::env::var("CORDIAL_GTK_INSPECTOR").ok();
+        !should_disable_gtk_inspector(env.as_deref())
+    });
+    if allow {
+        return;
+    }
+    gtk::Window::set_interactive_debugging(false);
+    window.connect_enable_debugging(|win, _| {
+        // `GtkWindow::enable-debugging` is RUN_LAST without true-handled
+        // accumulation, so returning `true` alone still lets GTK's default class
+        // handler open `GtkInspectorWindow`; stop emission explicitly.
+        glib::signal_stop_emission_by_name(win, "enable-debugging");
+        gtk::Window::set_interactive_debugging(false);
+        true
+    });
+}
+
 /// The `xdg_toplevel` app_id this window carries, and X11's `WM_CLASS` before
 /// it. Must keep matching `StartupWMClass` in
 /// `packaging/io.github.luohoa97.Cordial.desktop` for the reasons in ADR-009 — GNOME
@@ -65,10 +93,8 @@ fn claim_webkit_application_id() {
     if gio::Application::default().is_some() {
         return;
     }
-    let app = gio::Application::builder()
-        .application_id(WEBKIT_APP_ID)
-        .flags(gio::ApplicationFlags::NON_UNIQUE)
-        .build();
+    let app =
+        gio::Application::builder().application_id(WEBKIT_APP_ID).flags(gio::ApplicationFlags::NON_UNIQUE).build();
     app.set_default();
     std::mem::forget(app);
 }
@@ -97,33 +123,12 @@ pub fn title() -> String {
     format!("{} {}", crate::branding::current().name(), crate::version::full())
 }
 
-/// How much of a monitor to leave for whatever else is on it.
-///
-/// Wayland has no way to ask for a work area — a panel is just another client,
-/// so `gdk_monitor_get_geometry` is the whole of what GDK can tell anyone and
-/// there is no `get_workarea` to pair with it. The space a desktop shell
-/// reserves therefore has to be allowed for rather than read. GNOME's top bar
-/// is 37 logical pixels at scale 1; this is roughly twice that, so a window
-/// clamped by [`fit_within`] still has somewhere to sit rather than being
-/// placed with its bottom edge past the end of the screen.
-const MONITOR_ALLOWANCE: i32 = 96;
-
 /// Clamp a requested window size to something that fits on one monitor.
 ///
-/// Kept pure and separate from the GDK lookups so the arithmetic is testable
-/// without a display. The bug it exists for: on a dual-head desktop measuring
-/// 5360x1440 in total — a 3440x1440 monitor with a 1920x1200 one beside it —
-/// the window ran off the edge of the first screen, because nothing in this
-/// file had ever asked how big a screen was. Sizes here are logical pixels,
-/// which is what both `gdk_monitor_get_geometry` and
-/// `gtk_window_set_default_size` speak, so no scale factor enters into it.
+/// The arithmetic is `cordial_window_policy::fit_within`, shared with
+/// Rosemary's host; the bug it exists for and its floors are documented there.
 fn fit_within(requested: (i32, i32), monitor: (i32, i32)) -> (i32, i32) {
-    // The floors matter more than they look: a monitor smaller than the
-    // allowance would otherwise produce a zero or negative size, and GTK
-    // treats that as "no default size at all" rather than as an error.
-    let max_w = (monitor.0 - MONITOR_ALLOWANCE).max(320);
-    let max_h = (monitor.1 - MONITOR_ALLOWANCE).max(240);
-    (requested.0.min(max_w), requested.1.min(max_h))
+    cordial_window_policy::fit_within(requested, monitor)
 }
 
 /// The primary monitor's logical size and scale, initialising GTK if needed.
@@ -219,6 +224,9 @@ fn smallest_monitor() -> Option<(i32, i32)> {
 /// `cordial-run`. See [`APP_ID`]. `claim_webkit_application_id` is the other
 /// half of that, for WebKit rather than for the compositor.
 pub fn init_wayland() -> Result<(), String> {
+    // See `adopt_user_locale_for_gtk`: GTK would otherwise put the user's
+    // decimal separator back, with the engine already running.
+    gtk::disable_setlocale();
     if std::env::var("GDK_BACKEND").is_ok_and(|v| v != "wayland") {
         // SAFETY: `g_setenv` is not thread-safe against a concurrent
         // `getenv`, which is why the standard library marks its equivalent
@@ -234,6 +242,35 @@ pub fn init_wayland() -> Result<(), String> {
     adw::init().map_err(|e| format!("libadwaita would not initialise: {e}"))?;
     unmute_waylands_own_errors();
     Ok(())
+}
+
+/// Take the user's locale for text and translations, and nothing else.
+///
+/// `libroblox.so` is built for bionic, whose locale is always C, and under
+/// `--host-libc` its number parsing and formatting resolve to glibc, which
+/// honours the process locale. `gtk_init` calls `setlocale(LC_ALL, "")`, so on
+/// a session with a decimal comma such as `es_ES` the engine's Home page laid
+/// its rows out too short and the game tiles overlapped (#122). Starting the
+/// same binary with `LC_NUMERIC=C` drew it correctly. Which of those calls the
+/// layout goes through is `INFERRED`; nothing here looked inside the engine.
+///
+/// Called once from `cordial-run`'s `main`, before the engine has a thread,
+/// because `setlocale` is not safe against one reading the locale. The GTK
+/// entry points disable their own `setlocale` for the same reason: they run
+/// when the window opens, and an `LC_NUMERIC=C` in the environment would not
+/// survive an `LC_ALL` there.
+///
+/// Two categories by name, rather than `LC_ALL` with the numbers put back: the
+/// engine imports `strftime` too, and `LC_TIME` from an `es_ES` session has it
+/// write `sáb, 06 dic 2025`. `LC_CTYPE` and `LC_MESSAGES` are what GTK's input
+/// methods and translations read.
+pub fn adopt_user_locale_for_gtk() {
+    // SAFETY: both strings are NUL-terminated literals, and per the doc above
+    // this runs before any other thread exists.
+    unsafe {
+        libc::setlocale(libc::LC_CTYPE, c"".as_ptr());
+        libc::setlocale(libc::LC_MESSAGES, c"".as_ptr());
+    }
 }
 
 /// Let libwayland's fatal messages reach the terminal again.
@@ -274,17 +311,11 @@ pub fn init_wayland() -> Result<(), String> {
 /// third shape costs a diagnostic, not correctness — everything still goes to
 /// GDK's own handler as well.
 fn unmute_waylands_own_errors() {
-    glib::log_set_handler(
-        Some("Gdk"),
-        glib::LogLevels::LEVEL_DEBUG,
-        false,
-        false,
-        |_domain, _level, message| {
-            if message.contains(": error ") || message.contains("has no event") {
-                eprintln!("[wayland] {message}");
-            }
-        },
-    );
+    glib::log_set_handler(Some("Gdk"), glib::LogLevels::LEVEL_DEBUG, false, false, |_domain, _level, message| {
+        if message.contains(": error ") || message.contains("has no event") {
+            tracing::warn!(target: "wayland", "{message}");
+        }
+    });
 }
 
 /// A built, not-yet-presented shell window.
@@ -294,7 +325,13 @@ fn unmute_waylands_own_errors() {
 /// `Send`/`Sync` and it must not be made so; the runtime keeps its copy behind
 /// a wrapper whose own comment names the same rule.
 pub struct HostWindow {
-    window: adw::Window,
+    /// An `adw::Window` when Cordial draws the bar, a plain `gtk::Window` when
+    /// the compositor does -- see [`compositor_draws_the_bar`].
+    window: gtk::Window,
+    /// Whether the compositor draws this window's title bar (ADR-074).
+    server_side: bool,
+    /// ADR-056's strip. See [`install_visibility_anchor`].
+    anchor: gtk::Box,
     header: adw::HeaderBar,
     toolbar: adw::ToolbarView,
     /// The widget the content occupies. Its allocation — not the window's — is
@@ -385,11 +422,19 @@ pub struct HostWindow {
     /// So the "no window size" line is printed once per episode rather than
     /// every pump. See [`HostWindow::refresh_opaque_region`].
     opaque_unsized: std::cell::Cell<bool>,
+    /// Window and surface sizes the regions were last written for, so a resize
+    /// that leaves the canvas alone still rewrites them. See
+    /// [`cordial_window_policy::region_sizes_changed`].
+    region_sizes: std::cell::Cell<Option<cordial_window_policy::RegionSizes>>,
+    /// When the sizes above last changed, until the regions are rewritten once
+    /// more after it has gone quiet.
+    resized_at: std::cell::Cell<Option<Instant>>,
     /// The canvas rectangle in surface coordinates, as last given to
     /// [`HostWindow::set_canvas_cutout`]. Remembered so the input region can be
     /// rebuilt when the *editor* moves, without waiting for the next geometry
     /// sync to supply the canvas again.
     canvas_rect: std::cell::Cell<Option<(i32, i32, i32, i32)>>,
+    last_cutout: std::cell::Cell<Option<CutoutKey>>,
     /// Whether a web-view dialog is up, so [`input_region`] stops punching the
     /// canvas out of what GTK will accept clicks for.
     ///
@@ -401,6 +446,17 @@ pub struct HostWindow {
     /// `after-paint` has fired since. `None` when no lowering is being
     /// prepared. See [`HostWindow::arm_present_probe`].
     present_probe: std::cell::RefCell<Option<PresentProbe>>,
+}
+
+/// Geometry and surface key cached by [`HostWindow::set_canvas_cutout`] so
+/// identical per-tick syncs do not rebuild the opaque region. The input region
+/// is deliberately not covered by it; see that function.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CutoutKey {
+    canvas: (i32, i32, i32, i32),
+    surface: (i32, i32),
+    window: (i32, i32),
+    transform: (u64, u64),
 }
 
 /// What [`HostWindow::arm_present_probe`] remembers between ticks.
@@ -588,6 +644,19 @@ fn opaque_bounds(
     Some((dx.round() as i32, dy.round() as i32, window_w, window_h))
 }
 
+/// The overlap of two `(x, y, w, h)` rectangles, zero-sized when disjoint.
+fn intersect_rects(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
+    let x = a.0.max(b.0);
+    let y = a.1.max(b.1);
+    let right = (a.0 + a.2).min(b.0 + b.2);
+    let bottom = (a.1 + a.3).min(b.1 + b.3);
+    (x, y, (right - x).max(0), (bottom - y).max(0))
+}
+
+/// How long the window's size must stay put before its regions are rewritten
+/// a final time.
+const RESIZE_SETTLE: Duration = Duration::from_millis(300);
+
 /// How far in from each edge the window's own corners are rounded.
 ///
 /// libadwaita's `$window_radius`. It is a constant here because GTK exposes no
@@ -623,10 +692,7 @@ fn corner_safe_rects(x: i32, y: i32, w: i32, h: i32, radius: i32) -> Vec<(i32, i
     if w <= radius * 2 || h <= radius * 2 {
         return Vec::new();
     }
-    vec![
-        (x + radius, y, w - radius * 2, h),
-        (x, y + radius, w, h - radius * 2),
-    ]
+    vec![(x + radius, y, w - radius * 2, h), (x, y + radius, w, h - radius * 2)]
 }
 
 /// Where to place the single-line `gtk::Text` overlay vertically.
@@ -738,30 +804,16 @@ fn canvas_cursor() -> Option<&'static str> {
 /// provider is one call, where removing rules from the middle of the main sheet
 /// would mean parsing all of it again.
 ///
-/// The close button's right margin is one pixel short of its
-/// other three, and that asymmetry is deliberate. Reported as
-/// the x sitting too far left, with the gap to the right edge
-/// visibly larger than the gap above and below it -- which it
-/// was, by exactly one pixel. The two gaps are computed
-/// differently: the horizontal one is a sum of paddings
-/// (`windowhandle` insets its `GtkCenterBox` child equally on
-/// both sides, and the button's own margin adds to that), while
-/// the vertical one is whatever centring leaves over once the
-/// bar's height is settled by something else entirely -- the
-/// title label, not this sheet, which is also why the
-/// `min-height` below does not bind. Measured with
-/// `examples/compact_bar_offsets.rs`: 8/8/9 before, 8/8/8
-/// after, against the unmodified sheet in the same session.
-///
-/// A pixel off one margin is the smallest change that squares
-/// them. Equalising them properly would mean driving the bar's
-/// height from this sheet rather than the label's, which is the
-/// aggressive compaction 3d67e59 already tried and got reverted
-/// for.
-const COMPACT_SHEET: &str = " .cordial-engine-host headerbar { min-height: 30px; padding: 0 6px; } \
+/// 30 px: a 24 px button with 3 px on every side, which also centres it in the
+/// window's rounded corner. It was 40 until 0.36.2, whatever `min-height` said,
+/// because libadwaita pads the box inside `windowhandle` by 6 px and the sheet
+/// never touched that. Not smaller: under about 30 the controls are cut off or
+/// crowd the edge. A bar this size was once everybody's and was put back
+/// (f3431d2); it is a choice now, and Default is still the platform's.
+const COMPACT_SHEET: &str = " .cordial-engine-host headerbar { min-height: 30px; } \
+                 .cordial-engine-host headerbar windowhandle > box { padding: 3px; } \
                  .cordial-engine-host headerbar windowcontrols button { \
-                     min-width: 24px; min-height: 24px; padding: 0; \
-                     margin: 2px 1px 2px 2px; \
+                     min-width: 24px; min-height: 24px; padding: 0; margin: 0; \
                  }";
 
 impl HostWindow {
@@ -774,10 +826,13 @@ impl HostWindow {
         let title_bar = crate::title_bar::TitleBar::from_env();
         // With no header bar the window carries the visibility anchor instead,
         // so the content still comes out the size the caller asked for.
-        let chrome_height = if title_bar.revealed(false) {
+        // Not when it starts Hidden: with no bar to draw, all a plain window
+        // would do is lose the resize edges an `adw::Window` brings along.
+        let server_side = title_bar != crate::title_bar::TitleBar::Hidden && compositor_draws_the_bar();
+        let chrome_height = if reveals_own_bar(server_side, title_bar, false) {
             header_height_hint()
         } else {
-            anchor_height(false)
+            anchor_height(kwin_shows_its_bar(server_side, title_bar.revealed(false), false))
         };
         // A `GtkDrawingArea` with no draw function paints nothing at all, so
         // what shows through is the themed window background — which is
@@ -802,9 +857,22 @@ impl HostWindow {
         // exists at all, and any future arrangement that stops punching the
         // hole. What it must not do is imply the line below is load-bearing.
         canvas.set_cursor_from_name(canvas_cursor());
-        let host = Self::new(title, width, height + chrome_height, &canvas);
-        host.toolbar.set_reveal_top_bars(title_bar.revealed(false));
+        let host = Self::build(title, width, height + chrome_height, &canvas, server_side);
+        host.toolbar.set_reveal_top_bars(reveals_own_bar(server_side, title_bar, false));
+        host.window.set_decorated(!server_side || title_bar.revealed(false));
         host.title_bar.set(title_bar);
+        if server_side {
+            let anchor = host.anchor.clone();
+            let place = move |w: &gtk::Window| {
+                anchor.set_visible(anchor_height(kwin_shows_its_bar(true, w.is_decorated(), w.is_fullscreen())) > 0);
+            };
+            place(&host.window);
+            host.window.connect_decorated_notify(place.clone());
+            host.window.connect_fullscreened_notify(place);
+        }
+        // A bar the compositor draws has an icon in it. `APP_ID` is not the
+        // desktop file's name, so KWin found none and drew the Wayland logo.
+        host.window.set_icon_name(Some(crate::branding::current().icon()));
 
         // Hide the header bar while fullscreen. Restore it afterwards only
         // when the saved preference has not hidden windowed chrome too.
@@ -824,7 +892,7 @@ impl HostWindow {
             let toolbar_for_fs = host.toolbar.clone();
             let choice = host.title_bar.clone();
             host.window.connect_fullscreened_notify(move |w| {
-                toolbar_for_fs.set_reveal_top_bars(choice.get().revealed(w.is_fullscreen()));
+                toolbar_for_fs.set_reveal_top_bars(reveals_own_bar(server_side, choice.get(), w.is_fullscreen()));
                 // Leaving fullscreen left the bar missing until the app menu
                 // was opened and closed. The reveal alone need not reach the
                 // compositor: GSK can judge a fullscreen-transition frame
@@ -926,8 +994,11 @@ impl HostWindow {
         );
         // After the main sheet at the same priority, so where both name the same
         // property this one wins, as it did when it was appended to it.
-        host.compact_css
-            .load_from_string(if title_bar == crate::title_bar::TitleBar::Compact { COMPACT_SHEET } else { "" });
+        host.compact_css.load_from_string(if title_bar == crate::title_bar::TitleBar::Compact {
+            COMPACT_SHEET
+        } else {
+            ""
+        });
         gtk::style_context_add_provider_for_display(
             &WidgetExt::display(&host.window),
             &host.compact_css,
@@ -946,11 +1017,17 @@ impl HostWindow {
         host
     }
 
+    /// A window with Cordial's own header bar, which is what the launcher is:
+    /// its bar holds the profile, menu and update buttons.
     pub fn new(title: &str, width: i32, height: i32, content: &impl IsA<gtk::Widget>) -> Self {
+        Self::build(title, width, height, content, false)
+    }
+
+    fn build(title: &str, width: i32, height: i32, content: &impl IsA<gtk::Widget>, server_side: bool) -> Self {
         let header = adw::HeaderBar::new();
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&header);
-        install_visibility_anchor(&toolbar);
+        let anchor = install_visibility_anchor(&toolbar);
         let overlay = gtk::Overlay::new();
         overlay.set_child(Some(content));
         let text_layer = gtk::Fixed::new();
@@ -1001,9 +1078,8 @@ impl HostWindow {
 
         let editor_css = gtk::CssProvider::new();
         let editor_seeding = std::rc::Rc::new(std::cell::Cell::new(false));
-        let editor_changed: std::rc::Rc<
-            std::cell::RefCell<Option<Box<dyn Fn(&str, i32)>>>,
-        > = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let editor_changed: std::rc::Rc<std::cell::RefCell<Option<Box<dyn Fn(&str, i32)>>>> =
+            std::rc::Rc::new(std::cell::RefCell::new(None));
         let editor_activated: std::rc::Rc<std::cell::RefCell<Option<Box<dyn Fn()>>>> =
             std::rc::Rc::new(std::cell::RefCell::new(None));
         {
@@ -1115,18 +1191,22 @@ impl HostWindow {
             None => (width, height),
         };
 
-        let window = adw::Window::builder()
-            .title(title)
-            .default_width(w)
-            .default_height(h)
-            .content(&toolbar)
-            .build();
+        // `adw::Window` always decorates itself and has no way to be asked not
+        // to, so letting the compositor do it means not being one.
+        let window: gtk::Window = if server_side {
+            gtk::Window::builder().title(title).default_width(w).default_height(h).child(&toolbar).build()
+        } else {
+            adw::Window::builder().title(title).default_width(w).default_height(h).content(&toolbar).build().upcast()
+        };
+        disable_gtk_inspector(&window);
         // Tells the launcher's startup watchdog that there is nothing to
         // report. Harmless in `cordial-run`, which never arms it.
         window.connect_map(|_| crate::startup_watch::mapped());
 
         HostWindow {
             window,
+            server_side,
+            anchor,
             header,
             toolbar,
             content: content.as_ref().clone(),
@@ -1143,7 +1223,10 @@ impl HostWindow {
             editor_active_multiline: std::cell::Cell::new(false),
             canvas_see_through: std::cell::Cell::new(false),
             opaque_unsized: std::cell::Cell::new(false),
+            region_sizes: std::cell::Cell::new(None),
+            resized_at: std::cell::Cell::new(None),
             canvas_rect: std::cell::Cell::new(None),
+            last_cutout: std::cell::Cell::new(None),
             dialog_up: std::cell::Cell::new(false),
             canvas_in_input_region: std::cell::Cell::new(false),
             present_probe: std::cell::RefCell::new(None),
@@ -1154,7 +1237,7 @@ impl HostWindow {
         }
     }
 
-    pub fn window(&self) -> &adw::Window {
+    pub fn window(&self) -> &gtk::Window {
         &self.window
     }
 
@@ -1169,6 +1252,11 @@ impl HostWindow {
     /// the difference between a native image and a blurry one.
     pub fn scale_factor(&self) -> i32 {
         self.window.scale_factor().max(1)
+    }
+
+    /// Whether the compositor draws this window's title bar.
+    pub fn server_side(&self) -> bool {
+        self.server_side
     }
 
     pub fn header(&self) -> &adw::HeaderBar {
@@ -1334,10 +1422,7 @@ impl HostWindow {
         };
 
         let (x, y) = (overlay.x.round() as i32, overlay.y.round() as i32);
-        let (w, h) = (
-            overlay.width.max(1.0).round() as i32,
-            overlay.height.max(1.0).round() as i32,
-        );
+        let (w, h) = (overlay.width.max(1.0).round() as i32, overlay.height.max(1.0).round() as i32);
 
         // Colours and size, as CSS rather than Pango attributes, because the
         // caret is the reason. GTK paints it from the CSS `caret-color`, which
@@ -1573,14 +1658,7 @@ impl HostWindow {
     /// any case. Should a masked multi-line box ever turn up, drawing it
     /// unmasked is the same "smaller of two wrong answers" this project has
     /// taken before rather than the worse failure of drawing nothing.
-    fn set_multiline_overlay(
-        &self,
-        overlay: &TextOverlay<'_>,
-        x: i32,
-        y: i32,
-        w: i32,
-        h: i32,
-    ) -> (i32, i32, i32, i32) {
+    fn set_multiline_overlay(&self, overlay: &TextOverlay<'_>, x: i32, y: i32, w: i32, h: i32) -> (i32, i32, i32, i32) {
         let tag = &self.editor_multiline_tag;
         tag.set_size((overlay.font_size.max(1.0) * gtk::pango::SCALE as f32).round() as i32);
         let per_box = overlay.font_family;
@@ -1589,11 +1667,7 @@ impl HostWindow {
         drop(process_wide);
         if per_box.is_some() {
             tag.set_weight(overlay.font_weight);
-            tag.set_style(if overlay.font_italic {
-                gtk::pango::Style::Italic
-            } else {
-                gtk::pango::Style::Normal
-            });
+            tag.set_style(if overlay.font_italic { gtk::pango::Style::Italic } else { gtk::pango::Style::Normal });
         } else {
             // Put the weight/style back to the tag's own unset state, the
             // same reasoning as `gtk::Text`'s attribute list starting empty
@@ -1777,11 +1851,7 @@ impl HostWindow {
             (surface.width(), surface.height()),
             canvas,
             self.editor_rect.get(),
-            claims_whole_window(
-                self.dialog_up.get(),
-                self.canvas_in_input_region.get(),
-                self.canvas_see_through.get(),
-            ),
+            claims_whole_window(self.dialog_up.get(), self.canvas_in_input_region.get(), self.canvas_see_through.get()),
         );
         surface.set_input_region(Some(&region));
     }
@@ -1829,7 +1899,29 @@ impl HostWindow {
             return;
         }
         self.canvas_rect.set(Some((x, y, w, h)));
-        self.refresh_opaque_region();
+        let key = self.window.surface().and_then(|surface| {
+            let (sw, sh) = (surface.width(), surface.height());
+            let (ww, wh) = (self.window.width(), self.window.height());
+            let (dx, dy) = self.window.surface_transform();
+            (sw > 0 && sh > 0 && ww > 0 && wh > 0).then(|| CutoutKey {
+                canvas: (x, y, w, h),
+                surface: (sw, sh),
+                window: (ww, wh),
+                transform: (dx.to_bits(), dy.to_bits()),
+            })
+        });
+        let previous = self.last_cutout.replace(key);
+        let unchanged = key.is_some() && previous == key;
+        if !unchanged {
+            self.refresh_opaque_region();
+        }
+        // The input region is refreshed on every tick, cached key or not. GTK
+        // replaces the toplevel's input region whenever it lays the window out
+        // again, at an unchanged size too, so a matching key says nothing about
+        // whether the region the compositor holds is still ours. Skipping the
+        // refresh left the canvas swallowing no clicks while a text box was
+        // focused. GDK drops a region identical to the one already set, so the
+        // call is cheap when nothing moved.
         self.refresh_input_region();
     }
 
@@ -1943,28 +2035,42 @@ impl HostWindow {
             // costs a little overdraw for as long as the window has no size,
             // which is a state that does not last.
             if !self.opaque_unsized.replace(true) {
-                eprintln!(
-                    "[shell] no window size to build an opaque region from (window {ww}x{wh}, surface {sw}x{sh}); claiming nothing until it has one"
+                tracing::debug!(
+                    target: "window",
+                    "no window size to build an opaque region from (window {ww}x{wh}, surface {sw}x{sh}); claiming nothing until it has one"
                 );
             }
             return Some(None);
         };
         if self.opaque_unsized.replace(false) {
-            eprintln!("[shell] window size is back ({ww}x{wh}); opaque region rebuilt");
+            tracing::debug!(target: "window", "window size is back ({ww}x{wh}); opaque region rebuilt");
         }
+
+        // Never claim more than the toolbar view painted. The window's reported
+        // size can run ahead of what GTK has laid out while it shrinks, and a
+        // claim past the painted edge shows the buffer's transparent black
+        // beside the header's rounded corner.
+        let (ox, oy, ow, oh) = match self.toolbar.compute_bounds(&self.window) {
+            Some(b) => intersect_rects(
+                (ox, oy, ow, oh),
+                (
+                    (b.x() as f64 + dx).ceil() as i32,
+                    (b.y() as f64 + dy).ceil() as i32,
+                    b.width().floor() as i32,
+                    b.height().floor() as i32,
+                ),
+            ),
+            None => (ox, oy, ow, oh),
+        };
 
         // The corners are left out; see `corner_safe_rects`.
         let rects = corner_safe_rects(ox, oy, ow, oh, WINDOW_CORNER_RADIUS);
         let Some((fx, fy, fw, fh)) = rects.first().copied() else {
             return Some(None);
         };
-        let opaque =
-            gtk::cairo::Region::create_rectangle(&gtk::cairo::RectangleInt::new(fx, fy, fw, fh));
+        let opaque = gtk::cairo::Region::create_rectangle(&gtk::cairo::RectangleInt::new(fx, fy, fw, fh));
         for (rx, ry, rw, rh) in rects.iter().skip(1) {
-            if opaque
-                .union_rectangle(&gtk::cairo::RectangleInt::new(*rx, *ry, *rw, *rh))
-                .is_err()
-            {
+            if opaque.union_rectangle(&gtk::cairo::RectangleInt::new(*rx, *ry, *rw, *rh)).is_err() {
                 return None;
             }
         }
@@ -2101,6 +2207,35 @@ impl HostWindow {
                 break;
             }
         }
+        self.refresh_regions_on_resize();
+    }
+
+    /// Rewrite both regions when the window or surface changed size.
+    ///
+    /// The canvas cut-out only moves with the canvas, but GDK resends the last
+    /// opaque region on every configure, so a shrink leaves a stale one that
+    /// paints the header's corner and a strip beside it black.
+    fn refresh_regions_on_resize(&self) {
+        let Some(surface) = self.window.surface() else { return };
+        let now = cordial_window_policy::RegionSizes {
+            window: (self.window.width(), self.window.height()),
+            surface: (surface.width(), surface.height()),
+        };
+        if !cordial_window_policy::region_sizes_changed(self.region_sizes.get(), now) {
+            // After the last configure nothing else makes GDK send the region,
+            // so write it once more and damage the window to carry it.
+            if self.resized_at.get().is_some_and(|t| t.elapsed() >= RESIZE_SETTLE) {
+                self.resized_at.set(None);
+                self.refresh_opaque_region();
+                self.refresh_input_region();
+                self.queue_commit();
+            }
+            return;
+        }
+        self.region_sizes.set(Some(now));
+        self.resized_at.set(Some(Instant::now()));
+        self.refresh_opaque_region();
+        self.refresh_input_region();
     }
 
     /// Iterate until the window actually exists on the compositor and has been
@@ -2224,17 +2359,18 @@ impl HostWindow {
         // surface, the same reasoning `set_engine_stacking`'s own log gives
         // for staying off the per-frame path. Elapsed time on a *successful*
         // paint is still worth having when actively chasing this, so it goes
-        // out under `CORDIAL_TRACE_TEXT` -- already the opt-in for text-entry
+        // out under `input::text` -- already the opt-in for text-entry
         // tracing and already read by this same focus/blur path on the
         // engine side (`android_classes.cpp`'s `showKeyboard`), rather than a
-        // new variable for one more line in the same feature.
+        // new target for one more line in the same feature.
         if !painted.get() {
-            eprintln!(
-                "[shell] repaint_now: no GTK frame landed within 40ms (waited {:?}); the engine restack went out anyway and may show a frame of the wrong layer",
+            tracing::debug!(
+                target: "window",
+                "repaint_now: no GTK frame landed within 40ms (waited {:?}); the engine restack went out anyway and may show a frame of the wrong layer",
                 started.elapsed()
             );
-        } else if std::env::var_os("CORDIAL_TRACE_TEXT").is_some() {
-            eprintln!("[shell] repaint_now: painted after {:?}", started.elapsed());
+        } else {
+            tracing::trace!(target: "input::text", "repaint_now: painted after {:?}", started.elapsed());
         }
     }
 
@@ -2273,8 +2409,7 @@ impl HostWindow {
         // The clock does not tick when nothing else is animating, and the
         // whole point of this call is that a tick be produced.
         clock.begin_updating();
-        *self.present_probe.borrow_mut() =
-            Some(PresentProbe { counter: clock.frame_counter(), painted, handler });
+        *self.present_probe.borrow_mut() = Some(PresentProbe { counter: clock.frame_counter(), painted, handler });
     }
 
     /// Whether GTK has committed a frame, laid out after
@@ -2311,11 +2446,8 @@ impl HostWindow {
         if !presentation_reported {
             return probe.painted.get();
         }
-        ((probe.counter + 1)..=clock.frame_counter()).any(|n| {
-            clock
-                .timings(n)
-                .is_some_and(|t| t.is_complete() && t.presentation_time() > 0)
-        })
+        ((probe.counter + 1)..=clock.frame_counter())
+            .any(|n| clock.timings(n).is_some_and(|t| t.is_complete() && t.presentation_time() > 0))
     }
 
     /// Whether [`Self::arm_present_probe`] has run and not been disarmed.
@@ -2415,10 +2547,14 @@ impl HostWindow {
     /// user asked to see is not revealed under a fullscreen game.
     pub fn set_title_bar(&self, choice: crate::title_bar::TitleBar) {
         self.title_bar.set(choice);
-        self.toolbar.set_reveal_top_bars(choice.revealed(self.window.is_fullscreen()));
-        self.compact_css.load_from_string(
-            if choice == crate::title_bar::TitleBar::Compact { COMPACT_SHEET } else { "" },
-        );
+        self.toolbar.set_reveal_top_bars(reveals_own_bar(self.server_side, choice, self.window.is_fullscreen()));
+        // Not gated on fullscreen: the compositor drops its own bar there.
+        self.window.set_decorated(!self.server_side || choice.revealed(false));
+        self.compact_css.load_from_string(if choice == crate::title_bar::TitleBar::Compact {
+            COMPACT_SHEET
+        } else {
+            ""
+        });
         // See the fullscreen handler: a reveal alone need not reach the
         // compositor, so ask for a frame once this call has returned.
         let w = self.window.clone();
@@ -2443,7 +2579,7 @@ impl HostWindow {
 /// is the editor or a dialog being drawn through it and wants the usual
 /// cut-out for the editor's own rectangle.
 fn claims_whole_window(dialog_up: bool, canvas_in_input_region: bool, see_through: bool) -> bool {
-    dialog_up || (canvas_in_input_region && !see_through)
+    cordial_window_policy::claims_whole_window(dialog_up, canvas_in_input_region, see_through)
 }
 
 /// The parent surface's input region: everything except the canvas, plus the
@@ -2503,9 +2639,7 @@ fn input_region(
         // Into surface coordinates. See the doc comment: this `+ cx, + cy` is
         // the entire fix for "you cant click on a specific part of it to move
         // the caret".
-        region
-            .union_rectangle(&gtk::cairo::RectangleInt::new(cx + ex, cy + ey, ew, eh))
-            .ok();
+        region.union_rectangle(&gtk::cairo::RectangleInt::new(cx + ex, cy + ey, ew, eh)).ok();
     }
     region
 }
@@ -2526,7 +2660,11 @@ fn input_region(
 /// window left uncovered is all the compositor needs to count it visible.
 /// ADR-056.
 pub const fn visibility_anchor_height(top_bars_revealed: bool) -> i32 {
-    if top_bars_revealed { 0 } else { 1 }
+    if top_bars_revealed {
+        0
+    } else {
+        1
+    }
 }
 
 /// [`visibility_anchor_height`], unless `CORDIAL_VISIBILITY_ANCHOR=off`.
@@ -2550,7 +2688,7 @@ fn anchor_height(top_bars_revealed: bool) -> i32 {
 /// source of truth. It paints black rather than the window's background: the
 /// background is near white under a light theme, and a white line under a game
 /// reads as a defect where a black one reads as the edge of the screen.
-fn install_visibility_anchor(toolbar: &adw::ToolbarView) {
+fn install_visibility_anchor(toolbar: &adw::ToolbarView) -> gtk::Box {
     let anchor = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     anchor.add_css_class("cordial-visibility-anchor");
     anchor.set_height_request(visibility_anchor_height(false));
@@ -2560,9 +2698,61 @@ fn install_visibility_anchor(toolbar: &adw::ToolbarView) {
     // Every writer of the reveal -- the fullscreen handler, the live
     // title-bar setting, `with_canvas` -- goes through the property, so one
     // notify keeps the strip right for all of them.
+    let strip = anchor.clone();
     toolbar.connect_reveal_top_bars_notify(move |t| {
-        anchor.set_visible(anchor_height(t.reveals_top_bars()) > 0);
+        strip.set_visible(anchor_height(t.reveals_top_bars()) > 0);
     });
+    anchor
+}
+
+/// Whether KWin is drawing a bar over the game window, which is when the strip
+/// is not needed: KWin goes on sending frames to a surface its own subsurface
+/// covers. sway was measured not to (ADR-056), so this asks for KWin by a
+/// protocol only it has. Not in fullscreen or with the bar hidden, where the
+/// game can be scanned out directly and that has not been measured. ADR-074.
+fn kwin_shows_its_bar(server_side: bool, decorated: bool, fullscreen: bool) -> bool {
+    server_side && decorated && !fullscreen && compositor_offers("org_kde_kwin_server_decoration_palette_manager")
+}
+
+/// Whether the compositor will draw the game window's title bar (ADR-074).
+///
+/// Asks for KDE's protocol and not `zxdg_decoration_manager_v1`, because it is
+/// the one GTK 4 speaks: on a compositor offering only the latter GTK would
+/// decorate a plain window itself, with a bar the Title bar setting cannot
+/// restyle. Offering is not preferring: the protocol also carries a default
+/// mode, and where that says the client should decorate, GTK does. So this asks
+/// GTK what it would do, which a realized window shows by its `csd` class.
+///
+/// Hyprland offers, prefers to, and then draws no bar. Taking it at its word
+/// left the game with no close button and no setting that brought one back, so
+/// it is asked for by a protocol only it has, and gets Cordial's bar.
+/// `CORDIAL_SERVER_DECORATIONS=off` is the control, and the way back.
+fn compositor_draws_the_bar() -> bool {
+    if matches!(std::env::var("CORDIAL_SERVER_DECORATIONS").as_deref(), Ok("off") | Ok("0")) {
+        return false;
+    }
+    compositor_offers("org_kde_kwin_server_decoration_manager")
+        && !compositor_offers("hyprland_toplevel_export_manager_v1")
+        && !gtk_decorates_itself()
+}
+
+fn gtk_decorates_itself() -> bool {
+    let probe = gtk::Window::new();
+    gtk::prelude::WidgetExt::realize(&probe);
+    let own = probe.has_css_class("csd") || probe.has_css_class("solid-csd");
+    probe.destroy();
+    own
+}
+
+fn compositor_offers(global: &str) -> bool {
+    gtk::gdk::Display::default()
+        .and_then(|d| d.downcast::<gdk4_wayland::WaylandDisplay>().ok())
+        .is_some_and(|d| d.query_registry(global))
+}
+
+/// Whether Cordial's own header bar shows. Never when the compositor draws one.
+const fn reveals_own_bar(server_side: bool, choice: crate::title_bar::TitleBar, fullscreen: bool) -> bool {
+    !server_side && choice.revealed(fullscreen)
 }
 
 /// A first guess at the header bar's height, used only to pick the window's
@@ -2576,7 +2766,28 @@ fn header_height_hint() -> i32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn opaque_claim_stops_at_the_painted_edge() {
+        assert_eq!(super::intersect_rects((0, 0, 584, 500), (0, 0, 581, 500)), (0, 0, 581, 500));
+        assert_eq!(super::intersect_rects((0, 0, 10, 10), (20, 0, 10, 10)).2, 0);
+    }
+
     use super::*;
+
+    /// A decimal comma reaching the engine is what overlapped the Home tiles
+    /// (#122), and on a host with a C locale this passes either way, so it only
+    /// means something where the user's locale writes numbers differently.
+    #[test]
+    fn numbers_and_dates_stay_c_whatever_the_users_locale_says() {
+        adopt_user_locale_for_gtk();
+        for category in [libc::LC_NUMERIC, libc::LC_TIME, libc::LC_COLLATE, libc::LC_MONETARY] {
+            // SAFETY: a query, with a null locale name, whose answer is read at once.
+            let name = unsafe { std::ffi::CStr::from_ptr(libc::setlocale(category, std::ptr::null())) };
+            assert_eq!(name, c"C");
+        }
+        // SAFETY: a NUL-terminated literal, and a null end pointer is allowed.
+        assert_eq!(unsafe { libc::strtod(c"1.5".as_ptr(), std::ptr::null_mut()) }, 1.5);
+    }
 
     /// The header bar is what makes the two coordinate spaces differ, so the
     /// numbers here are a real layout: a 1280x720 surface whose content starts
@@ -2700,11 +2911,8 @@ mod tests {
 
         // Every corner pixel of the window falls outside both bands, and a
         // pixel just inside the radius on both axes falls within one.
-        let inside = |px: i32, py: i32| {
-            rects
-                .iter()
-                .any(|(x, y, w, h)| px >= *x && px < x + w && py >= *y && py < y + h)
-        };
+        let inside =
+            |px: i32, py: i32| rects.iter().any(|(x, y, w, h)| px >= *x && px < x + w && py >= *y && py < y + h);
         for (px, py) in [(20, 20), (1615, 20), (20, 890), (1615, 890)] {
             assert!(!inside(px, py), "corner ({px},{py}) must not be claimed opaque");
         }
@@ -2729,11 +2937,7 @@ mod tests {
             (10, 22),
             "Centre must pass y/h through unchanged -- this is the measured case"
         );
-        assert_eq!(
-            vertical_placement(0, 10, 22, 13),
-            (10, 13),
-            "Top anchors the natural height at the box's own top"
-        );
+        assert_eq!(vertical_placement(0, 10, 22, 13), (10, 13), "Top anchors the natural height at the box's own top");
         assert_eq!(
             vertical_placement(2, 10, 22, 13),
             (19, 13),
@@ -2977,5 +3181,28 @@ mod tests {
         let on = (anchor_height(true), anchor_height(false));
         assert_eq!(off, (0, 0));
         assert_eq!(on, (0, 1));
+    }
+
+    #[test]
+    fn gtk_inspector_is_disabled_unless_explicitly_requested() {
+        assert!(should_disable_gtk_inspector(None));
+        assert!(should_disable_gtk_inspector(Some("")));
+        assert!(should_disable_gtk_inspector(Some("0")));
+        assert!(!should_disable_gtk_inspector(Some("1")));
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run alone"]
+    fn enable_debugging_signal_is_suppressed_by_default() {
+        adw::init().unwrap();
+        let window = adw::Window::new();
+        disable_gtk_inspector(&window);
+        let before = gtk::Window::list_toplevels().len();
+        let _ = window.emit_enable_debugging(true);
+        assert_eq!(
+            gtk::Window::list_toplevels().len(),
+            before,
+            "GTK Inspector or prompt dialog must not open on enable-debugging"
+        );
     }
 }

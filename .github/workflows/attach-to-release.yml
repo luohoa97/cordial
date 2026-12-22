@@ -84,6 +84,9 @@ on:
         required: true
         type: number
 
+permissions:
+  contents: read
+
 jobs:
   attach:
     name: Attach and sign
@@ -96,7 +99,7 @@ jobs:
       # Actions write; nothing here writes any other Actions state.
       actions: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
           submodules: false
@@ -104,7 +107,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Collect what the caller built
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           pattern: ${{ inputs.artifact_pattern }}
@@ -180,13 +183,28 @@ jobs:
                   exit 1
               fi
           fi
+          # **A published file is never replaced by a different one.** The AUR's
+          # cordial-bin pins the Arch package's sha256, so new bytes under an
+          # old name fail every install of it. Builds are not reproducible, so
+          # repeating a whole run, or moving a tag, would do exactly that.
+          # Re-running only this job uploads the same bytes and still works.
+          published=$(gh release view "$GITHUB_REF_NAME" --json assets \
+              --jq '.assets[] | "\(.name) \(.digest)"')
+          for f in "${files[@]}"; do
+              old=$(awk -v n="${f##*/}" '$1 == n { print $2 }' <<< "$published")
+              if [ -n "$old" ] && [ "$old" != "sha256:$(sha256sum "$f" | cut -d' ' -f1)" ]; then
+                  echo "error: ${f##*/} is already published with other contents." >&2
+                  echo "error: release a new version, or delete that asset first if nothing pins it yet." >&2
+                  exit 1
+              fi
+          done
           gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
           # Kept for the signing step below, which must sign exactly the
           # files that were attached and not whatever a second `find` turns up.
           printf '%s\n' "${files[@]}" > "$RUNNER_TEMP/attached.txt"
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@v3
+        uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
 
       - name: Sign every attached file, and attach the signatures
         env:

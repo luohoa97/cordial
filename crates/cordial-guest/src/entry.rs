@@ -86,9 +86,14 @@ fn page() -> &'static Page {
 /// A host function pointer that calls the guest function at `pc`, whose
 /// arguments are typed by `args` in SysV terms on the host side and AAPCS64
 /// on the guest's. `map` rewrites an argument on the way in.
-pub fn host_entry(rt: &Arc<Runtime>, name: &str, pc: u64, args: Vec<Ty>, ret: Ret, map: Option<ArgMap>)
-    -> Result<*const c_void, String>
-{
+pub fn host_entry(
+    rt: &Arc<Runtime>,
+    name: &str,
+    pc: u64,
+    args: Vec<Ty>,
+    ret: Ret,
+    map: Option<ArgMap>,
+) -> Result<*const c_void, String> {
     let p = page();
     let mut e = p.entries.write().unwrap();
     if e.len() >= SLOTS {
@@ -157,6 +162,10 @@ extern "C" fn cg_host_entry_dispatch(index: u64, regs: *mut EntryRegs) {
             for c in last_fault_context() {
                 eprintln!("  guest pc {:#x} lr {:#x} sp {:#x} frames {:x?}", c.pc, c.lr, c.sp, c.frames);
             }
+            // Which stubs ran last: a wild PC is usually a pointer one of
+            // them handed back, a null from dlsym or a JNI lookup.
+            eprintln!("cordial-guest: last stub calls on this thread, oldest first:");
+            crate::jit::dump_svc_ring(&rt);
             std::process::abort();
         }
     }

@@ -73,9 +73,7 @@ fn main() {
         90,
         ffi::state_bit::VISIBLE_TO_USER,
     );
-    eprintln!(
-        "seeded nodes: button={button} checkbox={checkbox} label={label} (see the banner above)"
-    );
+    eprintln!("seeded nodes: button={button} checkbox={checkbox} label={label} (see the banner above)");
 
     cordial_runtime::android::accessibility::start();
 

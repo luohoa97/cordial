@@ -88,9 +88,7 @@ fn read_at(f: &mut File, off: u64, len: usize, what: &str) -> io::Result<Vec<u8>
     let mut buf = vec![0u8; len];
     f.read_exact(&mut buf).map_err(|e| {
         if e.kind() == io::ErrorKind::UnexpectedEof {
-            bad(format!(
-                "truncated: {what} wants {len} bytes at offset {off}, past the end of the file"
-            ))
+            bad(format!("truncated: {what} wants {len} bytes at offset {off}, past the end of the file"))
         } else {
             e
         }
@@ -163,11 +161,7 @@ fn read_section_headers(f: &mut File, path: &Path) -> io::Result<(Vec<u8>, usize
     // being an ELF object rather than as a truncated one -- the common case is
     // that something else entirely was handed in.
     if f.metadata()?.len() < EHDR_LEN as u64 {
-        return Err(bad(format!(
-            "{} is {} bytes, too short to be an ELF object",
-            path.display(),
-            f.metadata()?.len()
-        )));
+        return Err(bad(format!("{} is {} bytes, too short to be an ELF object", path.display(), f.metadata()?.len())));
     }
 
     let ehdr = read_at(f, 0, EHDR_LEN, "the ELF header")?;
@@ -178,10 +172,7 @@ fn read_section_headers(f: &mut File, path: &Path) -> io::Result<(Vec<u8>, usize
     // mismatch here means the wrong file was handed in rather than a format
     // worth supporting.
     if ehdr[4] != 2 || ehdr[5] != 1 {
-        return Err(bad(format!(
-            "{} is not 64-bit little-endian ELF",
-            path.display()
-        )));
+        return Err(bad(format!("{} is not 64-bit little-endian ELF", path.display())));
     }
 
     let e_shoff = u64le(&ehdr, 0x28);
@@ -196,10 +187,7 @@ fn read_section_headers(f: &mut File, path: &Path) -> io::Result<(Vec<u8>, usize
         )));
     }
     if e_shentsize != SHDR_LEN {
-        return Err(bad(format!(
-            "{} has {e_shentsize}-byte section headers, expected {SHDR_LEN}",
-            path.display()
-        )));
+        return Err(bad(format!("{} has {e_shentsize}-byte section headers, expected {SHDR_LEN}", path.display())));
     }
 
     // e_shnum == 0 with a section header table present means the real count did
@@ -213,9 +201,7 @@ fn read_section_headers(f: &mut File, path: &Path) -> io::Result<(Vec<u8>, usize
     let shdrs = read_at(
         f,
         e_shoff,
-        (e_shnum as usize)
-            .checked_mul(SHDR_LEN)
-            .ok_or_else(|| bad("section header table size overflows"))?,
+        (e_shnum as usize).checked_mul(SHDR_LEN).ok_or_else(|| bad("section header table size overflows"))?,
         "the section header table",
     )?;
     Ok((shdrs, e_shnum as usize))
@@ -239,19 +225,12 @@ fn read_dynsym(path: &Path) -> io::Result<(Imports, BTreeSet<String>, BTreeSet<S
             break;
         }
     }
-    let (sym_off, sym_size, strtab_idx, entsize) = found.ok_or_else(|| {
-        bad(format!(
-            "{} has section headers but no SHT_DYNSYM among them",
-            path.display()
-        ))
-    })?;
+    let (sym_off, sym_size, strtab_idx, entsize) =
+        found.ok_or_else(|| bad(format!("{} has section headers but no SHT_DYNSYM among them", path.display())))?;
 
     let entsize = if entsize == 0 { SYM_LEN as u64 } else { entsize };
     if entsize != SYM_LEN as u64 {
-        return Err(bad(format!(
-            "{} has {entsize}-byte .dynsym entries, expected {SYM_LEN}",
-            path.display()
-        )));
+        return Err(bad(format!("{} has {entsize}-byte .dynsym entries, expected {SYM_LEN}", path.display())));
     }
     if strtab_idx as u64 >= e_shnum {
         return Err(bad(format!(
@@ -277,11 +256,7 @@ fn read_dynsym(path: &Path) -> io::Result<(Imports, BTreeSet<String>, BTreeSet<S
         if name_off == 0 || name_off >= strtab.len() {
             continue;
         }
-        let end = strtab[name_off..]
-            .iter()
-            .position(|&c| c == 0)
-            .map(|n| name_off + n)
-            .unwrap_or(strtab.len());
+        let end = strtab[name_off..].iter().position(|&c| c == 0).map(|n| name_off + n).unwrap_or(strtab.len());
         if end == name_off {
             continue;
         }
@@ -295,11 +270,7 @@ fn read_dynsym(path: &Path) -> io::Result<(Imports, BTreeSet<String>, BTreeSet<S
         if matches!(chunk[0x04] & 0xf, STT_OBJECT | STT_COMMON | STT_TLS) {
             data.insert(name.to_string());
         }
-        let binding = if chunk[0x04] >> 4 == STB_WEAK {
-            Binding::Weak
-        } else {
-            Binding::Strong
-        };
+        let binding = if chunk[0x04] >> 4 == STB_WEAK { Binding::Weak } else { Binding::Strong };
         // One name can appear more than once across the objects in a directory,
         // and strong wins: if anything requires it, it is required.
         match out.entry(name.to_string()) {
@@ -338,9 +309,7 @@ pub fn undefined_symbols_in_dir(dir: &Path) -> (Imports, Vec<(String, String)>) 
         .map(|e| e.path())
         .filter(|p| {
             p.is_file()
-                && p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.ends_with(".so") || n.contains(".so."))
+                && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(".so") || n.contains(".so."))
         })
         .collect();
     paths.sort();
@@ -378,9 +347,7 @@ pub fn defined_symbols_in_dir(dir: &Path) -> BTreeSet<String> {
         .map(|e| e.path())
         .filter(|p| {
             p.is_file()
-                && p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.ends_with(".so") || n.contains(".so."))
+                && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(".so") || n.contains(".so."))
         })
         .filter_map(|p| defined_symbols(&p).ok())
         .flatten()
@@ -489,10 +456,7 @@ mod tests {
         let (_d, path, wanted) = synthetic("und", false);
         let got = undefined_symbols(&path).expect("parses");
         assert_eq!(got.get(wanted), Some(&Binding::Strong), "{got:?}");
-        assert!(
-            !got.contains_key("defined"),
-            "a defined symbol is not an import: {got:?}"
-        );
+        assert!(!got.contains_key("defined"), "a defined symbol is not an import: {got:?}");
         assert_eq!(got.len(), 2, "the null entry must not be counted: {got:?}");
     }
 
@@ -521,10 +485,7 @@ mod tests {
     fn a_stripped_object_is_an_error_rather_than_an_empty_set() {
         let (_d, path, _) = synthetic("stripped", true);
         let err = undefined_symbols(&path).expect_err("must not succeed");
-        assert!(
-            err.to_string().contains("no section headers"),
-            "unhelpful error: {err}"
-        );
+        assert!(err.to_string().contains("no section headers"), "unhelpful error: {err}");
     }
 
     #[test]

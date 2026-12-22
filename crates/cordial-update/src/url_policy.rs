@@ -103,19 +103,17 @@ impl std::fmt::Display for Rejected {
             Rejected::Unparseable { url } => {
                 write!(f, "the provider offered something that is not a URL: {url}")
             }
-            Rejected::NotHttps { url, scheme } => write!(
-                f,
-                "the provider offered a {scheme} URL and Cordial only fetches over https: {url}"
-            ),
+            Rejected::NotHttps { url, scheme } => {
+                write!(f, "the provider offered a {scheme} URL and Cordial only fetches over https: {url}")
+            }
             Rejected::HostNotAllowed { url, host } => write!(
                 f,
                 "the provider tried to send Cordial to {host}, which is not a host it downloads \
                  from: {url}"
             ),
-            Rejected::UnexpectedPort { url, port } => write!(
-                f,
-                "the provider named port {port} rather than 443, so Cordial did not connect: {url}"
-            ),
+            Rejected::UnexpectedPort { url, port } => {
+                write!(f, "the provider named port {port} rather than 443, so Cordial did not connect: {url}")
+            }
             Rejected::CarriesCredentials { url } => write!(
                 f,
                 "the provider offered a URL carrying credentials in it, which Cordial refuses \
@@ -187,8 +185,7 @@ pub fn check(url: &str, allowed: &Allowed) -> Result<String, Rejected> {
         });
     }
 
-    let authority =
-        uri.authority().ok_or_else(|| Rejected::Unparseable { url: url.to_string() })?;
+    let authority = uri.authority().ok_or_else(|| Rejected::Unparseable { url: url.to_string() })?;
     if authority.as_str().contains('@') {
         return Err(Rejected::CarriesCredentials { url: url.to_string() });
     }
@@ -214,13 +211,9 @@ pub fn check(url: &str, allowed: &Allowed) -> Result<String, Rejected> {
 /// left the other silently different the next time somebody needed a host
 /// pulled out of a URL.
 pub fn host_of(url: &str) -> Result<String, Unreachable> {
-    url.parse::<Uri>()
-        .ok()
-        .and_then(|u| u.host().map(|h| h.to_ascii_lowercase()))
-        .ok_or_else(|| Unreachable::Malformed {
-            url: url.to_string(),
-            why: "this is not a URL with a host in it".into(),
-        })
+    url.parse::<Uri>().ok().and_then(|u| u.host().map(|h| h.to_ascii_lowercase())).ok_or_else(|| {
+        Unreachable::Malformed { url: url.to_string(), why: "this is not a URL with a host in it".into() }
+    })
 }
 
 /// The client used for everything in this module.
@@ -265,9 +258,8 @@ pub fn walk(
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
-        let response = request
-            .call()
-            .map_err(|e| Unreachable::Transport { url: current.clone(), why: e.to_string() })?;
+        let response =
+            request.call().map_err(|e| Unreachable::Transport { url: current.clone(), why: e.to_string() })?;
 
         let status = response.status().as_u16();
         if !matches!(status, 301 | 302 | 303 | 307 | 308) {
@@ -311,8 +303,7 @@ fn resolve_redirect(current: &str, target: String) -> Result<String, Rejected> {
         // above this call in `walk`, so this can only fail if a URL stops
         // being one between those two parses -- not reachable in practice,
         // and `Unparseable` is the honest name for it if it ever is.
-        let base: Uri =
-            current.parse().map_err(|_| Rejected::Unparseable { url: current.to_string() })?;
+        let base: Uri = current.parse().map_err(|_| Rejected::Unparseable { url: current.to_string() })?;
         Ok(format!("https://{}/{rest}", base.authority().map(|a| a.as_str()).unwrap_or_default()))
     } else if let Some((scheme, _)) = target.split_once("://") {
         // An absolute URL naming some other scheme -- `http://`, most often a
@@ -336,9 +327,7 @@ mod tests {
     }
 
     fn downloads() -> Allowed {
-        Allowed::any_of(
-            ["pureapk.com", "apkpure.com", "winudf.com"].map(String::from),
-        )
+        Allowed::any_of(["pureapk.com", "apkpure.com", "winudf.com"].map(String::from))
     }
 
     /// The two lists are not the same list, and the metadata one is much
@@ -354,10 +343,7 @@ mod tests {
         ));
         // The list is exact, so even a subdomain of the metadata host is not a
         // second metadata host.
-        assert!(matches!(
-            check("https://cdn.api.pureapk.com/x", &metadata()),
-            Err(Rejected::HostNotAllowed { .. })
-        ));
+        assert!(matches!(check("https://cdn.api.pureapk.com/x", &metadata()), Err(Rejected::HostNotAllowed { .. })));
     }
 
     #[test]
@@ -398,10 +384,7 @@ mod tests {
 
     #[test]
     fn plain_http_and_odd_ports_are_refused_separately() {
-        assert!(matches!(
-            check("http://api.pureapk.com/x", &metadata()),
-            Err(Rejected::NotHttps { .. })
-        ));
+        assert!(matches!(check("http://api.pureapk.com/x", &metadata()), Err(Rejected::NotHttps { .. })));
         assert!(matches!(
             check("https://api.pureapk.com:8443/x", &metadata()),
             Err(Rejected::UnexpectedPort { port: 8443, .. })
@@ -424,10 +407,7 @@ mod tests {
         let mine = Allowed::any_of(["mirror.example".to_string()]);
         assert!(check("https://mirror.example/x.apk", &mine).is_ok());
         assert!(check("https://cdn.mirror.example/x.apk", &mine).is_ok());
-        assert!(matches!(
-            check("https://apkpure.com/x.apk", &mine),
-            Err(Rejected::HostNotAllowed { .. })
-        ));
+        assert!(matches!(check("https://apkpure.com/x.apk", &mine), Err(Rejected::HostNotAllowed { .. })));
     }
 
     #[test]
@@ -444,8 +424,7 @@ mod tests {
     /// say that rather than call an absolute URL relative.
     #[test]
     fn an_absolute_non_https_redirect_target_is_refused_for_its_scheme_not_as_relative() {
-        let e = resolve_redirect("https://good.example/start", "http://evil.example/x.apk".into())
-            .unwrap_err();
+        let e = resolve_redirect("https://good.example/start", "http://evil.example/x.apk".into()).unwrap_err();
         assert!(
             matches!(e, Rejected::NotHttps { ref scheme, .. } if scheme == "http"),
             "an absolute http:// target must be refused for its scheme, not called relative: {e:?}"
@@ -458,8 +437,7 @@ mod tests {
     #[test]
     fn an_absolute_https_target_is_followed_as_is() {
         assert_eq!(
-            resolve_redirect("https://good.example/start", "https://good.example/next".into())
-                .unwrap(),
+            resolve_redirect("https://good.example/start", "https://good.example/next".into()).unwrap(),
             "https://good.example/next"
         );
     }
@@ -469,10 +447,7 @@ mod tests {
     /// scheme is classified.
     #[test]
     fn an_origin_relative_target_resolves_against_its_hop() {
-        assert_eq!(
-            resolve_redirect("https://good.example/a/b", "/c/d".into()).unwrap(),
-            "https://good.example/c/d"
-        );
+        assert_eq!(resolve_redirect("https://good.example/a/b", "/c/d".into()).unwrap(), "https://good.example/c/d");
     }
 
     /// The residual bucket is still reachable: a target with no scheme and no
@@ -481,8 +456,7 @@ mod tests {
     /// exists for once the absolute-but-wrong-scheme case has its own name.
     #[test]
     fn a_target_with_no_scheme_and_no_leading_slash_is_still_relative() {
-        let e = resolve_redirect("https://good.example/start", "updates/latest.json".into())
-            .unwrap_err();
+        let e = resolve_redirect("https://good.example/start", "updates/latest.json".into()).unwrap_err();
         assert!(matches!(e, Rejected::RelativeRedirect { .. }), "{e:?}");
     }
 }

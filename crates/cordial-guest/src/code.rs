@@ -34,7 +34,7 @@ use std::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use crate::jit::{invalidate_everywhere, Fault};
+use crate::jit::{gettid, invalidate_everywhere, Fault};
 
 const PROT_WRITE: u64 = 2;
 const PROT_EXEC: u64 = 4;
@@ -58,7 +58,6 @@ extern "C" {
     #[link_name = "madvise"]
     fn host_madvise(a: *mut c_void, len: usize, advice: c_int) -> c_int;
     fn __errno_location() -> *mut c_int;
-    fn gettid() -> i32;
 }
 
 fn errno() -> c_int {
@@ -88,10 +87,7 @@ fn page_end(a: u64, len: u64) -> u64 {
 
 /// The parts of `[a, end)` the guest has made executable.
 fn overlaps(map: &BTreeMap<u64, u64>, a: u64, end: u64) -> Vec<(u64, u64)> {
-    map.range(..end)
-        .filter(|&(_, &e)| e > a)
-        .map(|(&s, &e)| (s.max(a), e.min(end)))
-        .collect()
+    map.range(..end).filter(|&(_, &e)| e > a).map(|(&s, &e)| (s.max(a), e.min(end))).collect()
 }
 
 fn remove(map: &mut BTreeMap<u64, u64>, a: u64, end: u64) {
@@ -121,30 +117,36 @@ fn add(map: &mut BTreeMap<u64, u64>, mut a: u64, mut end: u64) {
 fn invalidate(name: &str, hit: &[(u64, u64)]) -> Result<(), Fault> {
     let done = invalidate_everywhere(hit).map_err(|why| Fault::Unsupported { thunk: name.into(), why })?;
     if trace() && !hit.is_empty() {
-        // SAFETY: plain libc call.
-        let tid = unsafe { gettid() };
-        eprintln!("[exec] {tid} {name}: dropped {hit:x?} in {} Jits, waited {:?} for {} running",
-                  done.jits, done.waited, done.running);
+        let tid = gettid();
+        eprintln!(
+            "[exec] {tid} {name}: dropped {hit:x?} in {} Jits, waited {:?} for {} running",
+            done.jits, done.waited, done.running
+        );
     }
     Ok(())
 }
 
 fn log(site: u64, what: std::fmt::Arguments) {
-    // SAFETY: plain libc call.
-    let tid = unsafe { gettid() };
+    let tid = gettid();
     eprintln!("[exec] {tid} {what} from {site:#x}");
 }
 
 /// `mmap`, for the libc import and the raw `svc #0` path: the value, or the
 /// errno. `site` is the guest address it was called from, for the trace.
-pub fn mmap(a: u64, len: u64, prot: u64, flags: u64, fd: u64, off: u64, site: u64)
-            -> Result<Result<u64, c_int>, Fault> {
+pub fn mmap(
+    a: u64,
+    len: u64,
+    prot: u64,
+    flags: u64,
+    fd: u64,
+    off: u64,
+    site: u64,
+) -> Result<Result<u64, c_int>, Fault> {
     let prot = prot as u32 as u64;
     let mut exec = EXEC.lock().unwrap();
     // SAFETY: the guest's own mapping request.
     let p = unsafe {
-        host_mmap(a as *mut c_void, len as usize, (prot & !PROT_EXEC) as c_int, flags as c_int,
-                  fd as c_int, off as i64)
+        host_mmap(a as *mut c_void, len as usize, (prot & !PROT_EXEC) as c_int, flags as c_int, fd as c_int, off as i64)
     } as u64;
     let failed = p == u64::MAX;
     let err = errno();
@@ -152,10 +154,16 @@ pub fn mmap(a: u64, len: u64, prot: u64, flags: u64, fd: u64, off: u64, site: u6
     // already have unmapped it.
     let replaced = if flags & MAP_FIXED != 0 { overlaps(&exec, a, page_end(a, len)) } else { Vec::new() };
     if trace() && (prot & PROT_EXEC != 0 || !replaced.is_empty()) {
-        log(site, format_args!("mmap {a:#x} len {len:#x} {} flags {flags:#x} fd {} -> {}{}",
-                               prot_str(prot), fd as i32,
-                               if failed { format!("errno {err}") } else { format!("{p:#x}") },
-                               if replaced.is_empty() { String::new() } else { format!(", replacing executable {replaced:x?}") }));
+        log(
+            site,
+            format_args!(
+                "mmap {a:#x} len {len:#x} {} flags {flags:#x} fd {} -> {}{}",
+                prot_str(prot),
+                fd as i32,
+                if failed { format!("errno {err}") } else { format!("{p:#x}") },
+                if replaced.is_empty() { String::new() } else { format!(", replacing executable {replaced:x?}") }
+            ),
+        );
     }
     if failed {
         invalidate("mmap", &replaced)?;
@@ -204,8 +212,14 @@ pub fn mprotect(a: u64, len: u64, prot: u64, site: u64) -> Result<Result<u64, c_
     let end = page_end(a, len);
     let was = overlaps(&exec, a, end);
     if trace() && (prot & PROT_EXEC != 0 || !was.is_empty()) {
-        log(site, format_args!("mprotect {a:#x} len {len:#x} {} -> {r}{}", prot_str(prot),
-                               if was.is_empty() { String::new() } else { format!(", was executable {was:x?}") }));
+        log(
+            site,
+            format_args!(
+                "mprotect {a:#x} len {len:#x} {} -> {r}{}",
+                prot_str(prot),
+                if was.is_empty() { String::new() } else { format!(", was executable {was:x?}") }
+            ),
+        );
     }
     // Executable to executable and never writable is the one change that
     // cannot alter what is there or whether it may run.
@@ -251,8 +265,7 @@ static ICACHE_SEEN: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn on_icache(op: u32, va: u64) {
     if trace() && !ICACHE_SEEN.swap(true, Ordering::Relaxed) {
-        // SAFETY: plain libc call.
-        let tid = unsafe { gettid() };
+        let tid = gettid();
         eprintln!("[exec] {tid} first instruction cache operation: op {op} va {va:#x}");
     }
 }

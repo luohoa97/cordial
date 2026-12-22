@@ -166,7 +166,12 @@ fn pthread_create_guest() -> Handler {
             thread_attrs(c.x(1) as *const c_void, ha)
         };
         if trace_threads() {
-            eprintln!("[guest] pthread_create start {:#x} arg {:#x} attr {:#x}: stack {stack:?}", c.x(2), c.x(3), c.x(1));
+            eprintln!(
+                "[guest] pthread_create start {:#x} arg {:#x} attr {:#x}: stack {stack:?}",
+                c.x(2),
+                c.x(3),
+                c.x(1)
+            );
         }
         let s = Box::into_raw(Box::new(Start { rt: c.runtime().clone(), pc: c.x(2), arg: c.x(3), stack }));
         // glibc writes the new pthread_t through the guest's own pointer
@@ -249,8 +254,10 @@ fn announce(sig: u64, handler: u64) {
         let mut s = SAID.lock().unwrap();
         if *s & (1 << sig) == 0 {
             *s |= 1 << sig;
-            eprintln!("[guest] signal {sig}: guest handler {handler:#x} recorded; delivery to guest handlers \
-                       is not built, so it never runs (design §4)");
+            eprintln!(
+                "[guest] signal {sig}: guest handler {handler:#x} recorded; delivery to guest handlers \
+                       is not built, so it never runs (design §4)"
+            );
         }
     }
 }
@@ -531,9 +538,15 @@ fn alooper_add_fd(native: usize) -> Handler {
             match m.get(&cb) {
                 Some(&e) => e as u64,
                 None => {
-                    let e = cordial_guest::host_entry(c.runtime(), "ALooper callback", cb,
-                                                      vec![Ty::I32, Ty::I32, Ty::Ptr], Ret::Int(Ty::I32), None)
-                        .map_err(|why| Fault::Unsupported { thunk: "ALooper_addFd".into(), why })?;
+                    let e = cordial_guest::host_entry(
+                        c.runtime(),
+                        "ALooper callback",
+                        cb,
+                        vec![Ty::I32, Ty::I32, Ty::Ptr],
+                        Ret::Int(Ty::I32),
+                        None,
+                    )
+                    .map_err(|why| Fault::Unsupported { thunk: "ALooper_addFd".into(), why })?;
                     m.insert(cb, e as usize);
                     e as u64
                 }
@@ -543,8 +556,12 @@ fn alooper_add_fd(native: usize) -> Handler {
         // SAFETY: Cordial's ALooper_addFd, with the guest's own arguments and
         // a host-callable callback.
         let out = unsafe {
-            cordial_guest::invoke("ALooper_addFd", native as *const c_void,
-                                  &[Ty::Ptr, Ty::I32, Ty::I32, Ty::I32, Ty::Ptr, Ty::Ptr], &vals)
+            cordial_guest::invoke(
+                "ALooper_addFd",
+                native as *const c_void,
+                &[Ty::Ptr, Ty::I32, Ty::I32, Ty::I32, Ty::Ptr, Ty::Ptr],
+                &vals,
+            )
         }?;
         c.set_x(0, out.rax as u32 as u64);
         Ok(())
@@ -604,13 +621,21 @@ fn sendto_chk() -> Handler {
     Box::new(|c| {
         count("__sendto_chk");
         if c.x(2) > c.x(3) {
-            return Err(fortify_fatal("sendto", &format!("prevented {}-byte read from {}-byte buffer",
-                                                          c.x(2), c.x(3))));
+            return Err(fortify_fatal(
+                "sendto",
+                &format!("prevented {}-byte read from {}-byte buffer", c.x(2), c.x(3)),
+            ));
         }
         // SAFETY: plain libc call with the guest's buffer and address.
         let r = unsafe {
-            sendto(c.x(0) as c_int, c.x(1) as *const c_void, c.x(2) as usize, c.x(4) as c_int,
-                   c.x(5) as *const c_void, c.x(6) as u32)
+            sendto(
+                c.x(0) as c_int,
+                c.x(1) as *const c_void,
+                c.x(2) as usize,
+                c.x(4) as c_int,
+                c.x(5) as *const c_void,
+                c.x(6) as u32,
+            )
         };
         c.set_x(0, r as u64);
         Ok(())
@@ -627,10 +652,19 @@ fn ioctl() -> Handler {
         fn ioctl(fd: c_int, req: u64, ...) -> c_int;
     }
     const SHARED: &[(u64, &str)] = &[
-        (0x5421, "FIONBIO"), (0x541b, "FIONREAD"), (0x5451, "FIOCLEX"), (0x5450, "FIONCLEX"),
-        (0x5413, "TIOCGWINSZ"), (0x8912, "SIOCGIFCONF"), (0x8913, "SIOCGIFFLAGS"),
-        (0x8915, "SIOCGIFADDR"), (0x8919, "SIOCGIFBRDADDR"), (0x891b, "SIOCGIFNETMASK"),
-        (0x8921, "SIOCGIFMTU"), (0x8927, "SIOCGIFHWADDR"), (0x8933, "SIOCGIFINDEX"),
+        (0x5421, "FIONBIO"),
+        (0x541b, "FIONREAD"),
+        (0x5451, "FIOCLEX"),
+        (0x5450, "FIONCLEX"),
+        (0x5413, "TIOCGWINSZ"),
+        (0x8912, "SIOCGIFCONF"),
+        (0x8913, "SIOCGIFFLAGS"),
+        (0x8915, "SIOCGIFADDR"),
+        (0x8919, "SIOCGIFBRDADDR"),
+        (0x891b, "SIOCGIFNETMASK"),
+        (0x8921, "SIOCGIFMTU"),
+        (0x8927, "SIOCGIFHWADDR"),
+        (0x8933, "SIOCGIFINDEX"),
         (0x8910, "SIOCGIFNAME"),
     ];
     Box::new(|c| {
@@ -655,19 +689,19 @@ fn ioctl() -> Handler {
 fn eai_to_bionic(r: c_int) -> c_int {
     match r {
         0 => 0,
-        -1 => 3,    // BADFLAGS
-        -2 => 8,    // NONAME
-        -3 => 2,    // AGAIN
-        -4 => 4,    // FAIL
-        -5 => 7,    // NODATA
-        -6 => 5,    // FAMILY
-        -7 => 10,   // SOCKTYPE
-        -8 => 9,    // SERVICE
-        -9 => 1,    // ADDRFAMILY
-        -10 => 6,   // MEMORY
-        -11 => 11,  // SYSTEM
-        -12 => 14,  // OVERFLOW
-        _ => 4,     // FAIL: a code bionic has no name for
+        -1 => 3,   // BADFLAGS
+        -2 => 8,   // NONAME
+        -3 => 2,   // AGAIN
+        -4 => 4,   // FAIL
+        -5 => 7,   // NODATA
+        -6 => 5,   // FAMILY
+        -7 => 10,  // SOCKTYPE
+        -8 => 9,   // SERVICE
+        -9 => 1,   // ADDRFAMILY
+        -10 => 6,  // MEMORY
+        -11 => 11, // SYSTEM
+        -12 => 14, // OVERFLOW
+        _ => 4,    // FAIL: a code bionic has no name for
     }
 }
 
@@ -678,8 +712,15 @@ fn eai_to_bionic(r: c_int) -> c_int {
 /// A flag bionic does not define fails with EAI_BADFLAGS, as bionic's does.
 fn getnameinfo() -> Handler {
     extern "C" {
-        fn getnameinfo(sa: *const c_void, salen: u32, host: *mut u8, hl: u32, serv: *mut u8, sl: u32,
-                       flags: c_int) -> c_int;
+        fn getnameinfo(
+            sa: *const c_void,
+            salen: u32,
+            host: *mut u8,
+            hl: u32,
+            serv: *mut u8,
+            sl: u32,
+            flags: c_int,
+        ) -> c_int;
     }
     Box::new(|c| {
         count("getnameinfo");
@@ -692,8 +733,15 @@ fn getnameinfo() -> Handler {
         let host_flags = map.iter().filter(|(b, _)| f & b != 0).fold(0, |a, (_, h)| a | h);
         // SAFETY: the guest's sockaddr and buffers, with its lengths.
         let r = unsafe {
-            getnameinfo(c.x(0) as *const c_void, c.x(1) as u32, c.x(2) as *mut u8, c.x(3) as u32,
-                        c.x(4) as *mut u8, c.x(5) as u32, host_flags)
+            getnameinfo(
+                c.x(0) as *const c_void,
+                c.x(1) as u32,
+                c.x(2) as *mut u8,
+                c.x(3) as u32,
+                c.x(4) as *mut u8,
+                c.x(5) as u32,
+                host_flags,
+            )
         };
         c.set_x(0, eai_to_bionic(r) as u32 as u64);
         Ok(())
@@ -765,38 +813,94 @@ fn strerror_r() -> Handler {
 // what a kernel says of a call it does not implement, named once on stderr so
 // the gap is visible.
 const SYSCALLS: &[(u64, u64, &str)] = &[
-    (17, 79, "getcwd"), (23, 32, "dup"), (43, 137, "statfs"), (44, 138, "fstatfs"), (24, 292, "dup3"), (29, 16, "ioctl_unused"),
-    (57, 3, "close"), (59, 293, "pipe2"), (62, 8, "lseek"), (63, 0, "read"), (64, 1, "write"),
-    (65, 19, "readv"), (66, 20, "writev"), (67, 17, "pread64"), (68, 18, "pwrite64"),
-    (82, 74, "fsync"), (83, 75, "fdatasync"), (98, 202, "futex"), (99, 273, "set_robust_list"),
-    (100, 274, "get_robust_list"), (101, 35, "nanosleep"), (113, 228, "clock_gettime"),
-    (114, 229, "clock_getres"), (115, 230, "clock_nanosleep"), (118, 142, "sched_setparam"),
-    (119, 144, "sched_setscheduler"), (120, 145, "sched_getscheduler"), (121, 143, "sched_getparam"),
-    (122, 203, "sched_setaffinity"), (123, 204, "sched_getaffinity"), (124, 24, "sched_yield"),
-    (125, 146, "sched_get_priority_max"), (126, 147, "sched_get_priority_min"), (130, 200, "tkill"),
-    (131, 234, "tgkill"), (140, 141, "setpriority"), (141, 140, "getpriority"),
-    (165, 98, "getrusage"), (168, 309, "getcpu"), (169, 96, "gettimeofday"), (172, 39, "getpid"),
-    (173, 110, "getppid"), (174, 102, "getuid"), (175, 107, "geteuid"), (176, 104, "getgid"),
-    (177, 108, "getegid"), (178, 186, "gettid"), (179, 99, "sysinfo"),
-    (228, 149, "mlock"), (229, 150, "munlock"), (241, 298, "perf_event_open"),
-    (270, 310, "process_vm_readv"), (271, 311, "process_vm_writev"), (278, 318, "getrandom"),
-    (279, 319, "memfd_create"), (283, 324, "membarrier"), (291, 332, "statx"), (293, 334, "rseq"),
+    (17, 79, "getcwd"),
+    (23, 32, "dup"),
+    (43, 137, "statfs"),
+    (44, 138, "fstatfs"),
+    (24, 292, "dup3"),
+    (29, 16, "ioctl_unused"),
+    (57, 3, "close"),
+    (59, 293, "pipe2"),
+    (62, 8, "lseek"),
+    (63, 0, "read"),
+    (64, 1, "write"),
+    (65, 19, "readv"),
+    (66, 20, "writev"),
+    (67, 17, "pread64"),
+    (68, 18, "pwrite64"),
+    (82, 74, "fsync"),
+    (83, 75, "fdatasync"),
+    (98, 202, "futex"),
+    (99, 273, "set_robust_list"),
+    (100, 274, "get_robust_list"),
+    (101, 35, "nanosleep"),
+    (113, 228, "clock_gettime"),
+    (114, 229, "clock_getres"),
+    (115, 230, "clock_nanosleep"),
+    (118, 142, "sched_setparam"),
+    (119, 144, "sched_setscheduler"),
+    (120, 145, "sched_getscheduler"),
+    (121, 143, "sched_getparam"),
+    (122, 203, "sched_setaffinity"),
+    (123, 204, "sched_getaffinity"),
+    (124, 24, "sched_yield"),
+    (125, 146, "sched_get_priority_max"),
+    (126, 147, "sched_get_priority_min"),
+    (130, 200, "tkill"),
+    (131, 234, "tgkill"),
+    (140, 141, "setpriority"),
+    (141, 140, "getpriority"),
+    (165, 98, "getrusage"),
+    (168, 309, "getcpu"),
+    (169, 96, "gettimeofday"),
+    (172, 39, "getpid"),
+    (173, 110, "getppid"),
+    (174, 102, "getuid"),
+    (175, 107, "geteuid"),
+    (176, 104, "getgid"),
+    (177, 108, "getegid"),
+    (178, 186, "gettid"),
+    (179, 99, "sysinfo"),
+    (228, 149, "mlock"),
+    (229, 150, "munlock"),
+    (241, 298, "perf_event_open"),
+    (270, 310, "process_vm_readv"),
+    (271, 311, "process_vm_writev"),
+    (278, 318, "getrandom"),
+    (279, 319, "memfd_create"),
+    (283, 324, "membarrier"),
+    (291, 332, "statx"),
+    (293, 334, "rseq"),
 ];
 
 /// Numbers answered here rather than passed through: those that change
 /// state the translator owns, and `openat`, whose flags are renumbered and
 /// whose paths go through Cordial's path layer.
 const OWN_ANSWER: &[(u64, &str)] = &[
-    (56, "openat"), (93, "exit"), (94, "exit_group"), (96, "set_tid_address"), (132, "sigaltstack"),
-    (134, "rt_sigaction"), (135, "rt_sigprocmask"), (139, "rt_sigreturn"), (215, "munmap"),
-    (220, "clone"), (222, "mmap"), (226, "mprotect"), (233, "madvise"), (435, "clone3"),
+    (56, "openat"),
+    (93, "exit"),
+    (94, "exit_group"),
+    (96, "set_tid_address"),
+    (132, "sigaltstack"),
+    (134, "rt_sigaction"),
+    (135, "rt_sigprocmask"),
+    (139, "rt_sigreturn"),
+    (215, "munmap"),
+    (220, "clone"),
+    (222, "mmap"),
+    (226, "mprotect"),
+    (233, "madvise"),
+    (435, "clone3"),
 ];
 
 const ENOSYS: i64 = 38;
 
 /// The arm64 name of a syscall number this module knows, for the log.
 fn syscall_name(nr: u64) -> &'static str {
-    SYSCALLS.iter().find(|e| e.0 == nr).map(|e| e.2)
+    SYSCALLS
+        .iter()
+        .find(|e| e.0 == nr)
+        .map(|e| e.2)
         .or_else(|| OWN_ANSWER.iter().find(|e| e.0 == nr).map(|e| e.1))
         .unwrap_or("?")
 }
@@ -841,8 +945,11 @@ pub(crate) fn arm64_syscall(nr: u64, a: [u64; 6], site: u64) -> Result<Option<i6
             // SAFETY: the guest's kernel-layout struct sigaction, when given.
             let b = (!act.is_null()).then(|| unsafe { act.read() }).map(|k| [k[1], k[0], k[3], k[2]]);
             let mut prev = [0u64; 4];
-            let r = guest_sigaction(a[0], b.as_ref().map_or(std::ptr::null(), |b| b as *const _),
-                                    if old.is_null() { std::ptr::null_mut() } else { &mut prev });
+            let r = guest_sigaction(
+                a[0],
+                b.as_ref().map_or(std::ptr::null(), |b| b as *const _),
+                if old.is_null() { std::ptr::null_mut() } else { &mut prev },
+            );
             if r.is_ok() && !old.is_null() {
                 // SAFETY: the guest's out-parameter, kernel layout.
                 unsafe { old.write([prev[1], prev[0], prev[3], prev[2]]) };
@@ -860,11 +967,14 @@ pub(crate) fn arm64_syscall(nr: u64, a: [u64; 6], site: u64) -> Result<Option<i6
             Some(0)
         }
         94 => return Err(Fault::Exit { function: "exit_group (svc #0)".into(), status: a[0] as i32 }),
-        93 | 139 => return Err(Fault::Unsupported {
-            thunk: format!("svc #0 {}", syscall_name(nr)),
-            why: "leaves the guest's frames without a return, which only pthread_exit and a delivered \
-                  signal can do here (design §4)".into(),
-        }),
+        93 | 139 => {
+            return Err(Fault::Unsupported {
+                thunk: format!("svc #0 {}", syscall_name(nr)),
+                why: "leaves the guest's frames without a return, which only pthread_exit and a delivered \
+                  signal can do here (design §4)"
+                    .into(),
+            })
+        }
         // A thread made by a raw clone would have no Jit to run it; the
         // guest's threads are pthread_create's. And the host thread's
         // clear-tid word is glibc's, not the guest's to move.
@@ -872,12 +982,11 @@ pub(crate) fn arm64_syscall(nr: u64, a: [u64; 6], site: u64) -> Result<Option<i6
             refuse(nr, &a, "creates or retargets a thread outside pthread_create");
             Some(-ENOSYS)
         }
-        _ => match SYSCALLS.iter().find(|e| e.0 == nr) {
+        _ => SYSCALLS.iter().find(|e| e.0 == nr).map(|&(_, host, _)| {
             // SAFETY: a call whose six arguments mean the same on both
             // kernels, by the table above.
-            Some(&(_, host, _)) => Some(unsafe { host_syscall(host, a) }),
-            None => None,
-        },
+            unsafe { host_syscall(host, a) }
+        }),
     })
 }
 
@@ -926,8 +1035,11 @@ pub fn raw_syscall() -> Handler {
             } else {
                 String::new()
             };
-            eprintln!("[guest] svc #0 at {pc:#x} on {tid}: nr {nr} ({}) x0..x5 (hex) {:x?}{path} -> {r}",
-                      syscall_name(nr), a);
+            eprintln!(
+                "[guest] svc #0 at {pc:#x} on {tid}: nr {nr} ({}) x0..x5 (hex) {:x?}{path} -> {r}",
+                syscall_name(nr),
+                a
+            );
         }
         c.set_x(0, r as u64);
         Ok(())
@@ -935,14 +1047,18 @@ pub fn raw_syscall() -> Handler {
 }
 
 /// The thunk for `name`, if this module has one.
-pub fn handler(name: &str, _rt: &Arc<Runtime>, native_of: &dyn Fn(&str) -> Option<usize>)
-    -> Option<(Handler, &'static str)>
-{
+pub fn handler(
+    name: &str,
+    _rt: &Arc<Runtime>,
+    native_of: &dyn Fn(&str) -> Option<usize>,
+) -> Option<(Handler, &'static str)> {
     use Ty::Ptr;
     let native = native_of(name);
     Some(match name {
-        "pthread_create" => (pthread_create_guest(),
-                             "a host thread entering the guest, attr's stack size, detach state and scheduling kept"),
+        "pthread_create" => (
+            pthread_create_guest(),
+            "a host thread entering the guest, attr's stack size, detach state and scheduling kept",
+        ),
         "pthread_exit" => (pthread_exit(), "leaves the guest frames, then runs the thread's destructors"),
         "pthread_getattr_np" => (pthread_getattr_np_guest(), "the host's, describing the guest stack"),
         "sigaction" => (sigaction(), "recorded virtually, never installed (design §4)"),
@@ -956,10 +1072,14 @@ pub fn handler(name: &str, _rt: &Arc<Runtime>, native_of: &dyn Fn(&str) -> Optio
         "epoll_ctl" => (epoll_ctl(), "the host's, epoll_event unpacked to arm64's 16 bytes"),
         "epoll_wait" => (epoll_wait(), "the host's, epoll_event unpacked to arm64's 16 bytes"),
         "ALooper_addFd" => (alooper_add_fd(native?), "Cordial's, the guest callback behind a host entry"),
-        "AAssetManager_fromJava" => (with_host_env("AAssetManager_fromJava", native?, &[Ptr, Ptr], Ret::Int(Ptr)),
-                                     "Cordial's, with the host JNIEnv"),
-        "ANativeWindow_fromSurface" => (with_host_env("ANativeWindow_fromSurface", native?, &[Ptr, Ptr],
-                                                      Ret::Int(Ptr)), "Cordial's, with the host JNIEnv"),
+        "AAssetManager_fromJava" => (
+            with_host_env("AAssetManager_fromJava", native?, &[Ptr, Ptr], Ret::Int(Ptr)),
+            "Cordial's, with the host JNIEnv",
+        ),
+        "ANativeWindow_fromSurface" => (
+            with_host_env("ANativeWindow_fromSurface", native?, &[Ptr, Ptr], Ret::Int(Ptr)),
+            "Cordial's, with the host JNIEnv",
+        ),
         "__FD_SET_chk" => (fd_chk("__FD_SET_chk", b's'), "bionic's FORTIFY check, then the bit"),
         "__FD_CLR_chk" => (fd_chk("__FD_CLR_chk", b'c'), "bionic's FORTIFY check, then the bit"),
         "__FD_ISSET_chk" => (fd_chk("__FD_ISSET_chk", b'i'), "bionic's FORTIFY check, then the bit"),
@@ -1000,12 +1120,15 @@ mod tests {
     fn pthread_create_honours_the_attr_stack_size_and_writes_the_handle_first() {
         let rt = rt();
         let create = stub(&rt, "pthread_create");
-        let start = rt.register("record", Box::new(|c| {
-            let (lo, hi) = cordial_guest::thread_guest_stack().unwrap();
-            SEEN_STACK.store(hi - lo, Ordering::SeqCst);
-            c.set_x(0, 0x5eed);
-            Ok(())
-        }));
+        let start = rt.register(
+            "record",
+            Box::new(|c| {
+                let (lo, hi) = cordial_guest::thread_guest_stack().unwrap();
+                SEEN_STACK.store(hi - lo, Ordering::SeqCst);
+                c.set_x(0, 0x5eed);
+                Ok(())
+            }),
+        );
         let mut attr = [0u64; 8];
         let mut handle = 0u64;
         // SAFETY: a glibc attr, as the guest's is on this host.
@@ -1016,8 +1139,13 @@ mod tests {
             }
             pthread_attr_setstacksize(attr.as_mut_ptr().cast(), 256 << 10);
         }
-        let r = cordial_guest::guest_call(&rt, create, &[&mut handle as *mut u64 as u64, attr.as_ptr() as u64, start, 0],
-                                          &[]).unwrap();
+        let r = cordial_guest::guest_call(
+            &rt,
+            create,
+            &[&mut handle as *mut u64 as u64, attr.as_ptr() as u64, start, 0],
+            &[],
+        )
+        .unwrap();
         assert_eq!(r.x0, 0);
         assert_ne!(handle, 0);
         let mut out = std::ptr::null_mut();
@@ -1034,7 +1162,8 @@ mod tests {
         let exit = stub(&rt, "pthread_exit");
         // The start routine is pthread_exit itself, entered with arg in x0.
         let mut handle = 0u64;
-        let r = cordial_guest::guest_call(&rt, create, &[&mut handle as *mut u64 as u64, 0, exit, 0xfeed], &[]).unwrap();
+        let r =
+            cordial_guest::guest_call(&rt, create, &[&mut handle as *mut u64 as u64, 0, exit, 0xfeed], &[]).unwrap();
         assert_eq!(r.x0, 0);
         let mut out = std::ptr::null_mut();
         // SAFETY: as above.
@@ -1104,14 +1233,24 @@ mod tests {
         sa[2..4].copy_from_slice(&80u16.to_be_bytes());
         sa[4..8].copy_from_slice(&[127, 0, 0, 1]);
         let (mut host, mut serv) = ([0u8; 64], [0u8; 16]);
-        let r = cordial_guest::guest_call(&rt, gni, &[sa.as_ptr() as u64, 16, host.as_mut_ptr() as u64, 64,
-                                                      serv.as_mut_ptr() as u64, 16, 2 | 8], &[]).unwrap();
+        let r = cordial_guest::guest_call(
+            &rt,
+            gni,
+            &[sa.as_ptr() as u64, 16, host.as_mut_ptr() as u64, 64, serv.as_mut_ptr() as u64, 16, 2 | 8],
+            &[],
+        )
+        .unwrap();
         assert_eq!(r.x0, 0);
         assert!(host.starts_with(b"127.0.0.1\0"));
         assert!(serv.starts_with(b"80\0"));
         // A flag bionic does not define is EAI_BADFLAGS, bionic's 3.
-        let r = cordial_guest::guest_call(&rt, gni, &[sa.as_ptr() as u64, 16, host.as_mut_ptr() as u64, 64,
-                                                      0, 0, 0x100], &[]).unwrap();
+        let r = cordial_guest::guest_call(
+            &rt,
+            gni,
+            &[sa.as_ptr() as u64, 16, host.as_mut_ptr() as u64, 64, 0, 0, 0x100],
+            &[],
+        )
+        .unwrap();
         assert_eq!(r.x0, 3);
     }
 

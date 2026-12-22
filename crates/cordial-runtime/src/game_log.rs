@@ -46,135 +46,11 @@
 
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-/// Something worth knowing that happened in a game.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Event {
-    /// A game was joined. Both ids come off the same line.
-    ///
-    /// `universe_id` is the one to resolve to a title -- Roblox's
-    /// `games?universeIds=` takes universes, not places -- and `place_id` is
-    /// the one a `roblox://` deep link uses. Neither is looked up here.
-    Joined { place_id: u64, universe_id: u64, user_id: u64 },
-    /// The server instance being joined, from the line before the join.
-    ///
-    /// `job_id` is what a `roblox://experiences/start?...&gameInstanceId=`
-    /// deep link needs to put somebody in *this* server rather than a fresh
-    /// one, which is how Bloxstrap's "Join server" button works -- a plain URL
-    /// button, not Discord's join-secret machinery. Adapted from Bloxstrap
-    /// (MIT, Bloxstrap Labs): the marker and the shape, not its implementation.
-    Joining { job_id: String, place_id: u64 },
-    /// The address the client is connected through, from the same join.
-    ///
-    /// Reported separately from [`Event::Joined`] because it arrives on its own
-    /// line a few milliseconds later, and because a consumer that wants the
-    /// join does not necessarily want the address.
-    Server { address: String, port: u16 },
-    /// The user left the game and went back to the app.
-    ///
-    /// `leaveUGCGameInternal`, not a disconnect. The log carries several
-    /// disconnects per session -- a websocket giving up, a teleport between
-    /// places, the peer going away -- and treating any of those as "left"
-    /// would close the client mid-teleport. This one fires when the engine
-    /// returns to its own home screen, twice in the capture and both times
-    /// after the user actually left.
-    Left,
-    /// A `[BloxstrapRPC]` line, handed on verbatim for
-    /// [`crate::bloxstrap_rpc::parse_line`] to decode.
-    ///
-    /// Passed through rather than parsed here so that this module stays "what
-    /// the log said" and the protocol stays in the module that documents it.
-    Rpc(String),
-    /// The engine's settings reloader ran and applied Roblox's settings document.
-    ///
-    /// Not about a game at all, and here because this is the one place that
-    /// already tails the engine's log. It is what `flag_reapply` waits for: the
-    /// refresh reverts every `DF*` override, so the overrides go back in
-    /// straight after it. The line is the last of the refresh, written after
-    /// the flag cache is, and has been in every log that ran past two minutes
-    /// at about 120, 241 and 362 seconds.
-    ///
-    /// `Could not fetch settings` means the fetch failed, which reverts nothing
-    /// and is deliberately not this event. The `Skipping flag cache write`
-    /// wording was found in a contributor's log (pull request 73).
-    SettingsRefreshed,
-}
-
-/// One log line, or `None` if it is not one of the four.
-///
-/// Pure, and the whole of the format knowledge. Every field is found by name
-/// rather than by position: the join line has eight comma-separated fields
-/// today and a build that adds a ninth must not shift the meaning of the ones
-/// before it.
-pub fn parse_line(line: &str) -> Option<Event> {
-    if line.contains(crate::bloxstrap_rpc::MARKER) {
-        return Some(Event::Rpc(line.to_owned()));
-    }
-    if line.contains("[FLog::SingleSurfaceApp] leaveUGCGameInternal") {
-        return Some(Event::Left);
-    }
-    // Two wordings of the end of a refresh: `finished flag fetch`, seen in every
-    // log that ran past two minutes, and `Skipping flag cache write: ...`, which
-    // a contributor's log shows in its place in a session on another channel.
-    // The failed fetch (`Could not fetch settings`) and the rollout-time line
-    // after it apply no document and revert nothing, so they are not events.
-    if line.contains("[FLog::DynamicFastVariableReloader]")
-        && (line.contains("finished flag fetch") || line.contains("Skipping flag cache write"))
-    {
-        return Some(Event::SettingsRefreshed);
-    }
-    if line.contains("[FLog::GameJoinLoadTime]") && line.contains("game_join_loadtime") {
-        // All three or none. A join with one id and not the others is a line
-        // this parser does not understand, and reporting part of it would put
-        // a zero in front of somebody as though it were a place or a person.
-        let place_id = field_u64(line, "placeid:")?;
-        let universe_id = field_u64(line, "universeid:")?;
-        let user_id = field_u64(line, "userid:")?;
-        return Some(Event::Joined { place_id, universe_id, user_id });
-    }
-    // `! Joining game '<jobid>' place <placeid> at <address>`. The job id is
-    // the only place the server instance is named, and without it a "Join
-    // server" button can only start a *new* server, which is not joining.
-    if line.contains("! Joining game '") {
-        let job_id = field_after(line, "! Joining game '", &['\''])?.to_owned();
-        // A job id is a UUID. Checked rather than trusted because it goes into
-        // a URL handed to another program: 36 characters of hex and dashes is
-        // the same shape Bloxstrap's own pattern requires, and anything else
-        // means this line is not what it looks like.
-        if job_id.len() != 36 || !job_id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
-            return None;
-        }
-        let place_id = field_u64(line, "' place ")?;
-        return Some(Event::Joining { job_id, place_id });
-    }
-    if line.contains("[FLog::Network] UDMUX Address") {
-        // The UDMUX address, not the "RCC Server Address" later on the same
-        // line -- that one is 10.60.2.168 in the capture, a private address on
-        // Roblox's own network that means nothing outside it.
-        let address = field_after(line, "UDMUX Address = ", &[',', ' ', '|'])?;
-        let rest = line.split_once("UDMUX Address")?.1;
-        let port = field_after(rest, "Port = ", &[',', ' ', '|'])?.parse().ok()?;
-        return Some(Event::Server { address: address.to_owned(), port });
-    }
-    None
-}
-
-/// The digits following `key`, stopping at the first non-digit.
-fn field_u64(line: &str, key: &str) -> Option<u64> {
-    let rest = line.split_once(key)?.1;
-    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-    digits.parse().ok()
-}
-
-/// The text following `key`, up to any of `stop`.
-fn field_after<'a>(line: &'a str, key: &str, stop: &[char]) -> Option<&'a str> {
-    let rest = line.split_once(key)?.1;
-    let end = rest.find(|c| stop.contains(&c)).unwrap_or(rest.len());
-    let value = &rest[..end];
-    (!value.is_empty()).then_some(value)
-}
+pub use cordial_runtime_core::game_log::{parse_line, Event};
 
 /// How often the directory is re-scanned for a newer log file.
 ///
@@ -352,9 +228,7 @@ fn close_on_leave() -> bool {
 fn close_on_leave_cell() -> &'static std::sync::atomic::AtomicBool {
     static ON: OnceLock<std::sync::atomic::AtomicBool> = OnceLock::new();
     ON.get_or_init(|| {
-        std::sync::atomic::AtomicBool::new(close_on_leave_for(
-            std::env::var("CORDIAL_CLOSE_ON_LEAVE").ok().as_deref(),
-        ))
+        std::sync::atomic::AtomicBool::new(close_on_leave_for(std::env::var("CORDIAL_CLOSE_ON_LEAVE").ok().as_deref()))
     })
 }
 
@@ -384,8 +258,7 @@ fn close_on_leave_for(v: Option<&str>) -> bool {
 ///
 /// One per process because there is one engine in it. Reset when the user
 /// leaves, so a presence from the last experience does not outlive it.
-static PRESENCE: Mutex<crate::bloxstrap_rpc::Presence> =
-    Mutex::new(crate::bloxstrap_rpc::Presence::new());
+static PRESENCE: Mutex<crate::bloxstrap_rpc::Presence> = Mutex::new(crate::bloxstrap_rpc::Presence::new());
 
 /// What the client is doing, as the log has revealed it so far.
 ///
@@ -395,15 +268,14 @@ static PRESENCE: Mutex<crate::bloxstrap_rpc::Presence> =
 /// core events are published from the same updates that write this, so the
 /// snapshot and the stream are one thing seen twice rather than two things
 /// that can disagree.
-static STATE: Mutex<cordial_plugins::state::SessionState> =
-    Mutex::new(cordial_plugins::state::SessionState {
-        place_id: None,
-        universe_id: None,
-        job_id: None,
-        server_address: None,
-        user_id: None,
-        joined_at: None,
-    });
+static STATE: Mutex<cordial_plugins::state::SessionState> = Mutex::new(cordial_plugins::state::SessionState {
+    place_id: None,
+    universe_id: None,
+    job_id: None,
+    server_address: None,
+    user_id: None,
+    joined_at: None,
+});
 
 /// A copy of the session state, for `state.get`.
 pub fn session_state() -> cordial_plugins::state::SessionState {
@@ -411,10 +283,7 @@ pub fn session_state() -> cordial_plugins::state::SessionState {
 }
 
 fn now_secs() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 /// The presence payload plus what the buttons need.
@@ -447,15 +316,12 @@ fn resolve_game_in_background(universe_id: u64) {
     std::thread::spawn(move || {
         let details = crate::roblox_api::resolve_game(universe_id);
         if let Some(d) = &details {
-            println!("[cordial] game: {} by {}", d.name, d.creator);
+            tracing::info!(target: "game", "{} by {}", d.name, d.creator);
         }
         *DEFAULTS.lock().unwrap_or_else(|e| e.into_inner()) = details;
         // The join already published a presence without any of this; this is
         // the second one, with the name and the icon filled in.
-        crate::plugin_host::publish_core(
-            cordial_plugins::core_events::GAME_PRESENCE,
-            presence_payload(),
-        );
+        crate::plugin_host::publish_core(cordial_plugins::core_events::GAME_PRESENCE, presence_payload());
     });
 }
 
@@ -492,8 +358,7 @@ fn presence_payload() -> serde_json::Value {
     if let Some(universe) = state.universe_id {
         // The icon is only a default: a game that set its own large image has
         // already written the key, and `or_insert_with` leaves it alone.
-        map.entry("large_image_key")
-            .or_insert_with(|| serde_json::json!(crate::roblox_api::universe_key(universe)));
+        map.entry("large_image_key").or_insert_with(|| serde_json::json!(crate::roblox_api::universe_key(universe)));
     }
     // **The small image is a Discord application asset, not a URL**, which is
     // what Bloxstrap does too -- its `SmallImageKey` is the literal string
@@ -514,6 +379,19 @@ fn presence_payload() -> serde_json::Value {
 }
 
 pub fn poll() {
+    // Pump ticks wake on every mouse event; checking logs more than 10x/s only
+    // adds repeated open/fstat syscalls with no benefit to presence latency.
+    const POLL_INTERVAL_MS: u64 = 100;
+    static LAST_POLL_MS: AtomicU64 = AtomicU64::new(0);
+    let now_ms = crate::android::looper::clock_ms().saturating_add(1);
+    let last = LAST_POLL_MS.load(Ordering::Relaxed);
+    if last != 0 && now_ms.saturating_sub(last) < POLL_INTERVAL_MS {
+        return;
+    }
+    if LAST_POLL_MS.compare_exchange(last, now_ms, Ordering::AcqRel, Ordering::Relaxed).is_err() {
+        return;
+    }
+
     static WATCHER: Mutex<Option<Watcher>> = Mutex::new(None);
     let mut guard = WATCHER.lock().unwrap_or_else(|e| e.into_inner());
     let watcher = guard.get_or_insert_with(|| Watcher::new(logs_dir()));
@@ -524,8 +402,9 @@ pub fn poll() {
             // which does the work off this thread; see `flag_reapply`.
             Event::SettingsRefreshed => crate::flag_reapply::note_engine_refresh(),
             Event::Joined { place_id, universe_id, user_id } => {
-                println!(
-                    "[cordial] game: joined place {place_id} (universe {universe_id}) as {user_id}"
+                tracing::info!(
+                    target: "game",
+                    "joined place {place_id} (universe {universe_id}) as {user_id}"
                 );
                 {
                     let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
@@ -549,14 +428,11 @@ pub fn poll() {
                 // so the snapshot it can ask for and the event it hears are one
                 // thing seen twice (ADR-055).
                 crate::control::game_joined(&session_state());
-                crate::plugin_host::publish_core(
-                    cordial_plugins::core_events::GAME_PRESENCE,
-                    presence_payload(),
-                );
+                crate::plugin_host::publish_core(cordial_plugins::core_events::GAME_PRESENCE, presence_payload());
                 resolve_game_in_background(universe_id);
             }
             Event::Joining { job_id, place_id } => {
-                println!("[cordial] game: joining server {job_id} of place {place_id}");
+                tracing::info!(target: "game", "joining server {job_id} of place {place_id}");
                 let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
                 // A different place means a different visit, so nothing from
                 // the last one carries over. Same place is a rejoin of the
@@ -568,25 +444,21 @@ pub fn poll() {
                 state.job_id = Some(job_id);
             }
             Event::Server { address, port } => {
-                println!("[cordial] game: server {address}:{port}");
+                tracing::info!(target: "game", "server {address}:{port}");
                 STATE.lock().unwrap_or_else(|e| e.into_inner()).server_address = Some(address);
             }
             Event::Left => {
-                println!("[cordial] game: left");
+                tracing::info!(target: "game", "left");
                 // The experience's presence goes with the experience. Without
                 // this, leaving a game that set a presence would leave its
                 // details on the Discord profile until another game replaced
                 // them -- and on the home screen that is simply wrong.
-                *PRESENCE.lock().unwrap_or_else(|e| e.into_inner()) =
-                    crate::bloxstrap_rpc::Presence::new();
+                *PRESENCE.lock().unwrap_or_else(|e| e.into_inner()) = crate::bloxstrap_rpc::Presence::new();
                 // The experience's name and creator go with the experience too.
                 *DEFAULTS.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 STATE.lock().unwrap_or_else(|e| e.into_inner()).left();
                 crate::control::game_left();
-                crate::plugin_host::publish_core(
-                    cordial_plugins::core_events::GAME_PRESENCE,
-                    serde_json::json!({}),
-                );
+                crate::plugin_host::publish_core(cordial_plugins::core_events::GAME_PRESENCE, serde_json::json!({}));
                 if close_on_leave() {
                     // Through the same door the window's close button uses,
                     // not `process::exit`. The profile lock is released by
@@ -594,7 +466,7 @@ pub fn poll() {
                     // has a cookie jar and storage that a hard exit would drop
                     // mid-write, and `request_quit` is what every other way
                     // out of this client already goes through.
-                    println!("[cordial] game: CORDIAL_CLOSE_ON_LEAVE is set; closing");
+                    tracing::info!(target: "game", "CORDIAL_CLOSE_ON_LEAVE is set; closing");
                     crate::android::looper::request_quit();
                 }
             }
@@ -620,7 +492,7 @@ pub fn poll() {
                         // handing it to Discord as a join secret, which is a
                         // different capability from showing a presence and
                         // has not been asked for.
-                        println!("[cordial] game: BloxstrapRPC launch data ({} bytes)", launch.len());
+                        tracing::debug!(target: "game", "BloxstrapRPC launch data ({} bytes)", launch.len());
                     } else {
                         // Whatever pictures the game is now asking for have to
                         // be resolved before they can be shown, and that is
@@ -652,7 +524,7 @@ pub fn poll() {
                     }
                 }
                 Ok(None) => {}
-                Err(e) => println!("[cordial] game: unusable BloxstrapRPC line: {e}"),
+                Err(e) => tracing::warn!(target: "game", "unusable BloxstrapRPC line: {e}"),
             },
         }
     }
@@ -672,18 +544,13 @@ mod tests {
          placeid:17625359962, userid:1826805362, universeid:6035872082, ";
     const UDMUX: &str = "2026-08-31T03:14:18.884Z,159.884491,bf08c6c0,7 [FLog::Network] \
          UDMUX Address = 128.116.51.33, Port = 50363 | RCC Server Address = 10.60.2.168, Port = 50363";
-    const LEAVE: &str =
-        "2026-08-31T03:14:53.310Z,194.310760,bd3bd6c0,6 [FLog::SingleSurfaceApp] leaveUGCGameInternal";
+    const LEAVE: &str = "2026-08-31T03:14:53.310Z,194.310760,bd3bd6c0,6 [FLog::SingleSurfaceApp] leaveUGCGameInternal";
 
     #[test]
     fn a_join_yields_every_id_on_the_line() {
         assert_eq!(
             parse_line(JOIN),
-            Some(Event::Joined {
-                place_id: 17625359962,
-                universe_id: 6035872082,
-                user_id: 1826805362,
-            })
+            Some(Event::Joined { place_id: 17625359962, universe_id: 6035872082, user_id: 1826805362 })
         );
     }
 
@@ -699,10 +566,7 @@ mod tests {
                     '3182c122-8e1c-4f50-b0ac-6fb67ba0082f' place 17625359962 at 10.60.2.168";
         assert_eq!(
             parse_line(line),
-            Some(Event::Joining {
-                job_id: "3182c122-8e1c-4f50-b0ac-6fb67ba0082f".into(),
-                place_id: 17625359962,
-            })
+            Some(Event::Joining { job_id: "3182c122-8e1c-4f50-b0ac-6fb67ba0082f".into(), place_id: 17625359962 })
         );
     }
 
@@ -727,10 +591,7 @@ mod tests {
     /// resolve it.
     #[test]
     fn the_server_is_the_udmux_address_and_not_the_rcc_one() {
-        assert_eq!(
-            parse_line(UDMUX),
-            Some(Event::Server { address: "128.116.51.33".into(), port: 50363 })
-        );
+        assert_eq!(parse_line(UDMUX), Some(Event::Server { address: "128.116.51.33".into(), port: 50363 }));
     }
 
     #[test]
@@ -810,11 +671,7 @@ mod tests {
         // directly rather than waiting a second for a scan that changes nothing.
         assert_eq!(
             w.poll(),
-            vec![Event::Joined {
-                place_id: 17625359962,
-                universe_id: 6035872082,
-                user_id: 1826805362,
-            }],
+            vec![Event::Joined { place_id: 17625359962, universe_id: 6035872082, user_id: 1826805362 }],
             "the two halves must join up"
         );
 
@@ -866,8 +723,7 @@ mod tests {
                 None => {}
             }
         }
-        println!("{} lines: {joins} joins, {leaves} leaves, {servers} servers, {rpc} rpc",
-                 text.lines().count());
+        println!("{} lines: {joins} joins, {leaves} leaves, {servers} servers, {rpc} rpc", text.lines().count());
         assert!(joins > 0, "no join found in {path}");
         assert!(leaves > 0, "no leave found in {path}");
     }
@@ -909,9 +765,7 @@ mod tests {
             let Some(Event::Rpc(raw)) = parse_line(line) else {
                 panic!("the watcher did not recognise {line}");
             };
-            let command = crate::bloxstrap_rpc::parse_line(&raw)
-                .expect("parses")
-                .expect("is a command");
+            let command = crate::bloxstrap_rpc::parse_line(&raw).expect("parses").expect("is a command");
             assert!(merged.apply(command).is_none(), "neither line is launch data");
         }
 

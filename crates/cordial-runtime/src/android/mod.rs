@@ -14,12 +14,14 @@
 
 pub mod accessibility;
 pub mod asset;
+pub mod bc_encode;
 pub mod capture;
 pub mod clipboard;
 pub mod config;
 pub mod editor_font;
 pub mod etc_decode;
 pub mod frame_pacing;
+pub mod freeze_watch;
 pub mod gamepad;
 pub mod gl;
 pub mod glcount;
@@ -31,9 +33,9 @@ pub mod system;
 pub mod text_geometry;
 pub mod vulkan;
 pub mod vulkan_etc;
-pub mod wl_dmabuf;
 pub mod wayland;
 pub mod window;
+pub mod wl_dmabuf;
 pub mod x11_text;
 // VR only: it mirrors the guest engine's OpenXR left eye into the window.
 #[cfg(feature = "vr")]
@@ -58,7 +60,7 @@ pub(crate) fn tracing() -> bool {
 
 pub(crate) fn trace(args: std::fmt::Arguments<'_>) {
     if TRACE.load(Ordering::Relaxed) {
-        eprintln!("[android] {args}");
+        tracing::info!(target: "instr", "{args}");
     }
 }
 
@@ -136,16 +138,18 @@ pub fn backend() -> Backend {
         };
         match b {
             Backend::Wayland => {
-                println!("[android] display backend: Wayland (set CORDIAL_X11=1 to force X11)")
+                tracing::info!(target: "display", "display backend: Wayland (set CORDIAL_X11=1 to force X11)")
             }
             Backend::X11 if forced => {
-                println!("[android] display backend: X11 (forced by CORDIAL_X11; web views cannot be attached on this backend)")
+                tracing::info!(target: "display", "display backend: X11 (forced by CORDIAL_X11; web views cannot be attached on this backend)")
             }
-            Backend::X11 if cordial_shell::gamescope::inside_here() => println!(
-                "[android] display backend: X11 (inside gamescope, whose Wayland server cannot host the engine's surface; web views cannot be attached on this backend)"
+            Backend::X11 if cordial_shell::gamescope::inside_here() => tracing::info!(
+                target: "display",
+                "display backend: X11 (inside gamescope, whose Wayland server cannot host the engine's surface; web views cannot be attached on this backend)"
             ),
-            Backend::X11 => println!(
-                "[android] display backend: X11 (no WAYLAND_DISPLAY; web views cannot be attached on this backend)"
+            Backend::X11 => tracing::info!(
+                target: "display",
+                "display backend: X11 (no WAYLAND_DISPLAY; web views cannot be attached on this backend)"
             ),
         }
         b
@@ -426,8 +430,9 @@ fn report_focus() -> bool {
     *ON.get_or_init(|| {
         let off = matches!(std::env::var("CORDIAL_REPORT_FOCUS").as_deref(), Ok("0") | Ok("off"));
         if off {
-            println!(
-                "[android] CORDIAL_REPORT_FOCUS=0: the engine will never be told the window lost \
+            tracing::info!(
+                target: "window",
+                "CORDIAL_REPORT_FOCUS=0: the engine will never be told the window lost \
                  focus. It will keep simulating at full rate while you are switched away, which \
                  is what this costs. Set to compare against the default when movement keys stop \
                  working after alt-tabbing during a load."
@@ -447,6 +452,20 @@ pub fn backend_visible() -> Option<bool> {
     match backend() {
         Backend::Wayland => wayland::visible(),
         Backend::X11 => None,
+    }
+}
+
+/// Whether the active display backend is Wayland.
+pub fn backend_is_wayland() -> bool {
+    matches!(backend(), Backend::Wayland)
+}
+
+/// Whether the active display backend already has undispatched events sitting
+/// in its userspace queue.
+pub fn backend_has_pending_events() -> bool {
+    match backend() {
+        Backend::Wayland => wayland::has_pending_events(),
+        Backend::X11 => false,
     }
 }
 

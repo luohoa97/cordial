@@ -9,8 +9,15 @@
 
 use super::*;
 use cordial_protocol::conformance::{run_against_runtime, Link as ConfLink, Outcome, RuntimeOpts};
+use cordial_protocol::msg::names;
+use cordial_protocol::{decode_line, Code, Frame, LineReader, Next, Reply};
 use cordial_shell::runtime_session::{Link, OpenError, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 struct Fake {
     applied: Mutex<Vec<Update>>,
@@ -26,7 +33,7 @@ impl Fake {
 impl Backend for Fake {
     fn apply(&self, update: &Update) -> Option<String> {
         self.applied.lock().unwrap().push(update.clone());
-        matches!(update, Update::AudioOutput(_)).then(|| "nothing was playing".to_string())
+        matches!(update, Update::Gamemode(_)).then(|| "no daemon running".to_string())
     }
 
     fn current(&self) -> BTreeMap<String, Value> {
@@ -34,7 +41,10 @@ impl Backend for Fake {
         m.insert("throttle".into(), "visible".into());
         m.insert("close_on_leave".into(), false.into());
         for u in self.applied.lock().unwrap().iter() {
-            m.insert(u.key().to_string(), cordial_protocol::msg::SettingsSet::new(vec![u.clone()]).to_payload()[u.key()].clone());
+            m.insert(
+                u.key().to_string(),
+                cordial_protocol::msg::SettingsSet::new(vec![u.clone()]).to_payload()[u.key()].clone(),
+            );
         }
         m
     }
@@ -49,6 +59,10 @@ impl Backend for Fake {
 
     fn client(&self) -> ClientIdent {
         ClientIdent { name: "Roblox".into(), version: "9.9.9".into(), build: "test".into() }
+    }
+
+    fn runtime(&self) -> RuntimeIdent {
+        RuntimeIdent { id: RUNTIME_ID.into(), version: env!("CARGO_PKG_VERSION").into() }
     }
 }
 
@@ -98,9 +112,8 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
 #[test]
 fn the_conformance_harness_passes_against_the_server() {
     let (dir, _server, fake) = serve("conf");
-    let mut connect = || -> std::io::Result<ConfLink> {
-        ConfLink::unix(socket::connect(&dir.0)?, Duration::from_secs(5))
-    };
+    let mut connect =
+        || -> std::io::Result<ConfLink> { ConfLink::unix(socket::connect(&dir.0)?, Duration::from_secs(5)) };
     let opts = RuntimeOpts { manifest_id: Some(RUNTIME_ID.to_string()), test_stop: true, ..RuntimeOpts::default() };
     let report = run_against_runtime(&mut connect, &opts);
     println!("{report}");
@@ -108,7 +121,8 @@ fn the_conformance_harness_passes_against_the_server() {
     // Not a vacuous pass: the cases that need a capability ran, and the one
     // capability this runtime does not offer was skipped and not faked.
     assert!(report.passed() >= 14, "{report}");
-    let skipped: Vec<_> = report.cases.iter().filter(|c| matches!(c.outcome, Outcome::Skip(_))).map(|c| c.name.as_str()).collect();
+    let skipped: Vec<_> =
+        report.cases.iter().filter(|c| matches!(c.outcome, Outcome::Skip(_))).map(|c| c.name.as_str()).collect();
     assert_eq!(skipped, vec!["diagnostics.get"], "{report}");
     assert_eq!(fake.stops.load(Ordering::SeqCst), 1, "lifecycle.stop reached the backend exactly once");
 }
@@ -127,14 +141,17 @@ fn the_launchers_own_client_opens_asks_and_sets() {
     // environment's next-launch ones.
     assert_eq!(est.declared.get("throttle"), Some(&Applies::Live));
     assert_eq!(est.declared.get("present_mode"), Some(&Applies::NextLaunch));
-    assert_eq!(est.declared.get("frame_rate_limit"), Some(&Applies::Live));
     assert_eq!(est.values["throttle"], "visible");
 
     let reply = link
-        .settings_set(&[Update::Throttle(cordial_protocol::settings::Throttle::Off), Update::AudioOutput("sink".into())])
+        .settings_set(&[Update::Throttle(cordial_protocol::settings::Throttle::Off), Update::Gamemode(true)])
         .expect("both keys applied");
-    assert_eq!(reply.applied, vec!["audio_output", "throttle"]);
-    assert_eq!(reply.notes.get("audio_output").map(String::as_str), Some("nothing was playing"), "a caveat survives the trip");
+    assert_eq!(reply.applied, vec!["gamemode", "throttle"]);
+    assert_eq!(
+        reply.notes.get("gamemode").map(String::as_str),
+        Some("no daemon running"),
+        "a caveat survives the trip"
+    );
     assert_eq!(fake.applied.lock().unwrap().len(), 2);
     assert_eq!(link.settings_get().unwrap().values["throttle"], "off", "get reports what set changed");
 }
@@ -214,9 +231,10 @@ fn a_newer_controller_supersedes_the_older_and_the_older_does_not_fight_back() {
     let (dir, server, _fake) = serve("supersede");
     let old = open(&dir.0, false).unwrap();
     let newer = open(&dir.0, true).unwrap();
-    wait_for("the old link to be told", || old.superseded());
+    // The close comes last, after the reader has recorded the goodbye.
+    wait_for("the old link to close", || !old.alive());
+    assert!(old.superseded());
     assert_eq!(old.bye().as_deref(), Some("superseded"));
-    assert!(!old.alive());
     assert!(newer.alive() && !newer.superseded());
     server.publish_engine_version("1".into());
     wait_for("the event on the newer link", || newer.snapshot().engine_version.is_some());
@@ -236,7 +254,8 @@ fn unsupported_is_never_faked() {
     let r: msg::SettingsReply = msg::payload(&p).unwrap();
     assert_eq!((r.applied, r.ignored), (vec!["throttle".to_string()], vec!["warp_drive".to_string()]));
     // A value outside the set refuses the whole message and applies none of it.
-    let err = link.call("settings.set", serde_json::json!({"throttle": "sometimes", "close_on_leave": true})).unwrap_err();
+    let err =
+        link.call("settings.set", serde_json::json!({"throttle": "sometimes", "close_on_leave": true})).unwrap_err();
     assert!(err.contains("invalid"), "{err}");
 }
 
@@ -261,7 +280,7 @@ fn a_launcher_that_stops_reading_never_stalls_the_publisher() {
     // nobody reading. The producer is the engine's side, and it did not wait.
     assert!(started.elapsed() < Duration::from_millis(1500), "publishing blocked for {:?}", started.elapsed());
     // The queue is bounded and says how much it lost.
-    wait_for("the queue to hit its bound", || server.shared.queue.len() >= 256);
+    wait_for("the queue to hit its bound", || server.queued() >= 256);
 }
 
 #[test]
@@ -291,7 +310,7 @@ fn the_flood_the_queue_dropped_is_reported_to_the_launcher_that_comes_back() {
     assert_eq!(link.rejected(), 0, "and none of it broke a rule");
     assert_eq!(link.events_missed(), 0, "a dropped event consumes no number, so the stream has no gaps");
     // The snapshot is the truth whatever the stream lost.
-    assert_eq!(server.shared.state().game_presence.as_ref().unwrap().details.as_deref(), Some("d4999"));
+    assert_eq!(server.snapshot().game_presence.as_ref().unwrap().details.as_deref(), Some("d4999"));
 }
 
 #[test]

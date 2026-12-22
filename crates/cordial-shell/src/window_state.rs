@@ -84,7 +84,7 @@ use std::path::{Path, PathBuf};
 /// and `Option` on the size fields mean a file written before a field existed,
 /// or one with only `fullscreen` in it, still loads -- same shape as
 /// `ShellConfig` and `NetworkConfig` in this crate.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct WindowState {
     pub fullscreen: bool,
@@ -103,12 +103,6 @@ pub struct WindowState {
     pub height: Option<i32>,
 }
 
-impl Default for WindowState {
-    fn default() -> Self {
-        Self { fullscreen: false, maximised: false, width: None, height: None }
-    }
-}
-
 impl WindowState {
     /// Discard a saved size that could not have come from a real window.
     ///
@@ -121,7 +115,7 @@ impl WindowState {
     /// `profile::is_valid_name` takes on a name typed into a text field.
     fn sanitised(self) -> Self {
         const MAX_SIDE: i32 = 16384; // Comfortably past any real display; a
-                                      // floor against nonsense, not a policy.
+                                     // floor against nonsense, not a policy.
         Self {
             fullscreen: self.fullscreen,
             maximised: self.maximised,
@@ -190,8 +184,9 @@ pub fn load(profile_dir: &Path, which: Which) -> WindowState {
     match serde_json::from_str::<WindowState>(&text) {
         Ok(state) => state.sanitised(),
         Err(e) => {
-            println!(
-                "  window: {} is not usable ({e}); starting windowed at the default size",
+            tracing::warn!(
+                target: "window",
+                "{} is not usable ({e}); starting windowed at the default size",
                 path.display()
             );
             WindowState::default()
@@ -223,7 +218,7 @@ pub fn save(profile_dir: &Path, which: Which, state: &WindowState) -> std::io::R
 /// the window is open. A window that belongs to one running client cannot, so
 /// this takes the directory once.
 ///
-pub fn remember(window: &libadwaita::Window, profile_dir: PathBuf, which: Which) {
+pub fn remember(window: &gtk4::Window, profile_dir: PathBuf, which: Which) {
     use libadwaita::glib;
     use libadwaita::prelude::*;
 
@@ -246,7 +241,7 @@ pub fn remember(window: &libadwaita::Window, profile_dir: PathBuf, which: Which)
             let mut state = load(&dir, which);
             f(&mut state);
             if let Err(e) = save(&dir, which, &state) {
-                println!("  window: could not save {} state: {e}", path_in(&dir, which).display());
+                tracing::warn!(target: "window", "could not save {} state: {e}", path_in(&dir, which).display());
             }
         }
     };
@@ -270,8 +265,7 @@ pub fn remember(window: &libadwaita::Window, profile_dir: PathBuf, which: Which)
     // these on every step of an interactive drag and a write per step would be
     // tens of writes a second into a profile directory that has a live session
     // beside it.
-    let pending: std::rc::Rc<std::cell::Cell<Option<glib::SourceId>>> =
-        std::rc::Rc::new(std::cell::Cell::new(None));
+    let pending: std::rc::Rc<std::cell::Cell<Option<glib::SourceId>>> = std::rc::Rc::new(std::cell::Cell::new(None));
     let schedule = {
         let window = window.clone();
         let pending = pending.clone();
@@ -340,14 +334,20 @@ mod tests {
     #[test]
     fn a_saved_fullscreen_choice_round_trips() {
         let dir = scratch("fullscreen-roundtrip");
-        save(&dir, Which::Launcher, &WindowState { fullscreen: true, maximised: false, width: None, height: None }).unwrap();
+        save(&dir, Which::Launcher, &WindowState { fullscreen: true, maximised: false, width: None, height: None })
+            .unwrap();
         assert!(load(&dir, Which::Launcher).fullscreen);
     }
 
     #[test]
     fn a_saved_size_round_trips() {
         let dir = scratch("size-roundtrip");
-        save(&dir, Which::Launcher, &WindowState { fullscreen: false, maximised: false, width: Some(1024), height: Some(768) }).unwrap();
+        save(
+            &dir,
+            Which::Launcher,
+            &WindowState { fullscreen: false, maximised: false, width: Some(1024), height: Some(768) },
+        )
+        .unwrap();
         let back = load(&dir, Which::Launcher);
         assert_eq!(back.width, Some(1024));
         assert_eq!(back.height, Some(768));
@@ -379,7 +379,8 @@ mod tests {
         assert_eq!(state.width, None, "a negative width must not reach the window");
         assert_eq!(state.height, None, "a zero height must not reach the window");
 
-        std::fs::write(path_in(&dir, Which::Launcher), r#"{"fullscreen":false,"width":99999999,"height":600}"#).unwrap();
+        std::fs::write(path_in(&dir, Which::Launcher), r#"{"fullscreen":false,"width":99999999,"height":600}"#)
+            .unwrap();
         let state = load(&dir, Which::Launcher);
         assert_eq!(state.width, None, "an implausibly large width must not reach the window");
         assert_eq!(state.height, Some(600), "a plausible sibling field must survive the check");
@@ -396,8 +397,12 @@ mod tests {
         // The exact scenario the task this file answers named: fullscreen set
         // while poking at a throwaway profile must not follow onto the one
         // somebody actually plays on.
-        save(&testing, Which::Launcher, &WindowState { fullscreen: true, maximised: false, width: Some(3440), height: Some(1440) })
-            .unwrap();
+        save(
+            &testing,
+            Which::Launcher,
+            &WindowState { fullscreen: true, maximised: false, width: Some(3440), height: Some(1440) },
+        )
+        .unwrap();
         assert!(load(&testing, Which::Launcher).fullscreen);
         assert!(!load(&main, Which::Launcher).fullscreen, "a neighbouring profile must not inherit this");
         assert_eq!(load(&main, Which::Launcher).width, None);

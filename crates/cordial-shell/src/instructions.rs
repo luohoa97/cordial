@@ -78,10 +78,24 @@ const FETCH: &str = "Download Roblox";
 /// with the advice still on screen, because the user has not finished following
 /// it and taking the instructions away mid-task helps nobody.
 pub fn present(parent: &impl IsA<gtk::Window>, retry: impl Fn() -> bool + 'static) {
+    present_for(parent, false, retry)
+}
+
+/// The same screen for Cordial (rosemary): the macOS build instead of the
+/// Android one, through the same widgets. Only the data underneath differs.
+pub fn present_rosemary(parent: &impl IsA<gtk::Window>, retry: impl Fn() -> bool + 'static) {
+    present_for(parent, true, retry)
+}
+
+fn present_for(parent: &impl IsA<gtk::Window>, rosemary: bool, retry: impl Fn() -> bool + 'static) {
     let status = adw::StatusPage::builder()
         .icon_name("system-software-install-symbolic")
-        .title("No Roblox build found")
-        .description(ADVICE)
+        .title(if rosemary { "No macOS Roblox build found" } else { "No Roblox build found" })
+        .description(if rosemary {
+            "Cordial (rosemary) runs Roblox's macOS build. Cordial downloads it and keeps its own copy."
+        } else {
+            ADVICE
+        })
         .build();
 
     let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
@@ -93,11 +107,7 @@ pub fn present(parent: &impl IsA<gtk::Window>, retry: impl Fn() -> bool + 'stati
     fetch.set_halign(gtk::Align::Center);
     body.append(&fetch);
 
-    let checked = gtk::Label::builder()
-        .label(CHECKED)
-        .wrap(true)
-        .justify(gtk::Justification::Center)
-        .build();
+    let checked = gtk::Label::builder().label(CHECKED).wrap(true).justify(gtk::Justification::Center).build();
     checked.add_css_class("dim-label");
     checked.add_css_class("caption");
     body.append(&checked);
@@ -106,7 +116,8 @@ pub fn present(parent: &impl IsA<gtk::Window>, retry: impl Fn() -> bool + 'stati
     // hold. Looked for here, on the main thread, because it opens two archives
     // and reads one version string -- the same order of cost as the version
     // scan `diagnostics` already does when the launcher draws.
-    let sober = cordial_update::provider::import::sober_offer(&cordial_update::store::list());
+    let sober =
+        if rosemary { None } else { cordial_update::provider::import::sober_offer(&cordial_update::store::list()) };
     let copy = sober.as_ref().map(|found| {
         let line = gtk::Label::builder()
             .label(sober_line(found))
@@ -189,16 +200,20 @@ pub fn present(parent: &impl IsA<gtk::Window>, retry: impl Fn() -> bool + 'stati
             {
                 let cancel = cancel.clone();
                 move |report: &dyn Fn(cordial_update::provider::Progress)| {
-                // The mirror, newest first. A build already on this disk (Sober's)
-                // is no longer taken silently: it is the second control below,
-                // and a press of this one always downloads (ADR-054).
-                cordial_update::provider::update_store(
-                    &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions()),
-                    &cancel,
-                    &mut |p| report(p),
-                )
+                    if rosemary {
+                        return (crate::runtime_versions::rosemary_download_job())(report, &cancel);
+                    }
+                    // The mirror, newest first. A build already on this disk (Sober's)
+                    // is no longer taken silently: it is the second control below,
+                    // and a press of this one always downloads (ADR-054).
+                    cordial_update::provider::update_store(
+                        &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions()),
+                        &cancel,
+                        &mut |p| report(p),
+                    )
                     .map_err(|e| e.to_string())
-            }},
+                }
+            },
             move |step| meter.step(&step),
             move |outcome| match outcome {
                 Ok(version) => {
@@ -248,7 +263,7 @@ pub fn present(parent: &impl IsA<gtk::Window>, retry: impl Fn() -> bool + 'stati
                         &cordial_update::provider::Cancel::new(),
                         &mut |p| report(p),
                     )
-                .map_err(|e| e.to_string())
+                    .map_err(|e| e.to_string())
                 },
                 move |step| meter_step.step(&step),
                 move |outcome| match outcome {

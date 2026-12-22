@@ -41,14 +41,11 @@ mod ffi {
         ) -> *mut c_void;
         pub fn cordial_linker_update_ld_library_path(path: *const c_char);
         pub fn cordial_linker_dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
-        // EXPERIMENTAL, cordial-agent-defer: see docs/analysis/flag-init.md
-        // §26 and patches/README.md. Not called from the default load path.
+        // `CORDIAL_TIME_CTORS` only; see patches/README.md. Not called from the
+        // default load path.
         pub fn cordial_linker_defer_next_ctors(defer: c_int);
         pub fn cordial_linker_run_deferred_ctors(handle: *mut c_void);
         pub fn cordial_linker_defer_available() -> c_int;
-        // docs/analysis/flag-init.md §31. Metadata only — see the comment on
-        // the Rust wrapper below.
-        pub fn cordial_linker_set_realpath(handle: *mut c_void, path: *const c_char);
         // docs/vr/dynarmic-design.md §2 and patches/0006.
         pub fn cordial_linker_set_guest_machine(machine: c_int) -> c_int;
         pub fn cordial_linker_mark_guest(handle: *mut c_void, machine: c_int) -> c_int;
@@ -61,11 +58,7 @@ mod ffi {
         pub fn cordial_linker_dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
         pub fn cordial_linker_dlerror() -> *const c_char;
         pub fn cordial_linker_get_library_base(handle: *mut c_void) -> usize;
-        pub fn cordial_linker_get_library_code_region(
-            handle: *mut c_void,
-            base: *mut usize,
-            size: *mut usize,
-        );
+        pub fn cordial_linker_get_library_code_region(handle: *mut c_void, base: *mut usize, size: *mut usize);
     }
 }
 
@@ -151,21 +144,12 @@ pub fn register(name: &str, symbols: &[(String, *mut c_void)]) -> Result<Library
     // process lifetime.
     let cname: &'static CString = Box::leak(Box::new(CString::new(name)?));
 
-    let cnames = symbols
-        .iter()
-        .map(|(s, _)| CString::new(s.as_str()))
-        .collect::<Result<Vec<_>, _>>()?;
+    let cnames = symbols.iter().map(|(s, _)| CString::new(s.as_str())).collect::<Result<Vec<_>, _>>()?;
     let name_ptrs: Vec<*const c_char> = cnames.iter().map(|c| c.as_ptr()).collect();
     let addrs: Vec<*mut c_void> = symbols.iter().map(|(_, a)| *a).collect();
 
-    let handle = unsafe {
-        ffi::cordial_linker_load_library(
-            cname.as_ptr(),
-            name_ptrs.as_ptr(),
-            addrs.as_ptr(),
-            symbols.len(),
-        )
-    };
+    let handle =
+        unsafe { ffi::cordial_linker_load_library(cname.as_ptr(), name_ptrs.as_ptr(), addrs.as_ptr(), symbols.len()) };
     if handle.is_null() {
         Err(Error::Linker(last_error()))
     } else {
@@ -276,23 +260,6 @@ pub fn defer_next_ctors(defer: bool) {
 /// library that was never deferred (or already constructed) is harmless.
 pub fn run_deferred_ctors(lib: Library) {
     unsafe { ffi::cordial_linker_run_deferred_ctors(lib.0) }
-}
-
-/// docs/analysis/flag-init.md §31: overrides what `dladdr()` reports as
-/// `lib`'s own path (`Dl_info::dli_fname`), by writing the linker's internal
-/// `soinfo::realpath_` directly. Nothing is reopened, remapped, or copied —
-/// every byte the engine reads still comes from wherever it was actually
-/// mapped from. Meant to be called after [`defer_next_ctors`] +
-/// [`dlopen`] and before [`run_deferred_ctors`], so the override is visible
-/// to any constructor-time code that asks the linker "what is my own path" —
-/// which is the one form of self-location available before `JNI_OnLoad`,
-/// since `RbxStorage::init`'s failing `stat("")` calls run during ELF
-/// construction, strictly earlier.
-pub fn set_realpath(lib: Library, path: &str) {
-    let Ok(c) = CString::new(path) else { return };
-    // SAFETY: `cordial_linker_set_realpath` copies the string; `c` need not
-    // outlive the call.
-    unsafe { ffi::cordial_linker_set_realpath(lib.0, c.as_ptr()) }
 }
 
 fn last_error() -> String {
@@ -503,14 +470,7 @@ pub mod game_activity {
         let mut err = vec![0u8; 512];
         // SAFETY: `handle` came from `initialize`; `err` is a live buffer.
         let rc = unsafe {
-            cordial_game_activity_start(
-                handle,
-                width,
-                height,
-                format,
-                err.as_mut_ptr() as *mut c_char,
-                err.len(),
-            )
+            cordial_game_activity_start(handle, width, height, format, err.as_mut_ptr() as *mut c_char, err.len())
         };
         if rc == 0 {
             Ok(())
@@ -544,24 +504,12 @@ pub mod game_activity {
     /// native with from the process's own `JavaVM`, not from anything passed
     /// here -- so the one thing this call cannot check is that `native` really
     /// is that resolved export and not a stale, null-masked, or wrong pointer.
-    pub unsafe fn set_init_params(
-        native: *mut c_void,
-        assets: &str,
-        width: i32,
-        height: i32,
-    ) -> Result<(), String> {
+    pub unsafe fn set_init_params(native: *mut c_void, assets: &str, width: i32, height: i32) -> Result<(), String> {
         let a = CString::new(assets).map_err(|e| e.to_string())?;
         let mut err = vec![0u8; 512];
         // SAFETY: `native` is the exported JNI native; `a` outlives the call.
         let rc = unsafe {
-            cordial_set_init_params(
-                native,
-                a.as_ptr(),
-                width,
-                height,
-                err.as_mut_ptr() as *mut c_char,
-                err.len(),
-            )
+            cordial_set_init_params(native, a.as_ptr(), width, height, err.as_mut_ptr() as *mut c_char, err.len())
         };
         if rc == 0 {
             Ok(())
@@ -581,12 +529,7 @@ pub mod game_activity {
             n: usize,
         ) -> c_int;
         fn cordial_call_bare(f: *mut c_void, err: *mut c_char, n: usize) -> c_int;
-        fn cordial_init_flags(
-            f: *mut c_void,
-            settings: *const c_char,
-            err: *mut c_char,
-            n: usize,
-        ) -> c_int;
+        fn cordial_init_flags(f: *mut c_void, settings: *const c_char, err: *mut c_char, n: usize) -> c_int;
         fn cordial_appbridge_init(
             f: *mut c_void,
             assets: *const c_char,
@@ -603,12 +546,8 @@ pub mod game_activity {
             err: *mut c_char,
             n: usize,
         ) -> c_int;
-        fn cordial_call_static_activity(
-            f: *mut c_void,
-            class_name: *const c_char,
-            err: *mut c_char,
-            n: usize,
-        ) -> c_int;
+        fn cordial_call_static_activity(f: *mut c_void, class_name: *const c_char, err: *mut c_char, n: usize)
+            -> c_int;
         fn cordial_init_client_settings(
             f: *mut c_void,
             a: *const c_char,
@@ -633,6 +572,7 @@ pub mod game_activity {
         ) -> c_int;
         fn cordial_set_display_size(width: c_int, height: c_int);
         fn cordial_set_display_scale(scale: f32);
+        fn cordial_host_locale(name: *const c_char, language: *mut u8, country: *mut u8);
         fn cordial_set_display_physical_mm(width_mm: c_int, height_mm: c_int);
         fn cordial_set_ui_mode_night(night: c_int);
         fn cordial_get_fint(
@@ -643,14 +583,8 @@ pub mod game_activity {
             err: *mut c_char,
             n: usize,
         ) -> c_int;
-        fn cordial_post_client_settings_loaded(f: *mut c_void, err: *mut c_char, n: usize)
-            -> c_int;
-        fn cordial_preload_flag_overrides(
-            f: *mut c_void,
-            json: *const c_char,
-            err: *mut c_char,
-            n: usize,
-        ) -> c_int;
+        fn cordial_post_client_settings_loaded(f: *mut c_void, err: *mut c_char, n: usize) -> c_int;
+        fn cordial_preload_flag_overrides(f: *mut c_void, json: *const c_char, err: *mut c_char, n: usize) -> c_int;
         fn cordial_call_static_strings(
             f: *mut c_void,
             class_name: *const c_char,
@@ -667,19 +601,8 @@ pub mod game_activity {
             err: *mut c_char,
             n: usize,
         ) -> c_int;
-        fn cordial_set_device_info(
-            f: *mut c_void,
-            width: c_int,
-            height: c_int,
-            err: *mut c_char,
-            n: usize,
-        ) -> c_int;
-        fn cordial_activity_lifecycle(
-            f: *mut c_void,
-            activity: *const c_char,
-            err: *mut c_char,
-            n: usize,
-        ) -> c_int;
+        fn cordial_set_device_info(f: *mut c_void, width: c_int, height: c_int, err: *mut c_char, n: usize) -> c_int;
+        fn cordial_activity_lifecycle(f: *mut c_void, activity: *const c_char, err: *mut c_char, n: usize) -> c_int;
         fn cordial_appbridge_start_app(
             f: *mut c_void,
             assets: *const c_char,
@@ -747,12 +670,7 @@ pub mod game_activity {
             err: *mut c_char,
             n: usize,
         ) -> c_int;
-        fn cordial_pass_current_refresh_rate(
-            f: *mut c_void,
-            hz: f32,
-            err: *mut c_char,
-            n: usize,
-        ) -> c_int;
+        fn cordial_pass_current_refresh_rate(f: *mut c_void, hz: f32, err: *mut c_char, n: usize) -> c_int;
         fn cordial_pass_supported_refresh_rates(
             f: *mut c_void,
             rates: *const f32,
@@ -803,9 +721,7 @@ pub mod game_activity {
         ) -> c_int;
         fn cordial_app_ready_set_sink(on_ready: Option<extern "C" fn(*const c_char)>);
         fn cordial_last_app_ready(buf: *mut c_char, n: usize) -> usize;
-        fn cordial_app_bridge_set_sink(
-            on_notification: Option<extern "C" fn(*const c_char, *const c_char)>,
-        );
+        fn cordial_app_bridge_set_sink(on_notification: Option<extern "C" fn(*const c_char, *const c_char)>);
         fn cordial_app_bridge_test_fire(kind: *const c_char, payload: *const c_char);
         fn cordial_report_battery_state_changed(
             f: *mut c_void,
@@ -841,10 +757,12 @@ pub mod game_activity {
     pub unsafe fn asset_manager_init(native: *mut c_void) -> Result<(), String> {
         let mut err = vec![0u8; 512];
         // SAFETY: `native` is the exported JNI native; `err` is a live buffer.
-        let rc = unsafe {
-            cordial_asset_manager_init(native, err.as_mut_ptr() as *mut c_char, err.len())
-        };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        let rc = unsafe { cordial_asset_manager_init(native, err.as_mut_ptr() as *mut c_char, err.len()) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// `LocalStorageManager.initStorageManagerNativeV3`.
@@ -864,15 +782,13 @@ pub mod game_activity {
         let mut err = vec![0u8; 512];
         // SAFETY: as above; both paths outlive the call.
         let rc = unsafe {
-            cordial_storage_init(
-                native,
-                ca.as_ptr(),
-                cb.as_ptr(),
-                err.as_mut_ptr() as *mut c_char,
-                err.len(),
-            )
+            cordial_storage_init(native, ca.as_ptr(), cb.as_ptr(), err.as_mut_ptr() as *mut c_char, err.len())
         };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// A static native on a named class taking up to three `String` arguments.
@@ -891,16 +807,10 @@ pub mod game_activity {
     /// native with from the process's own `JavaVM`, not from anything passed
     /// here -- so the one thing this call cannot check is that `native` really
     /// is that resolved export and not a stale, null-masked, or wrong pointer.
-    pub unsafe fn call_static_strings(
-        native: *mut c_void,
-        class_name: &str,
-        args: &[&str],
-    ) -> Result<(), String> {
+    pub unsafe fn call_static_strings(native: *mut c_void, class_name: &str, args: &[&str]) -> Result<(), String> {
         let cls = CString::new(class_name).map_err(|e| e.to_string())?;
-        let owned: Vec<CString> = args
-            .iter()
-            .map(|a| CString::new(*a).map_err(|e| e.to_string()))
-            .collect::<Result<_, _>>()?;
+        let owned: Vec<CString> =
+            args.iter().map(|a| CString::new(*a).map_err(|e| e.to_string())).collect::<Result<_, _>>()?;
         let ptrs: Vec<*const c_char> = owned.iter().map(|c| c.as_ptr()).collect();
         let mut err = vec![0u8; 512];
         // SAFETY: `native` is the exported JNI native; every buffer outlives the call.
@@ -914,7 +824,11 @@ pub mod game_activity {
                 err.len(),
             )
         };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// `LocalStorageManager.initStorageManagerNativeV3(AssetManager, String, String)`
@@ -937,15 +851,13 @@ pub mod game_activity {
         let mut err = vec![0u8; 512];
         // SAFETY: `native` is the exported JNI native; both buffers outlive the call.
         let rc = unsafe {
-            cordial_init_storage_manager(
-                native,
-                ca.as_ptr(),
-                cb.as_ptr(),
-                err.as_mut_ptr() as *mut c_char,
-                err.len(),
-            )
+            cordial_init_storage_manager(native, ca.as_ptr(), cb.as_ptr(), err.as_mut_ptr() as *mut c_char, err.len())
         };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// A static, zero-argument native returning `boolean`. Added purely to
@@ -976,7 +888,11 @@ pub mod game_activity {
                 err.len(),
             )
         };
-        if rc == 0 { Ok(out != 0) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(out != 0)
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// `NativeGLInterface.nativePassCurrentDisplayRefreshRate(F)V`.
@@ -996,10 +912,12 @@ pub mod game_activity {
     pub unsafe fn pass_current_refresh_rate(native: *mut c_void, hz: f32) -> Result<(), String> {
         let mut err = vec![0u8; 512];
         // SAFETY: `native` is the exported JNI native; the buffer outlives the call.
-        let rc = unsafe {
-            cordial_pass_current_refresh_rate(native, hz, err.as_mut_ptr() as *mut c_char, err.len())
-        };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        let rc = unsafe { cordial_pass_current_refresh_rate(native, hz, err.as_mut_ptr() as *mut c_char, err.len()) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// `NativeGLInterface.nativePassSupportedRefreshRates([F)V`.
@@ -1034,7 +952,11 @@ pub mod game_activity {
                 err.len(),
             )
         };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// `NativeGLInterface.reportBatteryStateChanged(II)V`. `status` and
@@ -1050,23 +972,17 @@ pub mod game_activity {
     /// native with from the process's own `JavaVM`, not from anything passed
     /// here -- so the one thing this call cannot check is that `native` really
     /// is that resolved export and not a stale, null-masked, or wrong pointer.
-    pub unsafe fn report_battery_state_changed(
-        native: *mut c_void,
-        status: i32,
-        plugged: i32,
-    ) -> Result<(), String> {
+    pub unsafe fn report_battery_state_changed(native: *mut c_void, status: i32, plugged: i32) -> Result<(), String> {
         let mut err = vec![0u8; 512];
         // SAFETY: `native` is the exported JNI native; the buffer outlives the call.
         let rc = unsafe {
-            cordial_report_battery_state_changed(
-                native,
-                status,
-                plugged,
-                err.as_mut_ptr() as *mut c_char,
-                err.len(),
-            )
+            cordial_report_battery_state_changed(native, status, plugged, err.as_mut_ptr() as *mut c_char, err.len())
         };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// The Rust-friendly, `Option`-per-field shape of a `BatteryStatus`
@@ -1152,10 +1068,7 @@ pub mod game_activity {
     /// native with from the process's own `JavaVM`, not from anything passed
     /// here -- so the one thing this call cannot check is that `native` really
     /// is that resolved export and not a stale, null-masked, or wrong pointer.
-    pub unsafe fn report_battery_status(
-        native: *mut c_void,
-        status: &BatteryStatusFields,
-    ) -> Result<(), String> {
+    pub unsafe fn report_battery_status(native: *mut c_void, status: &BatteryStatusFields) -> Result<(), String> {
         let technology_c;
         let mut raw = CordialBatteryStatus::default();
         if let Some(v) = status.present {
@@ -1219,7 +1132,11 @@ pub mod game_activity {
                 err.len(),
             )
         };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// A static, zero-argument native returning `String`.
@@ -1252,7 +1169,11 @@ pub mod game_activity {
                 err.len(),
             )
         };
-        if rc == 0 { Ok(take_err(out)) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(take_err(out))
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// `maybeHandleColdStartProtocolLaunch(String) -> boolean`, on whichever of
@@ -1270,11 +1191,7 @@ pub mod game_activity {
     /// native with from the process's own `JavaVM`, not from anything passed
     /// here -- so the one thing this call cannot check is that `native` really
     /// is that resolved export and not a stale, null-masked, or wrong pointer.
-    pub unsafe fn cold_start_protocol_launch(
-        native: *mut c_void,
-        class_name: &str,
-        url: &str,
-    ) -> Result<bool, String> {
+    pub unsafe fn cold_start_protocol_launch(native: *mut c_void, class_name: &str, url: &str) -> Result<bool, String> {
         let cls = CString::new(class_name).map_err(|e| e.to_string())?;
         let u = CString::new(url).map_err(|e| e.to_string())?;
         let mut out: c_int = -1;
@@ -1290,7 +1207,11 @@ pub mod game_activity {
                 err.len(),
             )
         };
-        if rc == 0 { Ok(out != 0) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(out != 0)
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// `init(Context)` on one of the linking protocol classes.
@@ -1308,15 +1229,13 @@ pub mod game_activity {
         let cls = CString::new(class_name).map_err(|e| e.to_string())?;
         let mut err = vec![0u8; 512];
         // SAFETY: `native` is the exported JNI native; `cls`/`err` outlive the call.
-        let rc = unsafe {
-            cordial_deeplink_protocol_init(
-                native,
-                cls.as_ptr(),
-                err.as_mut_ptr() as *mut c_char,
-                err.len(),
-            )
-        };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        let rc =
+            unsafe { cordial_deeplink_protocol_init(native, cls.as_ptr(), err.as_mut_ptr() as *mut c_char, err.len()) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// A static native taking one `String` and returning one —
@@ -1402,7 +1321,11 @@ pub mod game_activity {
                 err.len(),
             )
         };
-        if rc == 0 { Ok(take_err(out)) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(take_err(out))
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// Install the sink `APP_READY` is reported to, or clear it with `None`.
@@ -1511,10 +1434,7 @@ pub mod game_activity {
     /// nothing on a `DID_LOG_OUT`. Both are plain `extern "C"` functions with
     /// static lifetime, which is why the C side can hold them for the life of
     /// the process.
-    pub fn identity_set_sinks(
-        on_login: unsafe extern "C" fn(*const c_char),
-        on_logout: extern "C" fn(),
-    ) {
+    pub fn identity_set_sinks(on_login: unsafe extern "C" fn(*const c_char), on_logout: extern "C" fn()) {
         // SAFETY: both are static function pointers with C ABI.
         unsafe { cordial_identity_set_sinks(Some(on_login), Some(on_logout)) }
     }
@@ -1584,7 +1504,11 @@ pub mod game_activity {
             cordial_cookies_set_host_sink(Some(sink));
             cordial_cookies_register_handler(native, err.as_mut_ptr() as *mut c_char, err.len())
         };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// `NativeSettingsInterface.nativeGetCookiesForDomain(String) -> String`.
@@ -1604,11 +1528,7 @@ pub mod game_activity {
     /// native with from the process's own `JavaVM`, not from anything passed
     /// here -- so the one thing this call cannot check is that `native` really
     /// is that resolved export and not a stale, null-masked, or wrong pointer.
-    pub unsafe fn cookies_for_domain(
-        native: *mut c_void,
-        class_name: &str,
-        domain: &str,
-    ) -> Result<Jar, String> {
+    pub unsafe fn cookies_for_domain(native: *mut c_void, class_name: &str, domain: &str) -> Result<Jar, String> {
         let cls = CString::new(class_name).map_err(|e| e.to_string())?;
         let dom = CString::new(domain).map_err(|e| e.to_string())?;
         let mut out = vec![0u8; 256 * 1024];
@@ -1632,9 +1552,7 @@ pub mod game_activity {
             return Err(take_err(err));
         }
         out.truncate(needed);
-        String::from_utf8(out)
-            .map(Jar)
-            .map_err(|_| "the engine's cookie jar was not UTF-8".to_string())
+        String::from_utf8(out).map(Jar).map_err(|_| "the engine's cookie jar was not UTF-8".to_string())
     }
 
     /// A static native taking `(boolean, String)` — `setTaskSchedulerBackgroundMode`.
@@ -1668,7 +1586,11 @@ pub mod game_activity {
                 err.len(),
             )
         };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// `NativeSettingsInterface.nativeSetDeviceInfo(DeviceParams)`.
@@ -1685,16 +1607,12 @@ pub mod game_activity {
     pub unsafe fn set_device_info(native: *mut c_void, width: i32, height: i32) -> Result<(), String> {
         let mut err = vec![0u8; 512];
         // SAFETY: `native` is the exported JNI native; `err` outlives the call.
-        let rc = unsafe {
-            cordial_set_device_info(
-                native,
-                width,
-                height,
-                err.as_mut_ptr() as *mut c_char,
-                err.len(),
-            )
-        };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        let rc = unsafe { cordial_set_device_info(native, width, height, err.as_mut_ptr() as *mut c_char, err.len()) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// `FlagJniInterface.nativeInitializeNativeFlags` — what `bootstrapTheApp`
@@ -1713,15 +1631,12 @@ pub mod game_activity {
         let json = CString::new(settings_json).map_err(|e| e.to_string())?;
         let mut err = vec![0u8; 512];
         // SAFETY: `native` is the exported JNI native; both buffers outlive the call.
-        let rc = unsafe {
-            cordial_init_flags(
-                native,
-                json.as_ptr(),
-                err.as_mut_ptr() as *mut c_char,
-                err.len(),
-            )
-        };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        let rc = unsafe { cordial_init_flags(native, json.as_ptr(), err.as_mut_ptr() as *mut c_char, err.len()) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// `NativeGLInterface.readLocalFlags()` — the offline counterpart to the
@@ -1741,9 +1656,12 @@ pub mod game_activity {
     pub unsafe fn read_local_flags(native: *mut c_void) -> Result<(), String> {
         let mut err = vec![0u8; 512];
         // SAFETY: `native` is the exported JNI native; `err` is a live buffer.
-        let rc =
-            unsafe { cordial_read_local_flags(native, err.as_mut_ptr() as *mut c_char, err.len()) };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        let rc = unsafe { cordial_read_local_flags(native, err.as_mut_ptr() as *mut c_char, err.len()) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// A static native taking one `android.app.Activity` --
@@ -1764,10 +1682,13 @@ pub mod game_activity {
         let cls = CString::new(class_name).map_err(|e| e.to_string())?;
         let mut err = vec![0u8; 512];
         // SAFETY: `native` is the exported JNI native; buffers outlive the call.
-        let rc = unsafe {
-            cordial_call_static_activity(native, cls.as_ptr(), err.as_mut_ptr() as *mut c_char, err.len())
-        };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        let rc =
+            unsafe { cordial_call_static_activity(native, cls.as_ptr(), err.as_mut_ptr() as *mut c_char, err.len()) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// A no-argument native on a named class. `nativeAppBridgeAppStart` is on
@@ -1781,14 +1702,13 @@ pub mod game_activity {
         let mut err = vec![0u8; 512];
         // SAFETY: `native` is the exported JNI native; buffers outlive the call.
         let rc = unsafe {
-            cordial_appbridge_call_bare_cls(
-                native,
-                cls.as_ptr(),
-                err.as_mut_ptr() as *mut c_char,
-                err.len(),
-            )
+            cordial_appbridge_call_bare_cls(native, cls.as_ptr(), err.as_mut_ptr() as *mut c_char, err.len())
         };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// `NativeGLInterface.nativeInitClientSettings(String, String, String)I` —
@@ -1824,7 +1744,11 @@ pub mod game_activity {
                 err.len(),
             )
         };
-        if rc == 0 { Ok(out) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(out)
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// `NativeGLInterface.nativeInitClientSettingsCachedCompressed(...)I` —
@@ -1875,7 +1799,11 @@ pub mod game_activity {
                 err.len(),
             )
         };
-        if rc == 0 { Ok(out) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(out)
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// Tell the framework layer the real window size.
@@ -1895,6 +1823,22 @@ pub mod game_activity {
     pub fn set_ui_mode_night(night: i32) {
         // SAFETY: stores an int into an atomic on the C++ side; no ownership.
         unsafe { cordial_set_ui_mode_night(night as c_int) }
+    }
+
+    /// The host's language and country, two letters each and zeros for "not set".
+    /// `name` parses that locale name instead.
+    pub fn host_locale(name: Option<&std::ffi::CStr>) -> ([u8; 2], [u8; 2]) {
+        let (mut language, mut country) = ([0; 2], [0; 2]);
+        // SAFETY: the name is null or NUL-terminated and only read, and each
+        // buffer is the two bytes the C side writes.
+        unsafe {
+            cordial_host_locale(
+                name.map_or(std::ptr::null(), std::ffi::CStr::as_ptr),
+                language.as_mut_ptr(),
+                country.as_mut_ptr(),
+            )
+        }
+        (language, country)
     }
 
     pub fn set_display_size(width: i32, height: i32) {
@@ -1955,7 +1899,11 @@ pub mod game_activity {
                 err.len(),
             )
         };
-        if rc == 0 { Ok(out) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(out)
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// `NativeGLInterface.nativePostClientSettingsLoadedInitialization3(List)V`
@@ -1974,10 +1922,12 @@ pub mod game_activity {
     pub unsafe fn post_client_settings_loaded(native: *mut c_void) -> Result<(), String> {
         let mut err = vec![0u8; 512];
         // SAFETY: as above.
-        let rc = unsafe {
-            cordial_post_client_settings_loaded(native, err.as_mut_ptr() as *mut c_char, err.len())
-        };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        let rc = unsafe { cordial_post_client_settings_loaded(native, err.as_mut_ptr() as *mut c_char, err.len()) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// `MainGameActivity.nativePreloadFlagOverrides(String)V` — takes whatever
@@ -1997,15 +1947,13 @@ pub mod game_activity {
         let cs = CString::new(json).map_err(|e| e.to_string())?;
         let mut err = vec![0u8; 512];
         // SAFETY: `native` is the exported JNI native; `cs`/`err` outlive the call.
-        let rc = unsafe {
-            cordial_preload_flag_overrides(
-                native,
-                cs.as_ptr(),
-                err.as_mut_ptr() as *mut c_char,
-                err.len(),
-            )
-        };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        let rc =
+            unsafe { cordial_preload_flag_overrides(native, cs.as_ptr(), err.as_mut_ptr() as *mut c_char, err.len()) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// `NativeGLInterface.nativeAppBridgeV2InitWithParams` — the real app-bridge
@@ -2021,26 +1969,18 @@ pub mod game_activity {
     /// native with from the process's own `JavaVM`, not from anything passed
     /// here -- so the one thing this call cannot check is that `native` really
     /// is that resolved export and not a stale, null-masked, or wrong pointer.
-    pub unsafe fn appbridge_init(
-        native: *mut c_void,
-        assets: &str,
-        width: i32,
-        height: i32,
-    ) -> Result<(), String> {
+    pub unsafe fn appbridge_init(native: *mut c_void, assets: &str, width: i32, height: i32) -> Result<(), String> {
         let a = CString::new(assets).map_err(|e| e.to_string())?;
         let mut err = vec![0u8; 512];
         // SAFETY: `native` is the exported JNI native; `a` outlives the call.
         let rc = unsafe {
-            cordial_appbridge_init(
-                native,
-                a.as_ptr(),
-                width,
-                height,
-                err.as_mut_ptr() as *mut c_char,
-                err.len(),
-            )
+            cordial_appbridge_init(native, a.as_ptr(), width, height, err.as_mut_ptr() as *mut c_char, err.len())
         };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// A `NativeGLInterface` native taking no arguments — `nativeAppBridgeStartLuaAppDM`.
@@ -2057,10 +1997,12 @@ pub mod game_activity {
     pub unsafe fn appbridge_call_bare(native: *mut c_void) -> Result<(), String> {
         let mut err = vec![0u8; 512];
         // SAFETY: as above.
-        let rc = unsafe {
-            cordial_appbridge_call_bare(native, err.as_mut_ptr() as *mut c_char, err.len())
-        };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        let rc = unsafe { cordial_appbridge_call_bare(native, err.as_mut_ptr() as *mut c_char, err.len()) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// `nativeAppBridgeV2StartAppWithParams` — the call that hands the engine
@@ -2091,14 +2033,14 @@ pub mod game_activity {
         let mut err = vec![0u8; 512];
         // SAFETY: `native` is the exported JNI native; `a` outlives the call.
         let rc = unsafe {
-            let f = if game {
-                cordial_appbridge_update_surface_game
-            } else {
-                cordial_appbridge_update_surface_app
-            };
+            let f = if game { cordial_appbridge_update_surface_game } else { cordial_appbridge_update_surface_app };
             f(native, a.as_ptr(), width, height, err.as_mut_ptr() as *mut c_char, err.len())
         };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// `nativeAppBridgeV2StartGameWithParam(StartGameParams)I`: the Game
@@ -2166,7 +2108,11 @@ pub mod game_activity {
                 err.len(),
             )
         };
-        if rc == 0 { Ok(out) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(out)
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// `nativeAppBridgeV2LeaveGame()V`: the Game half's leave.
@@ -2178,7 +2124,11 @@ pub mod game_activity {
         let mut err = vec![0u8; 512];
         // SAFETY: `native` is the exported JNI native; the buffer outlives the call.
         let rc = unsafe { cordial_appbridge_leave_game(native, err.as_mut_ptr() as *mut c_char, err.len()) };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// # Safety
@@ -2200,16 +2150,13 @@ pub mod game_activity {
         let mut err = vec![0u8; 512];
         // SAFETY: `native` is the exported JNI native; `a` outlives the call.
         let rc = unsafe {
-            cordial_appbridge_start_app(
-                native,
-                a.as_ptr(),
-                width,
-                height,
-                err.as_mut_ptr() as *mut c_char,
-                err.len(),
-            )
+            cordial_appbridge_start_app(native, a.as_ptr(), width, height, err.as_mut_ptr() as *mut c_char, err.len())
         };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// One of `JNIActivityLifecycleCallbacks`' natives. The engine stores
@@ -2229,15 +2176,12 @@ pub mod game_activity {
         let a = CString::new(activity).map_err(|e| e.to_string())?;
         let mut err = vec![0u8; 512];
         // SAFETY: `native` is the exported JNI native; `a` outlives the call.
-        let rc = unsafe {
-            cordial_activity_lifecycle(
-                native,
-                a.as_ptr(),
-                err.as_mut_ptr() as *mut c_char,
-                err.len(),
-            )
-        };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        let rc = unsafe { cordial_activity_lifecycle(native, a.as_ptr(), err.as_mut_ptr() as *mut c_char, err.len()) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// A native taking nothing but the JNI pair — `nativeRetryInit`.
@@ -2255,7 +2199,11 @@ pub mod game_activity {
         let mut err = vec![0u8; 512];
         // SAFETY: as above.
         let rc = unsafe { cordial_call_bare(native, err.as_mut_ptr() as *mut c_char, err.len()) };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// # Safety
@@ -2295,11 +2243,7 @@ pub mod game_activity {
         if handle == 0 {
             let end = err.iter().position(|&b| b == 0).unwrap_or(err.len());
             let msg = String::from_utf8_lossy(&err[..end]).into_owned();
-            Err(if msg.is_empty() {
-                "initializeNativeCode returned a null handle".into()
-            } else {
-                msg
-            })
+            Err(if msg.is_empty() { "initializeNativeCode returned a null handle".into() } else { msg })
         } else {
             Ok(handle)
         }
@@ -2545,100 +2489,150 @@ pub mod game_activity {
             err_len: usize,
         ) -> c_int;
         fn cordial_game_activity_text_input(
-            handle: i64, text: *const c_char, sel_start: c_int, sel_end: c_int,
-            err: *mut c_char, n: usize,
+            handle: i64,
+            text: *const c_char,
+            sel_start: c_int,
+            sel_end: c_int,
+            err: *mut c_char,
+            n: usize,
         ) -> c_int;
         fn cordial_input_key_event(
-            f: *mut c_void, down: c_int, key_code: c_int, modifiers: c_int, is_repeat: c_int,
-            err: *mut c_char, n: usize,
+            f: *mut c_void,
+            down: c_int,
+            key_code: c_int,
+            modifiers: c_int,
+            is_repeat: c_int,
+            err: *mut c_char,
+            n: usize,
         ) -> c_int;
         fn cordial_game_activity_surface_resized(
-            handle: i64, format: c_int, width: c_int, height: c_int,
-            err: *mut c_char, n: usize,
+            handle: i64,
+            format: c_int,
+            width: c_int,
+            height: c_int,
+            err: *mut c_char,
+            n: usize,
         ) -> c_int;
         fn cordial_input_update_keyboard_size(
-            f: *mut c_void, visible: c_int, x: c_int, y: c_int, w: c_int, h: c_int,
-            err: *mut c_char, n: usize,
+            f: *mut c_void,
+            visible: c_int,
+            x: c_int,
+            y: c_int,
+            w: c_int,
+            h: c_int,
+            err: *mut c_char,
+            n: usize,
         ) -> c_int;
         fn cordial_input_sync_textbox(
-            f: *mut c_void, text: *const c_char, cursor: c_int,
-            err: *mut c_char, n: usize,
+            f: *mut c_void,
+            text: *const c_char,
+            cursor: c_int,
+            err: *mut c_char,
+            n: usize,
         ) -> c_int;
         fn cordial_input_pass_text(
-            f: *mut c_void, which: i64, text: *const c_char, flag: c_int, cursor: c_int,
-            err: *mut c_char, n: usize,
+            f: *mut c_void,
+            which: i64,
+            text: *const c_char,
+            flag: c_int,
+            cursor: c_int,
+            err: *mut c_char,
+            n: usize,
         ) -> c_int;
-        fn cordial_input_return_pressed(
-            f: *mut c_void, which: i64, err: *mut c_char, n: usize,
-        ) -> c_int;
+        fn cordial_input_return_pressed(f: *mut c_void, which: i64, err: *mut c_char, n: usize) -> c_int;
         fn cordial_input_mouse_move(
-            f: *mut c_void, x: f32, y: f32, dx: f32, dy: f32,
-            err: *mut c_char, n: usize,
+            f: *mut c_void,
+            x: f32,
+            y: f32,
+            dx: f32,
+            dy: f32,
+            err: *mut c_char,
+            n: usize,
         ) -> c_int;
         fn cordial_input_mouse_button(
-            f: *mut c_void, x: f32, y: f32, down: c_int, button: c_int,
-            err: *mut c_char, n: usize,
+            f: *mut c_void,
+            x: f32,
+            y: f32,
+            down: c_int,
+            button: c_int,
+            err: *mut c_char,
+            n: usize,
         ) -> c_int;
-        fn cordial_input_mouse_wheel(
-            f: *mut c_void, x: f32, y: f32, delta: f32,
-            err: *mut c_char, n: usize,
-        ) -> c_int;
+        fn cordial_input_mouse_wheel(f: *mut c_void, x: f32, y: f32, delta: f32, err: *mut c_char, n: usize) -> c_int;
         fn cordial_input_pass_input(
-            f: *mut c_void, pointer_id: c_int, x: f32, y: f32, action: c_int,
-            width: c_int, height: c_int, err: *mut c_char, n: usize,
+            f: *mut c_void,
+            pointer_id: c_int,
+            x: f32,
+            y: f32,
+            action: c_int,
+            width: c_int,
+            height: c_int,
+            err: *mut c_char,
+            n: usize,
         ) -> c_int;
         fn cordial_set_touchscreen_present(present: c_int);
         fn cordial_input_gamepad_connect(
-            f: *mut c_void, id: c_int, gamepad_type: c_int,
-            err: *mut c_char, n: usize,
+            f: *mut c_void,
+            id: c_int,
+            gamepad_type: c_int,
+            err: *mut c_char,
+            n: usize,
         ) -> c_int;
-        fn cordial_input_gamepad_disconnect(
-            f: *mut c_void, id: c_int,
-            err: *mut c_char, n: usize,
-        ) -> c_int;
+        fn cordial_input_gamepad_disconnect(f: *mut c_void, id: c_int, err: *mut c_char, n: usize) -> c_int;
         fn cordial_input_gamepad_button(
-            f: *mut c_void, id: c_int, key_code: c_int, action: c_int,
-            err: *mut c_char, n: usize,
+            f: *mut c_void,
+            id: c_int,
+            key_code: c_int,
+            value: c_int,
+            err: *mut c_char,
+            n: usize,
         ) -> c_int;
         fn cordial_input_gamepad_axis(
-            f: *mut c_void, id: c_int, axis: c_int, x: f32, y: f32, z: f32,
-            err: *mut c_char, n: usize,
+            f: *mut c_void,
+            id: c_int,
+            axis: c_int,
+            x: f32,
+            y: f32,
+            z: f32,
+            err: *mut c_char,
+            n: usize,
         ) -> c_int;
         fn cordial_input_gamepad_supported_key(
-            f: *mut c_void, id: c_int, key_code: c_int, supported: c_int, gamepad_type: c_int,
-            err: *mut c_char, n: usize,
+            f: *mut c_void,
+            id: c_int,
+            key_code: c_int,
+            supported: c_int,
+            gamepad_type: c_int,
+            err: *mut c_char,
+            n: usize,
         ) -> c_int;
         fn cordial_input_gamepad_supported_motion(
-            f: *mut c_void, id: c_int, axis: c_int, source: c_int, supported: c_int,
-            gamepad_type: c_int, err: *mut c_char, n: usize,
+            f: *mut c_void,
+            id: c_int,
+            axis: c_int,
+            source: c_int,
+            supported: c_int,
+            gamepad_type: c_int,
+            err: *mut c_char,
+            n: usize,
         ) -> c_int;
         fn cordial_textbox_handle() -> i64;
         fn cordial_textbox_generation() -> c_int;
         fn cordial_textbox_property_generation() -> c_int;
         fn cordial_textbox_text(buf: *mut c_char, n: c_int) -> c_int;
         fn cordial_textbox_engine_text_generation() -> c_int;
-        fn cordial_textbox_engine_text(
-            buf: *mut c_char, n: c_int, focus_generation: *mut u32,
-        ) -> c_int;
+        fn cordial_textbox_engine_text(buf: *mut c_char, n: c_int, focus_generation: *mut u32) -> c_int;
         fn cordial_textbox_engine_text_changed(utf8: *const c_char);
-        fn cordial_registered_natives(
-            class_name: *const c_char, out: *mut c_char, n: usize,
-        ) -> c_int;
+        fn cordial_registered_natives(class_name: *const c_char, out: *mut c_char, n: usize) -> c_int;
         fn cordial_textbox_info(out: *mut RawTextBoxInfo) -> c_int;
-        fn cordial_textbox_info_now(
-            f: *mut c_void, out: *mut RawTextBoxInfo, err: *mut c_char, n: usize,
-        ) -> c_int;
+        fn cordial_textbox_info_now(f: *mut c_void, out: *mut RawTextBoxInfo, err: *mut c_char, n: usize) -> c_int;
         fn cordial_games_loaded() -> u32;
         fn cordial_experience_starts() -> u32;
         fn cordial_home_ready() -> u32;
+        fn cordial_home_interactive() -> u32;
         fn cordial_flags_failed() -> u32;
         fn cordial_last_place() -> i64;
-        fn cordial_game_activity_window_focus(
-            handle: i64,
-            focused: c_int,
-            err: *mut c_char,
-            err_len: usize,
-        ) -> c_int;
+        fn cordial_game_activity_window_focus(handle: i64, focused: c_int, err: *mut c_char, err_len: usize) -> c_int;
         fn cordial_init_storage_manager(
             native: *mut c_void,
             a: *const c_char,
@@ -2646,16 +2640,8 @@ pub mod game_activity {
             err: *mut c_char,
             err_len: usize,
         ) -> i32;
-        fn cordial_game_activity_surface_redraw_needed(
-            handle: i64,
-            err: *mut c_char,
-            err_len: usize,
-        ) -> c_int;
-        fn cordial_game_activity_set_input_connection(
-            handle: i64,
-            err: *mut c_char,
-            err_len: usize,
-        ) -> c_int;
+        fn cordial_game_activity_surface_redraw_needed(handle: i64, err: *mut c_char, err_len: usize) -> c_int;
+        fn cordial_game_activity_set_input_connection(handle: i64, err: *mut c_char, err_len: usize) -> c_int;
         fn cordial_ime_state_generation() -> u32;
         fn cordial_ime_soft_keyboard_active() -> c_int;
         fn cordial_ime_state_text(buf: *mut c_char, n: c_int) -> c_int;
@@ -2672,12 +2658,7 @@ pub mod game_activity {
         let mut err = vec![0u8; 512];
         // SAFETY: `handle` came from `initialize`; `name`/`err` outlive the call.
         let rc = unsafe {
-            cordial_game_activity_lifecycle(
-                handle,
-                name.as_ptr(),
-                err.as_mut_ptr() as *mut c_char,
-                err.len(),
-            )
+            cordial_game_activity_lifecycle(handle, name.as_ptr(), err.as_mut_ptr() as *mut c_char, err.len())
         };
         match rc {
             0 => Ok(Some(())),
@@ -2699,11 +2680,19 @@ pub mod game_activity {
         // SAFETY: `t` and `err` outlive the call.
         let rc = unsafe {
             cordial_game_activity_text_input(
-                handle, t.as_ptr(), sel_start, sel_end,
-                err.as_mut_ptr() as *mut c_char, err.len(),
+                handle,
+                t.as_ptr(),
+                sel_start,
+                sel_end,
+                err.as_mut_ptr() as *mut c_char,
+                err.len(),
             )
         };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// `NativeGLInterface.nativePassKeyEvent` — Roblox's own keyboard path.
@@ -2717,16 +2706,31 @@ pub mod game_activity {
     /// native with from the process's own `JavaVM`, not from anything passed
     /// here -- so the one thing this call cannot check is that `native` really
     /// is that resolved export and not a stale, null-masked, or wrong pointer.
-    pub unsafe fn pass_key_event(native: *mut c_void, down: bool, key_code: i32, modifiers: i32, is_repeat: bool) -> Result<(), String> {
+    pub unsafe fn pass_key_event(
+        native: *mut c_void,
+        down: bool,
+        key_code: i32,
+        modifiers: i32,
+        is_repeat: bool,
+    ) -> Result<(), String> {
         let mut err = vec![0u8; 512];
         // SAFETY: `err` outlives the call.
         let rc = unsafe {
             cordial_input_key_event(
-                native, down as c_int, key_code, modifiers, is_repeat as c_int,
-                err.as_mut_ptr() as *mut c_char, err.len(),
+                native,
+                down as c_int,
+                key_code,
+                modifiers,
+                is_repeat as c_int,
+                err.as_mut_ptr() as *mut c_char,
+                err.len(),
             )
         };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// Which text box the engine has focus in, learned from `showKeyboard`.
@@ -2898,6 +2902,14 @@ pub mod game_activity {
         unsafe { cordial_home_ready() }
     }
 
+    /// How many times the engine has reported `HOME_PAGE_INTERACTIVE` — later
+    /// than `home_ready`, and the point at which the home feed has been laid
+    /// out. The late post waits for this on a slow network.
+    pub fn home_interactive() -> u32 {
+        // SAFETY: a plain atomic load on the C++ side.
+        unsafe { cordial_home_interactive() }
+    }
+
     /// The place id of the most recent load, or 0 if none has been reported.
     pub fn last_place() -> i64 {
         // SAFETY: a plain atomic load on the C++ side.
@@ -2952,7 +2964,11 @@ pub mod game_activity {
         // SAFETY: `info` is a live, fully initialised mirror of the C++ struct
         // and outlives the call, which only copies into it.
         let known = unsafe { cordial_textbox_info(&mut info as *mut RawTextBoxInfo) };
-        if known == 0 { None } else { Some(info) }
+        if known == 0 {
+            None
+        } else {
+            Some(info)
+        }
     }
 
     /// Every native the engine has registered on `class_name`, and where each
@@ -2974,9 +2990,7 @@ pub mod game_activity {
         };
         let mut buf = vec![0u8; 8192];
         // SAFETY: both buffers outlive the call and their lengths are passed.
-        let n = unsafe {
-            cordial_registered_natives(c.as_ptr(), buf.as_mut_ptr() as *mut c_char, buf.len())
-        };
+        let n = unsafe { cordial_registered_natives(c.as_ptr(), buf.as_mut_ptr() as *mut c_char, buf.len()) };
         if n < 0 {
             return String::new();
         }
@@ -3015,11 +3029,7 @@ pub mod game_activity {
             // SAFETY: `buf` is writable for its full length and
             // `focus_generation` is a live out-parameter.
             let full = unsafe {
-                cordial_textbox_engine_text(
-                    buf.as_mut_ptr() as *mut c_char,
-                    buf.len() as c_int,
-                    &mut focus_generation,
-                )
+                cordial_textbox_engine_text(buf.as_mut_ptr() as *mut c_char, buf.len() as c_int, &mut focus_generation)
             };
             if full < 0 {
                 return (String::new(), focus_generation);
@@ -3052,11 +3062,19 @@ pub mod game_activity {
         // SAFETY: `err` outlives the call.
         let rc = unsafe {
             cordial_game_activity_surface_resized(
-                handle, format, width, height,
-                err.as_mut_ptr() as *mut c_char, err.len(),
+                handle,
+                format,
+                width,
+                height,
+                err.as_mut_ptr() as *mut c_char,
+                err.len(),
             )
         };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// `NativeGLInterface.updateKeyboardSize` — tells the engine an editor is
@@ -3072,17 +3090,32 @@ pub mod game_activity {
     /// here -- so the one thing this call cannot check is that `native` really
     /// is that resolved export and not a stale, null-masked, or wrong pointer.
     pub unsafe fn update_keyboard_size(
-        native: *mut c_void, visible: bool, x: i32, y: i32, w: i32, h: i32,
+        native: *mut c_void,
+        visible: bool,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
     ) -> Result<(), String> {
         let mut err = vec![0u8; 512];
         // SAFETY: `err` outlives the call.
         let rc = unsafe {
             cordial_input_update_keyboard_size(
-                native, visible as c_int, x, y, w, h,
-                err.as_mut_ptr() as *mut c_char, err.len(),
+                native,
+                visible as c_int,
+                x,
+                y,
+                w,
+                h,
+                err.as_mut_ptr() as *mut c_char,
+                err.len(),
             )
         };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// `NativeGLInterface.syncTextboxTextAndCursorPosition2` — the per-keystroke
@@ -3102,12 +3135,13 @@ pub mod game_activity {
         let mut err = vec![0u8; 512];
         // SAFETY: `t` and `err` outlive the call.
         let rc = unsafe {
-            cordial_input_sync_textbox(
-                native, t.as_ptr(), cursor,
-                err.as_mut_ptr() as *mut c_char, err.len(),
-            )
+            cordial_input_sync_textbox(native, t.as_ptr(), cursor, err.as_mut_ptr() as *mut c_char, err.len())
         };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// `NativeGLInterface.nativeReturnPressedFromOnScreenKeyboard` -- Enter on
@@ -3126,10 +3160,12 @@ pub mod game_activity {
     pub unsafe fn return_pressed(native: *mut c_void, which: i64) -> Result<(), String> {
         let mut err = vec![0u8; 512];
         // SAFETY: `err` outlives the call.
-        let rc = unsafe {
-            cordial_input_return_pressed(native, which, err.as_mut_ptr() as *mut c_char, err.len())
-        };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        let rc = unsafe { cordial_input_return_pressed(native, which, err.as_mut_ptr() as *mut c_char, err.len()) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// `NativeGLInterface.nativePassText` — text entered into a focused box.
@@ -3146,17 +3182,32 @@ pub mod game_activity {
     /// native with from the process's own `JavaVM`, not from anything passed
     /// here -- so the one thing this call cannot check is that `native` really
     /// is that resolved export and not a stale, null-masked, or wrong pointer.
-    pub unsafe fn pass_text(native: *mut c_void, which: i64, text: &str, flag: bool, cursor: i32) -> Result<(), String> {
+    pub unsafe fn pass_text(
+        native: *mut c_void,
+        which: i64,
+        text: &str,
+        flag: bool,
+        cursor: i32,
+    ) -> Result<(), String> {
         let t = CString::new(text).map_err(|e| e.to_string())?;
         let mut err = vec![0u8; 512];
         // SAFETY: `t` and `err` outlive the call.
         let rc = unsafe {
             cordial_input_pass_text(
-                native, which, t.as_ptr(), flag as c_int, cursor,
-                err.as_mut_ptr() as *mut c_char, err.len(),
+                native,
+                which,
+                t.as_ptr(),
+                flag as c_int,
+                cursor,
+                err.as_mut_ptr() as *mut c_char,
+                err.len(),
             )
         };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// `NativeInputInterface.nativePassMouseMove` — the path Roblox's interface
@@ -3174,10 +3225,12 @@ pub mod game_activity {
     pub unsafe fn pass_mouse_move(native: *mut c_void, x: f32, y: f32, dx: f32, dy: f32) -> Result<(), String> {
         let mut err = vec![0u8; 512];
         // SAFETY: `native` is the exported JNI native; `err` outlives the call.
-        let rc = unsafe {
-            cordial_input_mouse_move(native, x, y, dx, dy, err.as_mut_ptr() as *mut c_char, err.len())
-        };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        let rc = unsafe { cordial_input_mouse_move(native, x, y, dx, dy, err.as_mut_ptr() as *mut c_char, err.len()) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// `NativeInputInterface.nativePassMouseButton`.
@@ -3191,16 +3244,31 @@ pub mod game_activity {
     /// native with from the process's own `JavaVM`, not from anything passed
     /// here -- so the one thing this call cannot check is that `native` really
     /// is that resolved export and not a stale, null-masked, or wrong pointer.
-    pub unsafe fn pass_mouse_button(native: *mut c_void, x: f32, y: f32, down: bool, button: i32) -> Result<(), String> {
+    pub unsafe fn pass_mouse_button(
+        native: *mut c_void,
+        x: f32,
+        y: f32,
+        down: bool,
+        button: i32,
+    ) -> Result<(), String> {
         let mut err = vec![0u8; 512];
         // SAFETY: as above.
         let rc = unsafe {
             cordial_input_mouse_button(
-                native, x, y, if down { 1 } else { 0 }, button,
-                err.as_mut_ptr() as *mut c_char, err.len(),
+                native,
+                x,
+                y,
+                if down { 1 } else { 0 },
+                button,
+                err.as_mut_ptr() as *mut c_char,
+                err.len(),
             )
         };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// `NativeInputInterface.nativePassMouseWheel(F,F,F)` — the wheel's
@@ -3219,10 +3287,12 @@ pub mod game_activity {
     pub unsafe fn pass_mouse_wheel(native: *mut c_void, x: f32, y: f32, delta: f32) -> Result<(), String> {
         let mut err = vec![0u8; 512];
         // SAFETY: as above.
-        let rc = unsafe {
-            cordial_input_mouse_wheel(native, x, y, delta, err.as_mut_ptr() as *mut c_char, err.len())
-        };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        let rc = unsafe { cordial_input_mouse_wheel(native, x, y, delta, err.as_mut_ptr() as *mut c_char, err.len()) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// Tell `PlatformParams`/`Configuration` whether this host has a
@@ -3269,11 +3339,22 @@ pub mod game_activity {
         // SAFETY: as above.
         let rc = unsafe {
             cordial_input_pass_input(
-                native, pointer_id, x, y, action, width, height,
-                err.as_mut_ptr() as *mut c_char, err.len(),
+                native,
+                pointer_id,
+                x,
+                y,
+                action,
+                width,
+                height,
+                err.as_mut_ptr() as *mut c_char,
+                err.len(),
             )
         };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     // `NativeInputInterface`'s six gamepad natives. Descriptors read from the
@@ -3287,7 +3368,7 @@ pub mod game_activity {
     ///
     /// **This build ships no type-less connect**, so there is no way to announce
     /// a pad without naming a type, and no evidence available here says what the
-    /// ordinals are. See `android::gamepad::gamepad_type`.
+    /// ordinals are. See `android::gamepad::type_for`.
     ///
     /// # Safety
     ///
@@ -3302,12 +3383,13 @@ pub mod game_activity {
         let mut err = vec![0u8; 512];
         // SAFETY: `native` is the exported JNI native; `err` outlives the call.
         let rc = unsafe {
-            cordial_input_gamepad_connect(
-                native, id, gamepad_type,
-                err.as_mut_ptr() as *mut c_char, err.len(),
-            )
+            cordial_input_gamepad_connect(native, id, gamepad_type, err.as_mut_ptr() as *mut c_char, err.len())
         };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// `nativeGamepadDisconnectEvent(I id)` — no type, because the engine kept
@@ -3325,17 +3407,19 @@ pub mod game_activity {
     pub unsafe fn gamepad_disconnect(native: *mut c_void, id: i32) -> Result<(), String> {
         let mut err = vec![0u8; 512];
         // SAFETY: as above.
-        let rc = unsafe {
-            cordial_input_gamepad_disconnect(native, id, err.as_mut_ptr() as *mut c_char, err.len())
-        };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        let rc = unsafe { cordial_input_gamepad_disconnect(native, id, err.as_mut_ptr() as *mut c_char, err.len()) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
-    /// `nativeGamepadButtonEvent(I id, I keyCode, I action)`.
+    /// `nativeGamepadButtonEvent(I id, I keyCode, I value)`.
     ///
-    /// `key_code` is read as an Android `KeyEvent.KEYCODE_BUTTON_*` and `action`
-    /// as `ACTION_DOWN`/`ACTION_UP`. INFERRED from the Android platform contract
-    /// the Java caller would have been working to; nothing observed it.
+    /// `key_code` is an Android `KeyEvent.KEYCODE_BUTTON_*`. `value` is 1 while
+    /// the button is held and 0 once it is released, **not** `ACTION_DOWN`/
+    /// `ACTION_UP`, which are the other way round. See ADR-064.
     ///
     /// # Safety
     ///
@@ -3346,16 +3430,17 @@ pub mod game_activity {
     /// native with from the process's own `JavaVM`, not from anything passed
     /// here -- so the one thing this call cannot check is that `native` really
     /// is that resolved export and not a stale, null-masked, or wrong pointer.
-    pub unsafe fn gamepad_button(native: *mut c_void, id: i32, key_code: i32, action: i32) -> Result<(), String> {
+    pub unsafe fn gamepad_button(native: *mut c_void, id: i32, key_code: i32, value: i32) -> Result<(), String> {
         let mut err = vec![0u8; 512];
         // SAFETY: as above.
         let rc = unsafe {
-            cordial_input_gamepad_button(
-                native, id, key_code, action,
-                err.as_mut_ptr() as *mut c_char, err.len(),
-            )
+            cordial_input_gamepad_button(native, id, key_code, value, err.as_mut_ptr() as *mut c_char, err.len())
         };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// `nativeGamepadAxisEvent(I id, I axis, F x, F y, F z)`.
@@ -3377,12 +3462,13 @@ pub mod game_activity {
         let mut err = vec![0u8; 512];
         // SAFETY: as above.
         let rc = unsafe {
-            cordial_input_gamepad_axis(
-                native, id, axis, x, y, z,
-                err.as_mut_ptr() as *mut c_char, err.len(),
-            )
+            cordial_input_gamepad_axis(native, id, axis, x, y, z, err.as_mut_ptr() as *mut c_char, err.len())
         };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// `nativeSetGamepadSupportedKeyWithGamepadType(I id, I keyCode, Z supported, I gamepadType)`
@@ -3398,17 +3484,30 @@ pub mod game_activity {
     /// here -- so the one thing this call cannot check is that `native` really
     /// is that resolved export and not a stale, null-masked, or wrong pointer.
     pub unsafe fn gamepad_supported_key(
-        native: *mut c_void, id: i32, key_code: i32, supported: bool, gamepad_type: i32,
+        native: *mut c_void,
+        id: i32,
+        key_code: i32,
+        supported: bool,
+        gamepad_type: i32,
     ) -> Result<(), String> {
         let mut err = vec![0u8; 512];
         // SAFETY: as above.
         let rc = unsafe {
             cordial_input_gamepad_supported_key(
-                native, id, key_code, if supported { 1 } else { 0 }, gamepad_type,
-                err.as_mut_ptr() as *mut c_char, err.len(),
+                native,
+                id,
+                key_code,
+                if supported { 1 } else { 0 },
+                gamepad_type,
+                err.as_mut_ptr() as *mut c_char,
+                err.len(),
             )
         };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     /// `nativeSetGamepadSupportedMotionWithGamepadType(I id, I axis, I source, Z supported, I gamepadType)`.
@@ -3427,17 +3526,32 @@ pub mod game_activity {
     /// here -- so the one thing this call cannot check is that `native` really
     /// is that resolved export and not a stale, null-masked, or wrong pointer.
     pub unsafe fn gamepad_supported_motion(
-        native: *mut c_void, id: i32, axis: i32, source: i32, supported: bool, gamepad_type: i32,
+        native: *mut c_void,
+        id: i32,
+        axis: i32,
+        source: i32,
+        supported: bool,
+        gamepad_type: i32,
     ) -> Result<(), String> {
         let mut err = vec![0u8; 512];
         // SAFETY: as above.
         let rc = unsafe {
             cordial_input_gamepad_supported_motion(
-                native, id, axis, source, if supported { 1 } else { 0 }, gamepad_type,
-                err.as_mut_ptr() as *mut c_char, err.len(),
+                native,
+                id,
+                axis,
+                source,
+                if supported { 1 } else { 0 },
+                gamepad_type,
+                err.as_mut_ptr() as *mut c_char,
+                err.len(),
             )
         };
-        if rc == 0 { Ok(()) } else { Err(take_err(err)) }
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(take_err(err))
+        }
     }
 
     pub fn window_focus(handle: i64, focused: bool) -> Result<Option<()>, String> {
@@ -3463,13 +3577,8 @@ pub mod game_activity {
     pub fn surface_redraw_needed(handle: i64) -> Result<Option<()>, String> {
         let mut err = vec![0u8; 512];
         // SAFETY: as above.
-        let rc = unsafe {
-            cordial_game_activity_surface_redraw_needed(
-                handle,
-                err.as_mut_ptr() as *mut c_char,
-                err.len(),
-            )
-        };
+        let rc =
+            unsafe { cordial_game_activity_surface_redraw_needed(handle, err.as_mut_ptr() as *mut c_char, err.len()) };
         match rc {
             0 => Ok(Some(())),
             -2 => Ok(None),
@@ -3487,13 +3596,8 @@ pub mod game_activity {
     pub fn set_input_connection(handle: i64) -> Result<Option<()>, String> {
         let mut err = vec![0u8; 512];
         // SAFETY: `err` outlives the call.
-        let rc = unsafe {
-            cordial_game_activity_set_input_connection(
-                handle,
-                err.as_mut_ptr() as *mut c_char,
-                err.len(),
-            )
-        };
+        let rc =
+            unsafe { cordial_game_activity_set_input_connection(handle, err.as_mut_ptr() as *mut c_char, err.len()) };
         match rc {
             0 => Ok(Some(())),
             -2 => Ok(None),
@@ -3550,11 +3654,23 @@ pub mod game_activity {
 
     extern "C" {
         fn cordial_textbox_test_focus(
-            handle: i64, text: *const c_char,
-            f0: f32, f1: f32, f2: f32, f3: f32, f4: f32, multiline: c_int,
-            x_alignment: c_int, y_alignment: c_int, text_color: c_int,
-            font: c_int, text_input_type: c_int, return_key_type: c_int,
-            manual_focus_release: c_int, text_wrapped: c_int, z14: c_int,
+            handle: i64,
+            text: *const c_char,
+            f0: f32,
+            f1: f32,
+            f2: f32,
+            f3: f32,
+            f4: f32,
+            multiline: c_int,
+            x_alignment: c_int,
+            y_alignment: c_int,
+            text_color: c_int,
+            font: c_int,
+            text_input_type: c_int,
+            return_key_type: c_int,
+            manual_focus_release: c_int,
+            text_wrapped: c_int,
+            z14: c_int,
         );
         fn cordial_textbox_blurred();
     }
@@ -3587,11 +3703,23 @@ pub mod game_activity {
         // `textbox_info_arrives_slot_for_slot` below.
         unsafe {
             cordial_textbox_test_focus(
-                handle, text.as_ptr(),
-                info.x, info.y, info.width, info.height, info.font_size, info.multiline,
-                info.x_alignment, info.y_alignment, info.text_color,
-                info.font, info.text_input_type, info.return_key_type,
-                info.manual_focus_release, info.text_wrapped, info.z14,
+                handle,
+                text.as_ptr(),
+                info.x,
+                info.y,
+                info.width,
+                info.height,
+                info.font_size,
+                info.multiline,
+                info.x_alignment,
+                info.y_alignment,
+                info.text_color,
+                info.font,
+                info.text_input_type,
+                info.return_key_type,
+                info.manual_focus_release,
+                info.text_wrapped,
+                info.z14,
             )
         }
     }
@@ -3609,19 +3737,27 @@ pub mod game_activity {
         use super::*;
 
         extern "C" {
-            fn cordial_textbox_focused(
-                handle: i64,
-                text: *const c_char,
-                info: *const RawTextBoxInfo,
-            );
+            fn cordial_textbox_focused(handle: i64, text: *const c_char, info: *const RawTextBoxInfo);
             fn cordial_textbox_blurred();
             #[allow(clippy::too_many_arguments)]
             fn cordial_textbox_test_focus(
-                handle: i64, text: *const c_char,
-                f0: f32, f1: f32, f2: f32, f3: f32, f4: f32, multiline: c_int,
-                x_alignment: c_int, y_alignment: c_int, text_color: c_int,
-                font: c_int, text_input_type: c_int, return_key_type: c_int,
-                manual_focus_release: c_int, text_wrapped: c_int, z14: c_int,
+                handle: i64,
+                text: *const c_char,
+                f0: f32,
+                f1: f32,
+                f2: f32,
+                f3: f32,
+                f4: f32,
+                multiline: c_int,
+                x_alignment: c_int,
+                y_alignment: c_int,
+                text_color: c_int,
+                font: c_int,
+                text_input_type: c_int,
+                return_key_type: c_int,
+                manual_focus_release: c_int,
+                text_wrapped: c_int,
+                z14: c_int,
             );
         }
 
@@ -3647,23 +3783,28 @@ pub mod game_activity {
             let text = CString::new("hello").expect("no interior NUL");
             // SAFETY: `text` outlives the call, which only reads it.
             unsafe {
-                cordial_textbox_test_focus(
-                    42, text.as_ptr(),
-                    1.5, 2.5, 3.5, 4.5, 5.5, 1,
-                    6, 7, 8, 9, 10, 11,
-                    0, 1, 1,
-                )
+                cordial_textbox_test_focus(42, text.as_ptr(), 1.5, 2.5, 3.5, 4.5, 5.5, 1, 6, 7, 8, 9, 10, 11, 0, 1, 1)
             };
 
             assert_eq!(focused_textbox(), Some(42));
             assert_eq!(
                 focused_textbox_info(),
                 Some(RawTextBoxInfo {
-                    x: 1.5, y: 2.5, width: 3.5, height: 4.5, font_size: 5.5,
+                    x: 1.5,
+                    y: 2.5,
+                    width: 3.5,
+                    height: 4.5,
+                    font_size: 5.5,
                     multiline: 1,
-                    x_alignment: 6, y_alignment: 7, text_color: 8,
-                    font: 9, text_input_type: 10, return_key_type: 11,
-                    manual_focus_release: 0, text_wrapped: 1, z14: 1,
+                    x_alignment: 6,
+                    y_alignment: 7,
+                    text_color: 8,
+                    font: 9,
+                    text_input_type: 10,
+                    return_key_type: 11,
+                    manual_focus_release: 0,
+                    text_wrapped: 1,
+                    z14: 1,
                 })
             );
 
@@ -3918,5 +4059,22 @@ pub mod accessibility {
     pub fn test_clear() {
         // SAFETY: no arguments, no aliasing concerns.
         unsafe { cordial_accessibility_test_clear() };
+    }
+}
+
+/// `native/cordial_log.h`'s two functions, for this crate's own test binary.
+/// The real ones are in `cordial-runtime`'s `log_ffi.rs`, which this crate
+/// does not link, and the textbox tests reach `android_classes.cpp`, which
+/// logs through them. Tracing is off here, so nothing reaches `cordial_log`.
+#[cfg(test)]
+mod log_stubs {
+    use std::ffi::{c_char, c_int};
+
+    #[no_mangle]
+    extern "C" fn cordial_log(_level: c_int, _target: *const c_char, _message: *const c_char) {}
+
+    #[no_mangle]
+    extern "C" fn cordial_log_enabled(_level: c_int, _target: *const c_char) -> bool {
+        false
     }
 }

@@ -163,6 +163,14 @@ permissions:
 #
 # `timeout-minutes: 45` on the build job stays, but it is no longer load-bearing
 # for the queue: a stuck build cannot hold a group it is not in.
+#
+# **The group below is not that one coming back.** It exists so that a push to
+# a pull request cancels the run for the commit it replaced. Every other run,
+# main and tags included, is alone in a group named after its own run ID, so
+# nothing can displace it. Why: ADR-069.
+concurrency:
+  group: flatpak-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 # **Matrixed over x86_64 and aarch64 since 2026-09-23, and this is the one part
 # of that change genuinely unverified end to end.** flatpak-builder builds for
@@ -259,7 +267,7 @@ jobs:
       # v0.18.0's tag run failed both builds with "Cannot fetch both <sha> and
       # refs/tags/v0.18.0 to refs/tags/v0.18.0", because checkout already
       # fetches the triggering tag and fetch-tags asks for it a second time.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: false
           fetch-tags: ${{ github.ref_type != 'tag' }}
@@ -273,16 +281,6 @@ jobs:
       - name: Read this runner's architecture the way OSTree spells it
         run: echo "ARCH=$(uname -m)" >> "$GITHUB_ENV"
 
-      # The runner ships with about 25 GB free and a lot of it is Android SDKs
-      # and dotnet nobody here needs. The Flatpak build carries the runtime, the
-      # SDK, two SDK extensions, a full cargo target directory and an OSTree
-      # repository at once. INFERRED that this is necessary — if the build has
-      # room to spare, delete this step rather than leaving a cargo-cult in it.
-      - name: Reclaim runner disk
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
-          df -h /
-
       # From the Flatpak project's own PPA, not Ubuntu's archive. The manifest
       # grants `--device=input`, which `flatpak build-finish` only accepts from
       # 1.15.6, and Ubuntu 24.04 ships 1.14.6: with the archive's package the
@@ -292,7 +290,7 @@ jobs:
       # fallback to an old package into a legible failure.
       - name: Install flatpak
         run: |
-          sudo add-apt-repository -y ppa:flatpak/stable
+          sudo add-apt-repository -y --no-update ppa:flatpak/stable
           sudo apt-get update
           sudo apt-get install -y flatpak flatpak-builder ostree
           flatpak --version
@@ -405,7 +403,7 @@ jobs:
       # objects — restoring a stale build cache is how a package ends up
       # shipping a binary nobody can account for.
       - name: Cache downloaded sources
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .flatpak-builder/downloads
           key: flatpak-downloads-${{ hashFiles('Cargo.lock', 'packaging/io.github.luohoa97.Cordial.yml', 'packaging/cargo-sources.json') }}
@@ -447,7 +445,17 @@ jobs:
             args+=(--gpg-homedir="${{ steps.gpg.outputs.gpghome }}"
                    --gpg-sign="${{ secrets.FLATPAK_GPG_KEY_ID }}")
           fi
-          flatpak-builder "${args[@]}" build "$MANIFEST"
+          # Stripped here rather than by flatpak-builder's default, which first
+          # spends a minute and a half compressing the symbols into the debug
+          # extension that is dropped below. In a copy of the manifest, beside
+          # it for its relative paths: editing the tracked file would stamp the
+          # build `-dirty`, and a local build should keep its symbols.
+          sed 's/^build-options:$/&\n  strip: true/' "$MANIFEST" > packaging/ci-manifest.yml
+          grep -A1 '^build-options:$' packaging/ci-manifest.yml | grep -qx '  strip: true'
+          flatpak-builder "${args[@]}" build packaging/ci-manifest.yml
+          # Nothing deletes the runner's own SDKs to make room for this; if it
+          # ever runs out, this is the number to look at.
+          df -h /
 
       # `[profile.release] debug = true`, deliberately — the runtime is useless
       # to debug without symbols. Measured on a local build: cordial-run is
@@ -455,7 +463,7 @@ jobs:
       # 5.2 MB. flatpak-builder splits that into a .Debug extension, and
       # publishing it would put roughly 325 MB of symbols into a Pages site with
       # a 1 GB limit and a 100 MB per-file limit, to be downloaded by every user
-      # who never asked for them. The symbols stay in the build artefacts and in
+      # who never asked for them. The symbols stay in
       # a local `packaging/build-flatpak.sh`; they do not go on the remote.
       - name: Drop the debug extension from the published repository
         run: |
@@ -525,7 +533,7 @@ jobs:
       # asking them to build it themselves is how packaging regressions reach a
       # release.
       - name: Upload the bundle as a workflow artefact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cordial-flatpak-bundle-${{ env.ARCH }}
           path: ${{ env.BUNDLE }}
@@ -539,7 +547,7 @@ jobs:
       # bundle is one ref packaged standalone, this is the whole local OSTree
       # repository this leg built, objects and refs together.
       - name: Upload this leg's OSTree repo, for the merge job to combine
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: flatpak-repo-${{ env.ARCH }}
           path: repo
@@ -610,7 +618,7 @@ jobs:
       # Only for the files "Assemble the Pages tree" below reads: the site,
       # the icons, and the two static repo-definition files. Same reasoning
       # as attach-to-release.yml's own sparse checkout.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
           submodules: false
@@ -669,7 +677,7 @@ jobs:
       # repositories and have to stay two separate `--repo=` arguments for
       # `ostree pull-local` below, not one merged directory tree.
       - name: Download both architectures' repos
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: flatpak-repo-*
           path: legs
@@ -856,7 +864,7 @@ jobs:
       - name: Download the apt repository
         if: steps.aptrepo.outputs.found == 'true'
         continue-on-error: true
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: cordial-apt-repo
           path: apt-repo
@@ -889,7 +897,7 @@ jobs:
       - name: Download the dnf repository
         if: steps.rpmrepo.outputs.found == 'true'
         continue-on-error: true
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: cordial-rpm-repo
           path: rpm-repo
@@ -916,7 +924,7 @@ jobs:
       - name: Download the pacman repository
         if: steps.pacmanrepo.outputs.found == 'true'
         continue-on-error: true
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: cordial-pacman-repo
           path: pacman-repo
@@ -1062,9 +1070,11 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: pages
+          # Dropped by default since v4, and the site ships a .nojekyll.
+          include-hidden-files: true
 
       # Two gates on purpose. The ref gate keeps pull requests from publishing;
       # the variable gate keeps *anything* from publishing until someone sets it,
@@ -1088,7 +1098,7 @@ jobs:
       # this one for why it is a step now.
       - id: deployment
         if: vars.PUBLISH_PAGES == 'true' && github.ref == 'refs/heads/main'
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
   publish:
     name: Attach to the release

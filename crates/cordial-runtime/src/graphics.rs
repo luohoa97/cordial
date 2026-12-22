@@ -167,8 +167,9 @@ pub fn resolve(from_env: Option<String>, from_plugin: Option<(String, String)>) 
                 return Choice { backend, source: "the Graphics setting".into() };
             }
             None => {
-                eprintln!(
-                    "[graphics] {ENV}={text:?} is not a backend; using Automatic. \
+                tracing::warn!(
+                    target: "graphics",
+                    "{ENV}={text:?} is not a backend; using Automatic. \
                      Known: automatic, vulkan, gles"
                 );
                 return Choice { backend: Backend::Automatic, source: "Automatic (after a bad {ENV})".into() };
@@ -180,8 +181,9 @@ pub fn resolve(from_env: Option<String>, from_plugin: Option<(String, String)>) 
     if let Some((id, text)) = from_plugin {
         match Backend::parse(&text) {
             Some(Backend::Automatic) | None => {
-                eprintln!(
-                    "[graphics] {id} asked for {KEY}={text:?}, which is not a backend; ignoring"
+                tracing::warn!(
+                    target: "graphics",
+                    "{id} asked for {KEY}={text:?}, which is not a backend; ignoring"
                 );
             }
             Some(backend) => return Choice { backend, source: id },
@@ -207,15 +209,17 @@ fn plugin_request() -> Option<(String, String)> {
 pub fn report() {
     let choice = choice();
     match choice.backend {
-        Backend::Automatic => println!(
-            "[graphics] backend: automatic (Vulkan if available, else GLES3), from {}",
+        Backend::Automatic => tracing::info!(
+            target: "graphics",
+            "backend: automatic (Vulkan if available, else GLES3), from {}",
             choice.source
         ),
         Backend::Vulkan => {
-            println!("[graphics] backend: Vulkan, from {}", choice.source)
+            tracing::info!(target: "graphics", "backend: Vulkan, from {}", choice.source)
         }
-        Backend::GlEs => println!(
-            "[graphics] backend: GLES3 — Vulkan is being withheld deliberately, from {}",
+        Backend::GlEs => tracing::info!(
+            target: "graphics",
+            "backend: GLES3 — Vulkan is being withheld deliberately, from {}",
             choice.source
         ),
     }

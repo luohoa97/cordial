@@ -17,7 +17,6 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-pub use cordial_shell::frame_rate_limit::FrameRateLimit;
 pub use cordial_shell::title_bar::TitleBar;
 
 /// What appearance Cordial itself should use.
@@ -28,11 +27,12 @@ pub use cordial_shell::title_bar::TitleBar;
 /// relies on for the canvas background; it must never mean *write* that
 /// setting. Cordial has no business changing the desktop's theme to satisfy
 /// its own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum AppearanceScheme {
     Light,
     Dark,
+    #[default]
     System,
 }
 
@@ -64,28 +64,11 @@ impl AppearanceScheme {
         let scheme = match self {
             AppearanceScheme::Light => libadwaita::ColorScheme::ForceLight,
             AppearanceScheme::Dark => libadwaita::ColorScheme::ForceDark,
-            AppearanceScheme::System => system_scheme(portal_colour_scheme()),
+            AppearanceScheme::System => system_scheme(cordial_shell::portal_colour_scheme()),
         };
         libadwaita::StyleManager::default().set_color_scheme(scheme);
     }
 }
-
-impl Default for AppearanceScheme {
-    fn default() -> Self {
-        AppearanceScheme::System
-    }
-}
-
-/// How long to wait for the settings portal before deciding nobody is there.
-///
-/// ADR-002 budgets the shell's first paint in milliseconds and this call sits in
-/// front of it, so the number is a compromise rather than a safety margin: on a
-/// session with a portal the reply comes back in about a millisecond and this is
-/// never reached, and on one without it the bus refuses immediately rather than
-/// hanging. What it actually bounds is the case in between — a portal that is
-/// starting, or wedged — where half a second of default theming is a better
-/// outcome than a launcher that appears to have failed to start.
-const PORTAL_TIMEOUT_MS: i32 = 500;
 
 /// What `System` has to resolve to right now, given what the desktop said.
 ///
@@ -117,48 +100,6 @@ fn system_scheme(portal: Option<u32>) -> libadwaita::ColorScheme {
     }
 }
 
-/// The desktop's `org.freedesktop.appearance color-scheme`, asked for directly.
-///
-/// Only the *presence* of an answer is used — see [`system_scheme`] — so this
-/// deliberately does not interpret the value it returns. `ReadOne` first because
-/// it is what current portals implement, then `Read`, which older ones offer and
-/// which boxes the value one variant deeper; either shape is unwrapped by
-/// following `v` down until something that is not a variant comes out.
-///
-/// Through `gio`: the shell already holds a GDBus connection through GTK, so
-/// this portal query reuses it. The shared secret backend uses `zbus` separately.
-fn portal_colour_scheme() -> Option<u32> {
-    use libadwaita::gtk::gio;
-    use libadwaita::gtk::glib::prelude::*;
-
-    let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).ok()?;
-    let arguments = ("org.freedesktop.appearance", "color-scheme").to_variant();
-
-    for method in ["ReadOne", "Read"] {
-        let Ok(reply) = bus.call_sync(
-            Some("org.freedesktop.portal.Desktop"),
-            "/org/freedesktop/portal/desktop",
-            "org.freedesktop.portal.Settings",
-            method,
-            Some(&arguments),
-            None,
-            gio::DBusCallFlags::NONE,
-            PORTAL_TIMEOUT_MS,
-            gio::Cancellable::NONE,
-        ) else {
-            continue;
-        };
-        let mut value = reply.child_value(0);
-        while let Some(inner) = value.as_variant() {
-            value = inner;
-        }
-        if let Some(scheme) = value.get::<u32>() {
-            return Some(scheme);
-        }
-    }
-    None
-}
-
 /// When Cordial stops holding the engine at full rate.
 ///
 /// **The engine has an idle throttle of its own and this decides when to stop
@@ -174,7 +115,7 @@ fn portal_colour_scheme() -> Option<u32> {
 /// real transition whatever this is set to; answering a platform question
 /// honestly is not a setting. On [`ThrottleWhen::Off`] the engine still knows
 /// it is unfocused and Cordial simply carries on driving it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ThrottleWhen {
     /// Throttle only when the window is not visible — minimised, on another
@@ -188,6 +129,7 @@ pub enum ThrottleWhen {
     /// is the question actually being asked and Wayland answers it directly —
     /// `xdg_toplevel`'s `suspended` state, which reaches this process as
     /// `GdkToplevelState::SUSPENDED`.
+    #[default]
     Visible,
     /// Throttle whenever the window loses focus. The most saving, and wrong for
     /// anyone who watches Cordial while working in another window.
@@ -195,12 +137,6 @@ pub enum ThrottleWhen {
     /// Never throttle. Full rate in the background, which is what a recording
     /// or a long download inside the client wants.
     Off,
-}
-
-impl Default for ThrottleWhen {
-    fn default() -> Self {
-        ThrottleWhen::Visible
-    }
 }
 
 impl ThrottleWhen {
@@ -271,7 +207,7 @@ impl ThrottleWhen {
 /// accessibility tree, and reading it any other way is out of scope under
 /// ADR-001. The lock is Cordial's own, and Roblox takes it for exactly the
 /// three camera cases that want raw movement.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum PointerAcceleration {
     /// The desktop's setting moves the cursor, and camera movement is raw.
@@ -280,13 +216,8 @@ pub enum PointerAcceleration {
     /// 2026-09-30: players found accelerated camera movement better in
     /// shooters, and raw movement is still one choice away. A profile whose
     /// saved config already names "unlocked" keeps it.
+    #[default]
     Always,
-}
-
-impl Default for PointerAcceleration {
-    fn default() -> Self {
-        PointerAcceleration::Always
-    }
 }
 
 impl PointerAcceleration {
@@ -347,7 +278,7 @@ impl PointerAcceleration {
 /// unreachable for everybody, which is the kind of silent contradiction
 /// AGENTS.md asks to be argued in an ADR rather than introduced in a widget.
 /// Choosing Automatic still lands on FIFO when no plugin says otherwise.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum PresentMode {
     /// One image per refresh: no tearing, no wasted frames, and the latency of
@@ -355,17 +286,12 @@ pub enum PresentMode {
     Fifo,
     /// No queue, no tearing, where the driver advertises it. The default:
     /// responsive, and it costs power.
+    #[default]
     Mailbox,
     /// Uncapped, unsynchronised, tears. The lowest latency there is.
     Immediate,
     /// No opinion, so a plugin may have one. Falls back to FIFO.
     Automatic,
-}
-
-impl Default for PresentMode {
-    fn default() -> Self {
-        PresentMode::Mailbox
-    }
 }
 
 impl PresentMode {
@@ -407,118 +333,6 @@ impl PresentMode {
         }
     }
 }
-
-/// Which PipeWire sink Roblox's audio goes to, by stable `node.name`.
-///
-/// Empty — the default — means *follow the system default sink*, and it has to
-/// keep meaning that rather than being resolved to a name once. A stream with
-/// no `PW_KEY_TARGET_OBJECT` is moved by PipeWire when the default changes, so
-/// storing today's default here would quietly pin somebody to the speakers
-/// they happened to be using the day they opened settings, and they would find
-/// out by plugging in a headset that no longer worked.
-///
-/// **`node.name`, not an index and not a description.** A PipeWire global id
-/// renumbers across an unplug/replug, so a stored index eventually names a
-/// different device; `node.description` is localised and is what a user's
-/// volume control renames when they rename a device. `node.name` is the
-/// routing target PipeWire itself takes and is the only one of the three meant
-/// to be persisted.
-///
-/// **Global rather than per profile, deliberately, and it is worth saying
-/// which side of ADR-013's line this falls.** That ADR splits configuration
-/// from code by asking whether a thing belongs to an account or to the
-/// machine: grants and flags moved into the profile because an approval given
-/// on a throwaway account was silently in force on the one somebody plays. An
-/// audio device is neither an approval nor an identity — it is the hardware in
-/// front of the person sitting there, on the same footing as `graphics` and
-/// `roblox` above. Switching profiles must not move the sound to a different
-/// speaker.
-///
-/// **This is Cordial's choice of sink, not Roblox's device picker.** Roblox
-/// does have one — `FmodAudioDevice::setOutputDevice`, `GetOutputDevices` — but
-/// it is populated by FMOD's own output backend, which sees a single device on
-/// every path Cordial provides, and the AAudio path has no
-/// `AAudioStreamBuilder_setDeviceId` among the 25 symbols the engine looks up.
-/// So the in-game list cannot be filled from here; see
-/// `docs/analysis/aaudio-contract.md`. What this does instead is decide where
-/// the one stream Roblox opens actually lands, which is what somebody asking
-/// to "choose my audio device" wants either way.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(transparent)]
-pub struct AudioOutput(pub String);
-
-impl AudioOutput {
-    /// Nothing chosen: follow whatever the session calls the default sink.
-    pub fn is_system_default(&self) -> bool {
-        self.0.trim().is_empty()
-    }
-
-    /// The value for `CORDIAL_AUDIO_SINK`, or `None` when the variable should
-    /// not be set at all.
-    ///
-    /// Absent and empty mean the same thing to the client — see
-    /// `configured_output_device()` in `native/pipewire_backend.cpp`, which
-    /// treats `CORDIAL_AUDIO_SINK=` as unset for exactly this reason — but
-    /// omitting it is the honest encoding of "the user expressed no opinion",
-    /// on the same argument `launch.rs` makes for leaving `CORDIAL_GRAPHICS`
-    /// out when the Renderer row says Automatic.
-    pub fn env_value(&self) -> Option<&str> {
-        if self.is_system_default() { None } else { Some(self.0.trim()) }
-    }
-
-    /// Which row of a picker listing `sinks` after a leading "System default"
-    /// entry this selects.
-    ///
-    /// Zero when nothing is chosen, and **zero when the chosen sink is not in
-    /// the list**, which is the case worth being careful about: a device that
-    /// has been unplugged since the choice was made must not silently read as
-    /// "System default" in a window the user is about to press a button in.
-    /// `settings.rs` handles it by adding the missing device to the list
-    /// before calling this, so that the row shows the choice and says it is
-    /// not connected; this function's job is only to be correct about a name
-    /// that genuinely is not there.
-    pub fn index_in(&self, sinks: &[String]) -> u32 {
-        if self.is_system_default() {
-            return 0;
-        }
-        sinks
-            .iter()
-            .position(|name| name == self.0.trim())
-            .map(|i| i as u32 + 1)
-            .unwrap_or(0)
-    }
-
-    /// The inverse: what row `index` of that same picker means.
-    pub fn from_index(index: u32, sinks: &[String]) -> Self {
-        if index == 0 {
-            return AudioOutput::default();
-        }
-        match sinks.get(index as usize - 1) {
-            Some(name) => AudioOutput(name.clone()),
-            // Out of range can only happen if the model changed under the
-            // row. Falling back to the system default loses the choice, which
-            // is the recoverable direction; storing an index-shaped guess
-            // would send audio to an arbitrary device.
-            None => AudioOutput::default(),
-        }
-    }
-}
-
-/// The microphone Roblox records from: a PipeWire source's `node.name`, empty
-/// for "follow the system default source".
-///
-/// The same type as [`AudioOutput`] on purpose. Everything that type decides is
-/// true of an input for the same reasons -- `node.name` rather than an index or
-/// a description, global rather than per profile, absent rather than empty, and
-/// a chosen device that has gone keeping its row -- and a second type would
-/// copy its methods and its tests while leaving the two free to drift. What
-/// differs is the consequence of a wrong value, which is a microphone that
-/// records from somewhere nobody chose; that is handled where the stream
-/// opens (`resolve_input_target` in `native/pipewire_backend.cpp`), not here.
-///
-/// Stored as `audio_input`, sent as `CORDIAL_AUDIO_SOURCE` at launch and as the
-/// `audio_input` live key afterwards. Choosing one opens nothing.
-pub type AudioInput = AudioOutput;
 
 /// One choice that settles both of the things Cordial can ask the engine to do
 /// differently about graphics: which device it says it is, and how many of the
@@ -621,9 +435,7 @@ impl GraphicsOptimization {
     /// outvoting every plugin while the row says the default.
     pub fn device_profile_env(self) -> Option<&'static str> {
         match self {
-            GraphicsOptimization::Balanced
-            | GraphicsOptimization::MoreCores
-            | GraphicsOptimization::FewerCores => None,
+            GraphicsOptimization::Balanced | GraphicsOptimization::MoreCores | GraphicsOptimization::FewerCores => None,
             GraphicsOptimization::RobloxApp => Some("roblox-app"),
             GraphicsOptimization::MobileTier => Some("android-tablet"),
         }
@@ -633,9 +445,7 @@ impl GraphicsOptimization {
     /// client's own default. Same reasoning as [`Self::device_profile_env`].
     pub fn performance_env(self) -> Option<&'static str> {
         match self {
-            GraphicsOptimization::Balanced
-            | GraphicsOptimization::RobloxApp
-            | GraphicsOptimization::MobileTier => None,
+            GraphicsOptimization::Balanced | GraphicsOptimization::RobloxApp | GraphicsOptimization::MobileTier => None,
             GraphicsOptimization::MoreCores => Some("throughput"),
             GraphicsOptimization::FewerCores => Some("latency"),
         }
@@ -737,16 +547,6 @@ pub struct ShellConfig {
     /// upgrading gets a different feel than they had.
     #[serde(default)]
     pub present_mode: PresentMode,
-    /// How far `DFIntTaskSchedulerTargetFps` may be raised, and reasserted, on
-    /// top of the present mode above. See [`FrameRateLimit`] for the reasoning
-    /// and the reset it exists to survive.
-    ///
-    /// `#[serde(default)]` for the same reason `present_mode` carries it: a
-    /// `shell.json` written before this row existed has no such key, and it
-    /// must load as `Display` -- what every build before this one already
-    /// did -- rather than fail to parse.
-    #[serde(default)]
-    pub frame_rate_limit: FrameRateLimit,
     /// Whether Cordial reads `/dev/input/js*` and tells Roblox about pads.
     ///
     /// On by default. Off is a real setting rather than a debugging knob:
@@ -771,17 +571,6 @@ pub struct ShellConfig {
     /// and the test below caught it, which is why both the attribute's absence
     /// and the reason are written down.
     pub gamepad: bool,
-    /// Record every session to a video file (ADR-059).
-    ///
-    /// Off by default: a recording writes a few hundred megabytes an hour and
-    /// costs the engine's present thread about three milliseconds a captured
-    /// frame, neither of which somebody who did not ask for it should pay. The
-    /// client reads it at launch only; there is no live toggle yet.
-    pub record_session: bool,
-    /// Record the game's own sound with it, copied from the buffers Cordial
-    /// plays. Off by default, a switch of its own: a recording that included
-    /// sound nobody asked for is a surprise in a file about to be shared.
-    pub record_audio: bool,
     /// Quit the client when the user leaves a game and returns to the home
     /// screen.
     ///
@@ -846,14 +635,16 @@ pub struct ShellConfig {
     /// somebody has since edited would be the wrong failure to introduce.
     #[serde(default)]
     pub vkbasalt: bool,
-    /// Which audio device Roblox plays through. See [`AudioOutput`], which
-    /// carries the whole of the reasoning, including why the stored form is a
-    /// `node.name` and why the default must stay "follow the system".
+    /// A program to start the client behind, as typed (`prime-run`,
+    /// `gamemoderun`, `obs-gamecapture -v`). Split into words and passed to
+    /// `Command::arg`, never to a shell; see `launch_wrapper`. Empty is no
+    /// wrapper.
     #[serde(default)]
-    pub audio_output: AudioOutput,
-    /// Which microphone Roblox records from. See [`AudioInput`].
+    pub launch_wrapper: String,
+    /// `NAME=value` words added to the client's environment, as typed. The
+    /// names Cordial sets for correctness are refused (`launch_wrapper`).
     #[serde(default)]
-    pub audio_input: AudioInput,
+    pub launch_env: String,
     /// The accelerator that toggles fullscreen, in GTK's own syntax.
     ///
     /// Configurable rather than hardcoded because F11 is not reachable on every
@@ -896,6 +687,15 @@ pub struct ShellConfig {
     /// system's own `active_runtime.json` (ADR-053).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vr_openxr_runtime: Option<String>,
+    /// Which runtime Play starts: absent or `android` for the built-in one,
+    /// `rosemary` for Cordial (rosemary) (ADR-066). Machine-wide, applied at the
+    /// next Play. Anything else falls back to Android.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game_runtime: Option<String>,
+    /// The kept macOS build Cordial (rosemary) runs instead of the newest, as an
+    /// upload key. Absent follows the newest. Machine-wide like `game_runtime`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rosemary_build: Option<String>,
     /// The base64 minisign public key the Marketplace section checks
     /// `marketplace_index_dir`'s signature against.
     ///
@@ -944,20 +744,19 @@ impl Default for ShellConfig {
             graphics: "automatic".to_string(),
             graphics_optimization_mode: GraphicsOptimization::default(),
             present_mode: PresentMode::default(),
-            frame_rate_limit: FrameRateLimit::default(),
             gamepad: true,
-            record_session: false,
-            record_audio: false,
             close_on_leave: false,
             unpacked_plugins: Vec::new(),
             carry_launch_ticket: false,
-            audio_output: AudioOutput::default(),
-            audio_input: AudioInput::default(),
             mangohud: false,
             vkbasalt: false,
+            launch_wrapper: String::new(),
+            launch_env: String::new(),
             fullscreen_accel: default_fullscreen_accel(),
             marketplace_index_dir: None,
             vr_openxr_runtime: None,
+            game_runtime: None,
+            rosemary_build: None,
             marketplace_public_key: None,
             multi_instance_warning_seen: false,
         }
@@ -992,7 +791,7 @@ fn load_file(path: &Path) -> ShellConfig {
     match serde_json::from_str(&text) {
         Ok(config) => config,
         Err(e) => {
-            println!("  shell: {} is not usable ({e}); using defaults", path.display());
+            tracing::warn!(target: "settings", "{} is not usable ({e}); using defaults", path.display());
             ShellConfig::default()
         }
     }
@@ -1061,10 +860,7 @@ pub fn with_override(config: &ShellConfig, key: &str, raw: &str) -> Result<Shell
         return Err("the profile is chosen with --profile NAME, not --set".into());
     }
     if !doc.contains_key(key) {
-        return Err(format!(
-            "{key:?} is not a setting; the settings are {}",
-            setting_keys().join(", ")
-        ));
+        return Err(format!("{key:?} is not a setting; the settings are {}", setting_keys().join(", ")));
     }
     let candidates = [serde_json::from_str::<Value>(raw).ok(), Some(Value::String(raw.to_string()))];
     let mut last = String::new();
@@ -1096,7 +892,15 @@ pub fn save(path: &Path, config: &ShellConfig) -> std::io::Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     let text = serde_json::to_string_pretty(config).expect("ShellConfig always serialises");
-    std::fs::write(path, text)
+    // Beside it and renamed over it, never written in place: `fs::write`
+    // truncates first, so a full disk or a kill mid-write left a cut-off file,
+    // `load` read that as "use the defaults", and the next save made it so.
+    let tmp = path.with_extension("json.new");
+    if let Err(e) = std::fs::write(&tmp, text) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    std::fs::rename(&tmp, path)
 }
 
 #[cfg(test)]
@@ -1256,11 +1060,7 @@ mod tests {
         // reverse and a setting that only saves the value it already had would
         // pass a one-way test.
         let p = scratch("performance.json");
-        save(
-            &p,
-            &ShellConfig { gamemode: false, mangohud: true, vkbasalt: true, ..Default::default() },
-        )
-        .unwrap();
+        save(&p, &ShellConfig { gamemode: false, mangohud: true, vkbasalt: true, ..Default::default() }).unwrap();
         let back = load(&p);
         assert!(!back.gamemode);
         assert!(back.mangohud);
@@ -1300,121 +1100,18 @@ mod tests {
         }
     }
 
-    fn sinks() -> Vec<String> {
-        // The names on the machine this was written on, abbreviated only where
-        // the abbreviation cannot change the answer. Two of them share a long
-        // prefix on purpose: that is the ordinary case for one sound card with
-        // several HDMI outputs, and a prefix match would send audio to the
-        // wrong one.
-        vec![
-            "alsa_output.pci-0000_00_1f.3-platform-skl_hda_dsp_generic.HiFi__HDMI1__sink".into(),
-            "alsa_output.pci-0000_00_1f.3-platform-skl_hda_dsp_generic.HiFi__HDMI2__sink".into(),
-            "alsa_output.pci-0000_00_1f.3-platform-skl_hda_dsp_generic.HiFi__Speaker__sink".into(),
-        ]
-    }
-
+    /// Files written while the launcher still had an audio picker and a
+    /// recorder carry keys that no longer exist. They must load, not reset the
+    /// rest of the file.
     #[test]
-    fn nothing_chosen_means_follow_the_system_and_sends_no_variable() {
-        // The default, and the one that must not drift: an unset
-        // `CORDIAL_AUDIO_SINK` is what leaves PipeWire free to move the stream
-        // when the user changes their default sink while playing.
-        let out = AudioOutput::default();
-        assert!(out.is_system_default());
-        assert_eq!(out.env_value(), None);
-        assert_eq!(out.index_in(&sinks()), 0);
-    }
-
-    #[test]
-    fn a_chosen_sink_round_trips_through_the_picker_and_the_environment() {
-        let list = sinks();
-        let out = AudioOutput(list[1].clone());
-        assert!(!out.is_system_default());
-        assert_eq!(out.env_value(), Some(list[1].as_str()));
-        assert_eq!(out.index_in(&list), 2);
-        assert_eq!(AudioOutput::from_index(2, &list), out);
-    }
-
-    #[test]
-    fn every_row_of_the_picker_maps_back_to_itself() {
-        // The `AdwComboRow` seam, on the same footing as `ThrottleWhen`'s: two
-        // encodings of one state, and nothing but a test would notice them
-        // drifting apart.
-        let list = sinks();
-        for index in 0..=list.len() as u32 {
-            let chosen = AudioOutput::from_index(index, &list);
-            assert_eq!(chosen.index_in(&list), index, "row {index} did not survive the trip");
-        }
-    }
-
-    #[test]
-    fn a_sink_that_is_no_longer_present_does_not_read_as_the_system_default() {
-        // The unplugged-headset case. `index_in` has to answer *something* for
-        // a name that is not in the list, and it answers 0 — but the value
-        // itself must still say a device was chosen, because that is what
-        // `settings.rs` keys the "not connected" row off and what stops the
-        // choice being thrown away by merely opening the window.
-        let gone = AudioOutput("bluez_output.AC_12_2F_9E_00_11.1".into());
-        assert!(!gone.is_system_default(), "the choice must survive the device going away");
-        assert_eq!(gone.env_value(), Some("bluez_output.AC_12_2F_9E_00_11.1"));
-        assert_eq!(gone.index_in(&sinks()), 0);
-    }
-
-    #[test]
-    fn an_out_of_range_row_falls_back_to_the_system_default() {
-        // Only reachable if the model changed under the row. Losing the choice
-        // is recoverable; guessing at a device is not.
-        assert_eq!(AudioOutput::from_index(99, &sinks()), AudioOutput::default());
-        assert_eq!(AudioOutput::from_index(1, &[]), AudioOutput::default());
-    }
-
-    #[test]
-    fn whitespace_is_not_a_device() {
-        // A hand-edited shell.json is the only way to produce this, and the
-        // failure it would otherwise cause is the expensive one: a
-        // `CORDIAL_AUDIO_SINK=" "` reaches PipeWire as a target node called
-        // " ", which matches nothing, so the client falls back and logs on
-        // every stream open for ever.
-        let blank = AudioOutput("   ".into());
-        assert!(blank.is_system_default());
-        assert_eq!(blank.env_value(), None);
-    }
-
-    #[test]
-    fn the_audio_output_round_trips_through_the_file() {
-        let p = scratch("audio-output.json");
-        let name = "alsa_output.usb-Generic_USB_Audio-00.analog-stereo";
-        save(&p, &ShellConfig { audio_output: AudioOutput(name.into()), ..Default::default() })
-            .unwrap();
-        assert_eq!(load(&p).audio_output, AudioOutput(name.into()));
-    }
-
-    #[test]
-    fn the_audio_input_round_trips_and_an_old_file_follows_the_system_default() {
-        let p = scratch("audio-input.json");
-        let name = "alsa_input.usb-Generic_USB_Audio-00.mono-fallback";
-        save(&p, &ShellConfig { audio_input: AudioOutput(name.into()), ..Default::default() })
-            .unwrap();
-        let back = load(&p);
-        assert_eq!(back.audio_input, AudioOutput(name.into()));
-        assert!(back.audio_output.is_system_default(), "the two choices are separate fields");
-
-        // Everybody's file predates the field; landing on anything but the
-        // default source would move somebody's microphone because they upgraded.
-        let old = scratch("pre-audio-input.json");
-        std::fs::write(&old, r#"{"appearance":"dark","audio_output":"some-sink"}"#).unwrap();
-        let loaded = load(&old);
-        assert!(loaded.audio_input.is_system_default());
-        assert_eq!(loaded.audio_input.env_value(), None);
-    }
-
-    #[test]
-    fn a_config_written_before_the_audio_row_existed_follows_the_system_default() {
-        // Everybody's shell.json predates this field, and landing on anything
-        // but "follow the system" would move somebody's game audio to another
-        // speaker because they upgraded Cordial.
-        let p = scratch("pre-audio.json");
-        std::fs::write(&p, r#"{"appearance":"dark","profile":"default"}"#).unwrap();
-        assert!(load(&p).audio_output.is_system_default());
+    fn a_file_with_the_removed_audio_and_recording_keys_still_loads() {
+        let p = scratch("removed-keys.json");
+        std::fs::write(
+            &p,
+            r#"{"appearance":"dark","audio_output":"some-sink","audio_input":"a-mic","record_session":true,"record_audio":true}"#,
+        )
+        .unwrap();
+        assert_eq!(load(&p).appearance, AppearanceScheme::Dark);
     }
 
     #[test]
@@ -1439,19 +1136,6 @@ mod tests {
         assert!(parsed.gamepad, "a config predating the key must not read as controllers off");
         let off: ShellConfig = serde_json::from_str(r#"{"gamepad":false}"#).unwrap();
         assert!(!off.gamepad, "an explicit false must survive");
-    }
-
-    /// Recording writes files and costs the present thread time, so nothing is
-    /// recorded for somebody who never opened the row, and an older config
-    /// without the keys must not start recording on upgrade.
-    #[test]
-    fn recording_is_off_until_it_is_switched_on() {
-        let d = ShellConfig::default();
-        assert!(!d.record_session && !d.record_audio);
-        let older: ShellConfig = serde_json::from_str(r#"{"gamemode":true}"#).unwrap();
-        assert!(!older.record_session && !older.record_audio);
-        let on: ShellConfig = serde_json::from_str(r#"{"record_session":true,"record_audio":true}"#).unwrap();
-        assert!(on.record_session && on.record_audio);
     }
 
     /// **A fresh install is responsive, and pays power for it.**
@@ -1492,12 +1176,7 @@ mod tests {
     /// notices when somebody inserts an entry in the middle of it.
     #[test]
     fn present_mode_survives_the_combo_row_round_trip() {
-        for mode in [
-            PresentMode::Fifo,
-            PresentMode::Mailbox,
-            PresentMode::Immediate,
-            PresentMode::Automatic,
-        ] {
+        for mode in [PresentMode::Fifo, PresentMode::Mailbox, PresentMode::Immediate, PresentMode::Automatic] {
             assert_eq!(PresentMode::from_index(mode.index()), mode);
         }
     }
@@ -1511,73 +1190,26 @@ mod tests {
         assert_eq!(parsed.present_mode, PresentMode::Mailbox);
     }
 
-    /// A fresh install sends nothing extra: the frame rate stays at the
-    /// engine's own default, which is what every Cordial before this row did.
+    /// The frame limit row is gone and Roblox's own Max Frame Rate decides. A
+    /// `shell.json` that still carries the key, in any spelling an earlier build
+    /// wrote, must load and have it ignored rather than fail to parse.
     #[test]
-    fn a_fresh_install_does_not_raise_the_frame_rate_cap() {
-        assert_eq!(ShellConfig::default().frame_rate_limit, FrameRateLimit::Display);
-        assert_eq!(FrameRateLimit::default().as_env(), "display");
-    }
-
-    /// The words on the wire and in `CORDIAL_FRAME_RATE_LIMIT`. This cannot
-    /// also assert that `cordial_runtime::flags::FrameRateLimit::parse` accepts
-    /// them: `cordial-shell` cannot depend on `cordial-runtime`, and that
-    /// crate's `the_shells_words_are_the_runtimes_words` test is the other half.
-    #[test]
-    fn every_choice_names_itself_to_the_client() {
-        for (mode, spelling) in [
-            (FrameRateLimit::Display, "display"),
-            (FrameRateLimit::Cap90, "90"),
-            (FrameRateLimit::Cap120, "120"),
-            (FrameRateLimit::Cap144, "144"),
-            (FrameRateLimit::Cap165, "165"),
-            (FrameRateLimit::Cap240, "240"),
-            (FrameRateLimit::Cap360, "360"),
-            (FrameRateLimit::Cap480, "480"),
+    fn a_config_that_still_has_the_removed_frame_rate_limit_key_loads() {
+        for old in [
+            r#"{"frame_rate_limit":"cap240"}"#,
+            r#"{"frame_rate_limit":"unlimited"}"#,
+            r#"{"frame_rate_limit":"display"}"#,
         ] {
-            assert_eq!(mode.as_env(), spelling);
-            assert_eq!(FrameRateLimit::parse(spelling), Some(mode));
+            serde_json::from_str::<ShellConfig>(old).unwrap_or_else(|e| panic!("{old}: {e}"));
         }
-        assert_eq!(FrameRateLimit::parse("unlimited"), None, "there is no unlimited choice");
-        assert_eq!(FrameRateLimit::parse("9999"), None);
-        assert_eq!(FrameRateLimit::parse("1000"), None, "rows stop at 480");
-        assert_eq!(FrameRateLimit::parse(""), None);
     }
 
-    /// The combo model's positions and the enum must not drift apart.
+    /// A saved config no longer carries the removed key, so a downgrade does not
+    /// find a stale cap.
     #[test]
-    fn frame_rate_limit_survives_the_combo_row_round_trip() {
-        for mode in FrameRateLimit::ALL {
-            assert_eq!(FrameRateLimit::from_index(mode.index()), mode);
-        }
-        assert_eq!(FrameRateLimit::from_index(0), FrameRateLimit::Display, "Display is first and the default");
-        assert_eq!(FrameRateLimit::from_index(99), FrameRateLimit::Display, "out of range is the default");
-    }
-
-    /// A `shell.json` from before this row existed must still load, and must
-    /// read as `Display` rather than fail to parse or silently raise a cap.
-    #[test]
-    fn an_older_config_without_the_frame_rate_limit_key_keeps_the_cap_it_had() {
-        let older = r#"{"gamemode":true,"graphics":"automatic","mangohud":false}"#;
-        let parsed: ShellConfig = serde_json::from_str(older).expect("an older shell.json must load");
-        assert_eq!(parsed.frame_rate_limit, FrameRateLimit::Display);
-    }
-
-    #[test]
-    fn a_prerelease_config_that_says_unlimited_still_loads() {
-        let older = r#"{"frame_rate_limit":"unlimited"}"#;
-        let parsed: ShellConfig = serde_json::from_str(older).expect("must load");
-        assert_eq!(parsed.frame_rate_limit, FrameRateLimit::Cap240);
-    }
-
-    #[test]
-    fn the_choice_is_saved_under_its_lowercase_name() {
-        let mut config = ShellConfig::default();
-        config.frame_rate_limit = FrameRateLimit::Cap240;
-        let text = serde_json::to_string(&config).unwrap();
-        assert!(text.contains(r#""frame_rate_limit":"cap240""#), "{text}");
-        let back: ShellConfig = serde_json::from_str(&text).unwrap();
-        assert_eq!(back.frame_rate_limit, FrameRateLimit::Cap240);
+    fn a_saved_config_does_not_write_the_removed_key() {
+        let text = serde_json::to_string(&ShellConfig::default()).unwrap();
+        assert!(!text.contains("frame_rate_limit"), "{text}");
     }
 
     /// Everybody's `shell.json` predates the multi-instance warning, and a
@@ -1597,5 +1229,26 @@ mod tests {
         let p = scratch("multi-instance.json");
         save(&p, &ShellConfig { multi_instance_warning_seen: true, ..Default::default() }).unwrap();
         assert!(load(&p).multi_instance_warning_seen);
+    }
+
+    /// Needs a directory on a small filesystem it may fill, so it does not run
+    /// by default: `unshare -rm` and a 64 KiB tmpfs is enough, see the commit.
+    #[test]
+    #[ignore = "fills the filesystem under CORDIAL_TEST_FULL_FS_DIR"]
+    fn a_save_on_a_full_disk_keeps_the_previous_settings() {
+        use std::io::Write;
+        let dir = PathBuf::from(std::env::var("CORDIAL_TEST_FULL_FS_DIR").expect("set CORDIAL_TEST_FULL_FS_DIR"));
+        let p = dir.join("shell.json");
+        save(&p, &ShellConfig { profile: "mine".into(), gamemode: false, ..Default::default() }).unwrap();
+        let mut filler = std::fs::File::create(dir.join("filler")).unwrap();
+        while filler.write_all(&[0u8; 4096]).is_ok() {}
+        drop(filler);
+
+        let bigger =
+            ShellConfig { profile: "mine".into(), unpacked_plugins: vec!["x".repeat(16 * 1024)], ..Default::default() };
+        assert!(save(&p, &bigger).is_err(), "the disk is full, so the save has to fail");
+        let after = load_file(&p);
+        assert_eq!(after.profile, "mine", "the settings that were on disk are gone");
+        assert!(!after.gamemode);
     }
 }

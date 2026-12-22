@@ -144,7 +144,11 @@ pub struct Reading {
 fn trimmed(path: &Path) -> Option<String> {
     let s = fs::read_to_string(path).ok()?;
     let s = s.trim();
-    if s.is_empty() { None } else { Some(s.to_string()) }
+    if s.is_empty() {
+        None
+    } else {
+        Some(s.to_string())
+    }
 }
 
 fn read_int(path: &Path) -> Option<i32> {
@@ -173,8 +177,11 @@ fn map_health(s: &str) -> i32 {
         "Overheat" | "Hot" | "Warm" => health::OVERHEAT,
         "Dead" => health::DEAD,
         "Over voltage" => health::OVER_VOLTAGE,
-        "Unspecified failure" | "Watchdog timer expire" | "Safety timer expire"
-        | "Over current" | "Calibration required" => health::UNSPECIFIED_FAILURE,
+        "Unspecified failure"
+        | "Watchdog timer expire"
+        | "Safety timer expire"
+        | "Over current"
+        | "Calibration required" => health::UNSPECIFIED_FAILURE,
         "Cold" | "Cool" => health::COLD,
         _ => health::UNKNOWN,
     }

@@ -2,7 +2,7 @@
 
 **Status:** investigation only, nothing modified. Written against Roblox for Android
 2.732.1043 (`com.roblox.client`, versionCode 2814) — same build as
-[`findings.md`](../findings.md) and [`framework-api-inventory.md`](framework-api-inventory.md).
+[`findings.md`](../findings.md) and [`framework-api-inventory.md`](../framework-api-inventory.md).
 Sources: `docs/analysis/jni-natives.tsv`, `tools/dex_method.py` against the shipping
 dex files, `readelf`/`objdump` against `libroblox.so`, and the APK's
 `AndroidManifest.xml` (parsed directly — see §6). `decompiled/` was not read, per

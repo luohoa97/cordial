@@ -101,10 +101,7 @@ impl Seek for ApkReader {
             SeekFrom::Current(n) => self.pos as i64 + n,
         };
         if next < 0 {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "seek before the start of the APK",
-            ));
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "seek before the start of the APK"));
         }
         self.pos = next as u64;
         Ok(self.pos)
@@ -148,8 +145,8 @@ impl Manager {
                 let reader = ApkReader::open(&self.apk).ok()?;
                 let zip = zip::ZipArchive::new(reader).ok()?;
                 if trace_assets_enabled() {
-                    eprintln!(
-                        "[asset] indexed {} entries in {}",
+                    tracing::trace!(target: "assets",
+                        "indexed {} entries in {}",
                         zip.len(),
                         self.apk.display()
                     );
@@ -168,11 +165,7 @@ pub fn set_apk(path: &Path) -> Result<(), String> {
     // Fail now, with a path in the message, rather than at the first asset.
     File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     MANAGER
-        .set(Manager {
-            apk: path.to_path_buf(),
-            archive: OnceLock::new(),
-            cache: Mutex::new(HashMap::new()),
-        })
+        .set(Manager { apk: path.to_path_buf(), archive: OnceLock::new(), cache: Mutex::new(HashMap::new()) })
         .map_err(|_| "an APK is already set".to_string())
 }
 
@@ -192,33 +185,27 @@ pub fn read_asset(name: &str) -> Option<&'static [u8]> {
     MANAGER.get()?.read(name)
 }
 
-/// `CORDIAL_TRACE_ASSETS=1` is the one env var this module's tracing is
-/// documented to key off; `CORDIAL_TRACE` is accepted too where it was
-/// already wired in, but never required — `CORDIAL_TRACE=1` wraps variadic
-/// functions with fixed-arity declarations and aborts the engine
-/// (AGENTS.md), so a trace line gated on it alone is not reachable without
-/// killing the client. That was true of the miss line below until this
-/// change: it checked `CORDIAL_TRACE` only, so a miss — the empty-string
-/// signature this investigation is chasing — could never actually be
-/// observed. See docs/analysis/flag-init.md §34, "What is left after
-/// twenty-four".
+/// `CORDIAL_LOG=assets=trace`. It used to accept bare `CORDIAL_TRACE` as well,
+/// which is not a verbosity switch: `CORDIAL_TRACE=1` wraps variadic functions
+/// with fixed-arity declarations and aborts the engine (AGENTS.md), so a line
+/// gated on it is not reachable without killing the client. The miss line
+/// below was once gated on that alone, so a miss — the empty-string signature
+/// docs/analysis/flag-init.md §34 was chasing — could never actually be
+/// observed.
 fn trace_assets_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| {
-        std::env::var_os("CORDIAL_TRACE_ASSETS").is_some()
-            || std::env::var_os("CORDIAL_TRACE").is_some()
-    })
+    *ENABLED.get_or_init(|| tracing::enabled!(target: "assets", tracing::Level::TRACE))
 }
 
 impl Manager {
     /// Read `assets/<name>`, consulting the overlay stack before the APK, and
     /// caching whichever bytes win. Every outcome — cache, overlay, APK, or
-    /// miss — is traced under `CORDIAL_TRACE_ASSETS=1` so a miss is visible,
+    /// miss — is traced under `CORDIAL_LOG=assets=trace` so a miss is visible,
     /// not just a hit.
     fn read(&self, name: &str) -> Option<&'static [u8]> {
         if let Some(bytes) = self.cache.lock().ok()?.get(name) {
             if trace_assets_enabled() {
-                eprintln!("[asset] hit (cache): {name}");
+                tracing::trace!(target: "assets", "hit (cache): {name}");
             }
             // Not re-recorded: the first request for this name already
             // recorded which layer answered it, and overwriting that with
@@ -241,7 +228,7 @@ impl Manager {
                 // the client, which means nobody could confirm an overlay was
                 // working except by looking at the screen.
                 if trace_assets_enabled() {
-                    eprintln!("[asset] hit (overlay): {name} from {}", source.describe());
+                    tracing::trace!(target: "assets", "hit (overlay): {name} from {}", source.describe());
                 }
                 record(name, Served::Overlay(source));
                 let leaked: &'static [u8] = Vec::leak(bytes);
@@ -261,14 +248,14 @@ impl Manager {
             Some(bytes)
         })() else {
             if trace_assets_enabled() {
-                eprintln!("[asset] miss: {name}");
+                tracing::trace!(target: "assets", "miss: {name}");
             }
             record(name, Served::Missing);
             return None;
         };
 
         if trace_assets_enabled() {
-            eprintln!("[asset] hit (apk): {name}");
+            tracing::trace!(target: "assets", "hit (apk): {name}");
         }
         record(name, Served::Apk);
 
@@ -429,15 +416,13 @@ static INDEX: Mutex<Option<Arc<Index>>> = Mutex::new(None);
 /// `walk_root`, which fails closed rather than needing a separate existence
 /// check here.
 pub fn user_root() -> PathBuf {
-    std::env::var_os("CORDIAL_OVERLAY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            std::env::var_os("XDG_CONFIG_HOME")
-                .map(PathBuf::from)
-                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-                .unwrap_or_else(std::env::temp_dir)
-                .join("cordial/overlay")
-        })
+    std::env::var_os("CORDIAL_OVERLAY").map(PathBuf::from).unwrap_or_else(|| {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+            .unwrap_or_else(std::env::temp_dir)
+            .join("cordial/overlay")
+    })
 }
 
 /// Register (or re-register) a plugin's overlay root.
@@ -655,8 +640,9 @@ pub fn start_watcher() -> bool {
                     // pointers into bytes it has already been given, so a name
                     // already served keeps what it was served until the next
                     // launch.
-                    println!(
-                        "  overlay: reloaded, {} file(s) across {} layer(s); {} already loaded \
+                    tracing::debug!(
+                        target: "assets",
+                        "overlay: reloaded, {} file(s) across {} layer(s); {} already loaded \
                          and unchanged until the next launch",
                         report.files, report.layers, report.already_cached
                     );
@@ -670,7 +656,7 @@ pub fn start_watcher() -> bool {
 /// happened.
 ///
 /// Split out of the thread so the decision is testable without spawning
-/// anything or sleeping — the loop around it is a sleep and a `println`, and
+/// anything or sleeping — the loop around it is a sleep and a log line, and
 /// this is the part that can be wrong.
 fn watch_tick(last: &mut (usize, std::time::SystemTime)) -> Option<Reload> {
     let now = roots_signature();
@@ -869,7 +855,7 @@ fn redirect_bytes(name: &str, for_write: bool) -> Option<Vec<u8>> {
 //
 // Always on, and a set rather than a log, because that is what makes it free:
 // a name already seen costs one hash lookup and no allocation. The stderr
-// tracing under `CORDIAL_TRACE_ASSETS=1` is unchanged and separate — it is a
+// tracing under `CORDIAL_LOG=assets=trace` is unchanged and separate — it is a
 // stream, this is a summary, and only the summary can answer "what was never
 // asked for".
 
@@ -1148,8 +1134,7 @@ pub fn extract_to(dir: &Path) -> Result<PathBuf, String> {
     if cordial_update::cache::is_current(dir, &manager.apk) {
         return Ok(dir.to_path_buf());
     }
-    let zip =
-        manager.archive().ok_or_else(|| format!("cannot read {}", manager.apk.display()))?;
+    let zip = manager.archive().ok_or_else(|| format!("cannot read {}", manager.apk.display()))?;
     extract_archive_to(dir, &manager.apk, zip)
 }
 
@@ -1160,15 +1145,11 @@ pub fn extract_to(dir: &Path) -> Result<PathBuf, String> {
 /// process, so a test that went through the public entry point could exercise
 /// exactly one APK per test binary. Generic over the reader so a test can hand
 /// it an archive built in memory.
-fn extract_archive_to<R: Read + Seek>(
-    dir: &Path,
-    apk: &Path,
-    mut zip: zip::ZipArchive<R>,
-) -> Result<PathBuf, String> {
+fn extract_archive_to<R: Read + Seek>(dir: &Path, apk: &Path, mut zip: zip::ZipArchive<R>) -> Result<PathBuf, String> {
     // Said out loud, because until now this was silent either way and a user
     // whose first launch after an update took an extra second had nothing to
     // attribute it to.
-    println!("  assets: {} is not extracted from {}; extracting", dir.display(), apk.display());
+    tracing::info!(target: "assets", "{} is not extracted from {}; extracting", dir.display(), apk.display());
 
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut written = 0usize;
@@ -1204,7 +1185,7 @@ fn extract_archive_to<R: Read + Seek>(
     // treats as "extract again" -- the recoverable direction.
     cordial_update::cache::write_stamp(dir, apk)
         .map_err(|e| format!("extracted {written} assets but could not stamp {}: {e}", dir.display()))?;
-    println!("  assets: extracted {written} files into {}", dir.display());
+    tracing::debug!(target: "assets", "extracted {written} files into {}", dir.display());
     Ok(dir.to_path_buf())
 }
 
@@ -1238,13 +1219,9 @@ extern "C" fn asset_manager_from_java(_env: *mut c_void, _obj: *mut c_void) -> *
     MANAGER.get().map_or(std::ptr::null_mut(), |m| m as *const Manager as *mut c_void)
 }
 
-extern "C" fn asset_manager_open(
-    _mgr: *mut c_void,
-    filename: *const c_char,
-    _mode: c_int,
-) -> *mut c_void {
+extern "C" fn asset_manager_open(_mgr: *mut c_void, filename: *const c_char, _mode: c_int) -> *mut c_void {
     let Some(manager) = MANAGER.get() else {
-        eprintln!("[asset] open before an APK was set — pass --apk");
+        tracing::warn!(target: "assets", "open before an APK was set — pass --apk");
         return std::ptr::null_mut();
     };
     // SAFETY: the API contract is a NUL-terminated path.
@@ -1256,7 +1233,7 @@ extern "C" fn asset_manager_open(
 
 /// Not an error worth failing on: Android's asset manager returns null for a
 /// missing asset and callers probe for optional files. `read` already traced
-/// the miss (under `CORDIAL_TRACE_ASSETS=1`) with the name.
+/// the miss (under `CORDIAL_LOG=assets=trace`) with the name.
 fn open_asset(manager: &Manager, name: &str) -> Option<Asset> {
     manager.read(name).map(|bytes| Asset { bytes })
 }
@@ -1282,11 +1259,7 @@ extern "C" fn asset_close(asset: *mut c_void) {
 /// one because assets are stored uncompressed at a known offset in the APK.
 /// Cordial's are decompressed in memory, so this hands back a `memfd` holding
 /// the same bytes, which behaves the same for reading.
-extern "C" fn asset_open_file_descriptor(
-    asset: *mut c_void,
-    out_start: *mut i64,
-    out_length: *mut i64,
-) -> c_int {
+extern "C" fn asset_open_file_descriptor(asset: *mut c_void, out_start: *mut i64, out_length: *mut i64) -> c_int {
     // SAFETY: `asset` is null or came from asset_manager_open.
     let Some(a) = (unsafe { handle_ref::<Asset>(asset) }) else {
         return -1;
@@ -1369,11 +1342,7 @@ impl AssetDir {
 /// already has and are not known to add any, so the APK's index is the listing.
 fn list_dir<'a>(entries: impl Iterator<Item = &'a str>, dir: &str) -> Vec<String> {
     let dir = dir.trim_matches('/');
-    let prefix = if dir.is_empty() {
-        "assets/".to_string()
-    } else {
-        format!("assets/{dir}/")
-    };
+    let prefix = if dir.is_empty() { "assets/".to_string() } else { format!("assets/{dir}/") };
     let mut names: Vec<String> = entries
         .filter_map(|e| e.strip_prefix(&prefix))
         .filter(|rest| !rest.is_empty() && !rest.contains('/'))
@@ -1386,7 +1355,7 @@ fn list_dir<'a>(entries: impl Iterator<Item = &'a str>, dir: &str) -> Vec<String
 
 extern "C" fn asset_manager_open_dir(_mgr: *mut c_void, dir_name: *const c_char) -> *mut c_void {
     let Some(manager) = MANAGER.get() else {
-        eprintln!("[asset] openDir before an APK was set — pass --apk");
+        tracing::warn!(target: "assets", "openDir before an APK was set — pass --apk");
         return std::ptr::null_mut();
     };
     // SAFETY: the API contract is a NUL-terminated path.
@@ -1403,12 +1372,10 @@ extern "C" fn asset_manager_open_dir(_mgr: *mut c_void, dir_name: *const c_char)
 /// merging whatever it finds across asset paths, not measured on a device).
 fn open_dir(manager: &Manager, dir: &str) -> Option<AssetDir> {
     let zip = manager.archive()?;
-    let names: Vec<std::ffi::CString> = list_dir(zip.file_names(), dir)
-        .into_iter()
-        .filter_map(|n| std::ffi::CString::new(n).ok())
-        .collect();
+    let names: Vec<std::ffi::CString> =
+        list_dir(zip.file_names(), dir).into_iter().filter_map(|n| std::ffi::CString::new(n).ok()).collect();
     if trace_assets_enabled() {
-        eprintln!("[asset] openDir: {dir:?} -> {} files", names.len());
+        tracing::trace!(target: "assets", "openDir: {dir:?} -> {} files", names.len());
     }
     Some(AssetDir { names, next: 0 })
 }
@@ -1470,8 +1437,7 @@ pub fn probe(name: &str) -> Result<usize, String> {
     // is exactly the failure this probe exists to catch.
     // SAFETY: `buf` points at `len` bytes owned by the asset, still open.
     let bytes = unsafe { std::slice::from_raw_parts(buf as *const u8, len) };
-    let checksum = bytes.first().copied().unwrap_or(0) as usize
-        + bytes.last().copied().unwrap_or(0) as usize;
+    let checksum = bytes.first().copied().unwrap_or(0) as usize + bytes.last().copied().unwrap_or(0) as usize;
     std::hint::black_box(checksum);
     asset_close(asset);
     Ok(len)
@@ -1635,7 +1601,8 @@ mod overlay_tests {
         // Too small: refused, and not a byte of it written.
         let mut small = vec![0x7fu8; 8];
         // SAFETY: as above with an 8-byte buffer.
-        let miss = unsafe { cordial_overlay_resolve(target.as_ptr(), 0, small.as_mut_ptr() as *mut c_char, small.len()) };
+        let miss =
+            unsafe { cordial_overlay_resolve(target.as_ptr(), 0, small.as_mut_ptr() as *mut c_char, small.len()) };
         assert_eq!(miss, 0);
         assert_eq!(small, vec![0x7fu8; 8], "a refused answer must not be partly written");
 
@@ -1652,10 +1619,7 @@ mod overlay_tests {
 
     #[test]
     fn get_next_file_name_walks_the_listing_once_then_answers_null() {
-        let names = ["a.json", "b.json"]
-            .iter()
-            .map(|n| std::ffi::CString::new(*n).unwrap())
-            .collect();
+        let names = ["a.json", "b.json"].iter().map(|n| std::ffi::CString::new(*n).unwrap()).collect();
         let dir = Box::into_raw(Box::new(AssetDir { names, next: 0 })) as *mut c_void;
         let mut seen = Vec::new();
         loop {
@@ -1712,7 +1676,7 @@ mod overlay_tests {
         assert!(r.seek(SeekFrom::End(-99)).is_err());
         // The failed seek must not have moved it -- a position quietly
         // clamped to zero would read the wrong entry rather than fail.
-        assert_eq!(r.seek(SeekFrom::Current(0)).unwrap(), 0);
+        assert_eq!(r.stream_position().unwrap(), 0);
     }
 
     #[test]
@@ -1753,14 +1717,12 @@ mod overlay_tests {
         let out = dir.join("assets");
 
         let old_apk = fake_apk(&dir, "old.apk", b"apk-v1");
-        extract_archive_to(&out, &old_apk, archive_of(&apk_with(&[("assets/x.txt", b"old")])))
-            .unwrap();
+        extract_archive_to(&out, &old_apk, archive_of(&apk_with(&[("assets/x.txt", b"old")]))).unwrap();
         assert_eq!(std::fs::read(out.join("x.txt")).unwrap(), b"old");
 
         let new_apk = fake_apk(&dir, "new.apk", b"apk-v2-longer");
         assert!(!cordial_update::cache::is_current(&out, &new_apk));
-        extract_archive_to(&out, &new_apk, archive_of(&apk_with(&[("assets/x.txt", b"new")])))
-            .unwrap();
+        extract_archive_to(&out, &new_apk, archive_of(&apk_with(&[("assets/x.txt", b"new")]))).unwrap();
         assert_eq!(std::fs::read(out.join("x.txt")).unwrap(), b"new");
         assert!(cordial_update::cache::is_current(&out, &new_apk));
     }
@@ -1770,8 +1732,7 @@ mod overlay_tests {
         let dir = scratch("extract-unchanged");
         let out = dir.join("assets");
         let apk = fake_apk(&dir, "base.apk", b"apk-v1");
-        extract_archive_to(&out, &apk, archive_of(&apk_with(&[("assets/x.txt", b"one")])))
-            .unwrap();
+        extract_archive_to(&out, &apk, archive_of(&apk_with(&[("assets/x.txt", b"one")]))).unwrap();
         // `extract_to`'s early return keys on exactly this, and it is the one
         // thing standing between a launch and re-unpacking ninety megabytes.
         assert!(cordial_update::cache::is_current(&out, &apk));
@@ -1813,10 +1774,7 @@ mod overlay_tests {
         extract_archive_to(
             &out,
             &apk,
-            archive_of(&apk_with(&[
-                ("assets/../../escaped.txt", b"no"),
-                ("assets/kept.txt", b"yes"),
-            ])),
+            archive_of(&apk_with(&[("assets/../../escaped.txt", b"no"), ("assets/kept.txt", b"yes")])),
         )
         .unwrap();
         assert!(out.join("kept.txt").exists());
@@ -1878,10 +1836,8 @@ mod overlay_tests {
         write(&a, "content/sounds/click.ogg", b"a");
         write(&b, "content/sounds/click.ogg", b"b");
 
-        let index = build_index(&[
-            layer(OverlaySource::Plugin("a".into()), &a),
-            layer(OverlaySource::Plugin("b".into()), &b),
-        ]);
+        let index =
+            build_index(&[layer(OverlaySource::Plugin("a".into()), &a), layer(OverlaySource::Plugin("b".into()), &b)]);
         let hit = index.get("content/sounds/click.ogg").unwrap();
         assert_eq!(hit.source, OverlaySource::Plugin("b".into()));
         assert_eq!(std::fs::read(&hit.path).unwrap(), b"b");
@@ -1899,10 +1855,7 @@ mod overlay_tests {
         write(&a, "content/fonts/SourceSansPro-Regular.ttf", b"retro");
         write(&b, "content/fonts/SourceSansPro-Regular.ttf", b"mine");
 
-        let index = build_index(&[
-            layer(OverlaySource::Plugin("retro-ui".into()), &a),
-            layer(OverlaySource::User, &b),
-        ]);
+        let index = build_index(&[layer(OverlaySource::Plugin("retro-ui".into()), &a), layer(OverlaySource::User, &b)]);
         let shadowing = index.shadowing();
         assert_eq!(shadowing.len(), 1);
         let (name, resolved) = shadowing[0];
@@ -1944,7 +1897,10 @@ mod overlay_tests {
 
         let index = build_index(&[layer(OverlaySource::Plugin("x".into()), &dir)]);
         assert!(index.get("content/escape.png").is_none(), "a symlink out of the root must not be indexed");
-        assert!(index.get("content/legit.png").is_some(), "the defence is about leaving the root, not refusing everything");
+        assert!(
+            index.get("content/legit.png").is_some(),
+            "the defence is about leaving the root, not refusing everything"
+        );
     }
 
     #[test]
@@ -2088,7 +2044,10 @@ mod overlay_tests {
         set_asset_root(&root);
 
         assert!(resolve_asset_path("/etc/passwd", false).is_none());
-        assert!(resolve_asset_path("content/textures/wood.png", false).is_none(), "a relative path is not under the root");
+        assert!(
+            resolve_asset_path("content/textures/wood.png", false).is_none(),
+            "a relative path is not under the root"
+        );
         assert!(
             resolve_asset_path(&root.join("content/textures/wood.png").to_string_lossy(), false).is_some(),
             "a path genuinely under the asset root still resolves"
@@ -2165,9 +2124,7 @@ mod overlay_tests {
         register_plugin_root("pack", overlay);
 
         let apk: BTreeSet<String> =
-            ["content/textures/asked.png".to_string(), "content/textures/never.png".to_string()]
-                .into_iter()
-                .collect();
+            ["content/textures/asked.png".to_string(), "content/textures/never.png".to_string()].into_iter().collect();
         assert!(stale(&apk).is_empty(), "both names exist in the build, so neither is stale");
 
         record("content/textures/asked.png", Served::Overlay(OverlaySource::Plugin("pack".into())));

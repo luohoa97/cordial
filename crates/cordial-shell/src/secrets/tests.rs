@@ -24,39 +24,20 @@ fn the_setting_decides_and_says_which() {
     // The three answers a user can give, and the one they can give by
     // mistake. `keyring` is the only one that is allowed to end in nothing
     // being saved, and even that says so rather than failing.
-    assert_eq!(
-        decide("", Path::new("/profiles/default/cookies"), present).0,
-        Store::Keyring
-    );
-    assert_eq!(
-        decide("auto", Path::new("/profiles/default/cookies"), present).0,
-        Store::Keyring
-    );
+    assert_eq!(decide("", Path::new("/profiles/default/cookies"), present).0, Store::Keyring);
+    assert_eq!(decide("auto", Path::new("/profiles/default/cookies"), present).0, Store::Keyring);
     // And `file` never asks the bus at all: a user who has said they do not
     // want a keyring should not pay a round trip to be told so.
     assert_eq!(
-        decide(
-            "file",
-            Path::new("/profiles/default/cookies"),
-            || unreachable!("the file store must not touch the bus")
-        )
+        decide("file", Path::new("/profiles/default/cookies"), || unreachable!(
+            "the file store must not touch the bus"
+        ))
         .0,
         Store::File
     );
-    assert!(
-        decide("file", Path::new("/profiles/default/cookies"), present)
-            .1
-            .contains("plaintext")
-    );
-    assert_eq!(
-        decide("nonsense", Path::new("/profiles/default/cookies"), present).0,
-        Store::File
-    );
-    assert!(
-        decide("nonsense", Path::new("/profiles/default/cookies"), present)
-            .1
-            .contains("not one of")
-    );
+    assert!(decide("file", Path::new("/profiles/default/cookies"), present).1.contains("plaintext"));
+    assert_eq!(decide("nonsense", Path::new("/profiles/default/cookies"), present).0, Store::File);
+    assert!(decide("nonsense", Path::new("/profiles/default/cookies"), present).1.contains("not one of"));
 }
 
 #[test]
@@ -71,16 +52,9 @@ fn a_locked_keyring_is_the_ordinary_case_and_never_an_error() {
     // pinned here instead: it degrades, it warns, and under no setting does
     // it become a failure or a prompt.
     let (store, line) = decide("auto", Path::new("/profiles/default/cookies"), locked);
-    assert_eq!(
-        store,
-        Store::File,
-        "a locked keyring must not cost the user their session"
-    );
+    assert_eq!(store, Store::File, "a locked keyring must not cost the user their session");
     assert!(line.contains("locked"), "and must say why: {line}");
-    assert!(
-        line.contains("0600"),
-        "and where the session went instead: {line}"
-    );
+    assert!(line.contains("0600"), "and where the session went instead: {line}");
 
     // Only somebody who explicitly asked for keyring-or-nothing gets
     // nothing, and even they are told rather than left to notice.
@@ -110,15 +84,8 @@ fn a_stored_body_is_not_readable_by_other_users() {
     // directory's mode, and the file's own mode travels with it.
     let dir = scratch("perms");
     save(Store::File, &dir, Kind::Cookies, "a=b\n").unwrap();
-    let mode = std::fs::metadata(dir.join("cookies"))
-        .unwrap()
-        .permissions()
-        .mode();
-    assert_eq!(
-        mode & 0o177,
-        0,
-        "a session must not be readable by anyone else"
-    );
+    let mode = std::fs::metadata(dir.join("cookies")).unwrap().permissions().mode();
+    assert_eq!(mode & 0o177, 0, "a session must not be readable by anyone else");
 }
 
 #[test]
@@ -129,14 +96,8 @@ fn an_interrupted_write_cannot_leave_half_a_session() {
     let dir = scratch("atomic");
     save(Store::File, &dir, Kind::Cookies, "a=1\n").unwrap();
     save(Store::File, &dir, Kind::Cookies, "a=2\n").unwrap();
-    assert!(
-        !dir.join("cookies.new").exists(),
-        "the temp file must not survive"
-    );
-    assert_eq!(
-        load(Store::File, &dir, Kind::Cookies).as_deref(),
-        Some("a=2\n")
-    );
+    assert!(!dir.join("cookies.new").exists(), "the temp file must not survive");
+    assert_eq!(load(Store::File, &dir, Kind::Cookies).as_deref(), Some("a=2\n"));
 }
 
 #[test]
@@ -170,18 +131,9 @@ fn two_profiles_cannot_read_each_others_session() {
     // The attribute set is the whole of the isolation between profiles, and
     // between an agent's scratch profile and the one somebody plays on.
     // Both are called `default`; only the path tells them apart.
-    let a = attributes(
-        Path::new("/home/someone/.local/share/cordial/profiles/default"),
-        Kind::Cookies,
-    );
-    let b = attributes(
-        Path::new("/home/someone/.cache/scratch/cordial/profiles/default"),
-        Kind::Cookies,
-    );
-    assert_ne!(
-        a, b,
-        "two roots with the same profile name must not share an item"
-    );
+    let a = attributes(Path::new("/home/someone/.local/share/cordial/profiles/default"), Kind::Cookies);
+    let b = attributes(Path::new("/home/someone/.cache/scratch/cordial/profiles/default"), Kind::Cookies);
+    assert_ne!(a, b, "two roots with the same profile name must not share an item");
     let cookies = attributes(Path::new("/p/default"), Kind::Cookies);
     let identity = attributes(Path::new("/p/default"), Kind::Identity);
     assert_ne!(cookies, identity, "the two stores must be separate items");
@@ -237,42 +189,32 @@ fn a_session_survives_the_round_trip_through_the_service() {
         println!("skipped: {why}");
         return;
     }
-    let _cleanup = KeyringCleanup {
-        dir,
-        kind: Kind::Cookies,
-    };
+    let _cleanup = KeyringCleanup { dir, kind: Kind::Cookies };
     // Obviously fake, and short. No test in this repository holds a real
     // token, at any verbosity.
     let body = "# cordial test\nroblox.com\tCORDIALTEST=not-a-session\n";
-    let saved = save(Store::Keyring, &dir, Kind::Cookies, body);
-    let back = load(Store::Keyring, &dir, Kind::Cookies);
+    let saved = save(Store::Keyring, dir, Kind::Cookies, body);
+    let back = load(Store::Keyring, dir, Kind::Cookies);
     let seen = snapshot(SnapshotRequest {
         store: Store::Keyring,
         profile_dir: dir,
         kind: Kind::Cookies,
         max_bytes: 1024 * 1024,
     });
-    let erased = erase(Store::Keyring, &dir, Kind::Cookies);
-    let gone = load(Store::Keyring, &dir, Kind::Cookies);
+    let erased = erase(Store::Keyring, dir, Kind::Cookies);
+    let gone = load(Store::Keyring, dir, Kind::Cookies);
     if service_timed_out() {
         return;
     }
     saved.unwrap();
-    assert_eq!(
-        back.as_deref(),
-        Some(body),
-        "what was stored must come back byte for byte"
-    );
+    assert_eq!(back.as_deref(), Some(body), "what was stored must come back byte for byte");
     assert_eq!(
         seen.as_deref(),
         Some(body.as_bytes()),
         "the launcher's read-only path must decode the same service value"
     );
     erased.unwrap();
-    assert!(
-        gone.is_none(),
-        "and a removed item must not linger in somebody's keyring"
-    );
+    assert!(gone.is_none(), "and a removed item must not linger in somebody's keyring");
 }
 
 #[test]
@@ -288,28 +230,17 @@ fn a_plaintext_store_is_adopted_and_destroyed() {
         println!("skipped: {why}");
         return;
     }
-    let _cleanup = KeyringCleanup {
-        dir,
-        kind: Kind::Cookies,
-    };
+    let _cleanup = KeyringCleanup { dir, kind: Kind::Cookies };
     let body = "# cordial test\nroblox.com\tCORDIALTEST=adopt-me\n";
-    save(Store::File, &dir, Kind::Cookies, body).unwrap();
-    let migrated = load(Store::Keyring, &dir, Kind::Cookies);
+    save(Store::File, dir, Kind::Cookies, body).unwrap();
+    let migrated = load(Store::Keyring, dir, Kind::Cookies);
     let file_left = dir.join("cookies").exists();
-    let next = load(Store::Keyring, &dir, Kind::Cookies);
+    let next = load(Store::Keyring, dir, Kind::Cookies);
     if service_timed_out() {
         return;
     }
-    assert_eq!(
-        migrated.as_deref(),
-        Some(body),
-        "the migrating launch must still be signed in"
-    );
+    assert_eq!(migrated.as_deref(), Some(body), "the migrating launch must still be signed in");
     assert!(!file_left, "and the plaintext file must be gone");
-    assert_eq!(
-        next.as_deref(),
-        Some(body),
-        "the next launch must read it from the service"
-    );
-    erase(Store::Keyring, &dir, Kind::Cookies).unwrap();
+    assert_eq!(next.as_deref(), Some(body), "the next launch must read it from the service");
+    erase(Store::Keyring, dir, Kind::Cookies).unwrap();
 }

@@ -100,11 +100,7 @@ pub fn verdict(plugin: &Plugin) -> Verdict {
     if !plugin.has_code() && plugin.requested.is_empty() {
         return Verdict::Silent;
     }
-    let name = if plugin.manifest.name.is_empty() {
-        plugin.manifest.id.clone()
-    } else {
-        plugin.manifest.name.clone()
-    };
+    let name = if plugin.manifest.name.is_empty() { plugin.manifest.id.clone() } else { plugin.manifest.name.clone() };
     Verdict::Ask(Prompt {
         name,
         id: plugin.manifest.id.clone(),
@@ -113,11 +109,7 @@ pub fn verdict(plugin: &Plugin) -> Verdict {
         // order and not the manifest's. Two plugins asking for the same things
         // then read the same way, and a manifest cannot put the alarming one
         // last by writing it last.
-        effects: plugin
-            .requested
-            .iter()
-            .map(|c| Effect { capability: *c, description: c.consequence() })
-            .collect(),
+        effects: plugin.requested.iter().map(|c| Effect { capability: *c, description: c.consequence() }).collect(),
     })
 }
 
@@ -160,12 +152,7 @@ pub fn starts_disabled(plugin: &Plugin) -> bool {
 ///
 /// Default deny is untouched: this only decides whether to *ask*. Nothing here
 /// writes a grant.
-pub fn builtin_due(
-    plugin: &Plugin,
-    enabled: bool,
-    granted: &BTreeSet<Capability>,
-    asked: bool,
-) -> Option<Prompt> {
+pub fn builtin_due(plugin: &Plugin, enabled: bool, granted: &BTreeSet<Capability>, asked: bool) -> Option<Prompt> {
     if asked || !enabled {
         return None;
     }
@@ -229,8 +216,8 @@ pub fn mark_asked(path: &Path, id: &str) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let text = serde_json::to_string_pretty(&seen)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    let text =
+        serde_json::to_string_pretty(&seen).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
     let tmp = path.with_extension("json.new");
     std::fs::write(&tmp, text)?;
     std::fs::rename(&tmp, path)
@@ -415,12 +402,7 @@ mod tests {
         // The reported bug: opening Settings on a fresh profile presented a
         // dialog for every built-in, `fps-flex` included, which ships off.
         let plugins = shipped();
-        let due = due_ids(
-            &plugins,
-            crate::enablement::default_for,
-            &BTreeSet::new(),
-            &BTreeSet::new(),
-        );
+        let due = due_ids(&plugins, crate::enablement::default_for, &BTreeSet::new(), &BTreeSet::new());
         assert!(!due.is_empty());
         assert!(
             !due.contains(&"fps-flex".to_string()),

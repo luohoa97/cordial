@@ -143,10 +143,8 @@ pub fn current() -> Brand {
 /// Local rather than UTC on purpose: the joke should land when the user's own
 /// calendar says the first of April, not when Greenwich does.
 fn local_month_day() -> (u32, u32) {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
+    let secs =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     let days = (secs + local_offset_seconds()).div_euclid(86_400);
     civil_from_days(days)
 }
@@ -206,11 +204,7 @@ mod tests {
                 env!("CARGO_MANIFEST_DIR"),
                 brand.icon()
             );
-            assert!(
-                std::path::Path::new(&path).exists(),
-                "{} is named but not installed at {path}",
-                brand.icon()
-            );
+            assert!(std::path::Path::new(&path).exists(), "{} is named but not installed at {path}", brand.icon());
         }
     }
 
@@ -263,13 +257,7 @@ mod tests {
                 .filter_map(|n| n.parse().ok())
                 .collect();
             assert_eq!(vb.len(), 4, "{}: viewBox needs four numbers", brand.icon());
-            assert_eq!(
-                vb[2], vb[3],
-                "{}: viewBox must be square, got {}x{}",
-                brand.icon(),
-                vb[2],
-                vb[3]
-            );
+            assert_eq!(vb[2], vb[3], "{}: viewBox must be square, got {}x{}", brand.icon(), vb[2], vb[3]);
         }
     }
 
@@ -278,7 +266,7 @@ mod tests {
         assert_eq!(civil_from_days(0), (1, 1)); // 1970-01-01
         assert_eq!(civil_from_days(59), (3, 1)); // 1970 is not a leap year
         assert_eq!(civil_from_days(365), (1, 1)); // 1971-01-01
-        // 2024-02-29 -- a leap day, which is where a naive conversion slips.
+                                                  // 2024-02-29 -- a leap day, which is where a naive conversion slips.
         assert_eq!(civil_from_days(19_782), (2, 29));
     }
 

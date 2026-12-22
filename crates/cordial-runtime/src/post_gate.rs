@@ -217,11 +217,60 @@ pub fn hold(logs_dir: &Path) -> Outcome {
     let since = STARTED.get().copied().unwrap_or_else(|| SystemTime::now() - Duration::from_secs(120));
     let mut p = LogProbe::new(logs_dir, since);
     let outcome = wait(|| p.probe(), DEFAULT_TIMEOUT, FIND_LOG_FOR, || std::thread::sleep(TICK));
-    println!("  post gate: {}", describe(outcome));
+    tracing::info!(target: "startup", "post gate: {}", describe(outcome));
     if matches!(outcome, Outcome::Seen { .. }) {
         std::thread::sleep(settle());
     }
     outcome
+}
+
+/// How long a restored session gets to announce Home before it is treated as
+/// one that will not (it routed to `Landing`, say).
+const HOME_WITHIN: Duration = Duration::from_secs(2);
+
+/// How long to wait for `HOME_PAGE_INTERACTIVE` once Home is announced.
+/// `CORDIAL_POST_INTERACTIVE_MS` overrides it.
+const INTERACTIVE_WITHIN: Duration = Duration::from_secs(30);
+
+/// Whether the post should wait for the home page rather than the first render
+/// step (ADR-076).
+///
+/// Not when a link is waiting. The post restarts the engine's Lua app, and the
+/// link is published at the first sign-in, so a post held past that throws the
+/// join away and leaves the user on Home.
+pub fn waits_for_home(signed_in_at_start: bool, has_link: bool) -> bool {
+    signed_in_at_start && !has_link
+}
+
+/// Hold the calling thread until the home page is interactive, so the post does
+/// not land while a slow network still has startup HTTP outstanding (ADR-076).
+/// A session that does not announce Home falls back to [`hold`].
+///
+/// Call it from a thread that is not the pump.
+pub fn hold_for_home(logs_dir: &Path) {
+    use cordial_linker_sys::game_activity::{home_interactive, home_ready};
+    let until = |count: fn() -> u32, limit: Duration| {
+        wait(|| if count() == 0 { Probe::NotYet } else { Probe::Seen }, limit, limit, || std::thread::sleep(TICK))
+    };
+    if matches!(until(home_ready, HOME_WITHIN), Outcome::TimedOut { .. }) {
+        hold(logs_dir);
+        return;
+    }
+    let limit = std::env::var("CORDIAL_POST_INTERACTIVE_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map_or(INTERACTIVE_WITHIN, Duration::from_millis);
+    match until(home_interactive, limit) {
+        Outcome::TimedOut { waited } => tracing::info!(
+            target: "startup",
+            "post gate: the home page was not interactive after {} ms; posting anyway",
+            waited.as_millis()
+        ),
+        Outcome::Seen { waited } => {
+            tracing::info!(target: "startup", "post gate: home page interactive after {} ms; posting", waited.as_millis())
+        }
+        _ => tracing::info!(target: "startup", "post gate: the home page was already interactive; posting"),
+    }
 }
 
 fn settle() -> Duration {
@@ -252,8 +301,16 @@ mod tests {
     use std::cell::Cell;
 
     #[test]
+    fn a_waiting_link_keeps_the_early_post() {
+        assert!(waits_for_home(true, false));
+        assert!(!waits_for_home(true, true), "the post would restart the app under the join");
+        assert!(!waits_for_home(false, false));
+    }
+
+    #[test]
     fn a_marker_cut_across_two_chunks_is_still_found() {
-        let line = b"... [FLog::SurfaceController] SurfaceController::RenderJob::stepDataModelJob: No DM yet. Continue...";
+        let line =
+            b"... [FLog::SurfaceController] SurfaceController::RenderJob::stepDataModelJob: No DM yet. Continue...";
         for cut in 1..line.len() {
             let mut s = MarkerScan::default();
             let a = s.feed(&line[..cut]);
@@ -283,7 +340,11 @@ mod tests {
         let out = wait(
             || {
                 n.set(n.get() + 1);
-                if n.get() >= 4 { Probe::Seen } else { Probe::NotYet }
+                if n.get() >= 4 {
+                    Probe::Seen
+                } else {
+                    Probe::NotYet
+                }
             },
             Duration::from_secs(3),
             Duration::from_secs(1),
@@ -295,9 +356,12 @@ mod tests {
 
     #[test]
     fn no_step_posts_anyway_after_the_timeout() {
-        let out = wait(|| Probe::NotYet, Duration::from_millis(30), Duration::from_secs(1), || {
-            std::thread::sleep(Duration::from_millis(2))
-        });
+        let out = wait(
+            || Probe::NotYet,
+            Duration::from_millis(30),
+            Duration::from_secs(1),
+            || std::thread::sleep(Duration::from_millis(2)),
+        );
         match out {
             Outcome::TimedOut { waited } => assert!(waited >= Duration::from_millis(30), "{waited:?}"),
             other => panic!("{other:?}"),
@@ -306,9 +370,12 @@ mod tests {
 
     #[test]
     fn no_log_gives_up_early_rather_than_waiting_out_the_timeout() {
-        let out = wait(|| Probe::NoLog, Duration::from_secs(60), Duration::from_millis(20), || {
-            std::thread::sleep(Duration::from_millis(2))
-        });
+        let out = wait(
+            || Probe::NoLog,
+            Duration::from_secs(60),
+            Duration::from_millis(20),
+            || std::thread::sleep(Duration::from_millis(2)),
+        );
         assert!(matches!(out, Outcome::NoLog { .. }), "{out:?}");
     }
 
@@ -333,8 +400,10 @@ mod tests {
 
         use std::io::Write;
         let mut f = std::fs::OpenOptions::new().append(true).open(&new).unwrap();
-        f.write_all(b"[FLog::SurfaceController] SurfaceController::RenderJob::stepDataModelJob: No DM yet. Continue...\n")
-            .unwrap();
+        f.write_all(
+            b"[FLog::SurfaceController] SurfaceController::RenderJob::stepDataModelJob: No DM yet. Continue...\n",
+        )
+        .unwrap();
         assert_eq!(p.probe(), Probe::Seen);
         let _ = std::fs::remove_dir_all(&dir);
     }

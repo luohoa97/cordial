@@ -42,10 +42,7 @@ fn a_real_plugin_gets_its_own_settings_and_only_its_own() {
     store.write("neighbour", &serde_json::json!({"secret": "cookie"})).unwrap();
 
     let mut session = Session::with_profile(&profile);
-    session.broker.grant(
-        "settings-demo",
-        [Capability::SettingsRead, Capability::SettingsWrite, Capability::Log],
-    );
+    session.broker.grant("settings-demo", [Capability::SettingsRead, Capability::SettingsWrite, Capability::Log]);
 
     let entry = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/settings.ts");
     let proc = Plugin::spawn("settings-demo", &entry).expect("deno should start");
@@ -73,8 +70,7 @@ fn a_real_plugin_gets_its_own_settings_and_only_its_own() {
     session.plugin_mut("settings-demo").unwrap().kill();
 
     let report = report.expect("the plugin should have reported what it saw");
-    let report: serde_json::Value =
-        serde_json::from_str(&report).unwrap_or_else(|e| panic!("{e}; got: {report}"));
+    let report: serde_json::Value = serde_json::from_str(&report).unwrap_or_else(|e| panic!("{e}; got: {report}"));
 
     // The handshake, so the common case costs no round trip.
     assert_eq!(
@@ -86,27 +82,19 @@ fn a_real_plugin_gets_its_own_settings_and_only_its_own() {
     // The escape attempt. `neighbour`'s document is on disk and the plugin
     // asked for it by name three different ways.
     let nosey = &report["askingForNeighbourReturned"];
-    assert!(
-        nosey.get("secret").is_none(),
-        "a plugin read another plugin's settings: {report}"
-    );
+    assert!(nosey.get("secret").is_none(), "a plugin read another plugin's settings: {report}");
     assert_eq!(
         nosey["panel"], "presence",
         "asking for another plugin should return the caller's own document; got {report}"
     );
-    assert_eq!(
-        store.read("neighbour").unwrap()["secret"],
-        "cookie",
-        "and the neighbour's document must be untouched"
-    );
+    assert_eq!(store.read("neighbour").unwrap()["secret"], "cookie", "and the neighbour's document must be untouched");
 
     // The save, checked both as the plugin read it back and as it sits on
     // disk, in the profile, under the plugin's own id.
     assert_eq!(report["afterSaving"], serde_json::json!({"panel": "flags", "opened": 4}));
-    let on_disk: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(profile.join("plugins/settings-demo/settings.json")).unwrap(),
-    )
-    .unwrap();
+    let on_disk: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(profile.join("plugins/settings-demo/settings.json")).unwrap())
+            .unwrap();
     assert_eq!(on_disk, serde_json::json!({"panel": "flags", "opened": 4}));
 
     let _ = std::fs::remove_dir_all(&profile);

@@ -58,8 +58,7 @@ pub enum Listed {
 /// Read the plugin in `dir`, with an error a person can act on.
 pub fn read_folder(dir: &str) -> Result<Plugin, String> {
     let path = Path::new(dir).join("plugin.json");
-    let text = std::fs::read_to_string(&path)
-        .map_err(|e| format!("{} could not be read ({e})", path.display()))?;
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{} could not be read ({e})", path.display()))?;
     manifest::parse(&text, Path::new(dir)).map_err(|e| format!("plugin.json is not usable ({e})"))
 }
 
@@ -98,11 +97,7 @@ fn dev_entries_with(
 /// Installed plugins first, in the order discovery found them, then the
 /// development folders in the order they were added.
 pub fn merge(installed: Vec<Plugin>, development: Vec<DevEntry>) -> Vec<Listed> {
-    installed
-        .into_iter()
-        .map(Listed::Installed)
-        .chain(development.into_iter().map(Listed::Development))
-        .collect()
+    installed.into_iter().map(Listed::Installed).chain(development.into_iter().map(Listed::Development)).collect()
 }
 
 /// Take `dir` out of the list. Returns whether it was there.
@@ -160,22 +155,15 @@ mod tests {
 
     #[test]
     fn the_second_folder_with_one_id_is_the_one_marked_as_not_used() {
-        let got = dev_entries_with(
-            &strings(&["/a", "/b"]),
-            &BTreeSet::new(),
-            reader(&[("/a", "same"), ("/b", "same")]),
-        );
+        let got =
+            dev_entries_with(&strings(&["/a", "/b"]), &BTreeSet::new(), reader(&[("/a", "same"), ("/b", "same")]));
         assert!(matches!(&got[0].state, DevState::Loaded(_)));
         assert!(matches!(&got[1].state, DevState::Shadowed { by: Shadowing::EarlierFolder, .. }));
     }
 
     #[test]
     fn the_list_has_installed_plugins_then_development_folders_in_order() {
-        let dev = dev_entries_with(
-            &strings(&["/z", "/y"]),
-            &BTreeSet::new(),
-            reader(&[("/z", "zed"), ("/y", "why")]),
-        );
+        let dev = dev_entries_with(&strings(&["/z", "/y"]), &BTreeSet::new(), reader(&[("/z", "zed"), ("/y", "why")]));
         let merged = merge(vec![plugin("one", "/i/one"), plugin("two", "/i/two")], dev);
         let names: Vec<String> = merged
             .iter()
@@ -224,7 +212,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("plugin.json"), r#"{"id":"real","name":"Real","entry":"main.ts"}"#).unwrap();
         let text = dir.display().to_string();
-        let got = dev_entries(&[text.clone()], &BTreeSet::new());
+        let got = dev_entries(std::slice::from_ref(&text), &BTreeSet::new());
         assert!(matches!(&got[0].state, DevState::Loaded(p) if p.manifest.id == "real"));
         std::fs::remove_file(dir.join("plugin.json")).unwrap();
         std::fs::remove_dir(&dir).unwrap();
