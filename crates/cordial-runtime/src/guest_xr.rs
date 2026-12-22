@@ -2084,6 +2084,62 @@ mod tests {
         assert_eq!(call(request, &[7], &hz), XR_ERROR_HANDLE_INVALID);
     }
 
+    /// The same, through the host's loader and the runtime it finds, so the
+    /// pointer that goes stale is a real one. The kept command is an extension's,
+    /// which the loader hands out as the runtime's own function, not one of the
+    /// loader's exports that stay mapped.
+    #[test]
+    #[ignore = "needs a host OpenXR loader and a runtime with a headset"]
+    fn a_kept_pointer_follows_a_real_runtime() {
+        let host = host_export("xrGetInstanceProcAddr").expect("an OpenXR loader");
+        let rt = Runtime::new(cordial_guest::Options::default());
+        let get = rt.register("xrGetInstanceProcAddr", get_instance_proc_addr(host));
+        let call = |f: u64, x: &[u64]| cordial_guest::guest_call(&rt, f, x, &[]).unwrap().x0 as i32;
+        let fetch = |inst: u64, name: &CStr| {
+            let mut f = 0u64;
+            assert_eq!(call(get, &[inst, name.as_ptr() as u64, &mut f as *mut u64 as u64]), XR_SUCCESS, "{name:?}");
+            f
+        };
+
+        let names = [c"XR_KHR_vulkan_enable2".as_ptr()];
+        let mut info = [0u64; 41];
+        info[0] = 3; // XR_TYPE_INSTANCE_CREATE_INFO
+        let app = off("XrInstanceCreateInfo", "applicationInfo");
+        info[app / 8] = u64::from_le_bytes(*b"cordial\0"); // applicationName
+        info[(app + 264) / 8] = (1 << 48) | 26; // apiVersion 1.0.26
+        info[off("XrInstanceCreateInfo", "enabledExtensionCount") / 8] = 1;
+        info[off("XrInstanceCreateInfo", "enabledExtensionNames") / 8] = names.as_ptr() as u64;
+
+        let mut inst = 0u64;
+        let made = [info.as_ptr() as u64, &mut inst as *mut u64 as u64];
+        let create = fetch(0, c"xrCreateInstance");
+        assert_eq!(call(create, &made), XR_SUCCESS);
+        let first = inst;
+        let destroy = fetch(first, c"xrDestroyInstance");
+        let system = fetch(first, c"xrGetSystem");
+        let needs = fetch(first, c"xrGetVulkanGraphicsRequirements2KHR");
+
+        // XrSystemGetInfo for a head-mounted display, and
+        // XrGraphicsRequirementsVulkan2KHR.
+        let wanted = [4u64, 0, 1];
+        let ask = |inst: u64| {
+            let mut id = 0u64;
+            assert_eq!(call(system, &[inst, wanted.as_ptr() as u64, &mut id as *mut u64 as u64]), XR_SUCCESS);
+            let mut out = [1_000_025_002u64, 0, 0, 0];
+            (call(needs, &[inst, id, out.as_mut_ptr() as u64]), id)
+        };
+        let (r, id) = ask(first);
+        assert_eq!(r, XR_SUCCESS);
+
+        assert_eq!(call(destroy, &[first]), XR_SUCCESS);
+        let mut out = [1_000_025_002u64, 0, 0, 0];
+        assert_eq!(call(needs, &[first, id, out.as_mut_ptr() as u64]), XR_ERROR_HANDLE_INVALID);
+
+        assert_eq!(call(create, &made), XR_SUCCESS);
+        assert_eq!(ask(inst).0, XR_SUCCESS, "the pointer kept from the first instance");
+        assert_eq!(call(destroy, &[inst]), XR_SUCCESS);
+    }
+
     #[test]
     fn a_view_is_said_position_first_and_in_degrees() {
         let quarter = std::f32::consts::FRAC_PI_4;
