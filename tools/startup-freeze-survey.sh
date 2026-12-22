@@ -73,7 +73,8 @@
 #   presents10  vkQueuePresentKHR count ten seconds after that
 #   presents25  the same fifteen seconds later
 #   cookies     how many domains the saved session restored
-#   verdict     FROZEN when the count stopped climbing and stayed under ten
+#   verdict     FROZEN when the count stopped climbing and stayed under ten,
+#               DEAD when the client had exited, NO-ANSWER when it gave no count
 #   stage       the last `StartupController started: stage` the ENGINE logged
 #
 # **No input is driven, deliberately.** The freeze is reported as happening when
@@ -347,10 +348,18 @@ else
 fi
 [ -n "${STAGE:-}" ] || STAGE=none
 
+# A crash or a missing APK gives no count at all, and reading that as zero scored
+# every one of them as a freeze.
 VERDICT=HEALTHY
-[ -z "$P10" ] && P10=0
-[ -z "$P25" ] && P25=0
-[ "$P10" = "$P25" ] && [ "$P25" -lt 10 ] && VERDICT=FROZEN
+if ! kill -0 $CLIENT 2>/dev/null; then
+  VERDICT=DEAD
+elif [ -z "$P10" ] || [ -z "$P25" ]; then
+  VERDICT=NO-ANSWER
+elif [ "$P10" = "$P25" ] && [ "$P25" -lt 10 ]; then
+  VERDICT=FROZEN
+fi
+[ -n "$P10" ] || P10=-
+[ -n "$P25" ] || P25=-
 
 # `CAPTURE=1` photographs a frozen client before it is killed. Off by default
 # because it costs a gdb attach on every frozen run and the survey's job is to
