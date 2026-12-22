@@ -37,7 +37,7 @@ pub enum AppearanceScheme {
 }
 
 impl AppearanceScheme {
-    /// Order matches the `AdwComboRow` model in `settings.rs` — `index` and
+    /// Order matches the `AdwComboRow` model in `settings/general.rs` — `index` and
     /// `from_index` are the seam between the two, kept as plain position
     /// rather than a second name-keyed lookup that could drift from the
     /// model's actual contents.
@@ -140,7 +140,7 @@ pub enum ThrottleWhen {
 }
 
 impl ThrottleWhen {
-    /// Order matches the `AdwComboRow` model in `settings.rs`, on the same
+    /// Order matches the `AdwComboRow` model in `settings/general.rs`, on the same
     /// footing as [`AppearanceScheme::index`] — see that comment for why the
     /// seam is a position rather than a name.
     pub fn index(self) -> u32 {
@@ -221,7 +221,7 @@ pub enum PointerAcceleration {
 }
 
 impl PointerAcceleration {
-    /// Order matches the `AdwComboRow` model in `settings.rs`, as
+    /// Order matches the `AdwComboRow` model in `settings/general.rs`, as
     /// [`ThrottleWhen::index`] does.
     pub fn index(self) -> u32 {
         match self {
@@ -326,7 +326,7 @@ pub enum PresentMode {
 }
 
 impl PresentMode {
-    /// Order matches the `AdwComboRow` model in `settings.rs`, as
+    /// Order matches the `AdwComboRow` model in `settings/general.rs`, as
     /// [`ThrottleWhen::index`] does.
     /// Mailbox is 0 because it is the default and the row lists it first.
     pub fn index(self) -> u32 {
@@ -433,7 +433,7 @@ pub enum GraphicsOptimization {
 }
 
 impl GraphicsOptimization {
-    /// Order matches the `AdwComboRow` model in `settings.rs`, on the same
+    /// Order matches the `AdwComboRow` model in `settings/general.rs`, on the same
     /// footing as [`ThrottleWhen::index`].
     pub fn index(self) -> u32 {
         match self {
@@ -1215,7 +1215,7 @@ mod tests {
     /// The combo model's positions and the enum must not drift apart.
     ///
     /// Every other enum on this page has the same round trip for the same
-    /// reason: `settings.rs` builds a `gtk::StringList` whose order is the
+    /// reason: `settings/general.rs` builds a `gtk::StringList` whose order is the
     /// only thing tying a row to a value, and nothing in the type system
     /// notices when somebody inserts an entry in the middle of it.
     #[test]

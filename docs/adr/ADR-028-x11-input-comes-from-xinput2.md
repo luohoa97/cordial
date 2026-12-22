@@ -108,7 +108,7 @@ state something false about the running system. Disabling it *and* moving it to
 that this X session offers no XInput2, so Cordial cannot separate the
 acceleration the server already applied.
 
-This is the same judgement `settings.rs` already made one step away, and its
+This is the same judgement `settings/general.rs` already made one step away, and its
 comment is worth honouring rather than re-deriving: there is no "never" option
 because while the cursor is unlocked the compositor hands over an
 already-accelerated absolute position, and an entry that silently does nothing

@@ -91,7 +91,7 @@ In `cordial-shell`:
 | `src/install.rs` | `Build { apk: PathBuf, lib_dir: PathBuf }`; `sober_apk()` names Sober's `.../packages/<ABI>/com.roblox.client/base.apk`; resolution order handles split APKs where `libroblox.so` lives in `split_config.x86_64.apk` rather than `base.apk` |
 | `src/launch.rs` | The CLI contract quoted above; env vars keyed to `android::*` readers in `cordial-runtime` |
 | `src/roblox_versions.rs` | The Version page, built on `cordial_update::store`'s Android-build-keyed entries |
-| `src/settings.rs` | The Renderer row (`CORDIAL_GRAPHICS`, "what decides the backend is whether Cordial offers a Vulkan loader at all, since `libroblox.so` links none and `dlopen`s it") and the MangoHUD row (a Vulkan implicit layer) |
+| `src/settings/general.rs` | The Renderer row (`CORDIAL_GRAPHICS`, "what decides the backend is whether Cordial offers a Vulkan loader at all, since `libroblox.so` links none and `dlopen`s it") and the MangoHUD row (a Vulkan implicit layer) |
 | `src/updater.rs`, `src/download_progress.rs` | Driven by `cordial-update`'s APK-shaped provider |
 
 In `cordial-update`:
@@ -195,7 +195,7 @@ order of how confident this analysis is:
    independent of whatever the backend's own engine-loading problem turns
    out to be.
 4. **Settings rows gated on backend capability, using the pattern already in
-   `settings.rs`.** `set_sensitive(false)` is already how this file disables
+   `settings/`.** `set_sensitive(false)` is already how that module disables
    a control that does not apply — the MangoHUD row, the clear-storage
    button, several plugin rows. A `Backend::supports(Capability)` table
    consulted when building each row is a small, idiomatically consistent
@@ -264,7 +264,7 @@ in general public knowledge at the time of writing. This is the opposite of
 Cordial's own Android graphics story, where the trick was narrower and
 already existed on the *engine's* side: `libroblox.so` tries `dlopen`ing
 Vulkan and falls back to its own GLES2 path on failure, so Cordial only had
-to control which loader was visible (`settings.rs`'s Renderer row). Nothing
+to control which loader was visible (`settings/general.rs`'s Renderer row). Nothing
 in general knowledge suggests Roblox's macOS client carries an equivalent
 built-in fallback away from Metal that a Linux host could serve natively.
 If it does not, a macOS backend's graphics path is not "control which
@@ -393,7 +393,7 @@ backend somebody could be running. Both would mislead a reader into
 believing macOS support is real or imminent, which is precisely the failure
 AGENTS.md's documentation section spends most of its length warning against.
 
-`set_sensitive(false)` is already an established idiom in `settings.rs` (the
+`set_sensitive(false)` is already an established idiom in `settings/` (the
 MangoHUD row, the clear-storage button, several plugin rows), so *building*
 a disabled-when-unsupported row is not the hard part once there is a second
 backend to gate on — it is idiomatically free. The reason to wait is not
