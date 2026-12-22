@@ -274,9 +274,9 @@ fn host_mallinfo2() -> Option<extern "C" fn() -> BionicMallinfo> {
     Some(unsafe { std::mem::transmute::<usize, extern "C" fn() -> BionicMallinfo>(addr) })
 }
 
-/// The address of `name` in the already-loaded host libc, or `None` if the
-/// host has no such symbol.
-fn host_symbol(name: &CStr) -> Option<usize> {
+/// The address of `name` in the host's global scope -- libc, and whatever else
+/// is loaded `RTLD_GLOBAL` -- or `None` if nothing there defines it.
+pub(crate) fn host_symbol(name: &CStr) -> Option<usize> {
     // SAFETY: a plain symbol lookup with the default handle and a C string the
     // borrow guarantees is NUL-terminated.
     let p = unsafe { libc_dlsym(std::ptr::null_mut(), name.as_ptr()) };

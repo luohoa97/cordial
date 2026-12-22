@@ -265,8 +265,7 @@ impl Drop for Guard {
 pub fn start(presents_expected: bool) -> Guard {
     let stop = Arc::new(AtomicBool::new(false));
     let stopped = stop.clone();
-    // SAFETY: `gettid` takes no arguments and cannot fail.
-    let main_tid = unsafe { libc::syscall(libc::SYS_gettid) } as i64;
+    let main_tid = i64::from(crate::ffi_util::gettid());
     let spawned = std::thread::Builder::new().name("freeze-watch".into()).spawn(move || {
         let mut watch = Watch::default();
         let mut at = Instant::now();

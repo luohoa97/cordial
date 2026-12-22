@@ -101,9 +101,7 @@ struct VkExtensionProperties {
 
 impl VkExtensionProperties {
     fn zeroed() -> Self {
-        // SAFETY: an all-zero `VkExtensionProperties` (empty name, version 0) is
-        // a valid bit pattern for every field.
-        unsafe { std::mem::zeroed() }
+        Self { extension_name: [0; 256], spec_version: 0 }
     }
 
     fn named(name: &str, spec_version: u32) -> Self {
@@ -116,11 +114,7 @@ impl VkExtensionProperties {
     }
 
     fn name_matches(&self, target: &[u8]) -> bool {
-        // SAFETY: `extension_name` is always initialised (zeroed or `named`),
-        // so reading it as bytes is sound regardless of where the NUL falls.
-        let bytes: &[u8] = unsafe { std::slice::from_raw_parts(self.extension_name.as_ptr().cast(), 256) };
-        let end = bytes.iter().position(|&b| b == 0).unwrap_or(256);
-        &bytes[..end] == target
+        self.extension_name.iter().map(|&c| c as u8).take_while(|&b| b != 0).eq(target.iter().copied())
     }
 }
 
@@ -270,12 +264,6 @@ struct HostVulkan {
     enumerate_instance_extension_properties:
         unsafe extern "C" fn(*const c_char, *mut u32, *mut VkExtensionProperties) -> i32,
 }
-
-// Only ever read after `OnceLock` initialisation; the fields are plain function
-// pointers into a library that, like every other host library this runtime
-// opens, is never closed.
-unsafe impl Send for HostVulkan {}
-unsafe impl Sync for HostVulkan {}
 
 static HOST: OnceLock<Option<HostVulkan>> = OnceLock::new();
 
@@ -1848,8 +1836,7 @@ fn device_identity(physical_device: *mut c_void) -> Option<DeviceIdentity> {
     // member wants; only its first 276 bytes are ever read back.
     let mut buffer = [0u64; PROPS_BUFFER_BYTES / 8];
     f(physical_device, buffer.as_mut_ptr() as *mut u8);
-    // SAFETY: `buffer` is `PROPS_BUFFER_BYTES` long and initialised.
-    let bytes = unsafe { std::slice::from_raw_parts(buffer.as_ptr() as *const u8, PROPS_BUFFER_BYTES) };
+    let bytes: Vec<u8> = buffer.iter().flat_map(|w| w.to_ne_bytes()).collect();
     // The spec's C layout: apiVersion 0, driverVersion 4, vendorID 8, deviceID
     // 12, deviceType 16, deviceName 20..276.
     let word = |at: usize| u32::from_ne_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]);

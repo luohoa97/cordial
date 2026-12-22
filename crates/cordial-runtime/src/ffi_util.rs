@@ -23,7 +23,14 @@
 //! `extern "C"` functions, not a rewrite of it -- the tracking issue linked
 //! from ADR-036 says which remain.
 
-use std::ffi::{c_char, c_void, CStr};
+use std::ffi::{c_char, c_int, c_void, CStr};
+
+// SAFETY: glibc's own prototype. No arguments, no failure, no memory touched,
+// so there is nothing for a caller to get wrong.
+unsafe extern "C" {
+    /// The kernel's id for the calling thread.
+    pub(crate) safe fn gettid() -> c_int;
+}
 
 /// Borrow a request string handed in across the ABI edge.
 ///

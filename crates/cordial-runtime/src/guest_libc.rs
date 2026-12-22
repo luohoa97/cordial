@@ -644,8 +644,6 @@ extern "C" {
     fn host_newlocale(mask: c_int, name: *const c_char, base: *mut c_void) -> *mut c_void;
     #[link_name = "uselocale"]
     fn host_uselocale(l: *mut c_void) -> *mut c_void;
-    #[link_name = "dlsym"]
-    fn host_dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
 }
 
 struct HostLocale(*mut c_void);
@@ -687,9 +685,7 @@ fn under_utf8(name: &str, f: impl FnOnce() -> Result<(), Fault>) -> Result<(), F
 
 fn host_fn(name: &str) -> Option<usize> {
     let c = std::ffi::CString::new(name).ok()?;
-    // SAFETY: a lookup in the host's global scope.
-    let p = unsafe { host_dlsym(std::ptr::null_mut(), c.as_ptr()) };
-    (!p.is_null()).then_some(p as usize)
+    crate::bionic::host_symbol(&c)
 }
 
 /// The host's `host_name`, called under C.UTF-8 with the guest's first

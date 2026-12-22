@@ -300,9 +300,6 @@ struct State {
     dead: Option<String>,
 }
 
-// SAFETY: plain handles and function pointers, only touched under `STATE`.
-unsafe impl Send for State {}
-
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
 /// Set by `guest_xr` once `xrCreateSession` succeeds: the window swapchain
