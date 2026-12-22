@@ -218,6 +218,15 @@ int s_open(const char* path, int flags, ...) {
     return r;
 }
 
+/// What bionic's FORTIFY makes of an `open` with no mode, and most of the engine's
+/// opens. Left to glibc it read the original after `stat` had answered for the overlay.
+int s_open_2(const char* path, int flags) {
+    REDIRECT(path, is_write(flags));
+    int r = ::open(real, flags);
+    trace_i("__open_2", real, r);
+    return r;
+}
+
 /// `statvfs`, redirected for two reasons.
 ///
 /// **Path translation**, like every other path-taking call. A call missing from
@@ -311,6 +320,7 @@ extern "C" const CordialSystemSymbol* cordial_system_symbols(size_t* count) {
         {"fopen", (void*)&s_fopen},
         {"statvfs", (void*)&s_statvfs},
         {"open", (void*)&s_open},
+        {"__open_2", (void*)&s_open_2},
     };
     *count = sizeof(table) / sizeof(table[0]);
     return table;

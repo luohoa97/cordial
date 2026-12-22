@@ -513,11 +513,13 @@ pub fn index() -> Arc<Index> {
     }
     let built = Arc::new(build_index(&layers()));
     // Allowed on both routes, as the `AAssetManager` one always has, but never
-    // quietly: it decides which servers the client believes.
+    // quietly: whatever reads it by this name believes the servers it lists. The
+    // engine's own HTTPS opens `exe/cacert.pem`, a link this does not redirect.
     if let Some(ca) = built.get("ssl/cacert.pem") {
         tracing::warn!(
             target: "assets",
-            "overlay replaces the CA bundle ssl/cacert.pem, from {} ({}); HTTPS trust follows that file",
+            "overlay replaces the CA bundle ssl/cacert.pem, from {} ({}); \
+             the engine's exe/cacert.pem link still reads the original",
             ca.source.describe(),
             ca.path.display()
         );
@@ -1540,6 +1542,7 @@ mod overlay_tests {
     fn the_libc_wrappers_agree_on_the_overlaid_file() {
         type Stat = unsafe extern "C" fn(*const c_char, *mut libc::stat) -> c_int;
         type Open = unsafe extern "C" fn(*const c_char, c_int, ...) -> c_int;
+        type Open2 = unsafe extern "C" fn(*const c_char, c_int) -> c_int;
         type Fopen = unsafe extern "C" fn(*const c_char, *const c_char) -> *mut libc::FILE;
         type Access = unsafe extern "C" fn(*const c_char, c_int) -> c_int;
         type Realpath = unsafe extern "C" fn(*const c_char, *mut c_char) -> *mut c_char;
@@ -1556,11 +1559,12 @@ mod overlay_tests {
 
         let table: HashMap<_, _> = crate::bionic::system_path_overrides().into_iter().collect();
         // SAFETY: each pointer is cast to the signature system_paths.cpp gives it.
-        let (stat, lstat, open, fopen, access, realpath) = unsafe {
+        let (stat, lstat, open, open_2, fopen, access, realpath) = unsafe {
             (
                 std::mem::transmute::<*mut c_void, Stat>(table["stat"]),
                 std::mem::transmute::<*mut c_void, Stat>(table["lstat"]),
                 std::mem::transmute::<*mut c_void, Open>(table["open"]),
+                std::mem::transmute::<*mut c_void, Open2>(table["__open_2"]),
                 std::mem::transmute::<*mut c_void, Fopen>(table["fopen"]),
                 std::mem::transmute::<*mut c_void, Access>(table["access"]),
                 std::mem::transmute::<*mut c_void, Realpath>(table["realpath"]),
@@ -1602,6 +1606,12 @@ mod overlay_tests {
         file.read_to_end(&mut got).unwrap();
         assert_eq!(got, b"a longer overlay file");
         assert_eq!(fopened(&target, c"rb"), b"a longer overlay file");
+        // The fortified spelling reads the overlay and leaves writes with the original.
+        for (flags, len) in [(libc::O_RDONLY, want), (libc::O_WRONLY, b"original".len() as i64)] {
+            // SAFETY: a NUL-terminated path; the fd is owned by the `File`.
+            let file = unsafe { File::from_raw_fd(open_2(c(&target).as_ptr(), flags)) };
+            assert_eq!(file.metadata().unwrap().len() as i64, len, "__open_2 with {flags:#o}");
+        }
 
         // Writes reach the original, through both calls.
         for mode in [c"r+", c"a+"] {
