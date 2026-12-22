@@ -59,26 +59,16 @@ void* cordial_linker_dlopen(const char* filename, int flags) {
     return h;
 }
 
-// EXPERIMENTAL, cordial-agent-defer: cordial-agent-defer's split-phase
-// dlopen. Declared here rather than added to mcpelauncher's own public
-// header (`public_include/mcpelauncher/linker.h`) because that header is
-// shared surface and this pair exists only to test whether deferring
-// libroblox.so's ELF constructors past Cordial's own directory setup is
-// coherent — see docs/analysis/flag-init.md §26 and patches/README.md for
-// the patch this corresponds to once (if) it earns a permanent home.
+// EXPERIMENTAL: a split-phase dlopen, to test whether libroblox.so's ELF
+// constructors can be deferred past Cordial's directory setup
+// (docs/analysis/flag-init.md §26, patches/README.md). Declared here rather than
+// in mcpelauncher's public header because it exists only for that test.
 //
-// **Weak.** These three live in `patches/0003` and `patches/0004`, which are
-// deliberately not committed to the submodule — `third_party` points at
-// upstream repositories this project cannot push to, so a local commit there
-// would leave the pointer naming an object nobody else can fetch. A strong
-// reference therefore links on a developer's machine with the patch applied and
-// fails everywhere else, which is exactly what happened: every Flatpak build
-// after they landed died on `undefined symbol: mcpelauncher_defer_next_ctors`
-// while the same tree built locally.
-//
-// Weak plus a null check means a stock checkout links and the experiment is
-// simply unavailable, and a patched checkout gets the real thing. The switches
-// that reach these are off by default in any case.
+// **Weak, and it must stay weak.** These live in `patches/0003` and `0004`, which
+// are not committed to the submodule, so a strong reference links on a patched
+// checkout and fails everywhere else (`undefined symbol:
+// mcpelauncher_defer_next_ctors`). Weak plus a null check leaves the experiment
+// unavailable on a stock one.
 extern "C" __attribute__((weak)) void mcpelauncher_defer_next_ctors(int defer);
 extern "C" __attribute__((weak)) void mcpelauncher_run_deferred_ctors(void* handle);
 

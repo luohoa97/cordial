@@ -1,88 +1,32 @@
 // OpenSL ES, backed by PipeWire.
 //
-// `libOpenSLES.so` was listed in `EMPTY_LIBRARIES` on the basis that Roblox
-// consulted it only through `dlsym`, if at all. That was true of the build
-// Cordial was first developed against. It is not true of current builds, which
-// reference eight OpenSL symbols directly:
+// The engine references `slCreateEngine` and seven `SL_IID_*` symbols. The IIDs
+// are *data*, so a missing one fails the `DT_NEEDED` walk and the whole client
+// fails to load.
 //
-//     slCreateEngine
-//     SL_IID_ENGINE  SL_IID_PLAY  SL_IID_RECORD  SL_IID_VOLUME
-//     SL_IID_BUFFERQUEUE  SL_IID_ANDROIDSIMPLEBUFFERQUEUE
-//     SL_IID_ANDROIDCONFIGURATION
+// What is implemented: an engine, an output mix, audio players fed from an
+// `SL_DATALOCATOR_ANDROIDSIMPLEBUFFERQUEUE`/`SLDataFormat_PCM` pair, and a
+// recorder. `slCreateEngine` reports failure, rather than handing back a dead
+// engine object, when PipeWire is unreachable (`pipewire_backend.cpp` decides
+// how).
 //
-// Seven of those are *data*, not functions — an `SLInterfaceID` is a pointer to
-// a UUID struct. A missing data symbol fails the DT_NEEDED walk outright, so
-// the whole client stopped loading with:
+// The recorder's microphone lifetime is exactly the engine's recording state: the
+// capture stream is created by `SetRecordState(RECORDING)` and destroyed, not
+// paused or muted, by PAUSED, STOPPED and `Destroy`. `native/audio_probe.cpp`
+// checks it.
 //
-//     cannot locate symbol "SL_IID_ENGINE" referenced by "libroblox.so"
+// Device enumeration is Java (`audio_classes.cpp`), so
+// `GetDestinationOutputDeviceIDs` below correctly reports zero devices.
 //
-// This file used to stop there: it provided the symbols so the library
-// linked, and `slCreateEngine` reported failure — the honest answer for a
-// host with no OpenSL implementation behind it. That gap is now filled for
-// the one path Roblox's Android build actually exercises: an engine, one
-// output mix, and audio players sourced from an
-// `SL_DATALOCATOR_ANDROIDSIMPLEBUFFERQUEUE`/`SLDataFormat_PCM` pair, pushed
-// to PipeWire through `pipewire_backend.h`. `slCreateEngine` still reports
-// failure — now specifically when PipeWire itself is unreachable, in which
-// case there genuinely is nowhere for the audio to go and pretending
-// otherwise would only move that failure somewhere less legible. See
-// `pipewire_backend.cpp` for how "unreachable" is decided.
+// Vtable layouts, structs and constants are from Khronos's OpenSL ES 1.0.1 header
+// and AOSP's Android extension headers (`SLES/OpenSLES*.h`, Khronos/Apache
+// licensed, from android.googlesource.com/platform/frameworks/wilhelm), never from
+// a decompilation. Easy to get wrong from memory:
+// `SL_DATALOCATOR_ANDROIDSIMPLEBUFFERQUEUE` is `0x800007BD` and
+// `SL_RESULT_FEATURE_UNSUPPORTED` is `12`.
 //
-// Recording (`SL_IID_RECORD`) is implemented here, which reverses what this
-// comment said until now. The previous revision refused `CreateAudioRecorder`
-// outright, arguing that Roblox records through
-// `org.webrtc.voiceengine.WebRtcAudioRecord` rather than through OpenSL ES and
-// that implementing a recorder would add "a second way to open the microphone
-// that nothing asks for". The second half of that still holds as a principle;
-// the first half was an inference from the dex declaring a WebRTC surface, and
-// it does not survive `docs/analysis/undefined-symbols.tsv`: `libroblox.so`
-// references `SL_IID_RECORD` as a linked data symbol. That does not prove the
-// engine calls `CreateAudioRecorder` — a linked IID proves the code that
-// *could* was compiled in, no more — but it does mean the OpenSL recorder is a
-// path the engine has, and refusing it was closing a door on the basis that
-// nobody had checked whether anyone was behind it.
-//
-// The privacy rule is what makes implementing it the safer answer rather than
-// the riskier one. A recorder object exists from `CreateAudioRecorder` and
-// survives `Realize`, and neither of those opens anything: the PipeWire capture
-// stream is created by `SLRecordItf::SetRecordState(SL_RECORDSTATE_RECORDING)`
-// and destroyed — not paused, not muted, destroyed — by `SL_RECORDSTATE_PAUSED`,
-// `SL_RECORDSTATE_STOPPED` and `Destroy`. So the microphone's lifetime is
-// exactly the engine's own recording state, which is a thing an outside
-// observer can check with `pw-dump` while the client runs, and is what
-// `native/audio_probe.cpp` checks. Refusing to implement the recorder would
-// have made that guarantee vacuous rather than true.
-//
-// `WebRtcAudioRecord` in `audio_classes.cpp` is still refused, and that is not
-// an inconsistency: voice chat there has no downlink (`WebRtcAudioTrack` is not
-// implemented), so a microphone opened for it would be feeding a session with
-// nothing to play the other side of.
-//
-// Device *enumeration* is likewise not here. Roblox reads
-// `AudioManager.getDevices(int)` and `android.media.AudioDeviceInfo`, which are
-// Java; `SLOutputMixItf::GetDestinationOutputDeviceIDs` below reports zero
-// devices and that remains correct — the OpenSL routing surface is genuinely
-// not where Android's device list comes from. See `audio_classes.cpp`.
-//
-// The vtable layouts, struct definitions and every numeric constant below
-// come from Khronos's OpenSL ES 1.0.1 header and AOSP's Android extension
-// headers (`SLES/OpenSLES.h`, `SLES/OpenSLES_Android.h`,
-// `SLES/OpenSLES_AndroidConfiguration.h` — Khronos/Apache licensed, fetched
-// from android.googlesource.com/platform/frameworks/wilhelm, never from a
-// decompilation of Roblox or anything shipped inside its APK). Two are worth
-// flagging because they are easy to get wrong from memory and wrong here
-// silently breaks every OpenSL call: `SL_DATALOCATOR_ANDROIDSIMPLEBUFFERQUEUE`
-// is `0x800007BD`, in the vendor-extension range, not a small sequential
-// value; and `SL_RESULT_FEATURE_UNSUPPORTED` is `12` (`0x0000000C`) — the
-// previous revision of this file returned `7`, which is actually
-// `SL_RESULT_BUFFER_INSUFFICIENT`. Roblox evidently only ever checked
-// `slCreateEngine`'s result for "not success", so that mistake had no
-// observed effect, but it was wrong and is fixed below.
-//
-// The IID globals remain distinct, non-null pointers to zeroed structs, and
-// every interface comparison in this file is by pointer identity — the
-// pattern AOSP's own OpenSL ES implementation uses, and the only one that
-// does not require this file to reproduce Khronos's actual UUID byte values.
+// The IID globals are distinct non-null pointers to zeroed structs, and interfaces
+// are compared by pointer identity, as AOSP does.
 
 #include <chrono>
 #include <cmath>
@@ -443,20 +387,11 @@ namespace {
 
 // ------------------------------------------------------------- object model
 //
-// Every OpenSL "object" here is a plain struct whose first field is a
-// pointer to a static `SLObjectItf_` vtable. That is what makes the spec's
-// own `self`-recovery trick work: `SLObjectItf` is defined by the spec as a
-// pointer *to* the vtable-pointer field, so a method that receives `self`
-// can `reinterpret_cast` it straight back to the concrete struct exactly
-// when the vtable pointer is that struct's first member — which it always
-// is here. Interfaces further into the struct (an audio player's `SLPlayItf`
-// is its second field) use `offsetof` to walk back to the same struct
-// instead; see `player_from_play` and its siblings below.
-//
-// Each concrete kind gets its own `SLObjectItf_` vtable instance rather than
-// one shared table with a run-time type tag: static dispatch through the
-// pointer that was installed at construction time is simpler and cannot
-// diverge from what was actually constructed.
+// Every OpenSL "object" is a plain struct whose first field is a pointer to a
+// static `SLObjectItf_` vtable, so a method can cast `self` straight back to the
+// concrete struct. Interfaces further into a struct (a player's `SLPlayItf`) use
+// `offsetof`; see `player_from_play`. Each concrete kind has its own vtable
+// instance rather than a shared one with a type tag.
 
 /// `self` arrives typed as the spec's `const ...Itf_* const*`, but it always
 /// points at a plain mutable field inside one of the objects below — Roblox
@@ -911,31 +846,19 @@ SLresult androidconfig_ReleaseJavaProxy(SLAndroidConfigurationItf, SLuint32) {
 
 // -------------------------------------------------------- AudioRecorderObject
 //
-// The microphone, and the one object in this file whose *lifetime rules* are
-// load-bearing rather than incidental. Stated once, here, because every method
-// below is arranged to keep them:
+// The microphone. Its lifetime rules are load-bearing:
 //
-//     CreateAudioRecorder   opens nothing
-//     Realize               opens nothing
-//     SetRecordState(RECORDING)  opens the capture stream
-//     SetRecordState(PAUSED)     destroys it
-//     SetRecordState(STOPPED)    destroys it
-//     Destroy                    destroys it
+//     CreateAudioRecorder          opens nothing
+//     Realize                      opens nothing
+//     SetRecordState(RECORDING)    opens the capture stream
+//     SetRecordState(PAUSED)       destroys it
+//     SetRecordState(STOPPED)      destroys it
+//     Destroy                      destroys it
 //
-// `Realize` opening nothing is the one that looks wrong next to
-// `player_Realize`, which does open its stream. It is not symmetric on purpose:
-// realizing a player is inaudible, and realizing a recorder that opened a
-// capture stream would light the desktop's microphone indicator for an object
-// the engine has merely constructed. The cost of the asymmetry is that a
-// microphone that cannot be opened is reported at `SetRecordState` rather than
-// at `Realize`, which is later than Android would report it but is the only
-// place the answer can be found without holding the device to find it.
-//
-// Pausing destroying the stream rather than deactivating it is the same rule
-// as `CaptureStream::close`'s: a paused-but-connected capture node is still a
-// lit indicator and still shows every other application that Cordial holds the
-// device. Samples arriving during a pause are discarded either way, so nothing
-// is lost by not being there for them.
+// `Realize` opening nothing is deliberately unlike `player_Realize`: an open
+// capture stream lights the microphone indicator. So a microphone that cannot be
+// opened is reported at `SetRecordState`, later than Android would. Samples
+// arriving during a pause are discarded either way.
 
 /// One caller-owned buffer waiting to be filled with captured PCM. The
 /// direction is the mirror image of `PlaybackStream`'s pending list — the

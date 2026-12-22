@@ -1,25 +1,7 @@
-// Drives Cordial's audio backend the way Roblox drives it, so that "audio
-// works" can be a measurement rather than a reading of the code.
-//
-// Everything about this backend that had been established before this file
-// existed was established by reading it. `pipewire_backend_test.cpp` checks the
-// one piece that can be checked with no session at all (the underrun fill), and
-// that is deliberately all it checks. The remaining questions — does an OpenSL
-// buffer enqueued by the caller reach the host's default sink, does the drain
-// callback fire, does the device list match what the session actually has, and
-// above all does the microphone close when recording stops — cannot be answered
-// without a live PipeWire session, and were therefore not answered at all.
-//
-// `record-interlock` (added 2026-08-28) answers a fifth: does a second capture
-// owner get refused while a first is already recording, now that
-// `CaptureStream::open()` enforces that process-wide. See its own comment.
-//
-// This binary answers them. It links `opensles.cpp` and `pipewire_backend.cpp`
-// and calls `slCreateEngine` through the same C entry point the engine links
-// against, using the same Khronos vtable layouts, so what it exercises is the
-// real path and not a friendlier one alongside it.
-//
-// Built out of tree on purpose, and never by `cargo build`:
+// Drives Cordial's audio backend the way Roblox does, through `slCreateEngine` and
+// the same Khronos vtables, so "audio works" is a measurement. It needs a live
+// PipeWire session and makes a real stream appear in it, so `cargo build` never
+// builds it:
 //
 //     clang++ -std=c++17 -DCORDIAL_HAVE_PIPEWIRE=1 \
 //         -I/usr/include/pipewire-0.3 -I/usr/include/spa-0.2 \
@@ -27,29 +9,12 @@
 //         native/alsa_backend.cpp native/pulse_backend.cpp native/oss_backend.cpp \
 //         native/aaudio_input_callback.cpp native/audio_probe.cpp -ldl -lpthread -o /tmp/audio_probe
 //
-// The three backend files on the second line are not optional even though
-// this probe only ever exercises PipeWire: `pipewire_backend.cpp`'s own
-// `effective_backend_name`/`host_backend_available`/`make_output_stream` call
-// straight through to `pulse_available`/`alsa_available`/`oss_available` and
-// their `make_*_stream` counterparts (ADR-023's fallback chain), so without
-// them the link fails on those symbols rather than on anything PipeWire-shaped
-// — caught by actually running this command on 2026-08-28, not by reading it.
+// All the backend files are needed to link, even though only PipeWire is exercised
+// (ADR-023's fallback chain).
 //
-// It needs a running PipeWire session and it makes a real stream appear in it,
-// which is exactly why it must not run as part of an ordinary build.
-//
-// ------------------------------------------------------------------------
-// On making a noise
-// ------------------------------------------------------------------------
-//
-// A verification harness for this backend once put a tone through a
-// developer's speakers, which is why `pipewire_backend_test.cpp` refuses to
-// touch a session at all. This one has to, so `play` defaults to an amplitude
-// of 1/512 of full scale — about -54 dBFS, inaudible at any sane desktop
-// volume. That is still hundreds of times the noise floor of a sink monitor,
-// which is digitally exact zero when nothing is playing, so the measurement
-// does not need the loudness the ear would. `--amplitude` can raise it; there
-// is no reason to.
+// `play` defaults to an amplitude of 1/512 of full scale, about -54 dBFS:
+// inaudible, and still far above a sink monitor's exact zero. A louder tone has
+// reached a developer's speakers before; there is no reason to raise it.
 
 #include <algorithm>
 #include <atomic>
@@ -814,26 +779,15 @@ int cmd_record_selfstop() {
 
 // ----------------------------------------------------- the AAudio capture path
 //
-// Reached the way the guest reaches it: `aaudio.cpp` exports nothing as an ELF
-// symbol, only a name/address table that `symtab.rs` turns into a virtual
-// `libaaudio.so`, so this looks its entry points up in that same table. What
-// runs below is therefore the real bridge and not a friendlier copy of it.
+// Reached the way the guest reaches it, through the name/address table `symtab.rs`
+// turns into `libaaudio.so`. Questions:
 //
-// The questions this answers, none of which can be answered by reading the
-// code, and two of which no Roblox run can answer either — voice chat has
-// never worked on this client, so waiting for FMOD to open an input stream is
-// waiting for a thing that may never happen:
+// 1. Is there a capture node between `openStream` and `requestStart`? There must
+// not be. 2. Does it go on `requestStop` and on `requestPause`? It must. 3. Do the
+// frames contain anything? A wrong or muted source delivers zeroes forever.
 //
-//   1. Does a PipeWire capture node exist between `openStream` and
-//      `requestStart`? It must not.
-//   2. Does it go away on `requestStop`, and on `requestPause`? It must.
-//   3. Do the frames that come back contain anything? A capture stream linked
-//      to the wrong node, or to a muted source, delivers zeroes forever and
-//      every other reading in this list is perfectly happy about it.
-//
-// Run it with `pw-cli ls Node` or `wpctl status` in another terminal; the
-// IDLE/RECORDING/STOPPED marks are spaced so a once-a-second sampler catches
-// each state.
+// Watch with `pw-cli ls Node` or `wpctl status`; the state marks are spaced for a
+// once-a-second sampler.
 
 extern "C" {
 struct CordialAAudioSymbol {

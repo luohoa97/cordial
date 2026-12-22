@@ -1,54 +1,20 @@
-// The host's battery, told to the engine.
-//
+// The host's battery, told to the engine through
 // `NativeGLInterface.reportBatteryStateChanged(II)V` and
-// `NativeGLInterface.reportBatteryStatus(Lcom/roblox/engine/jni/model/
-// BatteryStatus;)V` are exported by every build this project has looked at and
-// neither had ever been called. See `crates/cordial-runtime/src/battery.rs` for
-// the sysfs read, the argument-meaning reasoning (`docs/traces/
-// waydroid-roblox-startup.log.gz` settles what the two ints track together, not
-// their exact numbering, which is `INFERRED` from Android's own public
-// `BatteryManager` constants), and why every optional field below is left
-// unset rather than guessed at.
+// `reportBatteryStatus(BatteryStatus)V`.
 //
-// `BatteryStatus`'s fields were not guessed either. `tools/dex_method.py
-// ~/.cache/cordial-dex/ --class .../BatteryStatus` shows only a no-arg
-// `<init>()V` — a plain field-carrying object, the same shape as
-// `DeviceStaticParams` in `android_classes.cpp` — so this project's own
-// `tools/dex_fields.py` was written to answer the next question that tool
-// leaves open: what the fields are named and typed. Declaration metadata only
-// — the dex's `field_ids` table and each class's `encoded_field` list, the same
-// category of information `dex_method.py` already reads for methods, not a
-// decompilation of how anything is implemented. It found fifteen public
-// instance fields, every one a boxed `java.lang.{Integer,Boolean,Long,Float}`
-// or `String` rather than a primitive — nullable on purpose, on Roblox's side,
-// which is exactly the shape a battery that cannot answer every question wants.
+// `crates/cordial-runtime/src/battery.rs` has the sysfs read and the reasoning
+// about the two ints, whose numbering is `INFERRED` from Android's
+// `BatteryManager` constants.
 //
-// Two nested enums confirm the reading of `status`/`plugged`/`health` as raw
-// Android ints rather than Roblox-internal ones: `BatteryStatus$a`'s seven
-// members (`COLD`, `DEAD`, `GOOD`, `OVERHEAT`, `OVER_VOLTAGE`, `UNKNOWN`,
-// `UNSPECFIED_FAILURE` — that misspelling is Roblox's, preserved rather than
-// corrected because it is what the dex says) are exactly Android's seven
-// `BATTERY_HEALTH_*` values; `$b`'s six (`AC`, `DOCK`, `NOT_PLUGGED`,
-// `UNKNOWN`, `USB`, `WIRELESS`) are `BATTERY_PLUGGED_*` plus "not plugged" and
-// "unknown"; `$c`'s five (`CHARGING`, `DISCHARGING`, `FULL`, `NOT_CHARGING`,
-// `UNKNOWN`) are `BATTERY_STATUS_*`. Each carries `androidValue`/`robloxValue`
-// int fields, i.e. a lookup from Android's raw number to Roblox's own —
-// confirming the outer object's plain-`Integer` fields are meant to receive
-// Android's raw numbers, with Roblox doing its own translation on the far
-// side, not Cordial's job to replicate.
+// `BatteryStatus` is a plain object with fifteen public boxed fields
+// (`tools/dex_fields.py`), nullable so that a battery can leave questions
+// unanswered. Its nested enums match Android's `BATTERY_HEALTH_*`,
+// `BATTERY_PLUGGED_*` and `BATTERY_STATUS_*`, so the `Integer` fields take
+// Android's raw numbers and Roblox translates. `UNSPECFIED_FAILURE` is Roblox's
+// misspelling, kept as the dex has it.
 //
-// **What was not established, because no APK was available in the session that
-// wrote this**: the actual live-run confirmation every other class in this
-// file's neighbours got, of which fields the engine actually reads off a
-// `reportBatteryStatus` argument. `DeviceStaticParams`'s own header describes
-// how that confirmation normally happens — return a live object and let
-// libjnivm's `Constructed Unresolved symbol` log name whatever field the
-// engine reached for that was not yet hooked. All fifteen fields below are
-// hooked pre-emptively, which is the honest inverse of that gap: it does not
-// under-claim (nothing here uses fields the engine ignores as evidence they
-// exist) but it also has not been watched happen. Confirming that, or finding
-// out some of these fifteen are never read, is `tools/hook_descriptors.py`'s
-// job for spelling and `CORDIAL_JNI_TRACE=1` in a real run for the rest.
+// **Which fields the engine actually reads has not been observed.** All fifteen
+// are hooked pre-emptively; `CORDIAL_JNI_TRACE=1` on a real run would settle it.
 
 #include <jnivm.h>
 
@@ -149,22 +115,12 @@ static std::shared_ptr<JavaFloat> box_float(jfloat v) {
 
 // ------------------------------------------------------------- BatteryStatus
 
-/// `com.roblox.engine.jni.model.BatteryStatus` — see this file's header for
-/// where the fifteen field names below came from and what is and is not
-/// confirmed about them.
+/// `com.roblox.engine.jni.model.BatteryStatus` (see this file's header).
 ///
-/// Every field defaults to null (`nullptr`), which is the honest state for
-/// "sysfs on this machine did not answer this question" — a boxed type reads
-/// as Java `null` from an unset `shared_ptr`, not a fabricated zero.
-/// `battery_low` and `battery_saver_mode` are never set by anything in this
-/// file: Cordial has no low-battery threshold or power-saver concept of its
-/// own to report, and inventing one — Android's real low-battery event is a
-/// system policy decision, not a sysfs fact — would be exactly the kind of
-/// comfortable lie this project's `native/opensles.cpp` precedent argues
-/// against. `energy_counter` is likewise never set: no sysfs node on any
-/// machine this was written against maps to it by name, and guessing a
-/// formula (current × voltage, say) under a field called "energy counter"
-/// would misrepresent a derived number as a measured one.
+/// Every field defaults to null, which is the honest "sysfs did not answer".
+/// `battery_low`, `battery_saver_mode` and `energy_counter` are never set: Cordial
+/// has no low-battery policy of its own and no sysfs node maps to an energy
+/// counter, and a derived or invented value would look measured.
 class BatteryStatus : public Object {
 public:
     std::shared_ptr<JavaBoolean> present;

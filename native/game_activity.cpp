@@ -1,20 +1,17 @@
 // Driving AGDK `GameActivity` bring-up.
 //
-// On Android the platform calls `GameActivity.initializeNativeCode` from Java
-// with a real Activity behind it. Cordial has no Java, so it constructs the
-// arguments through libjnivm and calls the exported JNI native directly:
+// On Android the platform calls `GameActivity.initializeNativeCode` from Java with
+// a real Activity behind it. Cordial has no Java, so it constructs the arguments
+// through libjnivm and calls the exported JNI native directly:
 //
 //     jlong Java_com_google_androidgamesdk_GameActivity_initializeNativeCode(
 //         JNIEnv*, jobject thiz,
 //         jstring internalDataPath, jstring obbPath, jstring externalDataPath,
 //         jobject assetMgr, jbyteArray savedState, jobject config)
 //
-// The descriptor came out of the shipping APK with tools/dex_method.py, not from
-// AGDK's source — it changes between versions and Roblox ships whichever it
-// built against.
-//
-// The returned handle is what every later callback carries:
-// onSurfaceCreatedNative, onSurfaceChangedNative, onKeyDownNative and the rest.
+// The descriptor is from the shipping APK (`tools/dex_method.py`), not AGDK's
+// source: it changes between versions and Roblox ships whichever it built against.
+// The returned handle is what every later callback carries.
 
 #include <jnivm.h>
 
@@ -66,20 +63,12 @@ BootstrapFn bootstrap_callback() { return g_bootstrap; }
 
 /// Convert a C++ object into a `jobject` the way libjnivm expects.
 ///
-/// A raw `cordial::to_jni(env, p)` looks right — libjnivm does
-/// represent a `jobject` as its own `Object*` — but it skips the two things
-/// `ToJNIType` does on the way:
-///
-///   * it sets `obj->clazz`, without which `GetObjectClass` returns null and
-///     libjnivm falls back to `FindClass("Invalid")`. Every field and method
-///     lookup on the object then resolves against the wrong class and yields
-///     nothing.
-///   * it parks the `shared_ptr` in the environment's local frame, which is what
-///     keeps the object alive for the duration of the call.
-///
-/// The failure is silent: the call succeeds, the engine reads its parameters
-/// through a classless receiver, gets nothing, and carries on into its failure
-/// path.
+/// A raw `cordial::to_jni(env, p)` looks right, since libjnivm represents a
+/// `jobject` as its own `Object*`, but it skips two things `ToJNIType` does: it
+/// sets `obj->clazz` (without which every lookup on the object resolves against
+/// `FindClass("Invalid")`), and it parks the `shared_ptr` in the local frame,
+/// which keeps the object alive for the call. The failure is silent: the engine
+/// reads nothing and carries on into its failure path.
 template <class T>
 static auto to_jni(jnivm::ENV* env, const std::shared_ptr<T>& p) {
     return jnivm::JNITypes<std::shared_ptr<T>>::ToJNIType(env, p);
@@ -184,19 +173,10 @@ public:
 
     /// `getWindowInsets(int)` and `getWaterfallInsets()`.
     ///
-    /// Both return an `androidx.core.graphics.Insets` with every edge zero,
-    /// and that is the true answer rather than a placeholder: Cordial's window
-    /// has no status bar, no navigation bar, no display cutout and no gesture
-    /// exclusion areas, so there is nothing for the engine to inset its layout
-    /// by. A phone's values invented here would push Roblox's UI inward from
-    /// edges that do not exist.
-    ///
-    /// They were `Constructed Unresolved symbol` until now, which is worse than
-    /// zero insets: the engine asked for a layout constraint and got a null it
-    /// then has to interpret. The mask argument is ignored on purpose — every
-    /// inset family is zero, so there is nothing for it to select between, and
-    /// `WindowInsetsCompat$Type`'s own comment records that its bit values only
-    /// have to be distinct for exactly this reason.
+    /// Every edge is zero, and that is the true answer: Cordial's window has no
+    /// status bar, navigation bar, cutout or gesture exclusion area. Unresolved,
+    /// the engine gets a null it has to interpret. The mask argument is ignored
+    /// because every inset family is zero.
     std::shared_ptr<Object> getWindowInsets(ENV* env, jint /*typeMask*/) {
         return cordial_make_zero_insets(env);
     }
@@ -216,36 +196,19 @@ public:
         return cordial_make_zero_insets(env);
     }
 
-    /// `bootstrapTheApp()` — the app's startup, called by the engine and until
-    /// now answered by nobody.
+    /// `bootstrapTheApp()`: the app's startup, called by the engine from inside
+    /// `initializeNativeCode`.
     ///
-    /// This is the one that decides the flags verdict. A traced startup run
-    /// shows the engine resolving `getNativeHelper`, then:
+    /// The engine calls it and then looks for flags, so it has to do its work
+    /// right then, or the flags verdict is already reached. The dex declares it on
+    /// the subclass `MainGameActivity`, but the engine looks it up on
+    /// `GameActivity` and libjnivm does not walk a superclass chain, so it is
+    /// registered here.
     ///
-    ///     Constructed Unresolved symbol, Class=`com/google/androidgamesdk/
-    ///       GameActivity`, Method=`bootstrapTheApp`, Signature=`()V`
-    ///     Call Unknown Member Function ... bootstrapTheApp ()V
-    ///     Found symbol, Class=`com/roblox/client/startup/NativeHelper`,
-    ///       Method=`gameActivity_onFlagsFailed`, Signature=`()V`
-    ///
-    /// — three consecutive lines. The engine calls the app's bootstrap, gets a
-    /// placeholder that does nothing, looks for flags, finds none, and reports
-    /// failure. That check happens *inside* `initializeNativeCode`, which is why
-    /// two days of varying the settings call changed nothing: Cordial delivered
-    /// the document correctly and did it after the verdict had already been
-    /// reached.
-    ///
-    /// The dex declares it on `com/roblox/client/startup/MainGameActivity`, the
-    /// subclass; the engine looks it up on `com/google/androidgamesdk/
-    /// GameActivity`, the base. libjnivm does not walk a superclass chain the
-    /// way ART does, so it is registered here, on the class the engine actually
-    /// asks.
-    ///
-    /// The work itself belongs to Cordial's host-application side, which owns
-    /// the settings document and the flag-name list, so this forwards to a
-    /// callback installed before `initializeNativeCode` runs. With no callback
-    /// installed it says so rather than returning quietly — an unanswered
-    /// bootstrap that looks answered is how this cost two days.
+    /// The work belongs to Cordial's host side (the settings document and
+    /// flag-name list), so this forwards to a callback installed before
+    /// `initializeNativeCode`. With none installed it says so, because an
+    /// unanswered bootstrap that looks answered is very hard to find.
     void bootstrapTheApp(ENV*) {
         auto fn = cordial::bootstrap_callback();
         if (!fn) {
@@ -292,21 +255,9 @@ constexpr jint kSourceTouchscreen = 0x00001002;
 constexpr jint kToolTypeFinger = 1;
 constexpr jint kToolTypeMouse = 3;
 
-// There used to be an `input_is_touch()` here: one `static const bool` read out
-// of `CORDIAL_INPUT_TOUCH` at first use, seeding `source` and `toolType` for
-// every event the process would ever build. Its own comment already named the
-// bug — "an input device that changed identity mid-session would be a stranger
-// thing than either choice" — and the answer is that a *device* does not
-// change identity but a *seat* has several, and which one moved is a per-event
-// fact. A laptop with a touchscreen and a trackpad had one of the two
-// mislabelled for the whole session, whichever way the variable went.
-//
-// So the fields below are set by the factory that builds the event, from the
-// device that produced it, and nothing in this file reads the environment any
-// more. On a real phone the APK's own Java is what reads
-// `MotionEvent.getSource()` and picks a native; Cordial replaces that Java, so
-// the routing is ours and it lives one layer up in `android::input`, where the
-// origin of an event is still known.
+// `source` and `toolType` are set by the factory that builds each event, from the
+// device that produced it, and not once per process: a seat can have a touchscreen
+// and a trackpad. The routing that knows an event's origin is in `android::input`.
 
 /// One contact in a `MotionEvent`: where it is, and which contact it is.
 ///
@@ -321,32 +272,18 @@ struct MotionPointer {
 
 /// `android.view.MotionEvent`, synthesised from a host pointer or touch event.
 ///
-/// `onTouchEventNative`'s signature carries the event's scalar fields as
-/// unpacked primitive arguments (see `cordial_game_activity_touch`, below) — that
-/// unpacking is exactly what AGDK's own Java-side `processMotionEvent` does
-/// before calling the native. What is *not* unpacked, and has to come from this
-/// object when the native side (`GameActivityMotionEvent_fromJava` in AGDK's own
-/// C++, statically linked into libroblox.so) asks for it, is the per-pointer
-/// data: `getPointerId`, `getToolType`, `getRawX`/`getRawY` (SDK 29+), and
-/// `getAxisValue` for whichever axes AGDK has enabled — X and Y by default,
-/// which is all a single mouse pointer needs.
+/// `onTouchEventNative` takes the event's scalar fields as unpacked arguments
+/// (`cordial_game_activity_touch`, below). The per-pointer data (`getPointerId`,
+/// `getToolType`, `getRawX`/`Y`, `getAxisValue`) is read back off this object by
+/// AGDK's `GameActivityMotionEvent_fromJava`, statically linked into libroblox.so.
 ///
-/// The single-pointer half of that mapping is not guessed: it is read directly
-/// out of AGDK's own `GameActivityEvents.cpp` (Apache-2.0, google/agdk via the
-/// game-activity prefab), which is the code that actually calls back onto
-/// whatever object Roblox was handed here. **The multi-pointer half is
-/// `INFERRED`**, because there is no copy of that file on this machine any
-/// more: that a real `pointerCount` with per-index accessors and an
-/// `ACTION_POINTER_DOWN` carrying its index in bits 8-15 is what AGDK expects
-/// is Android's own documented `MotionEvent` contract, not something read back
-/// off the code that consumes it here. Fetching the prefab again would turn
-/// that back into a lookup.
+/// The single-pointer mapping is read out of AGDK's `GameActivityEvents.cpp`
+/// (Apache-2.0). **The multi-pointer half is `INFERRED`** from Android's
+/// documented `MotionEvent` contract (index in bits 8-15 of
+/// `ACTION_POINTER_DOWN`); that file was not available to check it against.
 ///
-/// With `historySize` always 0 in this implementation (no motion coalescing),
-/// `getHistoricalEventTime`/`getHistoricalAxisValue` are registered — because
-/// AGDK unconditionally resolves the method IDs at `initializeNativeCode` time
-/// — but never actually invoked. The Waydroid capture agrees that this costs
-/// nothing: `AndroidProcessHistoricalTouchEvents = false` on the real client.
+/// `historySize` is always 0. The historical getters are registered because AGDK
+/// resolves their method IDs at `initializeNativeCode`, but never called.
 class MotionEvent : public Object {
 public:
     jint deviceId = 1;
@@ -536,22 +473,12 @@ public:
     }
 };
 
-/// `android.view.KeyEvent`, synthesised from an X11 key event.
+/// `com.google.androidgamesdk.gametextinput.State`: the whole editing state.
 ///
-/// Unlike `MotionEvent`, `onKeyDownNative`/`onKeyUpNative` carry no unpacked
-/// primitives at all — the whole event is this object, and AGDK's
-/// `GameActivityKeyEvent_fromJava` (same source file as the MotionEvent mapping
-/// above) calls every one of these accessors directly.
-/// `com.google.androidgamesdk.gametextinput.State` — the whole editing state.
-///
-/// Android text fields do not receive keystrokes. They receive *state*: the
-/// complete contents of the field, the selection, and any in-progress composing
-/// region from an IME. Cordial had no implementation of this, which is why keys
-/// reached `onKeyDownNative` and the login form's text boxes stayed empty — the
-/// engine resolves these five fields and nothing was ever answering them.
-///
-/// Fields rather than getters, matching the real class, which libjnivm binds by
-/// name and descriptor.
+/// Android text fields receive *state*, not keystrokes: the complete contents, the
+/// selection and any composing region. Without these fields answered, keys reach
+/// `onKeyDownNative` and text boxes stay empty. Fields rather than getters,
+/// matching the real class, which libjnivm binds by name and descriptor.
 class TextInputState : public Object {
 public:
     std::shared_ptr<String> text = std::make_shared<String>(std::string());
@@ -575,23 +502,15 @@ public:
 
 // -------------------------------------------------------------- IME (outbound)
 //
-// `docs/analysis/log-text-entry.md` §1 traced text entry to AGDK's *inbound* path
-// (`onTextInputEventNative`, above) being accepted and ignored by Roblox's own
-// interface, and concluded AGDK was not otherwise involved. That conclusion
-// was half right: `onTextInputEventNative` genuinely does nothing useful, but
-// a live run's jnivm log shows the engine separately reaching for
-// `InputConnection.setState`/`setSoftKeyboardActive`/`restartInput` — the
-// *outbound* half, engine calling out — and getting `Constructed Unresolved
-// symbol` every time, because nothing here had ever constructed an
-// `InputConnection` for it to call. That is a different failure from a call
-// that runs and is ignored, and it is what `InputConnection` below answers.
+// The engine calls `InputConnection.setState`, `setSoftKeyboardActive` and
+// `restartInput` on us, and they need an object to land on
+// (docs/analysis/log-text-entry.md).
 //
-// State is kept exactly like the existing `g_textbox_*` globals in
-// `android_classes.cpp` — written from the engine's thread inside `setState`,
-// read from the input thread — because `setState` and `showKeyboard` are
-// answering two different questions (what the field's own editing state is,
-// versus which field has focus) and conflating their storage would make a
-// future bug in one look like a bug in the other.
+// This state is kept apart from the `g_textbox_*` globals in
+// `android_classes.cpp`: `setState` says what the field's editing state is,
+// `showKeyboard` says which field has focus, and sharing storage would make a bug
+// in one look like a bug in the other. Both are written from the engine's thread
+// and read from the input thread.
 namespace {
 std::mutex g_ime_mutex;
 std::string g_ime_text;
@@ -811,20 +730,14 @@ void register_game_activity_classes(ENV* env) {
 
 /// `GameActivity.onTouchEventNative(J, MotionEvent, IIIIIJJIIIIIIFF) -> Z`.
 ///
-/// The one place that call is made. Three entry points below build three
-/// different `MotionEvent`s — a mouse pointer, a wheel, and a set of finger
-/// contacts — and every one of them then makes the identical eighteen-argument
-/// call. It was written out twice before the third arrived, and the two copies
-/// had already drifted: the wheel's passed literal zeros where the pointer's
-/// passed the event's own `actionButton`/`buttonState`, which was harmless
-/// only because a scroll has neither. Reading every scalar back off the event
-/// object closes that by construction — there is now exactly one description
-/// of what the engine is told, and it is the object AGDK will call back into.
+/// The one place that call is made. Every scalar is read back off the event
+/// object, so there is one description of what the engine is told, the object AGDK
+/// will call back into.
 ///
 /// `Build` is a callable taking `ENV*` and returning the event, so that
 /// construction happens inside the local frame this pushes. Returns 0 with
-/// `*consumed` set, -1 on error, or -2 if the native is not registered yet —
-/// the ordinary race against `initializeNativeCode` during startup.
+/// `*consumed` set, -1 on error, or -2 if the native is not registered yet (the
+/// ordinary startup race against `initializeNativeCode`).
 template <typename Build>
 int deliver_motion(long handle, Build&& build, int* consumed, char* err, size_t err_len) {
     auto* env = cordial::process_env();
@@ -958,46 +871,18 @@ long cordial_game_activity_init(void* fn, const char* internal_path, const char*
 
 extern "C" {
 
-/// Whether to skip half of the AGDK sequence below, and why either would be.
+/// Whether to skip half of the AGDK sequence below. **None of these is a fix: each
+/// produces a client that renders nothing**, while still presenting frames,
+/// because the engine builds its renderer on resume. They are instruments for
+/// locating the startup present-freeze. Do not ship one. Both default off.
 ///
-/// **None of these is a candidate fix, and each produces a client that renders
-/// nothing.** Measured 2026-08-27: skipping either half took the present-freeze
-/// from 13/15 to 0/15 with p = 1.75e-06, and photographing the result through
-/// the swapchain showed a blank grey window in both arms, byte-identical to
-/// each other, presenting about 255 empty frames a second. The comment further
-/// down this function had already said why -- the engine builds its renderer on
-/// resume -- and the survey scored those blank clients healthy because its
-/// verdict counts presents. They are instruments for locating the freeze. Do
-/// not ship one.
+/// mocktail defaults its equivalent switches off (`legacy_runtime.cc:2867`,
+/// Apache-2.0) and Roblox's own Android build calls no GameActivity native.
+/// Results are in docs/analysis/log-startup.md.
 ///
-/// **Two working references say this path is not the one the engine expects.**
-/// Roblox's own Android build does not take it: `EnableGameActivity8` resolves
-/// to false in `docs/traces/waydroid-roblox-startup.log.gz:626`, and across all
-/// 2432 lines of that capture no GameActivity native is called even once. And
-/// mocktail defaults all three of its equivalent switches off, with its
-/// authors' reason written beside them at `src/legacy/legacy_runtime.cc:2867`
-/// (Apache-2.0): the glue "currently stalls V2 init on surface flags", and the
-/// lifecycle callbacks "can block on `android_app_set_activity_state` in some
-/// Linux shims". Read there; the switches here are ours.
-///
-/// What makes that worth a switch rather than a note is that Cordial delivers
-/// the surface through the app bridge as well -- `appbridge_start_app` and
-/// both `UpdateSurface...WithPlatformParams` calls, in `bin/load/app_bridge.rs` --
-/// so by the time the calls below run, the engine has already been told about
-/// this surface twice. These drop each half of the third delivery, separately,
-/// because a startup that wedges 80% of the time on a signed-in profile is the
-/// symptom mocktail describes and nobody here has ever run the arm without it.
-///
-/// **Not to be confused with `CORDIAL_SKIP_AGDK`**, which is a far larger
-/// switch: it drops `initializeNativeCode` too, and that is what brings the
-/// TaskScheduler up. The engine will not load flags behind a live scheduler,
-/// so that path dies on `Can't initialize the TaskScheduler before flags have
-/// been loaded` about half a second in -- measured three times out of three on
-/// 2026-08-27, and explained in `docs/analysis/flag-init.md` 19.1 long before
-/// that. These two leave all of it alone and change nothing but the calls.
-///
-/// Both default off, so every reading taken before 2026-08-27 still describes
-/// the build it was taken on.
+/// Not `CORDIAL_SKIP_AGDK`, which also drops `initializeNativeCode` and so crashes
+/// with `Can't initialize the TaskScheduler before flags have been loaded`
+/// (flag-init.md §19.1).
 static bool skip_agdk_surface()
 {
     static const bool skip = getenv("CORDIAL_SKIP_AGDK_SURFACE") != nullptr;
@@ -1010,43 +895,14 @@ static bool skip_agdk_lifecycle()
     return skip;
 }
 
-/// The lifecycle half, split where AGDK itself splits it.
+/// The lifecycle half, split where AGDK splits it. `onStartNative` and
+/// `onResumeNative` block in `android_app_set_activity_state` until the engine's
+/// loop acknowledges; `onWindowFocusChangedNative` only writes.
+/// `CORDIAL_SKIP_AGDK_STATE` drops the blocking pair and `CORDIAL_SKIP_AGDK_FOCUS`
+/// the other one, as its control.
 ///
-/// Measured 2026-08-27, fifteen runs an arm interleaved against fifteen
-/// controls on a signed-in profile: skipping all three lifecycle natives took
-/// the present-freeze from 9/15 to 2/15, Fisher one-tailed p = 0.011. That is
-/// the first intervention that has ever moved this bug rather than described
-/// it.
-///
-/// It is not a fix, and these two exist because of what else that arm did.
-/// Counting every shape of stall rather than the survey's threshold it was
-/// 4/15 against 9/15, p = 0.14, and two of those runs were a failure the
-/// control never produced once -- stuck on the Startup screen past a hundred
-/// seconds while presenting twenty-six thousand frames. The engine also
-/// stopped logging `StartupController started: stage` in all fifteen, against
-/// four of fifteen controls. Something real changed and not all of it was an
-/// improvement.
-///
-/// The split is where the mechanism is. `onStartNative` and `onResumeNative`
-/// reach `android_app_set_activity_state`, which writes its command and then
-/// **blocks on a condition variable until the engine's own loop acknowledges
-/// it**; `onWindowFocusChangedNative` writes and returns. mocktail names that
-/// function specifically (`legacy_runtime.cc:2872`, Apache-2.0). A wait for an
-/// acknowledgement that never comes is the shape of every capture taken of
-/// this freeze: nine events delivered on the command pipe, a tenth that never
-/// arrives, and the write end of that pipe open in the same process.
-///
-/// So these two arms answer different questions. `CORDIAL_SKIP_AGDK_STATE`
-/// drops only the pair that can block. `CORDIAL_SKIP_AGDK_FOCUS` drops only
-/// the one that cannot, and is the control for it -- if the freeze moves when
-/// focus alone goes, the blocking-ack account is wrong and should be dropped.
-///
-/// **It moved, and the account is dropped.** Fifteen runs an arm against
-/// fifteen controls: 0/15 frozen with the blocking pair gone, 0/15 frozen with
-/// only the non-blocking call gone, 13/15 frozen with neither. No daylight
-/// between them, so waiting on an acknowledgement is not what distinguishes a
-/// frozen run. Kept above rather than deleted because a refuted mechanism that
-/// still reads plausibly is exactly the one somebody re-derives.
+/// **The blocking-acknowledgement explanation of the freeze is refuted:** skipping
+/// either arm unfroze it equally (docs/analysis/log-startup.md).
 static bool skip_agdk_state()
 {
     static const bool skip = getenv("CORDIAL_SKIP_AGDK_STATE") != nullptr;
@@ -1322,39 +1178,10 @@ int cordial_game_activity_surface_redraw_needed(long handle, char* err, size_t e
 
 extern "C" {
 
-/// Deliver a synthesised mouse pointer event through `onTouchEventNative`.
-///
-/// `action` is a caller-supplied Android `MotionEvent.ACTION_*` constant; this
-/// function does not interpret X11 semantics itself, only the AGDK call
-/// contract — the X11-to-Android policy (which button maps to which action,
-/// hover vs. drag) lives on the Rust side, in `android::window`.
-///
-/// Returns 0 on success with `*consumed` set to the engine's boolean result,
-/// -1 on error (`err` populated), or -2 if `onTouchEventNative` has not been
-/// registered yet — a normal race against `initializeNativeCode` early in
-/// startup, not a failure worth reporting as one.
-///
-/// Wrapped in `PushLocalFrame`/`PopLocalFrame`: unlike the once-per-launch
-/// calls elsewhere in this file, this runs once per input event, and
-/// `cordial::to_jni` parks every object it touches in the current local frame
-/// (see its own doc comment) — without popping, a long session would grow that
-/// frame without bound.
-/// `NativeInputInterface.nativePassMouseMove(F,F,F,F)` and
-/// `nativePassMouseButton(F,F,Z,I)`.
-///
-/// This is the input path Roblox's *interface* actually reads. AGDK's
-/// `onTouchEventNative` is a different pipe: it accepts events and returns true,
-/// and the engine buffers them, but the Lua app shell never hit-tests anything
-/// delivered that way. Feeding only AGDK produced a client where every click was
-/// accepted and nothing on screen ever moved — pixel-identical before and after,
-/// including hover.
-///
-/// Signatures read from the shipping APK's dex, not guessed.
 /// `GameActivity.onTextInputEventNative(J, State)`.
 ///
 /// Delivers the field's entire contents, not a keystroke. The caller owns the
-/// buffer and sends the whole thing each time it changes, which is what the real
-/// Android implementation does when an IME edits the text.
+/// buffer and sends the whole thing each time it changes, as an Android IME does.
 int cordial_game_activity_text_input(long handle, const char* text, int sel_start, int sel_end,
                                      char* err, size_t err_len) {
     auto* env = cordial::process_env();
@@ -1545,20 +1372,14 @@ int cordial_game_activity_surface_resized(long long handle, int format, int widt
 
 /// `NativeGLInterface.updateKeyboardSize(boolean, int, int, int, int)`.
 ///
-/// The acknowledgement that closes the text-entry handshake. Android's order is
-/// engine calls `showKeyboard`, the platform opens an IME, and the platform then
-/// reports the keyboard's geometry back through this. Until it arrives the
-/// engine has focused the box but has not begun capturing — which renders as a
-/// focus outline with no blinking caret, and is exactly what Cordial showed
-/// while it answered `showKeyboard` and said nothing further.
+/// The acknowledgement that closes the text-entry handshake: after `showKeyboard`
+/// the platform reports the keyboard's geometry here, and until it does the engine
+/// has focused the box but is not capturing (a focus outline with no caret). The
+/// argument order is from the Waydroid capture's `onUpdateKeyboardSize() v:false
+/// x:0 y:999 w:2491 h:0`.
 ///
-/// The Waydroid capture has the Android side of this as
-/// `onUpdateKeyboardSize() v:false x:0 y:999 w:2491 h:0`, which is where the
-/// argument order below comes from.
-///
-/// Cordial reports a zero-height keyboard: there is no soft keyboard taking up
-/// screen space on a desktop, and a non-zero height would make the engine shift
-/// its layout up to avoid something that is not there.
+/// Cordial reports a zero height: a non-zero one would make the engine shift its
+/// layout to avoid a keyboard that is not there.
 int cordial_input_update_keyboard_size(void* fn, int visible, int x, int y, int w, int h,
                                        char* err, size_t err_len) {
     using Call = void (*)(JNIEnv*, jobject, jboolean, jint, jint, jint, jint);
@@ -1644,6 +1465,13 @@ int cordial_input_return_pressed(void* fn, long long which, char* err, size_t er
     }
 }
 
+/// `NativeInputInterface.nativePassMouseMove(F,F,F,F)` and
+/// `nativePassMouseButton(F,F,Z,I)`.
+///
+/// This is the input path Roblox's *interface* reads. AGDK's `onTouchEventNative`
+/// accepts events and returns true, but the Lua app shell never hit-tests them, so
+/// feeding only AGDK gives a client where every click is accepted and nothing
+/// moves. Signatures are from the dex.
 int cordial_input_mouse_move(void* fn, float x, float y, float dx, float dy, char* err,
                              size_t err_len) {
     using Call = void (*)(JNIEnv*, jobject, jfloat, jfloat, jfloat, jfloat);
@@ -1722,27 +1550,16 @@ int cordial_input_mouse_wheel(void* fn, float x, float y, float delta, char* err
     }
 }
 
-/// `NativeInputInterface.nativePassInput(I pointerId, F x, F y, I action, I width, I height)`.
+/// `NativeInputInterface.nativePassInput(IFFIII)`: pointer id, x, y, action,
+/// width, height. Roblox's own touch path, one call per contact per event.
 ///
-/// Roblox's own touch path, the finger counterpart to `nativePassMouseButton`
-/// — one call per contact per event, with the pointer id as a first-class
-/// argument rather than something to be read back off a `MotionEvent`.
+/// The descriptor is from this build's dex. **The `action` values are
+/// `INFERRED`**: 0/1/2 for down/move/up is mocktail's (Apache-2.0) and is
+/// `Enum.UserInputState`'s ordering, *not* `MotionEvent`'s, where UP is 1 and MOVE
+/// is 2. `CORDIAL_NO_TOUCH=1` turns a wrong mapping off.
 ///
-/// **The descriptor is read out of this build's own dex**, not inferred:
-/// `nativePassInput(IFFIII)V` on `com/roblox/engine/jni/NativeInputInterface`.
-/// **The three `action` values are not.** 0/1/2 for down/move/up come from
-/// mocktail (Apache-2.0), which resolves and drives this same export; they are
-/// `Enum.UserInputState`'s Begin/Change/End ordering and specifically *not*
-/// `MotionEvent`'s, where UP is 1 and MOVE is 2. Nothing readable in this build
-/// settles which of the two this native wants, and one session on a machine
-/// with a touchscreen would. Until that happens the mapping is `INFERRED` and
-/// `CORDIAL_NO_TOUCH=1` is how a user turns off a wrong one.
-///
-/// `width`/`height` are the surface the coordinates are in. Passed rather than
-/// assumed because the engine has been told the canvas size separately through
-/// `onSurfaceChangedNative` and the two disagreeing during a resize is a
-/// mis-scaled touch, not a crash — which is the kind of bug that gets blamed on
-/// the mapping above.
+/// `width`/`height` are the surface the coordinates are in, passed because it can
+/// disagree with what `onSurfaceChangedNative` said during a resize.
 int cordial_input_pass_input(void* fn, int pointer_id, float x, float y, int action, int width,
                              int height, char* err, size_t err_len) {
     using Call = void (*)(JNIEnv*, jobject, jint, jfloat, jfloat, jint, jint, jint);
@@ -1767,29 +1584,20 @@ int cordial_input_pass_input(void* fn, int pointer_id, float x, float y, int act
 
 // ------------------------------------------------------------------- gamepad
 //
-// `NativeInputInterface`'s six gamepad natives. Every descriptor below was read
-// out of the shipping APK's dex with `tools/dex_method.py` and cross-checked
-// against `readelf --dyn-syms` on `libroblox.so`; none of them is guessed. What
-// *is* guessed, and is marked INFERRED wherever it appears, is what the integer
-// arguments mean -- the dex carries types and not parameter names.
+// `NativeInputInterface`'s six gamepad natives. Descriptors are from the dex
+// (`tools/dex_method.py`), cross-checked with `readelf --dyn-syms`. The dex
+// carries no parameter names, so what the integers mean is marked INFERRED where
+// used.
 //
-// The thing worth knowing before reading any of this: this build has no
-// type-less connect entry point. `nativeGamepadConnectEvent` is absent from both
-// the dex (`dex_method.py` prints `no match`) and the export table (`readelf |
-// grep -c` prints 0), so a pad cannot be announced to this engine without
-// supplying a `gamepadType` whose ordinals nothing available here establishes.
-// `android::gamepad` is off by default for exactly that reason; that module's
-// comment carries the whole argument.
+// This build has no type-less `nativeGamepadConnectEvent`, so a pad cannot be
+// announced without a `gamepadType` whose ordinals are not established.
+// `android::gamepad` is off by default for that reason; see its module comment.
 //
-// No rumble. `android/os/Vibrator` is declared in the dex and implemented
-// nowhere in Cordial, and a force-feedback call that silently does nothing is
-// the stub that lies. It is absent rather than stubbed.
+// No rumble: a force-feedback call that silently does nothing is a stub that lies.
 //
-// The atomic-gating rule these serve -- resolve all of the registration natives
-// or use none of them -- is mocktail's (Apache-2.0,
-// `src/runtime/roblox_capability_resolver.cc`), which nulls its whole gamepad
-// symbol set when the `WithGamepadType` trio is incomplete rather than falling
-// back to the removed exports. The idea, not the code.
+// Resolving all of the registration natives or using none is mocktail's rule
+// (Apache-2.0, `src/runtime/roblox_capability_resolver.cc`). The idea, not the
+// code.
 
 /// `NativeInputInterface.nativeGamepadConnectEventWithGamepadType(I id, I gamepadType)`.
 ///
@@ -1997,6 +1805,17 @@ int cordial_game_activity_scroll(long handle, float x, float y, float hscroll, f
         consumed, err, err_len);
 }
 
+/// Deliver a synthesised mouse pointer event through `onTouchEventNative`.
+///
+/// `action` is an Android `MotionEvent.ACTION_*` constant; the X11-to-Android
+/// policy lives on the Rust side, in `android::window`.
+///
+/// Returns 0 with `*consumed` set, -1 on error (`err` populated), or -2 if
+/// `onTouchEventNative` is not registered yet, a normal race early in startup.
+///
+/// Each event runs in `PushLocalFrame`/`PopLocalFrame`: `cordial::to_jni` parks
+/// every object in the current local frame, which would otherwise grow without
+/// bound.
 int cordial_game_activity_touch(long handle, int action, float x, float y, int button_state,
                                 int action_button, long long event_time_ms,
                                 long long down_time_ms, int* consumed, char* err,
@@ -2012,21 +1831,13 @@ int cordial_game_activity_touch(long handle, int action, float x, float y, int b
 
 /// Deliver a set of finger contacts through `onTouchEventNative`.
 ///
-/// The multi-contact counterpart to `cordial_game_activity_touch`, and the
-/// reason `MotionEvent` grew a contact vector: the single-contact path hard-
-/// coded `pointerCount=1`, `getPointerId` ignored its index argument and
-/// returned 0, and `getPointerCount` returned the literal 1 — so a second
-/// finger had nowhere to go even though AGDK asks for it by index.
+/// `contacts` is every contact currently down, in pointer-index order, **including
+/// the one lifting** on `ACTION_UP`/`ACTION_POINTER_UP`: Android keeps the
+/// departing pointer in the array for that event. `action` arrives already packed
+/// with the index for the `_POINTER_` actions (`android::input` owns that
+/// arithmetic).
 ///
-/// `contacts` is every contact currently down, in pointer-index order,
-/// including the one lifting on an `ACTION_UP`/`ACTION_POINTER_UP` — Android
-/// keeps the departing pointer in the array for the event that reports it
-/// leaving, and a caller that removes it first reports one fewer finger than
-/// were on the glass. `action` arrives already packed with the index for the
-/// two `_POINTER_` actions; see `android::input`, which owns that arithmetic
-/// and has the tests for it.
-///
-/// Returns 0 / -1 / -2 exactly as `cordial_game_activity_touch` does.
+/// Returns 0 / -1 / -2 as `cordial_game_activity_touch` does.
 int cordial_game_activity_touch_multi(long handle, int action,
                                       const struct CordialTouchContact* contacts, int count,
                                       long long event_time_ms, long long down_time_ms,
@@ -2103,24 +1914,12 @@ int cordial_game_activity_key(long handle, int down, int key_code, int scan_code
 
 } // extern "C"
 
-// ---------------------------------------------------- registered-native probe
+// --------------------------------------- registered-native probe
 //
-// **What natives has the engine actually registered on a class?**
-//
-// This exists because a claim in `docs/analysis/handover.md` stood for weeks on the
-// wrong evidence: voice chat's downlink "cannot be written" because
-// `nativeGetPlayoutData` does not appear among `libroblox.so`'s exports. It does
-// not, and that proves nothing -- `docs/analysis/jni-natives.tsv` is an `nm -D`
-// table, and these natives arrive through `RegisterNatives` at run time. The one
-// WebRTC symbol that *is* exported is a loader, which is what registers them.
-//
-// Cordial has depended on that distinction for months without being able to
-// *see* it: `terminateNativeCode` is looked up in `cls->natives` a few hundred
-// lines above precisely because it is absent from `nm -D`. So the machinery to
-// answer this was already here and there was no way to ask.
-//
-// Now there is, and it costs one call: the answer to "is this path dead or is
-// Cordial simply not on it" is a list rather than an argument.
+// **What natives has the engine registered on a class?** Natives that arrive
+// through `RegisterNatives` are absent from `nm -D` (and so from
+// `docs/analysis/jni-natives.tsv`), so a missing export does not mean a path is
+// dead. This lists them.
 extern "C" int cordial_registered_natives(const char* class_name, char* out, size_t out_len) {
     if (!class_name || !out || out_len == 0) return -1;
     out[0] = '\0';

@@ -1,62 +1,29 @@
-// PulseAudio, as a second host backend behind ADR-023's seam.
+// PulseAudio, a second host backend behind ADR-023's seam, for machines running
+// real `pulseaudio` or without `pipewire-pulse`.
 //
-// **Written second, and after PipeWire rather than instead of it**, because
-// PipeWire is what every current user's session runs and a native PulseAudio
-// path only helps somebody whose does not: a machine running the real
-// `pulseaudio` daemon, or one where `pipewire-pulse` is absent. Sober, the
-// reference implementation this project studies, links PulseAudio -- which is a
-// data point about what the people already running Roblox on Linux have.
+// ## The contract
 //
-// ## The contract this has to meet, and where a port like this goes wrong
+// `OutputStream` is a *pull* interface, and PulseAudio's write callback fits it.
+// Two engine behaviours constrain it (docs/analysis/aaudio-contract.md): it sets
+// no rate or channel count and reads them back, so `rate_hz`, `channels` and
+// `burst_frames` must be what the server gave; and FMOD sizes itself from
+// `getFramesPerBurst`, so a guessed burst is a wrong buffer size.
 //
-// `OutputStream` is a *pull* interface: the caller hands over a `FillCallback`
-// and expects to be asked for frames. PulseAudio's threaded mainloop is the
-// closest thing to that of the three backends ADR-023 schedules -- its write
-// callback says "there is room for `nbytes`", which is one `pa_stream_begin_
-// write` away from "fill this". ALSA, when it comes, will have to own a writer
-// thread instead.
+// ## Rules, inherited from `pipewire_backend.h`
 //
-// Two things the engine does make this less free than it looks, both measured
-// and both recorded in `docs/analysis/aaudio-contract.md`:
+// 1. **The fill path may not lock, allocate, free, log or make a syscall.** The
+// engine's callback runs on PulseAudio's mainloop thread, inside its lock. 2.
+// **`set_running(false)` writes silence rather than corking**, so it is safe to
+// call from inside the fill callback; corking takes the mainloop lock and would
+// deadlock. 3. **Never hold a mutex of this file's across a `pa_*` call** (the
+// AB-BA shape). Every field the mainloop thread touches is set before connecting
+// or is atomic.
 //
-//   * **The engine constrains nothing and reads everything back.** It looks up
-//     no `AAudioStreamBuilder_setSampleRate` and no `_setChannelCount`; it
-//     opens a stream and then asks what it got. So `rate_hz`, `channels` and
-//     `burst_frames` must be what the server actually gave, never what was
-//     asked for.
-//   * **FMOD sizes itself from `getFramesPerBurst`**, nine times over. A burst
-//     figure that is a guess rather than the server's real fragment size is a
-//     buffer nine times the wrong size.
+// ## Linked at run time
 //
-// ## The rules that are not negotiable
-//
-// `pipewire_backend.h` states them for the interface and they are inherited
-// whole. Restated here because this file is where somebody will get them wrong:
-//
-//   1. **The fill path may not lock, allocate, free, log or make a syscall.**
-//      This backend calls the engine's callback from PulseAudio's own mainloop
-//      thread, inside `pa_threaded_mainloop`'s lock, which is exactly where
-//      PipeWire's `process()` runs relative to its loop lock.
-//   2. **`set_running(false)` writes silence rather than corking**, so it is
-//      safe to call from inside the fill callback -- which
-//      `AAudioStream_requestStop` is documented to be reached from. Corking
-//      takes the mainloop lock and would deadlock against a callback that
-//      already holds it. This is the same reason `CallbackStream::set_running`
-//      does not call `pw_stream_set_active`.
-//   3. **Never hold a mutex of this file's across a `pa_*` call.** That is the
-//      shape of the AB-BA deadlock `c7215eb` fixed on the OpenSL path, and the
-//      reason the AAudio path was written to have no mutex at all. This file
-//      keeps that property: every field the mainloop thread touches is either
-//      set before the stream connects or is an atomic.
-//
-// ## Linked at run time, never at build time
-//
-// `libpulse.so.0` is `dlsym`'d, exactly as `pipewire_backend.cpp` does for
-// PipeWire, so a machine without it degrades to "this backend is unavailable"
-// rather than to a client that will not start. The headers are needed to
-// compile and are optional: without them this file compiles to a backend that
-// reports itself unavailable, which is the same honest shape the PipeWire file
-// takes.
+// `libpulse.so.0` is `dlsym`'d, so a machine without it loses this backend rather
+// than failing to start. Without the headers this compiles to a backend that
+// reports itself unavailable.
 
 #include "pipewire_backend.h"
 #include "cordial_log.h"

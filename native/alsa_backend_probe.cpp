@@ -1,28 +1,17 @@
-// Does the ALSA backend actually open, get pulled, and produce sound?
+// Does the ALSA backend open, get pulled and produce sound? Standalone, because
+// the engine does not open audio on every launch, so a silent client run
+// distinguishes nothing.
 //
-// **Standalone because waiting for the engine to open audio is not a test.**
-// Measured on 2026-08-26: across six launches that reached a signed-in Home
-// page, the engine opened an audio stream on exactly one of them. So a client
-// run with no sound distinguishes nothing -- not a broken backend from a
-// working one, and not either from a launch that simply never got that far.
-// This asks the backend directly and takes two seconds.
+// **`default` is not hardware**: under PipeWire it is PipeWire's ALSA plugin, so a
+// pass does not prove a real device is driven. For that use `hw:0,0`, after taking
+// the card from the session (ADR-023).
 //
-// **`default` is not the same as hardware, and the difference matters here.**
-// On a machine running PipeWire, alsa-lib's `default` is PipeWire's ALSA
-// plugin -- so a pass proves the `snd_pcm_*` sequencing and the writer thread,
-// and does not prove a real device is driven. For that, run it against
-// `hw:0,0`, which means taking the card away from the session first. ADR-023
-// records that asymmetry rather than letting a green result imply more than it
-// shows.
+// It plays a quiet 440 Hz tone. `getXRunCount` reads zero on a perfect stream and
+// on one underrunning every cycle; a frame count climbing at the sample rate is
+// the evidence.
 //
-// It plays a quiet 440 Hz tone rather than silence, so the answer is available
-// by ear as well as by counter. `getXRunCount` reads zero on a perfect stream
-// and on one underrunning every cycle -- `aaudio.cpp` says so, and says it is
-// there so the counter does not become this project's fifth constant mistaken
-// for a measurement. A frame count that climbs at the sample rate is not that.
-//
-// Build and run it by hand; it needs a live PulseAudio server, which
-// `pipewire-pulse` also provides:
+// Build and run by hand; needs a live PulseAudio server (`pipewire-pulse` will
+// do):
 //
 //     clang++ -std=c++20 -O1 -DCORDIAL_HAVE_ALSA=1 -I native \
 //       native/alsa_backend_probe.cpp native/alsa_backend.cpp -ldl -lpthread -o /tmp/alsa-probe

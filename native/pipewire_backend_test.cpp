@@ -1,18 +1,7 @@
-// Checks that the buffer-queue fill path in `pipewire_backend.cpp` pads an
-// underrun with silence rather than replaying stale buffer contents — see
-// the comment on `testing::fill_pcm` in `pipewire_backend.h` for why that
-// distinction matters: a periodic replay of old samples is exactly what
-// turns a silent gap into an audible tone, and a real one reached a
-// developer's speakers once already because a verification harness for this
-// backend used a live, audible stream when a check like this one would have
-// done the job with no PipeWire session, no hardware and no way to make a
-// sound.
-//
-// Deliberately does not link against a live PipeWire connection: it only
-// exercises `testing::fill_pcm()`, the pure copy-and-pad logic
-// `Impl::process()` calls every cycle, so it runs anywhere this tree builds
-// with `pipewire-devel` present, with no daemon, no session, and nothing
-// audible possible.
+// Checks that the buffer-queue fill path pads an underrun with silence rather than
+// replaying stale contents (see `testing::fill_pcm`): replayed samples are an
+// audible tone, and one has reached a developer's speakers. It exercises only that
+// pure function, so it needs no daemon or session and cannot make a sound.
 
 #include "pipewire_backend.h"
 

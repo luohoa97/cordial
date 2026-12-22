@@ -13,7 +13,10 @@ simulated HMD with no engine memory written
 ([ADR-053](../adr/ADR-053-vr-is-a-mode-of-the-android-runtime.md),
 [`vr/dynarmic-design.md`](../vr/dynarmic-design.md) §9.5). That first happened with
 `InitParams.isVrDevice` still false; setting it true is what makes the engine load
-its VR app-shell place, `Maquettes.rbxl`.
+its VR app-shell place, `Maquettes.rbxl`. With it false the app shell loads
+`places/Mobile.rbxl`, whose sky is six faces of a 16x16 white image, so the VR
+menu floats in white (measured on Monado, 2026-09-30, with and without
+`initMaquettesSDK`; `CORDIAL_VR_DEVICE=0` is the control).
 
 **No, not through anything this experiment could exercise, and the flags
 produce no observable effect at all rather than hitting a nameable wall.**

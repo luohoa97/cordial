@@ -1,95 +1,37 @@
-// AAudio, backed by PipeWire — Android's callback-driven audio output, which
-// is the one FMOD prefers on any modern Android and the one Roblox therefore
-// asks for first.
+// AAudio, backed by PipeWire: Android's callback-driven audio, which FMOD prefers
+// and so asks for first.
 //
-// Why this exists rather than leaving well alone. Audio currently reaches
-// PipeWire through FMOD's *Java* fallback, `org/fmod/AudioDevice`, over JNI
-// and jnivm: the engine hands `write([BI)V` a `jbyteArray` per block and
-// `native/audio_classes.cpp` copies it into `PlaybackStream`'s pending queue.
-// That layer is where the freeze fixed in `c7215eb` lived — an AB-BA deadlock
-// between `AudioDevice::close`, holding its own `std::mutex` while waiting on
-// PipeWire's thread-loop lock, and PipeWire's own thread, holding that lock
-// while waiting on the same mutex inside `AudioDevice::drained`. It took two
-// days to find because the symptom was a client that looked wedged in its
-// renderer.
+// AAudio's data callback is the same shape as PipeWire's `process()`, so bridging
+// the two needs no queue, copy, JNI hop or mutex, unlike the Java path in
+// `audio_classes.cpp`. `CallbackStream` in `pipewire_backend.cpp` is the half that
+// speaks PipeWire; this file speaks Android.
 //
-// AAudio's data callback is the same shape as PipeWire's `process()`: "here
-// is a buffer, fill it, you are on a realtime thread". Bridging them deletes
-// the queue, the copy, the JNI hop and the mutex rather than making any of
-// them safe, so that class of bug becomes structurally impossible instead of
-// avoided by discipline. `CallbackStream` in `pipewire_backend.cpp` is the
-// half of it that speaks PipeWire; this file is the half that speaks Android.
+// **Once FMOD has been told AAudio exists, there is no way back**: if every
+// `openStream` then fails it abandons audio altogether, with no fallback to Java
+// or OpenSL ES. `supportsAAudio()` therefore checks the host backend first, and
+// `CORDIAL_AUDIO=java` is the rollback.
 //
-// **Once FMOD has been told AAudio exists, there is no way back.** This is
-// the most consequential thing measured while writing this file, and it is
-// the reverse of what the plan assumed. A control run
-// (`CORDIAL_AUDIO=aaudio-refuse`) answered `supportsAAudio()` true and then
-// reported `AAUDIO_ERROR_UNAVAILABLE` from every `openStream`. FMOD tried
-// twice and then abandoned audio altogether: no `AudioDevice.init`, no
-// `slCreateEngine`, no PipeWire node of any kind for the rest of the run, and
-// a place that loaded and played in silence. The "AAudio, then OpenSL ES,
-// then Java" chain does not exist on this build once the first link has been
-// claimed. That is why `supportsAAudio()` checks `pipewire_available()`
-// before saying yes. `CORDIAL_AUDIO=java` remains the rollback when that check
-// is not enough for a particular host.
+// The engine's 25 `AAudio*` names are listed in docs/analysis/aaudio-contract.md.
+// The absences shape this file:
 //
-// **What the engine actually asks for is measured, not assumed.**
-// `docs/analysis/aaudio-contract.md` lists the 25 `AAudio*` names present in
-// `libroblox.so` 2.734.0.917, and the absences shaped this file more than the
-// presences did:
+// - No `AAudioStream_write`, only `_read`: playback is callback-driven only.
+// - No `setSampleRate` or `setChannelCount`: the engine reads them back after opening, so `CallbackStream::open` constrains neither and nothing resamples.
+// - No `setDeviceId`: nothing on this path selects an output. Roblox's device picker is fed by `AudioManager.getDevices` in `audio_classes.cpp`.
 //
-//   * There is no `AAudioStream_write`, only `_read`. Playback is
-//     callback-driven and nothing else, so there is no write path here to go
-//     stale.
-//   * There is no `setSampleRate` and no `setChannelCount`. The engine opens
-//     a stream and then reads `getSampleRate`/`getChannelCount`/`getFormat`
-//     back off it. So `CallbackStream::open` constrains neither, PipeWire
-//     picks whatever the session is already running at, and these getters
-//     report that. Nothing resamples at either end.
-//   * There is no `setDeviceId`, so nothing on this path can select an
-//     output. Roblox's own device picker is fed by `AudioManager.getDevices`
-//     in `audio_classes.cpp` and is a separate job.
-//
-// Every type, constant and prototype below is transcribed from AOSP's public
+// Types, constants and prototypes are transcribed from AOSP's
 // `media/libaaudio/include/aaudio/AAudio.h` (Apache-2.0,
-// android.googlesource.com), the same provenance and the same reason as the
-// Khronos and AOSP headers `native/opensles.cpp` names at its own top: an
-// ABI recalled from memory is an ABI that silently plays noise. The header is
-// not vendored — only the handful of values this file uses are written out,
-// so the tree gains no new build-time dependency.
+// android.googlesource.com). An ABI recalled from memory silently plays noise.
 //
-// **Input used to be refused here and now is not.** The first revision of
-// this file reported `AAUDIO_ERROR_UNIMPLEMENTED` for every
-// `AAUDIO_DIRECTION_INPUT` open, on the grounds that the privacy rule the
-// audio code is written around needs care a class designed to be pulled
-// forever does not give for free. That was the right call while capture was
-// unwritten and it is the wrong one now: FMOD does not fall back, so a
-// refused input stream on a build that has committed to AAudio is a
-// microphone that cannot work at all.
+// Capture reuses `CaptureStream`, with its lifetime rule (the top of
+// `audio_classes.cpp`):
 //
-// Capture is therefore implemented, and it reuses `CaptureStream` — the same
-// class `android.media.AudioRecord` and `SLRecordItf` already record through,
-// with the same lifetime rule and the same `pw_stream`-destroying `close()`.
-// The one thing this file has to get right is *when* that class is asked to
-// open, and the answer is `AAudioStream_requestStart` and nowhere else:
+// - `openStream` on an input stream allocates a `Stream` and no PipeWire resource.
+// - `requestStart` opens the capture stream; `requestPause`, `requestStop` and `close` destroy it, pause included.
+// - Every failure path closes. A failed `requestStart` stays STOPPED holding nothing.
 //
-//   * `openStream` on an input stream allocates a `Stream` and no PipeWire
-//     resource. An AAudio stream that has been opened and not started is not
-//     recording, so there is nothing in the registry to find.
-//   * `requestStart` opens the capture stream. `requestPause`, `requestStop`
-//     and `close` all destroy it — pause included, because AAudio's "keep the
-//     stream, stop consuming" is exactly the paused-but-present state the
-//     rule at the top of `audio_classes.cpp` refuses to allow.
-//   * Every failure path closes. A `requestStart` whose open fails stays
-//     STOPPED with nothing held, and `~Stream` closes again behind it.
-//
-// Capture supports both AAudio shapes. Blocking callers pull from
-// `CaptureStream` directly. Callback callers use a cancellable consumer thread
-// that pulls complete bursts from the same ring and invokes the engine away
-// from PipeWire's realtime thread. On 2026-09-14 Roblox 2.738.0.1397 was
-// measured requesting the latter after voice permission delivery completed;
-// treating `_read`'s presence as proof that input could only be blocking had
-// left that stream refused and voice without a microphone.
+// Blocking callers pull from `CaptureStream` directly. Callback callers get a
+// cancellable consumer thread that invokes the engine away from PipeWire's
+// realtime thread. Roblox uses the callback shape for voice.
 
 #include "aaudio.h"
 #include "aaudio_input_callback.h"
@@ -199,33 +141,10 @@ enum class Backend {
 };
 
 Backend parse_backend(const char* value) {
-    // **AAudio, and the run that was holding it back has happened.**
-    //
-    // 72dce0a implemented capture and held this at Java because nothing had
-    // observed what FMOD does with an input stream that now *succeeds*. The
-    // risk was one-directional: if FMOD started recording and never stopped,
-    // the microphone indicator would stay lit for the session.
-    //
-    // Answered on 2026-08-22 by a real signed-in session -- Doors, 1 hour 44
-    // minutes, `CORDIAL_AUDIO=aaudio`, the user's own account:
-    //
-    //     input stream opened   x2      FMOD probing for capabilities
-    //     microphone opened      0
-    //     microphone closed      0
-    //     cordial-audiorecord nodes at the end: 0
-    //     AudioDevice.init       0      the Java path never ran at all
-    //
-    // **FMOD opens input streams and never calls requestStart.** So the
-    // microphone is never opened, and the failure this was held for cannot
-    // occur on that path. This is the outcome that a two-way "opens are
-    // matched by closes" grep would have mistaken for a clean pass, which is
-    // why it is written out here: an unasked question is not a passed test,
-    // and the reason to flip is that the question was asked and came back
-    // zero, not that the log was empty.
-    //
-    // A later voice-enabled run did call requestStart with a data callback.
-    // That exposed the callback-input gap fixed below; after the fix, a
-    // tester manually confirmed audible transmission in a live game.
+    // AAudio is the default. FMOD opens input streams to probe without calling
+    // `requestStart`, so merely selecting it does not open the microphone; a voice
+    // session does call it, with a data callback. See
+    // docs/analysis/aaudio-contract.md.
     if (!value || value[0] == '\0') return Backend::AAudio;
     if (std::strcmp(value, "aaudio") == 0) return Backend::AAudio;
     if (std::strcmp(value, "aaudio-refuse") == 0) return Backend::AAudioRefuse;
@@ -281,20 +200,13 @@ struct Builder {
 
 /// What an input stream reports, and what `CaptureStream` is asked for.
 ///
-/// **Declared rather than negotiated, and the microphone rule is the reason.**
-/// The output path opens a `pw_stream`, waits for PipeWire to pick a format,
-/// and reports the measured answer — see `CallbackStream::open`. Capture
-/// cannot do that: the engine reads `getSampleRate`/`getChannelCount`/
-/// `getFormat` off a stream that has been *opened* and not yet *started*, and
-/// no PipeWire capture stream may exist in that state. So the numbers are
-/// chosen here and `CaptureStream` is asked for exactly them; PipeWire
-/// converts on its side of the link, which it does for capture the same way
-/// it does for playback.
+/// **Declared rather than negotiated, because of the microphone rule**: the engine
+/// reads rate, channels and format off a stream that is opened but not started,
+/// when no PipeWire capture stream may exist. PipeWire converts on its side of the
+/// link.
 ///
-/// Mono S16 at 48 kHz because that is what the rest of Cordial's capture side
-/// already asks for and what voice wants: `CaptureStream` negotiates
-/// `SPA_AUDIO_FORMAT_S16` and nothing else, and `WebRtcAudioRecord` in
-/// `audio_classes.cpp` is opened mono for the same reason.
+/// Mono S16 at 48 kHz: `CaptureStream` negotiates S16 only, and
+/// `WebRtcAudioRecord` is opened mono too.
 constexpr uint32_t kCaptureRate = 48000;
 constexpr uint32_t kCaptureChannels = 1;
 constexpr uint32_t kCaptureBytesPerFrame = kCaptureChannels * 2;
@@ -692,19 +604,10 @@ void input_callback_exited(bool callback_stopped, void* user) {
 
 /// `AAudioStreamBuilder_openStream` for `AAUDIO_DIRECTION_INPUT`.
 ///
-/// **Opening an input stream opens nothing.** That sentence is the whole
-/// design. The object this returns holds a `CaptureStream` that holds no
-/// `pw_stream`, so between here and `AAudioStream_requestStart` there is no
-/// capture node in PipeWire's registry, no microphone indicator, and nothing
-/// for `pw-cli ls Node` to find — which is what the rule at the top of
-/// `audio_classes.cpp` requires and what a run of `audio_probe aaudio-record`
-/// checks from outside.
-///
-/// It also means the getters cannot report a negotiated format the way the
-/// output path does, since negotiating one would mean connecting a stream.
-/// They report `kCapture*` above instead, and `CaptureStream` is asked for
-/// exactly those, so what the engine is told and what it will be handed are
-/// the same numbers rather than two guesses.
+/// **Opening an input stream opens nothing.** Until `requestStart` there is no
+/// capture node and no microphone indicator, as the rule at the top of
+/// `audio_classes.cpp` requires (`audio_probe aaudio-record` checks it). The
+/// getters report `kCapture*`, and `CaptureStream` is asked for exactly those.
 aaudio_result_t open_input_stream(const Builder& b, AAudioStream** streamOut) {
     // S16 is all `CaptureStream` negotiates, so it is all this can honestly
     // report. UNSPECIFIED is what the 2026-08-22 run measured FMOD asking for
@@ -870,28 +773,10 @@ static aaudio_result_t AAudioStreamBuilder_openStream(AAudioStreamBuilder* build
 
     if (b->direction == AAUDIO_DIRECTION_INPUT) return open_input_stream(*b, streamOut);
 
-    // A stream with no data callback is not a mistake and must not be
-    // refused.
-    //
-    // **Measured**, on a signed-in run into place 1818 on 2026-08-22. FMOD
-    // opens four output streams in this order, and only the last is the one
-    // that plays:
-    //
-    //     bufferCapacity=0     dataCallback=no   errorCallback=no    -> closed at once
-    //     bufferCapacity=0     dataCallback=yes  errorCallback=yes   -> closed at once
-    //     bufferCapacity=9216  dataCallback=yes  errorCallback=yes   -> kept, and pulled
-    //     direction=INPUT      dataCallback=no   errorCallback=no    -> then refused
-    //
-    // The first two are *probes*. With no `AAudioStreamBuilder_setSampleRate`
-    // to ask with, the only way to learn what the device runs at is to open a
-    // stream and read `getSampleRate`/`getFramesPerBurst` off it — and the
-    // 9216 in the third line is FMOD sizing itself from what the second one
-    // reported (nine times the 1024-frame burst PipeWire gave it).
-    //
-    // The first revision of this file refused the callback-less probe, on the
-    // reasoning that such a stream could never be fed. True, and beside the
-    // point: nothing is meant to feed it. So it opens here like any other, and
-    // `CallbackStream` simply never has anything to pull — `fill_from_engine`
+    // A stream with no data callback must not be refused. FMOD opens probe
+    // streams, with and without callbacks, to read the device rate and burst size
+    // (there is no setter to ask with), and closes them at once
+    // (docs/analysis/aaudio-contract.md). They are never fed: `fill_from_engine`
     // returns false on a null callback and every cycle is silence.
     auto* s = new (std::nothrow) Stream();
     if (!s) return AAUDIO_ERROR_NO_MEMORY;
@@ -1203,30 +1088,14 @@ static aaudio_result_t AAudioStream_setBufferSizeInFrames(AAudioStream* stream,
     return actual;
 }
 
-/// **This is not Android's xrun count, and saying so is the point.**
+/// **This is not Android's xrun count.** A late callback here is a late PipeWire
+/// cycle, counted by the server and not handed to the client, so what this reports
+/// is only the cycles filled with silence while running. **A zero is not evidence
+/// of a clean run**; use `pw-top`'s ERR column.
 ///
-/// On Android this is AudioFlinger's tally of times the client missed a
-/// deadline. Here the engine's callback is invoked *synchronously* from
-/// PipeWire's own cycle, so a late callback is a late PipeWire cycle: the
-/// glitch is real and audible, but it is counted on the server side, and
-/// nothing in `pw_time` or the stream API hands it back to the client. What
-/// this reports is the only underrun Cordial can see for itself — cycles that
-/// had to be filled with silence while the stream was running, which in a
-/// healthy run is zero and stays zero.
-///
-/// So a flat zero here is **not** evidence of a clean run. The instrument for
-/// that is `pw-top`'s ERR column against Cordial's node, which counts the
-/// server's own xruns and is comparable across this backend and the Java one.
-/// This project has four "fixes" on record that were scored with an
-/// instrument that turned out to be constant across every run; this comment
-/// is here so that this counter does not become the fifth.
-///
-/// **Input is the exception, and there the number means something.** The ring
-/// a capture stream fills is Cordial's own, so a reader that falls half a
-/// second behind loses samples where this file can count them:
-/// `CaptureStream::dropped_bytes` is a real overrun tally and this reports it
-/// in frames. A non-zero reading there is evidence; a zero one still is not,
-/// because it says nothing about the server side.
+/// For input the number is real: the ring is Cordial's own, so
+/// `CaptureStream::dropped_bytes` counts samples a slow reader lost. A zero there
+/// still says nothing about the server side.
 static int32_t AAudioStream_getXRunCount(AAudioStream* stream) {
     if (!stream) return 0;
     auto* s = reinterpret_cast<Stream*>(stream);
@@ -1236,23 +1105,14 @@ static int32_t AAudioStream_getXRunCount(AAudioStream* stream) {
     return static_cast<int32_t>(count > INT32_MAX ? INT32_MAX : count);
 }
 
-/// Blocking capture. Callback capture leaves through `deliver_input_callback`.
+/// Blocking capture, for input streams without a data callback; callback capture
+/// leaves through `deliver_input_callback`.
 ///
-/// `AAudioStream_write` is not among the 25 names this build looks up and
-/// `_read` is, but that does not exclude callback input — a claim corrected
-/// after Roblox 2.738.0.1397 installed one. This entry point remains for input
-/// streams without a callback and runs wherever FMOD's blocking recording loop
-/// runs. It may sleep, which is what makes a blocking read implementable over
-/// a ring that never blocks.
+/// The wait is a poll: signalling a condvar would add a wakeup to
+/// `CaptureStream::Impl::process`, on PipeWire's realtime thread.
 ///
-/// The wait is a poll rather than a condition variable, and that is a
-/// deliberate trade. Signalling a condvar would mean adding a wakeup to
-/// `CaptureStream::Impl::process`, which is PipeWire's realtime thread; a
-/// millisecond of latency on this side is much the cheaper of the two.
-///
-/// AAudio's contract, kept exactly: a non-positive timeout is a non-blocking
-/// read that returns what is there; a positive one waits up to that long for
-/// `numFrames` and returns however many it got. A short read is not an error.
+/// AAudio's contract: a non-positive timeout returns what is there; a positive one
+/// waits up to that long for `numFrames`. A short read is not an error.
 static aaudio_result_t AAudioStream_read(AAudioStream* stream, void* buffer, int32_t numFrames,
                                           int64_t timeoutNanoseconds) {
     if (!stream || !buffer) return AAUDIO_ERROR_NULL;

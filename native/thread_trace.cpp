@@ -1,42 +1,17 @@
-// `pthread_create`: an alternate signal stack for every thread the engine
-// starts, and a trace of each one when asked for.
+// `pthread_create`: an alternate signal stack for every thread the engine starts,
+// and a trace of each when asked.
 //
-// docs/analysis/flag-init.md §29 traced `RbxStorage::init`'s failing three
-// `stat("")` calls to a freshly spawned thread — a real tid, never seen in the
-// log before that line, bottoming out at `start_thread`/`__clone3` rather than
-// at `do_dlopen`. Nobody had asked who creates that thread or what it runs
-// first, because Cordial did not intercept `pthread_create` at all: it is
-// fixed-arity and the bionic/glibc layouts agree on x86_64 (`pthread.rs`'s
-// own size table), so forwarding it untouched has always been correct there.
+// On aarch64 bionic's `pthread_attr_t` is 56 bytes against glibc's 64, so
+// `cordial_pthread_attr_real` resolves `attr` to `pthread.rs`'s correctly sized
+// object before `::pthread_create`. On x86_64 the layouts agree.
 //
-// **That stopped being true of `attr` on aarch64, where it is not.**
-// bionic's `pthread_attr_t` is 56 bytes there against glibc's 64 — measured
-// 2026-09-23, `pthread.rs`'s own doc comment — so an `attr` built by the
-// engine's own bionic-compiled code and forwarded straight to the host's
-// `pthread_create` would have glibc read 8 bytes past what the engine
-// allocated. `cordial_pthread_attr_real` below resolves `attr` to the real,
-// correctly-sized object behind `pthread.rs`'s own wrapper before it reaches
-// `::pthread_create`; on x86_64 that function does not exist and this file
-// changes nothing.
+// Every thread goes through `trampoline`, which gives it a signal stack: without
+// one a stack overflow cannot deliver its `SIGSEGV` and the process dies printing
+// nothing (ADR-078).
 //
-// Every thread goes through `trampoline`, which gives it somewhere to run a
-// signal handler once its own stack is full. Without that the kernel cannot
-// deliver the `SIGSEGV` of a stack overflow and kills the process with nothing
-// printed (ADR-078). `attr` and which thread runs what are unchanged.
-//
-// With the trace on it also records three facts no debugger session in
-// this document managed to get all of at once: who called `pthread_create`
-// (the return address into libroblox.so, or wherever it was), what function
-// the new thread was told to run, and the tid the kernel gives that thread —
-// logged from inside the new thread itself, before it runs a single byte of
-// what it was actually asked to do, so it is also an answer to "what does it
-// do first" in every trace this produces.
-//
-// Gated behind `CORDIAL_LOG=linker::threads=trace`, matching `linker::paths`
-// and `linker::props`: off by default, and one line on stderr per creation
-// through the client's log subscriber, not the `printf`-to-stdout libjnivm
-// uses — §29's own instrument warning about the two streams buffering
-// differently under redirection applies here as much as it did there.
+// With `CORDIAL_LOG=linker::threads=trace` it also logs the caller of
+// `pthread_create`, the start function and the new thread's tid, from inside the
+// new thread before it runs anything (docs/analysis/flag-init.md §29).
 
 #include <cstdint>
 #include <cstdio>

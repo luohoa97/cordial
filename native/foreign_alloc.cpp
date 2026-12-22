@@ -1,38 +1,15 @@
 // libc calls that hand the caller a heap block and expect the caller to free it.
 //
-// Roblox links its own allocator into the engine (mimalloc, going by
-// `DFLog::Mimalloc`; docs/adr/ADR-040) and imports no `malloc` or `free` at
-// all, so every `free` the engine makes runs inside that allocator. A pointer
-// that glibc's `malloc` produced was never registered with it, and the free
-// faults. `s_realpath` in system_paths.cpp is where that was first caught, live
-// under lldb, on `realpath(path, NULL)`; this file is the same fix for the other
-// two imports that have the shape.
+// The engine links its own allocator (mimalloc, docs/adr/ADR-040) and imports no
+// `malloc` or `free`, so freeing a glibc pointer faults. `s_realpath` in
+// `system_paths.cpp` is the same fix. The engine's allocator is not exported, so
+// the only safe move is never to produce a host allocation and to report each
+// function's documented allocation failure.
 //
-// There is no buffer Cordial can hand back in their place: the engine's
-// allocator is not exported, so nothing here can obtain a block it will accept.
-// The only safe move is the one `s_realpath` makes, never to produce the host
-// allocation, and to report the failure each function is documented to report
-// when it cannot allocate.
-//
-// **What was observed and what was not.** With `--host-libc`, both resolved
-// straight to glibc (read back from the engine's own GOT under gdb, 2026-09-29).
-// Over two signed-out runs of 40 s and 110 s -- startup, the landing page and
-// the sign-in form, under gdb breakpoints on the host entry points -- the engine
-// made four `getcwd` calls in each, all with a caller buffer of 128 bytes, and
-// no `vasprintf` call at all. So neither refusal below was seen to fire. They are
-// here on INFERRED grounds: both are imported, both allocate in the form that
-// matters, an engine that calls either and then frees the result faults the way
-// `realpath` did, and a signed-in game session was not exercised. The first
-// eight refusals of each are logged to stderr, so a run that does reach one says
-// so instead of leaving it to be inferred again.
-//
-// What was checked and not guarded: `sscanf`, `fscanf` and `vsscanf` allocate
-// for a `%m` conversion. In the 110 s run the engine made 34,049 `fscanf` and
-// 1,546 `sscanf` calls and none carried one, `vsscanf` was never called, and
-// `libroblox.so` has no `%ms`, `%mc` or `%m[` format string in its read-only
-// data. Wrapping the variadic scanf family to
-// police a format nobody uses, on a path that ran 34,000 times in a hundred
-// seconds, was judged worse than the risk.
+// Neither refusal here has been seen to fire; both are guarded on **INFERRED**
+// grounds, and the first eight refusals are logged. `scanf`'s `%m` also allocates
+// and is deliberately not wrapped: no such format is in `libroblox.so`, and the
+// variadic family is on a hot path.
 
 #include "cordial_log.h"
 
