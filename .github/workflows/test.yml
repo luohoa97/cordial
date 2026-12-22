@@ -1,4 +1,5 @@
-# The workspace's tests, on every push to main and every pull request.
+# The workspace's tests, on every push to main and every pull request that
+# changes more than documentation.
 #
 # **They ran nowhere before this.** `just test` runs them and CI did not, so the
 # only thing standing between a broken test and `main` was somebody remembering
@@ -31,7 +32,25 @@ name: test
 on:
   push:
     branches: [main]
+    # Everything but documentation. A six-line edit to CLAUDE.md used to run
+    # this whole matrix. Order matters, the last match wins: the lines after the
+    # `!` ones put back the files under docs/ that a build script and a test
+    # read, and the README that is cordial-protocol's crate documentation.
+    paths:
+      - '**'
+      - '!**/*.md'
+      - '!docs/**'
+      - 'crates/**'
+      - 'docs/analysis/undefined-symbols.tsv'
+      - 'docs/traces/**'
   pull_request:
+    paths:
+      - '**'
+      - '!**/*.md'
+      - '!docs/**'
+      - 'crates/**'
+      - 'docs/analysis/undefined-symbols.tsv'
+      - 'docs/traces/**'
   workflow_dispatch:
 
 # A push to a pull request cancels the run for the commit it replaced. Only

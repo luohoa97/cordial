@@ -42,7 +42,8 @@
 #
 # Two branches live in that repository, not one:
 #
-#     master   every push to main, exactly as before -- the edge channel
+#     master   every push to main that is not only documentation -- the edge
+#              channel
 #     stable   only the commit that carries a v* release tag -- the release channel
 #
 # and a plain `flatpak install cordial io.github.luohoa97.Cordial`, with no
@@ -94,6 +95,16 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+    # Everything but documentation, as in test.yml, plus the notices the
+    # package installs. GitHub does not apply `paths` to a tag push, so a
+    # release always builds.
+    paths:
+      - '**'
+      - '!**/*.md'
+      - '!docs/**'
+      - 'crates/**'
+      - 'docs/analysis/undefined-symbols.tsv'
+      - 'THIRD-PARTY-NOTICES.md'
   pull_request:
     paths:
       - 'packaging/**'
