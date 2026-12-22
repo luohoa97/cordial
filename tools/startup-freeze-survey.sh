@@ -134,20 +134,6 @@ SOCK="$HOME/.local/share/cordial/profiles/$PROFILE/devctl.sock"
 COMP="$OUT/compositor-${TAG:-run}$RUN"
 STATE="$COMP/state.json"
 
-# Never `pkill -f`: the pattern matches the shell running it, and that has
-# killed the session issuing it five times in one day. `pidof` matches the
-# executable, which the engine's rename of its main thread does not touch.
-# **Only this profile's clients, never every client on the machine.** This
-# used to kill every `cordial-run` there was, which is fine on an idle machine
-# and destroys somebody else's session on a shared one -- a developer playing
-# on another profile, or a live specimen of an intermittent bug. The profile
-# lock already stops two clients sharing a profile, so a stale one of ours is
-# all there can be to clear. `/proc/<pid>/cmdline` is NUL-separated, hence tr.
-for p in $(pidof cordial-run 2>/dev/null); do
-  if tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q -- "--profile $PROFILE"; then
-    kill -9 "$p" 2>/dev/null
-  fi
-done
 python3 "$ROOT/tools/headless_compositor.py" stop --state "$STATE" >/dev/null 2>&1 || true
 sleep 3
 
@@ -282,7 +268,8 @@ if [ -n "$NUDGING" ]; then
     while kill -0 $CLIENT 2>/dev/null && [ $i -lt 1200 ]; do
       SK=$(ls -t "$HOME/.local/share/cordial/profiles/$PROFILE"/**/devctl.sock \
              "$HOME/.local/share/cordial/profiles/$PROFILE"/devctl.sock 2>/dev/null | head -1)
-      if [ -n "$SK" ]; then
+      # Newer than the stamp, or it is another client's on this profile.
+      if [ -n "$SK" ] && [ "$SK" -nt "$STAMP_BEFORE" ]; then
         python3 -c "
 import socket,sys
 s=socket.socket(socket.AF_UNIX); s.settimeout(2)
@@ -310,6 +297,16 @@ if [ -n "$NUDGING" ]; then
   kill "${NUDGE_HOLDER:-0}" 2>/dev/null
 fi
 for lp in $LOAD_PIDS; do kill "$lp" 2>/dev/null; done
+
+# The profile lock refuses a second client with exit 3. Stop here: `$SOCK` then
+# belongs to whoever holds the profile, and its presents are not this run's.
+if ! kill -0 $CLIENT 2>/dev/null; then
+  sleep 1 # for the stamper to write the last lines
+  if grep -F 'is already open in another Cordial client' "$LOG" >&2; then
+    rm -f "$STDOUT_FIFO"
+    exit 3
+  fi
+fi
 
 READY=$(grep -oE "app ready: [A-Za-z]+" "$LOG" | tail -1 | cut -d' ' -f3)
 [ -n "$READY" ] || READY=NEVER
