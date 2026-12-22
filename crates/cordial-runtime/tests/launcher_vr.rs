@@ -5,5 +5,5 @@
 
 #[test]
 fn the_launcher_offers_vr_when_the_runtime_is_built_for_it() {
-    assert!(cordial_shell::vr::COMPILED_IN);
+    assert!(launcher::vr::COMPILED_IN);
 }

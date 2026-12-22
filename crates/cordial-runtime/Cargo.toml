@@ -119,6 +119,9 @@ libmimalloc-sys = { version = "0.1.49", features = ["extended"] }
 # The launcher, for two tests only: `crash_handler` runs a report through its
 # log redactor, and `launcher_vr` asks it whether it heard about VR. Never a
 # normal dependency: `cordial-run` does not link the launcher (ADR-055).
-cordial-shell = { path = "../cordial-shell" }
+# Under another name because Fedora's `%cargo_build` passes `-Z avoid-dev-deps`:
+# `--features cordial-shell/webview` is then applied to any crate that declares a
+# dependency called `cordial-shell`, finds it stripped, and stops the build.
+launcher = { package = "cordial-shell", path = "../cordial-shell" }
 # The shared conformance cases, run against the real server in `control`'s tests.
 cordial-protocol = { path = "../cordial-protocol", features = ["conformance"] }
