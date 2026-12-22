@@ -106,7 +106,7 @@ had looked in `appData/`.
   has focus, which is the category the rule above forbids.
   - **For Cordial's own window, do not synthesise at the protocol level.** Cordial
     *is* the Wayland client, so call the path directly — `input::pass_key_event`
-    and `input::pass_text` are `pub`, and `wayland.rs`'s `dispatch_key` exercises
+    and `input::pass_text` are `pub`, and `wayland/keyboard.rs`'s `dispatch_key` exercises
     the keysym translation above them. No compositor is involved and nothing can
     reach the developer's session.
     - **There is now a seam for exactly this and it needs no code:**

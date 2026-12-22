@@ -38,7 +38,7 @@ use std::ffi::{c_char, c_int, c_void, CStr};
 use std::sync::OnceLock;
 
 extern "C" {
-    // The process's own libwayland, found the way `wayland.rs` finds it: GTK has
+    // The process's own libwayland, found the way `wayland/libs.rs` finds it: GTK has
     // it loaded already, so this takes a reference and does not load a second
     // copy.
     fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
@@ -96,7 +96,7 @@ static LISTENER: RegistryListener = RegistryListener { global: on_global, global
 /// This opens a connection of its own and closes it before returning. The
 /// deliberate absence of `wl_display_connect` in `wayland.rs` is about surfaces
 /// -- a second connection cannot present into GTK's window -- and this one only
-/// reads the list of globals. It does not go through `wayland.rs` because that
+/// reads the list of globals. It does not go through `wayland/open.rs` because that
 /// file's registry walk is private to window construction.
 fn compositor_offers_dmabuf() -> Option<bool> {
     // SAFETY: literal, NUL-terminated soname; the handle is never closed.
