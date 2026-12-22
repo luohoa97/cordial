@@ -559,6 +559,13 @@ Wayland has no window-targeted injection. To drive Cordial's own input, call
 there is nothing to send through. To drive somebody else's window, nest a
 headless compositor on its own `WAYLAND_DISPLAY` and inject inside that.
 
+**Start that compositor with `tools/headless_compositor.py`, not a new config.**
+It runs sway or KWin (`--virtual`), picks one that has what the harness asks
+for, and keeps its sockets and bus out of the developer's session. A harness
+that needs the virtual keyboard and pointer needs sway; one that only needs a
+window and a screenshot runs under either. See
+[ADR-077](docs/adr/ADR-077-headless-harnesses-ask-for-capabilities-not-a-compositor.md).
+
 **To type real keys at Cordial's own widgets, hold the device open.**
 `tools/build-wl-holders.sh` builds two small clients that create a virtual
 keyboard and a virtual pointer inside a nested compositor and *keep* them:
