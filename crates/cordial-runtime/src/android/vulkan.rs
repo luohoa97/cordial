@@ -271,12 +271,6 @@ struct HostVulkan {
         unsafe extern "C" fn(*const c_char, *mut u32, *mut VkExtensionProperties) -> i32,
 }
 
-// Only ever read after `OnceLock` initialisation; the fields are plain function
-// pointers into a library that, like every other host library this runtime
-// opens, is never closed.
-unsafe impl Send for HostVulkan {}
-unsafe impl Sync for HostVulkan {}
-
 static HOST: OnceLock<Option<HostVulkan>> = OnceLock::new();
 
 fn host() -> Option<&'static HostVulkan> {
