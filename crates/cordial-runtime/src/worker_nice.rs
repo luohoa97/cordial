@@ -49,7 +49,7 @@ pub fn start() {
     }
     let (n, complaint) = configured(std::env::var("CORDIAL_WORKER_NICE").ok().as_deref());
     if let Some(c) = complaint {
-        println!("[cordial] worker-nice: {c}");
+        tracing::warn!(target: "startup", "worker-nice: {c}");
     }
     if n == 0 {
         return;
@@ -70,7 +70,7 @@ pub fn start() {
             }
         });
     if spawned.is_err() {
-        println!("[cordial] worker-nice: no thread to sweep with; worker priority is unchanged");
+        tracing::warn!(target: "startup", "worker-nice: no thread to sweep with; worker priority is unchanged");
     }
 }
 
@@ -130,15 +130,16 @@ fn sweep(n: i32, reported: &mut bool) -> Sweep {
             if e.raw_os_error() == Some(libc::ESRCH) {
                 continue; // the thread ended since its name was read
             }
-            println!("[cordial] worker-nice: setpriority failed for a worker thread ({e}); giving up");
+            tracing::warn!(target: "startup", "worker-nice: setpriority failed for a worker thread ({e}); giving up");
             return Sweep::Stopped;
         }
         changed += 1;
     }
     if changed > 0 && !*reported {
         *reported = true;
-        println!(
-            "[cordial] worker-nice: lowered {changed} RBX Worker threads by {n} (nice {process_nice} -> {})",
+        tracing::debug!(
+            target: "startup",
+            "worker-nice: lowered {changed} RBX Worker threads by {n} (nice {process_nice} -> {})",
             process_nice.saturating_add(n).min(NICE_MAX)
         );
     }

@@ -190,8 +190,9 @@ pub fn load(profile_dir: &Path, which: Which) -> WindowState {
     match serde_json::from_str::<WindowState>(&text) {
         Ok(state) => state.sanitised(),
         Err(e) => {
-            println!(
-                "  window: {} is not usable ({e}); starting windowed at the default size",
+            tracing::warn!(
+                target: "window",
+                "{} is not usable ({e}); starting windowed at the default size",
                 path.display()
             );
             WindowState::default()
@@ -246,7 +247,7 @@ pub fn remember(window: &gtk4::Window, profile_dir: PathBuf, which: Which) {
             let mut state = load(&dir, which);
             f(&mut state);
             if let Err(e) = save(&dir, which, &state) {
-                println!("  window: could not save {} state: {e}", path_in(&dir, which).display());
+                tracing::warn!(target: "window", "could not save {} state: {e}", path_in(&dir, which).display());
             }
         }
     };

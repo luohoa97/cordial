@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 cordial-protocol = { path = "../cordial-protocol" }
 serde_json = "1"
+tracing = "0.1"
 
 [dev-dependencies]
 cordial-protocol = { path = "../cordial-protocol", features = ["conformance"] }

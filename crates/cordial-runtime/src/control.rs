@@ -63,7 +63,7 @@
 use cordial_protocol::msg::{self, ClientIdent, RuntimeIdent};
 use cordial_protocol::settings::{Applies, Update};
 use cordial_protocol::socket;
-pub use cordial_runtime_core::{bound, now_ms, serve_in, say, Backend, Server, SESSION_DIR_ENV};
+pub use cordial_runtime_core::{bound, now_ms, serve_in, Backend, Server, SESSION_DIR_ENV};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
@@ -91,7 +91,7 @@ impl Backend for Engine {
     }
 
     fn stop(&self) {
-        say("lifecycle.stop: asking the pump to stop");
+        tracing::info!(target: "ctl", "lifecycle.stop: asking the pump to stop");
         crate::android::looper::request_quit();
     }
 
@@ -153,10 +153,10 @@ pub fn start() {
     let dir = cordial_runtime_core::session_dir(&crate::profile::active());
     match serve_in(&dir, Arc::new(Engine)) {
         Ok(server) => {
-            say(&format!("cordial.runtime/1 listening on {}", socket::socket_path(&dir).display()));
+            tracing::debug!(target: "ctl", "cordial.runtime/1 listening on {}", socket::socket_path(&dir).display());
             let _ = SERVER.set(server);
         }
-        Err(e) => say(&format!("could not listen in {} ({e}); the launcher has no channel to this client", dir.display())),
+        Err(e) => tracing::warn!(target: "ctl", "could not listen in {} ({e}); the launcher has no channel to this client", dir.display()),
     }
 }
 

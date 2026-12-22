@@ -55,10 +55,9 @@ required-features = ["webview"]
 
 [dependencies]
 libc = "0.2"
-# ADR-075: one subscriber and one filter, `CORDIAL_LOG`, for this binary and
-# `cordial-run`. `tracing-log` bridges the `log` records ureq and rustls emit.
+# ADR-075: one subscriber and one filter, `CORDIAL_LOG`.
+cordial-log = { path = "../cordial-log" }
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "env-filter", "ansi", "tracing-log"] }
 # Terminating signals reach the shell as a flag the GTK loop polls (main.rs).
 signal-hook = { version = "0.3", default-features = false }
 cordial-plugins = { path = "../cordial-plugins" }

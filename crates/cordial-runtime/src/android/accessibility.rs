@@ -645,7 +645,7 @@ fn run() {
     match connect() {
         Ok((conn, children)) => {
             ffi::set_bridge_connected(true);
-            eprintln!("[accessibility] connected to the AT-SPI bus as {:?}", conn.unique_name());
+            tracing::debug!(target: "accessibility", "connected to the AT-SPI bus as {:?}", conn.unique_name());
             poll_loop(conn, children);
         }
         Err(e) => {
@@ -654,7 +654,7 @@ fn run() {
             // for, but a bridge that never even tried would look identical
             // from inside the engine, so it prints once, at the volume the
             // rest of this tree's own diagnostics use, rather than aborting.
-            eprintln!("[accessibility] could not reach the AT-SPI bus: {e}");
+            tracing::info!(target: "accessibility", "could not reach the AT-SPI bus: {e}");
             ffi::set_bridge_connected(false);
         }
     }
@@ -718,7 +718,7 @@ fn connect() -> Result<(Connection, ChildIds), String> {
             // enough to test the bridge itself (see the accompanying
             // report's verification section) even if the desktop's own
             // tree does not list Cordial as an application.
-            eprintln!("[accessibility] Registry.Embed failed (objects are still reachable directly): {e}");
+            tracing::warn!(target: "accessibility", "Registry.Embed failed (objects are still reachable directly): {e}");
         }
     }
 
@@ -785,7 +785,7 @@ fn poll_loop(conn: Connection, children: ChildIds) {
                     &path,
                     NodeAccessible { bus_name, name, description, role, state: n.state },
                 ) {
-                    eprintln!("[accessibility] could not register node {}: {e}", n.id);
+                    tracing::warn!(target: "accessibility", "could not register node {}: {e}", n.id);
                     continue;
                 }
                 let _ = conn.object_server().at(
@@ -822,8 +822,9 @@ fn poll_loop(conn: Connection, children: ChildIds) {
         // announcement is a point-in-time event, not standing state, so it
         // has no generation counter of its own to gate on.
         while let Some((event_type, class_name, text)) = ffi::next_event() {
-            eprintln!(
-                "[accessibility] event type={event_type} class={class_name:?} text={text:?} (not yet forwarded as an AT-SPI signal — see NEXT.md)"
+            tracing::debug!(
+                target: "accessibility",
+                "event type={event_type} class={class_name:?} text={text:?} (not yet forwarded as an AT-SPI signal — see NEXT.md)"
             );
         }
 

@@ -369,7 +369,7 @@ impl State {
             }
         }
         for n in fresh {
-            println!("  shell: pid {}: {}: {}", n.pid, n.key, n.text);
+            tracing::info!(target: "live", "pid {}: {}: {}", n.pid, n.key, n.text);
             if self.notices.len() == MAX_NOTICES {
                 self.notices.pop_front();
             }
@@ -446,7 +446,7 @@ fn narrate_event(pid: u32, ev: &Event) {
         // report's business and not the terminal's.
         _ => return,
     };
-    println!("  shell: pid {pid}: runtime event: {what}");
+    tracing::debug!(target: "live", "pid {pid}: runtime event: {what}");
 }
 
 fn options(pid: u32, session_id: &str, reattach: bool, expect_id: Option<String>) -> OpenOptions {
@@ -468,8 +468,9 @@ fn connect(job: &Job) -> Option<Arc<Link>> {
     match Link::open(&job.session.dir, options(job.pid, &job.session.id, job.reattach, job.expect_id.clone())) {
         Ok(link) => {
             let est = link.established();
-            println!(
-                "  shell: pid {}: runtime {} {} ({}), {}, protocol {}, live: {}",
+            tracing::info!(
+                target: "live",
+                "pid {}: runtime {} {} ({}), {}, protocol {}, live: {}",
                 job.pid,
                 est.runtime.id,
                 est.runtime.version,
@@ -485,7 +486,7 @@ fn connect(job: &Job) -> Option<Arc<Link>> {
             // The first failure is expected while the engine is still loading,
             // so say nothing until it has gone on a while.
             if n == 5 || n == GIVE_UP_AFTER {
-                println!("  shell: live settings could not reach pid {} ({e}); try {n}", job.pid);
+                tracing::warn!(target: "live", "live settings could not reach pid {} ({e}); try {n}", job.pid);
             }
             None
         }
@@ -494,7 +495,7 @@ fn connect(job: &Job) -> Option<Arc<Link>> {
             // repeated, and repeating it would be a stream of refused hellos at
             // a process that already answered.
             state().give_up(job.pid);
-            println!("  shell: pid {}: the runtime's handshake failed ({why}); not retrying", job.pid);
+            tracing::warn!(target: "live", "pid {}: the runtime's handshake failed ({why}); not retrying", job.pid);
             None
         }
     }
@@ -506,7 +507,7 @@ fn deliver_once() {
         for t in s.targets.iter_mut().filter(|t| !t.superseded) {
             if t.link.as_ref().is_some_and(|l| l.superseded()) {
                 t.superseded = true;
-                println!("  shell: pid {}: another controller took over this runtime; leaving it", t.pid);
+                tracing::info!(target: "live", "pid {}: another controller took over this runtime; leaving it", t.pid);
             }
         }
     }
@@ -543,10 +544,11 @@ fn deliver_once() {
                 // window has no place to show it and "applied" alone would be
                 // read as "you will hear it".
                 for (key, note) in &reply.notes {
-                    println!("  shell: pid {}: {key}: {note}", job.pid);
+                    tracing::info!(target: "live", "pid {}: {key}: {note}", job.pid);
                 }
-                println!(
-                    "  shell: live settings -> pid {}: {}",
+                tracing::debug!(
+                    target: "live",
+                    "live settings -> pid {}: {}",
                     job.pid,
                     diff.iter().map(|u| u.key()).collect::<Vec<_>>().join(", ")
                 );
@@ -554,7 +556,7 @@ fn deliver_once() {
             Err(why) => {
                 let n = state().failed(job.pid);
                 if n == 5 || n == GIVE_UP_AFTER {
-                    println!("  shell: live settings could not reach pid {} ({why}); try {n}", job.pid);
+                    tracing::warn!(target: "live", "live settings could not reach pid {} ({why}); try {n}", job.pid);
                 }
             }
         }
@@ -568,7 +570,7 @@ fn drop_if_gone(job: &Job) {
     let gone = s.targets.iter().any(|t| t.pid == job.pid && t.adopted && t.failures >= GIVE_UP_AFTER);
     if gone {
         s.unregister(job.pid);
-        println!("  shell: pid {}: no longer answering; no longer controlling it", job.pid);
+        tracing::info!(target: "live", "pid {}: no longer answering; no longer controlling it", job.pid);
     }
 }
 
@@ -698,8 +700,9 @@ pub fn adopt_running() {
                     Ok(link) => {
                         let link = Arc::new(link);
                         let est = link.established();
-                        println!(
-                            "  shell: found {} {} running as pid {pid} in profile {name:?}; reattached, live: {}",
+                        tracing::info!(
+                            target: "live",
+                            "found {} {} running as pid {pid} in profile {name:?}; reattached, live: {}",
                             est.runtime.id,
                             est.runtime.version,
                             est.caps.keys().cloned().collect::<Vec<_>>().join(" ")
@@ -714,13 +717,13 @@ pub fn adopt_running() {
                             wake();
                         }
                     }
-                    Err(e) => println!("  shell: pid {pid} in profile {name:?} did not take a reattach ({e})"),
+                    Err(e) => tracing::warn!(target: "live", "pid {pid} in profile {name:?} did not take a reattach ({e})"),
                 }
             }
         }
     });
     if let Err(e) = spawned {
-        println!("  shell: could not look for running clients ({e})");
+        tracing::warn!(target: "live", "could not look for running clients ({e})");
     }
 }
 
@@ -811,8 +814,9 @@ pub fn start(config_path: &Path, current: &ShellConfig) -> Option<FileWatch> {
         }
         None => {
             if !announced_bad.replace(true) {
-                println!(
-                    "  shell: {} changed but could not be read; keeping the running settings",
+                tracing::warn!(
+                    target: "live",
+                    "{} changed but could not be read; keeping the running settings",
                     path.display()
                 );
             }
@@ -821,7 +825,7 @@ pub fn start(config_path: &Path, current: &ShellConfig) -> Option<FileWatch> {
     match result {
         Ok(w) => Some(w),
         Err(e) => {
-            println!("  shell: not watching {} ({e}); running games keep their settings", watch_path.display());
+            tracing::warn!(target: "live", "not watching {} ({e}); running games keep their settings", watch_path.display());
             None
         }
     }

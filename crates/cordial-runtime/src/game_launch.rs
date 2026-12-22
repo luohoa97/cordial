@@ -79,7 +79,7 @@ pub fn arrived() -> bool {
 extern "C" fn on_launch(json: *const c_char) {
     // SAFETY: the C side passes a NUL-terminated string that outlives the call.
     let Some(raw) = (unsafe { crate::ffi_util::borrow_request(json) }) else {
-        println!("[launch] {GAME_LAUNCH} published with a null payload");
+        tracing::warn!(target: "launch", "{GAME_LAUNCH} published with a null payload");
         return;
     };
     PENDING.lock().expect("no panics under this lock").push(raw.to_string_lossy().into_owned());
@@ -93,17 +93,17 @@ extern "C" fn on_launch(json: *const c_char) {
 /// and the engine is left as it was before this module existed.
 pub fn arm(symbol: impl Fn(&str) -> Option<*mut c_void>, assets: &str, width: i32, height: i32) {
     if std::env::var_os("CORDIAL_NO_GAME_LAUNCH").is_some() {
-        println!("  launch: not subscribing to {GAME_LAUNCH} (CORDIAL_NO_GAME_LAUNCH)");
+        tracing::info!(target: "launch", "not subscribing to {GAME_LAUNCH} (CORDIAL_NO_GAME_LAUNCH)");
         return;
     }
     let Some(start_game) =
         symbol("Java_com_roblox_engine_jni_NativeGLInterface_nativeAppBridgeV2StartGameWithParam")
     else {
-        println!("  launch: nativeAppBridgeV2StartGameWithParam is not exported; Play will do nothing");
+        tracing::warn!(target: "launch", "nativeAppBridgeV2StartGameWithParam is not exported; Play will do nothing");
         return;
     };
     let Some(subscribe) = symbol("Java_com_roblox_universalapp_messagebus_MessageBus_doSubscribeRaw") else {
-        println!("  launch: MessageBus.doSubscribeRaw is not exported; Play will do nothing");
+        tracing::warn!(target: "launch", "MessageBus.doSubscribeRaw is not exported; Play will do nothing");
         return;
     };
     let leave_game = symbol("Java_com_roblox_engine_jni_NativeGLInterface_nativeAppBridgeV2LeaveGame").map(|p| p as usize);
@@ -113,7 +113,7 @@ pub fn arm(symbol: impl Fn(&str) -> Option<*mut c_void>, assets: &str, width: i3
         .set(Armed { start_game: start_game as usize, leave_game, session, start_app, assets: assets.to_owned(), width, height })
         .is_err()
     {
-        println!("  launch: arm() called twice; keeping the first");
+        tracing::warn!(target: "launch", "arm() called twice; keeping the first");
         return;
     }
     let id = CString::new(GAME_LAUNCH).expect("literal");
@@ -123,10 +123,10 @@ pub fn arm(symbol: impl Fn(&str) -> Option<*mut c_void>, assets: &str, width: i3
         cordial_messagebus_subscribe(subscribe, id.as_ptr(), Some(on_launch), err.as_mut_ptr() as *mut c_char, err.len())
     };
     if rc == 0 {
-        println!("  launch: subscribed to {GAME_LAUNCH}; a launch will call nativeAppBridgeV2StartGameWithParam");
+        tracing::debug!(target: "launch", "subscribed to {GAME_LAUNCH}; a launch will call nativeAppBridgeV2StartGameWithParam");
     } else {
         let end = err.iter().position(|&b| b == 0).unwrap_or(err.len());
-        println!("  launch: subscribing to {GAME_LAUNCH} failed: {}", String::from_utf8_lossy(&err[..end]));
+        tracing::warn!(target: "launch", "subscribing to {GAME_LAUNCH} failed: {}", String::from_utf8_lossy(&err[..end]));
     }
 }
 
@@ -145,14 +145,14 @@ fn lifecycle() -> bool {
 fn session(armed: &Armed, which: &[usize]) {
     for &i in which {
         let Some(native) = armed.session[i] else {
-            println!("[launch] {} is not exported; skipped", SESSION_NATIVES[i]);
+            tracing::warn!(target: "launch", "{} is not exported; skipped", SESSION_NATIVES[i]);
             continue;
         };
         // SAFETY: a `()V` static native of `NativeGLInterface`, resolved under
         // its own name in `arm`; the shim calls any such native the same way.
         match unsafe { cordial_linker_sys::game_activity::appbridge_leave_game(native as *mut c_void) } {
-            Ok(()) => println!("[launch] {}", SESSION_NATIVES[i]),
-            Err(e) => println!("[launch] {} failed: {e}", SESSION_NATIVES[i]),
+            Ok(()) => tracing::debug!(target: "launch", "{}", SESSION_NATIVES[i]),
+            Err(e) => tracing::warn!(target: "launch", "{} failed: {e}", SESSION_NATIVES[i]),
         }
     }
 }
@@ -228,8 +228,8 @@ pub fn tick() {
             reserved_server_access_code: None,
         };
         match crate::deeplink::publish_hybrid_game_launch(&launch) {
-            Ok(()) => println!("[launch] published a deep link to place {place}"),
-            Err(e) => println!("[launch] publishing a deep link to place {place} failed: {e}"),
+            Ok(()) => tracing::debug!(target: "launch", "published a deep link to place {place}"),
+            Err(e) => tracing::warn!(target: "launch", "publishing a deep link to place {place} failed: {e}"),
         }
     }
     // SAFETY: a plain exchange on a flag in the C++ shim.
@@ -253,7 +253,7 @@ fn left() {
         return;
     }
     let Some(armed) = ARMED.get() else { return };
-    println!("[launch] the game was left; ending the session and giving the app its surface back");
+    tracing::info!(target: "launch", "the game was left; ending the session and giving the app its surface back");
     session(armed, &[2, 3]);
     leave();
     give_the_app_its_surface();
@@ -284,7 +284,7 @@ fn end_session() {
         return;
     }
     let Some(armed) = ARMED.get() else { return };
-    println!("[launch] ending the session and giving the app its surface back");
+    tracing::debug!(target: "launch", "ending the session and giving the app its surface back");
     session(armed, &[2, 3]);
     if std::env::var_os("CORDIAL_NO_APP_RESTART").is_none() {
         restart_app(armed);
@@ -294,7 +294,7 @@ fn end_session() {
 
 fn give_the_app_its_surface() {
     for line in crate::android::surface_params::redeliver(true, false) {
-        println!("[launch] {line}");
+        tracing::debug!(target: "launch", "{line}");
     }
 }
 
@@ -302,25 +302,25 @@ fn give_the_app_its_surface() {
 /// start: see [`end_session`].
 fn restart_app(armed: &Armed) {
     let Some(native) = armed.start_app else {
-        println!("[launch] nativeAppBridgeV2StartAppWithParams is not exported; the app is not restarted");
+        tracing::warn!(target: "launch", "nativeAppBridgeV2StartAppWithParams is not exported; the app is not restarted");
         return;
     };
     // SAFETY: resolved under its own name in `arm`, against the loaded
     // engine, which is never unloaded; the same call `load.rs` makes at start.
     match unsafe { cordial_linker_sys::game_activity::appbridge_start_app(native as *mut c_void, &armed.assets, armed.width, armed.height) } {
-        Ok(()) => println!("[launch] nativeAppBridgeV2StartAppWithParams returned"),
-        Err(e) => println!("[launch] nativeAppBridgeV2StartAppWithParams failed: {e}"),
+        Ok(()) => tracing::debug!(target: "launch", "nativeAppBridgeV2StartAppWithParams returned"),
+        Err(e) => tracing::warn!(target: "launch", "nativeAppBridgeV2StartAppWithParams failed: {e}"),
     }
 }
 
 fn leave() {
     let Some(native) = ARMED.get().and_then(|a| a.leave_game) else { return };
-    println!("[launch] calling nativeAppBridgeV2LeaveGame");
+    tracing::debug!(target: "launch", "calling nativeAppBridgeV2LeaveGame");
     // SAFETY: resolved under its own name in `arm`, against the loaded
     // engine, which is never unloaded.
     match unsafe { cordial_linker_sys::game_activity::appbridge_leave_game(native as *mut c_void) } {
-        Ok(()) => println!("[launch] nativeAppBridgeV2LeaveGame returned"),
-        Err(e) => println!("[launch] nativeAppBridgeV2LeaveGame failed: {e}"),
+        Ok(()) => tracing::debug!(target: "launch", "nativeAppBridgeV2LeaveGame returned"),
+        Err(e) => tracing::warn!(target: "launch", "nativeAppBridgeV2LeaveGame failed: {e}"),
     }
 }
 
@@ -329,12 +329,13 @@ fn start(json: &str) {
     let (fields, carried, dropped) = match parse(json) {
         Ok(p) => p,
         Err(why) => {
-            println!("[launch] {GAME_LAUNCH} arrived ({} bytes) but was not used: {why}", json.len());
+            tracing::warn!(target: "launch", "{GAME_LAUNCH} arrived ({} bytes) but was not used: {why}", json.len());
             return;
         }
     };
-    println!(
-        "[launch] {GAME_LAUNCH} arrived: placeId {}, carrying [{}]{}",
+    tracing::info!(
+        target: "launch",
+        "{GAME_LAUNCH} arrived: placeId {}, carrying [{}]{}",
         fields.place_id,
         carried.join(", "),
         if dropped.is_empty() { String::new() } else { format!(", not carried [{}]", dropped.join(", ")) },
@@ -351,13 +352,13 @@ fn start(json: &str) {
         )
     } {
         Ok(rc) => {
-            println!("[launch] nativeAppBridgeV2StartGameWithParam -> {rc}");
+            tracing::info!(target: "launch", "nativeAppBridgeV2StartGameWithParam -> {rc}");
             // `ExperienceSession.f0`, reached from the same Play chain (`k0`).
             if lifecycle() {
                 session(armed, &[0, 1]);
             }
         }
-        Err(e) => println!("[launch] nativeAppBridgeV2StartGameWithParam failed: {e}"),
+        Err(e) => tracing::warn!(target: "launch", "nativeAppBridgeV2StartGameWithParam failed: {e}"),
     }
 }
 

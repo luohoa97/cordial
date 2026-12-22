@@ -370,15 +370,17 @@ fn decide(pd: *mut c_void) -> (bool, bool) {
                     format!("{mib} of video memory, BC below {} MiB", BC_BELOW_VRAM >> 20)
                 };
                 SAID.call_once(|| {
-                    println!(
-                        "[android] vulkan-etc: ETC2 textures are {} ({why})",
+                    tracing::info!(
+                        target: "vulkan",
+                        "vulkan-etc: ETC2 textures are {} ({why})",
                         if bc { "re-encoded as BC1/BC3" } else { "decoded to RGBA8" }
                     )
                 });
             }
             if e && f[FEATURE_ETC2] != 0 {
-                println!(
-                    "[android] vulkan-etc: CORDIAL_FORCE_ETC_EMULATION is set; decoding ETC2/EAC on the CPU \
+                tracing::info!(
+                    target: "vulkan",
+                    "vulkan-etc: CORDIAL_FORCE_ETC_EMULATION is set; decoding ETC2/EAC on the CPU \
                      although this driver has it natively"
                 );
             }
@@ -908,8 +910,9 @@ fn note_live(bytes: i64, rgba_bytes: i64) {
     let mib = rgba >> 20;
     let mark = REPORTED_PEAK_MIB.load(Relaxed);
     if mib >= mark + 64 && REPORTED_PEAK_MIB.compare_exchange(mark, mib, Relaxed, Relaxed).is_ok() {
-        println!(
-            "[android] vulkan-etc: emulated textures live: {} MiB as stored, {mib} MiB as RGBA8, {} images; \
+        tracing::info!(
+            target: "vulkan",
+            "vulkan-etc: emulated textures live: {} MiB as stored, {mib} MiB as RGBA8, {} images; \
              {:.1} Mtexels converted in {} ms",
             live >> 20,
             LIVE_IMAGES.load(Relaxed),

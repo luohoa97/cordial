@@ -374,7 +374,7 @@ impl DiscordPresence {
 
     fn log_unavailable_once(&mut self, why: &str) {
         if !self.unavailable_logged {
-            println!("  presence: {why}; presence.set will keep failing (silently, after this) until it is");
+            tracing::info!(target: "presence", "{why}; presence.set will keep failing (silently, after this) until it is");
             self.unavailable_logged = true;
         }
     }

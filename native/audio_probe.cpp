@@ -64,6 +64,7 @@
 #include <thread>
 #include <vector>
 
+#include "cordial_log_probe.h"
 #include "pipewire_backend.h"
 
 // ---------------------------------------------------------------- SL surface

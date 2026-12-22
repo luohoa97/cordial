@@ -49,10 +49,6 @@ pub struct Summary {
     pub exit_record: PathBuf,
 }
 
-fn say(line: &str) {
-    println!("[session] {line}");
-}
-
 /// Copy a child's stream to our own stdout, prefixed, keeping a tail.
 fn capture(name: &'static str, stream: impl std::io::Read + Send + 'static, tail: Arc<Mutex<VecDeque<String>>>) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
@@ -100,7 +96,7 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
     // Plugins first, so the first thing the runtime says finds subscribers.
     let plugins_started = host::start_all();
     host::start_reconciler();
-    say(&format!("{plugins_started} plugin(s) running"));
+    tracing::info!(target: "session", "{plugins_started} plugin(s) running");
 
     // The runtime's own session directory, which the session makes so the
     // runtime need not know a launcher exists (`CORDIAL_SESSION_DIR`).
@@ -125,7 +121,7 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
         Some(outer) => match cordial_runtime_core::serve_in(outer, relay.clone()) {
             Ok(s) => Some(Arc::new(s)),
             Err(e) => {
-                say(&format!("could not serve the launcher in {}: {e}", outer.display()));
+                tracing::warn!(target: "session", "could not serve the launcher in {}: {e}", outer.display());
                 None
             }
         },
@@ -142,7 +138,7 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = command.spawn().map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", Path::new(program).display())))?;
-    say(&format!("runtime started, pid {}", child.id()));
+    tracing::info!(target: "session", "runtime started, pid {}", child.id());
 
     let tail = Arc::new(Mutex::new(VecDeque::new()));
     let mut readers = Vec::new();
@@ -196,7 +192,7 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
                     relay.attach(l.clone());
                     linked.store(true, std::sync::atomic::Ordering::SeqCst);
                     let est = l.established();
-                    say(&format!("linked to {} {} over {}", est.runtime.id, est.runtime.version, est.protocol));
+                    tracing::info!(target: "session", "linked to {} {} over {}", est.runtime.id, est.runtime.version, est.protocol);
                     // What was said before this connection existed arrives as
                     // the snapshot, not as events.
                     let snap = l.snapshot();
@@ -207,14 +203,14 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
                         host::publish_core(core::ENGINE_VERSION, json!({ "version": v.version }));
                     }
                     if est.caps.is_empty() {
-                        say("the runtime offers no capabilities");
+                        tracing::info!(target: "session", "the runtime offers no capabilities");
                     }
                     // Hold the link until the runtime ends it.
                     while l.alive() && !ended.load(std::sync::atomic::Ordering::SeqCst) {
                         std::thread::sleep(Duration::from_millis(250));
                     }
                 }
-                Err(e) => say(&format!("no link to the runtime ({e}); plugins get client.launch and client.shutdown only")),
+                Err(e) => tracing::warn!(target: "session", "no link to the runtime ({e}); plugins get client.launch and client.shutdown only"),
             }
         })
     };
@@ -231,14 +227,14 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
         }
         if relay.stop_requested() {
             let started = *asked_at.get_or_insert_with(|| {
-                say("the launcher asked for a stop");
+                tracing::info!(target: "session", "the launcher asked for a stop");
                 if !relay.forward_stop(Duration::from_secs(5)) {
-                    say("no link to pass the stop over");
+                    tracing::warn!(target: "session", "no link to pass the stop over");
                 }
                 std::time::Instant::now()
             });
             if started.elapsed() > Duration::from_secs(5) {
-                say("the runtime did not stop in time; killing it");
+                tracing::warn!(target: "session", "the runtime did not stop in time; killing it");
                 let _ = child.kill();
             }
         }
@@ -252,7 +248,7 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
 
     host::publish_core(core::CLIENT_SHUTDOWN, serde_json::Value::Null);
     for id in host::flush_core_events(Duration::from_millis(500)) {
-        say(&format!("plugin {id} did not take client.shutdown in time"));
+        tracing::warn!(target: "session", "plugin {id} did not take client.shutdown in time");
     }
     dir.remove();
     if let Some(server) = &server {
@@ -271,9 +267,9 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
     }
     let write = std::fs::File::create(&exit_record).and_then(|mut f| f.write_all(serde_json::to_string_pretty(&record)?.as_bytes()));
     if let Err(e) = write {
-        say(&format!("could not write {}: {e}", exit_record.display()));
+        tracing::warn!(target: "session", "could not write {}: {e}", exit_record.display());
     }
-    say(&format!("runtime exited: {status}"));
+    tracing::info!(target: "session", "runtime exited: {status}");
     Ok(Summary {
         exit_code: status.code(),
         linked: linked.load(std::sync::atomic::Ordering::SeqCst),

@@ -5,9 +5,10 @@
 
 ## Decision
 
-Cordial logs through the `tracing` crate, with one subscriber installed at the
-top of `cordial-shell` and `cordial-run` (`cordial_shell::logging::init`) and
-one filter, `CORDIAL_LOG`, in `EnvFilter` syntax:
+Cordial logs through the `tracing` crate, with one subscriber (`cordial_log::init`,
+a crate of its own so that `cordial-session` does not link GTK for it) installed
+at the top of `cordial-shell`, `cordial-run`, `cordial-session` and
+`cordial-rosemary`, and one filter, `CORDIAL_LOG`, in `EnvFilter` syntax:
 
 ```bash
 CORDIAL_LOG=input=trace                # every input trace, everything else as default
@@ -48,13 +49,21 @@ These targets replace no variable. Their lines were untargeted prints:
 | Target | What it covers |
 |---|---|
 | `startup` | the bring-up calls into the engine, in order |
+| `roblox` | what the engine tells the app: `app ready`, sign-in, a game loaded or left |
+| `game`, `launch` | the server joined and left; starting, stopping and restarting a client |
 | `flags` | client settings and FastFlag delivery |
 | `linker`, `jni` | loading `libroblox.so`, symbol resolution, `JNI_OnLoad` |
-| `vulkan`, `wayland`, `window`, `display`, `looper` | graphics, windowing, refresh rate, the main loop |
+| `graphics`, `vulkan`, `xr`, `media` | the backend chosen, Vulkan, the VR mirror, refused media APIs |
+| `wayland`, `window`, `display`, `looper` | windowing, monitors and refresh rate, the main loop |
+| `input`, `fonts`, `accessibility` | input delivery, the text editor's faces, AT-SPI |
 | `health` | the `[cordial] health:` line every 30 seconds |
-| `webview`, `deeplink`, `cookies`, `battery`, `plugins`, `profile`, `disk` | the subsystem each names |
-| `instr`, `stats` | what `CORDIAL_INSTR` and `CORDIAL_COUNT_GL` print |
-| `cordial` | refusals to start, and the logger itself |
+| `webview`, `deeplink`, `linking`, `permissions`, `cookies`, `secrets`, `battery`, `plugins`, `profile`, `disk`, `gamemode` | the subsystem each names |
+| `settings`, `update`, `live` | the launcher's own: saving settings, installing Roblox, settings sent to a running game |
+| `session` | `cordial-session`, the per-game wrapper |
+| `ctl` | the launcher's control socket to a runtime (ADR-055) |
+| `instr`, `stats`, `devctl` | what `CORDIAL_INSTR`, `CORDIAL_COUNT_GL` and the control socket print |
+| `report` | what the engine asked for and did not get, at exit |
+| `cordial` | refusals to start, bad variables, and the logger itself |
 
 A step that succeeds is DEBUG and a step that fails is WARN or ERROR, so in a
 default log a step that is not mentioned did not fail. `CORDIAL_LOG=debug`
@@ -105,10 +114,18 @@ multi-threaded process unless built with a flag its authors call unsound.
 
 ## Not done here
 
-The remaining untargeted prints keep going straight to stdout and stderr,
-stamped by the launcher's pump, with no level. Converting them is incremental,
-file by file. `load.rs`, `webview.rs`, `looper.rs`, `vulkan.rs` and `wayland.rs`
-in the runtime are done, except `load.rs`'s arm64 guest path and the output of
-commands that print and exit. `CORDIAL_JNI_QUIET`, `CORDIAL_STUB_QUIET`, `CORDIAL_ANDROID_TRACE`,
+These still print directly, stamped by the launcher's pump, with no level:
+
+- `load.rs`'s arm64 guest path, the runtime's `guest_*.rs` and `cordial-guest`.
+- Last words: `stubs.rs`, the bionic assertion and mutex reports, `liblog`'s
+  fatal assertion and `jni_shim`'s terminate handler. The subscriber formats
+  into a thread-local, which panics if the thread is already tearing down, and
+  a stub can be reached from exactly there.
+- Output of commands that print and exit (`--help`, `--diagnostics`,
+  `--doctor`, usage errors), and of the child of `cordial-session` or
+  `cordial-rosemary`, which is relayed as it came.
+
+`CORDIAL_JNI_QUIET`, `CORDIAL_STUB_QUIET`, `CORDIAL_ANDROID_TRACE`,
 `CORDIAL_INSTR` and the guest's `CORDIAL_GUEST_*` switches are not folded in
-yet.
+yet. The first drops libjnivm's lines before the filter sees them;
+`CORDIAL_ANDROID_TRACE` prints at INFO under `instr`.

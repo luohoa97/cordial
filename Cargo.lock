@@ -330,11 +330,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "cordial-log"
+version = "0.36.2"
+dependencies = [
+ "libc",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "cordial-plugin-host"
 version = "0.36.2"
 dependencies = [
  "cordial-plugins",
  "serde_json",
+ "tracing",
 ]
 
 [[package]]
@@ -369,10 +379,12 @@ name = "cordial-rosemary"
 version = "0.36.2"
 dependencies = [
  "cordial-autostart",
+ "cordial-log",
  "cordial-protocol",
  "cordial-runtime-core",
  "cordial-update",
  "serde_json",
+ "tracing",
 ]
 
 [[package]]
@@ -406,6 +418,7 @@ version = "0.36.2"
 dependencies = [
  "cordial-protocol",
  "serde_json",
+ "tracing",
 ]
 
 [[package]]
@@ -421,6 +434,7 @@ dependencies = [
 name = "cordial-session"
 version = "0.36.2"
 dependencies = [
+ "cordial-log",
  "cordial-plugin-host",
  "cordial-plugins",
  "cordial-protocol",
@@ -429,12 +443,14 @@ dependencies = [
  "cordial-runtime-link",
  "serde_json",
  "signal-hook",
+ "tracing",
 ]
 
 [[package]]
 name = "cordial-shell"
 version = "0.36.2"
 dependencies = [
+ "cordial-log",
  "cordial-plugins",
  "cordial-protocol",
  "cordial-runtime-link",
@@ -452,7 +468,6 @@ dependencies = [
  "signal-hook",
  "tempfile",
  "tracing",
- "tracing-subscriber",
  "ureq",
  "webkit6",
  "zbus",
@@ -471,6 +486,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tracing",
  "ureq",
  "zbus",
  "zip",

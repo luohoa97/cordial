@@ -106,6 +106,24 @@ fn the_text_entry_target_is_not_a_key_and_text_inside_the_message_still_is() {
     }
 }
 
+/// The redactor reads `word: value` as a key and its value, so a target that
+/// looks like one costs every line of it the first word.
+#[test]
+fn no_log_target_is_read_as_a_key() {
+    let r = redactor();
+    for target in [
+        "accessibility", "assets", "audio", "battery", "bridge", "clipboard", "cookies", "cordial", "ctl", "deeplink",
+        "devctl", "disk", "display", "engine", "flags", "fonts", "game", "gamemode", "graphics", "health",
+        "identity", "input", "input::gamepad", "input::keys", "input::mouse", "input::text", "input::touch",
+        "input::wheel", "instr", "jni", "launch", "linker", "linking", "live", "local_storage", "looper", "media",
+        "native", "param_reads", "permissions", "plugins", "presence", "profile", "report", "roblox", "secrets",
+        "session", "settings", "startup", "stats", "update", "vulkan", "wayland", "webview", "window", "xr",
+    ] {
+        let line = format!("2026-12-21T13:37:52.580-05:00  INFO {target}: first word stays");
+        assert_eq!(r.redact_line(&line), line);
+    }
+}
+
 #[test]
 fn chat_channels_and_session_narration_are_replaced_whole() {
     let r = redactor();
@@ -171,6 +189,20 @@ fn engine_logs_are_the_newest_last_logs_and_a_long_one_is_cut_to_its_end() {
     std::fs::write(&big, line.repeat((LOG_BYTES as usize / line.len()) + 100)).unwrap();
     let (text, cut) = read_tail(&big).unwrap();
     assert!(cut && text.len() as u64 <= LOG_BYTES && text.starts_with("0123"), "{} {cut}", text.len());
+}
+
+#[test]
+fn the_macos_clients_logs_are_collected_and_a_link_out_of_the_prefix_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let logs = dir.path().join("rosemary/prefix/root/Users/someone/Library/Logs/Roblox");
+    std::fs::create_dir_all(logs.join("crashes")).unwrap();
+    std::fs::write(logs.join("0.1_Player_aaaaa_last.log"), "from the mac client\n").unwrap();
+    std::fs::write(logs.join("crashes/dump_last.log"), "crash\n").unwrap();
+    std::fs::write(dir.path().join("private"), "not a log\n").unwrap();
+    std::os::unix::fs::symlink(dir.path().join("private"), logs.join("0.1_Player_bbbbb_last.log")).unwrap();
+    let got = engine_logs(dir.path());
+    assert_eq!(got.len(), 1, "{:?}", got.iter().map(|l| &l.name).collect::<Vec<_>>());
+    assert_eq!((got[0].label, got[0].text.as_str()), ("mac", "from the mac client\n"));
 }
 
 #[test]

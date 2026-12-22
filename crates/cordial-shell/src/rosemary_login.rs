@@ -82,7 +82,7 @@ fn merged(existing: &str, value: &str, expires: u64) -> String {
 
 /// The user's home inside the prefix: the one directory under `root/Users`
 /// that is not `Shared`, or one named for the host user when none exists yet.
-fn prefix_home(prefix: &Path) -> Option<PathBuf> {
+pub(crate) fn prefix_home(prefix: &Path) -> Option<PathBuf> {
     let users = prefix.join("root/Users");
     let mut found: Vec<PathBuf> = std::fs::read_dir(&users)
         .ok()?

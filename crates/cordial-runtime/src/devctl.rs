@@ -161,11 +161,11 @@ pub fn start() {
     let listener = match UnixListener::bind(&path) {
         Ok(l) => l,
         Err(e) => {
-            println!("  devctl: could not bind {} ({e}); continuing without it", path.display());
+            tracing::warn!(target: "devctl", "could not bind {} ({e}); continuing without it", path.display());
             return;
         }
     };
-    println!("  devctl: listening on {}", path.display());
+    tracing::info!(target: "devctl", "listening on {}", path.display());
     std::thread::Builder::new()
         .name("cordial-devctl".into())
         .spawn(move || {
@@ -775,7 +775,7 @@ pub fn apply_queued(handle: i64) {
             Cmd::Redraw => crate::android::input::deliver_surface_redraw(handle),
             Cmd::UpdateSurface { app, game } => {
                 for line in crate::android::surface_params::redeliver(app, game) {
-                    println!("  devctl: updatesurface {line}");
+                    tracing::info!(target: "devctl", "updatesurface {line}");
                 }
             }
         }
@@ -786,9 +786,9 @@ pub fn apply_queued(handle: i64) {
 /// cannot describe the same three outcomes in different words.
 fn report_replace(verb: &str, text: &str, result: Result<usize, String>) {
     match result {
-        Ok(0) if !text.is_empty() => println!("  devctl: {verb}: no box has focus"),
-        Ok(n) => println!("  devctl: {verb}: field now holds {n} characters"),
-        Err(e) => println!("  devctl: {verb} failed: {e}"),
+        Ok(0) if !text.is_empty() => tracing::info!(target: "devctl", "{verb}: no box has focus"),
+        Ok(n) => tracing::info!(target: "devctl", "{verb}: field now holds {n} characters"),
+        Err(e) => tracing::warn!(target: "devctl", "{verb} failed: {e}"),
     }
 }
 

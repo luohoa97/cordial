@@ -217,7 +217,7 @@ pub fn hold(logs_dir: &Path) -> Outcome {
     let since = STARTED.get().copied().unwrap_or_else(|| SystemTime::now() - Duration::from_secs(120));
     let mut p = LogProbe::new(logs_dir, since);
     let outcome = wait(|| p.probe(), DEFAULT_TIMEOUT, FIND_LOG_FOR, || std::thread::sleep(TICK));
-    println!("  post gate: {}", describe(outcome));
+    tracing::info!(target: "startup", "post gate: {}", describe(outcome));
     if matches!(outcome, Outcome::Seen { .. }) {
         std::thread::sleep(settle());
     }
@@ -266,14 +266,15 @@ pub fn hold_for_home(logs_dir: &Path) {
         .and_then(|v| v.trim().parse::<u64>().ok())
         .map_or(INTERACTIVE_WITHIN, Duration::from_millis);
     match until(home_interactive, limit) {
-        Outcome::TimedOut { waited } => println!(
-            "  post gate: the home page was not interactive after {} ms; posting anyway",
+        Outcome::TimedOut { waited } => tracing::info!(
+            target: "startup",
+            "post gate: the home page was not interactive after {} ms; posting anyway",
             waited.as_millis()
         ),
         Outcome::Seen { waited } => {
-            println!("  post gate: home page interactive after {} ms; posting", waited.as_millis())
+            tracing::info!(target: "startup", "post gate: home page interactive after {} ms; posting", waited.as_millis())
         }
-        _ => println!("  post gate: the home page was already interactive; posting"),
+        _ => tracing::info!(target: "startup", "post gate: the home page was already interactive; posting"),
     }
 }
 

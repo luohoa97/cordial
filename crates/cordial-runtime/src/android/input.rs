@@ -237,12 +237,18 @@ pub(crate) fn report_unregistered(name: &'static str) {
         d == n
     };
     if decade {
-        eprintln!(
-            "[android] {name} is not registered in the natives table (or was not \
+        let line = format!(
+            "{name} is not registered in the natives table (or was not \
              resolved at load); {n} input event(s) dropped so far, reported at \
              each power of ten. A single line early in startup is the normal \
              race against initializeNativeCode; a line that keeps returning is not."
         );
+        // One is the startup race and happens in healthy runs.
+        if n == 1 {
+            tracing::debug!(target: "input", "{line}");
+        } else {
+            tracing::warn!(target: "input", "{line}");
+        }
     }
 }
 
@@ -518,7 +524,7 @@ pub fn report_touchscreen(seat_has_touch: bool) {
         // machine has plugged in.
         (_, None) => "as the display backend found it",
     };
-    println!("[android] touchscreen: {present} ({why}); PlatformParams.isTouchDevice follows");
+    tracing::info!(target: "input", "touchscreen: {present} ({why}); PlatformParams.isTouchDevice follows");
     TOUCHSCREEN_REPORTED.store(present, Ordering::Release);
     cordial_linker_sys::game_activity::set_touchscreen_present(present);
 }
@@ -1425,8 +1431,9 @@ pub fn engine_wants_pointer_lock() -> Option<bool> {
         }
         Err(e) => {
             FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
-            eprintln!(
-                "[cordial] nativeGetMainWindowIsMouseLockedCenter() failed ({e}); \
+            tracing::warn!(
+                target: "input::mouse",
+                "nativeGetMainWindowIsMouseLockedCenter() failed ({e}); \
                  not asking again this session. Pointer capture now depends on the \
                  mouse button alone."
             );
@@ -1577,8 +1584,9 @@ pub fn note_pump_tick() {
     let now = start.elapsed().as_millis() as u64;
     let last = LAST_MS.swap(now, Ordering::Relaxed);
     if last != u64::MAX && pump_gap_is_a_stall(now.saturating_sub(last), now) {
-        eprintln!(
-            "[cordial] input pump: the loop that delivers input did not run for {} ms; keys and \
+        tracing::warn!(
+            target: "input",
+            "input pump: the loop that delivers input did not run for {} ms; keys and \
              mouse that arrived meanwhile were queued and are being delivered now, none were dropped{}",
             now - last,
             pump_phase_note(now - last)
@@ -2120,8 +2128,9 @@ fn seed_pointer_on(canvas: (i32, i32), first: bool) -> bool {
     };
     if first {
         let at = if seen.is_some() { "" } else { " (no pointer seen yet: the window centre)" };
-        println!(
-            "[android] a game is starting: handing the engine pointer hovers at ({x:.0}, {y:.0}){at} so its \
+        tracing::debug!(
+            target: "input",
+            "a game is starting: handing the engine pointer hovers at ({x:.0}, {y:.0}){at} so its \
              input state is not left at the phone default (#29)"
         );
     }
@@ -2811,8 +2820,9 @@ fn wheel_scale() -> f32 {
         match v.to_string_lossy().trim().parse::<f32>() {
             Ok(f) if f.is_finite() && f != 0.0 => f,
             _ => {
-                eprintln!(
-                    "[cordial] CORDIAL_WHEEL_SCALE={} is not a non-zero number; using 1.0",
+                tracing::warn!(
+                    target: "input::wheel",
+                    "CORDIAL_WHEEL_SCALE={} is not a non-zero number; using 1.0",
                     v.to_string_lossy()
                 );
                 1.0

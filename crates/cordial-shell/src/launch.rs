@@ -295,12 +295,10 @@ fn pump(reader: impl std::io::Read + Send + 'static, tail: Tail, to_stderr: bool
             let Ok(line) = line else { break };
             // **A clock on every line the runtime prints.**
             //
-            // `native/liblog.cpp` stamps the Android log, but Cordial's own
-            // `[roblox]`/`[cordial]` narration -- `app ready: Startup` among it
-            // -- is scattered `println!` with no shared emitter, so there was
-            // nowhere to stamp it at the source without touching every site.
-            // This is that one place: every line the child writes passes
-            // through here on its way back out.
+            // Cordial's own lines arrive stamped (ADR-075). What does not is
+            // everything else on the child's descriptors: GTK, Mesa, a crash
+            // report, the guest path's prints. Every line the child writes
+            // passes through here on its way back out.
             //
             // It matters because all 265 log files on the development machine
             // carried no clock at all, which made "is startup getting slower"
@@ -585,7 +583,7 @@ pub fn spawn(
             Some(s)
         }
         Err(e) => {
-            println!("  shell: could not make a session directory under {} ({e}); this client will not take live settings", profile_dir.display());
+            tracing::warn!(target: "launch", "could not make a session directory under {} ({e}); this client will not take live settings", profile_dir.display());
             None
         }
     };
@@ -694,7 +692,7 @@ pub fn effective_runtime(stored: Option<&str>) -> Option<&str> {
 fn stage_client_files(app: &Path, profile_dir: &Path) -> PathBuf {
     use cordial_plugins::mac_stage;
     if std::env::var_os("CORDIAL_ROSEMARY_STAGE").is_some_and(|v| v == "0") {
-        println!("  shell: CORDIAL_ROSEMARY_STAGE=0, so FastFlags and asset overlays are not applied");
+        tracing::info!(target: "launch", "CORDIAL_ROSEMARY_STAGE=0, so FastFlags and asset overlays are not applied");
         return app.to_path_buf();
     }
     let flags = mac_stage::resolve_flags(profile_dir);
@@ -702,15 +700,15 @@ fn stage_client_files(app: &Path, profile_dir: &Path) -> PathBuf {
     match mac_stage::stage(app, profile_dir, &stage_root, &flags, &mac_stage::overlay_root()) {
         Ok(s) => {
             if s.flags > 0 || s.overlaid > 0 {
-                println!("  shell: staged {} FastFlag(s) and {} overlay file(s) for the macOS client", s.flags, s.overlaid);
+                tracing::debug!(target: "launch", "staged {} FastFlag(s) and {} overlay file(s) for the macOS client", s.flags, s.overlaid);
             }
             if s.overlay_skipped > 0 {
-                println!("  shell: {} overlay file(s) not under content/ were not applied", s.overlay_skipped);
+                tracing::warn!(target: "launch", "{} overlay file(s) not under content/ were not applied", s.overlay_skipped);
             }
             s.app
         }
         Err(e) => {
-            println!("  shell: could not stage FastFlags and overlays for the macOS client ({e}); playing the installed build without them");
+            tracing::warn!(target: "launch", "could not stage FastFlags and overlays for the macOS client ({e}); playing the installed build without them");
             app.to_path_buf()
         }
     }
@@ -751,7 +749,7 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
     let session = match cordial_shell::runtime_session::SessionDir::create(&profile_dir) {
         Ok(s) => Some(s),
         Err(e) => {
-            println!("  shell: could not make a session directory under {} ({e}); this client will not take live settings", profile_dir.display());
+            tracing::warn!(target: "launch", "could not make a session directory under {} ({e}); this client will not take live settings", profile_dir.display());
             None
         }
     };
@@ -759,8 +757,8 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
     // The profile's saved sign-in, so the macOS client starts signed in as the
     // Android one does. Only the outcome is printed, never the value.
     match cordial_shell::rosemary_login::seed(&profile_dir, &cordial_shell::rosemary_login::prefix_for(&profile_dir)) {
-        cordial_shell::rosemary_login::Seeded::Written => println!("  shell: handed the profile's saved sign-in to the macOS client"),
-        cordial_shell::rosemary_login::Seeded::Skipped(why) => println!("  shell: saved sign-in not handed to the macOS client: {why}"),
+        cordial_shell::rosemary_login::Seeded::Written => tracing::debug!(target: "launch", "handed the profile's saved sign-in to the macOS client"),
+        cordial_shell::rosemary_login::Seeded::Skipped(why) => tracing::info!(target: "launch", "saved sign-in not handed to the macOS client: {why}"),
         _ => {}
     }
 
@@ -788,7 +786,7 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
             c
         }
         None => {
-            println!("  shell: cordial-session was not found, so plugins will not run in this game");
+            tracing::warn!(target: "plugins", "cordial-session was not found, so plugins will not run in this game");
             let mut c = extras.command(&runtime);
             c.arg("--app").arg(app).arg("--profile-dir").arg(&profile_dir);
             if let Some(url) = join_url {
@@ -920,15 +918,16 @@ fn apply_layers(command: &mut Command, config: &shell_config::ShellConfig, profi
                 // switch turns on is a known overlay rather than whatever
                 // happens to be in a config file somewhere.
                 command.env("MANGOHUD_CONFIG", "fps,frametime,frame_timing=1,cpu_stats,gpu_stats");
-                println!("  shell: MangoHUD on, via {}", layer.display());
+                tracing::info!(target: "launch", "MangoHUD on, via {}", layer.display());
             }
             // Reported rather than silently dropped. A switch that is on in the
             // settings file and does nothing at launch is the same defect as a
             // stub that returns success, and the settings page can only stop
             // somebody turning it on today — not stop them uninstalling
             // MangoHUD tomorrow with the switch left where it was.
-            None => println!(
-                "  shell: MangoHUD is switched on but its Vulkan layer is not installed; \
+            None => tracing::warn!(
+                target: "launch",
+                "MangoHUD is switched on but its Vulkan layer is not installed; \
                  the overlay will not appear. {}", mangohud_install_hint()
             ),
         }
@@ -946,8 +945,9 @@ fn apply_layers(command: &mut Command, config: &shell_config::ShellConfig, profi
                     Ok(()) => {
                         command.env("ENABLE_VKBASALT", "1");
                         command.env("VKBASALT_CONFIG_FILE", config_path.as_os_str());
-                        println!(
-                            "  shell: vkBasalt on, via {} ({})",
+                        tracing::info!(
+                            target: "launch",
+                            "vkBasalt on, via {} ({})",
                             layer.display(),
                             config_path.display()
                         );
@@ -957,16 +957,18 @@ fn apply_layers(command: &mut Command, config: &shell_config::ShellConfig, profi
                     // hand it a `VKBASALT_CONFIG_FILE` that does not exist —
                     // reported here rather than found by whoever reads
                     // vkBasalt's own log next.
-                    Err(e) => println!(
-                        "  shell: vkBasalt is switched on but its config at {} could not be \
+                    Err(e) => tracing::warn!(
+                        target: "launch",
+                        "vkBasalt is switched on but its config at {} could not be \
                          written ({e}); leaving it off for this launch",
                         config_path.display()
                     ),
                 },
-                Err(e) => println!("  shell: vkBasalt is switched on but {e}; leaving it off for this launch"),
+                Err(e) => tracing::warn!(target: "launch", "vkBasalt is switched on but {e}; leaving it off for this launch"),
             },
-            None => println!(
-                "  shell: vkBasalt is switched on but its Vulkan layer is not installed; \
+            None => tracing::warn!(
+                target: "launch",
+                "vkBasalt is switched on but its Vulkan layer is not installed; \
                  no shaders will run. {}", vkbasalt_install_hint()
             ),
         }
@@ -997,7 +999,7 @@ fn apply_plugin_development(command: &mut Command, config: &shell_config::ShellC
     if !config.unpacked_plugins.is_empty() {
         let joined = config.unpacked_plugins.join(":");
         command.env("CORDIAL_UNPACKED_PLUGINS", &joined);
-        println!("shell: loading {} unpacked plugin(s)", config.unpacked_plugins.len());
+        tracing::info!(target: "plugins", "loading {} unpacked plugin(s)", config.unpacked_plugins.len());
     }
 }
 

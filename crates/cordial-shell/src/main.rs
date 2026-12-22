@@ -303,7 +303,7 @@ fn main() -> libadwaita::glib::ExitCode {
             let links = match cli::parse(&arguments) {
                 Ok(parsed) => parsed.links,
                 Err(message) => {
-                    println!("  shell: ignoring the command line: {message}");
+                    tracing::warn!(target: "cordial", "ignoring the command line: {message}");
                     Vec::new()
                 }
             };
@@ -356,7 +356,7 @@ fn main() -> libadwaita::glib::ExitCode {
                 return libadwaita::glib::ControlFlow::Continue;
             }
             let stopped = launch::stop_clients();
-            println!("  shell: terminated by a signal; asked {stopped} client(s) to stop, quitting");
+            tracing::info!(target: "cordial", "terminated by a signal; asked {stopped} client(s) to stop, quitting");
             app.quit();
             libadwaita::glib::ControlFlow::Break
         });
@@ -381,7 +381,7 @@ fn queue(shell: &Rc<RefCell<Option<window::Shell>>>, raw: &str) {
     match deep_link::accept(raw) {
         Ok(url) => match shell.borrow().as_ref() {
             Some(shell) => {
-                println!("  shell: received Roblox link");
+                tracing::debug!(target: "deeplink", "received Roblox link");
                 // A game started from the command line has no picker to fall
                 // back to, so the browser account routing that might need one
                 // is skipped: the profile was named.
@@ -395,13 +395,13 @@ fn queue(shell: &Rc<RefCell<Option<window::Shell>>>, raw: &str) {
             // unreachable rather than merely unlikely — and said out loud,
             // because a link silently going nowhere is the failure this whole
             // path exists to avoid.
-            None => println!("  shell: no window to receive Roblox link"),
+            None => tracing::warn!(target: "deeplink", "no window to receive Roblox link"),
         },
         // Reported rather than swallowed: somebody whose browser opens Cordial
         // and appears to do nothing has no other way to find out that the link
         // was refused, or why.
         Err(why) => {
-            println!("  shell: ignoring {why}");
+            tracing::warn!(target: "deeplink", "ignoring {why}");
             if let Some(shell) = shell.borrow().as_ref() {
                 shell.present();
             }
@@ -439,7 +439,7 @@ fn start(app: &libadwaita::Application, shell: &Rc<RefCell<Option<window::Shell>
     migrated.print();
     if migrated.config_changed() {
         if let Err(e) = shell_config::save(&config_path, &config.borrow()) {
-            eprintln!("shell: could not save {}: {e}", config_path.display());
+            tracing::warn!(target: "settings", "could not save {}: {e}", config_path.display());
         }
     }
 
@@ -462,8 +462,9 @@ fn start(app: &libadwaita::Application, shell: &Rc<RefCell<Option<window::Shell>
                 // one too, and under gamescope there is no sign-in to recover
                 // with (docs/partydeck.md), so the console is told.
                 if !cordial_shell::profile::list().iter().any(|p| p == profile) {
-                    eprintln!(
-                        "cordial: profile {profile:?} does not exist yet, so it starts signed out"
+                    tracing::warn!(
+                        target: "profile",
+                        "profile {profile:?} does not exist yet, so it starts signed out"
                     );
                 }
             }

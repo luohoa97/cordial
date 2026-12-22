@@ -31,8 +31,8 @@
 //!
 //! ## Where it goes
 //!
-//! Both stdout and a file beside the engine's own logs, because the two get read
-//! in different situations: stdout when somebody is running the client from a
+//! Both the log and a file beside the engine's own logs, because the two get read
+//! in different situations: the log when somebody is running the client from a
 //! terminal, the file when they launched from the shell and are attaching
 //! something to an issue afterwards. The file is overwritten each run — it
 //! describes the run that just ended, and a growing file nobody trims is a file
@@ -230,12 +230,14 @@ fn render_from(seen: &BTreeMap<(Kind, String), u64>) -> String {
 /// Print the report and write it beside the engine's logs.
 pub fn report() {
     let text = render();
-    print!("\n{text}");
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        tracing::info!(target: "report", "{line}");
+    }
     let path = report_path();
     match std::fs::write(&path, &text) {
-        Ok(()) => println!("[unimplemented] also written to {}", path.display()),
-        // Not worth failing a shutdown over, and the report is on stdout anyway.
-        Err(e) => println!("[unimplemented] could not write {}: {e}", path.display()),
+        Ok(()) => tracing::debug!(target: "report", "also written to {}", path.display()),
+        // Not worth failing a shutdown over, and the report is in the log anyway.
+        Err(e) => tracing::warn!(target: "report", "could not write {}: {e}", path.display()),
     }
 }
 

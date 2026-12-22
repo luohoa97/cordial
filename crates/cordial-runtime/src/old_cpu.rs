@@ -45,7 +45,7 @@ pub fn install() -> Result<(), String> {
         return Err(format!("could not handle SIGILL: {}", std::io::Error::last_os_error()));
     }
     EMULATING.store(true, Ordering::Relaxed);
-    println!("cpu: no SSE4.2 or POPCNT here, so Cordial emulates them for the engine; expect it to be slower");
+    tracing::info!(target: "startup", "no SSE4.2 or POPCNT here, so Cordial emulates them for the engine; expect it to be slower");
     Ok(())
 }
 

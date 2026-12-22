@@ -273,12 +273,12 @@ pub fn close_current() -> bool {
         Some(dialog) => {
             let accepted = dialog.close();
             if !accepted {
-                eprintln!("[webview] close_current: the open dialog did not accept the close request");
+                tracing::warn!(target: "webview", "close_current: the open dialog did not accept the close request");
             }
             accepted
         }
         None => {
-            eprintln!("[webview] close_current: no web window is currently open");
+            tracing::debug!(target: "webview", "close_current: no web window is currently open");
             false
         }
     }
@@ -362,8 +362,9 @@ fn forward_script_message(
     // logged, never the value -- a JS type says nothing about what the page
     // and the engine were mid-conversation about.
     let Some(command) = command.filter(|command| !command.is_empty()) else {
-        eprintln!(
-            "[webview] rejected a malformed {} bridge command (arrived as {})",
+        tracing::warn!(
+            target: "webview",
+            "rejected a malformed {} bridge command (arrived as {})",
             handler.name(),
             describe_value_shape(value),
         );
@@ -373,7 +374,7 @@ fn forward_script_message(
     let current_uri = view.uri().map(|u| u.to_string()).unwrap_or_default();
     let verdict = webview_policy::evaluate(&current_uri);
     if let Err(reason) = webview_policy::bridge_message_acceptable(&verdict, command.len()) {
-        eprintln!("[webview] rejected a bridge message (host {}): {reason}", verdict.host);
+        tracing::warn!(target: "webview", "rejected a bridge message (host {}): {reason}", verdict.host);
         return;
     }
     // Named, not quoted: the module and function the page called, and the
@@ -383,12 +384,13 @@ fn forward_script_message(
     // (#83), and the difference is the whole diagnosis.
     let described = webview_policy::describe_command(&command)
         .unwrap_or_else(|| "(not a hybrid command)".into());
-    eprintln!("[webview] bridge command {described} ({} bytes, via {})", command.len(), handler.name());
+    tracing::debug!(target: "webview", "bridge command {described} ({} bytes, via {})", command.len(), handler.name());
     report(|r| bump(&mut r.bridge, described));
     match BRIDGE_SINK.get() {
         Some(sink) => sink(&command),
-        None => eprintln!(
-            "[webview] a bridge message passed policy (host {}, {} bytes), but no sink is \
+        None => tracing::warn!(
+            target: "webview",
+            "a bridge message passed policy (host {}, {} bytes), but no sink is \
              installed to forward it -- see set_bridge_sink's doc",
             verdict.host,
             command.len()
@@ -415,15 +417,15 @@ fn acknowledge_captcha_event(view: &webkit6::WebView, command: &str) {
     };
     let name = event.kind.name();
     let Some(script) = webview_captcha::callback_script(&event.callback_id) else {
-        eprintln!("[webview] {name} arrived with no callback id; there is nothing to answer");
+        tracing::warn!(target: "webview", "{name} arrived with no callback id; there is nothing to answer");
         return;
     };
     let kind = event.kind;
     view.evaluate_javascript(&script, None, None, gtk4::gio::Cancellable::NONE, move |result| {
         let answered = matches!(&result, Ok(value) if value.is_boolean() && value.to_boolean());
         match &result {
-            Ok(_) => eprintln!("[webview] {name} answered: {answered}"),
-            Err(e) => eprintln!("[webview] {name} could not be answered: {e}"),
+            Ok(_) => tracing::debug!(target: "webview", "{name} answered: {answered}"),
+            Err(e) => tracing::warn!(target: "webview", "{name} could not be answered: {e}"),
         }
         if answered && kind == webview_captcha::CaptchaEventKind::Success {
             close_current();
@@ -437,7 +439,7 @@ fn acknowledge_captcha_event(view: &webkit6::WebView, command: &str) {
 /// seeing rather than one that resolves itself silently.
 pub fn set_bridge_sink(f: impl Fn(&str) + Send + Sync + 'static) {
     if BRIDGE_SINK.set(std::sync::Arc::new(f)).is_err() {
-        eprintln!("[webview] set_bridge_sink called twice; keeping the first sink installed");
+        tracing::warn!(target: "webview", "set_bridge_sink called twice; keeping the first sink installed");
     }
 }
 
@@ -502,8 +504,9 @@ pub struct WindowRequest {
 pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) -> Option<adw::Dialog> {
     let policy = webview_policy::evaluate(&request.url);
     if !policy.allowed {
-        eprintln!(
-            "[webview] refused to open {} (scheme {}, host {})",
+        tracing::warn!(
+            target: "webview",
+            "refused to open {} (scheme {}, host {})",
             if request.url.len() > 120 { "a very long address" } else { &request.url },
             policy.scheme,
             policy.host,
@@ -533,7 +536,7 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
             // whether the session made it into the view, never what it was.
             cookie_manager.add_cookie(&cookie, gtk4::gio::Cancellable::NONE, |result| {
                 if let Err(e) = result {
-                    eprintln!("[webview] could not seed the session cookie: {e}");
+                    tracing::warn!(target: "webview", "could not seed the session cookie: {e}");
                 }
             });
         }
@@ -545,7 +548,7 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
         cookie.set_secure(true);
         cookies.add_cookie(&cookie, gtk4::gio::Cancellable::NONE, |result| {
             if let Err(e) = result {
-                eprintln!("[webview] could not set the page theme: {e}");
+                tracing::warn!(target: "webview", "could not set the page theme: {e}");
             }
         });
     }
@@ -656,11 +659,12 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
             const ASK: &str = "(window.Roblox && Roblox.Hybrid && Roblox.Hybrid.Bridge) \
                 ? String(Roblox.Hybrid.Bridge.isNative) : 'no Roblox.Hybrid.Bridge on this page'";
             view.evaluate_javascript(ASK, None, None, gtk4::gio::Cancellable::NONE, |r| match r {
-                Ok(value) => eprintln!(
-                    "[webview] the page's hybrid bridge is native: {}",
+                Ok(value) => tracing::debug!(
+                    target: "webview",
+                    "the page's hybrid bridge is native: {}",
                     value.to_str()
                 ),
-                Err(e) => eprintln!("[webview] could not ask the page whether its bridge is native: {e}"),
+                Err(e) => tracing::warn!(target: "webview", "could not ask the page whether its bridge is native: {e}"),
             });
         });
     });
@@ -708,17 +712,18 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
                     Ok(value) => {
                         let answer = value.to_str();
                         if answer.starts_with("undefined") {
-                            eprintln!(
-                                "[webview] this WebKitGTK build has no WebAuthn \
+                            tracing::info!(
+                                target: "webview",
+                                "this WebKitGTK build has no WebAuthn \
                                  (PublicKeyCredential/navigator.credentials/isSecureContext = \
                                  {answer}) -- a passkey sign-in cannot complete in this window; \
                                  see docs/analysis/webview-surface.md section 9"
                             );
                         } else {
-                            eprintln!("[webview] WebAuthn is present in this build ({answer})");
+                            tracing::debug!(target: "webview", "WebAuthn is present in this build ({answer})");
                         }
                     }
-                    Err(e) => eprintln!("[webview] could not ask the page about WebAuthn: {e}"),
+                    Err(e) => tracing::warn!(target: "webview", "could not ask the page about WebAuthn: {e}"),
                 }
             });
 
@@ -774,12 +779,13 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
                         None,
                         gtk4::gio::Cancellable::NONE,
                         |r| match r {
-                            Ok(value) => eprintln!(
-                                "[webview] bridge self-test: {} (a `forwarded a bridge message` \
+                            Ok(value) => tracing::info!(
+                                target: "webview",
+                                "bridge self-test: {} (a `forwarded a bridge message` \
                                  line below is the round trip; its absence is the finding)",
                                 value.to_str()
                             ),
-                            Err(e) => eprintln!("[webview] bridge self-test could not run: {e}"),
+                            Err(e) => tracing::warn!(target: "webview", "bridge self-test could not run: {e}"),
                         },
                     );
                 };
@@ -859,18 +865,20 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
                         move |r| {
                             let found = matches!(&r, Ok(value) if value.to_str().starts_with("clicked"));
                             match &r {
-                                Ok(value) => eprintln!(
-                                    "[webview] click probe (CORDIAL_WEBVIEW_CLICK_PROBE=1): {}",
+                                Ok(value) => tracing::info!(
+                                    target: "webview",
+                                    "click probe (CORDIAL_WEBVIEW_CLICK_PROBE=1): {}",
                                     value.to_str()
                                 ),
-                                Err(e) => eprintln!("[webview] click probe could not run: {e}"),
+                                Err(e) => tracing::warn!(target: "webview", "click probe could not run: {e}"),
                             }
                             if found || r.is_err() {
                                 return;
                             }
                             if attempts_left == 0 {
-                                eprintln!(
-                                    "[webview] click probe: giving up after 5 attempts over ~7.5s"
+                                tracing::warn!(
+                                    target: "webview",
+                                    "click probe: giving up after 5 attempts over ~7.5s"
                                 );
                                 return;
                             }
@@ -1443,24 +1451,24 @@ fn press_probe_script() -> String {
 fn register_bridge(user_content: &webkit6::UserContentManager) {
     for handler in [BRIDGE_EXECUTE_ROBLOX, BRIDGE_ROBLOX_WK_HYBRID] {
         if !user_content.register_script_message_handler(handler, None) {
-            eprintln!("[webview] could not register the {handler} bridge handler");
+            tracing::warn!(target: "webview", "could not register the {handler} bridge handler");
         }
     }
     // Registered only under the probe switch: a handler nothing ever asks for
     // is harmless to leave registered, but there is no reason to hand a page
     // an extra name to enumerate when [`bridge_probe_enabled`] is off.
     if bridge_probe_enabled() && !user_content.register_script_message_handler(BRIDGE_PROBE, None) {
-        eprintln!("[webview] could not register the {BRIDGE_PROBE} diagnostic handler");
+        tracing::warn!(target: "webview", "could not register the {BRIDGE_PROBE} diagnostic handler");
     }
     if press_probe_enabled() && !user_content.register_script_message_handler(PRESS_PROBE, None) {
-        eprintln!("[webview] could not register the {PRESS_PROBE} diagnostic handler");
+        tracing::warn!(target: "webview", "could not register the {PRESS_PROBE} diagnostic handler");
     }
     // Independent of `bridge_probe_enabled()` -- see [`hybrid_launch_enabled`]'s
     // own doc for why the fix's own status reporting cannot depend on the
     // diagnostic probe being on.
     if hybrid_launch_enabled() && !user_content.register_script_message_handler(HYBRID_LAUNCH_LOG, None)
     {
-        eprintln!("[webview] could not register the {HYBRID_LAUNCH_LOG} handler");
+        tracing::warn!(target: "webview", "could not register the {HYBRID_LAUNCH_LOG} handler");
     }
 
     // **`TopFrame` is load-bearing, not a leftover.** It pairs with the origin
@@ -1515,8 +1523,9 @@ fn register_bridge(user_content: &webkit6::UserContentManager) {
     // plus the origin attribution this API does not obviously offer -- not
     // this switch left on.
     let frames = if std::env::var_os("CORDIAL_WEBVIEW_BRIDGE_ALL_FRAMES").is_some() {
-        eprintln!(
-            "[webview] CORDIAL_WEBVIEW_BRIDGE_ALL_FRAMES=1: injecting the bridge shim into every \
+        tracing::info!(
+            target: "webview",
+            "CORDIAL_WEBVIEW_BRIDGE_ALL_FRAMES=1: injecting the bridge shim into every \
              frame, diagnostic-only -- see register_bridge's doc before treating this as a fix"
         );
         webkit6::UserContentInjectedFrames::AllFrames
@@ -1577,8 +1586,8 @@ fn wire_bridge_messages(user_content: &webkit6::UserContentManager, view: &webki
                 .flatten()
                 .and_then(|bytes| std::str::from_utf8(bytes.as_ref()).ok().map(str::to_owned));
             match text {
-                Some(text) => println!("[webview] bridge probe (CORDIAL_WEBVIEW_BRIDGE_PROBE=1): {text}"),
-                None => eprintln!("[webview] bridge probe message arrived in an unexpected shape"),
+                Some(text) => tracing::info!(target: "webview", "bridge probe (CORDIAL_WEBVIEW_BRIDGE_PROBE=1): {text}"),
+                None => tracing::warn!(target: "webview", "bridge probe message arrived in an unexpected shape"),
             }
         });
     }
@@ -1592,8 +1601,8 @@ fn wire_bridge_messages(user_content: &webkit6::UserContentManager, view: &webki
                 .flatten()
                 .and_then(|bytes| std::str::from_utf8(bytes.as_ref()).ok().map(str::to_owned));
             match text {
-                Some(text) => println!("[webview] press probe (CORDIAL_WEBVIEW_PRESS_PROBE=1): {text}"),
-                None => eprintln!("[webview] press probe message arrived in an unexpected shape"),
+                Some(text) => tracing::info!(target: "webview", "press probe (CORDIAL_WEBVIEW_PRESS_PROBE=1): {text}"),
+                None => tracing::warn!(target: "webview", "press probe message arrived in an unexpected shape"),
             }
         });
     }
@@ -1608,8 +1617,8 @@ fn wire_bridge_messages(user_content: &webkit6::UserContentManager, view: &webki
                 .flatten()
                 .and_then(|bytes| std::str::from_utf8(bytes.as_ref()).ok().map(str::to_owned));
             match text {
-                Some(text) => println!("[webview] hybrid launch: {text}"),
-                None => eprintln!("[webview] hybrid launch status message arrived in an unexpected shape"),
+                Some(text) => tracing::debug!(target: "webview", "hybrid launch: {text}"),
+                None => tracing::warn!(target: "webview", "hybrid launch status message arrived in an unexpected shape"),
             }
         });
     }
@@ -1735,8 +1744,9 @@ fn install_window_report(view: &webkit6::WebView) {
             .and_then(|n| n.renderer())
             .map(|r| r.type_().name().to_string())
             .unwrap_or_else(|| "unknown".into());
-        eprintln!(
-            "[webview] environment: WebKitGTK {}.{}.{}, display GPU {}, GTK renderer {renderer}, {}",
+        tracing::info!(
+            target: "webview",
+            "environment: WebKitGTK {}.{}.{}, display GPU {}, GTK renderer {renderer}, {}",
             webkit6::functions::major_version(),
             webkit6::functions::minor_version(),
             webkit6::functions::micro_version(),
@@ -1771,14 +1781,14 @@ fn install_window_report(view: &webkit6::WebView) {
     view.add_controller(presses);
 
     view.connect_web_process_terminated(|_, reason| {
-        eprintln!("[webview] the web process ended: {reason:?}");
+        tracing::warn!(target: "webview", "the web process ended: {reason:?}");
         report(|r| r.ended = Some(format!("{reason:?}")));
     });
     view.connect_is_web_process_responsive_notify(|v| {
         if v.is_web_process_responsive() {
-            eprintln!("[webview] the web process is responding again");
+            tracing::info!(target: "webview", "the web process is responding again");
         } else {
-            eprintln!("[webview] the web process stopped responding");
+            tracing::warn!(target: "webview", "the web process stopped responding");
             report(|r| r.unresponsive += 1);
         }
     });
@@ -1804,7 +1814,7 @@ fn install_window_report(view: &webkit6::WebView) {
                 }
                 report(|rep| bump(&mut rep.hosts, host.clone()));
                 if !(200..400).contains(&status) {
-                    eprintln!("[webview] request answered {status}: {place}");
+                    tracing::info!(target: "webview", "request answered {status}: {place}");
                     report(|rep| bump(&mut rep.refused, format!("{status} {place}")));
                 }
             }
@@ -1814,7 +1824,7 @@ fn install_window_report(view: &webkit6::WebView) {
             if err.matches(webkit6::NetworkError::Cancelled) {
                 return;
             }
-            eprintln!("[webview] request failed: {place}: {err}");
+            tracing::info!(target: "webview", "request failed: {place}: {err}");
             report(|rep| bump(&mut rep.refused, format!("failed {place}")));
         });
     });
@@ -1831,8 +1841,9 @@ fn finish_window_report() {
         (None, 0) => "responsive throughout".into(),
         (None, n) => format!("stopped responding {n} time(s)"),
     };
-    eprintln!(
-        "[webview] window summary: open {open_s} s; presses reaching the view {} (released {}, \
+    tracing::info!(
+        target: "webview",
+        "window summary: open {open_s} s; presses reaching the view {} (released {}, \
          longest hold {:.1} s); bridge: {}; refused: {}; blocked navigations {}; web process {}; \
          hosts: {}",
         r.presses,
@@ -1886,8 +1897,9 @@ fn install_navigation_policy(view: &webkit6::WebView) {
                     .map(|u| u.to_string())
                     .unwrap_or_default();
                 let status = resp.response().map(|r| r.status_code());
-                println!(
-                    "[webview] nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): decide-policy Response \
+                tracing::info!(
+                    target: "webview",
+                    "nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): decide-policy Response \
                      uri={uri} status={status:?}"
                 );
             }
@@ -1919,8 +1931,9 @@ fn install_navigation_policy(view: &webkit6::WebView) {
             // logging all of them unconditionally would just be noise on
             // every ordinary page load.
             if nav_probe_enabled() {
-                println!(
-                    "[webview] nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): decide-policy {kind:?} \
+                tracing::info!(
+                    target: "webview",
+                    "nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): decide-policy {kind:?} \
                      ALLOWED uri={uri}"
                 );
             }
@@ -1938,8 +1951,9 @@ fn install_navigation_policy(view: &webkit6::WebView) {
             // `loggable_path` drops the query and fragment and masks
             // identifiers, so this carries no ticket.
             report(|r| r.blocked += 1);
-            eprintln!(
-                "[webview] blocked {what} to scheme {} host {} path {}",
+            tracing::warn!(
+                target: "webview",
+                "blocked {what} to scheme {} host {} path {}",
                 verdict.scheme,
                 verdict.host,
                 webview_policy::loggable_path(&uri)
@@ -2008,14 +2022,16 @@ fn install_nav_probe(view: &webkit6::WebView) {
             use glib::translate::ToGlibPtr;
             let same = ToGlibPtr::<*mut webkit6::ffi::WebKitWebContext>::to_glib_none(&a).0
                 == ToGlibPtr::<*mut webkit6::ffi::WebKitWebContext>::to_glib_none(&b).0;
-            println!(
-                "[webview] nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): this view's WebContext is \
+            tracing::info!(
+                target: "webview",
+                "nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): this view's WebContext is \
                  {} the default one the scheme handlers are registered on",
                 if same { "the same as" } else { "DIFFERENT FROM" }
             );
         }
-        (view_ctx, default_ctx) => println!(
-            "[webview] nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): WebContext check inconclusive \
+        (view_ctx, default_ctx) => tracing::info!(
+            target: "webview",
+            "nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): WebContext check inconclusive \
              (view has one: {}, default exists: {})",
             view_ctx.is_some(),
             default_ctx.is_some()
@@ -2023,8 +2039,9 @@ fn install_nav_probe(view: &webkit6::WebView) {
     }
     view.connect_load_changed(|v, event| {
         let uri = v.uri().map(|u| u.to_string()).unwrap_or_default();
-        println!(
-            "[webview] nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): load-changed {event:?} uri={uri}"
+        tracing::info!(
+            target: "webview",
+            "nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): load-changed {event:?} uri={uri}"
         );
     });
     // One subresource can fire many of these (a redirect chain, a retried
@@ -2036,22 +2053,25 @@ fn install_nav_probe(view: &webkit6::WebView) {
     // this file needed to see.
     view.connect_resource_load_started(|_v, resource, request| {
         let uri = request.uri().map(|u| u.to_string()).unwrap_or_default();
-        println!(
-            "[webview] nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): resource-load-started uri={uri}"
+        tracing::info!(
+            target: "webview",
+            "nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): resource-load-started uri={uri}"
         );
         resource.connect_finished({
             let uri = uri.clone();
             move |r| {
                 let status = r.response().map(|resp| resp.status_code());
-                println!(
-                    "[webview] nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): resource finished \
+                tracing::info!(
+                    target: "webview",
+                    "nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): resource finished \
                      uri={uri} status={status:?}"
                 );
             }
         });
         resource.connect_failed(move |_r, err| {
-            println!(
-                "[webview] nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): resource FAILED uri={uri} \
+            tracing::info!(
+                target: "webview",
+                "nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): resource FAILED uri={uri} \
                  error={err}"
             );
         });
@@ -2095,8 +2115,9 @@ fn install_scheme_probe() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         let Some(ctx) = webkit6::WebContext::default() else {
-            eprintln!(
-                "[webview] nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): no default WebContext, \
+            tracing::warn!(
+                target: "webview",
+                "nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): no default WebContext, \
                  cannot register roblox/roblox-player scheme handlers"
             );
             return;
@@ -2104,8 +2125,9 @@ fn install_scheme_probe() {
         for scheme in ["roblox", "roblox-player"] {
             ctx.register_uri_scheme(scheme, |request| {
                 let uri = request.uri().map(|u| u.to_string()).unwrap_or_default();
-                println!(
-                    "[webview] nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): scheme request uri={uri}"
+                tracing::info!(
+                    target: "webview",
+                    "nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): scheme request uri={uri}"
                 );
                 let mut err = glib::Error::new(
                     gtk4::gio::IOErrorEnum::Failed,
@@ -2114,8 +2136,9 @@ fn install_scheme_probe() {
                 request.finish_error(&mut err);
             });
         }
-        println!(
-            "[webview] nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): registered scheme handlers for \
+        tracing::info!(
+            target: "webview",
+            "nav probe (CORDIAL_WEBVIEW_NAV_PROBE=1): registered scheme handlers for \
              roblox, roblox-player"
         );
     });
@@ -2164,8 +2187,9 @@ fn install_popup_handling(view: &webkit6::WebView, chrome_parent: gtk4::Widget, 
             .map(|u| u.to_string())
             .unwrap_or_default();
         let verdict = webview_policy::evaluate(&uri);
-        eprintln!(
-            "[webview] the page asked to open a new window (host {}, scheme {}); {}",
+        tracing::info!(
+            target: "webview",
+            "the page asked to open a new window (host {}, scheme {}); {}",
             verdict.host,
             verdict.scheme,
             if verdict.allowed { "creating one" } else { "refusing" },

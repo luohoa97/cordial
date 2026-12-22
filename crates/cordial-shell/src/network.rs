@@ -208,7 +208,7 @@ pub fn load(profile_dir: &Path) -> NetworkConfig {
     match serde_json::from_str(&text) {
         Ok(config) => config,
         Err(e) => {
-            println!("  network: {} is not usable ({e}); treating as no requirement", path.display());
+            tracing::warn!(target: "settings", "{} is not usable ({e}); treating as no requirement", path.display());
             NetworkConfig::default()
         }
     }

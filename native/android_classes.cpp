@@ -948,7 +948,7 @@ public:
     /// `NativeHelper::onGameLoaded` in `init_params.cpp` for why the pair is
     /// being answered and what is not yet established about it.
     static void gameLoadedCallback(ENV*, Class*, jlong place_id) {
-        fprintf(stderr, "[roblox] gameLoadedCallback: place %lld\n",
+        cordial_logf(CORDIAL_LOG_INFO, "roblox", "gameLoadedCallback: place %lld",
                 static_cast<long long>(place_id));
         // Recorded, not only printed, so the join watchdog in `looper::pump`
         // has something to wait for. A join Cordial started and the engine
@@ -1032,14 +1032,14 @@ public:
                                                 std::shared_ptr<String>) {}
 
     static void exitGameWithError(ENV*, Class*, jint code) {
-        fprintf(stderr, "[roblox] exitGameWithError(%d)\n", code);
+        cordial_logf(CORDIAL_LOG_WARN, "roblox", "exitGameWithError(%d)", code);
     }
     static void gameDidLeave(ENV*, Class*) {
         // Spec §9a called this `onLeave` in the plugin event schema, and hung
         // "close when you leave an experience" off it. Neither was built: there
         // is no such core event, and nothing subscribes. This is still the right
         // place for both, which is why the note stays.
-        fprintf(stderr, "[roblox] gameDidLeave\n");
+        cordial_logf(CORDIAL_LOG_INFO, "roblox", "gameDidLeave");
         // On Android this reaches `ExperienceSession`, whose ending gives the
         // app half its surface back. Under --app-bridge `game_launch::tick`
         // plays that part, from the looper, when it sees this flag.
@@ -1139,8 +1139,8 @@ public:
     /// which logs the same two arguments as `openWebView_`.
     static void openNativeOverlay(ENV*, Class*, std::shared_ptr<String> url,
                                   std::shared_ptr<String> title) {
-        fprintf(stderr,
-                "[roblox] web view requested, and Cordial has none: %s (title: %s)\n",
+        cordial_logf(CORDIAL_LOG_WARN, "webview",
+                "web view requested, and Cordial has none: %s (title: %s)",
                 url ? url_without_query(*url).c_str() : "(null)",
                 title ? title->c_str() : "");
     }
@@ -1174,18 +1174,18 @@ public:
     /// can run exactly this path without a JNI call to carry the arguments.
     static void dispatchAppBridge(const std::string& kind, const std::string& payload) {
         if (kind == "OPEN_CAPTCHA_VIEW") {
-            fprintf(stderr, "[roblox] app bridge: OPEN_CAPTCHA_VIEW <payload elided, %zu bytes>\n",
+            cordial_logf(CORDIAL_LOG_INFO, "roblox", "app bridge: OPEN_CAPTCHA_VIEW <payload elided, %zu bytes>",
                     payload.size());
             if (auto* sink = g_app_bridge_sink.load(std::memory_order_acquire)) {
                 sink(kind.c_str(), payload.c_str());
             } else {
-                fprintf(stderr,
-                        "[roblox] app bridge: nothing is listening for OPEN_CAPTCHA_VIEW, so the "
-                        "security check cannot be shown\n");
+                cordial_logf(CORDIAL_LOG_WARN, "roblox",
+                        "app bridge: nothing is listening for OPEN_CAPTCHA_VIEW, so the "
+                        "security check cannot be shown");
             }
             return;
         }
-        fprintf(stderr, "[roblox] app bridge: %s %s\n", kind.c_str(), payload.c_str());
+        cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "app bridge: %s %s", kind.c_str(), payload.c_str());
     }
 
     /// The one notification Cordial acts on rather than only prints.
@@ -1226,7 +1226,7 @@ public:
             // The payload is a username, a display name and a user id — a real
             // person — so its size is reported and its content is not. This
             // used to be printed whole, which is the leak this line replaces.
-            fprintf(stderr, "[roblox] datamodel notification: %s <identity elided, %zu bytes>\n",
+            cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "datamodel notification: %s <identity elided, %zu bytes>",
                     kind.c_str(), payload.size());
             if (auto* sink = g_identity_login_sink.load(std::memory_order_acquire)) {
                 sink(payload.c_str());
@@ -1234,13 +1234,13 @@ public:
             return;
         }
         if (logout) {
-            fprintf(stderr, "[roblox] datamodel notification: %s\n", kind.c_str());
+            cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "datamodel notification: %s", kind.c_str());
             if (auto* sink = g_identity_logout_sink.load(std::memory_order_acquire)) {
                 sink();
             }
             return;
         }
-        fprintf(stderr, "[roblox] datamodel notification: %s %s\n",
+        cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "datamodel notification: %s %s",
                 type ? type->c_str() : "(null)", payload.c_str());
 
         if (kind == "APP_READY") {
@@ -1268,9 +1268,9 @@ public:
     /// engine one thing and Roblox's servers another the moment one does. The
     /// engine carries on with the agent `InitParams.userAgent` already gave it.
     static void getWebViewUserAgent(ENV*, Class*) {
-        fprintf(stderr,
-                "[roblox] web view user agent requested; unanswered, because "
-                "there is no web view to ask (see docs/analysis/webview-surface.md)\n");
+        cordial_logf(CORDIAL_LOG_INFO, "webview",
+                "web view user agent requested; unanswered, because "
+                "there is no web view to ask (see docs/analysis/webview-surface.md)");
     }
 
     static void Register(ENV* env) {
@@ -2235,7 +2235,7 @@ extern "C" void cordial_register_android_classes(void* env_ptr) {
     cordial::register_platform_classes(env);
     cordial::register_battery_classes(env);
     if (getenv("CORDIAL_JNI_TRACE")) {
-        fprintf(stderr, "[classes] Cordial's Java side registered\n");
+        cordial_logf(CORDIAL_LOG_INFO, "jni", "Cordial's Java side registered");
     }
 }
 

@@ -16,7 +16,8 @@ latter always decorates itself. "Offers" means the compositor advertises
 plain window, which is how the compositor's default mode shows. GTK 4.24 binds
 that protocol and not `zxdg_decoration_manager_v1`, so a compositor with only the
 latter keeps Cordial's bar. So does one that drops the KDE protocol, which is
-deprecated. Elsewhere nothing changes.
+deprecated. So does Hyprland, which offers and then draws nothing (amended
+2026-12-21, below). Elsewhere nothing changes.
 
 | Title bar setting | Compositor draws the bar | It does not |
 |---|---|---|
@@ -32,7 +33,8 @@ deprecated. Elsewhere nothing changes.
 Nested `kwin_wayland --virtual` 6.8.4, GTK 4.24.2, libadwaita 1.10.0, signed
 out, Roblox 2.749.0.1427, one binary for both arms.
 
-- KWin's Breeze bar is 28 px. Cordial's is 46 px, and 40 px on Compact.
+- KWin's Breeze bar is 28 px. Cordial's is 46 px, and was 40 px on Compact (30 since
+  2026-12-21).
 - Default, Hidden, Default, fullscreen and back, live in one window: KWin's bar
   goes and returns each time.
   With the control set the same test fails at its first assertion.
@@ -69,12 +71,10 @@ Asking only whether it was offered gave the game GTK's bar there, which the
 Title bar setting cannot reach. Asking GTK gives Cordial's bar, and labwc's when
 it is set to draw one (`the_game_window_never_gets_gtks_own_bar`).
 
-So the change is not limited to KWin. sway stops drawing two bars, and Hyprland
-shows the game as it shows other windows.
+So the change is not limited to KWin: sway stops drawing two bars.
 
 ## What it costs
 
-- **Hyprland has no title bar, so Default there has no close button.**
 - **sway keeps its bar on a tiled window set to Hidden.** It did before this
   change too. On a floating window Hidden removes it (29 px).
 - **A web page is a separate window.** An `AdwDialog` floats inside an
@@ -86,6 +86,34 @@ shows the game as it shows other windows.
   widened a decorated plain window and an `adw::Window` by 80, and an
   undecorated plain window by 0. So a game that starts Hidden is still an
   `adw::Window`, and shows Cordial's bar if switched back.
+
+## Hyprland keeps Cordial's bar (2026-12-21)
+
+This first left Hyprland with no bar, on the grounds that other windows there
+have none, and 0.36.2 shipped that way. It was wrong. Default, Compact and Hidden
+all came out the same, so there was no close button and no setting that gave one
+back, only an environment variable. Hidden already serves whoever wants no bar.
+
+Hyprland is recognised by `hyprland_toplevel_export_manager_v1`, not by its
+environment variables, which a compositor nested inside it inherits. The
+Hyprland rows measured above are of the old behaviour.
+
+Nested Hyprland 0.57.2 and 0.56.2, `hyprland_gets_cordials_bar`: fails without
+this 3 of 3 on each, passes with it 3 of 3, with a 46 px bar and a close button.
+Live, Hidden gives 0 px, Compact 30 and Default 46 again. KWin still draws its
+own. The bar puts the canvas 46 px lower, which the pointer lock has to allow
+for. `tools/hyprland-drag-e2e.py` in a signed-out client passed on 0.57.2, once
+with each bar. On 0.56.2 it fails about as often with the bar as without: 3 of 5
+runs of this and 3 of 5 of 0.36.2, always from one of five quick right clicks
+losing its release. That is an older fault, and its cause is not known.
+
+Compact went from 40 px to 30 in the same change, so that whoever wants the
+buttons and not the height has that choice. Default stays at the platform's size:
+a short bar for everybody was tried and put back (f3431d2).
+
+A compositor that offers, draws nothing and is not Hyprland still gets no bar.
+Nothing in the protocol tells the two apart. `CORDIAL_SERVER_DECORATIONS=off` is
+the way out there.
 
 ## ADR-056's uncovered row
 

@@ -319,8 +319,9 @@ fn adopt_handed_lock(dir: &Path) -> Option<File> {
         // answer. Taking our own lock is the honest response: if the shell's
         // descriptor really did hold this profile we will be refused by it and
         // say so, rather than proceeding on a claim we cannot see.
-        println!(
-            "  profiles: {HANDED_LOCK}={raw} does not name {}; taking this profile's lock instead",
+        tracing::warn!(
+            target: "profile",
+            "{HANDED_LOCK}={raw} does not name {}; taking this profile's lock instead",
             expected.display()
         );
         return None;
@@ -333,8 +334,9 @@ fn adopt_handed_lock(dir: &Path) -> Option<File> {
         // Only reachable if the descriptor exists but the lock on it does not,
         // which the shell's own path cannot produce. Reported rather than
         // assumed away, and again the fallback re-asks the kernel.
-        println!(
-            "  profiles: the descriptor this client was handed does not hold {}; taking the lock",
+        tracing::warn!(
+            target: "profile",
+            "the descriptor this client was handed does not hold {}; taking the lock",
             expected.display()
         );
         return None;
@@ -1082,8 +1084,9 @@ fn move_legacy(legacy: &Path, target: PathBuf, client_running: fn() -> bool) -> 
         return None;
     }
     if client_running() {
-        println!(
-            "  profiles: leaving {} where it is; a client is still running against it (ADR-012)",
+        tracing::info!(
+            target: "profile",
+            "leaving {} where it is; a client is still running against it (ADR-012)",
             legacy.display()
         );
         return None;
@@ -1096,14 +1099,15 @@ fn move_legacy(legacy: &Path, target: PathBuf, client_running: fn() -> bool) -> 
             // The legacy directory was created with the old umask, so tighten it
             // on the way in rather than inheriting a world-readable cookie.
             restrict_to_owner(&target);
-            println!("  profiles: moved {} to {} (ADR-012)", legacy.display(), target.display());
+            tracing::info!(target: "profile", "moved {} to {} (ADR-012)", legacy.display(), target.display());
             Some(target)
         }
         // A cross-device rename is the one plausible failure. Leaving the old
         // directory in place and saying so beats a half-copied login.
         Err(e) => {
-            println!(
-                "  profiles: could not move {} to {} ({e}); the old location is untouched",
+            tracing::warn!(
+                target: "profile",
+                "could not move {} to {} ({e}); the old location is untouched",
                 legacy.display(),
                 target.display()
             );

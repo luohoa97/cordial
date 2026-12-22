@@ -39,6 +39,7 @@
 #include <jnivm.h>
 
 #include "pipewire_backend.h"
+#include "cordial_log.h"
 
 #include <arpa/inet.h>
 #include <ifaddrs.h>
@@ -118,7 +119,7 @@ public:
             // about the failure that actually happened. Say so in the log and
             // still return empty, because the signature has nowhere else to
             // put the distinction.
-            fprintf(stderr, "[roblox] NetworkUtils: getifaddrs failed; reporting no addresses\n");
+            cordial_logf(CORDIAL_LOG_WARN, "roblox", "NetworkUtils: getifaddrs failed; reporting no addresses");
             if (list) freeifaddrs(list);
             return S("");
         }
@@ -198,39 +199,39 @@ public:
     jboolean isValid(ENV*) {
         static std::atomic<bool> said{false};
         if (!said.exchange(true)) {
-            std::fprintf(stderr,
-                "I/Cordial-Voice          AppRtcDeviceWrapper.isValid: yes. Voice uses the "
-                "desktop's default input and output; there is no device to route.\n");
+            cordial_logf(CORDIAL_LOG_DEBUG, "audio",
+                "AppRtcDeviceWrapper.isValid: yes. Voice uses the "
+                "desktop's default input and output; there is no device to route.");
         }
         return JNI_TRUE;
     }
 
     jint getSelectedAudioDeviceAsInt(ENV*) {
-        std::fprintf(stderr, "I/Cordial-Voice          AppRtcDeviceWrapper.getSelectedAudioDeviceAsInt -> 0 (SPEAKER_PHONE)\n");
+        cordial_logf(CORDIAL_LOG_DEBUG, "audio", "AppRtcDeviceWrapper.getSelectedAudioDeviceAsInt -> 0 (SPEAKER_PHONE)");
         return 0;
     }
 
     std::shared_ptr<String> getSelectedAudioDeviceName(ENV*) {
-        std::fprintf(stderr, "I/Cordial-Voice          AppRtcDeviceWrapper.getSelectedAudioDeviceName -> SPEAKER_PHONE\n");
+        cordial_logf(CORDIAL_LOG_DEBUG, "audio", "AppRtcDeviceWrapper.getSelectedAudioDeviceName -> SPEAKER_PHONE");
         return std::make_shared<String>("SPEAKER_PHONE");
     }
 
     void wrapStartCommunication(ENV*) {
-        std::fprintf(stderr,
-            "I/Cordial-Voice          AppRtcDeviceWrapper.wrapStartCommunication: a voice call "
+        cordial_logf(CORDIAL_LOG_INFO, "audio",
+            "AppRtcDeviceWrapper.wrapStartCommunication: a voice call "
             "started. Nothing to switch on a desktop; the microphone opens when Roblox starts "
-            "recording.\n");
+            "recording.");
     }
 
     void wrapStopCommunication(ENV*) {
-        std::fprintf(stderr, "I/Cordial-Voice          AppRtcDeviceWrapper.wrapStopCommunication: the voice call ended.\n");
+        cordial_logf(CORDIAL_LOG_INFO, "audio", "AppRtcDeviceWrapper.wrapStopCommunication: the voice call ended.");
         audio::voice_muted().store(false);
     }
 
     void wrapSetCommunicationMute(ENV*, jboolean mute) {
         audio::voice_muted().store(mute != JNI_FALSE);
-        std::fprintf(stderr, "I/Cordial-Voice          AppRtcDeviceWrapper.wrapSetCommunicationMute(%s): "
-            "microphone samples are %s.\n", mute ? "true" : "false", mute ? "now silenced" : "passed through");
+        cordial_logf(CORDIAL_LOG_DEBUG, "audio", "AppRtcDeviceWrapper.wrapSetCommunicationMute(%s): "
+            "microphone samples are %s.", mute ? "true" : "false", mute ? "now silenced" : "passed through");
     }
 
     static void Register(ENV* env) {
