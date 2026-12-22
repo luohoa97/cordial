@@ -22,7 +22,7 @@ debugger tools on top of it.
 
 **`paste`/`settext` are the one pair of verbs that do not go through
 `input::pass_*`.** Since `fd0f0c6` a real `gtk::Text` owns a focused box's text
-on Wayland (see the text-entry sections of `docs/NEXT.md`), so the two verbs
+on Wayland (see the text-entry sections of `docs/analysis/log-text-entry.md`), so the two verbs
 write that widget directly through ordinary `GtkEditable` calls
 (`insert_text`/`set_text`) and let its own `changed` signal do what a keystroke
 already does -- mirror the write, push it to the engine, redraw. Writing

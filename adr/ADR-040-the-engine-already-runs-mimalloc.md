@@ -92,7 +92,7 @@ named turned up a live instance, already found and fixed once, and two more
 candidates, which have since been guarded (below).
 
 **That Roblox statically links mimalloc was not this ADR's discovery — it was
-already in `docs/NEXT.md`'s "Solved, for reference" table**, one line, from the
+already in `docs/analysis/working-notes.md`'s "Solved, for reference" table**, one line, from the
 `realpath` investigation below: "`realpath(path, NULL)` allocates with the host
 allocator; Roblox statically links mimalloc and freed a pointer its arena
 table never registered." What this ADR adds is the connection from that one

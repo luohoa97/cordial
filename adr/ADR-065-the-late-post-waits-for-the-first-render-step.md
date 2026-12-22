@@ -8,7 +8,7 @@ title: "ADR-065: The late post waits for the engine's first render step"
 
 ## Context
 
-On a launch with no usable `flag_cache.dat` the engine answers Cordial's bootstrap with `onFlagsFailed`, waits for `nativePostClientSettingsLoadedInitialization3`, fetches its flags and then starts its Lua app. Cordial makes that call itself, 250 ms after handing over the surface. The signed-in startup freeze (presents fixed at 1, `Forcing finalize` logged and `~UgcExperienceController` never) happens when the call lands before the render job's first step (`stepDataModelJob: No DM yet`) and the step arrives while the first app's teardown is under way. Which side of the step the call fell on was an accident of the clock: Home arrives between 0.46 s and 1.05 s after the engine starts, the call a fixed distance after the handoff. `docs/NEXT.md` has the measurements (#92, rounds 1 to 3).
+On a launch with no usable `flag_cache.dat` the engine answers Cordial's bootstrap with `onFlagsFailed`, waits for `nativePostClientSettingsLoadedInitialization3`, fetches its flags and then starts its Lua app. Cordial makes that call itself, 250 ms after handing over the surface. The signed-in startup freeze (presents fixed at 1, `Forcing finalize` logged and `~UgcExperienceController` never) happens when the call lands before the render job's first step (`stepDataModelJob: No DM yet`) and the step arrives while the first app's teardown is under way. Which side of the step the call fell on was an accident of the clock: Home arrives between 0.46 s and 1.05 s after the engine starts, the call a fixed distance after the handoff. `docs/analysis/log-startup.md` has the measurements (#92, rounds 1 to 3).
 
 ## Decision
 
@@ -17,7 +17,7 @@ On the cache-miss path the post is made from a thread of its own, after the usua
 - **The marker is read from the engine's own log file.** FLog lines go to `appData/logs/*_Player_*.log` and do not pass through `__android_log_print`: of 395 lines of Cordial's stderr in a signed-in launch none was a render step. `game_log` already reads that file for the same reason it is not a hook, and ADR-001 and ADR-003 are not touched: Cordial reads a file the engine writes into a directory Cordial made and changes nothing in the process. The gate follows the newest `*.log` modified after the process started, from byte 0, every millisecond.
 - **Either of two lines counts**, `stepDataModelJob: No DM yet` and `Bind workspace now`. They carry the same millisecond in every engine log read; the first is earlier by 40 to 100 microseconds.
 - **The 10 ms margin** copies the 24 to 46 ms every healthy first-regime launch had between step and post, in less than half the time; `CORDIAL_POST_GATE_SETTLE_MS` changes it. It was not tuned against anything.
-- **Never the pump thread.** A post held on the pump thread for 330 ms or more stalls the window for good (`docs/NEXT.md`, round 1).
+- **Never the pump thread.** A post held on the pump thread for 330 ms or more stalls the window for good (`docs/analysis/log-startup.md`, round 1).
 - **On by default**; `CORDIAL_POST_GATE=0` (or `off`, `false`, `no`) turns it off, parsed by the loader's `switch_on`. `CORDIAL_POST_ASYNC`, `CORDIAL_POST_AFTER_HOME_MS` and `CORDIAL_LATE_POST_MS` are kept: they are how the window is opened for a test.
 
 ## What the measurements showed

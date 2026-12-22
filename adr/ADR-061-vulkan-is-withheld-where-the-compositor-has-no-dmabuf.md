@@ -8,7 +8,7 @@ title: "ADR-061: Vulkan is withheld where the compositor has no dmabuf"
 
 ## Context
 
-#63 was an intermittent `SIGSEGV` at `libroblox.so+0x29b4349`, fault address `0x5a0`, shortly after `engine initialised`. `docs/NEXT.md` traced it to the engine's recorder for failed Vulkan calls, which reads a graphics-device pointer that is still null during startup, and to the failed call that triggers it: `vkGetPhysicalDeviceSurfaceCapabilitiesKHR` returning `VK_ERROR_SURFACE_LOST_KHR` on compositors that advertise no `zwp_linux_dmabuf_v1` (sway on its pixman renderer, weston headless, cage). It also recorded that asking again forty times over 400 ms changed nothing.
+#63 was an intermittent `SIGSEGV` at `libroblox.so+0x29b4349`, fault address `0x5a0`, shortly after `engine initialised`. `docs/analysis/log-window-graphics.md` traced it to the engine's recorder for failed Vulkan calls, which reads a graphics-device pointer that is still null during startup, and to the failed call that triggers it: `vkGetPhysicalDeviceSurfaceCapabilitiesKHR` returning `VK_ERROR_SURFACE_LOST_KHR` on compositors that advertise no `zwp_linux_dmabuf_v1` (sway on its pixman renderer, weston headless, cage). It also recorded that asking again forty times over 400 ms changed nothing.
 
 ## What makes the query fail
 
@@ -33,6 +33,6 @@ Retrying the query (forty times over 400 ms) did not help, which the mechanism a
 ## Consequences
 
 - On a compositor without dmabuf the client now runs on OpenGL ES with a software rasteriser and draws Roblox's landing screen; it drew nothing on Vulkan before. It is slow, and it was never going to be fast there: nothing hardware-accelerated can present to such a compositor.
-- On a compositor with dmabuf nothing changes. Measured on pixman sway and on sway with the GLES renderer in `docs/NEXT.md`.
+- On a compositor with dmabuf nothing changes. Measured on pixman sway and on sway with the GLES renderer in `docs/analysis/log-window-graphics.md`.
 - The engine's mishandling of a failed Vulkan call during startup is untouched, and cannot be touched (ADR-001). Any other early Vulkan failure on any compositor can still reach it. Whether the original two crashes in eleven, taken on X11 on a machine with dmabuf, were this is not established; they were not this failure.
 - A user who forces Vulkan on such a compositor keeps the old behaviour, including the crash on a minority of launches.

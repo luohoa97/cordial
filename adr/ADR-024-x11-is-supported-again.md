@@ -102,7 +102,7 @@ shared module and the harness say it does. That is a supported backend, not a
 co-equal one, and saying so here is better than implying parity nobody is
 maintaining.
 
-**`docs/NEXT.md`'s "still not tested: resize with the editor up" now applies
+**`docs/analysis/log-text-entry.md`'s "still not tested: resize with the editor up" now applies
 twice.** X11 has no `xdg_toplevel` configure sequence, so the resize behaviour
 ADR-011 catalogued as unfixable is inherited along with everything else.
 
