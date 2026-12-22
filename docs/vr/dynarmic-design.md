@@ -1480,6 +1480,18 @@ Not built, and not reached: `AAudioStream_waitForStateChange`; FMOD's
 on the phone build too; the microphone, whose input stream FMOD only opened
 and closed.
 
+## 9.12 Haptic repeats
+
+Through WiVRn a UI hover tick buzzed constantly, changed about once a second and
+went on for about two seconds after the hover ended. WiVRn turns every
+`xrApplyHapticFeedback` into a packet to the headset and a restart of the
+vibration, so an engine re-applying one vibration every frame reads as a backlog:
+that cause is `INFERRED`, and the calls are logged (`CORDIAL_XR_INPUT_LOG=1`) so a
+headset run can confirm or refute it. Identical repeats within half the duration
+are answered by the bridge (`guest_xr.rs`, `apply_haptic`). The engine's UI tick
+is 1000 ns long, so that rule never fires on it;
+`CORDIAL_XR_HAPTIC_HOLD_MS=<n>` is the diagnostic for that.
+
 ## Top risks
 
 1. **CPU throughput** (§6). This could end the project at M3/M7.

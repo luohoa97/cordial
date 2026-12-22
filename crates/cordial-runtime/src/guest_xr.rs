@@ -771,26 +771,18 @@ static HAPTIC_DROPPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 /// XrHapticBaseHeader*)`, with a repeat of the vibration still playing
 /// answered here.
 ///
-/// Through WiVRn a hover tick buzzed constantly, changed about once a second
-/// and went on for about two seconds after the hover ended. WiVRn turns every
-/// call into a packet to the headset and a restart of the vibration there,
-/// so an engine re-applying the same vibration every frame -- cheap on the
-/// Quest's own runtime -- reads as a backlog: that is the INFERRED cause, and
-/// the calls are logged so a run in the headset can confirm or refute it. A
-/// call identical to the last one for the same action and path is answered
-/// with success, which is what the runtime would have said, while less than
-/// half its duration has passed; after that it is forwarded, so a vibration
-/// the engine sustains on purpose stays continuous. A non-positive duration
-/// is taken as Monado's minimum pulse, 100 ms. `CORDIAL_XR_HAPTIC_COALESCE=0`
-/// forwards every call, as the control.
+/// An engine re-applying the same vibration every frame made WiVRn buzz
+/// constantly; that each call restarting the vibration is the cause is INFERRED
+/// (docs/vr/dynarmic-design.md §9.12). So a call identical to the last one for
+/// the same action and path is answered with success, which is what the runtime
+/// would have said, while less than half its duration has passed; after that it
+/// is forwarded, so a vibration sustained on purpose stays continuous. A
+/// non-positive duration is taken as Monado's minimum pulse, 100 ms.
+/// `CORDIAL_XR_HAPTIC_COALESCE=0` forwards every call, as the control.
 ///
-/// That rule never fires on the engine's UI tick, which is 1000 ns long, so
-/// half its duration has always passed. `CORDIAL_XR_HAPTIC_HOLD_MS=<n>`
-/// widens the window to `n` ms for identical repeats. It is a diagnostic,
-/// off by default: with it, a stream of repeats reaches the runtime at most
-/// once per `n` ms, so a headset run can tell whether the buzz follows the
-/// number of calls forwarded (a transport that turns each into a restart) or
-/// something else.
+/// The engine's UI tick is 1000 ns long, so that rule never fires on it.
+/// `CORDIAL_XR_HAPTIC_HOLD_MS=<n>` widens the window for identical repeats; it is
+/// a diagnostic, off by default.
 fn apply_haptic(host: usize) -> Handler {
     let coalesce = std::env::var_os("CORDIAL_XR_HAPTIC_COALESCE").is_none_or(|v| v != "0");
     let hold = std::env::var("CORDIAL_XR_HAPTIC_HOLD_MS")

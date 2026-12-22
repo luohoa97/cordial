@@ -1,81 +1,33 @@
 //! The session, kept across a restart, because the engine will not keep it.
 //!
-//! **The bug.** Sign in, quit, restart against the same profile, and you are on
-//! the landing page again. Reported twice, and reproduced on a single profile,
-//! so it is not the `flock` in [`crate::profile`] handing out a different
-//! directory on the second launch.
+//! **The engine holds its cookies in memory only.** A complete
+//! `CORDIAL_TRACE_PATHS=1` inventory shows it opening no cookie jar and no
+//! credential store, so no shutdown hook can flush one. On Android the *Java*
+//! side persists them, so Cordial is the Java side and the custodian of a session
+//! token. [ADR-012](../../../docs/adr/ADR-012-profiles-and-instances.md) records
+//! that reversal. **The cookie is necessary and not sufficient**:
+//! [`crate::identity`] is the other half, and neither alone signs anybody in.
 //!
-//! **What was actually measured**, because the diagnosis is not the obvious one
-//! and the obvious one wastes a day. A complete `CORDIAL_TRACE_PATHS=1`
-//! inventory of every non-system file the engine opens contains no cookie jar
-//! and no credential store, and `grep -rl ROBLOSECURITY` over a real profile
-//! tree finds nothing. The engine holds its cookies in memory for the life of
-//! the process. On Android the *Java* side persists them — the Waydroid capture
-//! has `OnSetCookieHandlerImpl.b(): Updated WebViewCookieHandler with Cookies
-//! from URL ...` and eight other cookie lines — and Cordial has no Java side.
+//! The store is [`crate::secrets`]: `org.freedesktop.secrets` keyed by profile
+//! path, a `0600` file with a warning where there is no service, and never a
+//! blocked launch or a prompt.
 //!
-//! That rules out the fix everyone reaches for first. A shutdown hook cannot
-//! flush a file that is never written. The graceful teardown descent in
-//! `android::looper` exists and works, and alternating killed and graceful runs
-//! over two passes produced no file created or updated at shutdown that a
-//! killed run does not also produce. Teardown was never the missing piece; the
-//! Java side was.
+//! Two things about the engine's contract (`docs/design/sign-in.md` §8), each of
+//! which otherwise gives a successful call and a silently empty jar:
 //!
-//! So Cordial becomes the Java side, and with it the custodian of a session
-//! token — which reverses a decision written down in
-//! [ADR-012](../../../docs/adr/ADR-012-profiles-and-instances.md) and in
-//! `profile.rs`, both of which said Cordial "never reads or handles" one. That
-//! reasoning rested on the engine reading its cookie from a file, which the
-//! measurement above disproves. The ADR records the reversal rather than
-//! quietly contradicting it.
-//!
-//! **The cookie is necessary and is not sufficient**, which cost a second round
-//! of this. With the store restored and the engine confirmed holding five
-//! cookies for each of four domains, the client still reached `app ready:
-//! Landing`, because `PlatformAccountRouter` asks who is signed in rather than
-//! what cookies are held. [`crate::identity`] is the other half, and neither
-//! half alone signs anybody in.
-//!
-//! **Where it goes: the desktop secret service, and the paragraph that used to
-//! stand here was wrong.** It said a keyring "adds an unlock prompt to every
-//! launch and protects against nothing extra here, because the token has to be
-//! handed to the engine in plaintext on every start regardless". The second
-//! half is true and does not lead where it was taken: a token in the clear
-//! inside a running process is not a token in the clear on disk for ever, and
-//! it is the disk copy a backup, a sync client or a second application running
-//! as the same user actually reaches. The first half was false on this
-//! platform — `org.freedesktop.secrets` answers, and its default collection is
-//! unlocked by the session login without anything being typed.
-//!
-//! So the store is [`crate::secrets`], which puts both this and
-//! [`crate::identity`] into `org.freedesktop.secrets` keyed by profile path,
-//! falls back to the old `0600` file with a warning where there is no service,
-//! and never blocks a launch or raises a prompt to do it. ADR-012 records the
-//! reversal and names the mistaken objection as mine.
-//!
-//! **Two things about the engine's contract that were measured here and are
-//! not what the design document assumed**, both of which produced a working
-//! call and a silently empty jar before they were found:
-//!
-//! The cookie natives do nothing until the app bridge exists. Called before
-//! `nativeAppBridgeSetInitParams`, where `docs/design/sign-in.md` §5.2 said to
-//! put them, `nativeSetMultipleCookies` returns cleanly and stores nothing.
-//! `CORDIAL_COOKIE_PROBE=1` sets a marker and reads it straight back at four
-//! points in the startup sequence: 0 bytes at startup, 0 after init params, 51
-//! from `nativeAppBridgeV2InitWithParams` onwards.
+//! The cookie natives do nothing until the app bridge exists, that is from
+//! `nativeAppBridgeV2InitWithParams` onwards.
 //!
 //! The getter and the setter do not speak the same language.
 //! `nativeGetCookiesForDomain` returns Netscape `cookies.txt` records joined by
-//! `"; "`; `nativeSetMultipleCookies` wants `name=value` pairs. Handing the
-//! getter's output straight back writes 51 bytes and leaves the engine holding
-//! zero. [`to_settable`] is the conversion, and the store holds the converted
-//! form so a restore is a straight hand-over.
+//! `"; "`; `nativeSetMultipleCookies` wants `name=value` pairs. [`to_settable`]
+//! converts, and the store holds the converted form.
 //!
 //! **Nothing in this module logs a cookie value.** The type carrying one is
 //! [`Jar`], whose `Debug` prints a length; getting at the bytes takes a
-//! deliberate `expose()`, and the places that do it are the write to disk, the
-//! hand-off to the engine, and the separator counting in [`shape`]. Every
-//! diagnostic here reports a count or a size.
+//! deliberate `expose()`, used for the write to disk, the hand-off to the engine
+//! and the separator counting in [`shape`]. Every diagnostic reports a count or a
+//! size.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -198,32 +150,17 @@ pub unsafe fn set_push(native: *mut std::ffi::c_void) {
 
 /// Turn what the engine hands out into what the engine will take back.
 ///
-/// **The two natives are not mirrors, and assuming they were cost a whole
-/// round of this.** `nativeSetMultipleCookies` accepts `name=value` pairs — a
-/// `Cookie:` header — and reading the jar back afterwards shows it took them.
-/// Feeding it what `nativeGetCookiesForDomain` returns, unchanged, is accepted
-/// just as quietly and leaves the jar holding **nothing**: 51 bytes written,
-/// 0 bytes in the engine.
-///
-/// The shape of the getter's output, measured with `CORDIAL_COOKIE_PROBE=1` on
-/// two cookies planted under known names and lengths, and never by printing a
-/// jar. Three cookies come back as nineteen tab-separated fields with widths
-/// `[21, 4, 1, 5, 1, 4, 27, 4, 1, 5, 1, 6, 29, 4, 1, 5, 1, 12, 1]`, which
-/// resolves to Netscape `cookies.txt` records —
+/// `nativeSetMultipleCookies` accepts `name=value` pairs, a `Cookie:` header.
+/// Fed `nativeGetCookiesForDomain`'s output unchanged it reports nothing wrong and
+/// holds **nothing**. That output is Netscape `cookies.txt` records
 ///
 /// ```text
 /// #HttpOnly_.roblox.com <TAB> TRUE <TAB> / <TAB> FALSE <TAB> 0 <TAB> NAME <TAB> VALUE
 /// ```
 ///
-/// — joined by `"; "` rather than by a newline. That accounts for every number:
-/// the 21-wide first field is `#HttpOnly_.roblox.com`, the `4/1/5/1` run is
-/// `TRUE`, `/`, `FALSE`, `0`, the 4-, 6- and 12-wide fields are the three
-/// planted names, and the 27- and 29-wide fields are a value glued to the next
-/// record's domain across the two-character separator (4+2+21 and 6+2+21).
-///
-/// So: split on the record separator, take the last two tab-separated fields of
-/// each, and rebuild the header form. A record that does not have at least the
-/// seven fields is skipped rather than guessed at.
+/// joined by `"; "` rather than by a newline. So split on the record separator,
+/// take the last two tab-separated fields of each, and rebuild the header form. A
+/// record without at least seven fields is skipped rather than guessed at.
 fn to_settable(jar: &Jar) -> String {
     let mut pairs: Vec<String> = Vec::new();
     for record in jar.expose().split("; ") {
@@ -243,19 +180,10 @@ fn to_settable(jar: &Jar) -> String {
 
 /// Make a jar survive being one line of a tab-separated file.
 ///
-/// **This is not decoration, and leaving it out silently loses the session.**
-/// `nativeGetCookiesForDomain` does not return the `name=value; name=value`
-/// shape a `Cookie:` header has. Measured with `CORDIAL_COOKIE_PROBE=1`, which
-/// counts a jar's separators without printing any of it: two cookies come back
-/// as 136 bytes containing twelve tabs, no newlines, and no `=` at all — six
-/// tabs per cookie, which is the Netscape `cookies.txt` field layout (domain,
-/// flag, path, secure, expiry, name, value) with the records run together
-/// rather than newline-separated.
-///
-/// The first version of this store wrote `host<TAB>jar` and dropped any record
-/// containing a tab, which meant it faithfully wrote a file containing nothing
-/// but its own header and reported success. Escaping rather than rejecting is
-/// the fix; the rejection is kept underneath it for anything still anomalous.
+/// **Leaving this out silently loses the session**: the engine's jar is full of
+/// tabs, and a store that drops records containing one writes only its header and
+/// reports success. So escape rather than reject; the rejection is kept
+/// underneath for anything still anomalous.
 fn escape(v: &str) -> String {
     let mut out = String::with_capacity(v.len() + 8);
     for c in v.chars() {
@@ -545,21 +473,16 @@ fn shape(jar: &Jar) -> String {
 /// Set a marker through `nativeSetMultipleCookies` and immediately read it back
 /// through `nativeGetCookiesForDomain`, for a range of domain spellings.
 ///
-/// This exists because the first attempt at this feature restored a cookie
-/// without error and then read an empty jar back, and there was no way to tell
-/// which of three things was true: the set was a silent no-op, the two natives
-/// key on different spellings of a domain, or the engine's cookie subsystem was
-/// not up yet at the point in the startup sequence the restore happens. Naming
-/// the sizes each spelling round-trips answers all three at once.
-///
-/// The marker is a fixed, obviously-fake value, so this never handles a real
-/// session, and only byte counts are ever printed.
+/// It tells apart a set that was a silent no-op, two natives keying on different
+/// spellings of a domain, and a cookie subsystem not yet up. The marker is an
+/// obviously fake value, so this never handles a real session, and only byte
+/// counts are printed.
 ///
 /// # Safety
 ///
 /// `set_native` and `get_native` must each be a live pointer to the
 /// respectively-named exported JNI native, resolved via a symbol lookup
-/// against the loaded `libroblox.so` (never unloaded) -- the same contract
+/// against the loaded `libroblox.so` (never unloaded), the same contract
 /// [`cordial_linker_sys::game_activity::call_static_strings`] and
 /// [`cordial_linker_sys::game_activity::cookies_for_domain`] document.
 pub unsafe fn probe(set_native: *mut std::ffi::c_void, get_native: *mut std::ffi::c_void, when: &str) {
