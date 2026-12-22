@@ -35,15 +35,18 @@ pub fn install() -> Result<(), String> {
     }
     // SAFETY: an all-zero sigaction is valid, and `on_sigill` has the signature
     // SA_SIGINFO calls for.
+    let mut previous: libc::sigaction = unsafe { std::mem::zeroed() };
     let rc = unsafe {
         let mut action: libc::sigaction = std::mem::zeroed();
         action.sa_sigaction = on_sigill as *const () as usize;
         action.sa_flags = libc::SA_SIGINFO;
-        libc::sigaction(libc::SIGILL, &action, std::ptr::null_mut())
+        libc::sigaction(libc::SIGILL, &action, &mut previous)
     };
     if rc != 0 {
         return Err(format!("could not handle SIGILL: {}", std::io::Error::last_os_error()));
     }
+    // The crash report's, for an illegal instruction that is not one of these.
+    crate::bionic::signal::hold_sigill(&previous);
     EMULATING.store(true, Ordering::Relaxed);
     tracing::info!(target: "startup", "no SSE4.2 or POPCNT here, so Cordial emulates them for the engine; expect it to be slower");
     Ok(())

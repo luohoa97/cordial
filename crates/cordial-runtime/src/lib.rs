@@ -32,6 +32,7 @@ pub mod worker_nice;
 pub mod battery;
 pub mod client_settings;
 pub mod cookies;
+pub mod crash_handler;
 pub mod deeplink;
 pub mod game_launch;
 pub mod devctl;

@@ -239,9 +239,16 @@ fn sigaction_translated(sig: c_int, act: Option<&BionicSigaction>, want_old: boo
     (rc, (want_old && rc == 0).then(|| sigaction_from_glibc(&old_buf)))
 }
 
-/// What the engine asked for on `SIGILL` while `old_cpu` holds it, in glibc's
-/// layout. Zero is the default action.
+/// Who gets a `SIGILL` that `old_cpu` holds and does not emulate, in glibc's
+/// layout: the crash report, until the engine asks for something else.
 static ENGINE_SIGILL: Mutex<[u8; GLIBC_SIGACTION_BYTES]> = Mutex::new([0; GLIBC_SIGACTION_BYTES]);
+
+/// What `SIGILL` did before `old_cpu` took it.
+pub fn hold_sigill(previous: &libc::sigaction) {
+    let mut held = ENGINE_SIGILL.lock().unwrap_or_else(PoisonError::into_inner);
+    // SAFETY: `libc::sigaction` is glibc's layout, and the buffer exceeds it.
+    unsafe { std::ptr::write_unaligned(held.as_mut_ptr() as *mut libc::sigaction, *previous) };
+}
 
 /// Give `SIGILL` to whatever the engine last installed for it. Called from the
 /// signal handler, for an instruction `old_cpu` does not emulate.

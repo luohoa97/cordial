@@ -1775,6 +1775,8 @@ fn main() -> ExitCode {
     if std::env::args_os().nth(1).is_some_and(|a| a == "--vulkan-probe") {
         return ExitCode::from(cordial_shell::vulkan_probe::run_probe_mode());
     }
+    // After the probe, whose driver crash is its parent's to report.
+    cordial_runtime::crash_handler::install();
 
     // Before the engine has a thread; see the function's own doc.
     cordial_shell::host_window::adopt_user_locale_for_gtk();
