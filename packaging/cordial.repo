@@ -8,12 +8,11 @@
 #         -o /etc/yum.repos.d/cordial.repo
 #     sudo dnf install cordial
 #
-# $releasever, not a fixed directory: release.yml builds one Fedora release
-# at a time (Fedora 44 as of this writing -- see packaging/rpm/build-rpm.sh's
-# own header for why: gtk4 4.22 and libadwaita 1.9, which Fedora 43 lacks),
+# $releasever, not a fixed directory: release.yml builds for the Fedora
+# releases in its `rpm` job (44 and 45 as of this writing),
 # and packaging/rpm/build-repo.sh publishes each release it is given into its
 # own rpm/<releasever>/<arch>/ directory rather than one directory that
-# quietly serves an fc44 binary to an fc43 or fc45 dnf. **If your dnf reports
+# quietly serves an fc44 binary to an fc43 or fc46 dnf. **If your dnf reports
 # a $releasever with nothing built for it yet, this baseurl 404s.** That is
 # the correct failure and a clean one to diagnose -- see
 # docs/design/rpm-repository.md for the fuller argument, and check

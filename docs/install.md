@@ -178,13 +178,13 @@ installs with no repository:
 sudo dnf install ./cordial-*.x86_64.rpm    # or .aarch64.rpm
 ```
 
-**Only Fedora 44 has a build.** The `.fcNN` in the filename is the Fedora release
-it was built against, and only one is built at a time. The repository is split by
+**Fedora 44 and 45 have builds.** The `.fcNN` in the filename is the Fedora
+release it was built for: pick yours. The repository is split by
 `$releasever`, so on any other release the command below returns a 404 rather
 than installing a build meant for a different Fedora. That is by design, not a
 bug to report ([design note](design/rpm-repository.md)).
 
-Cordial's own dnf repository, on Fedora 44:
+Cordial's own dnf repository, on Fedora 44 or 45:
 
 ```bash
 sudo curl -fsSL https://luohoa97.github.io/cordial/cordial.repo \
