@@ -81,6 +81,12 @@ update is a client that stops working on Roblox's schedule, and leaving the user
 to notice that themselves — with no error that names the cause — is the failure
 mode this project keeps writing down.
 
+Re-measured 2026-08-20 with `cargo run -p cordial-update --example
+update_probe`: the desktop history had moved to 7230 lines, still with no
+`android` or `apk`; the Android prefix still answered 403 and `AndroidApp`
+500, while `WindowsPlayer` answered `0.735.0.7351131`. The moving control shows
+these were not one cached answer read twice.
+
 ## What it does not do
 
 - **Never modifies what it fetched.** Asset overlays are a separate feature with
@@ -97,6 +103,35 @@ mode this project keeps writing down.
 - **Never pretends to be the official client.** Cordial identifies itself as
   Cordial and reports the platform truthfully (`Linux`, which is the engine's
   own vocabulary).
+
+## Related measurements
+
+**The portal cannot stand in for NetworkManager.**
+`org.freedesktop.portal.NetworkMonitor` needs no Flatpak grant but reports
+`metered` as a boolean, and only an explicit `NO` may start a background
+download. `INFERRED` that GLib folds `NO`, `GUESS_NO` and `UNKNOWN` to
+`false`: the machine tried reported `u 2` (`NO`) on 2026-08-05, so the two could
+not be told apart. The same machine had reported `u 4` (`GUESS_NO`) on
+2026-08-02.
+
+**Where the changelog comes from**, measured 2026-08-28 with a browser's
+network panel:
+
+- `create.roblox.com/docs/release-notes/release-notes-736` answers 404; `-735`
+  and `-734` answer 301 to `/docs/updates/<date>`. The version-keyed route is a
+  legacy alias.
+- `/docs/updates` is a Next.js page whose `__NEXT_DATA__` holds the site's
+  navigation tree and no release notes. The navigation has a "Release notes"
+  section with `Current release`, `Pending release` and `Recent releases`.
+- `_next/data/<buildId>/updates.json` answers that navigation as data.
+  `buildId` changes on every Roblox deploy, so it is read fresh each time.
+- `_next/data/<buildId>/updates/<date>.json` answers
+  `pageProps.data.releaseNoteContents.content`, an array of
+  `ReleaseNotesText`, `ReleaseNotesType` and `Status`.
+
+This is not a documented public API. It is preferred to scraping the rendered
+page, whose markup is Roblox's to change and changed twice in one release
+cycle.
 
 ## Verification is not optional
 

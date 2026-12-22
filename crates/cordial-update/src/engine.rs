@@ -1,54 +1,20 @@
 //! Which Roblox engine is on this disk, read out of `libroblox.so`.
 //!
-//! This is the half of "is there an update" that used to be missing. The other
-//! operand — what Roblox has published — [`changelog`](crate::changelog) has
-//! answered all along, because the release notes are titled by the engine
-//! major. What nothing could answer was *which engine is here*, so the updater
-//! compared a known number against `None` and reported that it could not tell.
-//! [`cache::recorded_version`](crate::cache::recorded_version) only knows a
-//! version for a build Cordial fetched itself, and until this crate could fetch
-//! one it knew nothing at all.
+//! [`changelog`](crate::changelog) says what Roblox has published; this says what is here. The
+//! engine stamps its version on every log file it writes, and the string is in the binary as an
+//! ASCII literal. This is a string search, the same thing `strings` prints, not disassembly.
 //!
-//! The engine has always known. It stamps its version on every log file it
-//! writes, and the string is in the binary as an ASCII literal.
+//! **Returning `None` when the match is not unique is the point.** A hardcoded version once told
+//! the server one build while the client was another; skipping the claim is honest and inventing
+//! one is not.
 //!
-//! ## This is a string search, not disassembly
+//! The scan takes *maximal* runs of `[0-9.]`, 9 to 20 characters, four numeric parts, first part
+//! 2. The binary carries OID-like strings such as `2.16.840.1.101.3.4.2.1`, so matching the
+//! four-part shape inside a longer run finds several candidates where the whole-run rule finds
+//! one.
 //!
-//! AGENTS.md draws that line and this stays the right side of it: the scan
-//! reads a literal, the same thing `strings` prints, and takes away nothing
-//! about how the engine works. It moved here from `cordial-runtime`'s
-//! `load.rs`, which is a binary and therefore could not be called by the
-//! updater — the value it produced was already being set into
-//! `CORDIAL_ENGINE_VERSION` for the user agent, so the number was reachable by
-//! the engine and by nothing else.
-//!
-//! That function's history is the reason for the `None`s below. It was a
-//! hardcoded `"2.732.0.1043"` with a comment claiming it was the engine's own
-//! answer, while the engine in the APK was 2.730.0.790 — so Cordial told the
-//! server one version and the client was another, and nothing caught it across
-//! an APK update. Returning `None` when the shape is not unique is the point:
-//! skipping the claim is honest and inventing one is what caused that.
-//!
-//! ## Measured on the build in this cache, 2026-08-20
-//!
-//! ```text
-//! maximal runs of [0-9.] in libroblox.so, 9..=20 characters, four numeric
-//! parts, first part 2:  ["2.734.0.917"]
-//! ```
-//!
-//! Exactly one, which is what the uniqueness rule needs. The near misses are
-//! what make the rule earn its place: the same binary carries `2.16.840.1.101.3.4.2.1`
-//! and friends, and every one of them is either longer than the cap or not four
-//! parts once the *whole* run is taken rather than a substring of it. Matching
-//! inside a longer run is the mistake — a regexp for the four-part shape finds
-//! nine candidates in this file and this scan finds one.
-//!
-//! ## Streaming, because the engine is 117 MB
-//!
-//! `load.rs` read the whole object into a `Vec`. It could afford to: it was
-//! about to map the thing anyway. The updater is a background thread on a
-//! launcher window, so this reads in blocks and carries the digit run across
-//! the boundary.
+//! It streams in blocks, carrying the digit run across the boundary, because the engine is 117 MB
+//! and the updater is a background thread on a launcher window.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -63,29 +29,13 @@ const MIN_RUN: usize = 9;
 
 /// The version of the engine extracted into `lib_dir`, if it can be read.
 ///
-/// **Answered from a stamp file when the engine has not changed, because the
-/// scan is 8.8% of Cordial's startup CPU.** Measured with `perf` on
-/// 2026-09-01: `version_of` and `version_in_run` together were the largest
-/// named cost in Cordial's own code during startup, larger than the looper,
-/// and more than half of everything attributed to `cordial-run`. The client
-/// calls this once per launch through `load.rs`'s `engine_version` to tell the
-/// server which build it is, so every launch walked 118 MB looking for a
-/// string that only changes when the APK does.
+/// **Answered from a stamp file when the engine has not changed**, because the scan was 8.8% of
+/// Cordial's startup CPU and has no early exit: it must reach EOF to notice a second differing
+/// candidate (`docs/analysis/startup-and-idle-cost.md`).
 ///
-/// The scan has no early exit by design -- it must reach EOF to notice a
-/// second differing candidate -- so it cannot be made cheap, only skipped.
-/// `diagnostics.rs` already declined to show an `Engine` line for this reason,
-/// on the grounds that "a diagnostics command that takes several seconds is
-/// one people stop running"; the cost was understood there and unmeasured
-/// here.
-///
-/// Keyed on the library's length and modification time. That is the pair every
-/// build tool uses for the same job, and the failure it admits -- a file
-/// replaced within the same timestamp granularity and at exactly the same
-/// length -- would be a Roblox build byte-identical in size to the one it
-/// replaced, extracted inside the same nanosecond. A wrong answer there is a
-/// stale version string, which is the bug this function's caller was written
-/// to fix, so [`version_of`] stays available for anything that must not guess.
+/// Keyed on the library's length and modification time. A wrong answer would take a replacement of
+/// identical size and timestamp; [`version_of`] stays available for anything that must not
+/// guess.
 pub fn installed_version(lib_dir: &Path) -> Option<String> {
     let library = lib_dir.join(LIBRARY);
     let stamp = stamp_of(&library);
@@ -389,22 +339,11 @@ mod tests {
 
 #[cfg(test)]
 mod scan_the_real_build {
-    /// **Scanning the APK does not find the version; scanning the engine
-    /// does.** Measured on this host, 2026-09-13, against the build Sober had:
-    /// `split_config.x86_64.apk` gave `None` and the 118,732,400-byte
-    /// `libroblox.so` extracted from it gave `Some("2.738.0.1397")`.
-    ///
-    /// That is not a curiosity. `cordial-shell`'s `install::extract_engine`
-    /// returns the *archive* it took the engine out of, and its caller used to
-    /// scan that -- so every user whose build came from Sober or from an APK
-    /// they chose themselves had no recorded version at all, and
-    /// `Checked::installed` reading `None` makes "is there an update" answer no
-    /// for ever. The comment at that call site claimed it had fixed exactly
-    /// that, and had not.
-    ///
-    /// Kept as a guard against somebody simplifying the two scans back into
-    /// one. Ignored because it needs a Roblox build, which this repository may
-    /// not hold; `CORDIAL_TEST_APK` and `CORDIAL_TEST_LIB` name one.
+    /// **Scanning the APK does not find the version; scanning the extracted engine does.**
+    /// `install::extract_engine` returns the archive it took the engine from, and a caller that
+    /// scanned that recorded no version, so "is there an update" answered no for ever. This guards
+    /// against simplifying the two scans into one. Ignored because it needs a Roblox build, which
+    /// this repository may not hold; `CORDIAL_TEST_APK` and `CORDIAL_TEST_LIB` name one.
     #[test]
     #[ignore = "needs a Roblox build; set CORDIAL_TEST_APK and CORDIAL_TEST_LIB"]
     fn the_version_is_in_the_engine_and_not_in_the_archive_around_it() {

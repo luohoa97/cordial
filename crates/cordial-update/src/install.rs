@@ -1,36 +1,24 @@
 //! Filing a Roblox build into the store, and where the old layout's pieces are.
 //!
-//! [ADR-054](../../../docs/adr/ADR-054-cordial-owns-its-roblox-builds.md) made
-//! the store the only place a launch gets a build from, and everything that
-//! brings a build in -- the mirror download, an import of Sober's copy or a
-//! chosen file, the first-launch migration -- files it with
-//! [`file_into_store`]. This module used to be the *other* road, which swapped
-//! archives into `build/<abi>/` and the engine into the single slot
-//! `lib/<abi>` and then keyed whatever it had made current into the store
-//! afterwards. That path (`adopt`) and the ownership marker that guarded it are
-//! gone; what is left is the part both roads shared and the paths the old
-//! layout used, which the migration still reads.
+//! [ADR-054](../../../docs/adr/ADR-054-cordial-owns-its-roblox-builds.md) made the store the only
+//! place a launch gets a build from, and everything that brings one in (mirror download, import of
+//! Sober's copy or a chosen file, the first-launch migration) files it with [`file_into_store`].
+//! The old layout's paths remain because the migration still reads them.
 //!
 //! ## Both halves, and the trap
 //!
-//! **`base.apk` does not contain the engine.** On a split build `libroblox.so`
-//! is in `split_config.x86_64.apk` beside it, and anything that fetches "the
-//! APK" and stops has fetched the half without the engine in it. Both names are
-//! constants here, and [`file_into_store`] refuses if no archive it was given
-//! holds [`apk::LIBRARY_IN_APK`] -- naming the split, because that refusal is
-//! the one somebody will meet and the sentence they need is which file is
-//! missing. Assets come out of `base.apk` at runtime and the engine comes out
-//! of the split, so both are kept rather than the engine being extracted and
-//! the archives thrown away.
+//! **`base.apk` does not contain the engine.** On a split build `libroblox.so` is in
+//! `split_config.x86_64.apk` beside it. Both names are constants here, and [`file_into_store`]
+//! refuses, naming the split, if no archive it was given holds [`apk::LIBRARY_IN_APK`]. Assets
+//! come out of `base.apk` at runtime, so both archives are kept.
 //!
 //! ## Nothing enters the store until it is whole
 //!
-//! The worst failure this feature can produce is somebody losing the client
-//! they had because a download was interrupted. So the engine and the archives
-//! are gathered in a hidden directory, every archive is checked against
-//! ADR-014's refusals first, and the directory is renamed to the version only
-//! when it is complete. A killed filing leaves a name `store::list_in` skips,
-//! never an entry holding half a build, and no existing entry is touched.
+//! The worst failure here is somebody losing the client they had because a download was
+//! interrupted. The engine and archives are gathered in a hidden directory, every archive is
+//! checked against ADR-014's refusals first, and the directory is renamed to the version only when
+//! complete. A killed filing leaves a name `store::list_in` skips, and no existing entry is
+//! touched.
 
 use crate::apk;
 use crate::cache;
@@ -185,18 +173,13 @@ impl From<apk::Refusal> for Failed {
 
 /// Keep a build in the store without making it the build in use.
 ///
-/// The Version page's download. [`adopt`] is the wrong tool for it, because
-/// everything there replaces the live build, and somebody fetching an older
-/// Roblox to try it wants the one they launch every day left where it is. So
-/// nothing here writes outside `root`. The engine and the archives are gathered
-/// in a hidden directory and that directory is renamed to the version, so a
-/// download killed part way leaves a name `store::list_in` skips rather than an
-/// entry holding half a build.
+/// Nothing here writes outside `root`, so fetching an older Roblox to try leaves the one launched
+/// every day where it is. The engine and archives are gathered in a hidden directory that is
+/// renamed to the version, so a download killed part way leaves a name `store::list_in` skips.
 ///
-/// `fetched` must already have passed the signature check; `provider` is the
-/// caller and does that first. An archive already under `root` -- the mirror's
-/// staging directory -- is moved, and anything else is copied, for `adopt`'s
-/// reason: a file outside Cordial's directories belongs to somebody else.
+/// `fetched` must already have passed the signature check; `provider` is the caller and does that
+/// first. An archive already under `root` (the mirror's staging directory) is moved, and anything
+/// else is copied, because a file outside Cordial's directories belongs to somebody else.
 ///
 /// Returns the version read out of the engine, which is the store's key.
 pub fn file_into_store(

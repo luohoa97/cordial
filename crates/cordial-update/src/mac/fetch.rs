@@ -1,21 +1,14 @@
 //! Downloading the macOS Player archive, from the CDN's hosts in turn.
 //!
-//! The streaming loop mirrors [`crate::download`]'s: a size cap checked on bytes
-//! as they arrive, a `.partial` file that is removed on any failure, and a name
-//! chosen here and never by the server. What differs is the integrity story.
-//! The Android download has a hash to check against. This archive has none
-//! published, so a successful fetch proves only that bytes arrived, and the
-//! caller has to run [`super::codesign`] on what is inside before anything is
-//! run. [`fetch_archive`] therefore returns a path and nothing that reads as
-//! "verified".
+//! The streaming loop mirrors [`crate::download`]'s: a size cap on bytes as they arrive, a
+//! `.partial` file removed on any failure, and a name chosen here and never by the server. Unlike
+//! the Android download there is no published hash, so a successful fetch proves only that bytes
+//! arrived: the caller has to run [`super::codesign`] on what is inside before anything runs, and
+//! [`fetch_archive`] returns a path and nothing that reads as "verified".
 //!
-//! Measured against the live CDN on 2026-12-18 (HEAD and a 4-byte ranged GET,
-//! nothing downloaded in full): the archive is an S3 object of about 166 MB,
-//! `accept-ranges: bytes` holds and a `Range` request answers 206 with a
-//! `content-range`, so a cut-off transfer resumes from its `.partial`. The
-//! object's `etag` is a 32-hex digest that is probably its MD5 (INFERRED, S3's
-//! rule for single-part uploads), which would catch a damaged transfer and
-//! nothing more, and no manifest is served for it (`-rbxManifest.txt` is 403).
+//! The CDN answers `Range` requests with 206, so a cut-off transfer resumes from its `.partial`.
+//! The object's `etag` is probably its MD5 (INFERRED, S3's rule for single-part uploads), which
+//! would catch a damaged transfer and nothing more, and no manifest is served.
 
 use super::{ClientVersion, ARCHIVE_HOST};
 use crate::provider::Cancel;

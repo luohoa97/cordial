@@ -1,37 +1,21 @@
 //! Which URLs Cordial will connect to, and how a redirect is followed.
 //!
-//! [ADR-025](../../../docs/adr/ADR-025-fetching-from-a-third-party-mirror.md)
-//! permits fetching the Roblox build from a distributor that is not Roblox, on
-//! one condition: the bytes are worthless until
-//! [`crate::apk_signature`] says Roblox signed them. That condition is what
-//! makes the mirror acceptable, and it is also what makes *this* file
-//! necessary, because a signature check answers "are these the right bytes"
-//! and answers nothing at all about where Cordial's process just made a
-//! connection to, what it sent, or how long it waited.
+//! [ADR-025](../../../docs/adr/ADR-025-fetching-from-a-third-party-mirror.md) permits a mirror on
+//! the condition that [`crate::apk_signature`] says Roblox signed the bytes. A signature check says
+//! nothing about where Cordial's process connected, what it sent or how long it waited, so URLs a
+//! provider hands back are treated as strings chosen by somebody else.
 //!
-//! So the URLs a provider hands back are treated as what they are: strings
-//! chosen by somebody else.
+//! ## Redirects are followed by hand
 //!
-//! ## Redirects are followed by hand, and that is the point
-//!
-//! An HTTP client that follows redirects for you validates the first URL and
-//! then goes wherever that URL's owner sends it. Every check in [`check`] would
-//! apply to exactly one hop and none of the others, which is the same as not
-//! having them: the mirror would only need to serve one `302` to have Cordial
-//! fetch from anywhere it liked.
-//!
-//! [`walk`] therefore turns redirect following off in the client and does it in
-//! this file, re-checking every target in full against the same rules as the
-//! first. It is more code than `.call()` and it is the difference between an
-//! allow-list and a decoration.
+//! A client that follows redirects validates the first URL and then goes wherever its owner sends
+//! it, so one `302` would defeat the allow-list. [`walk`] turns redirect following off and
+//! re-checks every target in full.
 //!
 //! ## Why the host list has three names on it
 //!
-//! `winudf.com` looks out of place beside the two APKPure names and it is
-//! where the bytes actually come from -- APKPure's CDN serves from it, so a
-//! list without it refuses every real download. It is a third organisation to
-//! trust with the transport, and naming it here rather than quietly widening
-//! the rule is the honest version of that.
+//! `winudf.com` is where APKPure's CDN serves the bytes from, so a list without it refuses every
+//! real download. It is a third organisation to trust with the transport, which is why it is named
+//! rather than the rule quietly widened.
 
 use crate::Unreachable;
 use http::Uri;
