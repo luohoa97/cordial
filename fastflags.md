@@ -194,12 +194,24 @@ Look a channel up in [`docs/analysis/flog-channel-shapes.tsv`](https://github.co
 
 ## If the interface looks coarse
 
-The interface is laid out for a low-density phone: render resolution is 720p and `dpiScale` is 1.0. For a direct `cordial-run` launch, raise both:
+On Wayland there is nothing to set: Cordial renders at your display's scale, fractional ones included, and Roblox's interface stays the same size.
+
+<Note>
+
+A HiDPI display means more pixels to draw: four times as many at 200%, about 1.6 times at 125%. If games run slower than you would like, start Cordial with `CORDIAL_RENDER_SCALE=1` for the lower, blurrier resolution, or a value in between.
+
+</Note>
+
+Roblox reads the interface size once, at launch. If you drag the window to a display with a different scale, the interface changes size until you restart Cordial.
+
+X11 has no display scale to follow, so raise the resolution and the interface density together. For a direct `cordial-run` launch:
 
 ```bash
 CORDIAL_MONITOR=1 CORDIAL_RESOLUTION=1920x1200 CORDIAL_DPI_SCALE=1.75 \
 cordial-run --lib-dir /path/to/lib/x86_64 --apk /path/to/base.apk \
   --host-libc --game-activity --run 30
 ```
+
+`CORDIAL_DPI_SCALE` works on Wayland too. On its own it makes the interface larger, not sharper.
 
 Roblox's graphics-quality flags (`DebugFRMQualityLevelOverride` and the MSAA overrides) change nothing here, because they govern 3D scenes and the signed-out landing page is a 2D interface.
