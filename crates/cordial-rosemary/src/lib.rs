@@ -26,7 +26,7 @@ use cordial_protocol::msg::{ClientIdent, RuntimeIdent};
 use cordial_protocol::settings::{Applies, Update};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -280,6 +280,44 @@ pub fn run_environment(prefix: &Path) -> Vec<(&'static str, OsString)> {
     env
 }
 
+/// Where Flatpak lists the library directories of the sandbox's extensions,
+/// the GL drivers among them. The directory only exists inside a sandbox.
+pub const FLATPAK_LD_CONF: &str = "/run/flatpak/ld.so.conf.d";
+
+/// `LD_LIBRARY_PATH` for Rosemary in a Flatpak: what the user had, then every
+/// directory the `*.conf` files under `conf` name. `None` when there are none.
+///
+/// Rosemary's AppImage runs on its own glibc where the runtime's is older, and
+/// that loader reads no `ld.so.cache`. Its launcher reads `/etc/ld.so.conf`
+/// instead, but not Flatpak's `include .../runtime-*.conf`, so the GL
+/// extension was never searched: no Vulkan device, no EGL display, SIGABRT
+/// (#304). Read from the files rather than naming `GL/default`, because an
+/// NVIDIA driver is a different extension and aarch64 a different directory.
+pub fn flatpak_library_path(conf: &Path, user: Option<&OsStr>) -> Option<OsString> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(conf)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension() == Some("conf".as_ref()))
+        .collect();
+    // Flatpak numbers them in the order its own `ld.so.cache` searches them.
+    files.sort();
+    let mut dirs: Vec<PathBuf> =
+        user.map(|u| std::env::split_paths(u).filter(|d| !d.as_os_str().is_empty()).collect()).unwrap_or_default();
+    let theirs = dirs.len();
+    for text in files.iter().filter_map(|f| std::fs::read_to_string(f).ok()) {
+        for dir in text.lines().map(str::trim).filter(|l| l.starts_with('/')).map(PathBuf::from) {
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+    }
+    if dirs.len() == theirs {
+        return None;
+    }
+    std::env::join_paths(dirs).ok()
+}
+
 /// Processes of this user whose environment names `prefix` as their Rosemary
 /// prefix: the client, and the `rosemary server` it starts, which is not a
 /// child and outlives it. Found by the variable Cordial itself set, so nothing
@@ -452,6 +490,26 @@ mod tests {
         if !Path::new("/.flatpak-info").exists() {
             assert_eq!(launch_target(&ai, with_fuse), ai);
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_flatpak_adds_its_extension_directories_after_the_users_own() {
+        let dir = std::env::temp_dir().join(format!("cordial-rose-ld-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // Outside a sandbox there is no such directory, and nothing is set.
+        assert_eq!(flatpak_library_path(&dir, Some(OsStr::new("/mine"))), None);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(flatpak_library_path(&dir, None), None);
+        std::fs::write(dir.join("runtime-002-GL.nvidia.conf"), "/usr/lib/GL/nvidia/lib\n").unwrap();
+        std::fs::write(dir.join("runtime-001-GL.default.conf"), "/usr/lib/GL/default/lib\n\n").unwrap();
+        std::fs::write(dir.join("runtime-003-again.conf"), "/usr/lib/GL/default/lib\n").unwrap();
+        std::fs::write(dir.join("notes.txt"), "/ignored\n").unwrap();
+        assert_eq!(
+            flatpak_library_path(&dir, Some(OsStr::new("/mine:"))),
+            Some("/mine:/usr/lib/GL/default/lib:/usr/lib/GL/nvidia/lib".into())
+        );
+        assert_eq!(flatpak_library_path(&dir, None), Some("/usr/lib/GL/default/lib:/usr/lib/GL/nvidia/lib".into()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
