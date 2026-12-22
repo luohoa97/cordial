@@ -32,6 +32,17 @@ fn main() {
         &["0005-parse-relr-dynamic-tags", "0006-link-guest-arch-objects"],
     );
 
+    // 0009 lets libjnivm say which Java member it did not have without its
+    // trace, which is too slow for a build anybody plays.
+    let jnivm = linker.with_file_name("libjnivm");
+    patched_overlay(
+        &root.join("third_party/libjnivm"),
+        "",
+        &jnivm,
+        &root.join("patches"),
+        &["0009-libjnivm-say-what-was-not-found"],
+    );
+
     // Fedora 44's kernel headers use `__u128` in asm/sigcontext.h on aarch64,
     // and bionic's older `linux/types.h` shadows the host's and does not
     // define it, so linker.cpp stopped on "unknown type name '__u128'" and the
@@ -52,14 +63,12 @@ fn main() {
         .define("CMAKE_CXX_COMPILER", "clang++")
         .define("CMAKE_BUILD_TYPE", "Release")
         .define("CORDIAL_LINKER_DIR", &linker)
+        .define("CORDIAL_JNIVM_DIR", &jnivm)
         // `CORDIAL_JNI_TRACE=1 cargo build` turns on libjnivm's trace.
         //
-        // Not a convenience. libjnivm only emits `Constructed Unresolved
-        // symbol` -- the one notice that the engine asked for a Java class or
-        // method nobody wrote -- from inside `#ifdef JNI_TRACE`, so without
-        // this the JNI section of `unimplemented::report` is empty for the
-        // wrong reason and reads as "nothing was missing". It produced exactly
-        // that false negative on its first real run.
+        // Not needed to learn which Java members Cordial lacks: patches/0009
+        // reports those in every build. This adds every call that was
+        // answered, which is how to see what happened around one.
         //
         // It is ruinously slow: the engine polls `MotionEvent.getRawX`/`getRawY`
         // per pointer per frame and this writes a line for each, unbuffered. Use
@@ -105,12 +114,14 @@ fn main() {
     // writable appeared to have no effect until `cargo clean -p
     // cordial-linker-sys` forced the rebuild by hand.
     //
-    // Cargo watches a directory recursively, so these are two lines rather than
+    // Cargo watches a directory recursively, so these are a few lines rather than
     // a hand-maintained file list -- which is the same argument the comment
     // above makes about `native/`, and it should have been applied here at the
     // same time.
     for dir in ["third_party/mcpelauncher-linker/bionic/linker",
-                "third_party/mcpelauncher-linker/bionic/libdl"] {
+                "third_party/mcpelauncher-linker/bionic/libdl",
+                "third_party/libjnivm/src",
+                "third_party/libjnivm/include"] {
         let path = root.join(dir);
         if path.exists() {
             println!("cargo:rerun-if-changed={}", path.display());

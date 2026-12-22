@@ -37,6 +37,9 @@
 //! something to an issue afterwards. The file is overwritten each run — it
 //! describes the run that just ended, and a growing file nobody trims is a file
 //! nobody opens.
+//!
+//! That report needs a clean exit, and a crash or a kill is when the question is
+//! asked. So each gap is also logged once, the first time it is hit.
 
 use std::collections::BTreeMap;
 use std::ffi::{c_char, CStr};
@@ -90,10 +93,23 @@ impl Kind {
 /// print it tens of thousands of times.
 static SEEN: Mutex<BTreeMap<(Kind, String), u64>> = Mutex::new(BTreeMap::new());
 
-/// Record one gap. Cheap enough for a hot path: a lock and a counter bump.
+/// Record one gap, and log it if it is new. Cheap enough for a hot path: a lock
+/// and a counter bump.
 pub fn record(kind: Kind, detail: impl Into<String>) {
-    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-    *seen.entry((kind, detail.into())).or_insert(0) += 1;
+    let detail = detail.into();
+    if bump(&mut SEEN.lock().unwrap_or_else(|e| e.into_inner()), kind, &detail) {
+        // Outside the lock, so a slow stderr holds up one thread and not all.
+        tracing::info!(target: "unanswered", "{detail}");
+    }
+}
+
+/// Count one, and say whether it should be logged: the first of its kind, unless
+/// the site that found it already prints a line of its own (`stubs.rs` and
+/// `input::report_unregistered` both do).
+fn bump(seen: &mut BTreeMap<(Kind, String), u64>, kind: Kind, detail: &str) -> bool {
+    let count = seen.entry((kind, detail.to_string())).or_insert(0);
+    *count += 1;
+    *count == 1 && matches!(kind, Kind::Jni | Kind::Placeholder)
 }
 
 /// Say that this call answered with something invented.
@@ -192,20 +208,6 @@ fn render_from(seen: &BTreeMap<(Kind, String), u64>) -> String {
          all. This is a work queue, not a diagnosis: a gap here is not evidence that it\n\
          is the gap that broke anything. Only what was reached this run is listed.\n\n",
     );
-    // The caveat that has to be on the report rather than only in this file's
-    // documentation. Without it a run that lists no JNI gaps reads as "the JNI
-    // surface is complete", which is exactly the false negative this report
-    // produced the first time it was run: libjnivm's `Constructed Unresolved
-    // symbol` sits inside `#ifdef JNI_TRACE`, so with the trace off there is
-    // nothing to capture and the section is empty for the wrong reason.
-    if !seen.keys().any(|(k, _)| *k == Kind::Jni) {
-        out.push_str(
-            "No JNI gaps are listed, and that is NOT evidence there were none: libjnivm only\n\
-             emits `Constructed Unresolved symbol` when built with the JNI trace on. Rebuild\n\
-             with -DCORDIAL_JNI_TRACE=ON to populate that section. It is very slow.\n\n",
-        );
-    }
-
     for kind in [Kind::Placeholder, Kind::Jni, Kind::NativeNotRegistered, Kind::LibcStub] {
         let mut rows: Vec<(&String, u64)> = seen
             .iter()
@@ -290,18 +292,15 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_jni_section_says_the_trace_was_off_rather_than_implying_none() {
-        // The false negative this report produced on its first real run: it
-        // listed no JNI gaps on a full signed-in session, which reads as "the
-        // JNI surface is complete" and was really "the marker is behind
-        // `#ifdef JNI_TRACE` and the trace was off".
-        let text = render_from(&map(&[(Kind::LibcStub, "anything", 1)]));
-        assert!(text.contains("NOT evidence there were none"), "{text}");
-        assert!(text.contains("CORDIAL_JNI_TRACE"), "{text}");
-
-        // And it does not say it when the section has something in it.
-        let with_jni = render_from(&map(&[(Kind::Jni, "Class=`X`, Method=`y`", 1)]));
-        assert!(!with_jni.contains("NOT evidence there were none"), "{with_jni}");
+    fn a_gap_is_logged_once_and_not_where_the_site_already_prints_it() {
+        // Logged when hit, because a crash never reaches the report at exit.
+        let mut seen = BTreeMap::new();
+        assert!(bump(&mut seen, Kind::Jni, "Class=`Foo`"));
+        assert!(!bump(&mut seen, Kind::Jni, "Class=`Foo`"));
+        assert!(bump(&mut seen, Kind::Placeholder, "x -> an empty string"));
+        assert!(!bump(&mut seen, Kind::LibcStub, "some_symbol"));
+        assert!(!bump(&mut seen, Kind::NativeNotRegistered, "onKeyDown"));
+        assert_eq!(seen[&(Kind::Jni, "Class=`Foo`".to_string())], 2);
     }
 
     #[test]

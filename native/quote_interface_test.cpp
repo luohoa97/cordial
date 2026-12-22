@@ -9,8 +9,13 @@
 #include <string>
 
 // libjnivm's logger reports unresolved members to the Rust runtime; this binary
-// has no runtime, so a failed lookup here is simply visible as a null id.
-extern "C" void cordial_unimplemented_record(unsigned int, const char*) {}
+// has no runtime, so it keeps the last one here.
+static std::string g_unresolved;
+static int g_unresolved_count = 0;
+extern "C" void cordial_unimplemented_record(unsigned int, const char* detail) {
+    g_unresolved = detail;
+    ++g_unresolved_count;
+}
 extern "C" void cordial_log(int, const char*, const char*) {}
 extern "C" bool cordial_log_enabled(int, const char*) { return false; }
 
@@ -49,6 +54,17 @@ int main() {
     require(bytes[1] == 0, "attestation-available byte is 0, never forged as 1");
     require(bytes.substr(2) == "java.security.KeyStoreException: AndroidKeyStore is not available",
             "message names the missing keystore");
+
+    // A build with libjnivm's trace off has to report a member it does not have
+    // (patches/0009), and only once however often it is asked for: without this
+    // every user's report said nothing was missing.
+    require(g_unresolved_count == 0, "nothing above was unresolved");
+    jni->GetStaticMethodID(cls, "noSuchMethod", "()V");
+    jni->GetStaticMethodID(cls, "noSuchMethod", "()V");
+    require(g_unresolved_count == 1, "a missing method is reported, once");
+    require(g_unresolved.find("noSuchMethod") != std::string::npos, "the report names the method");
+    jni->GetStaticFieldID(cls, "noSuchField", "I");
+    require(g_unresolved_count == 2, "a missing field is reported");
     puts("quote_interface_test: ok");
     return 0;
 }
