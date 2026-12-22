@@ -1,39 +1,22 @@
 //! A development control surface: a socket that drives Cordial's own input and
 //! captures its own framebuffer, so an agent can test the client without a
-//! human at the keyboard.
+//! human at the keyboard (ADR-019).
 //!
-//! This exists because of what debugging Cordial actually costs. On 2026-08-21
-//! a rendering bug took most of a session and every wrong turn in it was an
-//! instrument failure rather than a reasoning failure: `mainWorkCallback` was
-//! read as a per-frame heartbeat when it fires exactly twice in healthy runs
-//! too, `onFlagsLoaded`'s byte count looked like a delivery readout and is a
-//! constant, and present counts collapse to 1.0/s from the idle throttle
-//! whenever input is not being driven. Meanwhile nothing here could screenshot
-//! a Wayland surface at all -- five methods were tried and all five were
-//! refused by the compositor or the kernel -- so every visual check ended with
-//! a human being asked to look at the window and describe it.
-//!
-//! **Two rules shape the whole design, and both come from AGENTS.md.**
+//! **Two rules shape the design, both from AGENTS.md.**
 //!
 //! Input is delivered by calling Cordial's own `input::pass_*` entry points,
-//! never by synthesising events at the compositor. `XTestFake*`, `ydotool`,
-//! `wlr-virtual-keyboard` and the RemoteDesktop portal all land on whatever
-//! has focus, which is the developer's session, and one of them has already
-//! hijacked a cursor mid-session. Cordial *is* the client, so there is nothing
-//! to send through: the calls go straight in.
+//! never by synthesising events at the compositor, which would land on whatever
+//! has focus in the developer's session.
 //!
 //! And nothing here reads Roblox's internal state. The engine publishes no
-//! accessibility tree -- measured on 2026-08-21, four ways, all negative; see
-//! `native/accessibility.cpp` -- so there is no semantic element list to offer
-//! and obtaining one would mean engine introspection, which ADR-001 and
-//! ADR-003 place permanently out of scope. This surface works in coordinates
-//! and pixels, which is exactly what a human tester has.
+//! accessibility tree (`native/accessibility.cpp`), and obtaining one would mean
+//! engine introspection, which ADR-001 and ADR-003 rule out. This works in
+//! coordinates and pixels.
 //!
 //! Off unless asked for. The socket is created only when `CORDIAL_DEV_CONTROL`
-//! is set, it lives inside the profile directory so ADR-012's one-instance
-//! rule covers it, and no plugin can reach it: ADR-007 gives plugins effects
-//! rather than channels, and a socket that drives input is precisely the
-//! channel ADR-003 exists to prevent.
+//! is set, it lives inside the profile directory so ADR-012's one-instance rule
+//! covers it, and no plugin can reach it: ADR-007 gives plugins effects rather
+//! than channels.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -267,23 +250,15 @@ fn handle(line: &str) -> String {
             }
             _ => "err fakeenginelock <true|false|clear>".into(),
         },
-        // A second test seam, same shape as `fakeenginelock` above and added
-        // for the same reason: `TextOverlay::multiline` picking between
-        // `gtk::Text` and the new `gtk::TextView` overlay is a real GTK path
-        // that no capture in this project has yet exercised with a genuinely
-        // multi-line Roblox `TextBox` focused (Circuit Maker 2's assembler and
-        // ROM boxes are the maintainer's own repro; nothing here can reach
-        // one). `cordial_linker_sys::game_activity::test_focus_textbox` is the
-        // same round trip `textbox_info_arrives_slot_for_slot` already uses to
-        // prove the FFI layout, made reachable here so `paste`/`settext` and a
-        // screenshot can drive the multi-line widget on demand.
+        // A test seam like `fakeenginelock` above, for the multi-line overlay
+        // (`TextOverlay::multiline` picking `gtk::TextView`): nothing here can reach a
+        // game with a multi-line box, so `test_focus_textbox` focuses a fake one and
+        // `paste`/`settext` and a screenshot drive it.
         //
-        // **A reading taken through this is synthetic and must be reported as
-        // such.** It shows the GTK side does what the spec says; it says
-        // nothing about what spec shape a real multi-line box actually sends.
-        // Do not run it while a real game might also focus a box -- both
-        // write the same engine-side globals, and this seam would either
-        // stomp on or be stomped by whatever the game just did.
+        // **A reading taken through this is synthetic and must be reported as such.** It
+        // shows the GTK side does what the spec says, nothing about what a real box
+        // sends. Do not run it while a real game might also focus a box: both write the
+        // same engine-side globals.
         "fakefocus" => {
             let multiline = match it.next() {
                 Some("1") => 1,
@@ -610,28 +585,16 @@ fn xr_info() -> String {
 }
 
 /// What the focused field currently contains, so a test can assert on it.
-///
-/// This is the one reading the text harness could not take. Nothing else here
-/// reports it: the editor's own change signal prints nothing, `text ->` prints
-/// a byte count rather than the string, and `cordial_screenshot` reads the
-/// engine's swapchain, which cannot see a GTK widget at all. So every check of
-/// typing before this verb existed asserted on the *path* -- that a spec
-/// arrived, that the client survived -- and left "did the right characters end
-/// up in the box" to a human squinting at a screenshot. A guard that inserted
-/// every character twice would have passed all of it.
+/// `cordial_screenshot` cannot see the GTK editor, so nothing else reports it.
 ///
 /// **The text itself is withheld by default**, on the same switch the trace
 /// lines use, because a focused field is as often a password box as a search
-/// bar and this socket is a development aid rather than a place to leak one.
-/// The counts and the caret are always given, and they are enough to catch the
-/// failure that switch exists to make visible: doubled characters change
-/// `chars`, and the harness can assert on that without ever seeing a field.
+/// bar. The counts and the caret are always given, and are enough to catch
+/// doubled characters.
 ///
-/// The value is the mirror `adopt_editor_text` keeps of the widget, not the
-/// widget itself -- the widget lives on GTK's thread and this runs on the
-/// socket's. That mirror is one signal-hop behind, and it is also precisely
-/// what `send_current_text` hands the engine, so it is the more useful of the
-/// two to assert on: it is what Roblox will be told.
+/// The value is the mirror `adopt_editor_text` keeps of the widget, since the
+/// widget lives on GTK's thread and this runs on the socket's. That mirror is one
+/// signal-hop behind, and it is also what `send_current_text` hands the engine.
 fn textbox_line() -> String {
     let focus = cordial_linker_sys::game_activity::focused_textbox();
     let (text, caret) = crate::android::input::text_buffer_peek();
@@ -769,24 +732,14 @@ pub fn apply_queued(handle: i64) {
             }
             Cmd::Key { down, evdev, modifiers } => crate::android::input::pass_key_event(down, evdev, modifiers),
             Cmd::Text(s) => {
-                // **Per character, through the same path a keystroke takes.**
+                // **Per character, through the same path a keystroke takes.** `pass_text` with
+                // the whole string reaches the engine but not Cordial's text buffer, which the
+                // editor draws from, so the box looks empty, and the per-keystroke path goes
+                // untested.
                 //
-                // This used to call `pass_text` once with the whole string,
-                // which reaches the engine but never touches Cordial's own text
-                // buffer -- and the editor draws from that buffer. So the MCP
-                // could type into a box, the engine would act on it (search
-                // suggestions updated), and the editor showed an empty field
-                // with a caret. That is not a bug in the editor; it is this
-                // command bypassing the thing the editor reads.
-                //
-                // It also meant `cordial_text` could not exercise the
-                // per-keystroke path at all, so an agent testing text entry
-                // through the MCP was testing a paste and reporting on typing.
-                // `handle` here is the **GameActivity** handle, which is what
-                // `script_type` wants -- the same thing `looper.rs` passes it
-                // from `game_activity_handle`. Handing it the *focused textbox*
-                // handle instead segfaulted the client on the first keystroke,
-                // silently, with no panic and the log ending mid-`pass_key_event`.
+                // `handle` here is the **GameActivity** handle, which is what `script_type`
+                // wants. Passing the *focused textbox* handle segfaulted the client on the
+                // first keystroke, silently.
                 crate::android::input::script_type(handle, &s, now_ms());
             }
             Cmd::Scroll { x, y, detents } => crate::android::input::wheel(handle, x, y, 0.0, detents, now_ms()),

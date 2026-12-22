@@ -186,24 +186,14 @@ impl Presence {
     /// What a subscriber to `core_events::GAME_PRESENCE` receives.
     ///
     /// **Only fields the game actually set.** `Slot::Default` means the game
-    /// never mentioned it and Cordial's own value stands, so it is omitted
-    /// rather than sent as null -- a subscriber that filled a field from a
-    /// null would be publishing "the game asked for nothing here" as though
-    /// the game had asked for it. `Slot::Empty` is the opposite and *is* sent,
-    /// as an empty string, because the game explicitly cleared it.
+    /// never mentioned it, so it is omitted rather than sent as null, which a
+    /// subscriber could read as the game asking for nothing. `Slot::Empty` *is*
+    /// sent, as an empty string, because the game explicitly cleared it.
     ///
-    /// **Images are carried as Roblox asset ids, not as URLs.** This used to
-    /// drop them, on the reasoning that they were "Discord asset keys
-    /// belonging to whichever application the presence is published under".
-    /// That was wrong, and [`Image`] one screen up says so in its own doc: the
-    /// protocol's `assetId` is a *Roblox* asset id. The two comments
-    /// contradicted each other and the code followed the wrong one, so a game
-    /// that set a picture got Cordial's icon instead.
-    ///
-    /// What travels is Cordial's own key for the picture, not the id and not
-    /// a URL, for the same reason `place_id` does not travel as a link: a
-    /// plugin that could compose the string could publish an arbitrary image
-    /// under Cordial's name and icon. See `presence::resolved_image`.
+    /// **Images are Roblox asset ids in the protocol (see [`Image`]), and what
+    /// travels is Cordial's own key for the picture**, not the id and not a URL: a
+    /// plugin that could compose the string could publish an arbitrary image under
+    /// Cordial's name and icon. See `presence::resolved_image`.
     pub fn to_payload(&self) -> serde_json::Value {
         let mut map = serde_json::Map::new();
         if let Some(v) = self.details.as_text() {

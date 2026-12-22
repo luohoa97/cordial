@@ -93,41 +93,16 @@ pub enum Backend {
 pub fn backend() -> Backend {
     static CHOSEN: OnceLock<Backend> = OnceLock::new();
     *CHOSEN.get_or_init(|| {
-        // **This is the reversion the previous comment here promised.** It used
-        // to require `CORDIAL_WAYLAND` as well as `WAYLAND_DISPLAY`, opt-in
-        // "until `wayland.rs` is real", because preferring Wayland on the
-        // presence of a compositor alone would have made the client refuse to
-        // start for everyone the moment an unimplemented backend merged. The
-        // backend is real now -- it is the one the shell has spawned every
-        // client with since `launch.rs` started setting the variable
-        // unconditionally, so it is also the only one with any recent mileage
-        // on it. Preferring Wayland whenever a compositor is there is what
-        // ADR-011 specifies, and the doc comment above this function has been
-        // describing that behaviour rather than the code's for some time.
+        // Prefer Wayland whenever a compositor is there (ADR-011). This matters beyond
+        // preference: web views attach an `AdwDialog` to the GTK host window, which only
+        // the Wayland backend creates, so on X11 every `openWindow` (Join, sign-in,
+        // Robux) is dropped. `CORDIAL_X11=1` forces X11, so a Wayland regression can
+        // still be reported from a working client.
         //
-        // What the opt-in actually cost, and why this is a bug fix rather than
-        // a preference: the whole web view feature is inert on X11. The
-        // presenter attaches an `AdwDialog` to the GTK host window, which only
-        // the Wayland backend creates, so on X11 every openWindow the engine
-        // sends -- Join, sign-in, Robux -- was dropped. A hand-run
-        // `cordial-run`, which is the invocation AGENTS.md documents, took the
-        // X11 path by default and therefore had no web views at all, while the
-        // same build launched through `just dev` had them. That difference was
-        // read as the web view being broken.
-        //
-        // `CORDIAL_X11=1` forces the old path back, because a reversion with no
-        // escape hatch is how a regression becomes unreportable: anyone whose
-        // session breaks on Wayland needs a way to say so from a working
-        // client rather than from a bisect.
-        //
-        // **"Is there a compositor" is `gamescope::wayland_usable_here`, not
-        // "is the variable set".** gamescope exports `WAYLAND_DISPLAY=""`
-        // unless it was started with `--expose-wayland`, and a variable set to
-        // nothing used to read as a Wayland session: GTK was then forced onto a
-        // display that did not exist and the client exited 0 with no window.
-        // With `--expose-wayland` the socket is real and lacks the
-        // `wl_subcompositor` the engine's surface is embedded with, so that is
-        // X11 too. ADR-058.
+        // **"Is there a compositor" is `gamescope::wayland_usable_here`, not "is the
+        // variable set".** gamescope exports `WAYLAND_DISPLAY=""` without
+        // `--expose-wayland`, and with it the socket lacks `wl_subcompositor`, which the
+        // engine's surface needs, so that is X11 too (ADR-058).
         let forced = std::env::var_os("CORDIAL_X11").is_some();
         let b = if forced {
             Backend::X11
@@ -341,65 +316,18 @@ pub fn window_closed() -> bool {
 /// `Some(false)` and must not be collapsed into one: the caller drives
 /// `onWindowFocusChangedNative` off this, and telling the engine it has lost
 /// focus because nothing was watching would throttle a window the user is
-/// looking at. X11 answers `None` for that reason — `window.rs` selects no
-/// `FocusChangeMask` and ADR-011 makes X11 the diagnostic fallback, so it keeps
-/// the behaviour it has always had rather than growing a second implementation
-/// of this.
-/// **A window that is not visible does not have focus, whatever the compositor
-/// says about activation.**
+/// looking at. X11 answers `None`: `window.rs` does not report focus.
 ///
-/// Measured over 15 runs: in two of them mutter reported `FOCUSED | SUSPENDED`
-/// -- covered, not being drawn, still activated -- for 20 s and 7 s. Throughout,
-/// this returned `true`, no `onWindowFocusChangedNative(false)` was sent, and
-/// the engine's looper thread spun at 8.5-10 M `ALooper_pollOnce` calls a second
-/// for 105% of a core. That is the whole of the "idle at 100% while unfocused"
-/// report, and it is the one part of that spin which is ours.
-///
-/// Folding visibility in is *more* faithful to Android rather than less: an
-/// activity that is not visible is stopped and does not hold window focus, so
-/// an engine written against that lifecycle is being told the truth by this and
-/// was being told something Android would never say by the version before it.
-///
-/// `None` from either signal still means "not known" and is not collapsed into
-/// `Some(false)` -- telling the engine it lost focus because nothing was
-/// watching would throttle a window the user is looking at. Only a definite
-/// `Some(false)` from visibility overrides a definite `Some(true)` from focus.
-/// X11 answers `None` for both and keeps the behaviour it has always had.
+/// **Visibility is deliberately not folded in.** A window that is focused but
+/// not visible is still reported focused; see the comment in the body.
 pub fn backend_focused() -> Option<bool> {
     // `CORDIAL_REPORT_FOCUS=0` stops telling the engine about focus at all,
-    // which is a control rather than a preference.
+    // as a control for a report that switching away during a game load
+    // leaves WASD dead (not reproduced by focus changes;
+    // `docs/analysis/log-startup.md`).
     //
-    // Reporting real focus transitions is recent and was added for a good
-    // reason: before it, `onWindowFocusChangedNative` reached the engine
-    // exactly twice a session, so Roblox believed it was focused the whole
-    // time and kept simulating at full rate behind whatever you had switched
-    // to. See `looper::pump`'s own comment.
-    //
-    // But a user reports that clicking Join and alt-tabbing away *before the
-    // game finishes loading* leaves WASD dead for the rest of the session,
-    // while the menu and Shift+F5 still work -- and that the same test on
-    // Sober does not reproduce. Sober is the interesting half: it is the same
-    // engine on the same machine, and the difference we know of is that it
-    // almost certainly never reports focus loss, because that is where Cordial
-    // was until recently too.
-    //
-    // Everything else plausible has been ruled out by measurement rather than
-    // argument: the engine imports no `AConfiguration_getKeyboard`, jnivm's
-    // gap register says "nothing went unanswered this run" for a full session,
-    // and `init_params.cpp` already reports the desktop profile Roblox would
-    // want -- `kTouchscreenNoTouch`, `kKeyboardQwerty`, `kHardKeyboardHiddenNo`.
-    // So the engine is not missing a capability and is not missing a method.
-    //
-    // Returning `None` here is exactly "not known", which the caller already
-    // treats as leave-the-last-state-alone, so this reproduces the old
-    // behaviour precisely rather than approximating it. That makes it a real
-    // A/B: same binary, same session, flip the variable.
-    //
-    // **This is a diagnostic, not the fix.** If it turns out to be the cause,
-    // the answer is to stop reporting focus loss *while the game is still
-    // loading* rather than to stop reporting it at all -- giving up the CPU
-    // saving to dodge a load-time race would be trading one real bug for
-    // another.
+    // Returning `None` here is "not known", which the caller treats as
+    // leave-the-last-state-alone.
     if !report_focus() {
         return None;
     }
@@ -408,42 +336,15 @@ pub fn backend_focused() -> Option<bool> {
         Backend::X11 => None,
     };
     // **Visibility does not answer the focus question, and conflating them
-    // killed clients.**
+    // killed clients.** Focus is only reported on a *transition*, so a `false`
+    // manufactured from a SUSPENDED that the compositor never clears can never
+    // be taken back: the engine gets APP_CMD_LOST_FOCUS, stops drawing and
+    // stays dead with the window plainly focused
+    // (`docs/analysis/log-startup.md`, "Folding visibility into focus").
     //
-    // This used to read `(Some(true), Some(false)) => Some(false)`: a window the
-    // compositor said was focused but not visible was reported to the engine as
-    // unfocused. `visible()` is `xdg_toplevel`'s SUSPENDED or MINIMIZED, and the
-    // intent was to stop simulating behind something -- reasonable, and wrong in
-    // one specific way that matters more than the saving.
-    //
-    // Focus is only ever reported on a *transition*. So a `false` manufactured
-    // from a SUSPENDED that the compositor never clears can never be taken back:
-    // the engine gets APP_CMD_LOST_FOCUS, stops drawing, and no later
-    // APP_CMD_GAINED_FOCUS is ever sent because, as far as this function is
-    // concerned, nothing changed. The window stays on screen, plainly focused,
-    // and dead.
-    //
-    // That is what the engine's own log shows on a client frozen for eleven
-    // minutes -- found by reading `appData/logs/*_Player_*.log`, which Cordial
-    // writes every run and which nothing here had ever looked at:
-    //
-    //     t=13.08  nativeActivity_onSurfaceChanged: state:7
-    //     t=13.09  APP_CMD_WINDOW_REDRAW_NEEDED
-    //     t=17.33  APP_CMD_LOST_FOCUS
-    //     (then six hundred seconds of nothing but flag-cache timers)
-    //
-    // The 17 s matters: presents drop to the 1.0/s idle throttle at about
-    // thirteen seconds, so the loss lands on an already-quiet engine and takes
-    // it to zero. An earlier scripted test that dropped focus at 3.9 s appeared
-    // to disprove all of this, because at 3.9 s the engine is still in its 60/s
-    // startup phase and carries on drawing regardless. The artificial test was
-    // measuring a different moment than the bug.
-    //
-    // So focus now means focus. An occluded window may keep simulating, which
-    // costs CPU that was worth reclaiming; a window that can never be told it
-    // has focus again costs the whole session. `backend_visible` is unchanged
-    // and still available to the pump's own throttle, which is where a
-    // visibility policy belongs.
+    // So focus means focus. An occluded window may keep simulating, which
+    // costs CPU. `backend_visible` is still available to the pump's own
+    // throttle, which is where a visibility policy belongs.
     focused
 }
 

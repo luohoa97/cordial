@@ -1,129 +1,46 @@
 //! Draw the text editor in the font the engine asked for.
 //!
 //! The editor is a `gtk::Text` placed on top of a box the engine drew, so the
-//! moment it appears the string is re-rendered by a different text stack. Get
-//! the family wrong and the characters change shape and weight under the
-//! user's cursor -- reported as "the text shifts a lot when you select the
-//! text box, like gtk doesnt match the text size as good". Matching the
-//! family was never going to be enough either: the *size* the engine hands
-//! over is denominated in its own font's metrics, and drawing it verbatim in
-//! a different font is why text visibly jumps when a box gains or loses
-//! focus -- see [`parse_mappings`]'s note on `fromRbxFontRatio`, which used to
-//! say applying it was a mistake and was measured to be the mistake instead.
+//! string is re-rendered by a different text stack the moment it appears. The
+//! family has to match, and so does the size, which the engine gives in its own
+//! font's metrics (see [`parse_mappings`] on `fromRbxFontRatio`). This matters
+//! because the engine stops drawing the box's own text while it is focused, so
+//! during editing these glyphs are the visible text.
 //!
-//! That matters more here than it would elsewhere, because the editor is what
-//! the player actually sees. The engine stops drawing the box's own text while
-//! it is focused and resumes on blur, so during editing these glyphs are the
-//! visible text rather than an overlay on top of it.
+//! **Nothing here vendors a Roblox asset and nothing may**, the id table
+//! included, which is why there is no id-to-family literal below beyond
+//! [`SOURCE_SANS_FALLBACKS`]. Fonts and table are read from the APK the *user*
+//! supplied; extracted files land in the cache and are rewritten only when their
+//! size differs.
 //!
-//! **Nothing here vendors a Roblox asset and nothing may.** AGENTS.md rules
-//! out committing an APK or anything out of one -- and that covers the id
-//! table as much as the font files, which is why there is no id-to-family
-//! literal anywhere below. This reads both from the APK the *user* supplied,
-//! which is the same posture as every other asset: Cordial ships none and
-//! works from the copy on the machine. Extracted files land in the cache
-//! beside the extracted libraries, and are rewritten only when their size
-//! differs, so a launch does not rewrite them every time.
+//! ## Where the font id comes from
 //!
-//! ## Where the font id comes from, and what is still unknown
+//! `NativeTextBoxInfo`, the styling spec handed to `showKeyboard`, has an `int`
+//! field `font`, and `assets/android/fonts/font-mappings.json` maps it to a file.
+//! It is constructor slot 9 (the six int arguments are `xAlignment, yAlignment,
+//! textColor, font, textInputType, returnKeyType`, a fact taken from mocktail,
+//! `src/jnivm/jnivm.cc:4016-4024`, Apache-2.0, and credited); [`font_slot`]
+//! defaults to it and `slot_value` reads positionally. Reading `TextBox.FontFace`
+//! from the DataModel is out of scope (ADR-001, ADR-003).
 //!
-//! **The engine names the font.** `com.roblox.engine.jni.model.NativeTextBoxInfo`
-//! -- the styling spec handed to `showKeyboard` -- declares an `int` field
-//! spelled exactly `font`, read out of `classes2.dex` on 2026-08-27.
-//! `assets/android/fonts/font-mappings.json` in the same APK maps that integer
-//! to a font file. So a per-box font needs no hand-maintained table that would
-//! rot across Roblox builds; the authoritative one is already on disk.
+//! ## Traps
 //!
-//! **Which constructor slot carries the id is now confirmed, as of
-//! 2026-08-30.** This used to say slot 6 fit the two-box capture (`0` on
-//! both) exactly as well as `Enum.Font.Legacy=0`, because nothing here could
-//! tell "the font id, always Legacy" from "some other field, always zero"
-//! apart. That ambiguity is resolved from outside this codebase: mocktail
-//! (`~/Projects/mocktail/src/jnivm/jnivm.cc:4016-4024`, Apache-2.0) implements
-//! the same `NativeTextBoxInfo` constructor and lists its six int arguments in
-//! declared order as `xAlignment, yAlignment, textColor, font, textInputType,
-//! returnKeyType` -- a fact about Roblox's platform API, taken and credited
-//! rather than copied, per AGENTS.md's line between the idea and the
-//! transcription. Slot 6 is `xAlignment`, not `font`; `font` is slot 9,
-//! exactly where [`font_slot`]'s default already pointed it. `slot_value`
-//! keeps reading positionally rather than by field name -- see that
-//! function's own doc comment for why -- but the slot it defaults to is now
-//! corroborated instead of merely chosen under ambiguity.
+//! **The shipped table does not cover every `Enum.Font`**: ids 0, 3, 4 and 5 have
+//! no row, and 3 to 5 are `SourceSans` and its weights, so a fallback is
+//! mandatory. [`SOURCE_SANS_FALLBACKS`] answers those three, and the file is
+//! still checked against what the id means. **Slant is allowed only to ids that
+//! mean it** ([`ITALIC_IDS`]). Ids with no face of their own draw upright, weight
+//! 400.
 //!
-//! Reading `TextBox.FontFace` out of the DataModel would answer it directly and
-//! is permanently out of scope: that is in-process introspection of the engine,
-//! which ADR-001 and ADR-003 rule out. Disassembling the constructor's `iput`
-//! order would also answer it, and is declined on the licence line in
-//! AGENTS.md -- declared shapes and call order are observation, the body of a
-//! method is how it implements something.
+//! **Family, weight and slant come from `FcFreeTypeQuery` on the extracted file,
+//! not from `content/fonts/families/*.json`**, whose names and weights disagree
+//! with what Pango will resolve against (`docs/analysis/log-text-entry.md`).
 //!
-//! ## Two corrections to what was written down before this module was widened
-//!
-//! **The shipped table is not gapless and does not cover every `Enum.Font`.**
-//! `docs/analysis/log-text-entry.md` and this file both called it "a 48-entry table ... in a
-//! gapless run". 48 entries is right and the run 44-51 is gapless, but the ids
-//! are `1, 2, 6..51`: **0, 3, 4 and 5 have no row at all**, and 3-5 are
-//! `SourceSans`, `SourceSansBold` and `SourceSansLight`, which is the engine's
-//! own default face for an unstyled TextLabel. `SourceSansPro-Regular.ttf`
-//! ships in the same archive and the table simply does not point at it.
-//! Roblox's own Android mapping not covering Roblox's own default font is the
-//! strongest available evidence that a fallback is mandatory rather than a
-//! nicety -- their code must have one too. An id with no row falls back to
-//! the default family and says so once.
-//!
-//! **Ids 3, 4 and 5 are now answered anyway, and this reverses the earlier
-//! refusal to write them down.** That paragraph argued a literal
-//! `3 => "SourceSansPro-Regular"` was a hand-maintained table of Roblox
-//! knowledge. It is, and leaving the gap cost something concrete: a box set to
-//! `SourceSans` drew in Builder Sans, a different typeface, while `SourceSansItalic`
-//! (6) next to it drew in Source Sans Pro, so restyling a box between the two
-//! changed typeface as well as slant. [`SOURCE_SANS_FALLBACKS`] is the whole
-//! table -- three ids from Roblox's public `Enum.Font` documentation and three
-//! file names from the archive's own listing -- and the family, weight and
-//! slant are still read out of the staged file by fontconfig and checked
-//! against what the id means. A file that disagrees is not used.
-//!
-//! **Slant is allowed only to ids that mean it.** Id 6 is the one italic
-//! member of the enum and `SourceSansPro-It.ttf` is the one italic file the
-//! manifest points at; [`ITALIC_IDS`] refuses a slanted face for any other id,
-//! so a mispairing can degrade a box to the upright default but cannot slant
-//! one. Ids with no face of their own -- 0, anything past 51, `Unknown` -- keep
-//! drawing in the default: upright, weight 400.
-//!
-//! **`assets/content/fonts/families/*.json` is not the source for the family
-//! string.** This file used to say it "gives the family string Pango wants",
-//! and that is right for `BuilderSans.json` and wrong in general. Pango asks
-//! fontconfig, and fontconfig reads the font file, not Roblox's manifest. The
-//! two disagree: `LegacyArimo.json` and `LegacyArial.json` both declare
-//! `"name": "Arimo (Legacy)"` while both pointing at `Arimo-Regular.ttf`,
-//! which fontconfig reads as family `Arimo` -- so inverting the manifests is
-//! not even a function, one file carries three different declared names. Their
-//! weights disagree too: `ComicNeue-Angular-Bold.ttf` is declared as the
-//! `Regular` face at weight 400 and fontconfig reads it as weight 700.
-//! `FcFreeTypeQuery` on the extracted file is therefore the source used here,
-//! because it is by construction the answer Pango will resolve against.
-//!
-//! ## Cost, and why the whole set is registered at once but not at launch
-//!
-//! Measured on this host against the user's own APK, 46 distinct files:
-//! `FcConfigAppFontAddFile` accepted 46 of 46 in 48.8 ms and `FcFreeTypeQuery`
-//! read family, weight and slant from all 46 in 10.7 ms. So registering
-//! everything is cheap in absolute terms, but it also means extracting about
-//! 7.2 MB out of the archive -- on every launch, for a feature that only
-//! matters once a game restyles a box.
-//!
-//! The compromise is that [`install`] still does exactly one font at window
-//! creation, so a launch costs what it costs today, and the full set is built
-//! on the first font lookup instead -- which happens when a TextBox is first
-//! focused, long after startup. The whole set goes in together rather than one
-//! file per id so that a family is never handed to Pango before its file is in
-//! fontconfig, which is the ordering the existing single-font path already
-//! relies on.
-//!
-//! `FcConfigAppFontAddFile` is reached through `dlsym` rather than linked.
-//! fontconfig is already in the process -- GTK cannot render without it -- and
-//! dlsym keeps it from becoming a build-time dependency of this crate for one
-//! call. The same pattern `vulkan.rs` uses for the loader.
+//! [`install`] registers one font at window creation; the rest are extracted and
+//! registered together on the first lookup, so a launch does not pay for it and a
+//! family is never handed to Pango before its file is in fontconfig.
+//! `FcConfigAppFontAddFile` is reached through `dlsym`, so fontconfig is not a
+//! build-time dependency of this crate.
 
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::{c_char, c_int, c_uint, c_void, CStr, CString};
@@ -594,25 +511,12 @@ fn pick_default(by_id: &BTreeMap<i32, Face>) -> Option<Face> {
 
 /// Read `assets/android/fonts/font-mappings.json` into id-to-filename pairs.
 ///
-/// Parsed as a `serde_json::Value` rather than through derived structs because
-/// this crate does not carry `serde`'s derive feature and one manifest does not
-/// justify adding it.
+/// Parsed as a `serde_json::Value` because this crate does not carry `serde`'s
+/// derive feature and one manifest does not justify adding it.
 ///
-/// **`fromRbxFontRatio` is now applied, and it took a measurement to get
-/// there.** This used to say the ratio was deliberately ignored: every row
-/// carries one, a fraction below or equal to one, and it plainly exists to
-/// reconcile Roblox's text sizing with Android's per font, but "the size the
-/// editor draws at today is right" was a belief and not an observation --
-/// nobody had put the two renderings side by side. Focusing the Home search
-/// bar and measuring both, 2026-08-30: the engine's own unfocused "Search"
-/// draws an 11px-tall capital against the GTK editor's 15px-tall capital on
-/// "Size" in the same box, a ~1.36x jump. `font-mappings.json`'s row for that
-/// box's font (id 46, Builder Sans) gives `fromRbxFontRatio` as
-/// 0.7936507937 -- almost exactly 1/1.26, the reciprocal of the jump actually
-/// measured. That is the multiplier this file was refusing to apply, on the
-/// strength of an observation that turns out to have been looking at the
-/// wrong box. `host_window.rs` multiplies `font_size` by it before handing
-/// Pango an absolute size; see that file for why the size is absolute at all.
+/// **`fromRbxFontRatio` is applied**, by `host_window.rs` multiplying `font_size`
+/// by it. Without it the editor's text is visibly larger than the engine's
+/// (`docs/analysis/log-text-entry.md`).
 fn parse_mappings(bytes: &[u8]) -> Result<Vec<(i32, String, f32)>, String> {
     let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     let array = value.as_array().ok_or("top level is not an array")?;

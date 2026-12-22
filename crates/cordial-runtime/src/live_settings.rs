@@ -1,26 +1,16 @@
 //! The client's settings table (ADR-044): what each live key does to this
 //! process, and what is in force now.
 //!
-//! The shell used to hand every setting to the client once, in the launch
-//! environment, so changing one in Settings did nothing to a game already
-//! running while the row looked as if it had saved. A running client applies the
-//! few settings that are read on a hot path and can safely change: each one is an
-//! atomic in the module that uses it, so applying one is a store from the calling
-//! thread and needs no hand-off to the pump (unlike `devctl`, which calls engine
-//! natives).
+//! A running client applies the few settings that are read on a hot path and can
+//! safely change: each is an atomic in the module that uses it, so applying one is
+//! a store from the calling thread and needs no hand-off to the pump (unlike
+//! `devctl`, which calls engine natives). `crate::control` (ADR-055) does the
+//! listening for `settings.set` and `settings.get` and calls [`apply`] and
+//! [`current`].
 //!
-//! **This used to listen on a socket of its own** (`<profile>/live/settings.sock`,
-//! one request per connection). It is the table behind `settings.set` and
-//! `settings.get` now, and the listening is `crate::control` (ADR-055), which
-//! calls [`apply`] and [`current`] and nothing else here. The version-0 socket is
-//! gone, and the tests below moved with the table: what is under test is what a
-//! key does to the process, which did not change.
-//!
-//! **What this is not.** It is not `devctl`. That socket is opt-in, drives input
-//! and captures frames, and must stay off for anyone who did not ask for it
-//! (ADR-019); the control socket is always on and can only set the values in
-//! `cordial_protocol::settings::Update`. It does not reach the engine, read
-//! files, or start anything.
+//! **This is not `devctl`.** That socket is opt-in, drives input and captures
+//! frames (ADR-019); the control socket is always on and can only set the values
+//! in `cordial_protocol::settings::Update`.
 
 use cordial_protocol::settings::{Accel, Throttle, Update};
 use serde_json::Value;

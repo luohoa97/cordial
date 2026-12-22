@@ -71,30 +71,18 @@ pub fn hit(index: usize) -> i64 {
 /// caller cannot survive, each with the sentence a person hitting it should
 /// read.
 ///
-/// Every stub returns `0`, which is right for most of them: a counter nobody
-/// reads, a capability query answered "no". For an entry here it is fatal, and
-/// in the worst way — the caller is *told it succeeded* and proceeds.
+/// Every stub returns `0`, which is right for most of them. For an entry here it
+/// is fatal: the caller is *told it succeeded* and proceeds.
 ///
-/// **The list is empty, and that does not mean the danger is gone.** It held
-/// `pthread_once`, `pthread_getspecific`, `pthread_setspecific`,
-/// `pthread_key_create` and `pthread_key_delete` until those five were
-/// implemented in `bionic::pthread`; they are resolved now, never reach a stub,
-/// and an entry for a symbol that cannot be hit is a comment that lies.
+/// **The list is empty, and that does not mean the danger is gone.** The pthread
+/// once and key functions that were on it are implemented in `bionic::pthread`
+/// now. `--lib-dir` without `--host-libc` still ends in SIGSEGV in the engine's
+/// static initialisers, and *which* stub it cannot survive is not established
+/// (`memset` is stubbed there and the run carries on past it). Add a symbol only
+/// when a run shows the process dying on it, not because it looks dangerous.
 ///
-/// Nothing replaced them, deliberately. `--lib-dir` without `--host-libc` still
-/// ends in SIGSEGV, now further into the engine's static initialisers, with
-/// `__cxa_atexit` the last stub reported before the core dump — but *which*
-/// stub is the one it cannot survive has not been established, and the obvious
-/// guess is wrong: `memset` is stubbed in that configuration and the same run
-/// carried on through five more first-hit stubs after calling it. Do not add a
-/// symbol here on the strength of it looking dangerous. Add it when a run shows
-/// the process dying on it.
-///
-/// The underlying problem is larger than this list. Bare `--lib-dir` stubs 358
-/// libc symbols, `memset` and `pthread_mutex_lock` among them; it is a
-/// diagnostic configuration that produces a prioritised work queue, not one the
-/// engine can run in. What closes it is a real bionic shim, not more entries
-/// here.
+/// Bare `--lib-dir` stubs hundreds of libc symbols and is a diagnostic
+/// configuration that produces a work queue, not one the engine can run in.
 const FATAL: &[(&str, &str)] = &[];
 
 fn is_fatal(symbol: &str) -> Option<&'static str> {

@@ -1,115 +1,28 @@
 //! Gamepads, from the host's joystick devices into `NativeInputInterface`.
 //!
-//! **On by default since 0.13.0, with one integer still partly unknown.** The
-//! engine wants a `gamepadType` with every pad, and only PlayStation's value is
-//! established: a user with a DualShock 4 set 1 and Roblox drew PlayStation
-//! glyphs (#276). What follows is why it could not be read from anything here,
-//! and is still how the other values would be found. ADR-064.
-//!
-//! The six gamepad natives are real: `tools/dex_method.py` reads all six
-//! descriptors out of the shipping APK's dex, and `readelf --dyn-syms` finds all
-//! six exported by `libroblox.so`. What is missing is one integer's meaning.
-//! This build ships no type-less connect entry point -- `nativeGamepadConnectEvent`
-//! returns `no match` from the dex and `0` from `readelf | grep -c` -- so a pad
-//! cannot be announced without supplying a `gamepadType`, and nothing available
-//! here says what the ordinals are:
-//!
-//! `docs/traces/waydroid-roblox-startup.log.gz` has no gamepad line in it at
-//! all, because the capture was taken with no pad plugged in. The dex declares
-//! no class with `Gamepad` in its name, and the Java caller is obfuscated.
-//! mocktail resolves all six symbols and never calls one of them. The only
-//! signal in the binary is three glyph asset folders -- `DefaultController`,
-//! `PlayStationController`, `XboxController` -- beside a reflected
-//! `RBX::GamepadType`, which suggests how *many* values there are and says
-//! nothing about which is which.
-//!
-//! Reading that as "0 = unknown, 1 = PlayStation, 2 = Xbox" would be exactly the
-//! wrong-but-plausible conclusion AGENTS.md's opening rule is about, and the
-//! wrong outcome is already a live bug next door: Sober #1018 is
-//! *"Sober detects my PS4 controller as a XBOX one"*. (1 turned out to be
-//! PlayStation, which a pad settled and the guess did not. 2 is still a guess.)
-//!
-//! **The experiment that settles it, and what this module exists to make
-//! possible.** Because the glyph folders are per-type, the engine's own UI is a
-//! readout of `gamepadType`: announce a pad with type N, open something that
-//! draws button glyphs, and photograph the frame with `cordial_screenshot` out
-//! of Cordial's swapchain. The N that draws PlayStation glyphs *is* PlayStation,
-//! and a different N drawing different glyphs is the control. `CORDIAL_GAMEPAD_TYPE=N`
-//! is that sweep, and `CORDIAL_GAMEPAD_PROBE=1` runs it with no hardware at all
-//! -- it announces one synthetic pad and sends nothing.
-//!
-//! **"Which is enough to draw the glyphs" used to follow that sentence, and it
-//! is wrong.** Reported by the project owner from ordinary use on 2026-08-30:
-//! Roblox switches its displayed glyph set only when an input is actually
-//! *used*, not when a device is announced. A pad that connects and then sends
-//! nothing changes nothing on screen, so the probe as built cannot produce the
-//! reading this module was designed around. Labelled as a user report rather
-//! than a measurement here, because it was not taken with an instrument -- but
-//! it explains a run that would otherwise look like a mystery, and it should be
-//! believed before it is re-tested.
-//!
-//! It was re-tested first, and agrees. A sweep of N = 0, 1, 2 and 99 on
-//! 2026-08-30 found the pre-login Landing and Sign In screens identical for
-//! every N, with no button glyph anywhere in the frame -- and 99, far outside
-//! any plausible enum, no more distinguishable than 0. Two independent reasons
-//! for that null result now stand: no input was sent, and the shell is not
-//! where glyphs are drawn in the first place. Sober #584 and #1810 both place
-//! the wrong-type symptom inside an experience rather than in the shell.
-//!
-//! **So the experiment needs two changes before it can work**, and neither is
-//! large: the probe must *send* an input after announcing -- a button press and
-//! release, or an axis deflection, is enough to make the engine switch -- and
-//! the observation must be made inside a joined experience rather than at the
-//! shell. Second best is re-capturing the logcat with a pad attached.
-//!
-//! **Run 2026-08-30, and `Landing`/`Login` are ruled out as the screen.** N
-//! swept over 0, 1, 2 and 99 all reach the pre-login `Landing` page identically
-//! -- same generic focus outline, no button-shape icon anywhere in the frame,
-//! `N=99` no more distinguishable or crash-prone than `N=0`. `Sign In`'s
-//! username/password form has no controller affordance either. That is the
-//! module's own control working as designed: four different N, zero different
-//! glyph sets, is a finding about the *screen* having no readout, not a claim
-//! that the ordinals are equal. Sober's issues #584 and #1810 both describe the
-//! wrong type surfacing *inside a game*, not in Sober's shell, which points the
-//! actual readout in-experience rather than pre-login on that runtime too. A
-//! repeat of this sweep needs a signed-in profile that reaches `Home` and joins
-//! a place -- see `docs/analysis/log-platform.md`'s entry of the same date before spending a
-//! session re-confirming Landing draws nothing.
+//! **On by default, with one integer still partly unknown.** The engine wants a
+//! `gamepadType` with every pad, and only PlayStation's value, 1, is established
+//! (a user's DualShock 4, #276). Do not assume 2 is Xbox. Why it could not be read
+//! from anything here, and the experiment that would find the other values, are in
+//! ADR-064.
 //!
 //! **No rumble.** `android/os/Vibrator` is declared in the dex and implemented
-//! nowhere in Cordial. Force feedback is out of scope here and is absent rather
-//! than stubbed, because a rumble call that silently does nothing is the stub
-//! that lies.
+//! nowhere in Cordial. It is absent rather than stubbed, because a rumble call
+//! that silently does nothing is the stub that lies.
 //!
 //! **The host half is a placeholder and is meant to be replaced.** It reads
-//! Linux's legacy joydev nodes (`/dev/input/js*`) with plain `std::fs` and no
-//! new dependency, because the alternative -- gilrs, which is the right answer
-//! -- carries `libudev-sys`, whose `build.rs` is an unconditional
-//! `pkg_config::find_library("libudev").unwrap()` and whose binaries link
-//! `libudev.so.1`. Cordial has no udev anywhere in `Cargo.lock` today, and
-//! taking that on touches the flatpak, deb, rpm and AppImage manifests and CI.
-//! That is a packaging decision, not an implementation detail, and it should not
-//! ride in on a feature that cannot be switched on yet.
+//! Linux's legacy joydev nodes (`/dev/input/js*`) with plain `std::fs`, because
+//! gilrs would add a libudev dependency to every package (ADR-064). joydev reports
+//! *indices* rather than button codes: [`Layout`] recovers the code behind each
+//! index from the capability masks sysfs publishes, [`button_keycode`] and
+//! [`axis_code`] are the standard layout used when sysfs cannot be read, and
+//! [`QUIRKS`] and `CORDIAL_GAMEPAD_AXES` cover what the masks cannot. What is
+//! still missing is the breadth of `SDL_GameControllerDB`. [`poll`] is the seam to
+//! swap underneath.
 //!
-//! What is lost by waiting is real and worth naming: joydev reports *indices*
-//! rather than button codes. [`Layout`] recovers the code behind each index from
-//! the capability masks sysfs publishes, which is enough to stop a pad with
-//! fewer axes or buttons than the standard one shifting everything after the
-//! gap; [`button_keycode`] and [`axis_code`] remain as the standard layout, used
-//! when sysfs cannot be read. A small table of pads whose drivers report unusual
-//! axes ([`QUIRKS`], keyed by vendor, product and driver version) and
-//! `CORDIAL_GAMEPAD_AXES` cover what the masks cannot; what is still missing is
-//! the breadth of `SDL_GameControllerDB`, and the ids a `gamepadType` classifier
-//! would want once the ordinals are known. When the udev dependency is accepted, this
-//! module's [`poll`] is the seam to swap underneath.
-//!
-//! docs/analysis/mocktail-backlog.md recommends `libmanette` for this and should not: it has no Rust
-//! binding at all (`cargo search libmanette` returns nothing), so adopting it
-//! means hand-written GObject FFI. docs/analysis/mocktail-backlog.md also points this work at the
-//! GameActivity motion-event path, which is the pipe
-//! `native/game_activity.cpp` records as accepted-and-ignored -- every click
-//! delivered that way was taken and nothing on screen moved. Gamepad goes
-//! through `NativeInputInterface` for the same reason the mouse does.
+//! Gamepad goes through `NativeInputInterface` and not the GameActivity
+//! motion-event path, which `native/game_activity.cpp` records as
+//! accepted-and-ignored.
 
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -117,30 +30,12 @@ use std::sync::OnceLock;
 
 use super::input;
 
-/// `CORDIAL_GAMEPAD=1`. The off switch, defaulting to off.
-///
 /// On by default since 0.13.0. `CORDIAL_GAMEPAD=0` turns it off.
 ///
-/// **This was off, and "off is the honest default while `gamepadType` is
-/// unestablished" was the reason. PlayStation's was still unestablished when the
-/// judgement changed.** Refusing to guess kept Cordial from mislabelling a pad
-/// the way Sober #1018 does -- "Sober detects my PS4 controller as a XBOX one"
-/// -- and the cost of that refusal was no controller support of any kind. For a
-/// handheld, and Steam Deck is the case that forced the question, that is not
-/// the better side of the trade.
-///
-/// What actually goes wrong with a wrong ordinal is worth stating precisely,
-/// because it is smaller than "unverified" sounds. Sober #584 is "almost every
-/// single game thinks im on xbox" and #1810 is a DualShock 4 drawing the wrong
-/// face buttons. **The glyphs are wrong and the buttons work.** That is a
-/// cosmetic fault with a documented override, against a feature that otherwise
-/// does not exist.
-///
-/// The parts that are not guesses: the host half reads real `/dev/input/js*`
-/// nodes and its decoding is unit-tested, and the six natives are all present
-/// in this build. The unknown is which integer names which brand of glyph, for
-/// every brand but PlayStation; `CORDIAL_GAMEPAD_TYPE` overrides it, and the
-/// launch log says so the first time such a pad is seen.
+/// A wrong `gamepadType` is cosmetic (the glyphs are wrong and the buttons work)
+/// and has an override, `CORDIAL_GAMEPAD_TYPE`, which the launch log names the
+/// first time an unrecognised pad is seen. Refusing to guess meant no controller
+/// support at all, which is worse, on a Steam Deck especially.
 fn enabled() -> bool {
     match SWITCH.load(Ordering::Relaxed) {
         SWITCH_ON => true,
@@ -265,21 +160,14 @@ fn enabled_for(v: Option<&str>) -> bool {
     !matches!(v, Some("0"))
 }
 
-/// `CORDIAL_GAMEPAD_PROBE=1` — announce one pad that does not exist, and send it
+/// `CORDIAL_GAMEPAD_PROBE=1`: announce one pad that does not exist, and send it
 /// no events.
 ///
-/// This is the sweep harness, and **it does not currently work.** The paragraph
-/// here used to say drawing "needs only the connect call and the capability
-/// declaration; it does not need a thumbstick to move". The module comment
-/// records why that is wrong: Roblox switches its glyph set when an input is
-/// *used*, not when a device is announced, so a pad that connects and stays
-/// silent changes nothing on screen. A sweep of N = 0, 1, 2 and 99 confirmed it
-/// by finding every value identical.
-///
-/// Kept rather than deleted because the harness is most of what a working
-/// experiment needs -- announcing a pad with no hardware is the hard part, and
-/// it does that. What it is missing is sending a press and release afterwards,
-/// and being run inside a joined experience rather than at the shell.
+/// This is the sweep harness, and **it does not currently work.** Roblox switches
+/// its glyph set when an input is *used*, not when a device is announced, so a
+/// silent pad changes nothing on screen (ADR-064). Kept because announcing a pad
+/// with no hardware is the hard part; it still needs to send a press and release,
+/// and to be run inside a joined experience.
 fn probe() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("CORDIAL_GAMEPAD_PROBE").is_some())
@@ -396,28 +284,20 @@ static LAST_SCAN_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64
 /// pad rather than assumed.
 ///
 /// **joydev numbers the buttons and axes a device has, not the ones a standard
-/// pad has, and the fixed tables below assumed the second.** The kernel assigns
-/// axis indices to the `ABS_*` codes the device declares in ascending order, and
-/// button indices to the declared `BTN_*` codes from `BTN_JOYSTICK` upwards
-/// (then the ones below it). A pad that omits one shifts everything after it:
+/// pad has.** The kernel assigns axis indices to the declared `ABS_*` codes in
+/// ascending order, and button indices to the declared `BTN_*` codes from
+/// `BTN_JOYSTICK` upwards (then the ones below it). A pad that omits one shifts
+/// everything after it: digital triggers mean no `ABS_Z`/`ABS_RZ`, so the right
+/// stick is read as a trigger and the camera does not turn (#113), and `xpad`
+/// declares no `BTN_C` or `BTN_Z`, so X is button 2, not 3.
 ///
-/// - A pad with digital triggers declares no `ABS_Z`/`ABS_RZ`, so its right
-///   stick arrives as axes 2 and 3, which the table read as the left trigger and
-///   the right stick's *horizontal* axis. The right stick then pushes nothing
-///   sideways and the camera does not turn -- reported on #113.
-/// - `xpad` declares no `BTN_C` and no `BTN_Z`, so X is joydev button 2, not 3,
-///   and every button from there on was one or two places out.
-///
-/// The code each index stands for is exactly what sysfs publishes beside the
-/// device (`capabilities/key` and `capabilities/abs`), so no ioctl and no libc
-/// are needed; the same files [`is_a_controller`] already reads. If either is
-/// unreadable the layout falls back to the standard-pad tables, which is what
-/// every pad got before.
+/// The codes are what sysfs publishes beside the device (`capabilities/key` and
+/// `capabilities/abs`), so no ioctl and no libc are needed. If either is
+/// unreadable the layout falls back to the standard-pad tables.
 ///
 /// The ordering rule is read from the kernel's `joydev_connect`, and checked
-/// here only against the layouts in the tests below, not against hardware: no
-/// pad is attached to the machine this was written on. `INFERRED` for the
-/// engine's side, as everywhere in this file.
+/// here only against the layouts in the tests below, not against hardware.
+/// `INFERRED` for the engine's side, as everywhere in this file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Layout {
     buttons: Vec<Option<i32>>,
@@ -781,17 +661,13 @@ fn read_layout(id: i32) -> Layout {
 ///
 /// **INFERRED twice over.** That the engine's `keyCode` argument is an Android
 /// keycode at all is read from the platform contract the Java caller would have
-/// been working to -- it is handed a `KeyEvent` from an `InputDevice` and has
-/// `getKeyCode()` to forward -- and not observed. That joydev index *i* is the
-/// button below is the standard layout the mainline HID drivers report
-/// (`hid-playstation`, `xpad`, `hid-nintendo` all normalise to `BTN_SOUTH` and
-/// friends, which joydev then numbers in ascending code order). A pad whose
-/// driver omits `BTN_C`/`BTN_Z` shifts every index after it, and that is the
-/// case `SDL_GameControllerDB` exists to handle and this table does not.
+/// been working to, and not observed. That joydev index *i* is the button below
+/// is the standard layout the mainline HID drivers report; a pad whose driver
+/// omits `BTN_C`/`BTN_Z` shifts every index after it, and this table does not
+/// handle that.
 ///
-/// `None` for an index past the end of the table: unknown is reported as unknown
-/// rather than folded onto a real button, because a stray keycode is worse than
-/// a missing one.
+/// `None` for an index past the end of the table: unknown is reported as unknown,
+/// because a stray keycode is worse than a missing one.
 pub fn button_keycode(index: u8) -> Option<i32> {
     // KEYCODE_BUTTON_A, _B, _C, _X, _Y, _Z, _L1, _R1, _L2, _R2,
     // _SELECT, _START, _MODE, _THUMBL, _THUMBR.
@@ -936,9 +812,8 @@ impl AxisState {
     /// selection ring unless marked otherwise:
     ///
     /// - A stick's y is **positive up**. Android's `AXIS_Y` and Linux's `ABS_Y`
-    ///   are both positive down, and a call carrying y = -1 moved the selection
-    ///   down, so y is negated. Either of a stick's axis codes selects the same
-    ///   input; the first is used.
+    ///   are both positive down, so y is negated. Either of a stick's axis codes
+    ///   selects the same input; the first is used.
     /// - A hat is read from **z**, not from x or y, and the sign is not
     ///   Android's: horizontally z > 0 is right; vertically z > 0 is up and
     ///   z < 0 is down. Vertically, up also wants x or y non-zero beside it:
@@ -1099,32 +974,16 @@ fn declares_a_gamepad_button(mask: &str) -> bool {
 
 /// Whether `/dev/input/jsN` is a controller, or something else joydev bound to.
 ///
-/// **`/dev/input/js0` existing does not mean a controller is plugged in, and
-/// assuming it did shipped a phantom pad to everybody.** joydev binds to any
-/// device advertising `ABS_X`/`ABS_Y`, which a great many things that are not
-/// controllers do. Measured on the machine this was written on, with nothing
-/// plugged in: `/dev/input/js0` is `keyd virtual pointer` -- a keyboard
-/// remapper's virtual mouse -- and udev agrees it is not a joystick, tagging it
-/// `ID_INPUT_MOUSE=1` with no `ID_INPUT_JOYSTICK`. Reported as "even when you
-/// dont have a controller plugged in, why is cordial actively telling roblox it
-/// does have a controller plugged in", and it is exactly that: gamepad support
-/// went on by default, the poll opened js0, joydev's init burst announced it,
-/// and Roblox was told a pad had arrived.
+/// **`/dev/input/js0` existing does not mean a controller is plugged in.** joydev
+/// binds to anything advertising `ABS_X`/`ABS_Y`; a keyboard remapper's virtual
+/// mouse (`keyd virtual pointer`) became a phantom pad that Roblox was told about.
 ///
-/// The test is the one udev's own `input_id` builtin uses -- a joystick or
-/// gamepad button somewhere in `BTN_JOYSTICK..=BTN_THUMBR` -- rather than a
-/// list of names to reject. A name list would have to grow for every virtual
-/// input device anyone ever installs, and would still let the next one through;
-/// this asks the kernel what the device says it can do. keyd's pointer declares
-/// `BTN_LEFT..BTN_TASK` and no gamepad button, so it fails, and an unrecognised
-/// third-party pad that really is one still passes -- which matters, because
-/// `classify` deliberately returns `Unrecognised` for pads like the 8BitDo
-/// rather than pretending to know them.
+/// The test is the one udev's `input_id` builtin uses, a button somewhere in
+/// `BTN_JOYSTICK..=BTN_THUMBR`, rather than a list of names to reject. An
+/// unrecognised third-party pad that really is one still passes.
 ///
-/// A device whose capabilities cannot be read at all is **accepted**. The file
-/// is missing on nothing this has seen, and refusing on an unreadable file
-/// would turn "I could not check" into "you have no controller", which is the
-/// stub-that-lies shape pointed the other way.
+/// A device whose capabilities cannot be read at all is **accepted**: refusing
+/// would turn "I could not check" into "you have no controller".
 fn is_a_controller(id: i32) -> bool {
     let path = format!("/sys/class/input/js{id}/device/capabilities/key");
     match std::fs::read_to_string(&path) {
@@ -1320,21 +1179,16 @@ fn track_button(held: &mut u32, index: u8, down: bool) {
 /// The button event an init-burst record calls for, if any: one that disagrees
 /// with what the engine has been told.
 ///
-/// **A button held when the device opens is really held**, and the engine has to
-/// be told: the pad can be opened under a finger, or re-opened under a new node
-/// after a re-enumeration. Nothing is held yet at that point, so only the pressed
-/// buttons differ and the rest of the burst stays out of the trace.
+/// **A button held when the device opens is really held** (the pad can be opened
+/// under a finger, or re-opened after a re-enumeration), so the engine is told.
 ///
 /// **The burst also comes back later.** joydev queues 64 records for a reader,
 /// and when a stalled pump lets that fill it discards them and sends the whole
 /// state again as init records. A release among the discarded ones exists nowhere
-/// else, so ignoring the second burst leaves that button down until its next
-/// press.
+/// else, so ignoring the second burst leaves that button down.
 ///
-/// Axes are left out on purpose. A stick that is already off centre when the pad
-/// opens corrects itself on its next event, and a trigger at rest reads as a
-/// full-scale value on some pads -- sending that as a trigger pull would be a
-/// worse guess than waiting.
+/// Axes are left out on purpose. An off-centre stick corrects itself on its next
+/// event, and a trigger at rest reads as full scale on some pads.
 fn replay_init(held: u32, index: u8, value: i16) -> Option<(u8, u8, i16)> {
     let told_down = 1u32.checked_shl(index.into()).is_some_and(|bit| held & bit != 0);
     ((value != 0) != told_down).then_some((JS_EVENT_BUTTON, index, value))
