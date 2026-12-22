@@ -72,7 +72,7 @@ From the [0.23.2 release notes](releases/v0.23.2.md), the newest list:
   the client's log shows it has stopped part-way through starting, Cordial
   stops it, says "Roblox got stuck starting. Restarting it (2 of 3).", and
   starts it again, at most twice per press of Roblox. If all three freeze, it
-  says so instead of showing a spinner; pressing Roblox again usually works.
+  says so instead of showing a spinner; pressing Play again usually works.
   `CORDIAL_NO_FREEZE_RESTART=1` turns the restart off. Not yet seen to recover
   a real freeze: it has only been run against a recorded freeze log, not against
   a live one.

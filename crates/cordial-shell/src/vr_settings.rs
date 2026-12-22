@@ -1,6 +1,6 @@
 //! Settings → VR: Play in VR, the Quest build and the OpenXR runtime.
 //!
-//! The launcher carries only the Roblox button, so this page is where VR is
+//! The launcher carries only the Play button, so this page is where VR is
 //! started from (ADR-053, decision 7). Below the button, two groups for the two
 //! things "Play in VR" needs that a user supplies. The Quest build comes from the user's own headset -- Cordial
 //! ships no Roblox code and downloads no Quest build from anywhere -- either

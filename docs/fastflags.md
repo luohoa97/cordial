@@ -27,7 +27,7 @@ Values can be booleans, numbers or strings. Roblox stores them all as strings an
 
 ### Start Roblox again
 
-The editor says it applies the next time you press Roblox. A `DF` flag can also change in a game that is already running; see [When a change takes effect](#when-a-change-takes-effect).
+The editor says it applies the next time you press Play. A `DF` flag can also change in a game that is already running; see [When a change takes effect](#when-a-change-takes-effect).
 
 <!-- /steps -->
 

@@ -1,14 +1,14 @@
-//! The shell window: [`cordial_shell::host_window`]'s window with the chooser
+//! The shell window: [`cordial_shell::host_window`]'s window with the landing page
 //! in its content slot.
 //!
 //! ADR-002 calls the core shell "a bridge measured in milliseconds, not a
-//! product" — window, chooser, and an escape hatch to settings. Nothing here
+//! product" — window, landing page, and an escape hatch to settings. Nothing here
 //! should grow features; anything richer belongs to the UI plugin that takes
 //! over at T3.
 //!
 //! What this file owns beyond the widgets is the *decision*: ADR-002's
 //! correction says a plugin declares what and core decides how, and this is
-//! core deciding. The chooser hands over an id; everything between that id and
+//! core deciding. The page activates an action; everything between that and
 //! a running client — finding a build, claiming a profile, refusing when the
 //! profile is taken, saying so when there is nothing installed — happens here,
 //! and every branch of it ends in something the user can see.
@@ -23,7 +23,6 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::chooser;
 use crate::crash;
 use crate::install::{self, NotFound};
 use crate::instructions;
@@ -214,12 +213,7 @@ pub fn build(
     config_path: Rc<PathBuf>,
     offer_newest: bool,
 ) -> Shell {
-    // T1: the chooser core paints before the plugin host is up. One entry, and
-    // it starts the client — see `chooser.rs` on why the second one went.
-    let source = chooser::CordialSource;
-
-    // The toast overlay has to exist before the chooser, because the chooser's
-    // activate handler reports through it.
+    // What a refused join and a failed launch report through.
     let toasts = adw::ToastOverlay::new();
 
     // Empty and hidden until the desktop hands over a link, which on most runs
@@ -227,78 +221,37 @@ pub fn build(
     let join = PendingJoin::new();
     let lifecycle = LaunchLifecycle::default();
 
-    let chooser_widget = {
-        let toasts = toasts.clone();
-        let config = config.clone();
-        let join = join.clone();
-        let lifecycle = lifecycle.clone();
-        chooser::build(&source, move |id| {
-            let Some(window) = toasts.root().and_downcast::<gtk::Window>() else { return };
-            match id {
-                chooser::ROBLOX => activate_roblox(&window, &toasts, &config, &join, &lifecycle, Mode::Phone),
-                // Unreachable while there is one entry, and deliberately loud
-                // rather than ignored: the moment plugin-contributed entries
-                // exist, an id core does not know how to launch is a bug in the
-                // registration path, and a silently dead row is how that bug
-                // gets shipped.
-                other => alert(&window, "Cordial does not know how to launch that", other),
-            }
-        })
-    };
-
     // The header bar's start, as a labelled menu button; `profile_switcher.rs`
     // has the reasoning, which reverses this window's earlier answer. What used
-    // to be a row above the Launch button is a button and a caption now, and
+    // to be a row above the launch button is a button and a caption now, and
     // the caption is empty and hidden unless the profile has something to say
-    // that changes what pressing Roblox does.
+    // that changes what pressing Play does.
     let switcher = profile_switcher::build(config.clone(), config_path.clone());
     let profile_button = switcher.button.clone();
-    let refresh_profile_row = switcher.refresh.clone();
 
-    // One control, centred, and the empty space around it is the point.
-    //
-    // This was a stack of two `AdwPreferencesGroup`s pinned to the top of the
-    // window, then a profile row over the button, and each read as a form that
-    // had run out of fields. The width clamp is tighter than the 480 the groups
-    // used because a pill button stretched to a launcher's full width looks
-    // like a preferences page whatever is in it.
-    let column = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    column.set_valign(gtk::Align::Center);
-    // The Roblox button and nothing under it but the profile's caption, which
-    // is hidden in the ordinary case. VR is started from Settings → VR
-    // (ADR-053, decision 7): the launcher stays one button.
-    column.append(&chooser_widget);
-    column.append(&switcher.note);
-    // A link or place ID somebody was sent. One row under the button, because
-    // the other way to start a join is a browser click and a link from a chat
-    // has nowhere to go (#254). It only calls `win.join`, which is defined next
-    // to `win.launch` and ends in it: this is a way to fill the pending join,
-    // not a second launcher.
-    let join_row = adw::EntryRow::builder().title("Join a link or place ID").show_apply_button(true).build();
-    join_row.connect_apply(|row| {
-        // Cleared only when the join was accepted, so a refused paste can be
-        // corrected in place rather than retyped.
-        let text = row.text().to_string();
-        if crate::deep_link::from_pasted(&text).is_ok() {
-            row.set_text("");
-        }
-        let _ = row.activate_action("win.join", Some(&text.to_variant()));
-    });
-    let join_list =
-        gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
-    join_list.append(&join_row);
-    column.append(&join_list);
+    // Play and Join, and what they would start. Both go through `win.launch` and
+    // `win.join` below, so the page holds none of this window's state.
+    let page = crate::landing::Page::new(&switcher.note);
+    page.set_vexpand(true);
+    page.describe(&config);
+    page.watch_builds(&config);
+    // Settings can change the pin and the runtime, and the header bar the
+    // profile; each changes which Roblox the page has to name.
+    let refresh_profile_row: Rc<dyn Fn()> = {
+        let (refresh, page, config) = (switcher.refresh.clone(), page.clone(), config.clone());
+        Rc::new(move || {
+            refresh();
+            page.describe(&config);
+        })
+    };
+    if let Some(name) = profile_button.child() {
+        let (page, config) = (page.clone(), config.clone());
+        name.connect_notify_local(Some("label"), move |_, _| page.describe(&config));
+    }
 
-    let clamp = adw::Clamp::builder().maximum_size(360).child(&column).build();
-    clamp.set_margin_top(24);
-    clamp.set_margin_bottom(24);
-    clamp.set_margin_start(24);
-    clamp.set_margin_end(24);
-    clamp.set_vexpand(true);
-
-    // The banner sits above the centred column rather than inside it, so that a
-    // queued join reads as a message about the window instead of a third
-    // control in the composition. It expands nothing while it is hidden, which
+    // The banner sits above the page rather than inside it, so that a queued
+    // join reads as a message about the window instead of a third control in
+    // the composition. It expands nothing while it is hidden, which
     // is why the launcher looks the same as it always did on every run where no
     // link arrives.
     let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -307,7 +260,7 @@ pub fn build(
     // launcher there is unchanged.
     body.append(&crate::x11_notice::build(crate::x11_notice::running_on_x11()));
     body.append(join.banner());
-    body.append(&clamp);
+    body.append(&page);
     toasts.set_child(Some(&body));
 
     // --- seam for the engine's surface -----------------------------------
@@ -366,6 +319,9 @@ pub fn build(
     // The profile, at the start of the header bar, opposite the menu: the
     // context the window is acting in, rather than an action on it.
     host.header().pack_start(&profile_button);
+    // The page says the version. The window's real title keeps the commit too,
+    // for the task switcher and for a bug report.
+    host.header().set_show_title(false);
 
     let window = host.window().clone().downcast::<adw::Window>().expect("the launcher draws its own bar");
     // `HostWindow` is deliberately application-less — the runtime has no
@@ -523,7 +479,7 @@ pub fn build(
         }
     });
 
-    // Pressing Roblox, as an action.
+    // Pressing Play, as an action.
     //
     // The photograph seam again, one step further than Settings: a crash page
     // cannot be seen without a launch that fails, and a launch cannot be
@@ -551,7 +507,7 @@ pub fn build(
         });
     }
 
-    // Join what was pasted into the launcher's join row.
+    // Join what was pasted into the launcher's bar.
     //
     // **Parsed by `deep_link::from_pasted`, queued as a pending join, and
     // started through `win.launch`**, so a pasted link takes the same path as a
@@ -559,8 +515,8 @@ pub fn build(
     // here builds a command. A refusal is said in a toast and in the log; the
     // log names the place and whether a private server code rode along, and
     // never the code or the pasted text. A named action rather than a closure on
-    // the row so that `CORDIAL_SHELL_PRESENT=join=...` can drive exactly what
-    // the row does. Plugins have no route to window actions, so the join box is
+    // the bar so that `CORDIAL_SHELL_PRESENT=join=...` can drive exactly what
+    // the bar does. Plugins have no route to window actions, so the join box is
     // not something one can use (ADR-003, ADR-007).
     let join_action = gtk::gio::SimpleAction::new("join", Some(glib::VariantTy::STRING));
     {
@@ -794,7 +750,10 @@ pub fn build(
     // this costs nothing visually on a window nobody types into.
     // Spelled out because `GtkWindowExt` and `RootExt` both offer `set_focus`
     // and neither is more obviously meant than the other.
-    GtkWindowExt::set_focus(&window, Some(&chooser_widget));
+    GtkWindowExt::set_focus(&window, Some(page.default_widget()));
+    // Return in the bar presses the same button.
+    window.set_default_widget(Some(page.default_widget()));
+    page.attach_keys(&window);
 
     // Construct without mapping: browser joins only need the picker on fallback.
     // GTK remembers these state requests until an explicit presentation.
@@ -808,7 +767,7 @@ pub fn build(
     if initial_window.fullscreen {
         window.fullscreen();
     }
-    open_on_start(&window, &update_button);
+    open_on_start(&window, &update_button, &page);
 
     // This is the shell's own launcher window, not the engine's -- the two
     // are the same *definition* per ADR-011 but separate processes with
@@ -839,14 +798,13 @@ const SIZE_SAVE_DEBOUNCE: Duration = Duration::from_millis(400);
 
 /// The window size used when a profile has nothing saved.
 ///
-/// **Set by Settings, not by the launcher's content.** Settings is an
-/// `AdwDialog`, presented inside its parent and never larger than it, and it
-/// asks for 640x720. This is that plus the sheet's margins and shadow. The
-/// launcher's centred column only gains padding.
+/// The size the page was designed at. **The height is also what Settings
+/// needs**: it is an `AdwDialog`, presented inside its parent and never larger
+/// than it, and it asks for 640x720 plus the sheet's margins and shadow.
 ///
 /// `host_window::fit_within` clamps it to the smallest monitor, and after the
 /// first run the size is remembered per profile.
-const DEFAULT_WIDTH: i32 = 760;
+const DEFAULT_WIDTH: i32 = 1024;
 const DEFAULT_HEIGHT: i32 = 800;
 
 /// What size to open the window at, given what was saved for the profile it
@@ -917,7 +875,7 @@ fn persist_window_size(config: &Rc<RefCell<ShellConfig>>, window: &adw::Window) 
     }
 }
 
-/// `CORDIAL_SHELL_PRESENT=settings,settings=updates,update,report,about,launch,launch-vr,join=<text>,maximise,fullscreen`
+/// `CORDIAL_SHELL_PRESENT=settings,settings=updates,update,report,about,launch,launch-vr,bar=<text>,join=<text>,maximise,fullscreen`
 /// opens those windows at startup and puts the launcher into those states.
 ///
 /// A test seam, for photographing windows without synthesising input at the
@@ -928,12 +886,13 @@ fn persist_window_size(config: &Rc<RefCell<ShellConfig>>, window: &adw::Window) 
 /// `updates`, `version`, `vr`, `general`, `plugins`, `fastflags`. An unknown one
 /// is left to libadwaita's warning, since falling back to the first page would
 /// caption a screenshot as something it is not.
-fn open_on_start(window: &adw::Window, update_button: &gtk::Button) {
+fn open_on_start(window: &adw::Window, update_button: &gtk::Button, page: &crate::landing::Page) {
     let Some(want) = std::env::var("CORDIAL_SHELL_PRESENT").ok().filter(|s| !s.is_empty()) else {
         return;
     };
     let window = window.clone();
     let update_button = update_button.clone();
+    let landing = page.clone();
     // After a beat, so the main window is mapped and photographable underneath
     // whatever this opens on top of it.
     glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
@@ -958,7 +917,9 @@ fn open_on_start(window: &adw::Window, update_button: &gtk::Button) {
                 "launch-vr" => {
                     let _ = window.activate_action("win.launch-vr", None);
                 }
-                // What the join row does with a paste, for the same reason.
+                // The bar, open, with this in it.
+                "bar" => landing.expand(page),
+                // What the bar does with a paste, for the same reason.
                 "join" => {
                     let _ = window.activate_action("win.join", Some(&page.to_variant()));
                 }
@@ -978,7 +939,7 @@ fn open_on_start(window: &adw::Window, update_button: &gtk::Button) {
     });
 }
 
-/// The whole of what pressing Roblox does.
+/// The whole of what pressing Play does.
 ///
 /// Split out so the instructions window's "check again" button can call exactly
 /// the same thing rather than a second, similar-looking path — the failure that
@@ -1085,7 +1046,7 @@ fn launch_now_tracked(
         Outcome::ProfileChanged => {
             window.present();
             join.banner()
-                .set_title("Roblox link waiting — the matched profile changed; choose a profile and press Roblox");
+                .set_title("Roblox link waiting — the matched profile changed; choose a profile and press Play");
         }
         Outcome::NoBuild => {
             if crate::cli::playing() {
@@ -1121,7 +1082,7 @@ fn launch_now(window: &gtk::Window, toasts: &adw::ToastOverlay, config: &Rc<RefC
 /// Which build a press of a launch control starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
-    /// The phone build, through GameActivity: the Roblox button.
+    /// The phone build, through GameActivity: the Play button.
     Phone,
     /// The Quest build, under the translator, in an OpenXR session: "Play in
     /// VR" (ADR-053).
@@ -1431,7 +1392,7 @@ fn start_attempt(
                                 &window,
                                 "Roblox could not restart",
                                 "The profile was still in use when Cordial tried to start it again. \
-                                 Press Roblox to try once more.",
+                                 Press Play to try once more.",
                             );
                         }
                     }
@@ -1913,7 +1874,7 @@ fn close_then_launch(
                         &format!(
                             "Process {} did not stop even after being forced to close. This is \
                              unusual — it is likely stuck waiting on the kernel rather than on \
-                             Roblox. Wait a moment and press Roblox again, or investigate the \
+                             Roblox. Wait a moment and press Play again, or investigate the \
                              process yourself (its pid is {}).",
                             holder.pid, holder.pid
                         ),
@@ -2137,7 +2098,7 @@ mod tests {
         assert!(!line.contains("placeId"), "{line}");
         assert!(!line.contains("launchData"), "{line}");
         assert!(line.contains("roblox-player:"), "{line}");
-        assert!(line.contains("press Roblox"), "{line}");
+        assert!(line.contains("press Play"), "{line}");
 
         // The escaping stays even though nothing reaching it should now need
         // escaping. It is one call, and the failure it prevents is total: an

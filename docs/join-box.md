@@ -3,7 +3,7 @@
 <!-- description: Paste a Roblox game link or a place ID into the launcher and join it. -->
 <!-- icon: link -->
 
-The launcher has a **Join a link or place ID** row under the Roblox button. Paste what you were sent, press Enter or the tick, and Cordial starts the selected profile on that place. It goes through the same launch as the Roblox button, so it works the same for Cordial (android) and Cordial (rosemary).
+Press **Join** in the launcher, or just start typing or paste (Ctrl+V) with the launcher in front. Put in what you were sent and press Enter, and Cordial starts the selected profile on that place. It goes through the same launch as **Play**, so it works the same for Cordial (android) and Cordial (rosemary). Esc clears the bar, then closes it; Enter in an empty bar is Play.
 
 | Paste | Joins |
 |---|---|

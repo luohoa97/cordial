@@ -369,7 +369,7 @@ fn build_plugin_row(
     // from the instance in any case. The page used to say so in a paragraph at
     // the top of it; one line on the control it is about is where a user will
     // actually meet it.
-    enable_row.set_subtitle("Takes effect the next time you press Roblox.");
+    enable_row.set_subtitle("Takes effect the next time you press Play.");
     {
         let plugin = plugin.clone();
         let dir = profile_dir.cloned();

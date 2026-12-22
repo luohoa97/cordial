@@ -7,8 +7,8 @@
 # --always --dirty` as the source for both; the title's version is
 # `Cargo.toml`'s and has been since crates/cordial-host-core/build.rs stopped
 # computing one. What that build script still takes from here is
-# `CORDIAL_GIT_SHA`, the provenance half, which the three native package
-# scripts export from CORDIAL_SHORTHASH below.
+# `CORDIAL_GIT_SHA`, the provenance half, which the deb and AppImage scripts
+# export as printed below and the rpm spec derives the same way.
 #
 # A package version needs something the manifest cannot give it: dpkg, rpm and
 # pacman all compare versions to decide whether an upgrade is an upgrade, so
@@ -46,6 +46,8 @@
 #   CORDIAL_VERSION    the tag alone, e.g. 0.7.0
 #   CORDIAL_COMMITS    commits since that tag; 0 at an exact tag
 #   CORDIAL_SHORTHASH  the abbreviated commit, e.g. cbd53e5
+#   CORDIAL_GIT_SHA    the same, and empty at an exact tag: a release shows no
+#                      commit, and the launcher calls a build with one Nightly
 set -euo pipefail
 
 describe=$(git describe --tags --long --abbrev=7)
@@ -66,3 +68,5 @@ printf 'CORDIAL_DESCRIBE=%s\n' "${describe#v}"
 printf 'CORDIAL_VERSION=%s\n' "$version"
 printf 'CORDIAL_COMMITS=%s\n' "$commits"
 printf 'CORDIAL_SHORTHASH=%s\n' "$shorthash"
+[ "$commits" = 0 ] && sha= || sha=$shorthash
+printf 'CORDIAL_GIT_SHA=%s\n' "$sha"

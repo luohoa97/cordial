@@ -31,7 +31,7 @@ To load a folder in place, open **Settings → Plugins → Developing a plugin �
 
 - It is listed under Installed with a Development tag and its path, with the same switch, permissions and health line as any other plugin. There is no update or uninstall, because there is no archive to replace.
 - The minus button on its row stops Cordial loading the folder. It asks first and never deletes the folder or anything in it. What you allowed the plugin stays on the profile.
-- Adding or removing a folder takes effect the next time you press Roblox. Edits inside a listed folder reload as you save. Why: [ADR-038](adr/ADR-038-plugin-hot-swap.md).
+- Adding or removing a folder takes effect the next time you press Play. Edits inside a listed folder reload as you save. Why: [ADR-038](adr/ADR-038-plugin-hot-swap.md).
 - A folder whose id an installed or built-in plugin already has, and one that has gone missing, are listed with the reason they did not load.
 - Folders you put in `CORDIAL_UNPACKED_PLUGINS` yourself, outside Settings, are not shown on this page and cannot be removed from it.
 

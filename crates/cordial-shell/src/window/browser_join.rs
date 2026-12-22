@@ -108,7 +108,7 @@ impl PendingJoin {
 /// is worse than that.
 pub(super) fn banner_line(url: &str) -> String {
     let shown = glib::markup_escape_text(&deep_link::summarise(url));
-    format!("Roblox link waiting: {shown} — press Roblox to join")
+    format!("Roblox link waiting: {shown} — press Play to join")
 }
 
 /// The running shell, for the handful of things that happen to it from outside.
@@ -181,13 +181,13 @@ impl Shell {
                             refresh();
                             tracing::debug!(target: "launch", "browser account matched; launching saved profile");
                             if window.activate_action("win.launch", None).is_err() {
-                                join.banner.set_title("Roblox link waiting — press Roblox to join");
+                                join.banner.set_title("Roblox link waiting — press Play to join");
                                 window.present();
                             }
                         }
                         Some(_) | None => {
                             tracing::info!(target: "launch", "browser account routing needs a profile choice");
-                            join.banner.set_title("Roblox link waiting — choose a profile and press Roblox");
+                            join.banner.set_title("Roblox link waiting — choose a profile and press Play");
                             window.present();
                         }
                     }

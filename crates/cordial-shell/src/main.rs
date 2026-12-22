@@ -18,7 +18,6 @@
 #![allow(unsafe_code)]
 
 mod browser_account;
-mod chooser;
 mod cli;
 mod crash;
 mod deep_link;
@@ -28,6 +27,7 @@ mod download_progress;
 mod flag_import;
 mod install;
 mod instructions;
+mod landing;
 mod launch;
 mod launch_wrapper;
 mod live;
