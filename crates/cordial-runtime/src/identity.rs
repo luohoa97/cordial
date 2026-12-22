@@ -1,55 +1,29 @@
 //! Who is signed in, kept across a restart, because the cookie is not enough.
 //!
-//! **The bug this finishes.** [`crate::cookies`] made the session survive a
-//! restart and the user was still on the landing page. That was measured, not
-//! assumed: with a real signed-in store restored, the engine reports five
-//! cookies held for each of four domains and the run still ends
-//! `[roblox] app ready: Landing`.
+//! Roblox asks Cordial who is signed in through two Java mirrors,
+//! `NativeUserJavaInterface.getUserId`/`getUsername` and `StartAppParams`'
+//! `appUserId`/`username`/`isUnder13`/`membershipType`. `PlatformAccountRouter`
+//! asks them after the cookie restore, and told user 0 it routes to the landing
+//! page without touching the network. So a correct cookie
+//! ([`crate::cookies`]) changes nothing on its own
+//! (`docs/design/sign-in.md` §9).
 //!
-//! **Why.** Roblox asks Cordial who is signed in, through two Java mirrors that
-//! were hardcoded to nobody — `NativeUserJavaInterface.getUserId` returning 0
-//! with an empty `getUsername`, and `StartAppParams`' `appUserId`/`username`/
-//! `isUnder13`/`membershipType` all zeroed. `PlatformAccountRouter` runs after
-//! the cookie restore, asks the mirrors, is told user 0 with an empty name, and
-//! routes to the landing page. It never gets as far as the network, which is
-//! why the cookie being correct changed nothing.
-//!
-//! `docs/design/sign-in.md` §1.3 said these mirrors were presentation-layer
-//! only and made redundant by the cookie. **That was wrong**, and §9 of that
-//! document now says so; this module is the correction in code.
-//!
-//! **Where the identity comes from — the engine hands it over.** Its own
-//! DataModel notification carries exactly the fields the mirrors want. From the
-//! owner's own sign-in, in the engine's FastLog, values elided here as they are
-//! everywhere else in this module:
+//! **The engine hands the identity over**, in the DataModel notification Cordial
+//! receives on `onDataModelNotificationCallback`:
 //!
 //! ```text
 //! onDataModelNotification: Received type(DID_LOG_IN, 28), data({"username":…,
 //!   "membershipType":0,"isUnder13":false,"hasRobloxSubscription":false,
 //!   "countryCode":…,"userId":…,"displayName":…})
-//! onDataModelNotification: Received type(APP_READY, 10), data(Home)
 //! ```
 //!
-//! Cordial received that on `NativeGLJavaInterface.onDataModelNotificationCallback`,
-//! printed it — username and user id and all — and dropped it. So this module
-//! catches it, and `native/android_classes.cpp` stopped printing it.
-//!
-//! **The bootstrap is two launches, and that is inherent rather than a defect.**
-//! `DID_LOG_IN` fires when a login happens, not when a session is restored: a
-//! run with a restored cookie and no identity reaches `Landing` and emits no
-//! notification at all, measured. So the launch that signs in is the launch that
-//! captures the identity, and every launch after it restores one. Same shape as
-//! the cookie, and for the same reason — the engine keeps neither on disk.
+//! **The bootstrap is two launches, and that is inherent.** `DID_LOG_IN` fires
+//! when a login happens, not when a session is restored, so the launch that
+//! signs in is the one that captures the identity.
 //!
 //! **Privacy.** A username and a user id identify a real person, so nothing here
-//! prints either at any verbosity. [`Identity`]'s `Debug` reports lengths;
-//! reaching a value takes a named accessor, and the only callers are the write
-//! to the store and the hand-off to the mirrors. The store itself is
-//! [`crate::secrets`], the same one the cookie goes into: an item in
-//! `org.freedesktop.secrets` keyed by profile path, falling back to the old
-//! `0600` file with a warning where there is no secret service. It used to be
-//! that file unconditionally, and ADR-012 records why that was wrong and whose
-//! argument made it so.
+//! prints either at any verbosity: [`Identity`]'s `Debug` reports lengths. The
+//! store is [`crate::secrets`], as for the cookie (ADR-012).
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -382,28 +356,21 @@ pub fn restore() -> bool {
     true
 }
 
-/// `NativeSettingsInterface.nativeSetUserId(String)` — the engine's own copy.
+/// `NativeSettingsInterface.nativeSetUserId(String)`: the engine's own copy.
 ///
-/// **A third place identity has to be threaded through, and the mirrors alone
-/// are not enough without it.** With the mirrors filled in and this one not
-/// called, `CORDIAL_TRACE_IDENTITY=1` shows the engine asking all six of
-/// `NativeUserJavaInterface`'s methods four times each and being told a real
-/// user, and the run still ends `app ready: Landing`. The mirrors are what
-/// Cordial's Java side answers; this is what the engine keeps for itself.
+/// **The mirrors alone are not enough.** With them filled in and this not called,
+/// the engine asks all of them, is told a real user, and still ends on `Landing`.
+/// The mirrors are what Cordial's Java side answers; this is what the engine
+/// keeps for itself. A `String`, not a number (`docs/design/sign-in.md` §2.1).
 ///
-/// A `String`, not a number — that is the exported signature, read out of the
-/// dex in `docs/design/sign-in.md` §2.1, where it was recorded as never called
-/// by anything in this repository.
-///
-/// Called from `bin/load/` beside the cookie restore, for the reason recorded
-/// there: the natives on this class do nothing until
-/// `nativeAppBridgeV2InitWithParams` has run.
+/// Called from `bin/load/` beside the cookie restore: the natives on this class
+/// do nothing until `nativeAppBridgeV2InitWithParams` has run.
 ///
 /// # Safety
 ///
 /// `set_native` must be a live pointer to the exported `nativeSetUserId`,
 /// resolved via a symbol lookup against the loaded `libroblox.so` (never
-/// unloaded) -- the same contract
+/// unloaded), the same contract
 /// [`cordial_linker_sys::game_activity::call_static_strings`] documents.
 pub unsafe fn push_user_id(set_native: *mut std::ffi::c_void) -> bool {
     let Some(id) = CURRENT.lock().ok().and_then(|c| c.clone()) else {
