@@ -705,6 +705,12 @@ fn normalize_acquire_result(rc: i32) -> i32 {
 static HOST_QUEUE_PRESENT: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
+/// Whether the engine has been given a present function to call. False for the
+/// whole of an OpenGL ES session.
+pub fn can_present() -> bool {
+    HOST_QUEUE_PRESENT.load(std::sync::atomic::Ordering::Relaxed) != 0
+}
+
 extern "C" fn vk_queue_present_khr(queue: *mut c_void, info: *const c_void) -> i32 {
     crate::android::glcount::QUEUE_PRESENT
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);

@@ -123,6 +123,22 @@ extern "C" fn on_capture_signal(_: libc::c_int) {
     CAPTURED.store(true, Ordering::Release);
 }
 
+/// `file+0xoffset` out of `/proc/self/maps`, for the engine's library: the
+/// linker that loads it is not glibc's, so `dladdr` has never heard of it. The
+/// offset is from the file's lowest mapping, which is its load address.
+fn mapped_file(maps: &str, addr: usize) -> Option<String> {
+    let parse = |line: &str| -> Option<(usize, usize, String)> {
+        let (range, rest) = line.split_once(' ')?;
+        let (start, end) = range.split_once('-')?;
+        let path = rest.find('/').map(|i| rest[i..].to_string())?;
+        Some((usize::from_str_radix(start, 16).ok()?, usize::from_str_radix(end, 16).ok()?, path))
+    };
+    let files: Vec<_> = maps.lines().filter_map(parse).collect();
+    let (_, _, path) = files.iter().find(|(start, end, _)| (*start..*end).contains(&addr))?;
+    let base = files.iter().filter(|f| f.2 == *path).map(|f| f.0).min()?;
+    Some(format!("{}+{:#x}", path.rsplit('/').next()?, addr - base))
+}
+
 /// One address as `module+0xoffset (symbol+0xoffset)`. A stripped or static
 /// frame has the first part only, which is still enough to look up against the
 /// release's debug info.
@@ -134,7 +150,8 @@ fn describe_frame(addr: usize) -> String {
     let mut info: libc::Dl_info = unsafe { std::mem::zeroed() };
     // SAFETY: `info` is a valid out-pointer and `probe` is only looked up, never read.
     if unsafe { libc::dladdr(probe, &mut info) } == 0 {
-        return format!("{addr:#x}");
+        let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
+        return mapped_file(&maps, addr).unwrap_or_else(|| format!("{addr:#x}"));
     }
     let cstr = |p: *const libc::c_char| {
         if p.is_null() {
@@ -317,6 +334,16 @@ mod tests {
         assert!(stack.iter().any(|f| f.starts_with("#0 ")), "{stack:?}");
         // A tid that does not exist is None, not a hang.
         assert!(thread_stack(i32::MAX as i64).is_none());
+    }
+
+    #[test]
+    fn a_frame_glibc_cannot_name_is_found_in_the_maps() {
+        let maps = "7f0000000000-7f0000001000 r--p 00000000 00:1b 42                 /x/lib/libroblox.so\n\
+                    7f0000001000-7f0000009000 r-xp 00001000 00:1b 42                 /x/lib/libroblox.so\n\
+                    7f0000010000-7f0000011000 rw-p 00000000 00:00 0 \n";
+        assert_eq!(mapped_file(maps, 0x7f0000002345).as_deref(), Some("libroblox.so+0x2345"));
+        assert_eq!(mapped_file(maps, 0x7f0000010010), None, "anonymous memory has no name");
+        assert_eq!(mapped_file(maps, 0x10), None);
     }
 
     #[test]

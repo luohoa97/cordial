@@ -21,6 +21,7 @@ pub mod config;
 pub mod editor_font;
 pub mod etc_decode;
 pub mod frame_pacing;
+pub mod freeze_watch;
 pub mod gamepad;
 pub mod gl;
 pub mod glcount;
