@@ -285,6 +285,19 @@ naming one server. Nothing is lost there the way it would be here, so
 full reasoning. This section's own refusal is unchanged and still correct for
 the input it guards.
 
+**The ticket question is unverified, not settled.** `libroblox.so` contains
+`AuthTicket`, `redeem`, `ticket=`, `/v1/authentication-ticket`,
+`/v1/authentication-ticket/redeem` and `WebLoginProtocolHandleAuthTicket`, so
+"the Android client has no such thing" above was asserted without a citation and
+is withdrawn. The strings prove the names exist and nothing about whether a
+desktop link's ticket would be redeemed (the endpoint also issues tickets, which
+mobile Quick Sign-in needs). Sober runs the same client and offers only a
+password, Quick Sign-in by device code and a browser-login window (their issues
+#1243, #1434, #1619), with no ticket redemption anywhere in its tracker. The
+experiment: set `CORDIAL_DEEPLINK_CARRY_TICKET=1`, click a play button on
+roblox.com while signed out in Cordial, and see whether the client ends up
+signed in. It needs an account and a real browser click.
+
 ### 6.3 `describe` printed the ticket, and now does not
 
 **A correction to what this document and the code both implied.** `JoinUrl::describe`
