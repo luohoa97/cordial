@@ -175,8 +175,8 @@ flatpak install cordial io.github.luohoa97.Cordial//master
 ```
 
 **AppImage**, from the [releases page](https://github.com/luohoa97/cordial/releases).
-Newer and less proven than the Flatpak; its web-view path fix has been measured
-on a stand-in, not on a real machine without WebKitGTK, and not outside Fedora
+Newer and less proven than the Flatpak; its sign-in window needs bubblewrap
+0.11 or newer on your system
 ([`docs/install.md`](docs/install.md#appimage)):
 
 ```bash

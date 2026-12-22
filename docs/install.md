@@ -128,20 +128,18 @@ chmod +x Cordial-*.AppImage
 ./Cordial-*.AppImage
 ```
 
-It carries GTK4, libadwaita and WebKitGTK, and uses your system's graphics
-drivers and the `libwayland-client` they link. Delete the file to remove it;
-profiles stay in `~/.local/share` until you delete them. It needs FUSE; if it
-refuses to start, run it with `--appimage-extract-and-run` to unpack to a
-temporary directory instead. Updates are manual.
+It carries GTK4, libadwaita, WebKitGTK and its TLS module, and uses your
+system's graphics drivers and the `libwayland-client` they link. Delete the file
+to remove it; profiles stay in `~/.local/share` until you delete them. It needs
+FUSE; if it refuses to start, run it with `--appimage-extract-and-run` to unpack
+to a temporary directory instead. Updates are manual.
 
-**The web view is not established on a real machine.** The sign-in window uses
-WebKitGTK, which finds its helper processes through paths fixed when it was
-built, and the AppImage works around that inside a private mount namespace. That
-needs `bwrap` and unprivileged overlay mounts; if your kernel refuses either, the
-AppImage says so on standard error and the web view then needs WebKitGTK 6.0
-installed at Fedora's path. This has been measured on a stand-in for a machine
-with no WebKitGTK, and only for Fedora. If the sign-in window is blank, report it
-with whatever the terminal printed. The Flatpak is unaffected. Background:
+**The sign-in window needs bubblewrap 0.11 or newer** (`bwrap --version`) and
+unprivileged user namespaces. Ubuntu 24.04 ships 0.9. Without them the AppImage
+warns on standard error and the window fails, unless you are on Debian or Ubuntu
+with WebKitGTK 6.0 installed. HTTPS also needs
+`/etc/ssl/certs/ca-certificates.crt`, which a Fedora upgraded to 44 can lack. No
+built image has been tested signing in. The Flatpak is unaffected. Background:
 [ADR-032](adr/ADR-032-appimage-build-base-moves-to-ubuntu-24-04.md).
 
 ### Debian / Ubuntu

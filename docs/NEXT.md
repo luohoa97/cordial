@@ -1656,21 +1656,10 @@ its own `PT_INTERP` -- a loader shim at the AppRun boundary only ever
 intercepts the first process, leaving those broken while every top-level
 smoke test passes. That failure shape is worse than the bug it fixes.
 
-**The web view's mount-namespace bind was re-measured with a real
-display.** Ubuntu's
-`libwebkitgtk-6.0.so` bakes in a single directory for both the helper
-processes and the injected bundle, `/usr/lib/x86_64-linux-gnu/webkitgtk-6.0`,
-where Fedora's split the two. With only the old Fedora-path binds, launching
-a `WebKitWebView` out of the extracted AppImage on this host's own live
-Wayland session, WebKitGTK/bwrap/xdg-dbus-proxy stripped from its search
-path, failed exactly as the mismatch predicts: `Failed to spawn child
-process ".../WebKitNetworkProcess" (No such file or directory)`. `AppRun` now
-binds the merged path too; re-measured the same way, `WebKitNetworkProcess`
-starts. The `WebProcess` it hands off to then aborts on its own, `Could not
-create default EGL display: EGL_BAD_PARAMETER`. **That was the bundled
-`libwayland-client`** (#153), no longer bundled. Still open: no page has been
-seen drawn, and on a host with no `/usr/lib/x86_64-linux-gnu`, such as Arch,
-the helpers are not found. See ADR-032 for the full account.
+**The web view's paths and TLS were fixed 2026-12-21** (ADR-032). Still open:
+the bundled bwrap (0.9.0) cannot make the namespace, so hosts need 0.11 or
+newer; a Fedora upgraded to 44 can lack the CA path; no image built by the
+changed script has been run; and Roblox's sign-in has not been tried.
 
 **NixOS is a separate thing and was misdiagnosed in public.** An AppImage fails
 there because there is no FHS -- no `/lib64/ld-linux-x86-64.so.2` for the
