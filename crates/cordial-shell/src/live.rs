@@ -18,7 +18,7 @@
 //! other half of "closing the launcher must not stop the game".
 //!
 //! **The runtime says how each key reaches it.** `settings.get` carries a
-//! declaration per key, `live` or `next-launch`, and the table below is the
+//! declaration per key, `live` or `next-launch`, and `settings_table` is the
 //! fallback for a runtime that did not answer and the check that every key in
 //! `shell.json` was decided on. A change to a key the running runtime declares
 //! `next-launch` is not sent; it is reported as applying at the next launch,
@@ -46,6 +46,7 @@ use crate::shell_config::{self, ShellConfig};
 use cordial_protocol::settings::{Accel, Applies as Declared, Throttle};
 use cordial_protocol::{msg, socket, Event, Update};
 use cordial_shell::runtime_session::{self as session, Link, OpenError, OpenOptions, SessionDir};
+use cordial_shell::settings_table::{setting, Applies};
 use libadwaita::gio;
 use libadwaita::glib;
 use libadwaita::prelude::*;
@@ -56,57 +57,6 @@ use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
-
-// ---- classification --------------------------------------------------------
-
-/// When a change to a `shell.json` key reaches the thing it configures.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Applies {
-    /// Sent to every running client of this shell, and in force within a
-    /// moment. Exactly the keys in `cordial_protocol::settings::KEYS`.
-    Live,
-    /// Read by the shell itself, when it next needs the value. There is no
-    /// running client to tell.
-    Shell,
-    /// The client reads it once at startup, or it decides what the client
-    /// builds at startup. The Settings row says so.
-    NextLaunch,
-}
-
-/// Every `shell.json` key, with when it applies and why. A test fails if the
-/// config grows a key that is not listed here, so a new setting cannot ship
-/// without somebody deciding what it does to a running game.
-pub const CLASSIFICATION: &[(&str, Applies, &str)] = &[
-    ("appearance", Applies::Shell, "the shell's own theme, applied by the row itself"),
-    ("title_bar", Applies::Live, "the header bar is revealed, hidden or restyled on the game window in place; the window keeps its size, so the canvas takes the difference"),
-    ("roblox", Applies::NextLaunch, "which build to run is located at launch"),
-    ("profile", Applies::NextLaunch, "names the profile the next client runs"),
-    ("gamemode", Applies::Live, "registration with gamemoded is per pid and can be made or withdrawn at any time"),
-    ("throttle", Applies::Live, "the pump reads the policy every tick"),
-    ("pointer_acceleration", Applies::Live, "read on every locked-pointer motion event"),
-    ("touchscreen", Applies::NextLaunch, "the engine is told about the touchscreen once, while it starts"),
-    ("automatic_updates", Applies::Shell, "read by the shell when a check runs"),
-    ("download_on", Applies::Shell, "read by the shell when a download starts"),
-    ("graphics", Applies::NextLaunch, "the backend is settled before the engine's first dlopen of libvulkan"),
-    ("graphics_optimization_mode", Applies::NextLaunch, "device profile and core count are read during engine initialisation"),
-    ("present_mode", Applies::NextLaunch, "a field of the swapchain, and Cordial never rebuilds a swapchain: the engine does, when the extent it reads changes, and nothing in Cordial can ask for one at the same size"),
-    ("gamepad", Applies::Live, "the pump polls it each tick; switching off sends the engine a disconnect for every announced pad, the same call an unplugged one gets"),
-    ("close_on_leave", Applies::Live, "consulted when the engine's log reports leaving a game"),
-    ("unpacked_plugins", Applies::NextLaunch, "the folder list is an environment variable of the client, and the hot-swap reconciler is built never to see unpacked plugins (ADR-038); edits inside a listed folder already reload"),
-    ("carry_launch_ticket", Applies::Live, "consulted each time a link is translated"),
-    ("mangohud", Applies::NextLaunch, "a Vulkan layer, loaded at instance creation"),
-    ("vkbasalt", Applies::NextLaunch, "a Vulkan layer, loaded at instance creation"),
-    ("launch_wrapper", Applies::NextLaunch, "the client is started behind it"),
-    ("launch_env", Applies::NextLaunch, "an environment variable of the client"),
-    ("fullscreen_accel", Applies::NextLaunch, "bound when the launcher window is built; no Settings row"),
-    ("marketplace_index_dir", Applies::Shell, "read when the Plugins page loads"),
-    ("marketplace_public_key", Applies::Shell, "read when the Plugins page loads"),
-    ("multi_instance_warning_seen", Applies::Shell, "shell state, not a setting"),
-];
-
-pub fn classify(key: &str) -> Option<Applies> {
-    CLASSIFICATION.iter().find(|(k, _, _)| *k == key).map(|(_, a, _)| *a)
-}
 
 // ---- reading the live values out of a config --------------------------------
 
@@ -351,7 +301,7 @@ impl State {
     /// How a key reaches this client: the runtime's own word when it has given
     /// one, and this shell's table when it has not.
     fn applies_to(t: &Target, key: &str) -> Option<Declared> {
-        t.declared.get(key).copied().or_else(|| match classify(key)? {
+        t.declared.get(key).copied().or_else(|| match setting(key)?.applies {
             Applies::Live => Some(Declared::Live),
             Applies::NextLaunch => Some(Declared::NextLaunch),
             Applies::Shell => None,
@@ -841,6 +791,7 @@ pub fn start(config_path: &Path, current: &ShellConfig) -> Option<FileWatch> {
 mod tests {
     use super::*;
     use cordial_protocol::settings::KEYS;
+    use cordial_shell::settings_table::SETTINGS;
     use std::path::PathBuf;
 
     fn scratch(tag: &str) -> PathBuf {
@@ -851,23 +802,22 @@ mod tests {
     }
 
     #[test]
-    fn every_config_key_is_classified_and_the_live_ones_are_exactly_the_wire_keys() {
-        let value = serde_json::to_value(ShellConfig::default()).unwrap();
-        for key in value.as_object().unwrap().keys() {
-            assert!(classify(key).is_some(), "{key} is in shell.json and not in CLASSIFICATION");
-        }
-        let mut live: Vec<_> =
-            CLASSIFICATION.iter().filter(|(_, a, _)| *a == Applies::Live).map(|(k, _, _)| *k).collect();
-        live.sort_unstable();
+    fn every_config_field_has_an_entry_and_the_live_ones_are_exactly_the_wire_keys() {
+        // Every field changed, so that an optional one is not skipped as unset.
+        let changed = shell_config::every_setting_changed();
+        let config = serde_json::to_value(&changed).unwrap();
+        let mut fields: Vec<_> = config.as_object().unwrap().keys().map(String::as_str).collect();
+        let mut keys: Vec<_> = SETTINGS.iter().map(|s| s.key).collect();
+        fields.sort_unstable();
+        keys.sort_unstable();
+        assert_eq!(keys, fields, "SETTINGS on the left, ShellConfig on the right");
+
+        let mut live: Vec<_> = SETTINGS.iter().filter(|s| s.applies == Applies::Live).map(|s| s.key).collect();
         let mut wire = KEYS.to_vec();
+        assert_eq!(live_updates(&changed).iter().map(Update::key).collect::<Vec<_>>(), wire);
+        live.sort_unstable();
         wire.sort_unstable();
         assert_eq!(live, wire, "a live key with no wire message applies to nothing");
-        // Optional keys are skipped when unset, so also check the table against
-        // itself: no key listed twice.
-        let mut names: Vec<_> = CLASSIFICATION.iter().map(|(k, _, _)| *k).collect();
-        names.sort_unstable();
-        names.dedup();
-        assert_eq!(names.len(), CLASSIFICATION.len());
     }
 
     #[test]

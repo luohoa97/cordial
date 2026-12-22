@@ -286,6 +286,7 @@ fn build_runtime_group(
     // combo is inert until then so nothing can be chosen from a list that is
     // not there yet.
     let combo = adw::ComboRow::builder()
+        .name("vr_openxr_runtime")
         .title("Runtime")
         .model(&gtk::StringList::new(&["Looking for OpenXR runtimes…"]))
         .sensitive(false)

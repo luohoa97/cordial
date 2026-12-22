@@ -938,6 +938,42 @@ pub fn save(path: &Path, config: &ShellConfig) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
+/// Every setting moved off its default. No `..Default::default()`: a new field
+/// does not compile until it is here, and so until `settings_table`'s test sees it.
+#[cfg(test)]
+pub(crate) fn every_setting_changed() -> ShellConfig {
+    ShellConfig {
+        appearance: AppearanceScheme::Dark,
+        title_bar: TitleBar::Hidden,
+        roblox: crate::install::RobloxInstall { apk: Some("/apk/base.apk".into()) },
+        profile: "other".into(),
+        gamemode: false,
+        throttle: ThrottleWhen::Unfocused,
+        pointer_acceleration: PointerAcceleration::UnlockedCursor,
+        touchscreen: Touchscreen::Always,
+        automatic_updates: cordial_update::settings::Automatic::Manual,
+        download_on: cordial_update::settings::DownloadOn { metered: true },
+        graphics: "gles".into(),
+        graphics_optimization_mode: GraphicsOptimization::MobileTier,
+        present_mode: PresentMode::Fifo,
+        gamepad: false,
+        close_on_leave: true,
+        unpacked_plugins: vec!["/plugins/a".into(), "/plugins/b".into()],
+        carry_launch_ticket: true,
+        mangohud: true,
+        vkbasalt: true,
+        launch_wrapper: "env".into(),
+        launch_env: "CHANGED_BY=launch_env".into(),
+        fullscreen_accel: "F10".into(),
+        marketplace_index_dir: Some("/index".into()),
+        vr_openxr_runtime: Some("wivrn".into()),
+        game_runtime: Some("rosemary".into()),
+        rosemary_build: Some("version-0123".into()),
+        marketplace_public_key: Some("key".into()),
+        multi_instance_warning_seen: true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1042,6 +1078,20 @@ mod tests {
         let p = scratch("roundtrip.json");
         save(&p, &ShellConfig { appearance: AppearanceScheme::Dark, ..Default::default() }).unwrap();
         assert_eq!(load(&p).appearance, AppearanceScheme::Dark);
+    }
+
+    #[test]
+    fn a_config_with_every_setting_changed_loads_and_saves_back_unchanged() {
+        let p = scratch("every-setting.json");
+        save(&p, &every_setting_changed()).unwrap();
+        let written = std::fs::read_to_string(&p).unwrap();
+        let stored: serde_json::Value = serde_json::from_str(&written).unwrap();
+        let default = serde_json::to_value(ShellConfig::default()).unwrap();
+        for (key, value) in stored.as_object().unwrap() {
+            assert_ne!(default.get(key), Some(value), "{key} is still at its default, so this proves nothing about it");
+        }
+        save(&p, &load(&p)).unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), written);
     }
 
     #[test]

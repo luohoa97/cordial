@@ -47,6 +47,7 @@ pub(super) fn add_appearance_groups(
     // Order has to match AppearanceScheme::index/from_index.
     let model = gtk::StringList::new(&["Light", "Dark", "System"]);
     let row = adw::ComboRow::builder()
+        .name("appearance")
         .title("Theme")
         .subtitle("System follows the desktop.")
         .model(&model)
@@ -99,6 +100,7 @@ pub(super) fn add_appearance_groups(
             None => APPLIES_NEXT_PLAY,
         };
         let runtime_row = adw::ComboRow::builder()
+            .name("game_runtime")
             .title("Game runtime")
             .subtitle(subtitle_for(choices.get(selected as usize).and_then(|c| c.0)))
             .model(&runtime_model)
@@ -145,6 +147,7 @@ pub(super) fn add_appearance_groups(
     // Order has to match TitleBar::index/from_index.
     let bar_model = gtk::StringList::new(crate::shell_config::TitleBar::LABELS);
     let bar_row = adw::ComboRow::builder()
+        .name("title_bar")
         .title("Title bar")
         .model(&bar_model)
         .selected(config_for_bar.borrow().title_bar.index())
@@ -202,6 +205,7 @@ fn build_session_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf
     let group = adw::PreferencesGroup::builder().title("Session").build();
 
     let close_on_leave = adw::SwitchRow::builder()
+        .name("close_on_leave")
         .title("Quit when you leave a game")
         // Says which moment it acts on, because the obvious worry is that it
         // fires on a network blip. It does not -- the engine's own "returned
@@ -224,6 +228,7 @@ fn build_session_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf
     // **In Session rather than anywhere else**, because it is about what
     // happens when a launch arrives rather than about graphics or plugins.
     let ticket = adw::SwitchRow::builder()
+        .name("carry_launch_ticket")
         .title("Forward browser sign-in tickets to the engine")
         // The row says what it does; the two reasons it is off by default are
         // behind the detail button, and both still have to be somewhere. It
@@ -263,11 +268,13 @@ fn build_session_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf
 fn build_launch_command_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::builder().title("Launch command").build();
     let wrapper = adw::EntryRow::builder()
+        .name("launch_wrapper")
         .title("Launch wrapper, for example prime-run or gamemoderun")
         .text(config.borrow().launch_wrapper.as_str())
         .show_apply_button(true)
         .build();
     let env = adw::EntryRow::builder()
+        .name("launch_env")
         .title("Environment variables, NAME=value separated by spaces")
         .text(config.borrow().launch_env.as_str())
         .show_apply_button(true)
@@ -342,6 +349,7 @@ fn build_performance_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<Pat
     let group = adw::PreferencesGroup::builder().title("Performance").build();
 
     let gamemode = adw::SwitchRow::builder()
+        .name("gamemode")
         .title("Feral GameMode")
         // The caveat stays and the inventory goes. Which four knobs gamemoded
         // turns is its business; that the switch silently does nothing without
@@ -365,6 +373,7 @@ fn build_performance_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<Pat
     let throttle_model =
         gtk::StringList::new(&["When the window is not visible", "When the window is not focused", "Never"]);
     let throttle = adw::ComboRow::builder()
+        .name("throttle")
         .title("Slow the game down in the background")
         // Six sentences became one, and the one that survived is the
         // misleading-if-omitted half: **Roblox is told the window lost focus
@@ -401,6 +410,7 @@ fn build_performance_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<Pat
     // says the true thing in the same space.
     let accel_model = gtk::StringList::new(&["Only the cursor", "Cursor and camera"]);
     let accel = adw::ComboRow::builder()
+        .name("pointer_acceleration")
         .title("Use system mouse acceleration settings")
         // The half that is misleading if omitted: this is not an "add
         // acceleration" switch. It decides whether the desktop's own pointer
@@ -431,6 +441,7 @@ fn build_performance_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<Pat
 
     let layer = crate::launch::mangohud_layer();
     let mangohud = adw::SwitchRow::builder()
+        .name("mangohud")
         .title("MangoHUD overlay")
         .subtitle(match &layer {
             Some(_) => "Frame rate, frame times and CPU/GPU load, drawn over the game.".to_string(),
@@ -459,7 +470,7 @@ fn build_performance_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<Pat
     // explanation of why it is dead, and "applies at next launch" to a switch
     // that cannot be pressed is noise.
     if layer.is_some() {
-        next_launch(&mangohud, "mangohud");
+        next_launch(&mangohud);
     }
     // Only when it is there to describe: see `detail`, and the comment above.
     if let Some(path) = &layer {
@@ -486,6 +497,7 @@ fn build_performance_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<Pat
     // `launch::vkbasalt_layer` and ADR-041.
     let vkbasalt_layer = crate::launch::vkbasalt_layer();
     let vkbasalt = adw::SwitchRow::builder()
+        .name("vkbasalt")
         .title("Shaders (vkBasalt)")
         .subtitle(match &vkbasalt_layer {
             Some(_) => "Sharpening and anti-aliasing, drawn over the game by vkBasalt's Vulkan layer.".to_string(),
@@ -504,7 +516,7 @@ fn build_performance_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<Pat
         .build();
     vkbasalt.set_subtitle_lines(3);
     if vkbasalt_layer.is_some() {
-        next_launch(&vkbasalt, "vkbasalt");
+        next_launch(&vkbasalt);
     }
     if let Some(path) = &vkbasalt_layer {
         let profile = config.borrow().profile.clone();
@@ -615,6 +627,7 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
         _ => 0,
     };
     let row = adw::ComboRow::builder()
+        .name("graphics")
         .title("Renderer")
         // The per-option mechanics (Vulkan keeps the engine's own GLES3
         // fallback; OpenGL ES withholds the Vulkan loader and has no fallback
@@ -670,6 +683,7 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
         "Windows PC - fewer cores",
     ]);
     let optimisation = adw::ComboRow::builder()
+        .name("graphics_optimization_mode")
         .title("Graphics optimisation")
         // **The honest half, and the half that would be misleading if left
         // out.** It would be easy to write this row as though picking a
@@ -733,6 +747,7 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
     // the first reporter did.
     let present_model = gtk::StringList::new(&["Mailbox", "FIFO", "Immediate", "Automatic"]);
     let present = adw::ComboRow::builder()
+        .name("present_mode")
         .title("Frame pacing")
         // What a user can act on, in the order they need it: what the default
         // does, what changing it costs, and the one caveat that would
@@ -765,6 +780,7 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
     // the same kind of thing as the Renderer row -- and not how hard the
     // machine is driven.
     let gamepad = adw::SwitchRow::builder()
+        .name("gamepad")
         .title("Controllers")
         // **The caveat is on the row because it is the reason somebody would
         // turn this off.** The buttons work; the glyphs Roblox draws may name
@@ -799,11 +815,12 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
     // an `AdwToggleGroup`: that one needs libadwaita 1.7 and Cordial builds
     // against 1.5.
     let touchscreen = adw::ActionRow::builder()
+        .name("touchscreen")
         .title("Report touchscreen")
         .subtitle("Automatic: not beside a keyboard and mouse.")
         .build();
     touchscreen.set_subtitle_lines(2);
-    next_launch(&touchscreen, "touchscreen");
+    next_launch(&touchscreen);
     let positions = gtk::Box::builder().css_classes(["linked"]).valign(gtk::Align::Center).build();
     let mut first: Option<gtk::ToggleButton> = None;
     for (choice, label) in crate::shell_config::Touchscreen::ALL {

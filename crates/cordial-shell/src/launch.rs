@@ -15,6 +15,7 @@
 //! window it is a subsurface of, and here each process builds its own window.
 
 use std::collections::VecDeque;
+use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -22,6 +23,7 @@ use std::sync::{Arc, Mutex};
 
 use cordial_shell::profile::Claim;
 use cordial_shell::secrets::Store;
+use cordial_shell::settings_table::setting;
 
 use crate::install::Build;
 use crate::shell_config;
@@ -452,21 +454,9 @@ pub fn spawn(build: &Build, claim: Claim, request: LaunchRequest<'_>) -> Result<
     // Give this function a `&ShellConfig` the next time `window.rs` is open for
     // editing.
 
-    // Feral GameMode: performance governor, raised priority, GPU performance
-    // profile, screensaver inhibited, for as long as the client runs. The
-    // client asks for it over D-Bus itself and defaults to on, so the only
-    // thing to pass is a refusal — see `gamemode` in `cordial-run`'s
-    // `bin/load/`, which also reports what came of it. A machine without
-    // gamemoded needs nothing here: the request fails and the launch carries
-    // on, which is the whole point of it being a request rather than a wrapper.
-    if !config.gamemode {
-        command.env("CORDIAL_GAMEMODE", "0");
-    }
-    if let Some(v) = config.title_bar.env_value() {
-        // Absent means the platform default, so a client that predates this
-        // variable behaves exactly as it always has.
-        command.env("CORDIAL_TITLE_BAR", v);
-    }
+    // Absent means the platform default, so a client that predates this
+    // variable behaves exactly as it always has.
+    pass(&mut command, "title_bar", config.title_bar.env_value());
 
     // The Graphics row, and **only when it is not Automatic**. That is not a
     // micro-optimisation: an absent variable is what tells the runtime the user
@@ -477,9 +467,7 @@ pub fn spawn(build: &Build, claim: Claim, request: LaunchRequest<'_>) -> Result<
     // A variable rather than a file because the backend has to be settled before
     // the engine's first `dlopen` of libvulkan, which is well before anything
     // opens a profile. See `cordial_runtime::graphics`.
-    if config.graphics != "automatic" {
-        command.env("CORDIAL_GRAPHICS", &config.graphics);
-    }
+    pass(&mut command, "graphics", (config.graphics != "automatic").then_some(&config.graphics));
 
     // The Present mode row, and **only when it is not Automatic** -- the same
     // rule as the Renderer row above and for the same reason. An absent
@@ -494,9 +482,7 @@ pub fn spawn(build: &Build, claim: Claim, request: LaunchRequest<'_>) -> Result<
     // outrank a plugin. That is deliberate. The power cost of MAILBOX is paid
     // by the person holding the machine, and a plugin should not be able to
     // spend it on somebody who never opened this page.
-    if let Some(mode) = config.present_mode.as_env() {
-        command.env("CORDIAL_PRESENT_MODE", mode);
-    }
+    pass(&mut command, "present_mode", config.present_mode.as_env());
 
     // The Controllers switch, and **only when it is off**. `CORDIAL_GAMEPAD`
     // is an off switch on the client side -- absent means on, and only the
@@ -504,15 +490,11 @@ pub fn spawn(build: &Build, claim: Claim, request: LaunchRequest<'_>) -> Result<
     // is spelled. Sending `1` would work today and would quietly become a
     // second way of saying the same thing the day anybody gives that variable
     // another value.
-    if !config.gamepad {
-        command.env("CORDIAL_GAMEPAD", "0");
-    }
+    pass(&mut command, "gamepad", (!config.gamepad).then_some("0"));
 
     // The touchscreen switch, and only when it is not Automatic: absent is how
     // the client spells that.
-    if let Some(touchscreen) = config.touchscreen.as_env() {
-        command.env("CORDIAL_TOUCHSCREEN", touchscreen);
-    }
+    pass(&mut command, "touchscreen", config.touchscreen.as_env());
 
     // Close on leave, and **only when it is on**. The client's own gate wants
     // one of "1", "true" or "yes" and reads everything else as off, so the
@@ -525,9 +507,7 @@ pub fn spawn(build: &Build, claim: Claim, request: LaunchRequest<'_>) -> Result<
     // developer-mode marker in the environment of every ordinary launch.
     // Engine forwarding is opt-in. Automatic account routing consumes and
     // removes the ticket earlier, independently of this switch (ADR-035).
-    if config.carry_launch_ticket {
-        command.env("CORDIAL_DEEPLINK_CARRY_TICKET", "1");
-    }
+    pass(&mut command, "carry_launch_ticket", config.carry_launch_ticket.then_some("1"));
 
     apply_plugin_development(&mut command, &config);
 
@@ -543,7 +523,8 @@ pub fn spawn(build: &Build, claim: Claim, request: LaunchRequest<'_>) -> Result<
     // Two variables from one row is not a leak of the abstraction: the row is
     // one choice, and `GraphicsOptimization` owns the mapping from that choice
     // to the two values, so this block cannot drift from what the row says it
-    // does without the enum changing first.
+    // does without the enum changing first. It is why they are named here and
+    // not in `settings_table`, which holds one variable to a setting.
     //
     // Not for a VR launch: the Quest build has to present as the headset it
     // was built for, and `cordial-run --guest-arm64` chooses `meta-quest`
@@ -908,10 +889,21 @@ impl std::io::Read for FollowFile {
     }
 }
 
+/// Set the variable `settings_table` gives `key`, or nothing when there is no
+/// value to send. The name is looked up either way, so any launch at all finds a
+/// key that has none.
+fn pass(command: &mut Command, key: &str, value: Option<impl AsRef<OsStr>>) {
+    let variable = setting(key).and_then(|s| s.env).unwrap_or_else(|| panic!("{key} has no variable in SETTINGS"));
+    if let Some(value) = value {
+        command.env(variable, value);
+    }
+}
+
 /// The launcher-level settings every runtime gets the same way (ADR-071): what
 /// Cordial can do by setting the environment of the process it starts, with no
 /// help from the engine. Shared so a setting added here reaches Android and
-/// Cordial (rosemary) together instead of being ported by hand.
+/// Cordial (rosemary) together instead of being ported by hand. Written out
+/// because the variables are the layers' own, two each, and wait on an installed layer.
 fn apply_layers(command: &mut Command, config: &shell_config::ShellConfig, profile_name: &str) {
     // MangoHUD is a Vulkan implicit layer, so `MANGOHUD=1` on the client's
     // environment is the entire mechanism — the loader finds the layer JSON on
@@ -994,23 +986,21 @@ fn apply_session_settings(command: &mut Command, config: &shell_config::ShellCon
     // Passed unconditionally: there is no plugin opinion for an absent variable
     // to leave room for, and a runtime's own default has to match the shell's.
     // Every runtime's window host reads these through `cordial-window-policy`.
-    command.env("CORDIAL_THROTTLE", config.throttle.as_str());
-    command.env("CORDIAL_POINTER_ACCEL", config.pointer_acceleration.as_str());
+    pass(command, "throttle", Some(config.throttle.as_str()));
+    pass(command, "pointer_acceleration", Some(config.pointer_acceleration.as_str()));
     // Read by the Android client and by `cordial-rosemary`, which registers its
-    // client with gamemoded itself. Only a refusal is sent; absent means on.
-    if !config.gamemode {
-        command.env("CORDIAL_GAMEMODE", "0");
-    }
-    if config.close_on_leave {
-        command.env("CORDIAL_CLOSE_ON_LEAVE", "1");
-    }
+    // client with gamemoded itself. Only a refusal is sent; absent means on. A
+    // machine without gamemoded needs nothing here: the request fails and the
+    // launch carries on.
+    pass(command, "gamemode", (!config.gamemode).then_some("0"));
+    pass(command, "close_on_leave", config.close_on_leave.then_some("1"));
 }
 
 /// Plugin folders being worked on, for any runtime that hosts plugins.
 fn apply_plugin_development(command: &mut Command, config: &shell_config::ShellConfig) {
-    if !config.unpacked_plugins.is_empty() {
-        let joined = config.unpacked_plugins.join(":");
-        command.env("CORDIAL_UNPACKED_PLUGINS", &joined);
+    let any = !config.unpacked_plugins.is_empty();
+    pass(command, "unpacked_plugins", any.then(|| config.unpacked_plugins.join(":")));
+    if any {
         tracing::info!(target: "plugins", "loading {} unpacked plugin(s)", config.unpacked_plugins.len());
     }
 }
