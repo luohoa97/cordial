@@ -89,7 +89,7 @@ To choose a graphics backend, use **Settings → General → Graphics**, not a f
 
 A plugin loaded part-way through a session cannot change a startup flag, whatever it writes.
 
-Cordial puts your overrides back after each Roblox refresh, whatever the family. Each time it prints a `[reapply]` line with what it cost. Two limits:
+Cordial puts your overrides back after each Roblox refresh, whatever the family. `CORDIAL_LOG=flags=debug` logs a `re-applied` line each time, with what it cost. Two limits:
 
 - The first couple of seconds, before the engine's first fetch, are not covered.
 - It re-sends the cached copy of Roblox's document, so a flag Roblox changed during your session goes back to its older value, as at launch.
@@ -114,8 +114,7 @@ Flags come from several sources and each owns its own file. From lowest preceden
 A plugin never writes to your file. Removing a plugin removes its flags, and when two layers set the same flag the log names both:
 
 ```text
-flags: FIntTaskSchedulerAutoThreadLimit = 8 from user
-       (overrides plugin:fps-tweaks=4, plugin:net-tuner=16)
+INFO flags: FIntTaskSchedulerAutoThreadLimit = 8 from user (overrides plugin:fps-tweaks=4, plugin:net-tuner=16)
 ```
 
 Two plugins that disagree are both named. The later one wins so the outcome is deterministic.
