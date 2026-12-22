@@ -304,8 +304,15 @@ example.com and refused the expired certificate in both cases (one run each).
 
 Simulated Fedora and Debian layouts put the helpers and bundle at the multiarch
 path. `--doctor` gave the same report inside and outside the namespace on an
-RX 6800 XT. Not tried: an image built by the changed script, a real Fedora or
-Debian host, aarch64, Roblox's sign-in, and accelerated drawing.
+RX 6800 XT. Not tried: a real Fedora or Debian host, Roblox's sign-in, and
+accelerated drawing.
+
+`tools/appimage-web-check.py` now repeats this on every AppImage CI builds, on
+Arch, Fedora and Ubuntu containers without WebKitGTK or bubblewrap, and a
+release waits for it. It fails on v0.36.2, and on an image with only the TLS
+module removed, only the bundle back in its old place, or only the old
+`/usr/libexec` condition. CI turns Ubuntu's namespace restriction off, so a
+stock Ubuntu desktop is still untested.
 
 Still limited:
 
