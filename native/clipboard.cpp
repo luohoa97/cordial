@@ -1,68 +1,22 @@
-// Copy out of Roblox, and the message the engine sends to ask for it.
+// Copy out of Roblox, and the message-bus subscription it arrives on.
 //
-// **The engine does not ask for `android.content.ClipboardManager`.**
-// `docs/analysis/framework-classes.txt` lists `ClipboardManager`, `ClipData`,
-// `ClipData$Item` and `ClipDescription`, and that is what made this look like a
-// framework class to implement. It is not one, for the same reason
-// `docs/analysis/webview-surface.md` §1 gives about `WebView`: that file is the
-// dex's referenced-type table, so it says Roblox's *Java* code uses those
-// classes, not that `libroblox.so` reaches for them. Cordial does not run
-// Roblox's Java code — it stands in for it.
+// **The engine does not ask for `android.content.ClipboardManager`**: the dex
+// references it for Roblox's Java, which Cordial stands in for. `libroblox.so` has
+// no clipboard native. `setClipboardText` is a message-bus message id
+// (`ExternalContentSharing.setClipboardText`), so the engine publishes and Cordial
+// has to be the subscriber, as with `cookies.cpp` and `deeplink.cpp`. The `share*`
+// ids have native getters; this one does not, hence the spelled-out string.
 //
-// What the engine actually does was read out of the shipping build rather than
-// guessed:
+// Pasting *into* Roblox involves no JNI: Android's `EditText` over the GL surface
+// does it (see `CordialTextBoxInfo`), and Cordial's equivalent is
+// `android::clipboard::paste_into_engine`.
 //
-//   * `readelf --dyn-syms` over `libroblox.so` exports no clipboard native at
-//     all. Nothing matching `clip` or `paste`, out of 508 `Java_*` exports.
-//   * The engine's string pool holds exactly one clipboard-shaped string,
-//     `setClipboardText`, alongside `ExternalContentSharing`, `shareText`,
-//     `shareUrl`, `shareImage` and `shareVideo`.
-//   * `tools/dex_method.py` finds no method called `setClipboardText` anywhere
-//     in the three dex files, but the dex *string* table holds
-//     `ExternalContentSharing.setClipboardText` next to `ClipboardManager`,
-//     `newPlainText`, `setPrimaryClip` and the error text
-//     "setClipboardText received null content value for clipboard."
+// **Nothing in this file prints a clipboard value.** It is counted and handed on;
+// the trace reports the message id and byte count.
 //
-// A name that exists as a string on both sides and as a method on neither is a
-// message-bus message id. So this is the same shape as the cookie jar and the
-// deep link: the engine publishes, Roblox's Java subscribes, and Cordial has to
-// be the subscriber. `native/cookies.cpp` and `native/deeplink.cpp` set out the
-// same reasoning for their own surfaces.
-//
-// The four `share*` methods each have a native that hands out their message id
-// (`JNIExternalContentSharingProtocol.getShareTextId` and friends).
-// `setClipboardText` has no such getter, which is why the id is spelled out
-// here rather than asked for.
-//
-// The other direction — pasting *into* Roblox — has no engine-side ask at all,
-// and that is not an omission here. On Android a focused TextBox is edited by a
-// real `android.widget.EditText` laid over the GL surface (see
-// `CordialTextBoxInfo` in `android_classes.cpp`), so Android's own editor
-// handles the paste and the engine only ever sees the resulting text arrive
-// through `gametextinput`. Cordial's equivalent of that editor is
-// `android::input`, so the paste path is `android::clipboard::paste_into_engine`
-// and involves no JNI at all.
-//
-// **Nothing in this file prints a clipboard value.** The payload is a JSON
-// document that came from whatever the user copied inside an experience; it is
-// counted and handed on, never logged. The trace switch reports the message id
-// and a byte count. `crates/cordial-runtime/src/android/clipboard.rs` carries
-// the rest of that rule, and is the only place the text is looked at.
-//
-// This file also carries the message-bus *subscribe* machinery, and that part
-// is no longer clipboard-specific. It used to be: one `g_payload_sink`, one
-// `g_connection`, one `g_connection_ptr`, all module-level globals, because
-// clipboard was the only subscriber anybody had written. `docs/analysis/
-// webview-surface.md`'s "What is left, precisely" names the bug that shape
-// was about to cause: the web window needs its own subscription to
-// `openWindow`, and a second subscriber going through those same three
-// globals would not add a subscription, it would silently overwrite
-// clipboard's, exactly the way registering a class twice under this same
-// engine already did once. `cordial_messagebus_subscribe` below is keyed by
-// message id — a callback and a `Connection` per id, in a map, so clipboard's
-// subscription and any other module's live independently. Nothing about
-// clipboard's own behaviour changes; it is now one caller of a shared
-// mechanism rather than the owner of it.
+// The subscribe machinery here is shared by other subscribers:
+// `cordial_messagebus_subscribe` keeps a callback and a `Connection` per message
+// id, so one subscriber cannot overwrite another's.
 
 #include <jnivm.h>
 
@@ -144,28 +98,14 @@ bool trace() {
 
 } // namespace
 
-/// `com.roblox.universalapp.messagebus.RawCallback`
+/// `com.roblox.universalapp.messagebus.RawCallback`, the interface the bus calls
+/// back through. Roblox's Java never calls `run`, so its descriptor
+/// `(Ljava/lang/String;)V` comes from `MessageBus$a`, which wraps a JSON
+/// `Callback` into one. A wrong descriptor fails silently: the jnivm log says
+/// `Constructed Unresolved symbol ... Method=\`run\``.
 ///
-/// The interface the bus calls back through, and the reason this is a hook
-/// rather than something libjnivm can answer by itself. Its `run` has no
-/// method id anywhere in the dex — Roblox's Java never calls it, only the
-/// engine does, over JNI — so the descriptor `(Ljava/lang/String;)V` comes from
-/// `MessageBus$a`, the adapter that wraps a JSON `Callback` into a
-/// `RawCallback` and whose own `run` is declared exactly that way.
-///
-/// If the descriptor is wrong the failure is silent in the usual way: the hook
-/// registers, the engine's `GetMethodID` misses it, and the jnivm log says
-/// `Constructed Unresolved symbol ... Method=\`run\``. That line is the test.
-///
-/// One instance of this class exists per subscription, not per class — that
-/// is what makes the map above unnecessary on the delivery path. `sink` and
-/// `message_id` are set once, on the instance `cordial_messagebus_subscribe`
-/// creates, before that instance is ever handed to `doSubscribeRaw`; `run` is
-/// hooked once for the class and reads them back off whichever instance the
-/// bus calls it on, which is `self` below because
-/// `HookInstanceFunction` binds `self` to the receiver for a static method
-/// whose second parameter (after `ENV*`) is `Object*` — `MessageBusConnection`
-/// relies on the same binding for its own `<init>`.
+/// There is one instance per subscription: `sink` and `message_id` are set on it
+/// before it reaches `doSubscribeRaw`, and `run` reads them off `self`.
 class MessageBusRawCallback : public Object {
 public:
     void (*sink)(const char*) = nullptr;
@@ -225,22 +165,14 @@ public:
     }
 };
 
-/// `com.roblox.universalapp.messagebus.RequestHandlerRaw`
+/// `com.roblox.universalapp.messagebus.RequestHandlerRaw`: the request half of the
+/// bus, where the engine waits for the returned string. `Linking.openURL` hands
+/// over `{"url": "..."}` and expects `{"success": <bool>}`.
 ///
-/// The other half of the bus. `RawCallback` is fire-and-forget -- the engine
-/// publishes and nobody answers; this one is a *request*, and the engine waits
-/// for the string this returns. `Linking.openURL` is the first user: the
-/// engine hands over `{"url": "..."}` and expects `{"success": <bool>}` back.
-///
-/// The answer has to be honest. AGENTS.md's rule about never making a stub lie
-/// applies with unusual force here, because the engine's Lua shows the user
-/// something based on that boolean -- returning success for a URL that was
-/// refused would put a "link opened" in front of somebody whose browser never
-/// moved.
-///
-/// The payload is measured and forwarded, never parsed and never printed. A
-/// link can carry credentials in its query string, and this path has printed
-/// one before -- see docs/analysis/deep-links.md section 6.3.
+/// **The answer has to be honest**: the engine's Lua shows the user something
+/// based on that boolean. The payload is forwarded, never parsed or printed,
+/// because a link can carry credentials in its query string
+/// (docs/analysis/deep-links.md §6.3).
 class MessageBusRequestHandlerRaw : public Object {
 public:
     /// Fills `out` with the JSON response. Returns non-zero if it wrote one.
@@ -283,25 +215,15 @@ public:
     }
 };
 
-/// `com.roblox.universalapp.messagebus.RequestHandlerAsyncRaw`
+/// `com.roblox.universalapp.messagebus.RequestHandlerAsyncRaw`: like
+/// `RequestHandlerRaw`, but `run` returns nothing and the answer goes back later
+/// through `MessageBus.callResponseHandlerRaw(id, response)`.
+/// `PermissionsProtocol` needs it to ask for the microphone at all.
 ///
-/// The asynchronous request half. Where `RequestHandlerRaw.run` returns its
-/// answer, this `run` returns nothing, and the answer goes back later through
-/// the static native `MessageBus.callResponseHandlerRaw(String, String)`.
-/// `PermissionsProtocol` is the first user: the engine asks it whether it may
-/// use the microphone and, with no handler bound, never hears back -- which is
-/// why voice could not ask for the mic at all.
-///
-/// The descriptor `run(Ljava/lang/String;Ljava/lang/String;)V` is read out of
-/// the dex `method_ids` table, not inferred. The payload is taken to be
-/// whichever argument is a JSON object, and the other is the opaque correlation
-/// id. Protocol and method come from handler registration and stay separate;
-/// they must not be reconstructed from that id. `callResponseHandlerRaw` takes
-/// `(id, response)`. Both were measured in a
-/// voice place on 2026-09-13/14, not read off the names: the delivered
-/// `AUTHORIZED` answer produced no `PermissionsProtocolCore: Invalid response
-/// received.`, and the swapped order ended the run at the first answer (see
-/// the delivery block below).
+/// The descriptor is from the dex. The JSON object argument is the payload, the
+/// other an opaque correlation id; protocol and method come from registration and
+/// must not be rebuilt from the id. The `(id, response)` order was measured:
+/// swapped, the run ends at the first answer.
 class MessageBusRequestHandlerAsyncRaw : public Object {
 public:
     int (*sink)(const char* request, char* out, size_t out_len) = nullptr;
@@ -416,28 +338,17 @@ void register_clipboard_classes(jnivm::ENV* env) {
 
 extern "C" {
 
-/// `MessageBus.doSubscribeRaw(String messageId, RawCallback cb, boolean) -> Connection`
+/// `MessageBus.doSubscribeRaw(String messageId, RawCallback cb, boolean) ->
+/// Connection`
 ///
-/// One callback object and one `Connection` are created and kept alive per
-/// `message_id`, looked up through `cordial::subscription_for`, rather than in
-/// the single set of globals this file used to hold. `sink` may be null: that
-/// is the control case a run with `CORDIAL_SKIP_CLIPBOARD=1` still exercises —
-/// registration and the subscribe call both still happen, and only whether
-/// anything acts on what comes back differs. Installed on the callback object
-/// before the subscribing call, not after: the bus may deliver a message
-/// synchronously from inside `doSubscribeRaw`, and a callback whose sink was
-/// set only after the call returned would silently drop that first delivery.
+/// One callback and one `Connection` per `message_id`, kept alive. `sink` may be
+/// null (the `CORDIAL_SKIP_CLIPBOARD=1` control). It is installed **before**
+/// subscribing, because the bus may deliver synchronously from inside
+/// `doSubscribeRaw`.
 ///
-/// The third `doSubscribeRaw` argument is passed `false`. Its meaning is not
-/// established; `false` is the answer that asks for nothing extra, and a
-/// `true` whose effect nobody here has measured would be a claim this file
-/// cannot support. INFERRED that it selects some replay-or-not behaviour, from
-/// its position and type alone — unchanged from clipboard's original
-/// reasoning, because nothing about the generalisation touches this call.
-///
-/// The class is passed where a receiver would go, which is what
-/// `deeplink.cpp`'s `publishRaw` caller already does for this same class and
-/// what works there.
+/// The third argument is passed `false`; its meaning is **INFERRED** (a replay
+/// option) from position and type. The class is passed as the receiver, as in
+/// `deeplink.cpp`.
 int cordial_messagebus_subscribe(void* fn, const char* message_id, void (*sink)(const char*),
                                  char* err, size_t err_len) {
     using Call = jobject (*)(JNIEnv*, jobject, jstring, jobject, jboolean);

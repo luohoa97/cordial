@@ -648,3 +648,11 @@ them removed) on public servers from the Servers list, each landing in the
 exact `instanceId` requested per the engine's own join log. Private servers
 remain untested — none was reachable from the signed-in test account without
 a purchase.
+
+## 10. The surface updates Cordial was not making, 2026-08-04
+
+Sober made 87 `FLog::JNIAppBridge` calls in a session against Cordial's 3.
+`nativeAppBridgeV2UpdateSurfaceAppWithPlatformParams` and
+`...UpdateSurfaceGameWithPlatformParams` were among the missing ones; Sober calls
+both at about 3.79 s, before any join, and again at 109 s. Whether they bear on
+disconnect reason 304 is not established.

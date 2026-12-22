@@ -1,55 +1,22 @@
-// The engine's cookie jar, and the Java side that was supposed to persist it.
+// The engine's cookie jar, and the persisting Cordial has to do for it.
 //
-// The bug this file exists for: sign in to Roblox, quit, restart against the
-// same profile, and you are back on the landing page. Reported twice, and
-// confirmed on a single profile, so it is not the `flock` in `profile.rs`
-// handing out a different directory.
+// **The engine never writes its cookies to disk.** It holds them in memory and
+// expects the app's Java side to persist them, so without this a sign-in is lost
+// on restart. No shutdown path can flush a file that is never written.
 //
-// The measurement that explains it. A complete `CORDIAL_TRACE_PATHS=1`
-// inventory of every non-system file the engine opens contains no cookie jar
-// and no credential store of any kind, and `grep -rl ROBLOSECURITY` over a
-// real profile tree finds nothing. **The engine never writes its cookies to
-// disk.** It holds them in memory for the life of the process and expects the
-// Java side of the app to persist them, which the Waydroid capture shows
-// happening:
-//
-//     OnSetCookieHandlerImpl.b(): Updated WebViewCookieHandler with Cookies
-//     from URL https://apis.roblox.com/browser-tracker-api/device/initialize
-//
-// Cordial has no Java side, so nothing was persisting anything. This is worth
-// stating precisely because it rules out the fix everybody reaches for first:
-// no shutdown path can flush a file that is never written, and the graceful
-// teardown descent in `looper.rs` — which does exist and does work — was
-// controlled against by alternating killed and graceful runs over two passes.
-// No file is created or updated at shutdown that a killed run does not also
-// produce. Teardown was never the missing piece.
-//
-// So Cordial has to be the Java side. Three natives, all read out of the
-// shipping APK's own dex declarations and confirmed as real exports in
-// `libroblox.so` (`readelf --dyn-syms`):
+// Three natives, from the dex and confirmed exported:
 //
 //     JNICookieProtocol.updateOnSetCookieHandler(JNICookieProtocol$OnSetCookieHandler)
 //       -> handler.onSetCookie(String[] cookies, String url)
 //     NativeSettingsInterface.nativeGetCookiesForDomain(String) -> String
 //     NativeSettingsInterface.nativeSetMultipleCookies(String domain, String cookies)
 //
-// The first is how the engine tells us its jar changed, the second is how we
-// read it back out, the third is how we put it back on the next launch.
+// The exported `JNICookieManager_*` family is dead: no dex file names the class.
 //
-// `JNICookieManager_{getCookie,setCookie,setCookiesFromDisk,convertCookiesToNetscape}`
-// is also exported and looks like exactly the API this wants. It is dead.
-// Plain `strings` over all three dex files finds zero occurrences of the class
-// name, so nothing on Android has called it in this build — a stale export, of
-// the kind an unstripped native library keeps long after proguard has removed
-// the Java caller. Building against it would be building against nothing.
-//
-// **Nothing in this file logs, prints or traces a cookie value, at any
-// verbosity, behind any flag.** `onSetCookie`'s first argument is the live
-// session; it is passed straight through to the engine's own jar and never
-// read here. Only the *host* of the second argument leaves this file, and it
-// is extracted before anything else touches the string, because a Roblox URL's
-// query can itself carry a one-time authentication ticket — the same reason
-// the path tracer elides query strings.
+// **Nothing in this file logs, prints or traces a cookie value**, at any
+// verbosity. `onSetCookie`'s first argument goes straight back to the engine's
+// jar. Only the *host* of the URL leaves this file, extracted first, because the
+// query can carry a one-time ticket.
 
 #include <jnivm.h>
 
@@ -159,26 +126,12 @@ public:
         const char* name = "com/roblox/universalapp/cookie/JNICookieProtocol$OnSetCookieHandler";
         env->GetClass<OnSetCookieHandler>(name);
         auto c = env->GetClass(name);
-        // `HookInstanceFunction`, matching every other instance method in this
-        // directory; `HookInstance` is what the accessibility classes use for
-        // *fields*, and it ORs the deduced kind with `Instance` rather than
-        // forcing it.
+        // `HookInstanceFunction`, as for every instance method in this directory.
         //
-        // **This registration is not confirmed to be callable, and the feature
-        // does not depend on it.** `--dump-classes` reports `onSetCookie`
-        // twice, once with a receiver and once without, under either helper —
-        // so the dump does not settle which descriptor the engine would resolve.
-        // Settling it needs a real `Set-Cookie` to arrive, and no response in a
-        // logged-out Cordial run carries one: over repeated runs the sink was
-        // called zero times while the engine's own log showed it reaching the
-        // network and collecting the documented 401s. The capture's cookie
-        // traffic comes from requests Roblox's *Java* code issues, which
-        // Cordial does not run.
-        //
-        // So this stays INFERRED, and the session is saved by reading the jar
-        // back on a timer and at teardown instead. If this callback does fire
-        // it makes those saves promptly rather than on the next tick; if it
-        // never fires, nothing is lost.
+        // **INFERRED that this registration is callable**: `--dump-classes` reports it both
+        // with and without a receiver, and no logged-out run produces a `Set-Cookie` to settle
+        // it. The feature does not depend on it, since the jar is also read back on a timer
+        // and at teardown.
         c->HookInstanceFunction(env, "onSetCookie", &OnSetCookieHandler::onSetCookie);
     }
 };

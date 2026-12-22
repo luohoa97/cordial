@@ -384,3 +384,18 @@ announces which one it chose during startup, on the line beginning
 conversation as the intended design and then tried on a live run before
 anything read it, which is indistinguishable from a feature that did nothing;
 the startup line exists so that cannot happen again.
+
+## Measured: when FMOD actually records, and the OpenSL recorder
+
+A signed-in session of 1 hour 44 minutes on 2026-08-22 (`CORDIAL_AUDIO=aaudio`)
+opened an input stream twice and never called `requestStart`: no microphone open,
+no `cordial-audiorecord` node, and `AudioDevice.init` never ran. A later
+voice-enabled run did call `requestStart` with a data callback, and a tester then
+confirmed audible transmission in a live game.
+
+The OpenSL recorder was checked against PipeWire's registry on 2026-08-02 and
+again on 2026-08-28: no capture node while merely realised, one within half a
+second of `RECORDING`, gone on `PAUSED`, `STOPPED` and `Destroy`, including a stop
+from inside the buffer callback; 590 buffers of real samples over two cycles.
+A 25 s run at the Landing screen showed no `cordial-` node at all.
+`WebRtcAudioRecord` driven by a live voice call has not been observed.

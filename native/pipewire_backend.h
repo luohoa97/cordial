@@ -82,31 +82,17 @@ struct DeviceInfo {
 /// as "no devices" rather than substituting a plausible-looking one.
 std::vector<DeviceInfo> enumerate_devices();
 
-/// The PipeWire sink Cordial has been asked to play into, as a stable
-/// `node.name` — `alsa_output.pci-0000_00_1f.3-...`, not an index and not a
-/// description.
+/// The PipeWire sink Cordial plays into, as a `node.name`. Seeded from
+/// `CORDIAL_AUDIO_SINK` (set by the shell's Audio row) and replaced by
+/// [`set_output_device`]. Returned by value, since it can change under the caller.
 ///
-/// Seeded from `CORDIAL_AUDIO_SINK` (which the shell sets from the Audio row in
-/// its settings) the first time it is asked, and replaced by
-/// [`set_output_device`] thereafter. Returned by value: it can change under the
-/// caller. Empty is the ordinary state and means "follow
-/// whatever the session calls the default sink", *and keeps following it* —
-/// PipeWire moves a stream with no `PW_KEY_TARGET_OBJECT` when the default
-/// changes, so the absence of a target is not a snapshot of today's default
-/// but a standing instruction. Writing today's default in here instead would
-/// pin the user to the speakers they happened to be using when they opened
-/// settings.
+/// Empty is the ordinary state: follow the session's default sink, *and keep
+/// following it*. Do not write today's default in here, which would pin the user
+/// to it.
 ///
-/// **Indices and descriptions were both rejected as the stored form.** A
-/// PipeWire global id renumbers when a device is unplugged and replugged, so
-/// a stored index eventually names a different device; `node.description` is
-/// localised and is what the user's own volume control renames when they
-/// rename a device. `node.name` is the routing target `PW_KEY_TARGET_OBJECT`
-/// takes and the only one of the three that is meant to be persisted.
-///
-/// One reader, here, on the same argument `aaudio.h` makes for `CORDIAL_AUDIO`:
-/// each file calling `getenv` for itself is how a switch comes to mean two
-/// different things in one process.
+/// `node.name` is the stored form because a global id renumbers on replug and
+/// `node.description` is localised and renamable. This is the one place that reads
+/// the variable.
 std::string configured_output_device();
 
 /// What [`set_output_device`] did.
@@ -121,23 +107,14 @@ struct OutputSwitch {
     std::string note;
 };
 
-/// Change the sink mid-game. `name` is a `node.name` as above, empty for the
-/// system default.
+/// Change the sink mid-game. `name` is a `node.name`, empty for the system
+/// default.
 ///
-/// **The engine's streams are not recreated.** Its OpenSL ES players and AAudio
-/// streams keep their `pw_stream`, their buffers and their callbacks, so the
-/// objects FMOD holds stay valid and the mixer does not see an underrun. What
-/// changes is where the session manager links each stream, which is done the
-/// way `pw-metadata <node> target.object <sink>` and `pactl move-sink-input`
-/// do it: by writing the `target.object` key for the stream's node into the
-/// `default` metadata. **Updating the stream's own properties does not do this**
-/// -- measured on WirePlumber 0.5.14, `pw_stream_update_properties` with a new
-/// `target.object` returned success and the link stayed where it was, so the
-/// first design for this (and the obvious one) moved nothing.
-///
-/// Streams opened after this call use the new value. `configured_output_device`
-/// is seeded from `CORDIAL_AUDIO_SINK` at first use, so a client launched with
-/// the variable behaves as before.
+/// **The engine's streams are not recreated**, so the objects FMOD holds stay
+/// valid. Only the link moves, by writing `target.object` for the stream's node
+/// into the `default` metadata, as `pw-metadata` does. **Updating the stream's own
+/// properties does not do this** (WirePlumber 0.5.14: success, and the link
+/// stayed). Streams opened later use the new value.
 OutputSwitch set_output_device(const std::string& name);
 
 /// The PipeWire source Cordial has been asked to record from, as a
@@ -177,21 +154,12 @@ OutputSwitch set_input_device(const std::string& name);
 /// pass it on empty, which PipeWire reads as "the default".
 std::string resolve_input_target(const std::string& requested);
 
-/// The node name a playback stream should actually connect to, given what the
-/// user asked for.
+/// The node name a playback stream should connect to, given what the user asked
+/// for. Empty in, empty out, with no registry walk.
 ///
-/// Empty in, empty out — no session is walked in that case, because "follow
-/// the default" needs no lookup and paying two registry round trips per stream
-/// open for the overwhelmingly common case would be a tax on everybody.
-///
-/// Non-empty in, this enumerates and checks the sink is *there*. **A device
-/// that has gone away must not silently become silence**, which is what
-/// setting `PW_KEY_TARGET_OBJECT` to an absent node produces: PipeWire has
-/// nothing to link the stream to and the game plays into a node with no
-/// output. So an absent sink falls back to the default and says so on stderr,
-/// once per open, naming the sink that was asked for. AGENTS.md's rule against
-/// a stub that lies is the same rule: reporting the gap keeps it findable, and
-/// audio that quietly plays nowhere is the worst outcome available here.
+/// Non-empty, this checks the sink is *there*. **A device that has gone must not
+/// become silence**, which is what targeting an absent node produces, so it falls
+/// back to the default and says so on stderr.
 std::string resolve_output_target(const std::string& requested);
 
 /// How many `CaptureStream`s currently hold an open `pw_stream`.
@@ -224,21 +192,13 @@ public:
     PlaybackStream(const PlaybackStream&) = delete;
     PlaybackStream& operator=(const PlaybackStream&) = delete;
 
-    /// Creates and connects the underlying `pw_stream`, negotiating exactly
-    /// the format described (no resampling surprises: what Roblox put in
-    /// `SLDataFormat_PCM` is what reaches PipeWire's converter). `rate` is in
-    /// Hz — `opensles.cpp` divides the spec's milliHertz value by 1000 before
-    /// calling this, which is where that conversion belongs, not here.
-    /// `container_bits` and `big_endian` pick the exact `spa_audio_format`;
-    /// combinations this backend does not know how to describe return false
-    /// rather than guessing at a nearby one.
+    /// Creates and connects the `pw_stream` in exactly the format described.
+    /// `rate_hz` is Hz (`opensles.cpp` divides the spec's milliHertz).
+    /// Combinations this backend cannot describe return false rather than
+    /// guessing.
     ///
-    /// `target_node_name` aims the stream at one sink by `node.name`, the same
-    /// parameter `CaptureStream::open` has always taken; empty connects to
-    /// whatever PipeWire calls the default and keeps following it. It is
-    /// passed through [`resolve_output_target`], so a sink that has been
-    /// unplugged since the user chose it degrades to the default with a line
-    /// in the log rather than to silence.
+    /// `target_node_name` aims the stream at a sink by `node.name`, empty for the
+    /// default; it goes through [`resolve_output_target`].
     bool open(uint32_t rate_hz, uint32_t channels, uint32_t bits_per_sample,
               uint32_t container_bits, bool big_endian, uint32_t max_pending_buffers,
               const std::string& target_node_name);
@@ -279,25 +239,12 @@ private:
     struct Impl;
     Impl* impl_;
 };
-/// What the AAudio shim needs from a host audio backend, and nothing more.
+/// What the AAudio shim needs from a host audio backend, and nothing more: the
+/// seam that lets a second backend exist without touching the caller (ADR-023).
 ///
-/// **The seam exists so a second backend can be written without touching the
-/// caller**, which ADR-023 decided and which the shape of this file made
-/// necessary: `aaudio.cpp` used to hold a `CallbackStream` *by value* and call
-/// it directly, so there was nowhere for PulseAudio or ALSA to go except in
-/// place of PipeWire. The only polymorphism was a compile-time `#ifdef` with an
-/// honest "no audio" arm — a two-way switch, not an n-way choice.
-///
-/// Every signature here is `CallbackStream`'s, unchanged. That is deliberate:
-/// **a refactor that changes nothing is the one refactor that can be proved**,
-/// and PipeWire is what every current user depends on. A second implementation
-/// is a separate change, after this one is shown to have moved no number.
-///
-/// The realtime rule travels with the interface rather than with PipeWire:
-/// whatever implements `FillCallback`'s caller must not lock, allocate, free,
-/// log or make a syscall on that path. See `CallbackStream::set_running` for
-/// the one method that is explicitly safe to call from inside it, and
-/// `aaudio.cpp`'s header for the deadlock that rule was written after.
+/// The realtime rule belongs to the interface: whatever calls `FillCallback` must
+/// not lock, allocate, free, log or make a syscall on that path. `set_running` is
+/// the one method safe to call from inside it.
 class OutputStream {
 public:
     virtual ~OutputStream() = default;
@@ -389,35 +336,18 @@ std::unique_ptr<OutputStream> make_oss_stream();
 std::unique_ptr<OutputStream> make_output_stream();
 
 
-/// One playback stream that is *pulled* rather than pushed: PipeWire asks for
-/// frames and this class asks its owner for them, in the same call, on the
-/// same thread.
+/// One playback stream that is *pulled*: PipeWire's `process()` calls the owner's
+/// callback with PipeWire's own buffer, which is AAudio's shape. Unlike
+/// `PlaybackStream` there is no queue, mutex or buffer of our own.
 ///
-/// `PlaybackStream` above exists because `SLAndroidSimpleBufferQueueItf` is a
-/// push interface — the engine hands over buffers and expects a drain
-/// notification later, so something has to hold them in between, and that
-/// something is a `std::deque` under a `std::mutex`. AAudio is not that shape.
-/// `AAudioStreamBuilder_setDataCallback` installs a function AAudio calls on
-/// its own realtime thread with "here is a buffer, fill it", which is
-/// precisely PipeWire's `process()`. Bridging one to the other needs no
-/// queue, no mutex, and no buffer of our own: `process()` calls the engine's
-/// callback with PipeWire's own buffer and queues it.
+/// **Nothing on this path may lock, allocate, free, log or make a syscall.** With
+/// no mutex here, the AB-BA against PipeWire's thread-loop lock (see
+/// `AudioDevice::close`) cannot form.
 ///
-/// **Nothing on this path may lock, allocate, free, log, or make a syscall**,
-/// and the shape above is what makes that easy to hold to rather than a rule
-/// to remember. The failure it forecloses is on record: `c7215eb` fixed an
-/// AB-BA deadlock between `AudioDevice::close` holding its own mutex while
-/// waiting for PipeWire's thread-loop lock and PipeWire's own thread holding
-/// that lock while waiting for the mutex inside `AudioDevice::drained`. This
-/// class has no mutex for the second half of that cycle to form against.
-///
-/// **The format is PipeWire's to choose, not ours to request.** The engine
-/// build this was written for looks up no `AAudioStreamBuilder_setSampleRate`
-/// and no `_setChannelCount` (see `docs/analysis/aaudio-contract.md`), so it
-/// opens a stream and then reads back what it got. `open` therefore offers a
-/// sample *format* and leaves rate and channel count unconstrained, waits for
-/// PipeWire to negotiate them against whatever sink the session is already
-/// running, and reports those. Nothing resamples on either side.
+/// **The format is PipeWire's to choose.** The engine sets no sample rate or
+/// channel count and reads back what it got (docs/analysis/aaudio-contract.md), so
+/// `open` offers a sample format only, waits for negotiation and reports the
+/// result.
 class CallbackStream : public OutputStream {
 public:
     CallbackStream();
@@ -483,22 +413,13 @@ inline std::atomic<bool>& voice_muted() {
     return muted;
 }
 
-/// One capture stream, backed by one `pw_stream` in the input direction.
+/// One capture stream. **It holds no PipeWire resource until `open()`, and none
+/// once `close()` returns.** There is no paused or muted state: neither puts out
+/// the desktop's microphone indicator.
 ///
-/// The lifetime rule is the point of this class and is not negotiable: an
-/// instance holds no PipeWire resource at all until `open()`, and holds none
-/// again the moment `close()` returns. There is no paused state and no muted
-/// state, because neither of those puts the desktop's microphone indicator
-/// out and neither of those stops another application seeing Cordial holding
-/// the capture device. A recording that has stopped must be indistinguishable
-/// from a Cordial that never recorded, and the only way to be
-/// indistinguishable is to actually not be there.
-///
-/// That is why the read side is a ring buffer owned by this object rather
-/// than a borrowed-pointer arrangement like `PlaybackStream`'s: blocking
-/// Android readers and AAudio's callback-consumer thread both pull on their
-/// own schedule, including not at all, and none of that may keep the stream
-/// alive a moment longer than the engine asked for.
+/// So the read side is a ring buffer owned by this object, not borrowed pointers
+/// as in `PlaybackStream`: readers pull on their own schedule, or not at all,
+/// without keeping the stream alive.
 class CaptureStream {
 public:
     CaptureStream();

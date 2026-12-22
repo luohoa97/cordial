@@ -1,89 +1,30 @@
-// `com.roblox.protocols.localstorageplatforminterface.generated.*`, and the
-// screen-orientation call docs/analysis/flag-init.md §16 found missing.
+// `com.roblox.protocols.localstorageplatforminterface.generated.*`, and
+// `nativeUpdateScreenOrientation`, which shares the file only because both are
+// small. `CMakeLists.txt` lists sources by name, so a new `.cpp` must be added
+// there.
 //
-// Two unrelated gaps share this file because both are small and both are new:
-// the task that added them could only create one C++ file, and CMakeLists.txt
-// lists sources by name rather than by glob (see the comment there on why —
-// a `local_storage.cpp` that a build did not know to compile links with
-// "undefined symbol" and looks like a mistake in the calling code instead).
+// This is the small per-user key/value store the engine asks the platform to hold
+// (`ILocalStorageHandlerCore`, `IPlatformLocalStorageHandler`). It is **not**
+// `RbxStorage`, the content cache (docs/analysis/flag-init.md §12).
 //
-// **What `localstorageplatforminterface` is, and what it is not.**
-// `docs/analysis/flag-init.md` §12 already separates two things the dex and
-// the engine both call "storage": `RbxStorage`, the content cache that gates
-// on `LocalStorageManager.getAllocatableBytes` and that Cordial has never
-// found a way to construct directly, and *this* -- `ILocalStorageHandlerCore`
-// and `IPlatformLocalStorageHandler` -- which is a small per-user key/value
-// store the engine asks the platform to hold on its behalf. The two are
-// unrelated exports of the same class name prefix and nothing here bears on
-// the `RbxStorage::init` question; §12 already established that nothing in
-// the dex or the exports constructs `RbxStorage`, and adding this does not
-// change that.
+// `setPlatformImpl` takes a Java object implementing
+// `IPlatformLocalStorageHandler`, and the engine calls back into it;
+// `PlatformLocalStorageHandler` below is that object. The `$CppProxy` natives are
+// the reverse direction and are not used here. That the call follows asset manager
+// set-up is from mocktail's `ConfigureLocalStorage` (Apache-2.0); nothing is
+// transcribed from it.
 //
-// **The direction of the call, worked out from `readelf`, not assumed.**
-// `Java_..._ILocalStorageHandlerCore_setPlatformImpl` and the `nativeDestroy`/
-// `native_*` family under `IPlatformLocalStorageHandler$CppProxy` are all
-// *exported by* `libroblox.so` -- i.e. they are native methods the engine's
-// own compiled code answers, the same shape as `LocalStorageManager`'s
-// `initStorageManagerNativeV3` a few classes over. `setPlatformImpl` is the
-// entry point: on real Android, application code builds a Java object
-// implementing `IPlatformLocalStorageHandler` and hands it to this static, and
-// the engine then calls straight back into that object's own methods --
-// `getSecureValue`, `setCurrentUser` and the rest -- whenever it wants to read
-// or write something. Cordial has no Java side to build that object, so this
-// file is it: `PlatformLocalStorageHandler` below is a libjnivm `Object`
-// subclass whose hooked methods answer exactly the calls the interface
-// declares, in the same idiom `init_params.cpp`'s `AndroidActivity` and
-// `Resources` already use for the classes the engine expects to call methods
-// on rather than construct.
+// **This handles secrets.** `getSecureValue`/`setSecureValue` and their
+// `ForUser`/`ForCurrentUser` twins carry per-account credentials. Nothing below
+// prints a value or a user id at any verbosity; only key names and byte counts.
 //
-// The `$CppProxy` classes and their `native_*` exports are the reverse
-// direction of the same djinni scaffolding -- a Java handle onto a *C++*
-// implementation living inside the engine itself, used somewhere else in
-// `libroblox.so` -- and are not this file's concern; nothing here constructs
-// one or calls into it.
+// The store itself is in Rust (`crates/cordial-runtime/src/bin/load.rs`, keyring
+// first, then a fallback), reached through the four `cordial_local_storage_*`
+// externs.
 //
-// **Reference, not source.** The shape of the call --
-// `IPlatformLocalStorageHandler` built and handed to `setPlatformImpl` right
-// after the asset manager is set up -- was confirmed against
-// `mocktail/src/legacy/legacy_runtime.cc`'s `ConfigureLocalStorage`
-// (`third_party/mocktail-webview/` is a different, unrelated vendor tree; the
-// checkout this was read from lives outside this repository entirely, per the
-// task that added this file). Mocktail is Apache-2.0; this is a GPL-3.0
-// project, and nothing below is transcribed from it -- mocktail backs its
-// handler with a generic `SharedPreferences` object and an XML file with no
-// attempt at the secrecy the method names claim, which is a design this
-// project has an explicit rule against repeating (see `secrets.rs`'s own
-// header, and the note below). What is reused is the fact of the call and its
-// argument shapes; the storage behind it is Cordial's own.
-//
-// **This handles secrets, named as such.** `getSecureValue`/`setSecureValue`
-// and their `ForUser`/`ForCurrentUser` twins carry per-account credentials --
-// the dex's own vocabulary, not a guess. AGENTS.md's rule and
-// `crates/cordial-runtime/src/secrets.rs`'s own header apply here exactly as
-// they do to the cookie jar and the identity mirror: nothing below prints a
-// value or a user id at any verbosity. The user id is logged nowhere, not even
-// at trace level; only key names and byte counts are, the same restraint
-// `secrets.rs` documents for itself.
-//
-// **The store itself lives in Rust, not here, and not in `secrets.rs`.**
-// `secrets.rs` already is this project's model for where a secret belongs --
-// the desktop Secret Service first, a `0600` file second, told plainly either
-// way -- and the right thing was to call it, not rebuild it. Its `Kind` enum
-// only has two members, `Cookies` and `Identity`, each holding exactly one
-// document per profile; a per-user, arbitrary-key store does not fit that
-// shape, and the task that added this file left `secrets.rs` off limits to
-// edit. So `crates/cordial-runtime/src/bin/load.rs` carries a second, small
-// implementation of the same *reasoning* -- keyring first, honest fallback,
-// nothing ever printed -- under its own schema, reachable from here only
-// through the four `cordial_local_storage_*` externs below. That module's own
-// header says why it is not simply a third `Kind`.
-//
-// **Never make a stub lie.** A value that was never stored, or that the
-// keyring would not hand back, comes back to the engine as `null`, not `""`.
-// An empty string here is indistinguishable from "the value is empty" and the
-// engine has no way to tell the two apart; AGENTS.md's rule about
-// `opensles.cpp` reporting failure honestly instead of a dead success applies
-// exactly as much to a credential as it does to an audio engine.
+// **Never make a stub lie.** A value that was never stored, or that the keyring
+// would not hand back, is `null`, not `""`, which the engine could not tell from
+// an empty value.
 
 #include <jnivm.h>
 
@@ -215,46 +156,16 @@ jlong current_user_locked() {
 
 /// `java.lang.ref.WeakReference` and `java.lang.System.identityHashCode`.
 ///
-/// **These are djinni's, not local storage's**, and they are the reason
-/// `setPlatformImpl` crashed the process for as long as it was enabled.
-/// `docs/analysis/flag-init.md` §39 inferred that libjnivm's own
-/// `NewWeakGlobalRef` was returning null and djinni was asserting on that.
-/// **That inference is wrong and §40 retracts it.** A `CORDIAL_JNI_TRACE=ON`
-/// run with a print added to `NewWeakGlobalRef` shows it is never called at
-/// all -- not once, in a run that throws `djinni (djinni_support.cpp:529):
-/// weakRef` thirteen times. What the trace shows instead, in the last dozen
-/// lines before the first throw:
+/// **These are djinni's, not local storage's.** djinni builds a real
+/// `WeakReference` object; unimplemented, its `<init>` is a stub returning null
+/// and `DJINNI_ASSERT(weakRef)` fails on every later call. A stub
+/// `identityHashCode` returning 0 collapses djinni's proxy cache. See
+/// docs/analysis/flag-init.md §40.
 ///
-///     FindClass java/lang/ref/WeakReference
-///     Constructed Unresolved symbol, Class=`java/lang/ref/WeakReference`,
-///       StaticMethod=`<init>`, Signature=`(Ljava/lang/Object;)Ljava/lang/ref/WeakReference;`
-///     Constructed Unresolved symbol, Class=`java/lang/ref/WeakReference`,
-///       Method=`get`, Signature=`()Ljava/lang/Object;`
-///     Call Unknown Static Function Class=`java/lang/ref/WeakReference` Method=`<init>`
-///     FindClass java/lang/Error
+/// The reference is genuinely weak (`std::weak_ptr`): libjnivm has no collector,
+/// so a strong one would pin every object djinni wraps.
 ///
-/// djinni does not use JNI weak global references for this. It builds a real
-/// `java.lang.ref.WeakReference` **object** and keeps that, which is a class
-/// libjnivm does not implement -- so its `<init>` was an invented stub, the
-/// stub returned null, and `DJINNI_ASSERT(weakRef, ...)` failed on every
-/// subsequent call into the interface. `FindClass java/lang/Error` on the very
-/// next line is djinni fetching the class it is about to throw.
-///
-/// `System.identityHashCode` is in the same window and unresolved for the same
-/// reason; djinni keys its proxy cache on it, and a stub returning 0 for every
-/// object collapses that cache onto one bucket. Both are answered here.
-///
-/// **Why the reference is genuinely weak.** libjnivm has no collector, so a
-/// `WeakReference` that held a strong pointer would never report its referent
-/// gone and would pin every object djinni ever wrapped for the life of the
-/// process. `std::weak_ptr` is the honest mapping: `get()` returns null exactly
-/// when nothing else holds the object, which is what the Java class promises.
-///
-/// The pair lives in this file because this is where the engine first reached
-/// for them and where the failure was measured. They belong to no interface in
-/// particular -- any other djinni-generated surface will want them -- and if a
-/// second one appears they should move somewhere neutral rather than be
-/// duplicated.
+/// If a second djinni surface needs these, move them somewhere neutral.
 class WeakReference : public Object {
 public:
     std::weak_ptr<Object> referent;
@@ -535,23 +446,12 @@ static void dump_registered(ENV* env, const char* name) {
     }
 }
 
-/// `com.roblox.protocols.localstorageplatforminterface.generated.ILocalStorageHandlerCore$CppProxy`
+/// `ILocalStorageHandlerCore$CppProxy`, registered only so a null return from
+/// `setPlatformImpl` can be read: if the constructor here is reached, the engine
+/// built a core and the null was libjnivm's; if not, the engine built none.
 ///
-/// **The reverse direction of the djinni scaffolding, registered only so a
-/// null answer can be read.** `setPlatformImpl` returns an
-/// `ILocalStorageHandlerCore`, and under Cordial it returns null every run --
-/// measured, with the return value printed rather than discarded as it was
-/// until now. Two things produce that null and they mean opposite things:
-/// djinni's `fromCpp` hands back `nullptr` without touching JNI when the C++
-/// side gave it no core, and libjnivm hands back whatever it invents when
-/// `NewObject` names a class nobody implemented. This class separates them.
-/// If the constructor below is reached, the engine built a core and the null
-/// was libjnivm's; if it is never reached, the engine built none.
-///
-/// `nativeRef` exists because djinni's `JniInterface` constructor looks the
-/// field up on the proxy class and asserts on a null id. libjnivm invents
-/// field ids rather than failing, so the assert never fired -- but a real
-/// field is the honest shape and costs nothing.
+/// `nativeRef` exists because djinni's `JniInterface` constructor looks the field
+/// up on the proxy class.
 class LocalStorageHandlerCoreProxy : public Object {
 public:
     jlong nativeRef = 0;
@@ -595,31 +495,12 @@ void register_local_storage_classes(ENV* env) {
 
 extern "C" {
 
-/// `ILocalStorageHandlerCore.setPlatformImpl(IPlatformLocalStorageHandler)
-///   -> ILocalStorageHandlerCore`
+/// `ILocalStorageHandlerCore.setPlatformImpl(IPlatformLocalStorageHandler) ->
+/// ILocalStorageHandlerCore`
 ///
-/// A static native -- confirmed by mocktail's own call, which passes the
-/// *class* object as the receiver rather than constructing a core instance
-/// first (`ConfigureLocalStorage` in `legacy_runtime.cc`; see this file's
-/// header for what "confirmed" means here). Cordial builds the one argument
-/// the engine actually reads from and discards the `ILocalStorageHandlerCore`
-/// this returns -- nothing here has found a reason to call anything on it.
-///
-/// **This crashed the process until the `WeakReference` and
-/// `System.identityHashCode` classes above existed, and it no longer does.**
-/// The old text here, and `docs/analysis/flag-init.md` §39, both blamed
-/// libjnivm's `NewWeakGlobalRef` returning null. Both were wrong: a trace run
-/// with a print inside that function shows it is never called, once, in a run
-/// that throws `djinni (djinni_support.cpp:529): weakRef` thirteen times. The
-/// class comment on `WeakReference` above has the trace lines that say what
-/// actually happened. Three runs with this call made and three with it skipped,
-/// same build and separate profile roots, now exit 0 with no djinni exception
-/// either way, and the engine's `FLog::LocalStorageHandler` `Not available on
-/// the current platform` warning appears twice a run when it is skipped and
-/// not at all when it is made -- so the implementation is reaching the engine
-/// rather than merely failing quietly. §40 records it.
-///
-/// It does not produce an `rbx-storage.db`; see §40's closing note.
+/// A static native (mocktail passes the class as the receiver). The returned core
+/// is discarded. It needs the `WeakReference` and `identityHashCode` classes above
+/// (docs/analysis/flag-init.md §40).
 int cordial_local_storage_set_platform_impl(void* fn, char* err, size_t err_len) {
     using Call = jobject (*)(JNIEnv*, jclass, jobject);
     auto* env = cordial::process_env();
@@ -665,21 +546,11 @@ int cordial_local_storage_set_platform_impl(void* fn, char* err, size_t err_len)
     }
 }
 
-/// `NativeInputInterface.nativeUpdateScreenOrientation(I)V`
+/// `NativeInputInterface.nativeUpdateScreenOrientation(I)V`, with the descriptor
+/// from the dex (docs/analysis/flag-init.md §16).
 ///
-/// The descriptor is read from the dex with `dexproto.py`, not guessed --
-/// `docs/analysis/flag-init.md` §16 records the class as the one call
-/// mocktail makes between `initializeNativeCode` and the settings handshake
-/// that Cordial did not. It is otherwise unrelated to the storage classes
-/// above; both live here because the task that added them could only create
-/// one new `.cpp` file (see the header).
-///
-/// The two orientation values are Android's own `Configuration.ORIENTATION_*`
-/// constants -- `init_params.cpp`'s `Configuration` class already reports the
-/// same two numbers through `getConfiguration().orientation`, derived from the
-/// same width/height comparison. Duplicated here rather than shared through a
-/// header, which is this directory's usual reason: one header for two
-/// constants would be the only one in `native/`.
+/// The values are Android's `Configuration.ORIENTATION_*`, the same two
+/// `init_params.cpp`'s `Configuration` reports.
 int cordial_update_screen_orientation(void* fn, int width, int height, char* err, size_t err_len) {
     constexpr jint kOrientationPortrait = 1;
     constexpr jint kOrientationLandscape = 2;

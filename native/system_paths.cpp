@@ -1,25 +1,13 @@
 // Android's `/system` tree, served from a directory Cordial owns.
 //
-// Roblox asks the platform for `/system/fonts/NotoSansCJK-Regular.ttc`. On
-// Android that always exists. On a Linux host there is no `/system` at all, the
-// lookup fails, and the engine turns the failure into an *empty* path and throws
-// during app startup:
+// The engine asks for paths like `/system/fonts/NotoSansCJK-Regular.ttc`. With no
+// `/system`, it turns the failed lookup into an *empty* path and throws during
+// startup: `RBXCRASH: UnhandledException (St13runtime_error Path does not exist:
+// "")`.
 //
-//     RBXCRASH: UnhandledException (St13runtime_error Path does not exist: "")
-//
-// Which is a genuinely hard failure to read from the outside — the exception
-// names no path, because by then there isn't one. It was found by tracing the
-// path-taking libc calls and noticing that the same thread stats the font, gets
-// -1, and immediately stats "" three times.
-//
-// Serving `/system` is not a workaround for a Roblox bug. It is part of what an
-// Android runtime owes the code it hosts, exactly like `AAssetManager` or
-// `ALooper`. Cordial owns the symbol table, so the redirect belongs at the libc
-// boundary rather than anywhere near the engine.
-//
-// Written in C++ because `open` is variadic, and forwarding a C variadic to the
-// real `open` is the one thing C does better here — the same reason liblog.cpp
-// is C++.
+// Serving it is part of what an Android runtime owes the code it hosts. Cordial
+// owns the symbol table, so the redirect is at the libc boundary. C++ because
+// `open` is variadic.
 
 #include <cstdarg>
 #include <cstddef>
@@ -133,41 +121,13 @@ DIR* s_opendir(const char* path) {
 char* s_realpath(const char* path, char* resolved) {
     REMAP(path);
     if (!resolved) {
-        // glibc's `realpath(path, NULL)` is a GNU extension: it `malloc`s the
-        // result buffer itself and hands ownership to the caller, who is
-        // expected to `free` it. That allocation comes from the *host's*
-        // allocator — Roblox statically links its own (mimalloc, going by
-        // `DFLog::Mimalloc`), and every one of its `malloc`/`free`/`new`/
-        // `delete` symbols is resolved internally, never through Cordial's
-        // symbol table. When the engine later releases a buffer this call
-        // handed it, that release runs entirely inside Roblox's own
-        // allocator, which indexes a table keyed by the pointer's own
-        // address to find the arena that owns it. A host-`malloc`'d pointer
-        // was never registered in that table, so the lookup's first level
-        // comes back null and the very next dereference — unconditional,
-        // with no null check — faults.
+        // glibc's `realpath(path, NULL)` `malloc`s the result for the caller to free. The
+        // engine frees with its own statically linked allocator (mimalloc), which faults on a
+        // pointer it never issued. Its `malloc` is not exported, so the only safe move is
+        // never to make the host allocation: resolve into a stack buffer for the trace and
+        // report failure, which callers of this form must handle.
         //
-        // This is exactly what feeds Roblox's cURL-based HTTP stack the
-        // CA-bundle path (`./exe/cacert.pem`, resolved once per connection
-        // going by `CORDIAL_TRACE_PATHS=1`): confirmed live under lldb with a
-        // breakpoint on this function — `resolved` is null, the host
-        // `realpath` call mallocs, and the pointer it returns is the exact
-        // address that later faults on the `HttpClient` thread with
-        // `rax=0x0, rcx=0xe000` — a segment-map miss for foreign memory.
-        //
-        // There is no buffer Cordial can hand back here that is safe for the
-        // engine to free through its own allocator, because that allocator's
-        // bookkeeping is not reachable from here (its `malloc`/`free` are not
-        // exported). The only safe move is to never produce the host
-        // allocation in the first place. Resolving into a stack buffer only
-        // for the trace log and reporting failure (as `realpath` is
-        // documented to do when resolution cannot be completed) is a real,
-        // if slightly degraded, POSIX outcome: the caller falls back to the
-        // path it already had, which is what every caller of this GNU form is
-        // required to handle.
-        //
-        // `vasprintf` and `getcwd(NULL, n)` have the same shape and get the same
-        // treatment in foreign_alloc.cpp.
+        // `vasprintf` and `getcwd(NULL, n)` get the same treatment in foreign_alloc.cpp.
         char tmp[PATH_MAX];
         char* r = ::realpath(real, tmp);
         trace("realpath", real, r ? r : "null (unsupported: no caller buffer)");
@@ -211,28 +171,15 @@ int s_open(const char* path, int flags, ...) {
     return r;
 }
 
-/// `statvfs`, which the engine imports and Cordial had never intercepted.
+/// `statvfs`, redirected for two reasons.
 ///
-/// Two separate defects, and the second is why this is not just a redirect.
+/// **Path translation**, like every other path-taking call. A call missing from
+/// the table is also missing from `CORDIAL_TRACE_PATHS=1`, so absence there proves
+/// nothing.
 ///
-/// **It was not path-translated.** Every other path-taking call here is; this
-/// one went straight to the host with whatever the engine built, and because it
-/// was not in the table it did not appear in `CORDIAL_TRACE_PATHS=1` output
-/// either. A trace that cannot see a call is not evidence the call did not
-/// happen, and a conclusion in flag-init.md §23.2 -- "storage is never
-/// attempted, 19,296 path calls and none of them `rbx-storage`" -- was drawn
-/// with this blind spot in it.
-///
-/// **The struct layouts differ.** bionic's `struct statvfs` runs
-/// `f_fsid, f_flag, f_namemax`; glibc's inserts an `int __f_unused` after
-/// `f_fsid`, which on LP64 pushes `f_flag` and `f_namemax` eight bytes along.
-/// The size fields the engine cares about for free space -- `f_bsize` through
-/// `f_favail` -- happen to align, so this is not obviously fatal, but the engine
-/// reading `f_flag` gets glibc's padding and reading `f_namemax` gets glibc's
-/// `f_flag`. `ST_RDONLY` lives in `f_flag`. This is the same family as the
-/// `sigset_t`, `struct sigaction` and `mallinfo` divergences already recorded,
-/// and it is fixed the same way: fill the bionic shape by hand rather than hope
-/// the two agree.
+/// **Struct layouts differ.** glibc inserts an `int __f_unused` after `f_fsid`, so
+/// bionic code reading `f_flag` (`ST_RDONLY`) gets padding. Fill the bionic shape
+/// by hand.
 struct bionic_statvfs {
     unsigned long f_bsize;
     unsigned long f_frsize;

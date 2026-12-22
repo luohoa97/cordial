@@ -1,26 +1,11 @@
-// Android's liblog, implemented against the client's log subscriber: every
-// call becomes a `CORDIAL_LOG` line under target `engine` (ADR-075).
+// Android's liblog, implemented against the client's log subscriber: every call
+// becomes a `CORDIAL_LOG` line under target `engine` (ADR-075). Roblox narrates
+// its own startup through it.
 //
-// This is the single most valuable thing in the runtime layer to get working
-// early. Roblox narrates its own startup through it, so every later failure
-// comes with the client's own account of what it was doing — which is otherwise
-// unavailable, since nothing else in the process can say anything.
+// Nothing parses this channel. `cordial_runtime::bloxstrap_rpc` reads the engine's
+// own log file under `appData/logs/`, which has a settled format.
 //
-// An early spec (§9a) put `onJoin`, `onLeave` and `onLogLine` in the plugin
-// event schema and said they were parsed from exactly this stream. None of the
-// three exists. `cordial_plugins::core_events::ALL` is a closed table of five
-// names, none of them these, and nothing anywhere parses this stream for them.
-//
-// Corrected rather than deleted because the claim stood here long enough to be
-// believed, and was repeated into two design documents from this comment. The
-// parsing that would make something like it true is being written against the
-// engine's own log file instead -- `cordial_runtime::bloxstrap_rpc` reads
-// `appData/logs/*_Player_*.log`, which is a file with a settled format, and
-// not this stderr channel, whose shape is Cordial's own narration.
-//
-// Written in C++ rather than Rust because three of the six entry points are
-// variadic, and forwarding a C variadic to a real `vsnprintf` is the one thing
-// C does better here.
+// C++ because three of the six entry points are variadic.
 
 #include "cordial_log.h"
 
@@ -50,25 +35,10 @@ enum {
 namespace {
 
 /// The `CORDIAL_LOG` level (ADR-075) for an Android priority, under target
-/// `engine`. The filter's default is `engine=debug`.
-///
-/// **The default was INFO, and that cost a whole investigation.** The comment
-/// here used to say Roblox is extremely chatty at VERBOSE and DEBUG and that
-/// INFO "keeps the useful half". The chattiness claim is wrong for DEBUG:
-/// measured on a landing-page run, INFO prints 872 lines and DEBUG prints 960
-/// — eighty-seven more, not a flood. What those eighty-seven contained was
-/// `nativeInitializeNativeFlags: Registered Flag Provider ID from Java: 0` and
-/// `flagCount = 139`, the two lines that tell you the flag provider registered
-/// exactly as the real client's Waydroid capture shows it registering.
-///
-/// Because they were hidden, their absence was read as Cordial failing to
-/// register a flag provider at all, and `docs/analysis/flag-init.md` §41 had to
-/// warn in writing against building on that absence before someone did. This
-/// project has mistaken an absence for evidence nine times; a logger whose
-/// default silently drops a whole severity is a machine for producing the tenth.
-///
-/// VERBOSE is still off by default, and that one is genuinely chatty:
-/// `CORDIAL_LOG=engine=trace` shows it.
+/// `engine`. The default is `engine=debug`: INFO hides lines such as the flag
+/// provider's registration, whose absence then reads as a failure
+/// (docs/analysis/flag-init.md §41), and DEBUG is not much noisier. VERBOSE is
+/// genuinely chatty; `CORDIAL_LOG=engine=trace` shows it.
 int level_of(int prio) {
     switch (prio) {
         case ANDROID_LOG_VERBOSE: return CORDIAL_LOG_TRACE;

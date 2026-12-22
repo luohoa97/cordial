@@ -1,32 +1,14 @@
 // bionic's pre-API-23 `FILE __sF[3]`, translated onto the host's real streams.
 //
-// `crates/cordial-runtime/src/bionic/mod.rs` supplies zeroed storage for `__sF`
-// so that the symbol resolves and glibc's exit-time walk of its stream list does
-// not report an invalid handle. Its comment is explicit that this is only half
-// the job: anything that actually writes through `&__sF[k]` needs every
-// FILE*-taking function wrapped to remap the pointer onto the host's stream, and
-// says that is "only worth building once something is observed using it".
+// `bionic/mod.rs` supplies zeroed storage for `__sF`; anything that writes through
+// `&__sF[k]` then faults in glibc (at address `0x8` in `_IO_fflush`), so every
+// `FILE*` function has to remap it. See docs/analysis/flag-init.md §18.
 //
-// Something is observed using it. Three unrelated engine calls fault at address
-// `0x8` inside `libc.so.6`'s `_IO_fflush` --
-// `nativePostClientSettingsLoadedInitialization3`, the late-settings ordering
-// mocktail itself uses, and `ILocalStorageHandlerCore.setPlatformImpl` -- which
-// is what a zeroed `FILE` reaches when glibc dereferences a pointer field a few
-// bytes in. See docs/analysis/flag-init.md §18 and §18.1.
+// C++ rather than Rust because `fprintf` is variadic.
 //
-// ## Why C++ and not Rust
-//
-// `fprintf` is variadic. Rust cannot define a variadic `extern "C"` function, and
-// AGENTS.md records that Cordial's one previous attempt to wrap variadics
-// unsafely -- `CORDIAL_TRACE=1` -- aborts the engine outright. Forwarding through
-// `va_list` is ordinary C and is safe here, so the wrappers live on this side.
-//
-// ## What this deliberately does not do
-//
-// It does not emulate a `FILE`. The three legacy slots are mapped onto `stdin`,
-// `stdout` and `stderr` and everything else is passed through untouched. A
-// pointer that is not one of the three is not ours to interpret, and guessing at
-// one would turn a visible crash into a silent wrong answer.
+// It does not emulate a `FILE`: the three slots map to `stdin`, `stdout` and
+// `stderr`, and any other pointer passes through untouched, so a bad one still
+// crashes visibly.
 
 #include <cstdarg>
 #include <cstddef>
