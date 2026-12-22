@@ -79,6 +79,14 @@ value and its absence from our document.**
   session. The flag pipeline itself is proven — `FLogGraphics=0` takes
   `[FLog::Graphics]` from 30 lines to 0 on the same build.
 
+**Outcome: shipped as a default, then removed.** A session confirmed the deny
+(`[FLog::Graphics] Using TM1`), and play reported a lobby that would not render
+and visibly slow loading, since TM2 streams textures and the legacy path does
+not. The blurring it was meant to fix has never been seen on Cordial.
+Fullscreening made the lobby render correctly with the deny still in place, which
+points at the viewport, so the render failure and the manager may be separate
+facts; nobody has compared them side by side.
+
 ### T2. `FStringGraphicsVulkanShaderMTDenyPattern` — append, do not replace
 
 mocktail sets this to `"4318:.*"`. 4318 is `0x10DE`, the NVIDIA vendor ID, so
