@@ -47,7 +47,14 @@ loaded, so a laptop that renders on its Intel or AMD chip is left alone
   `CORDIAL_FORCE_ETC_BC=1` uses BC on any card, `CORDIAL_NO_ETC_BC=1` never
   does. Measured on AMD with the same code path, not yet on NVIDIA. Why: [ADR-049](adr/ADR-049-etc2-is-emulated-where-the-driver-lacks-it.md).
 
-It does not switch renderer, window system or GPU for you.
+- **Draws its own window with GTK's software renderer (cairo)** on NVIDIA's
+  driver. GTK's Vulkan renderer was crashing the client inside the driver,
+  mostly at start and once on leaving a game. This covers the title bar, the
+  text-box editor and web windows such as sign-in, which use more CPU on an
+  animated page; the game still renders on the GPU. To undo it, start Cordial
+  with `GSK_RENDERER=vulkan`. Why: [ADR-047](adr/ADR-047-the-canvas-is-lowered-only-under-a-presented-frame.md).
+
+It does not switch the game's renderer, window system or GPU for you.
 
 ## Problems and what to try
 
