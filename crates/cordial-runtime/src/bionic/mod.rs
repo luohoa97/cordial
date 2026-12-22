@@ -102,8 +102,8 @@ pub fn function_overrides() -> Vec<(&'static str, *mut c_void)> {
     // OpenSL ES. Data symbols, so a missing one fails the DT_NEEDED walk rather
     // than the first audio call — see `opensles_overrides`.
     v.extend(opensles_overrides());
-    // `pthread_create`, forwarded untouched unless `linker::threads` is traced —
-    // see `thread_overrides` and `native/thread_trace.cpp`.
+    // `pthread_create`, so each engine thread can report its own stack overflow
+    // — see `thread_overrides` and `native/thread_trace.cpp`.
     v.extend(thread_overrides());
     // The C++ wrappers keep their own bool rather than asking the filter on
     // every `stat`, so the answer is pushed in once here.
@@ -1220,9 +1220,9 @@ pub fn system_path_overrides() -> Vec<(&'static str, *mut c_void)> {
 
 /// `pthread_create` — `native/thread_trace.cpp`.
 ///
-/// Off by default and behaviourally identical to the unwrapped host function
-/// either way; the flag only decides whether the new thread announces its
-/// creator, its start routine and its own tid before running anything else.
+/// Gives the new thread an alternate signal stack (ADR-078) and is otherwise the
+/// host function. `linker::threads` decides whether the thread also announces
+/// its creator, its start routine and its own tid before running anything else.
 /// See `docs/analysis/flag-init.md` §29 for why this exists: the thread that
 /// runs `RbxStorage::init`'s failing `stat("")` calls was never traced back to
 /// whoever spawned it.

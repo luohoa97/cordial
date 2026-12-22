@@ -1,4 +1,5 @@
-// `pthread_create`, traced only when asked for.
+// `pthread_create`: an alternate signal stack for every thread the engine
+// starts, and a trace of each one when asked for.
 //
 // docs/analysis/flag-init.md §29 traced `RbxStorage::init`'s failing three
 // `stat("")` calls to a freshly spawned thread — a real tid, never seen in the
@@ -18,9 +19,12 @@
 // `::pthread_create`; on x86_64 that function does not exist and this file
 // changes nothing.
 //
-// This file adds a wrapper that, off, does exactly what an unwrapped
-// `pthread_create` does — one extra call and one `if`, no change to `attr` or
-// to which thread runs what. On, it records three facts no debugger session in
+// Every thread goes through `trampoline`, which gives it somewhere to run a
+// signal handler once its own stack is full. Without that the kernel cannot
+// deliver the `SIGSEGV` of a stack overflow and kills the process with nothing
+// printed (ADR-078). `attr` and which thread runs what are unchanged.
+//
+// With the trace on it also records three facts no debugger session in
 // this document managed to get all of at once: who called `pthread_create`
 // (the return address into libroblox.so, or wherever it was), what function
 // the new thread was told to run, and the tid the kernel gives that thread —
@@ -38,6 +42,8 @@
 #include <cstdio>
 #include <cstring>
 #include <pthread.h>
+#include <signal.h>
+#include <sys/mman.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -91,28 +97,60 @@ void format_addr(char* buf, size_t n, uintptr_t addr) {
     }
 }
 
+// Freed when the thread ends, by `pthread_exit` too, which a destructor on the
+// trampoline's own frame would miss: the unwinder cannot cross engine frames.
+// Rust's threads bring their own, so this is only for the engine's.
+struct AlternateStack {
+    // The kernel's frame is up to about 11 KiB with AMX. Untouched, this costs
+    // address space and no memory.
+    static constexpr size_t kSize = 64 * 1024;
+    void* memory;
+
+    AlternateStack()
+        : memory(::mmap(nullptr, kSize, PROT_READ | PROT_WRITE,
+                        MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0)) {
+        if (memory != MAP_FAILED) {
+            stack_t stack{};
+            stack.ss_sp = memory;
+            stack.ss_size = kSize;
+            ::sigaltstack(&stack, nullptr);
+        }
+    }
+    ~AlternateStack() {
+        if (memory != MAP_FAILED) {
+            stack_t off{};
+            off.ss_flags = SS_DISABLE;
+            ::sigaltstack(&off, nullptr);
+            ::munmap(memory, kSize);
+        }
+    }
+};
+
 // Carries the real start routine across the `pthread_create` boundary. Freed
 // by the trampoline itself once it has read it, on the new thread, before
 // calling into Roblox's own function — nothing else ever touches it.
-struct ThreadTraceCtx {
+struct ThreadStart {
     void* (*start_routine)(void*);
     void* arg;
     uintptr_t caller;
-    uintptr_t start_routine_addr;
 };
 
 void* trampoline(void* raw) {
-    ThreadTraceCtx* ctx = static_cast<ThreadTraceCtx*>(raw);
-    // SAFETY: gettid() takes no pointer arguments; this is the new thread's
-    // own id, read before it does anything else, which is the point.
-    long tid = (long)::syscall(SYS_gettid);
+    ThreadStart* ctx = static_cast<ThreadStart*>(raw);
+    if (g_trace) {
+        // SAFETY: gettid() takes no pointer arguments; this is the new thread's
+        // own id, read before it does anything else, which is the point.
+        long tid = (long)::syscall(SYS_gettid);
 
-    char caller_s[64];
-    char start_s[64];
-    format_addr(caller_s, sizeof caller_s, ctx->caller);
-    format_addr(start_s, sizeof start_s, ctx->start_routine_addr);
-    cordial_logf(CORDIAL_LOG_TRACE, "linker::threads", "tid=%ld spawned by caller=%s start_routine=%s",
-                 tid, caller_s, start_s);
+        char caller_s[64];
+        char start_s[64];
+        format_addr(caller_s, sizeof caller_s, ctx->caller);
+        format_addr(start_s, sizeof start_s, (uintptr_t)ctx->start_routine);
+        cordial_logf(CORDIAL_LOG_TRACE, "linker::threads", "tid=%ld spawned by caller=%s start_routine=%s",
+                     tid, caller_s, start_s);
+    }
+    thread_local AlternateStack alternate_stack;
+    (void)alternate_stack;
 
     void* (*fn)(void*) = ctx->start_routine;
     void* arg = ctx->arg;
@@ -134,17 +172,13 @@ extern "C" int cordial_pthread_create(pthread_t* thread, const pthread_attr_t* a
 #if defined(__aarch64__)
     attr = reinterpret_cast<const pthread_attr_t*>(cordial_pthread_attr_real(attr));
 #endif
-    if (!g_trace) {
-        return ::pthread_create(thread, attr, start_routine, arg);
-    }
     // `__builtin_return_address(0)` reads the address `call` pushed for this
     // frame — a compiler-known fixed slot, not a walk of the frame-pointer
     // chain, so it is exact regardless of `-fomit-frame-pointer` and does not
     // run into the "no frame pointers" caveat that makes anything past the
     // innermost frame guesswork elsewhere in this codebase.
     void* caller = __builtin_return_address(0);
-    ThreadTraceCtx* ctx = new ThreadTraceCtx{
-        start_routine, arg, (uintptr_t)caller, (uintptr_t)start_routine};
+    ThreadStart* ctx = new ThreadStart{start_routine, arg, (uintptr_t)caller};
     int rc = ::pthread_create(thread, attr, trampoline, ctx);
     if (rc != 0) {
         // The thread never started, so nothing will reach the `delete` inside
