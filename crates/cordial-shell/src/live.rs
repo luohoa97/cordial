@@ -1,46 +1,29 @@
 //! Changing a running game's settings from Settings (ADR-044), over the
 //! runtime protocol (ADR-055).
 //!
-//! The shell hands the client its settings once, in the launch environment.
-//! That left every row saying "saved" while a game already running kept the old
-//! value until the next launch. This module closes the gap for the settings
-//! that can change: it notices `shell.json` change, works out which live keys
-//! moved, and sends only those to each client this shell started, as
-//! `settings.set` on the persistent `cordial.runtime/1` connection the client
-//! serves (`cordial_runtime::control`).
+//! This notices `shell.json` change, works out which live keys moved and sends
+//! only those to each client this shell started, as `settings.set` on one
+//! `cordial.runtime/1` connection per client (`cordial_runtime::control`). The
+//! connection is opened with retry after the spawn and held until the client
+//! exits; closing the launcher window does not touch it (ADR-031), a dropped one
+//! is reconnected with `reattach`, and a launcher started later adopts a runtime
+//! it finds listening.
 //!
-//! **One connection per running client, kept.** It was a connection per request
-//! on a socket of its own (`live/settings.sock`); it is now the same channel
-//! the client's events arrive on, opened with retry after the spawn and held
-//! until the client exits. The launcher window closing does not touch it
-//! (ADR-031), a runtime that dropped it is reconnected to with `reattach`, and
-//! a launcher started later adopts a runtime it finds listening, which is the
-//! other half of "closing the launcher must not stop the game".
+//! `settings.get` declares per key `live` or `next-launch`, and `settings_table`
+//! is the fallback for a runtime that did not answer and the check that every
+//! key in `shell.json` was decided on. A `next-launch` change is not sent.
 //!
-//! **The runtime says how each key reaches it.** `settings.get` carries a
-//! declaration per key, `live` or `next-launch`, and `settings_table` is the
-//! fallback for a runtime that did not answer and the check that every key in
-//! `shell.json` was decided on. A change to a key the running runtime declares
-//! `next-launch` is not sent; it is reported as applying at the next launch,
-//! which is what the row beside it already says.
+//! Every source of change (a save, a hand edit, a second shell) is "the file
+//! changed", so no settings row has to remember to call anything.
 //!
-//! **One path for every source of change.** The shell's own saves, a
-//! hand-edited file and a second shell instance all end up as "the file
-//! changed", so a directory watch feeds one reconcile and no settings row has to
-//! remember to call anything. A row that forgot would be the interface shape of
-//! a stub that returns success.
-//!
-//! **The directory is watched, not the file.** Editors and other instances save
-//! by writing a temporary file and renaming it over `shell.json`, which gives
-//! the path a new inode; a watch on the old inode goes quiet after the first
-//! save and never says so. Events are filtered to the file's name and debounced,
-//! because one save arrives as a burst (create, write, rename, done).
+//! **The directory is watched, not the file.** Saves rename a temporary file over
+//! `shell.json`, and a watch on the old inode goes quiet. Events are filtered to
+//! the file's name and debounced.
 //!
 //! **A half-written file is not the defaults.** `shell_config::load` answers
-//! "defaults" for anything it cannot parse, which is right for starting up and
-//! wrong here: reading a save in progress would push every live setting back to
-//! its default. So this parses strictly and, on failure, changes nothing and
-//! waits for the next event.
+//! defaults for anything it cannot parse, which here would push every live
+//! setting back to its default. So this parses strictly and on failure changes
+//! nothing.
 
 use crate::shell_config::{self, ShellConfig};
 use cordial_protocol::settings::{Accel, Applies as Declared, Throttle};

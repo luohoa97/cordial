@@ -1,18 +1,9 @@
-//! Cordial's own shell preferences.
+//! Cordial's own shell preferences, as distinct from engine flags
+//! (`flags_file.rs`) and plugin grants (`cordial_plugins::grants`).
 //!
-//! Distinct from `flags_file.rs`, which speaks to the engine, and from
-//! `cordial_plugins::grants`, which speaks to what a plugin may do. This is
-//! the shell's own state, and for now that is exactly one thing: which
-//! appearance the user asked Cordial itself to use.
-//!
-//! `$XDG_CONFIG_HOME/cordial/shell.json`, falling back to `$HOME/.config` —
-//! the same layout `cordial_plugins::grants::path` and
-//! `cordial_plugins::manifest::plugin_root` use — and the same
-//! default-on-anything-wrong behaviour as `grants::load`: a missing or
-//! malformed file means "use the defaults", not "refuse to start". Nobody
-//! but this shell ever writes this file, so a malformed one is far likelier
-//! to be an interrupted write than anything adversarial, and refusing to
-//! start over that would be a worse failure than quietly falling back.
+//! `$XDG_CONFIG_HOME/cordial/shell.json`, falling back to `$HOME/.config`. A
+//! missing or malformed file means "use the defaults", not "refuse to start":
+//! only this shell writes it, so a bad one is most likely an interrupted write.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -72,27 +63,12 @@ impl AppearanceScheme {
 
 /// What `System` has to resolve to right now, given what the desktop said.
 ///
-/// **A preference, not a correctness fix, and the branch looks wrong until you
-/// know why.** `ColorScheme::Default` is the value that means "follow the
-/// desktop", and it is what `System` should be whenever the desktop can be
-/// asked — someone on a light desktop must still get light, and `Default` is
-/// also what keeps the window tracking a change made while it is open, which is
-/// worth more than any startup decision taken once.
-///
-/// The single source libadwaita consults for that is the settings portal's
-/// `org.freedesktop.appearance color-scheme`. When nothing answers it, there is
-/// no preference to follow — but `Default` does not mean "unknown", it renders
-/// light, so an unreachable portal presents as a deliberate light theme. That is
-/// how the owner's launcher kept appearing in light on a `prefer-dark` desktop:
-/// a process without the session bus in its environment has no portal to ask,
-/// and light is what falls out. A game launcher guessing light when it has not
-/// been told is the worse guess, so the unknown case is dark.
-///
-/// The cost is stated rather than hidden: if the portal is unreachable *and*
-/// libadwaita's non-sandboxed GSettings fallback would have found a genuine
-/// light preference, this overrides it. That is accepted — the owner asked for
-/// dark as the answer to "we do not know", and the portal is what defines
-/// knowing here.
+/// `ColorScheme::Default` follows the desktop and keeps tracking changes, so it
+/// is right whenever the settings portal answers. When nothing answers (a
+/// process without the session bus), `Default` renders light, which looks like a
+/// deliberate light theme on a dark desktop. So unknown is dark, even at the
+/// cost of overriding a light preference libadwaita's GSettings fallback might
+/// have found.
 fn system_scheme(portal: Option<u32>) -> libadwaita::ColorScheme {
     match portal {
         Some(_) => libadwaita::ColorScheme::Default,
@@ -102,19 +78,10 @@ fn system_scheme(portal: Option<u32>) -> libadwaita::ColorScheme {
 
 /// When Cordial stops holding the engine at full rate.
 ///
-/// **The engine has an idle throttle of its own and this decides when to stop
-/// defeating it.** `input::idle_keepalive` sends `nativePassMouseMove` on every
-/// pump tick while a key is held, because without it the engine collapses from
-/// about sixty presents a second to exactly one about thirteen seconds after
-/// the last mouse movement — a player walking in a straight line gets throttled
-/// mid-play. That workaround used to run unconditionally, so Cordial held the
-/// engine at full rate in the background on purpose.
-///
-/// **This governs Cordial's own keepalive and nothing else.**
-/// `onWindowFocusChangedNative` is reported to the engine truthfully on every
-/// real transition whatever this is set to; answering a platform question
-/// honestly is not a setting. On [`ThrottleWhen::Off`] the engine still knows
-/// it is unfocused and Cordial simply carries on driving it.
+/// The engine throttles to one present a second about thirteen seconds after the
+/// last mouse movement, so `input::idle_keepalive` sends mouse moves while a key
+/// is held. This governs that keepalive and nothing else: focus changes are
+/// still reported to the engine truthfully.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ThrottleWhen {
@@ -175,38 +142,15 @@ impl ThrottleWhen {
 
 /// Whether the desktop's own pointer acceleration reaches the camera.
 ///
-/// `zwp_relative_pointer_v1` delivers two deltas per event: one the
-/// compositor has run through the desktop's pointer profile, and one it has
-/// not. While Roblox holds the cursor -- first person, shift lock, right-drag
-/// -- Cordial chooses between them, and unaccelerated is right for a camera:
-/// acceleration is superlinear in speed, so a fast sweep turns further than a
-/// slow one covering the same distance, and in-game sensitivity would
-/// otherwise follow whatever pointer speed the desktop happens to be set to.
+/// `zwp_relative_pointer_v1` gives both an accelerated and an unaccelerated
+/// delta. While Roblox holds the cursor, unaccelerated is right for a camera:
+/// acceleration makes turn distance depend on sweep speed, so sensitivity would
+/// follow the desktop's pointer setting. The unlocked cursor uses the
+/// accelerated pair (`relative_pointer_motion`, `resolve_mouse_delta`). A
+/// "never" for the cursor too is possible but nobody has asked for it.
 ///
-/// **There is still no `Never`, but not for the reason this comment used to
-/// give.** It used to say that, with the cursor unlocked, Cordial was handed
-/// an absolute position the compositor had already accelerated and so had no
-/// unaccelerated absolute to fall back to -- making the desktop's setting
-/// apply outside the lock whether Cordial liked it or not, and a "never" a
-/// switch that would silently do nothing. That stopped being true on
-/// 2026-08-28: reported as "it's set on only the cursor, it should work and
-/// accelerate in roblox ui. It doesn't", `relative_pointer_motion` now feeds
-/// the unlocked cursor from `zwp_relative_pointer_v1`'s own accelerated pair
-/// rather than from the arithmetic difference of two absolute positions --
-/// see that function and `input/mouse.rs`'s `resolve_mouse_delta`. An unaccelerated
-/// *cursor* is therefore possible now, the same way the camera's is: the
-/// unaccelerated pair is sitting right there in the same event. It is
-/// deliberately not offered here anyway: nobody asked for a cursor that
-/// ignores the desktop's pointer profile, and the report this enum exists to
-/// answer was the opposite complaint. Adding it would be a third menu entry
-/// with no user behind it -- if that changes, `PointerAcceleration` is a
-/// two-variant enum and `NeverCursor` is a small addition, not a redesign.
-///
-/// Keyed on the pointer lock rather than on "first person" because first
-/// person is engine state and Cordial cannot see it -- Roblox exposes no
-/// accessibility tree, and reading it any other way is out of scope under
-/// ADR-001. The lock is Cordial's own, and Roblox takes it for exactly the
-/// three camera cases that want raw movement.
+/// Keyed on the pointer lock because first person is engine state Cordial cannot
+/// see (ADR-001).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum PointerAcceleration {
@@ -279,36 +223,19 @@ impl Touchscreen {
 
 /// Which Vulkan present mode the client asks the driver for.
 ///
-/// **It is a latency setting and a power setting at the same time, and those
-/// pull opposite ways.** FIFO queues one image per display refresh, so the GPU
-/// renders exactly the frames that get shown and wastes nothing -- and the
-/// cursor and camera lag the hand by however deep that queue is. MAILBOX has no
-/// queue to wait behind, it replaces the pending image, so it is the
-/// responsive one and it burns power drawing frames the display never scans
-/// out. IMMEDIATE does not synchronise at all: the lowest latency there is, and
-/// the one that tears.
+/// FIFO queues an image per refresh, wasting no frames but lagging the hand by
+/// the depth of the queue. MAILBOX replaces the pending image: responsive, and
+/// it burns power on frames never shown. IMMEDIATE does not synchronise and
+/// tears. MAILBOX is the default because FIFO's latency was felt ("floaty"
+/// mouse) and the power cost is unmeasured (ADR-044).
 ///
-/// **MAILBOX is the default because the latency was measured and the power was
-/// not.** This shipped as FIFO for about an hour on the power argument, and the
-/// report came straight back -- "the mouse feels floaty and weird in roblox",
-/// then the control run, "switching back to Mailbox fixes the floaty fealing".
-/// The power cost of MAILBOX is real and nobody here has a watt meter; the
-/// latency cost of FIFO is something a person felt within minutes. FIFO is one
-/// row away for anyone who would rather pay it.
+/// Only FIFO is guaranteed by `VkSurfaceKHR`; where another is not advertised,
+/// `cordial_runtime::android::vulkan` leaves the engine's choice alone.
 ///
-/// FIFO is also the only mode `VkSurfaceKHR` guarantees -- the other two may
-/// simply not be advertised, in which case
-/// `cordial_runtime::android::vulkan` leaves the engine's own choice alone
-/// rather than substituting something nobody asked for.
-///
-/// **[`PresentMode::Automatic`] is not a fourth mode, it is the absence of an
-/// opinion**, and it is here for the same reason `graphics`'s "automatic" is:
-/// an absent `CORDIAL_PRESENT_MODE` is the one state in which a plugin's
-/// `CordialPresentMode` entry counts (ADR-007, ADR-020). Without it, shipping
-/// this row would have quietly made a documented plugin capability
-/// unreachable for everybody, which is the kind of silent contradiction
-/// AGENTS.md asks to be argued in an ADR rather than introduced in a widget.
-/// Choosing Automatic still lands on FIFO when no plugin says otherwise.
+/// [`PresentMode::Automatic`] is the absence of an opinion: an unset
+/// `CORDIAL_PRESENT_MODE` is the one state in which a plugin's
+/// `CordialPresentMode` counts (ADR-007, ADR-020). With no plugin saying
+/// otherwise it lands on MAILBOX.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum PresentMode {
@@ -365,33 +292,17 @@ impl PresentMode {
     }
 }
 
-/// One choice that settles both of the things Cordial can ask the engine to do
-/// differently about graphics: which device it says it is, and how many of the
-/// machine's cores the engine's own worker pools may use.
+/// One choice for both things Cordial can ask of the engine about graphics:
+/// which device it says it is, and how many cores its worker pools may use. One
+/// list of named intents rather than two dropdowns whose cross product nobody
+/// has measured.
 ///
-/// **Why one setting and not two.** They are genuinely two parameters, and a
-/// cross product of them would be six rows describing combinations nobody has
-/// measured. But they are the same question to the person asking it — "make
-/// this run better" — and a Settings page with two graphics dropdowns whose
-/// interaction is undocumented is worse than one list of named intents. So the
-/// list below is intents, each naming exactly what it sets, and the
-/// combinations that make no sense are simply not offered.
-///
-/// **What the device identity is and is not.** It decides the `User-Agent` the
-/// engine sends and `InitParams.isTablet` — see `native/init_params.cpp`'s
-/// `device_identity`, which carries the measurement of what roblox.com serves
-/// for each. It is **not** established that Roblox tiers graphics defaults off
-/// any of it; `isTablet` is the only field here the engine has been seen to
-/// read, and only [`GraphicsOptimization::MobileTier`] sets it. Anyone
-/// choosing a mode expecting a frame rate to move should measure it, and the
-/// row's subtitle says so rather than implying an effect nothing has shown.
-///
-/// **The CPU modes are unmeasured too**, and that is `cordial_runtime::flags`'s
-/// own admission about `Performance`: its tables are adapted from mocktail's
-/// policy and nothing on this project's hardware has compared them. They are
-/// offered because an inference belongs behind a switch somebody chooses, which
-/// is exactly the argument `flags::BUILTIN`'s comment makes at length — and for
-/// the same reason the default sets neither of them.
+/// The device identity sets the `User-Agent` and `InitParams.isTablet`
+/// (`native/init_params.cpp`'s `device_identity`). It is **not** established
+/// that Roblox tiers graphics off it; only `isTablet` has been seen read, and
+/// only [`GraphicsOptimization::MobileTier`] sets it. The CPU modes are
+/// unmeasured too (`cordial_runtime::flags`), which is why the default sets
+/// neither.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum GraphicsOptimization {
@@ -543,24 +454,13 @@ pub struct ShellConfig {
     /// make before the day it matters rather than after it.
     pub automatic_updates: cordial_update::settings::Automatic,
     pub download_on: cordial_update::settings::DownloadOn,
-    /// Show MangoHUD's frame rate and frame time overlay over the client.
+    /// Which graphics backend the client offers the engine, as the lowercase
+    /// words `cordial_runtime::graphics::Backend` parses. Passed as
+    /// `CORDIAL_GRAPHICS`, since the backend is settled before the engine's
+    /// first `dlopen`.
     ///
-    /// Default off, unlike `gamemode`, and for a reason that is not timidity:
-    /// this one is visible. It draws over the game whether or not the user
-    /// wanted it there, so it has to be asked for. It is also the setting most
-    /// likely to be switched on by somebody who has not got MangoHUD installed
-    /// — see `launch::mangohud_layer`, which is what stops that being a silent
-    /// no-op.
-    /// Which graphics backend the client offers the engine.
-    ///
-    /// Stored as the same lowercase words `cordial_runtime::graphics::Backend`
-    /// parses, and passed to the client as `CORDIAL_GRAPHICS` rather than
-    /// written to a file: the backend has to be settled before the engine's
-    /// first `dlopen`, which is long before anything opens a profile.
-    ///
-    /// `"automatic"` is the default and is not merely "Vulkan by another name" —
-    /// it is the absence of a user opinion, which is what lets a plugin have
-    /// one. See `graphics::resolve`.
+    /// `"automatic"` is the absence of a user opinion, which is what lets a
+    /// plugin have one. See `graphics::resolve`.
     pub graphics: String,
     /// Which device Cordial says it is, and how hard the engine may push the
     /// machine's cores. See [`GraphicsOptimization`], which carries the whole
@@ -583,27 +483,13 @@ pub struct ShellConfig {
     pub present_mode: PresentMode,
     /// Whether Cordial reads `/dev/input/js*` and tells Roblox about pads.
     ///
-    /// On by default. Off is a real setting rather than a debugging knob:
-    /// gamepad support ships with `gamepadType` still unestablished, so the
-    /// glyphs Roblox draws may name the wrong brand (Sober #584, #1810), and
-    /// somebody who would rather have no controller than the wrong buttons
-    /// drawn should not have to find an environment variable to say so.
+    /// On by default. Off is for wrong button glyphs, since `gamepadType` is not
+    /// established (Sober #584, #1810), and for a device
+    /// `gamepad::is_a_controller` wrongly accepts.
     ///
-    /// It is also the escape hatch for a device that misbehaves. joydev binds
-    /// to anything advertising ABS_X/ABS_Y, and while
-    /// `gamepad::is_a_controller` now rejects the ones that are plainly not
-    /// pads -- a virtual mouse became `/dev/input/js0` on the machine this was
-    /// written on -- a filter that reads capabilities cannot anticipate every
-    /// device, and the cost of it being wrong is Roblox believing a controller
-    /// is plugged in.
-    ///
-    /// **No `#[serde(default)]` on this field, deliberately.** The container
-    /// carries one, which fills a missing key from `ShellConfig::default()` --
-    /// `true`, which is what builds before this key existed did. A field-level
-    /// attribute would override that with `bool::default()`, silently reading
-    /// as controllers-off for every existing install. The first draft had it
-    /// and the test below caught it, which is why both the attribute's absence
-    /// and the reason are written down.
+    /// **No `#[serde(default)]` on this field.** The container's fills a missing
+    /// key from `ShellConfig::default()` (`true`); a field-level one would use
+    /// `bool::default()` and turn controllers off for every existing install.
     pub gamepad: bool,
     /// Quit the client when the user leaves a game and returns to the home
     /// screen.
@@ -620,33 +506,19 @@ pub struct ShellConfig {
     pub close_on_leave: bool,
     /// Plugin folders being worked on, loaded from where they live.
     ///
-    /// **Each entry is one plugin's own folder** -- the one with `plugin.json`
-    /// in it -- and not a folder that plugins are kept in. That is what "load
-    /// unpacked" means: you point at the thing you are editing, in the
-    /// checkout where you are editing it, and it loads without being packaged
-    /// or copied anywhere.
-    ///
-    /// Empty is the ordinary state, and an empty list is what turns developer
-    /// mode off -- there is no separate switch, because a switch that was on
-    /// with nothing loaded would be a setting that does nothing. Adding a
-    /// folder is turning it on.
-    ///
-    /// Passed to the client as `CORDIAL_UNPACKED_PLUGINS`, and unpacked
-    /// plugins reload as they are edited (`sandbox::command`'s `--watch`).
+    /// Each entry is one plugin's own folder, the one with `plugin.json`, not a
+    /// folder of plugins. An empty list is developer mode off; there is no
+    /// separate switch. Passed to the client as `CORDIAL_UNPACKED_PLUGINS`, and
+    /// unpacked plugins reload as they are edited (`sandbox::command`'s
+    /// `--watch`).
     #[serde(default)]
     pub unpacked_plugins: Vec<String>,
     /// Pass the browser's sign-in ticket to the engine when launching from a
     /// link on roblox.com.
     ///
     /// **Off by default, because it moves a live credential.** A desktop launch
-    /// link carries a one-time authentication ticket, which is what makes
-    /// clicking play on the website sign you in on Windows. Whether this engine
-    /// takes one is unverified -- see `cordial_runtime::deeplink` -- so the
-    /// default is what Cordial has always done: drop it and let you sign in.
-    ///
-    /// Turning it on is choosing to hand a credential to the engine in exchange
-    /// for not typing a password. A reasonable trade to offer, and not one to
-    /// make on somebody's behalf.
+    /// link carries a one-time authentication ticket, and whether this engine
+    /// takes one is unverified (`cordial_runtime::deeplink`).
     ///
     /// This controls engine forwarding only. Browser account routing redeems
     /// and removes the ticket separately; `CORDIAL_BROWSER_ACCOUNT_ROUTING=0`
@@ -681,24 +553,9 @@ pub struct ShellConfig {
     pub launch_env: String,
     /// The accelerator that toggles fullscreen, in GTK's own syntax.
     ///
-    /// Configurable rather than hardcoded because F11 is not reachable on every
-    /// keyboard. A laptop whose function row defaults to media keys needs Fn held
-    /// to produce F11 at all, and on some of those the keypress never reaches the
-    /// application — so a client that only listens for F11 cannot be
-    /// fullscreened on that machine by any amount of pressing.
-    ///
-    /// GTK binds nothing here by default, deliberately: it offers
-    /// `gtk_window_fullscreen()` and leaves the key to the application, because
-    /// F11 means other things elsewhere. Apps that appear to have it "for free"
-    /// — Nautilus, Eye of GNOME — each bound it themselves.
-    ///
-    /// GNOME does carry a compositor-level `toggle-fullscreen` in
-    /// `org.gnome.desktop.wm.keybindings`, and ships it **unbound**. Setting it
-    /// there works for every window and is the better answer for somebody who
-    /// wants one key across their whole desktop; this setting is for the window
-    /// rather than the desktop, and the two do not conflict.
-    ///
-    /// Empty disables the binding entirely, for exactly that case.
+    /// Configurable because some keyboards cannot deliver F11 to an application.
+    /// Empty disables the binding, for somebody who binds GNOME's compositor
+    /// `toggle-fullscreen` instead.
     #[serde(default = "default_fullscreen_accel")]
     pub fullscreen_accel: String,
     /// A directory the Marketplace section of the Plugins page reads as a

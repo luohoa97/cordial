@@ -1,18 +1,10 @@
 //! Starting the client.
 //!
-//! The chooser used to print `no launch target wired into the standalone shell
-//! yet` and return, which is the same failure as a stub that reports success:
-//! the button looked live, nothing happened, and nothing said why. This module
-//! is what it calls instead.
-//!
 //! **A separate process, not a thread.** ADR-012 makes an instance a window and
-//! a window a process, and the practical half of that is crash isolation — the
-//! engine bringing itself down must not take the launcher with it, because the
-//! launcher is how the user gets back. It is also the shape Sober uses: its
-//! engine process is separate from `sober_services`, the GTK4/libadwaita one.
-//! Note that this is *not* the arrangement ADR-011 rules out; that paragraph is
-//! about the engine's `wl_surface` needing to share a connection with the
-//! window it is a subsurface of, and here each process builds its own window.
+//! a window a process, and the engine bringing itself down must not take the
+//! launcher with it. This is not the arrangement ADR-011 rules out: that is
+//! about the engine's `wl_surface` sharing a connection with its parent window,
+//! and here each process builds its own window.
 
 use std::collections::VecDeque;
 use std::ffi::OsStr;
@@ -39,30 +31,11 @@ const LOADER: &str = "cordial-run";
 
 /// How long the client is allowed to run. **Zero means no timer.**
 ///
-/// This was 86400 — a day — and the comment here used to explain why, ending
-/// "closing the engine's window does not end the process today. Until
-/// `cordial-run` grows a close path, quitting means the timer or the task
-/// manager." It has grown one, so the timer goes.
-///
-/// The day was never a session length. It was a backstop against a client
-/// outliving its window and keeping a profile nobody could reopen, and it did
-/// not even work: the launcher quitting is the *ordinary* case under ADR-012,
-/// so a closed window routinely left a client reparented to `systemd --user`
-/// holding a profile for the rest of the day. That happened on this
-/// developer's machine — a client 31 minutes into 86400 seconds with nothing
-/// on screen to close, and no launch possible until it was killed by hand.
-///
-/// A timer was the wrong shape for the problem. Somebody playing for an
-/// afternoon should not be interrupted, and somebody who closed the window an
-/// hour ago should not still be holding the profile; one number cannot satisfy
-/// both. `cordial-run` now ends on its window closing, on `SIGTERM` and
-/// `SIGINT`, and on `--run` when one is passed — three entry points into one
-/// shutdown, and the `flock` is released by the process exiting however it
-/// exits.
-///
-/// `--run` is unchanged and still the backstop for headless runs, CI, and
-/// agents, where a client that never ends is exactly the hazard above. It is
-/// opt-in now rather than the default.
+/// A default timer either interrupts somebody playing or leaves a windowless
+/// client holding its profile. `cordial-run` ends on its window closing, on
+/// `SIGTERM` and `SIGINT`, and on `--run` when passed, and the `flock` goes with
+/// the process. `--run` is opt-in, for headless runs, CI and agents, where a
+/// client that never ends is a hazard.
 const DEFAULT_RUN_SECONDS: u64 = 0;
 
 /// Where `cordial-run` is.
@@ -112,21 +85,13 @@ const KEPT_LINES: usize = 200;
 /// the GTK main loop reads it, at a moment neither thread knows about.
 type Tail = Arc<Mutex<VecDeque<String>>>;
 
-/// Lines that are never kept, replaced by a marker rather than dropped.
+/// Lines that are never kept, replaced by a marker rather than dropped, since a
+/// gap in a log misstates what the client printed.
 ///
-/// **`[cookies]` and `[identity]` appear in ordinary runs**, carry a signed-in
-/// user and the paths their session is stored at, and are exactly the lines
-/// somebody would paste into a bug report without reading. Redacted here, at
-/// capture, rather than when the copy button is pressed, so that what the crash
-/// page shows and what it copies are the same text -- a copy button that
-/// quietly produced something other than what was on screen is its own trap.
-/// A marker rather than a deletion because a gap in a log is a lie about what
-/// the client printed.
-///
-/// The pass-through below is untouched by this: the shell's own stdout and
-/// stderr get the line verbatim, exactly as they did when the child inherited
-/// them. This adds no new place the text is written; it only decides what the
-/// launcher keeps in memory to put on a screen.
+/// `[cookies]` and `[identity]` lines appear in ordinary runs, carry the
+/// signed-in user and session paths, and are what somebody would paste unread.
+/// Redacted at capture so that what the crash page shows and copies are the
+/// same. The pass-through to the shell's own streams stays verbatim.
 fn redact(line: &str) -> Option<&'static str> {
     for marker in ["[cookies]", "[identity]"] {
         if line.contains(marker) {
@@ -162,19 +127,16 @@ fn in_own_group(command: &mut Command) {
 /// `SIGTERM`, which `cordial-run` and `cordial-session` both turn into their
 /// ordinary clean stop. Returns how many were signalled.
 ///
-/// Called when the shell itself is sent `SIGTERM`, `SIGINT` or `SIGHUP`
-/// (logout, `kill`, `systemctl stop`). That is not the window closing: closing
-/// the window leaves the game running on purpose (ADR-031, ADR-070), but a
-/// signalled shell has no window left to come back to, nothing yet reattaches a
-/// later launcher to a detached session, and the game would hold the profile
-/// lock with nobody able to stop it (issue #270).
+/// Called when the shell itself is sent `SIGTERM`, `SIGINT` or `SIGHUP`. That is
+/// not the window closing, which leaves the game running on purpose (ADR-031,
+/// ADR-070): a signalled shell has no window to come back to and the game would
+/// hold the profile lock with nobody able to stop it (issue #270).
 ///
 /// A pid is only signalled while it is still this process's own child, because
-/// the list is never pruned and a long-gone client's pid can be reused. A
-/// client started in its own group is signalled as a group, so a launch wrapper
-/// and everything it started get the request. The detached session (ADR-070)
-/// is not: it stops its runtime through the control protocol, and a `SIGTERM`
-/// sent to the runtime beside that would race it.
+/// the list is never pruned and pids are reused. A client started in its own
+/// group is signalled as a group, so a launch wrapper and its children get it.
+/// The detached session (ADR-070) is not: it stops its runtime over the control
+/// protocol, and a `SIGTERM` to the runtime would race that.
 pub fn stop_clients() -> usize {
     let me = std::process::id();
     let pids = STARTED.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -277,39 +239,20 @@ impl Instance {
 }
 
 /// Read one of the child's pipes to EOF: pass every line through to the
-/// launcher's own matching stream, and keep a redacted copy of the last
+/// launcher's matching stream, and keep a redacted copy of the last
 /// [`KEPT_LINES`].
 ///
-/// **The pass-through is the point of doing this with threads at all.** The
-/// child's stdout and stderr used to be inherited, so a shell started from a
-/// terminal narrated the whole load, and that is worth keeping -- this project
-/// debugs by reading that narration. Capturing without echoing would have
-/// silently taken it away, which is a regression nobody would notice until they
-/// needed it.
-///
-/// Two threads and one buffer means the relative order of a stdout line and a
-/// stderr line printed at the same instant is whichever thread took the lock
-/// first. Within one stream the order is exact, which is what matters: a panic
-/// message and the lines that led to it are both on stderr.
+/// **Capturing must echo**, because this project debugs by reading the client's
+/// narration on a terminal. Order between the two streams is whichever thread
+/// took the lock first; within one stream it is exact.
 fn pump(reader: impl std::io::Read + Send + 'static, tail: Tail, to_stderr: bool) {
     std::thread::spawn(move || {
         for line in BufReader::new(reader).lines() {
             let Ok(line) = line else { break };
-            // **A clock on every line the runtime prints.**
-            //
-            // Cordial's own lines arrive stamped (ADR-075). What does not is
-            // everything else on the child's descriptors: GTK, Mesa, a crash
-            // report, the guest path's prints. Every line the child writes
-            // passes through here on its way back out.
-            //
-            // It matters because all 265 log files on the development machine
-            // carried no clock at all, which made "is startup getting slower"
-            // unanswerable from history and is why no startup regression here
-            // has ever been caught by reading a log.
-            //
-            // A line that already carries a stamp is left alone -- `liblog`'s
-            // own output arrives pre-stamped and two clocks on one line is
-            // worse than none.
+            // A clock on every line the runtime prints. Cordial's own arrive
+            // stamped (ADR-075); GTK, Mesa, crash reports and the guest path's
+            // prints do not, and without one a startup regression cannot be read
+            // from a log. A stamped line is left alone.
             use cordial_shell::session_log::{already_stamped, stamp};
             let line = if already_stamped(&line) { line } else { format!("{} {line}", stamp()) };
             if to_stderr {
@@ -388,24 +331,13 @@ pub fn spawn(build: &Build, claim: Claim, request: LaunchRequest<'_>) -> Result<
     }
     command.arg("--run").arg(&run);
 
-    // The profile stops being a directory name and starts meaning something
-    // here. `--profile` is the whole of it: the client resolves the directory
-    // itself and everything inside it follows — the engine's `appData`, its
-    // logs, the cookie store and the saved identity.
+    // `--profile` carries the whole profile: the client resolves the directory
+    // and everything inside follows, including the cookie store and saved
+    // identity. `CORDIAL_FILES_DIR` alone is not enough: those two resolve
+    // through `profile::active()`, so every profile would share one login.
     //
-    // `CORDIAL_FILES_DIR` alone was not enough, and the way it failed is worth
-    // keeping. It moved only the engine's own data directory, while the cookie
-    // and identity stores resolve through `profile::active()`, which without
-    // the argument falls back to `profiles/default`. So picking any other
-    // profile put the engine's files in the right place and its *session* in
-    // the wrong one: cookies did not respect profiles, and every profile shared
-    // one login. The bridge outlived the thing it was bridging to — `--profile`
-    // landed and this was never moved over.
-    //
-    // The profile is passed and the settings inside it are not, deliberately.
-    // One value decides where everything else lives, and an argument cannot
-    // change while the client runs, which is exactly what the dynamic DFFlag
-    // families exist for (ADR-013).
+    // Settings inside the profile are not passed as arguments, which could not
+    // change while the client runs (ADR-013).
     let profile_dir = claim.profile_dir().to_path_buf();
     let profile_name = claim
         .profile_dir()
@@ -431,20 +363,8 @@ pub fn spawn(build: &Build, claim: Claim, request: LaunchRequest<'_>) -> Result<
     }
     pin_secret_store(&mut command, request.secret_store);
 
-    // This used to set `CORDIAL_WAYLAND=1`, because `cordial-run` defaulted to
-    // X11 and took Wayland only on that variable. It no longer does:
-    // `android::backend()` prefers Wayland whenever `WAYLAND_DISPLAY` is set,
-    // which is what ADR-011 specifies, so there is nothing left for a launcher
-    // to opt into and the variable is not read anywhere.
-    //
-    // Deleted rather than left in place as a harmless no-op. A variable a
-    // launcher sets deliberately, with a paragraph explaining why, reads as
-    // load-bearing to the next person; one that no longer does anything is a
-    // comment that lies, which this codebase treats as costing more than no
-    // comment. What the paragraph used to argue -- that a launcher must not
-    // quietly start the superseded backend, or the window this crate builds,
-    // its header bar and its monitor fitting are all bypassed -- is now the
-    // runtime's own default rather than something this call site enforces.
+    // No backend variable is set here: `android::backend()` already prefers
+    // Wayland whenever `WAYLAND_DISPLAY` is set (ADR-011).
 
     // `config` is read from disk at the top of this function rather than handed
     // in, and that is a compromise worth naming: the caller in `window.rs`
@@ -511,25 +431,14 @@ pub fn spawn(build: &Build, claim: Claim, request: LaunchRequest<'_>) -> Result<
 
     apply_plugin_development(&mut command, &config);
 
-    // The Graphics optimisation row, and **only for the parameters the chosen
-    // mode actually asks for** -- exactly the rule the Renderer row above
-    // follows, for exactly the same reason. `CordialDeviceProfile` is a
-    // flag-layer key a plugin may set (`cordial_runtime::flags`), and an
-    // absent `CORDIAL_DEVICE_PROFILE` is the only state in which that entry
-    // counts, because the environment wins when it is present. A mode that
-    // wants the client's own default therefore sends nothing rather than
-    // sending the default's name.
+    // Graphics optimisation, sending **only what the chosen mode asks for**: an
+    // unset `CORDIAL_DEVICE_PROFILE` is the only state in which a plugin's
+    // `CordialDeviceProfile` counts. Not in `settings_table`, which holds one
+    // variable to a setting and this has two.
     //
-    // Two variables from one row is not a leak of the abstraction: the row is
-    // one choice, and `GraphicsOptimization` owns the mapping from that choice
-    // to the two values, so this block cannot drift from what the row says it
-    // does without the enum changing first. It is why they are named here and
-    // not in `settings_table`, which holds one variable to a setting.
-    //
-    // Not for a VR launch: the Quest build has to present as the headset it
-    // was built for, and `cordial-run --guest-arm64` chooses `meta-quest`
-    // itself when nothing overrides it. A phone-build performance preset sent
-    // to it would make games read `VREnabled` false (flags.rs).
+    // Not for a VR launch: the Quest build must present as the headset it was
+    // built for, `cordial-run --guest-arm64` chooses `meta-quest` itself, and a
+    // phone profile would make games read `VREnabled` false (flags.rs).
     if request.vr.is_none() {
         if let Some(profile) = config.graphics_optimization_mode.device_profile_env() {
             command.env("CORDIAL_DEVICE_PROFILE", profile);
@@ -1020,22 +929,6 @@ pub fn in_flatpak() -> bool {
     Path::new("/.flatpak-info").exists()
 }
 
-/// What to tell somebody who wants MangoHUD and has not got it.
-///
-/// **The two packages are not alternatives, and offering them as a pair sent
-/// this developer to install the wrong one twice.** They install the same
-/// overlay in two places that cannot see each other, and which one is right is
-/// decided by how *Cordial* was installed, not by preference.
-///
-/// The Flatpak runtime extension's manifest declares
-/// `library_path: /usr/lib/extensions/vulkan/MangoHud/lib/.../libMangoHud.so`,
-/// which exists only inside a sandbox where the extension is mounted. Install
-/// it while running a host build and the result is silence: the layer is not on
-/// the host search path, and even if it were, the loader could not resolve the
-/// library it names. The earlier wording listed both with "or", which reads as
-/// two ways to accomplish one thing.
-///
-/// So the hint names one, and it is chosen rather than guessed.
 /// The branch of `org.freedesktop.Platform.VulkanLayer.*` that Cordial's
 /// Flatpak runtime loads: org.gnome.Platform 50 declares the extension point at
 /// version 25.08 (`flatpak info --show-metadata org.gnome.Platform//50`). The
@@ -1166,6 +1059,12 @@ fn adb_install_hint_for(d: &Distro) -> String {
     }
 }
 
+/// What to tell somebody who wants MangoHUD and has not got it.
+///
+/// **Name one package, chosen by how Cordial was installed.** The Flatpak
+/// extension and the host package cannot see each other: the extension's layer
+/// manifest names a library that exists only inside the sandbox, so installing
+/// it for a host build does nothing, silently.
 pub fn mangohud_install_hint() -> String {
     mangohud_install_hint_for(in_flatpak())
 }
@@ -1183,23 +1082,12 @@ fn mangohud_install_hint_for(flatpak: bool) -> String {
 /// Where MangoHUD's implicit layer manifest is, or `None` if it is not
 /// installed.
 ///
-/// **This check exists because the alternative is a switch that appears to work
-/// and does nothing.** `MANGOHUD=1` is not an error when there is no MangoHUD;
-/// the Vulkan loader looks for an implicit layer, finds none, and the client
-/// starts perfectly normally with no overlay and nothing said. That is
-/// indistinguishable from a broken setting, and this project has already
-/// shipped a settings page describing software nobody had installed twice.
+/// `MANGOHUD=1` with no layer is not an error: the client starts with no overlay
+/// and nothing said, which looks like a broken setting.
 ///
-/// The layer, not the `mangohud` binary. The binary is a shell wrapper that
-/// exports this same variable; it is frequently absent on a Flatpak install
-/// where the layer is very much present, so looking for it would report the
-/// wrong answer in exactly the configuration Cordial ships in.
-///
-/// The directories are the Vulkan loader's own documented implicit-layer search
-/// path, plus the Flatpak extension mount point. Filenames are matched by
-/// prefix rather than listed — upstream ships `MangoHud.x86_64.json`,
-/// `MangoHud.x86.json` and plain `MangoHud.json` depending on version and
-/// architecture, and a fixed list would go stale silently.
+/// It looks for the layer, not the `mangohud` binary, which is often absent on a
+/// Flatpak install where the layer is present. Filenames are matched by prefix
+/// because they vary by version and architecture.
 pub fn mangohud_layer() -> Option<PathBuf> {
     let mut dirs = vulkan_implicit_layer_dirs();
     // The Flatpak runtime extension, which mounts here rather than anywhere
@@ -1250,20 +1138,9 @@ fn vkbasalt_install_hint_for(flatpak: bool) -> String {
 }
 
 /// Where vkBasalt's implicit layer manifest is, or `None` if it is not
-/// installed.
-///
-/// The same check as [`mangohud_layer`], for the same reason: `ENABLE_VKBASALT=1`
-/// is not an error when there is no vkBasalt, so a switch that does not check
-/// first is a switch that appears to work and does nothing.
-///
-/// The search path is identical to `mangohud_layer`'s, because both are
-/// implicit layers the Vulkan loader discovers the same way, and both ship a
-/// Flatpak runtime extension mounted under `/usr/lib/extensions/vulkan`.
-/// Fedora's `vkBasalt` package installs `vkBasalt.json` at
-/// `/usr/share/vulkan/implicit_layer.d` — confirmed by installing the package
-/// and reading `rpm -ql` rather than assumed — which the prefix match below
-/// finds regardless of the exact casing or architecture suffix a distribution
-/// chooses.
+/// installed. The same check as [`mangohud_layer`], over the same search path
+/// plus vkBasalt's Flatpak extension mount, since `ENABLE_VKBASALT=1` with no
+/// layer is not an error either.
 pub fn vkbasalt_layer() -> Option<PathBuf> {
     let mut dirs = vulkan_implicit_layer_dirs();
     // The Flatpak runtime extension, which mounts here rather than anywhere
@@ -1316,26 +1193,9 @@ fn find_vkbasalt_layer_in(dirs: &[PathBuf]) -> Option<PathBuf> {
     None
 }
 
-/// vkBasalt's toggle key, chosen rather than left at upstream's default.
-///
-/// Upstream's own example ships `toggleKey = Home`, and Home is a real Roblox
-/// chat key — it moves the cursor to the start of a line while a chat box is
-/// focused. vkBasalt does not consume the key or care which window has focus:
-/// `keyboard_input_x11.cpp` polls the X11 keyboard globally with
-/// `XQueryKeymap`, so upstream's default would toggle the shader effect on
-/// every message somebody types that starts with a jump to the beginning of the
-/// line. `Scroll_Lock` is not bound by Roblox, by GTK, or by Cordial's own
-/// `fullscreen_accel` (F11 by default), and is one of the few keys nobody
-/// reaches for while typing.
-///
-/// **This only matters when the toggle can fire at all.** Read from the same
-/// source: `isKeyPressedX11` looks at `$DISPLAY` once and returns `false`
-/// forever when it is unset, which is Cordial's own Wayland backend — the
-/// primary one, per ADR-011 — with no XWayland running. On that backend the
-/// key does nothing at all and `enableOnLaunch` is the only lever there is;
-/// the choice below still matters on the X11 backend (ADR-024) and for anybody
-/// running XWayland alongside. Documented in `docs/shaders.md` rather than left
-/// for somebody to find by testing a key that appears to do nothing.
+/// vkBasalt's toggle key. Upstream's `Home` is a Roblox chat key and vkBasalt
+/// reads the keyboard globally, so typing would toggle the effect. The toggle
+/// only works where `$DISPLAY` is set (ADR-041, `docs/shaders.md`).
 const VKBASALT_TOGGLE_KEY: &str = "Scroll_Lock";
 
 /// The vkBasalt config Cordial writes the first time a profile turns the

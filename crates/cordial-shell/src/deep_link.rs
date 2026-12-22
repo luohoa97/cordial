@@ -1,28 +1,23 @@
 //! A `roblox-player://` link the desktop handed over, checked before it is
 //! believed.
 //!
-//! Cordial registers as the handler for `roblox-player:` and `roblox:` in
-//! `packaging/io.github.luohoa97.Cordial.desktop`, which is the thing Sober did and the
-//! reason a Play button on the website has anywhere to go on this machine. What
-//! arrives is a string produced by a browser acting on a click, so it is treated
-//! as hostile input rather than as an instruction: nothing here builds a path
-//! from it and nothing interpolates it into a shell string. Joins reach the
-//! child through [`std::process::Command::arg`]. The optional browser-account
-//! resolver extracts and consumes the authentication ticket before that handoff.
+//! Cordial registers for `roblox-player:` and `roblox:` in
+//! `packaging/io.github.luohoa97.Cordial.desktop`. The string comes from a
+//! browser acting on a click, so it is hostile input: nothing builds a path from
+//! it or interpolates it into a shell string. Joins reach the child through
+//! [`std::process::Command::arg`]. The optional browser-account resolver
+//! extracts and consumes the authentication ticket before that handoff.
 //!
 //! Acceptance checks the scheme, length and printable bytes. Account routing
 //! recognises a narrower desktop grammar separately. Ticket stripping preserves
 //! recognised desktop fields; unknown field-like text inside `gameinfo` is
 //! removed with the ticket rather than forwarded as a possible credential suffix.
 //!
-//! **`cordial_runtime::deeplink` checks the same three things again**, and the
-//! duplication is deliberate rather than an oversight: `cordial-shell` does not
-//! link the runtime at all — see `main.rs` — and the client has to refuse a bad
-//! `--join-url` whatever started it, including a hand-typed one. What the two
-//! must not do is disagree, because a link this accepts and the client refuses
-//! is a launch that dies after the launcher has already said it was joining. So
-//! the limit is 2048 bytes in both, the schemes are the same pair in both, and
-//! both require printable ASCII.
+//! **`cordial_runtime::deeplink` checks the same three things again**, on
+//! purpose: the shell does not link the runtime, and the client must refuse a
+//! bad `--join-url` whatever started it. The two must not disagree, or a launch
+//! dies after the launcher said it was joining: 2048 bytes, the same pair of
+//! schemes and printable ASCII in both.
 
 /// The schemes Cordial answers for.
 ///
@@ -133,22 +128,18 @@ pub struct Pasted {
 /// Turn what somebody pasted into the join the client already accepts, or say
 /// why not.
 ///
-/// **Parsed, never fetched.** A `roblox.com/games/<placeId>/...` page URL is
-/// read for its place ID and, if present, its `privateServerLinkCode`, and
-/// nothing is requested: the whole conversion is string handling, and the result
-/// is `roblox://experiences/start?placeId=<id>[&linkCode=<code>]`, the form
-/// `cordial_runtime::deeplink` is measured to join with and
-/// `cordial-rosemary::acceptable_join_url` takes. Both runtimes see the same
-/// string through the same `--join-url` argument.
+/// **Parsed, never fetched.** A `roblox.com/games/<placeId>/...` page URL is read
+/// for its place ID and any `privateServerLinkCode` and becomes
+/// `roblox://experiences/start?placeId=<id>[&linkCode=<code>]`, which
+/// `cordial_runtime::deeplink` and `cordial-rosemary::acceptable_join_url` take.
 ///
-/// Every value that reaches the output is re-built from a number or from a
-/// short run of `[A-Za-z0-9_-]`, never copied from the paste, so nothing pasted
-/// can add a query parameter or an argument. The result still goes through
-/// [`accept`], which is the check a link from the desktop gets.
+/// Every value that reaches the output is re-built from a number or a short run
+/// of `[A-Za-z0-9_-]`, never copied from the paste, so nothing pasted can add a
+/// query parameter or an argument. The result still goes through [`accept`].
 ///
 /// An existing `roblox-player:` or `roblox:` link is taken as it is, minus a
 /// desktop launch ticket (`gameinfo`): a pasted link is stale or somebody
-/// else's, and a ticket in it is a credential that nothing here should carry.
+/// else's, and the ticket is a credential nothing here should carry.
 pub fn from_pasted(text: &str) -> Result<Pasted, Rejected> {
     let text = text.trim();
     if text.is_empty() {
@@ -266,25 +257,10 @@ fn is_locale(segment: &str) -> bool {
 /// waiting rather than apparently ignored. What it must not do is stretch the
 /// window to whatever length Roblox's payload happens to be this year.
 pub fn summarise(url: &str) -> String {
-    // The scheme, and deliberately nothing after it.
-    //
-    // **This used to truncate to 64 characters and it leaked a credential.**
-    // `roblox-player:1+launchmode:play+gameinfo:` is forty of those, so a
-    // sixty-four character prefix put twenty-four characters of the one-time
-    // auth ticket into the banner on screen — and into anything that copied the
-    // banner text. The bound was chosen for how much would fit in a row, which
-    // is a layout question being asked to answer a disclosure one.
-    //
-    // Showing parameter *names* was the obvious repair and is still wrong here.
-    // It requires parsing a format Roblox owns and changes, in the crate whose
-    // stated rule is that the payload after the scheme belongs to the client;
-    // `cordial_runtime::deeplink` had exactly that fix and it took two attempts,
-    // because a `+` inside a ticket can turn a slice of the secret into
-    // something that looks like a name.
-    //
-    // So the banner says which kind of link is waiting and stops. Nobody
-    // deciding whether to press Roblox needs the payload, and a string that
-    // cannot contain a secret cannot leak one however the format moves.
+    // The scheme, and **deliberately nothing after it**. A length-bounded prefix
+    // puts part of the one-time auth ticket on screen, and printing parameter
+    // names means parsing a format Roblox owns, where a `+` inside a ticket can
+    // make a slice of the secret look like a name.
     match url.split_once(':') {
         Some((scheme, _)) => format!("{scheme}:"),
         None => String::new(),
@@ -387,41 +363,21 @@ mod tests {
 
     #[test]
     fn gio_reshapes_a_roblox_link_and_is_therefore_not_where_the_string_comes_from() {
-        // **Measured, and it is why `main.rs` reads `argv` rather than the
-        // `GFile`s the `open` signal hands over.** The first version of this
-        // took `GFile::uri()`, which looked obviously right and quietly rewrote
-        // the payload, on this machine, with these links:
+        // **Why `main.rs` reads `argv` and not the `GFile`s of the `open`
+        // signal**: some glib versions parse these as URLs and rewrite them.
         //
         //   roblox-player://placeId=1818&launchData=hello%20there
         //     -> roblox-player://placeId=1818&launchData=hello%20there/
         //   roblox-player:1+launchmode:play+gameinfo:AAA
         //     -> roblox-player:///1+launchmode:play+gameinfo:AAA
         //
-        // The second is the shape Roblox's own links take — an opaque payload
-        // after the colon, no authority — and GIO parses it as a URL, decides
-        // it has an empty authority and an absolute path, and hands back
-        // something the client would have to guess its way back from.
-        // `parse_name()` gives the identical string, so there is no second
-        // accessor that escapes it.
-        //
-        // This test is a tripwire rather than a specification of GLib: if it
-        // ever fails because GIO stopped reshaping these, that is a finding and
-        // not a breakage.
+        // `parse_name()` gives the same string.
         use libadwaita::gtk::gio;
         use libadwaita::gtk::prelude::*;
 
-        // **The tripwire fired, on 2026-08-27, and the finding is better than the
-        // guess it replaced.** This asserted the reshaping still happened, and
-        // it does on this host and does not in CI's container -- same code,
-        // different glib. So GIO's handling of an opaque payload is version
-        // dependent, which is a stronger reason to read `argv` than "GIO
-        // rewrites it": there is no glib behaviour to depend on either way.
-        //
-        // The observation is kept and reported rather than asserted, because a
-        // test that fails when a dependency legitimately changes is a test that
-        // gets deleted the third time somebody hits it. What is asserted below
-        // is the thing that must be true regardless, and it is what the route
-        // this comment describes actually guarantees.
+        // Whether GIO reshapes this depends on the glib version (CI's container
+        // does not), so that is reported rather than asserted. What is asserted
+        // below holds either way.
         let opaque = "roblox-player:1+launchmode:play+gameinfo:AAA";
         let through_gio = gio::File::for_commandline_arg(opaque);
         if through_gio.uri() == opaque {

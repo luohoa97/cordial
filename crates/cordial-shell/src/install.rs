@@ -1,32 +1,23 @@
 //! Where the Roblox build is, and how a launch gets it.
 //!
 //! **A launch resolves to a store entry, or to an explicit developer override,
-//! and to nothing else** ([ADR-054](../../../docs/adr/ADR-054-cordial-owns-its-roblox-builds.md)).
-//! It used to look in four places -- the environment, a path chosen in
-//! Settings, Cordial's own download, and Sober's package directory -- and
-//! follow whichever answered, so a machine with Sober silently ran whatever
-//! Sober last fetched and never met the first-run screen. The sources now are:
+//! and to nothing else** ([ADR-054](../../../docs/adr/ADR-054-cordial-owns-its-roblox-builds.md)):
 //!
 //! 1. `CORDIAL_APK`, the developer override: extracted into the old single
 //!    slot, never filed, never updated, and labelled as such.
 //! 2. The profile's pin, if it has one: that entry, or a refusal.
 //! 3. **Latest**: the newest complete, signature-recorded entry in the store.
 //!
-//! Sober's directory and a file chosen in Settings are *imports* now (see
-//! `cordial_update::provider::import` and [`crate::migration`]): the user asks,
-//! the archives are verified and copied into the store, and the original is
-//! forgotten.
+//! Sober's directory and a file chosen in Settings are *imports*
+//! (`cordial_update::provider::import` and [`crate::migration`]): verified,
+//! copied into the store, and the original forgotten.
 //!
-//! **Detection is a filesystem check every time, never a remembered answer.**
-//! A stored "yes, it is installed" goes stale the moment the user deletes the
-//! build, and a launcher that then fails with a path error is worse than one
-//! that simply looks again. The store is read from disk at each launch.
+//! **Detection is a filesystem check at each launch, never a remembered
+//! answer**, which goes stale when the user deletes the build.
 //!
-//! The override path keeps the old behaviour of stamping the extracted engine
-//! with the APK it came from, because presence alone used to be the whole test
-//! and a new build then left the old engine in the cache --
-//! [`cordial_update::cache`] owns that and writes the same stamp `justfile`'s
-//! `client` recipe does.
+//! The override stamps the extracted engine with the APK it came from, or a new
+//! build would leave the old engine in place. [`cordial_update::cache`] owns
+//! that, writing the same stamp as `justfile`'s `client` recipe.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -235,26 +226,17 @@ fn verify_store() {
 
 /// Establish that Roblox signed this archive, at most once per build.
 ///
-/// **The check belongs here because the override is the one launch path that
-/// reaches an archive nothing else verified.** The store's entries were checked
-/// when they were filed; `CORDIAL_APK` is a file somebody pointed at, and a
-/// substituted archive would otherwise launch exactly like a genuine one.
-/// Reported by @kanqz; issue #51.
+/// Store entries were checked when filed; the `CORDIAL_APK` override is the one
+/// launch path that reaches an archive nothing else verified (issue #51).
+/// Recorded rather than repeated, because verifying digests the whole archive.
+/// A refusal says which failure it was: the file was changed, or it is intact
+/// and not Roblox's.
 ///
-/// **Recorded rather than repeated**, because verifying digests the whole
-/// archive and `cordial_update::cache`'s own header argues against paying that
-/// on every launch.
-///
-/// A refusal names which of the two failures happened, because
-/// [`cordial_update::apk_signature::Refusal`] distinguishes "somebody changed
-/// this file" from "this is intact and is not Roblox's", and collapsing them
-/// into one shrug is what that type exists to prevent.
-///
-/// Returns the fingerprint when it had to verify, for [`locate_with`] to
-/// record once the engine directory has settled. Recording it here, before an
-/// extraction replaces that directory, wrote it into the build being replaced.
-/// The fingerprint comes back with the archive's stamp as it was *before* the
-/// digest, so what is recorded describes the bytes that were checked.
+/// Returns the fingerprint when it had to verify, for [`locate_with`] to record
+/// once the engine directory has settled: recorded before an extraction replaces
+/// that directory, it would go into the build being replaced. It comes with the
+/// archive's stamp from *before* the digest, so what is recorded describes the
+/// bytes that were checked.
 fn verified_once(apk: &Path, cache: &Path) -> Result<Option<(String, String)>, NotFound> {
     let pinned = cordial_update::apk_signature::pinned();
     if let Some(known) = cordial_update::cache::recorded_signer(cache, apk) {

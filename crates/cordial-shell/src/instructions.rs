@@ -1,42 +1,16 @@
 //! What to do when there is no Roblox build to launch.
 //!
-//! Not an error dialog, because this is not an error. A fresh install with no
-//! Roblox build is the ordinary first-run state -- Cordial ships no Roblox code
-//! and never will -- and it has a one-press way out, which is what an
-//! `AdwStatusPage` is for and what a red alert is not.
-//!
-//! ## One button, and it is not "install Sober"
-//!
-//! This screen used to be instructions: two `flatpak` commands, a note that any
-//! APK works, and the path Cordial had searched. That was the honest screen
-//! while Cordial could not fetch a build -- the only way forward genuinely was
-//! to go and run another program first, and a launcher that says "not found"
-//! without saying what to do about it leaves the user guessing.
-//!
-//! It is the wrong screen now. **Cordial owns getting the build**, so the way
-//! forward is a button, and putting another project's install commands in front
-//! of somebody who has just opened this one is asking them to do work Cordial
-//! is about to do anyway.
-//!
-//! None of that is a reason to stop crediting Sober, and the README still does,
-//! at length. A first-run screen and an acknowledgement are different things:
-//! one is a way out of a dead end, the other is saying who the work is owed to.
-//! Confusing them is how the acknowledgement ended up as an instruction.
-//!
-//! ## Sober is a second, explicit action
+//! Not an error dialog, because a fresh install with no build is the ordinary
+//! first-run state and has a one-press way out: a status page with a Download
+//! button. Cordial owns getting the build, so this does not send anybody to
+//! install another program first.
 //!
 //! Where Sober's package directory holds a build Cordial's store does not, a
-//! second control copies it in instead of downloading. It is below the
-//! download and says what it costs; the download is the default because
+//! second control copies it in instead. Download stays the default because
 //! Cordial keeps its own builds ([ADR-054](../../../docs/adr/ADR-054-cordial-owns-its-roblox-builds.md)).
 //!
-//! ## It does not download on its own
-//!
-//! An empty first run could fetch the build without being asked, and it must
-//! not. This is a few hundred megabytes, `metered.rs` exists precisely because
-//! somebody may be paying for it by the megabyte, and a program that opens and
-//! immediately spends that is one people learn not to open on the train. One
-//! press is the whole difference and it costs nothing.
+//! **It must not download on its own.** This is a few hundred megabytes and
+//! somebody may be paying for it by the megabyte (`metered.rs`).
 
 use libadwaita as adw;
 use libadwaita::gtk;

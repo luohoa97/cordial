@@ -1,32 +1,18 @@
 //! Turning any plugin's declared schema into a real preferences page.
 //!
-//! GNOME's Extensions app puts a gear on each extension row and the gear opens
-//! a window the extension itself built, in GJS, inside the shell's own process.
-//! Cordial offers the same affordance and cannot use the same mechanism: a
-//! plugin here is a separate Deno process with no toolkit, no display and no
-//! handle on anything the launcher has on screen (ADR-003), and handing it one
-//! would be the largest channel in a system whose whole premise is that plugins
-//! get effects and never channels (ADR-007).
-//!
-//! So the plugin declares and this file draws. Every row below is a widget
-//! Cordial constructed, in Cordial's process, from data that has already been
-//! through `cordial_plugins::preferences::check_all`. See
+//! A plugin is a separate process with no toolkit or display (ADR-003), and gets
+//! effects, never channels (ADR-007). So the plugin declares and this file draws
+//! every widget, from data already through
+//! `cordial_plugins::preferences::check_all`. See
 //! [ADR-020](../../../docs/adr/ADR-020-declarative-plugin-preferences.md).
 //!
-//! **Nothing here knows any particular plugin.** It is handed a list of
-//! declarations and a store, and it has no idea which plugin they came from
-//! beyond the id it needs to save under. That is the property worth protecting:
-//! the moment this file contains a special case for one plugin, every other
-//! plugin's page is the second-class one. Its tests use a fabricated schema for
-//! the same reason.
+//! **Nothing here knows any particular plugin**, and its tests use a fabricated
+//! schema for that reason.
 //!
-//! **Plugin text is never markup.** A title, a subtitle, a group name and an
-//! option label are all the plugin author's words rendered in Cordial's own
-//! window. `AdwPreferencesRow` interprets its title as Pango markup by default
-//! and an `AdwActionRow` subtitle always does, so a plugin could otherwise draw
-//! bold, coloured or oversized text in the launcher's chrome — which is the
-//! first inch of the road `webview_policy.rs` exists to keep shut. Titles get
-//! `use-markup` turned off; subtitles, which have no such switch, are escaped.
+//! **Plugin text is never markup.** `AdwPreferencesRow` reads its title as Pango
+//! markup by default and an `AdwActionRow` subtitle always does, so a plugin
+//! could restyle the launcher's chrome. Titles get `use-markup` off; subtitles,
+//! which have no such switch, are escaped.
 
 use adw::prelude::*;
 use cordial_plugins::manifest::Plugin;
@@ -45,24 +31,13 @@ pub fn has_page(plugin: &Plugin) -> bool {
     !plugin.manifest.preferences.is_empty()
 }
 
-/// The gear for one plugin row, or `None` when it declares nothing.
+/// The gear for one plugin row, or `None` when it declares nothing: a greyed-out
+/// button reads as broken.
 ///
-/// Returning `None` rather than an insensitive button is deliberate and is what
-/// GNOME's Extensions app does: an extension with no preferences simply has no
-/// gear, which reads as "nothing to configure". A greyed-out one reads as
-/// broken.
-///
-/// `update_available` paints it with libadwaita's accent colour. **Nothing
-/// calls that with `true` yet** — Cordial has no plugin update detection, only
-/// an updater for the Roblox build (`crate::updater`) — so today the state
-/// exists in this function and nowhere else. It is here rather than deferred
-/// because the alternative is a second pass over this row later, and because
-/// writing down which colour it is stops the next person reaching for the
-/// warning orange: an available update is information, not a fault, and orange
-/// in libadwaita means something is wrong. When plugin updates do land they
-/// must go through `cordial_update::metered` like every other download here —
-/// an application that updates itself quietly while nagging about its plugins
-/// is two policies where there should be one.
+/// `update_available` paints it in the accent colour, not warning orange, since
+/// an update is information rather than a fault. **Nothing passes `true` yet**:
+/// Cordial has no plugin update detection. When it does, those downloads must go
+/// through `cordial_update::metered` like every other.
 pub fn gear_for(
     window: &adw::PreferencesDialog,
     plugin: &Plugin,

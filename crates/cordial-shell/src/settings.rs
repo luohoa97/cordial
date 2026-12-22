@@ -1,23 +1,10 @@
-//! The minimal settings fallback ADR-002 requires.
+//! The minimal settings fallback ADR-002 requires, so that with a broken UI
+//! plugin a user can still see what is installed and turn it off, without a
+//! terminal.
 //!
-//! Not the settings surface — the UI plugin owns that once it takes over at
-//! T3. This exists purely for the recoverability argument ADR-002 makes: if
-//! the UI plugin is broken (bad update, protocol mismatch after a Cordial
-//! upgrade), the user still needs a way to see what is installed and turn
-//! the offending one off, plus enough of Cordial's own appearance and
-//! graphics preference to be usable, without a terminal.
-//!
-//! `AdwPreferencesDialog` with several `AdwPreferencesPage`s — Roblox, Updates,
-//! Version, General, Plugins, FastFlags — each becomes its own tab/sidebar entry for free;
-//! that is libadwaita's own page-switcher, not something built here. Appearance
-//! used to be its own page; its two groups live inside General now, and
-//! `build_preferences_window`'s own comment explains why.
-//!
-//! The Roblox page is newer than the argument above and is here for a different
-//! reason: nothing in Cordial used to record where a Roblox build lived, so the
-//! chooser had no target and the only way to run the client was a hand-typed
-//! command line. That is configuration rather than a fallback, and it belongs
-//! in the shell because the shell is what has to work when nothing else does.
+//! An `AdwPreferencesDialog`, one `AdwPreferencesPage` per tab. The Roblox page
+//! is configuration rather than fallback, and is in the shell because the shell
+//! has to work when nothing else does.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -64,29 +51,15 @@ fn next_launch(row: &impl IsA<adw::ActionRow>) {
 
 const NEXT_LAUNCH: &str = "Applies at next launch.";
 
-/// The small `i` button that carries what a row cannot afford to say in its
-/// subtitle.
+/// The small `i` button for what a row cannot afford to say in its subtitle.
 ///
-/// **Every long subtitle in this module was defensible on its own and the sum of
-/// them was not.** Each one is commented "the half that would be misleading if
-/// omitted", and each was right: the acceleration row really would be read
-/// backwards without its second sentence, and the identity row really would
-/// imply a frame-rate claim nothing here has measured. What none of them
-/// accounted for is that a subtitle is a fixed number of lines. Four sentences
-/// squeeze the row's own control into a corner, and past
-/// `set_subtitle_lines` they are not even shown -- the MangoHUD row was
-/// reported as five lines ending in an ellipsis, which is a paragraph nobody
-/// can read attached to a switch nobody can see.
+/// A subtitle is a fixed number of lines: past it the text is cut off and the
+/// row's control squeezed. Keep the sentence that changes what you pick on the
+/// row and put the explanation here.
 ///
-/// So the sentence that changes what you pick stays on the row, and the
-/// sentence that explains it moves in here. Nothing is deleted: it is one
-/// click away and it is legible when it arrives, which is more than it was.
-///
-/// **Only for a row that is sensitive.** GTK insensitivity propagates to
-/// children and a child cannot opt out, so a detail button on a greyed-out row
-/// is a control that cannot be pressed. Those rows -- MangoHUD with no layer
-/// installed, the device picker with no PipeWire session -- keep their reason
-/// in the subtitle, shortened instead of hidden.
+/// **Only for a sensitive row.** GTK insensitivity propagates to children, so
+/// the button cannot be pressed on a greyed-out one; such a row keeps a short
+/// reason in its subtitle.
 fn detail(text: &str) -> gtk::MenuButton {
     let label = gtk::Label::builder()
         .label(text)

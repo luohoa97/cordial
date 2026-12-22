@@ -1,42 +1,23 @@
 //! What the launcher remembers about this session, for the log export.
 //!
-//! **The launcher used to keep no log.** Everything it says goes to its own
-//! stdout and stderr, which on a desktop launch is the journal and under
-//! Flatpak is nowhere a user knows to look, and a session's output lived only
-//! in memory -- so a client that crashed, followed by the user restarting
-//! Cordial to report it, had already lost the run being reported.
+//! A crashed client followed by a restart to report it must not have lost the
+//! run, and a desktop or Flatpak launch leaves stdout nowhere a user can find.
+//! So the launcher writes one file per session under
+//! `$XDG_STATE_HOME/cordial/logs/` ([`logs_dir`]) holding everything it printed,
+//! client runs included, and keeps two rings in memory for the Report a Problem
+//! screen ([`crate::log_export`]): the most recent run's output tail, which the
+//! crash page also reads, and the last few `[cordial] health:` lines.
 //!
-//! So the launcher now writes one file per session under
-//! `$XDG_STATE_HOME/cordial/logs/` ([`logs_dir`]), and keeps two small rings in
-//! memory for the Report a Problem screen (see [`crate::log_export`]):
+//! Every line is stamped (RFC 3339 local time with offset, as
+//! `native/liblog.cpp` writes) and redacted before it reaches the disk, with
+//! [`crate::log_export::Redactor::redact_line`], because a file in a user's home
+//! will be attached to an issue unread. The rings stay raw and are redacted at
+//! export.
 //!
-//! - the session file holds everything the launcher printed, by teeing its
-//!   stdout and stderr; the client's output is echoed to the launcher's
-//!   stdout, so it holds every client run too;
-//! - the most recent client run's output tail, the very buffer the crash page
-//!   reads;
-//! - the last few `[cordial] health:` lines, which the client prints every
-//!   thirty seconds and which scroll out of everything else in a long game.
-//!
-//! **Every line is stamped and redacted before it reaches the disk.** The stamp
-//! is RFC 3339 local time with milliseconds and the UTC offset, the shape
-//! `native/liblog.cpp` writes and `tracing` would, so one sort orders the lot
-//! and a log read in another timezone is not an hour off. The redaction is
-//! [`crate::log_export::Redactor::redact_line`] without the learning pass: the
-//! client can print typed text and cookie values, and a file that sits in a
-//! user's home is one they will attach to an issue without reading. The rings
-//! stay raw and are redacted at export as before.
-//!
-//! ## The tee, and what it changes
-//!
-//! Capturing `eprintln!` means standing between the process and its stderr,
-//! because there is no logging layer in the shell to hook. [`install`] points
-//! fd 1 and fd 2 at pipes and forwards every byte to the original descriptors
-//! from a thread. The cost is that the two streams are no longer terminals as
-//! far as `isatty` can tell, so GLib stops colouring its warnings. Everything
-//! still arrives where it did, unstamped and unredacted, exactly as printed.
-//! `CORDIAL_NO_LOG_CAPTURE=1` skips the whole thing, file included, which is
-//! the control for "did the tee change this".
+//! [`install`] points fd 1 and 2 at pipes and forwards every byte to the
+//! originals, unstamped and unredacted, from a thread. The cost is that neither
+//! is a terminal to `isatty` any more, so GLib stops colouring warnings.
+//! `CORDIAL_NO_LOG_CAPTURE=1` skips it all, file included.
 
 use std::collections::VecDeque;
 use std::io::{Read, Write};
