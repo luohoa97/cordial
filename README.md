@@ -187,7 +187,7 @@ chmod +x Cordial-*.AppImage && ./Cordial-*.AppImage   # -x86_64 or -aarch64
 
 ```bash
 sudo apt install ./cordial_*_amd64.deb      # or _arm64.deb
-sudo dnf install ./cordial-*.x86_64.rpm     # or .aarch64.rpm; Fedora 44 only
+sudo dnf install ./cordial-*.x86_64.rpm     # or .aarch64.rpm; Fedora 44 and 45
 sudo pacman -U cordial-*-x86_64.pkg.tar.zst # x86-64 only -- see above
 ```
 
