@@ -18,7 +18,7 @@
 // `ForUser`/`ForCurrentUser` twins carry per-account credentials. Nothing below
 // prints a value or a user id at any verbosity; only key names and byte counts.
 //
-// The store itself is in Rust (`crates/cordial-runtime/src/bin/load.rs`, keyring
+// The store itself is in Rust (`crates/cordial-runtime/src/bin/load/`, keyring
 // first, then a fallback), reached through the four `cordial_local_storage_*`
 // externs.
 //
@@ -107,7 +107,7 @@ bool identity_known();
 // directory is: `cordial-linker-sys`, which owns the usual generated bindings
 // for `native/`, was off limits to the task that added this file, so these
 // four symbols are declared directly against what
-// `crates/cordial-runtime/src/bin/load.rs` exports with `#[no_mangle]`.
+// `crates/cordial-runtime/src/bin/load/` exports with `#[no_mangle]`.
 //
 // Return codes, shared by all four: `0` succeeded (a "not found" read is a
 // success that found nothing, not a failure); anything negative is a reason
@@ -392,7 +392,7 @@ private:
             // Absent, a locked keyring, a value too large for `kMaxValue`, or
             // any other reason the store could not answer -- all of them are
             // "nothing stored" to the engine. `crates/cordial-runtime/src/bin/
-            // load.rs` is where the distinction is logged; nothing here lies
+            // bin/load/` is where the distinction is logged; nothing here lies
             // about which one happened by returning "" for any of them.
             return nullptr;
         }

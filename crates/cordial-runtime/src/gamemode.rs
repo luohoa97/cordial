@@ -18,7 +18,7 @@
 //! and that is the control: it is the only way to show, in the same session,
 //! that a timing difference came from this and not from something else.
 //!
-//! **This lived in `load.rs` and moved here so a live `settings.set` can
+//! **This lived in `bin/load/` and moved here so a live `settings.set` can
 //! reach it (ADR-044).** The setting is a request to a daemon and registration
 //! is per pid, so it can be made and withdrawn at any time; the only thing that
 //! ever made it launch-only was that nothing outside the binary could call it.

@@ -117,7 +117,7 @@ this before you rely on `dependencies`.** ADR-006 describes dependency-resolved
 loading, and `events.rs`'s own module comment leans on it to explain why
 subscribe-time filtering is acceptable. **That start ordering is not
 implemented.** `plugin_host::start_all` — the only path that starts a plugin in
-the running client, called once from `crates/cordial-runtime/src/bin/load.rs` —
+the running client, called once from `crates/cordial-runtime/src/bin/load/` —
 iterates `manifest::discover(&manifest::plugin_root())`, which returns plugins
 sorted by **directory name** (`dirs.sort()` in `manifest.rs`) and nothing else.
 `plugin_host.rs` contains no reference to `dependencies` or `Dependency`

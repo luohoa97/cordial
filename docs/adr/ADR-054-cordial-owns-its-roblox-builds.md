@@ -43,7 +43,7 @@ install has never been in the store at all. (The cause is INFERRED from the
 code; the empty store is observed.)
 
 **What the store cannot yet do is run two versions at once.** The engine
-directory differs per entry, but assets do not: `load.rs::assets_root()` is
+directory differs per entry, but assets do not: `bin/load/host.rs::assets_root()` is
 `$XDG_CACHE_HOME/cordial/assets`, one tree per build flavour, stamped with the
 APK's path, size and mtime (`cache::stamp_for`). A second profile on another
 version re-extracts over the first one's tree while it is running, which is

@@ -793,12 +793,12 @@ pub fn collect() -> Vec<Layer> {
 /// The C++ side is a separately-compiled translation unit with no live call
 /// into this module; the one existing bridge for a comparable case —
 /// `CORDIAL_ENGINE_VERSION`, set with `std::env::set_var` right before the
-/// init-params call — lives in `crates/cordial-runtime/src/bin/load.rs`,
+/// init-params call — lives in `crates/cordial-runtime/src/bin/load/`,
 /// which this change does not touch. So today `device_profile` is reachable
 /// from a `flags.json` entry and from tests, but the only thing that actually
 /// reaches the engine is the environment variable [`DEVICE_PROFILE_ENV`]
 /// itself, read directly by `native/init_params.cpp`'s `presenting_as_pc`.
-/// Wiring `flags.json` through to it is exactly the `load.rs` change
+/// Wiring `flags.json` through to it is exactly the `bin/load/` change
 /// described above, left for whoever owns that file next.
 pub const DEVICE_PROFILE_KEY: &str = "CordialDeviceProfile";
 

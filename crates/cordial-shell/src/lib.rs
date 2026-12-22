@@ -76,7 +76,7 @@ pub mod vr;
 // `refresh_watch.rs`'s own header names as the one thing left to do before
 // its `watch` can be wired to the engine. Wiring `watch` itself onto the
 // engine's own window is not done by this line alone -- see
-// `crates/cordial-runtime/src/bin/load.rs`'s `wire_refresh_rate` for what
+// `crates/cordial-runtime/src/bin/load/`'s `wire_refresh_rate` for what
 // that still needs and does not yet have.
 pub mod refresh_watch;
 pub mod secrets;

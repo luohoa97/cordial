@@ -395,7 +395,7 @@ pub fn restore() -> bool {
 /// dex in `docs/design/sign-in.md` §2.1, where it was recorded as never called
 /// by anything in this repository.
 ///
-/// Called from `load.rs` beside the cookie restore, for the reason recorded
+/// Called from `bin/load/` beside the cookie restore, for the reason recorded
 /// there: the natives on this class do nothing until
 /// `nativeAppBridgeV2InitWithParams` has run.
 ///

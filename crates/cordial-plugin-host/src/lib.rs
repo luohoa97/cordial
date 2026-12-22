@@ -12,7 +12,7 @@
 //!   from the publisher's thread (`cordial_plugins::host::Writer` allows that without sharing
 //!   the read half); and
 //! - every plugin's core-event queue and granted capabilities, since the core bus (ADR-026) is
-//!   published by the *client*, from `load.rs`, on threads that never see a plugin.
+//!   published by the *client*, from `bin/load/`, on threads that never see a plugin.
 
 use cordial_plugins::broker::Broker;
 use cordial_plugins::capability::Capability;
@@ -297,7 +297,7 @@ pub fn start_all() -> usize {
     let approved = grants::load(&grants_path);
     let store = Store::new(&profile);
     // The process-global one rather than a local, because the client's own
-    // `publish_core` calls arrive from `load.rs` after this function has long
+    // `publish_core` calls arrive from `bin/load/` after this function has long
     // returned and can reach nothing this scope owns.
     let shared = shared().clone();
     let mut started = 0usize;
@@ -1985,7 +1985,7 @@ mod tests {
         register_for_test("core-listener", &listener, hearing);
         register_for_test("core-deaf", &deaf, deafened);
 
-        // The client's own call, by name, exactly as `load.rs` makes it.
+        // The client's own call, by name, exactly as `bin/load/` makes it.
         let delivered =
             publish_core(cordial_plugins::core_events::CLIENT_LAUNCH, serde_json::json!({"profile": "default"}));
         assert_eq!(
@@ -2100,7 +2100,7 @@ mod tests {
     ///
     /// `Pump::flush` takes a fresh deadline per call, so the obvious loop over
     /// it costs `limit` times however many plugins are running -- a number the
-    /// user chooses by installing plugins -- while `load.rs` prints a line
+    /// user chooses by installing plugins -- while `bin/load/` prints a line
     /// promising 500 ms. That is a bound the code could not keep, and this is
     /// the test that would notice it coming back: two plugins that cannot take
     /// what they were sent, one budget, and an elapsed time closer to one

@@ -3,7 +3,7 @@
 //! The two `nativeAppBridgeV2UpdateSurface{App,Game}WithPlatformParams` natives
 //! are what the Java side calls whenever a `SurfaceView` it owns changes, and
 //! Sober's log shows them again well after startup, not once. Cordial calls them
-//! at start (`bin/load.rs`) and never again.
+//! at start (`bin/load/`) and never again.
 //!
 //! This exists to run one experiment on a client already in the state under
 //! investigation: after a join through the app shell's own Play button, a new
@@ -20,7 +20,7 @@ static UPDATE_APP: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static UPDATE_GAME: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 static GEOMETRY: Mutex<Option<(String, i32, i32)>> = Mutex::new(None);
 
-/// Remember the natives and the arguments `load.rs` delivered them with, so a
+/// Remember the natives and the arguments `bin/load/` delivered them with, so a
 /// later call builds the same objects.
 pub fn register(app: *mut c_void, game: *mut c_void, assets: &str, width: i32, height: i32) {
     UPDATE_APP.store(app, Ordering::Relaxed);
@@ -51,7 +51,7 @@ pub fn redeliver(app: bool, game: bool) -> Vec<String> {
             continue;
         }
         // SAFETY: `ptr` was resolved by symbol lookup against the loaded
-        // libroblox.so in `load.rs` and the library is never unloaded.
+        // libroblox.so in `bin/load/` and the library is never unloaded.
         let r = unsafe { cordial_linker_sys::game_activity::appbridge_update_surface(ptr, &assets, w, h, is_game) };
         said.push(match r {
             Ok(()) => format!("{which}: delivered at {w}x{h}"),

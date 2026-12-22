@@ -1642,7 +1642,7 @@ pub mod game_activity {
     /// `NativeGLInterface.readLocalFlags()` — the offline counterpart to the
     /// network `ClientSettings` fetch. Not on the `ActivityNativeMain` chain
     /// Cordial drives (its only dex caller is a different startup path), so
-    /// nothing else here calls it unless a caller in `load.rs` does.
+    /// nothing else here calls it unless a caller in `bin/load/` does.
     ///
     /// # Safety
     ///
@@ -3589,7 +3589,7 @@ pub mod game_activity {
     /// `GameActivity.setInputConnectionNative` — hands the engine the
     /// `InputConnection` it will later call `setState`/`setSoftKeyboardActive`/
     /// `restartInput` on. Meant to be driven once, early (see the call site in
-    /// `load.rs`), not per frame — a second call would construct and register a
+    /// `bin/load/`), not per frame — a second call would construct and register a
     /// second `InputConnection` C++ side, but the engine keeps calling back on
     /// whichever one it saw first, so nothing after the first call would ever
     /// be reached anyway.

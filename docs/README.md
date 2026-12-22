@@ -105,6 +105,7 @@ All 53. Status is marked where it is not plain "accepted"; [`analysis/handover.m
 | [`design/apt-repository.md`](design/apt-repository.md) | The APT repository: the key, how it is published, and why official Debian is a different question |
 | [`design/rpm-repository.md`](design/rpm-repository.md) | The dnf repository: `$releasever` layout, the key, and why official Fedora is a different question |
 | [`design/pacman-repository.md`](design/pacman-repository.md) | The pacman repository: the key, Chaotic-AUR and the AUR as separate routes |
+| [`analysis/startup-order.md`](analysis/startup-order.md) | Every step `cordial-run` starts in, what it needs and what breaks if it moves |
 | [`analysis/macos-runtime.md`](analysis/macos-runtime.md) | Spike: how Mac O' Blox runs the macOS client, what Metal on Vulkan would cost, and the draft runtime spec. Read-only, nothing run |
 | [`analysis/runtime-protocol-review.md`](analysis/runtime-protocol-review.md) | Review of the draft runtime spec against the code, the Flatpak and crate recommendations, and the commit order for ADR-055. Read-only, nothing run |
 | [`analysis/desktop-integration-audit.md`](analysis/desktop-integration-audit.md) | What is already native-feeling about the `.desktop` entry, icons and deep links, and what is not |

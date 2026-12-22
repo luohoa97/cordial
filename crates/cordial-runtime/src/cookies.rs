@@ -107,7 +107,7 @@ const SEED_HOSTS: [&str; 4] = ["roblox.com", ".roblox.com", "apis.roblox.com", "
 
 const SETTINGS: &str = "com/roblox/engine/jni/NativeSettingsInterface";
 
-/// `nativeGetCookiesForDomain`, as an address, once `load.rs` has resolved it.
+/// `nativeGetCookiesForDomain`, as an address, once `bin/load/` has resolved it.
 ///
 /// An `AtomicUsize` rather than a `*mut c_void` because the pull happens on the
 /// looper thread while the engine's callback that marks it needed arrives on

@@ -1227,7 +1227,7 @@ int cordial_game_activity_text_input(long handle, const char* text, int sel_star
 /// system to trigger that callback, so this drives it directly: construct one
 /// `InputConnection` (see `cordial::shared_input_connection`'s doc for why it is
 /// one, kept alive for the process) and call the native the same way Java would
-/// have. Meant to run once, early — see the call site in `load.rs` — not per
+/// have. Meant to run once, early — see the call site in `bin/load/` — not per
 /// frame.
 ///
 /// Returns 0 on success, -1 on error (`err` populated), or -2 if

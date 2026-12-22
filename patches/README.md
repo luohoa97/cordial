@@ -121,7 +121,7 @@ which this does not intercept).
 Exists to test `docs/analysis/flag-init.md` §31: whether the engine derives
 its private data directory by walking up from its own library path the way
 an Android app locates `/data/user/0/<pkg>` from `/data/app/<pkg>/lib/<abi>/`.
-`crates/cordial-runtime/src/bin/load.rs` wired both together behind
+`crates/cordial-runtime/src/bin/load/` wired both together behind
 `CORDIAL_ANDROID_LIBPATH=1` until that switch was removed on 2026-12-21, so
 nothing calls `mcpelauncher_set_realpath` now: defer `libroblox.so`'s constructors, override its
 realpath to an Android-shaped `/data/app/~~.../com.roblox.client-.../lib/

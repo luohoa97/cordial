@@ -456,7 +456,7 @@ pub fn spawn(build: &Build, claim: Claim, request: LaunchRequest<'_>) -> Result<
     // profile, screensaver inhibited, for as long as the client runs. The
     // client asks for it over D-Bus itself and defaults to on, so the only
     // thing to pass is a refusal — see `gamemode` in `cordial-run`'s
-    // `load.rs`, which also reports what came of it. A machine without
+    // `bin/load/`, which also reports what came of it. A machine without
     // gamemoded needs nothing here: the request fails and the launch carries
     // on, which is the whole point of it being a request rather than a wrapper.
     if !config.gamemode {

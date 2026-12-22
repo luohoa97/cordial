@@ -1549,7 +1549,7 @@ extern "C" void cordial_app_bridge_set_sink(void (*on_notification)(const char*,
 }
 
 /// Deliver an app-bridge notification as the engine's own call would, for the
-/// development trigger in `load.rs`. A real security check needs an account's
+/// development trigger in `bin/load/`. A real security check needs an account's
 /// credentials, so this is how the path from the hook to the web window is
 /// exercised without one.
 extern "C" void cordial_app_bridge_test_fire(const char* kind, const char* payload) {

@@ -2324,7 +2324,7 @@ static std::atomic<int> g_touchscreen_present{-1};
 ///
 /// **This is latched for the session in practice, and the reason is ordering
 /// rather than policy.** `android::input::report_touchscreen` runs from the
-/// display backend's `open()`, which `load.rs` calls before
+/// display backend's `open()`, which `bin/load/` calls before
 /// `cordial_appbridge_init`/`cordial_set_init_params`; the engine reads
 /// `isTouchDevice` during that initialisation and there is no call anywhere in
 /// this build by which a platform revises it afterwards. So a touchscreen

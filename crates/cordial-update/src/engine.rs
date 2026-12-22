@@ -204,7 +204,7 @@ mod tests {
     /// Both halves matter: without the cache the client walks 118 MB at every
     /// launch, and without the invalidation it would report the previous
     /// build's version after an APK update -- which is exactly the bug
-    /// `load.rs`'s `engine_version` was written to fix, reintroduced.
+    /// `bin/load/`'s `engine_version` was written to fix, reintroduced.
     #[test]
     fn the_version_is_remembered_until_the_engine_changes() {
         let dir = std::env::temp_dir().join(format!("cordial-engine-stamp-{}", std::process::id()));

@@ -488,7 +488,7 @@ static IS_CONNECTED_NATIVE: OnceLock<usize> = OnceLock::new();
 
 /// Subscribe to `ExternalContentSharing.setClipboardText`, once.
 ///
-/// Called from [`super::looper::pump`] rather than from `load.rs`, which is
+/// Called from [`super::looper::pump`] rather than from `bin/load/`, which is
 /// where the cookie and identity wiring lives, for one reason: the bus has to
 /// exist before anything can subscribe to it, and by the time the looper is
 /// pumping the app bridge has started. The library handle is re-opened here

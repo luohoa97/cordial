@@ -224,7 +224,7 @@ fn hybrid_launch_enabled() -> bool {
 /// `host_window`, not the reverse, and adding the opposite edge would be a
 /// cycle. The presenter side of this same problem (`cordial_runtime::webview
 /// ::set_presenter`) solved it with a callback installed once at startup;
-/// this is that shape, in the other direction. `load.rs`'s
+/// this is that shape, in the other direction. `bin/load/`'s
 /// `install_webview_presenter` installs a sink that forwards straight to
 /// `cordial_runtime::webview::forward_bridge_message`, which is where the
 /// actual `WebViewProtocol.signalJavascriptCallback` call lives — see that
@@ -248,7 +248,7 @@ thread_local! {
 
 /// Close the currently-open web window, the same way a user dismissing it
 /// would, so everything already wired to `AdwDialog`'s own `closed` signal --
-/// `load.rs`'s canvas-raise and its `report_window_closed` call to the engine
+/// `bin/load/`'s canvas-raise and its `report_window_closed` call to the engine
 /// -- still runs. Callers do not need a second, parallel "tell the engine it
 /// closed" step; that is the entire point of going through the same signal
 /// rather than reaching for a lower-level teardown.
@@ -594,7 +594,7 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
     // joining" look like a WebKit bug rather than what it was -- the page's
     // JS calling `executeRoblox.postMessage`/`RobloxWKHybrid`, getting no
     // answer, and falling back to plain navigation. [`set_bridge_sink`]
-    // above is the receiver; `load.rs`'s `install_webview_presenter` wires it
+    // above is the receiver; `bin/load/`'s `install_webview_presenter` wires it
     // to `cordial_runtime::webview::forward_bridge_message`, which calls
     // `WebViewProtocol.signalJavascriptCallback` -- see that function's own
     // doc for the native and what calling it does and does not establish.

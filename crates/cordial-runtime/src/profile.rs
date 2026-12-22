@@ -16,7 +16,7 @@
 //! never grew — holder detection for the refusal message, and
 //! `Claim::hand_to`'s descriptor inheritance, without which a shell-launched
 //! client would be refused its own profile by its own lock. `main` in
-//! `bin/load.rs` now calls `cordial_shell::profile::claim_for_instance` before
+//! `bin/load/` now calls `cordial_shell::profile::claim_for_instance` before
 //! anything touches the directory. This module still decides *which* directory
 //! that is.
 //!

@@ -1915,7 +1915,7 @@ impl HostWindow {
     /// of a drag would rebuild the engine's framebuffers dozens of times a
     /// second.
     ///
-    /// **This used to update only the render surface.** `load.rs` calls
+    /// **This used to update only the render surface.** `bin/load/` calls
     /// `config::set_screen` once, right after the window first opens, so
     /// `AConfiguration_getScreenWidthDp`/`getScreenHeightDp` agree with the
     /// window at launch — but nothing on this path ever called it again. A
@@ -1932,7 +1932,7 @@ impl HostWindow {
     /// density 1.0 whatever the window is doing.
     ///
     /// **This used to say `set_display_size` "has no caller anywhere in this
-    /// tree", and that was wrong.** It has one: `bin/load.rs:2353` calls
+    /// tree", and that was wrong.** It has one: `bin/load/configure.rs` calls
     /// `linker::game_activity::set_display_size`, through
     /// `cordial_set_display_size` into `init_params.cpp`. The path is real and
     /// it runs. Corrected on 2026-08-30 after the false claim was repeated into
