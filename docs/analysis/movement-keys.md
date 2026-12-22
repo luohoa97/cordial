@@ -13,7 +13,8 @@ re-joining brings movement back. Sober has the same report several times
   `CreateTouch`). The default before `80f9ccb` was the same, so the dead state
   seen on 2026-08-22 was already under mouse labels.
 - **`PlatformParams.isTouchDevice` follows the seat.** It is true only when the
-  Wayland seat advertises a touchscreen, and always false on X11. The log line
+  Wayland seat advertises a touchscreen, and always false on X11. (Since
+  2026-12-22 a setting can withhold it too, [ADR-079](../adr/ADR-079-games-are-told-about-a-touchscreen-by-a-setting.md).) The log line
   `PlatformParams.isTouchDevice follows` says which.
 - **The engine can still end up on a non-keyboard control scheme.** That is a
   statement about engine state, not about what Cordial labels, and it fits the

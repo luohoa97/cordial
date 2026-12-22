@@ -383,8 +383,10 @@ fn deliver_scroll(handle: i64, x: f32, y: f32, hscroll: f32, vscroll: f32, event
 // `LastInputType` follow the last device used and change back the moment the
 // other one is touched, which is the behaviour a phone with a keyboard cover
 // has. (`TouchEnabled`/`KeyboardEnabled`/`MouseEnabled` are a different signal
-// -- a capability latch that goes true on first use and is never revoked. Sober
-// #1577, a hybrid laptop stuck in mobile controls, is a game reading the latch.
+// -- a capability latch that is never revoked. Declaring a touchscreen seems to
+// be enough to set the touch one, INFERRED from how games look; see
+// `report_touchscreen`. Sober #1577, a hybrid laptop stuck in mobile controls,
+// is a game reading the latch.
 // Nothing on this side can un-latch it, and nothing here tries to.)
 //
 // So there is no mode. Every entry point below names the device it is for, and
@@ -449,19 +451,62 @@ fn parse_touch_override(value: Option<String>) -> Option<bool> {
     Some(!matches!(v.as_str(), "0" | "false" | "no" | "off"))
 }
 
-/// What the engine is told, given the seat, the off switch and the override.
+/// `CORDIAL_TOUCHSCREEN`, the launcher's "Report touchscreen"
+/// switch. ADR-079 has the measurements that rule out a single fixed answer.
+///
+/// Not a value of `CORDIAL_INPUT_TOUCH`, because `1` there also turns scripted
+/// input into a finger and claims a screen the host has not got. This one only
+/// decides whether a screen that exists is mentioned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TouchscreenRule {
+    /// Mention it unless the seat also has a keyboard and a pointer.
+    Automatic,
+    Always,
+    Never,
+}
+
+/// Anything unrecognised is Automatic, which is also what absent means.
+fn parse_touchscreen_rule(value: Option<&str>) -> TouchscreenRule {
+    match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("always") => TouchscreenRule::Always,
+        Some("never") => TouchscreenRule::Never,
+        _ => TouchscreenRule::Automatic,
+    }
+}
+
+/// What the engine is told and why, given the seat, the off switch, the
+/// override and the launcher's setting.
 ///
 /// Separate from [`report_touchscreen`] because that one talks to the engine
 /// and this one is the whole decision. Reading them apart is also how the
 /// precedence stays reviewable: `CORDIAL_NO_TOUCH` beats `CORDIAL_INPUT_TOUCH`
-/// beats the seat, and the first of those is not a preference but a fact --
-/// with it set nothing can reach either touch native, so a `true` here would be
-/// a stub lying about a device that cannot produce an event.
-fn touchscreen_reported(seat_has_touch: bool, no_touch: bool, over: Option<bool>) -> bool {
+/// beats the setting beats the seat, and the first of those is not a preference
+/// but a fact -- with it set nothing can reach either touch native, so a `true`
+/// here would be a stub lying about a device that cannot produce an event.
+fn touchscreen_reported(
+    seat_has_touch: bool,
+    keyboard_and_pointer: bool,
+    no_touch: bool,
+    over: Option<bool>,
+    rule: TouchscreenRule,
+) -> (bool, &'static str) {
     if no_touch {
-        return false;
+        return (false, "CORDIAL_NO_TOUCH=1");
     }
-    over.unwrap_or(seat_has_touch)
+    if let Some(forced) = over {
+        return (forced, "forced by CORDIAL_INPUT_TOUCH");
+    }
+    match rule {
+        // Not "from the seat": the X11 backend has no seat and reports false
+        // because that backend cannot carry a contact at all, whatever the
+        // machine has plugged in.
+        _ if !seat_has_touch => (false, "as the display backend found it"),
+        TouchscreenRule::Never => (false, "there is one; the touchscreen setting is Never"),
+        TouchscreenRule::Automatic if keyboard_and_pointer => {
+            (false, "there is one, next to a keyboard and a pointer; the touchscreen setting is Automatic")
+        }
+        _ => (true, "as the display backend found it"),
+    }
 }
 
 /// Which device scripted input claims to be. See [`input_touch_override`].
@@ -489,7 +534,8 @@ const SYNTHETIC_CONTACT: i64 = i64::MIN;
 
 /// Tell the engine whether this host has a touchscreen, before it asks.
 ///
-/// Called from each display backend's `open()` with what the seat advertised.
+/// Called from each display backend's `open()` with what the seat advertised:
+/// a touchscreen, and whether it also has both a keyboard and a pointer.
 /// The engine reads `PlatformParams.isTouchDevice` -- twice, on a cold start,
 /// measured -- and it is the only one of `isTouchDevice`/`isKeyboardDevice`/
 /// `isMouseDevice` it reads at all, so this is the whole of what Cordial can
@@ -506,22 +552,17 @@ const SYNTHETIC_CONTACT: i64 = i64::MIN;
 /// by which a platform amends it afterwards. So a screen that appears late
 /// works as an input device and is invisible as a *declared* one.
 ///
-/// That matters less than it sounds, and the reason is worth stating rather
-/// than leaving to be rediscovered: `UserInputService.TouchEnabled` latches on
-/// the first touch that actually arrives, not on this field, and
-/// `PreferredInput`/`LastInputType` follow whichever native was called last. A
-/// late touchscreen still flips both. `isTouchDevice` is what the engine builds
-/// its first interface from, not what it follows.
-pub fn report_touchscreen(seat_has_touch: bool) {
-    let present = touchscreen_reported(seat_has_touch, no_touch(), input_touch_override());
-    let why = match (no_touch(), input_touch_override()) {
-        (true, _) => "CORDIAL_NO_TOUCH=1",
-        (_, Some(_)) => "forced by CORDIAL_INPUT_TOUCH",
-        // Not "from the seat": the X11 backend has no seat and reports false
-        // because that backend cannot carry a contact at all, whatever the
-        // machine has plugged in.
-        (_, None) => "as the display backend found it",
-    };
+/// That matters, and this comment used to say it did not. `LastInputType`
+/// follows whichever native was called last, but some games choose their layout
+/// from the declared screen and keep it: with `true`, two games kept their phone
+/// interface under a mouse (#152), and with `false`, Bee Swarm Simulator showed
+/// no thumbstick after a tap that did arrive. Measured in
+/// `docs/analysis/platform-identity.md`, section 2g. Hence the setting, and its
+/// Automatic (ADR-079).
+pub fn report_touchscreen(seat_has_touch: bool, keyboard_and_pointer: bool) {
+    let rule = parse_touchscreen_rule(std::env::var("CORDIAL_TOUCHSCREEN").ok().as_deref());
+    let (present, why) =
+        touchscreen_reported(seat_has_touch, keyboard_and_pointer, no_touch(), input_touch_override(), rule);
     tracing::info!(target: "input", "touchscreen: {present} ({why}); PlatformParams.isTouchDevice follows");
     TOUCHSCREEN_REPORTED.store(present, Ordering::Release);
     cordial_linker_sys::game_activity::set_touchscreen_present(present);
@@ -4384,21 +4425,40 @@ mod tests {
     /// precedence wrong is a client laying out mobile controls for a device
     /// that cannot produce a contact.
     #[test]
-    fn what_the_engine_is_told_about_a_touchscreen_follows_the_seat_unless_overridden() {
-        // Nothing set: the seat is the answer, both ways.
-        assert!(touchscreen_reported(true, false, None));
-        assert!(!touchscreen_reported(false, false, None));
-        // The override contradicts the seat in both directions.
-        assert!(
-            touchscreen_reported(false, false, Some(true)),
-            "a host with no touchscreen can still ask for the mobile interface"
-        );
-        assert!(!touchscreen_reported(true, false, Some(false)), "a hybrid laptop can ask for the desktop one");
-        // `CORDIAL_NO_TOUCH` wins over both, and has to: with it set nothing
-        // reaches either touch native, so claiming a touchscreen would be a
-        // promise no code path can keep.
-        assert!(!touchscreen_reported(true, true, Some(true)));
-        assert!(!touchscreen_reported(true, true, None));
+    fn what_the_engine_is_told_about_a_touchscreen_follows_the_setting_unless_overridden() {
+        use TouchscreenRule::{Always, Automatic, Never};
+        let told = |touch, desk, off, over, rule| touchscreen_reported(touch, desk, off, over, rule).0;
+        // Automatic: a touchscreen on its own is mentioned, one next to a
+        // keyboard and a pointer is not (#152).
+        assert!(told(true, false, false, None, Automatic));
+        assert!(!told(true, true, false, None, Automatic));
+        // Always and Never do not look at the other devices, and Always still
+        // cannot invent a screen.
+        for desk in [true, false] {
+            assert!(told(true, desk, false, None, Always));
+            assert!(!told(true, desk, false, None, Never));
+            for rule in [Automatic, Always, Never] {
+                assert!(!told(false, desk, false, None, rule));
+            }
+        }
+        for desk in [true, false] {
+            for rule in [Automatic, Always, Never] {
+                // The override contradicts the seat and the setting, both ways.
+                assert!(told(false, desk, false, Some(true), rule));
+                assert!(!told(true, desk, false, Some(false), rule));
+                // `CORDIAL_NO_TOUCH` wins over all of it, and has to: with it
+                // set nothing reaches either touch native, so claiming a
+                // touchscreen would be a promise no code path can keep.
+                assert!(!told(true, desk, true, Some(true), rule));
+                assert!(!told(true, desk, true, None, rule));
+            }
+        }
+        // The words the launcher sends, and what a typo or nothing means.
+        assert_eq!(parse_touchscreen_rule(Some("always")), Always);
+        assert_eq!(parse_touchscreen_rule(Some(" Never ")), Never);
+        for other in [None, Some(""), Some("automatic"), Some("alwyas")] {
+            assert_eq!(parse_touchscreen_rule(other), Automatic);
+        }
     }
 
     /// The action byte for a two-finger gesture, contact by contact.
@@ -4740,9 +4800,9 @@ mod tests {
     fn the_seed_follows_the_reported_touchscreen_and_records_no_pointer() {
         let canvas = (1920, 1080);
         let saved = POINTER_SEEN_AT.swap(NO_MOUSE_POSITION, Ordering::AcqRel);
-        report_touchscreen(true);
+        report_touchscreen(true, false);
         assert!(!seed_pointer_on(canvas, false), "touchscreen reported, no pointer: no hover");
-        report_touchscreen(false);
+        report_touchscreen(false, false);
         assert!(seed_pointer_on(canvas, false), "no touchscreen reported: the centre");
         assert_eq!(pointer_seen_at(), None, "the centre is not a seen pointer");
         pass_mouse_move_delta(10.0, 20.0, 0.0, 0.0);

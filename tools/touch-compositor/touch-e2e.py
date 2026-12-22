@@ -104,7 +104,7 @@ def main():
         sys.exit(f"FAIL: no extracted Roblox build under {builds}; start Cordial once so it fetches one")
     src = os.path.join(builds, sorted(os.listdir(builds))[-1])
     for f in ("libroblox.so", "base.apk", "split_config.x86_64.apk"):
-        if not os.path.exists(f"{build}/{f}"):
+        if not os.path.lexists(f"{build}/{f}"):
             os.symlink(f"{src}/{f}", f"{build}/{f}")
 
     # ---- the real compositor
@@ -186,6 +186,10 @@ def main():
         print(f"== {ctl('list')}", flush=True)
         check("the client bound a wl_touch through the proxy", "touch_objects=[" in ctl("list")
               and "touch_objects=[]" not in ctl("list"))
+        if not any(kv.startswith(("CORDIAL_TOUCHSCREEN", "CORDIAL_INPUT_TOUCH", "CORDIAL_NO_TOUCH")) for kv in a.env):
+            told = re.findall(r"touchscreen: (true|false) \(", open(log_path, errors="replace").read())
+            check("the engine is told about the touchscreen only without a keyboard and pointer (ADR-079)",
+                  told[-1:] == ["false" if ptr else "true"], str(told))
 
         def contact(name, *args):
             before = len(open(log_path, errors="replace").read())

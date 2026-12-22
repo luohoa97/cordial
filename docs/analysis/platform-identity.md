@@ -236,6 +236,42 @@ alternatives all return HTTP 400 from that endpoint. On that reading it is not
 the device platform and pointing it at `Linux` would break the flag fetch, which
 is why it was left alone rather than tested.
 
+### 2g. What `isTouchDevice` does inside a game
+
+Measured 2026-12-22 for [#152](https://github.com/luohoa97/cordial/issues/152):
+cordial-git 0.36.2.r4, Roblox 2.749.0.1427, a hidden KWin with a touchscreen
+added by `tools/touch-compositor`. The arms alternated and differed only in
+`CORDIAL_INPUT_TOUCH`: unset (`isTouchDevice=true`) or `0` (`false`). `wl_touch`
+was bound and one tap was delivered in both. Mouse and keys came from the
+control socket. Read by eye from a screenshot at join, after keys and mouse,
+after the tap, and after the mouse again.
+
+| Place | Joins per arm | `true` | `false` |
+|---|---|---|---|
+| Doomspire Brickbattle | 3 | on-screen lock button, also with the mouse in use | never shown |
+| Innovation Arctic Base | 3 | large phone layout, also with the mouse in use | desktop layout, also after the tap |
+| Bee Swarm Simulator | 3 | thumbstick and jump button after the tap, gone after the mouse | neither, also after the tap |
+| Crossroads | 3 | toolbar follows the last device, except after the tap in one join | toolbar follows the last device |
+| [UP] Just a baseplate. | 1 | no touch controls | the same |
+
+The mouse moved throughout loading in every Innovation Arctic, Bee Swarm and
+baseplate join counted here and in two of the three Doomspire pairs, so those
+do not come from the centre hover that `NewGameSeed` sends only when no
+touchscreen is reported. One earlier Bee Swarm pair is left out: a loading
+screen and the tutorial covered the controls.
+
+So the engine follows the last device used, and a game that reads it (Crossroads)
+switches both ways. The declared touchscreen is a separate, lasting signal, and
+it cuts both ways: declaring it gives a mouse player the phone layout in some
+games, and not declaring it takes the thumbstick from a finger player in others.
+That games read this through `UserInputService.TouchEnabled` is `INFERRED`; no
+script printed it.
+
+What Cordial does about it is [ADR-079](../adr/ADR-079-games-are-told-about-a-touchscreen-by-a-setting.md).
+
+Not covered: a real touchscreen, a seat with a real pointer (this one had only a
+keyboard), and aarch64, which is what the reporter has.
+
 ## 3. What was measured
 
 All runs: same binary, `--host-libc --game-activity`, nobody signed in, cold

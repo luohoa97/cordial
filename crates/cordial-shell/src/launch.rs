@@ -508,6 +508,12 @@ pub fn spawn(build: &Build, claim: Claim, request: LaunchRequest<'_>) -> Result<
         command.env("CORDIAL_GAMEPAD", "0");
     }
 
+    // The touchscreen switch, and only when it is not Automatic: absent is how
+    // the client spells that.
+    if let Some(touchscreen) = config.touchscreen.as_env() {
+        command.env("CORDIAL_TOUCHSCREEN", touchscreen);
+    }
+
     // Close on leave, and **only when it is on**. The client's own gate wants
     // one of "1", "true" or "yes" and reads everything else as off, so the
     // absent case and the off case agree without this having to spell either.

@@ -246,6 +246,37 @@ impl PointerAcceleration {
     }
 }
 
+/// Whether games are told that this machine has a touchscreen.
+///
+/// Three choices because no fixed answer suits everybody, measured in ADR-079:
+/// told, some games keep a phone layout under a mouse (#152); not told, others
+/// show no thumbstick to somebody playing with their fingers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Touchscreen {
+    Never,
+    /// Only when there is no keyboard and pointer beside it.
+    #[default]
+    Automatic,
+    Always,
+}
+
+impl Touchscreen {
+    /// In the order the row shows them.
+    pub const ALL: [(Touchscreen, &'static str); 3] =
+        [(Touchscreen::Never, "Never"), (Touchscreen::Automatic, "Automatic"), (Touchscreen::Always, "Always")];
+
+    /// The word the client parses out of `CORDIAL_TOUCHSCREEN`, or `None` for
+    /// Automatic, which is what the client does without it.
+    pub fn as_env(self) -> Option<&'static str> {
+        match self {
+            Touchscreen::Never => Some("never"),
+            Touchscreen::Automatic => None,
+            Touchscreen::Always => Some("always"),
+        }
+    }
+}
+
 /// Which Vulkan present mode the client asks the driver for.
 ///
 /// **It is a latency setting and a power setting at the same time, and those
@@ -493,6 +524,9 @@ pub struct ShellConfig {
     /// there is no "never".
     #[serde(default)]
     pub pointer_acceleration: PointerAcceleration,
+    /// Whether games are told about a touchscreen. See [`Touchscreen`].
+    #[serde(default)]
+    pub touchscreen: Touchscreen,
     /// What Cordial does about a new Roblox build without being asked, and over
     /// which connections it may fetch one.
     ///
@@ -741,6 +775,7 @@ impl Default for ShellConfig {
             gamemode: true,
             throttle: ThrottleWhen::default(),
             pointer_acceleration: PointerAcceleration::default(),
+            touchscreen: Touchscreen::default(),
             graphics: "automatic".to_string(),
             graphics_optimization_mode: GraphicsOptimization::default(),
             present_mode: PresentMode::default(),
@@ -925,6 +960,15 @@ mod tests {
         assert_eq!(ThrottleWhen::Visible.as_str(), "visible");
         assert_eq!(ThrottleWhen::Unfocused.as_str(), "unfocused");
         assert_eq!(ThrottleWhen::Off.as_str(), "off");
+    }
+
+    #[test]
+    fn the_touchscreen_words_are_the_ones_the_client_parses() {
+        assert_eq!(ShellConfig::default().touchscreen.as_env(), None);
+        let base = ShellConfig::default();
+        for word in ["never", "always"] {
+            assert_eq!(with_override(&base, "touchscreen", word).unwrap().touchscreen.as_env(), Some(word));
+        }
     }
 
     #[test]
