@@ -1,21 +1,12 @@
-//! Proves the settings broker against a real, separately spawned plugin
-//! process: the handshake really carries what was on disk, a save really
-//! lands in the profile, and a plugin asking for another plugin's document
-//! gets its own.
+//! Proves the settings broker against a separately spawned plugin process: the handshake
+//! carries what was on disk, a save lands in the profile, and a plugin asking for another
+//! plugin's document gets its own.
 //!
-//! That last one is the test worth having. The unit tests in `settings.rs`
-//! check the same property against `serve` directly; this one drives it from
-//! the other side of a pipe, through `Session::handle`, from a process that
-//! chose the words of the request itself. Delete the id check — or grow a
-//! `plugin` parameter on `settings.get` — and `neighbour`'s secret appears in
-//! what this plugin reports back.
+//! The last is the one worth having: delete the id check, or add a `plugin` parameter to
+//! `settings.get`, and `neighbour`'s secret appears in what this plugin reports.
 //!
-//! Each side names its own fields. The fixture reports under
-//! `handshakeSaw`/`askingForNeighbourReturned`/`afterSaving` and this file
-//! asserts on those names and on the file it can read for itself, so a
-//! mismatch between the two halves fails rather than passing through
-//! unexamined — this crate has a note about a round-trip test that passed with
-//! both sides deliberately disagreeing.
+//! The fixture and this file each name their own fields, so a mismatch between the halves fails
+//! rather than passing unexamined.
 
 use cordial_plugins::capability::Capability;
 use cordial_plugins::host::{Plugin, Session};

@@ -1,21 +1,10 @@
-//! Checking an index's signature before anything in it is trusted.
+//! Checking an index's signature before anything in it is trusted: a detached minisign
+//! (Ed25519) signature over the raw bytes, verified **before** `serde_json` sees them
+//! ([ADR-014](../../../docs/adr/ADR-014-plugin-registry-and-unpacking.md)).
 //!
-//! [ADR-014](../../../docs/adr/ADR-014-plugin-registry-and-unpacking.md) names
-//! the scheme and says plainly that nothing implements it: "the only entry
-//! point is `Index::parse_unverified`... an index is exactly as trustworthy
-//! as the transport it arrived over." This module is that implementation — a
-//! detached minisign (Ed25519) signature, checked against the raw bytes
-//! **before** `serde_json` ever sees them, exactly as the ADR specifies.
-//!
-//! It does not, by itself, make that quoted sentence untrue. What it changes
-//! is that a signature *can* now be checked; it does not decide *which key*
-//! Cordial should check one against. That is still nobody's to answer here —
-//! picking a key means picking whose index gets to be trusted by default,
-//! which is the same policy question ADR-014 leaves to whoever ends up
-//! hosting one. Nothing in this crate ships a key, hardcodes one, or falls
-//! back to trusting an index that has none configured; see [`crate::marketplace`],
-//! which is the only thing that ever calls [`verify`] and which refuses to
-//! install anything when no key has been given to it.
+//! It does not decide *which key* to trust: that is a question for whoever hosts an index.
+//! Nothing in this crate ships or hardcodes a key or falls back to trusting an unsigned index,
+//! and [`crate::marketplace`] refuses to install without one.
 
 use crate::registry::Index;
 use minisign_verify::{PublicKey, Signature};

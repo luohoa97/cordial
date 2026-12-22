@@ -1,27 +1,12 @@
-//! Where an index's bytes come from — abstracted, so a local checkout today
-//! and a future HTTPS fetch are the same shape to everything that reads one.
+//! Where an index's bytes come from, abstracted so a local checkout and a future HTTPS fetch
+//! look the same to readers.
 //!
-//! [ADR-014](../../../docs/adr/ADR-014-plugin-registry-and-unpacking.md)
-//! settles the *format* of an index and refuses to settle *who hosts one*:
-//! "nothing in Cordial names a URL for one, and nothing assumes there is only
-//! one." [`IndexSource`] is the seam that decision drops into later. It is
-//! deliberately two calls — fetch the index document, fetch one entry's
-//! archive — because those are the only two things anything downstream ever
-//! needs moved over a network, and an HTTPS implementation is two `ureq`
-//! calls behind the same trait once somebody decides which host the default
-//! points at.
-//!
-//! **`cordial-plugins` still adds no HTTP client for this.** Doing that now
-//! would itself be a form of the policy decision ADR-014 declines to make —
-//! it would mean choosing a networking stack, and implicitly a transport
-//! story, for a host nobody has named yet. [`LocalFileSource`] is not a stub
-//! standing in for that decision. It is real and useful on its own: ADR-014
-//! already designs an index to be "served straight out of a git repository",
-//! and a local clone of one — `git clone` a tap, point Cordial at the
-//! checkout — is that arrangement with the network step removed, not a
-//! different one. It is also what makes every marketplace refusal in
-//! [`crate::marketplace`] reachable from a test with no network, the same
-//! property [`crate::resolve`] and [`crate::unpack`] already have.
+//! [ADR-014](../../../docs/adr/ADR-014-plugin-registry-and-unpacking.md) settles the index
+//! format but not who hosts one. [`IndexSource`] is two calls, the index document and one
+//! entry's archive, and `cordial-plugins` adds no HTTP client, which would mean choosing a
+//! transport for an unnamed host. [`LocalFileSource`] is real use, not a stub: a `git clone` of
+//! an index pointed at directly. It also makes every [`crate::marketplace`] refusal testable
+//! without a network.
 
 use crate::registry::Entry;
 use std::fmt;

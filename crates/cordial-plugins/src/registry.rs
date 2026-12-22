@@ -1,12 +1,8 @@
 //! The index a plugin is published in.
 //!
-//! An index is one JSON file listing what is available. It is a static file on
-//! purpose: served straight out of a git repository, it is auditable (every
-//! change is a diff somebody can read), forkable (a user who dislikes what is
-//! in it can point Cordial at their own), and costs nothing to host. That is
-//! Homebrew's tap arrangement rather than a package server, and the reason is
-//! the same — a registry that is a service is a registry only its operator can
-//! check.
+//! An index is one static JSON file listing what is available, so it can be served out of a git
+//! repository: auditable, forkable and free to host
+//! ([ADR-014](../../../docs/adr/ADR-014-plugin-registry-and-unpacking.md)).
 //!
 //! ```json
 //! {
@@ -25,40 +21,21 @@
 //! }
 //! ```
 //!
-//! `capabilities` and `dependencies` are repeated here rather than left to the
-//! archive because the user has to be shown what an install will do *before*
-//! anything is downloaded, and a plan cannot be built out of files that have
-//! not been fetched yet. That duplication is only safe because it is checked:
-//! [`crate::unpack`] compares the extracted `plugin.json` against the entry it
-//! was installed as and refuses a mismatch, so an index cannot advertise one
-//! set of capabilities and ship another.
+//! `capabilities` and `dependencies` are repeated here because the user has to be shown what an
+//! install will do *before* anything is downloaded. That is only safe because it is checked:
+//! [`crate::unpack`] compares the extracted `plugin.json` against the entry and refuses a
+//! mismatch.
 //!
-//! **Who hosts an index, and who decides what goes in one, is not settled.**
-//! Nothing here names a URL, and nothing here assumes there is only one. A
-//! curated list maintained by whoever maintains Cordial and a self-hosted index
-//! a user points at themselves are the same file in the same format, and
-//! [`Index::merged`] refuses rather than picks when two of them disagree —
-//! which is how this module avoids deciding a policy question that is the
-//! project owner's to decide.
+//! Who hosts an index is not settled. Nothing here names a URL or assumes there is only one,
+//! and [`Index::merged`] refuses rather than picks when two disagree.
 //!
-//! ## Signing is not implemented, and this module says so in its function names
+//! ## Signing
 //!
-//! The intended scheme is a detached minisign signature (Ed25519) beside the
-//! index as `index.json.minisig`, verified against a key shipped with Cordial
-//! before the JSON is parsed at all. It is chosen because it is boring: one
-//! small well-specified format, an existing Rust implementation, and a key that
-//! fits on a line — as against OpenPGP, which brings a keyring and a trust
-//! model nobody wants, and Sigstore, which brings a network dependency to an
-//! operation whose whole appeal is that it is a static file.
-//!
-//! None of that exists yet. The only entry point is
-//! [`Index::parse_unverified`], named so that no caller can pass an index to
-//! something trusting without the word "unverified" being in the line they
-//! wrote. Until the signature check lands, an index is exactly as trustworthy
-//! as the transport it arrived over, and the content hash in each entry
-//! protects the *download* against a tampered mirror and nothing else — it
-//! cannot protect against a tampered index, because a tampered index would
-//! carry a matching hash.
+//! This module checks no signature: [`Index::parse_unverified`] is named so that nobody can
+//! pass an index to something trusting without writing "unverified". [`crate::sign::verify`]
+//! checks a minisign signature over the raw bytes before parsing. An unverified index is only
+//! as trustworthy as its transport: an entry's content hash protects the *download* against a
+//! tampered mirror, never against a tampered index, which would carry a matching hash.
 
 use crate::capability::Capability;
 use crate::manifest::{Dependency, Requirement};

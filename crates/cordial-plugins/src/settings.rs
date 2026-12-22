@@ -1,24 +1,13 @@
 //! A plugin's own configuration, held by Cordial and never handed over.
 //!
-//! A plugin had nowhere to keep anything. It runs as a Deno process with no
-//! file access at all (ADR-003), so nothing it learned survived being
-//! restarted, and the obvious fix — give it a path — is the one ADR-007 rules
-//! out: a plugin never receives a socket, a descriptor or a filename. So
-//! Cordial owns the file and the plugin exchanges a document. The effect, not
-//! the channel, the same shape `presence.set` already has.
+//! A plugin has no file access (ADR-003) and ADR-007 rules out giving it a path, so Cordial
+//! owns the file and the plugin exchanges a document. It lives at
+//! `<profile>/plugins/<id>/settings.json`, not beside the installed code: what a plugin
+//! remembered about one account (a username, a server, a webhook) must not follow into another.
 //!
-//! Settings live inside the profile, at `<profile>/plugins/<id>/settings.json`,
-//! and deliberately not beside the plugin's installed code. Installing a plugin
-//! once is right; carrying what it remembered about one account into the
-//! account someone else plays on is not, and a settings document is exactly
-//! where a plugin would record a username, a server, or a webhook.
-//!
-//! **The plugin id is never read out of a request.** Every function here takes
-//! the id Cordial already holds for the process on the other end of the pipe,
-//! and [`serve`] ignores any `plugin` field a request carries rather than
-//! honouring it. This is `events.rs`'s defence applied to a directory instead
-//! of a namespace, and for the same reason: a field a plugin can set is a field
-//! it can set to somebody else's name.
+//! **The plugin id is never read out of a request.** Every function takes the id Cordial holds
+//! for the process on the pipe, and [`serve`] ignores any `plugin` field: a field a plugin can
+//! set is one it can set to somebody else's name.
 
 use crate::capability::Capability;
 use crate::manifest;

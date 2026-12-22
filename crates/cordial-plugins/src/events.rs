@@ -1,41 +1,18 @@
-//! The event registry — who may publish what, and who is listening.
+//! The event registry: who may publish what, and who is listening.
 //!
-//! ADR-006 is explicit that this has to be "a real runtime object with
-//! ownership rules, not a hashmap of strings": it records which plugin
-//! declared each type, refuses a publish from anyone else, and must survive a
-//! plugin restarting without letting a different plugin claim its namespace
-//! in the gap.
+//! ADR-006 requires ownership rules: the registry records which plugin declared each type and
+//! refuses a publish from anyone else.
 //!
-//! Namespacing is not a convention a plugin is trusted to follow. A
-//! declaration is always recorded as `{plugin}/{name}`, where `{plugin}` is
-//! the caller's own id as Cordial already knows it — never a string read out
-//! of the request — so there is no field a plugin can set to type its way
-//! into another plugin's namespace. The "gap" ADR-006 worries about (a
-//! plugin restarting, another plugin grabbing its namespace in between) is
-//! closed the same way: only the plugin whose id prefixes a type can ever
-//! satisfy the ownership check for it, restart or not, so there is nothing
-//! for a different plugin to grab.
+//! A declaration is always recorded as `{plugin}/{name}`, where `{plugin}` is the caller's id
+//! as Cordial knows it, never a string from the request. So no plugin can type its way into
+//! another's namespace, and one restarting leaves nothing for another to claim.
 //!
-//! `cordial` is reserved as the owner of core event types and cannot be
-//! claimed by declaring: a plugin that talked its own manifest into being
-//! named `cordial` would otherwise be able to mint fake `cordial/...` events
-//! and no subscriber could tell them from the real ones. This is what makes
-//! "plugins may not publish on core event types" (ADR-006) hold without the
-//! registry needing to know the list of core event types at all — a plugin
-//! simply can never own anything under that prefix.
+//! `cordial` is reserved for core events and cannot be claimed by declaring, so a plugin named
+//! `cordial` cannot mint fake `cordial/...` events.
 //!
-//! ADR-006 leaves open whether a subscriber filters at subscribe time or on
-//! receipt. This registry filters at subscribe time: `subscribe` records the
-//! exact type against the caller, and `subscribers` is a direct lookup rather
-//! than a per-publish scan of every plugin's own filter list. That is the
-//! option ADR-006 itself calls out as better for both privacy and cost, and
-//! it is only available because the registry already has to answer "who
-//! declared this" to authorise `publish` — reusing that answer for `subscribe`
-//! costs nothing extra. The trade is that a plugin cannot subscribe to a type
-//! nobody has declared yet, so a subscriber that starts before its dependency
-//! has to wait for it — which is the dependency resolution ADR-006 already
-//! describes for first-party plugins ("resolved once, shared, not restarted
-//! per dependent"), not a new problem this module invents.
+//! Subscriptions are filtered at subscribe time: `subscribe` records the exact type and
+//! `subscribers` is a direct lookup. A plugin therefore cannot subscribe to a type nobody has
+//! declared yet, so a subscriber must start after its dependency.
 
 use std::collections::{BTreeMap, BTreeSet};
 

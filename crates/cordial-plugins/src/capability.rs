@@ -170,24 +170,14 @@ impl Capability {
         })
     }
 
-    /// What granting this actually lets the plugin do, in the second person,
-    /// with the honest edge of it included and its limit stated.
+    /// What granting this lets the plugin do, in the second person, with its limit stated.
     ///
-    /// **The wording is the whole job.** A prompt saying "this plugin wants to
-    /// run code, allow?" is worse than no prompt: it appears for everything,
-    /// it is answered yes by everybody, and it trains the user to dismiss the
-    /// one that mattered. ADR-007 already supplies the better vocabulary —
-    /// capabilities are named *effects*, and an effect is something a person
-    /// can judge. These sentences are that vocabulary spelled out.
+    /// Capabilities are named effects (ADR-007), and these sentences spell them out for a
+    /// person to judge. They live beside the enum, not in the shell, so a variant cannot be
+    /// added without one; a test below enforces it.
     ///
-    /// They live beside the enum rather than in the shell so a variant cannot
-    /// be added without one; the test below is what enforces it, the same way
-    /// `name`/`parse`/`all` are already held together by a test rather than by
-    /// remembering.
-    ///
-    /// The rule each sentence follows: say the effect, then the part a
-    /// reasonable person would be annoyed to discover later. `flags.write` is
-    /// the case that makes the rule necessary — see its arm.
+    /// Each says the effect, then the part somebody would be annoyed to discover later (see the
+    /// `flags.write` arm).
     pub fn consequence(self) -> &'static str {
         match self {
             Capability::FlagsRead => {

@@ -4,27 +4,15 @@
 //! { "flag-inspector": false }
 //! ```
 //!
-//! **Why this is not the grants file.** Before this existed, the only way to
-//! stop a plugin was to take its capabilities away, and that conflates two
-//! questions the user answers separately: *is this thing running* and *what is
-//! it allowed to do*. Revoking to disable makes turning it back on cost every
-//! approval decision already made, which is a price nobody should pay for
-//! switching something off for an afternoon — and the likely response to that
-//! price is to leave a suspect plugin enabled. Grants stay untouched here, so
-//! disabling and re-enabling is free and the approvals survive it.
+//! **Why this is not the grants file.** If disabling meant revoking, turning a plugin back on
+//! would cost every approval again, and people would leave a suspect plugin enabled instead.
 //!
-//! **Default enabled, and absence means enabled.** A plugin the user has never
-//! had an opinion about is not off; it is simply subject to its grants, which
-//! under [ADR-003](../../../docs/adr/ADR-003-plugin-isolation.md) start at
-//! nothing. That means an installed plugin with no grants does not run either,
-//! but for a different reason, and the two must not be shown as the same state:
-//! one is "you have not decided what to allow", the other is "you switched it
-//! off".
+//! **Absence means enabled**; such a plugin is still subject to its grants, which start at
+//! nothing ([ADR-003](../../../docs/adr/ADR-003-plugin-isolation.md)). "Not decided what to
+//! allow" and "switched off" must not be shown as the same state.
 //!
-//! **Per profile, for the same reason as `grants`.** A profile made to test
-//! something untrusted must not carry its decisions into the profile someone
-//! plays on ([ADR-013](../../../docs/adr/ADR-013-per-profile-configuration.md)).
-//! The file sits beside `plugin-grants.json` inside the profile directory.
+//! Per profile, beside `plugin-grants.json`
+//! ([ADR-013](../../../docs/adr/ADR-013-per-profile-configuration.md)).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -36,17 +24,10 @@ pub fn path_in(profile_dir: &Path) -> PathBuf {
 
 /// Everything the user has an opinion about, by plugin id.
 ///
-/// A missing or malformed file reads as "no opinions recorded", the same way
-/// `grants::load` treats one. The consequence differs in direction and is
-/// deliberate: a grants file that will not parse denies everything, and an
-/// enablement file that will not parse falls back to each plugin's default —
-/// which is on for anything the user installed and **off** for anything in
-/// [`SHIPS_DISABLED`]. This paragraph said "enables everything" until
-/// 2026-08-28, which was true until `SHIPS_DISABLED` existed and has been wrong
-/// since; a plugin that ships switched off stays off through an unreadable
-/// file, and that is the direction it should stay. Neither is a
-/// fail-open — the grants file is still the thing that decides what a plugin can
-/// do, and it fails closed.
+/// A missing or malformed file reads as "no opinions recorded", as in
+/// `grants::load`, so each plugin falls back to its default: on for user
+/// installs, **off** for [`SHIPS_DISABLED`]. That is not a fail-open: the grants
+/// file still decides what a plugin can do, and it fails closed.
 pub fn load(path: &Path) -> BTreeMap<String, bool> {
     let Ok(text) = std::fs::read_to_string(path) else {
         return BTreeMap::new();
@@ -108,21 +89,13 @@ pub fn is_enabled(profile_dir: &Path, id: &str) -> bool {
     opinions.get(id).copied().unwrap_or_else(|| default_for(id))
 }
 
-/// Plugins that ship with Cordial and start switched **off**.
+/// Plugins that ship with Cordial and start switched **off**: nobody chose them, so they must
+/// not change how a machine behaves until somebody does.
 ///
-/// A plugin the user went and installed is one they asked for, so the default
-/// for anything not named here is on. A plugin that arrives because they
-/// installed Cordial is a different thing: nobody chose it, and it should not
-/// change how their machine behaves until somebody does.
+/// `fps-flex` uncaps presentation, which on a laptop is heat and battery nobody asked for.
 ///
-/// `fps-flex` uncaps presentation, which makes the GPU render frames as fast as
-/// the driver allows. On a desktop that is the point; on a laptop it is heat and
-/// battery spent on frames nobody asked for. Listing it here is what makes the
-/// settings entry an offer rather than a change.
-///
-/// Deliberately a list of ids and not a manifest field. A plugin declaring its
-/// own default would let any plugin declare itself on, and the question this
-/// answers -- what may run without being asked for -- is Cordial's to answer.
+/// A list of ids, not a manifest field, because a plugin declaring its own default could
+/// declare itself on.
 const SHIPS_DISABLED: &[&str] = &["fps-flex"];
 
 /// What [`is_enabled`] answers for a plugin nobody has an opinion about.
