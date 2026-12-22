@@ -134,6 +134,14 @@ fetch_pinned \
     "$runtime_sha256" \
     "$tools_dir/runtime-${appimage_arch}"
 
+# Ubuntu 24.04's bwrap is 0.9.0, which has no --overlay-src, so AppRun could not
+# make its namespace on a host with no bwrap of its own (ADR-032).
+bwrap_version=0.13.1
+fetch_pinned \
+    "https://github.com/containers/bubblewrap/releases/download/v${bwrap_version}/bubblewrap-${bwrap_version}.tar.xz" \
+    0e85c8702248b8dd64144f594147553650cdd0e4c951690345faace79c217c4d \
+    "$tools_dir/bubblewrap-${bwrap_version}.tar.xz"
+
 # Both tools are themselves AppImages, and this normally needs FUSE to mount.
 # A container has none, so this extracts and runs instead -- the same
 # variable mocktail's own packages.yml sets around the equivalent step.
@@ -182,6 +190,19 @@ export CORDIAL_GIT_SHA="$CORDIAL_SHORTHASH"
 # webview::open silently and the binary carries no WebKitGTK, with no error
 # anywhere in the build. `cordial-runtime/vr` is Play in VR (ADR-053), and
 # why the build needs Boost's headers.
+bwrap_src="$tools_dir/bubblewrap-${bwrap_version}"
+rm -rf "$bwrap_src"
+tar -xf "$bwrap_src.tar.xz" -C "$tools_dir"
+meson setup "$bwrap_src/build" "$bwrap_src" --buildtype=release \
+    -Dselinux=disabled -Dman=disabled -Dtests=false \
+    -Dbash_completion=disabled -Dzsh_completion=disabled
+meson compile -C "$bwrap_src/build"
+bwrap_bin="$bwrap_src/build/bwrap"
+"$bwrap_bin" --help | grep -- --overlay-src >/dev/null || {
+    echo "error: the bwrap just built has no --overlay-src, which AppRun needs" >&2
+    exit 1
+}
+
 cargo build --release --locked \
     --features cordial-shell/webview,cordial-runtime/webview,cordial-runtime/vr
 
@@ -363,19 +384,15 @@ fi
 # AppImage is for. Passed as --executable so their own DT_NEEDED entries
 # (libcap, libselinux) are bundled -- a planted binary that cannot start is
 # the same gap one level down.
-#
-# Known limit: the build base's bwrap is 0.9.0, which has no --overlay-src, so
-# it cannot make AppRun's namespace itself (ADR-032).
-for tool in bwrap xdg-dbus-proxy; do
-    tool_path=$(command -v "$tool" 2>/dev/null || true)
-    if [ -z "$tool_path" ]; then
-        echo "error: $tool is not installed" >&2
-        echo "  WebKitGTK execs it by absolute path for its own sandbox, and the" >&2
-        echo "  AppImage would carry no copy to plant on a host that lacks one" >&2
-        exit 1
-    fi
-    deploy_args+=(--executable "$tool_path")
-done
+# bwrap is the one built above, because AppRun runs it too.
+proxy_bin=$(command -v xdg-dbus-proxy 2>/dev/null || true)
+if [ -z "$proxy_bin" ]; then
+    echo "error: xdg-dbus-proxy is not installed" >&2
+    echo "  WebKitGTK execs it by absolute path for its own sandbox, and the" >&2
+    echo "  AppImage would carry no copy to plant on a host that lacks one" >&2
+    exit 1
+fi
+deploy_args+=(--executable "$bwrap_bin" --executable "$proxy_bin")
 
 "$tools_dir/linuxdeploy-${appimage_arch}.AppImage" \
     --appdir "$appdir" \
@@ -400,9 +417,11 @@ find "$webkit_bundle" -maxdepth 1 -name '*.so' -exec \
 # explicitly rather than depending on that: AppRun tests for these two paths
 # by name and silently skips planting them if they are absent, which is
 # exactly the kind of quiet gap this file exists to avoid.
-for tool in bwrap xdg-dbus-proxy; do
-    [ -x "$appdir/usr/bin/$tool" ] || install -m755 "$(command -v "$tool")" "$appdir/usr/bin/$tool"
+for tool in "$bwrap_bin" "$proxy_bin"; do
+    [ -x "$appdir/usr/bin/${tool##*/}" ] || install -m755 "$tool" "$appdir/usr/bin/"
 done
+# linuxdeploy copies licences for distribution packages only.
+install -Dm644 "$bwrap_src/COPYING" "$appdir/usr/share/doc/bubblewrap/copyright"
 # WebKitGTK also reads its own injected bundle and sandbox profile from
 # beside the libexec directory in some layouts; copied best-effort rather
 # than gated on, since an absent one is a narrower loss (likely the GPU
@@ -614,5 +633,5 @@ chmod +x "$outfile"
 ls -lh "$outfile"
 echo "built: $outfile"
 echo
-echo "The web view needs bubblewrap 0.11 or newer on the host. No image built by"
-echo "this script has had a page load checked end to end; see ADR-032."
+echo "The web view needs a host that allows unprivileged user namespaces; see"
+echo "ADR-032 for what has been measured."

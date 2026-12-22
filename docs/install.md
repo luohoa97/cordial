@@ -134,10 +134,10 @@ to remove it; profiles stay in `~/.local/share` until you delete them. It needs
 FUSE; if it refuses to start, run it with `--appimage-extract-and-run` to unpack
 to a temporary directory instead. Updates are manual.
 
-**The sign-in window needs bubblewrap 0.11 or newer** (`bwrap --version`) and
-unprivileged user namespaces. Ubuntu 24.04 ships 0.9. Without them the AppImage
-warns on standard error and the window fails, unless you are on Debian or Ubuntu
-with WebKitGTK 6.0 installed. HTTPS also needs
+**On Ubuntu 24.04 and newer, use the Flatpak.** The AppImage's sign-in window
+needs unprivileged user namespaces, which Ubuntu restricts by default
+(`INFERRED` from Ubuntu's documentation, not tried). Where they are refused, the
+AppImage warns on standard error and the window fails. HTTPS also needs
 `/etc/ssl/certs/ca-certificates.crt`, which a Fedora upgraded to 44 can lack. No
 built image has been tested signing in. The Flatpak is unaffected. Background:
 [ADR-032](adr/ADR-032-appimage-build-base-moves-to-ubuntu-24-04.md).

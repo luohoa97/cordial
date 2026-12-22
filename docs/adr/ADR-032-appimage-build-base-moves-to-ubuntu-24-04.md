@@ -275,6 +275,9 @@ What changed:
 - The Fedora-path binds are gone. The bundled library names only the multiarch
   path.
 - The injected bundle ships inside `usr/libexec/webkitgtk-6.0`.
+- The build compiles bubblewrap 0.13.1 from a pinned tarball. Ubuntu 24.04's is
+  0.9.0 and `--overlay-src` arrived in 0.11, so the bundled copy could not make
+  this namespace and a host without its own got no web windows.
 - `libgiognutls.so` ships in `usr/lib/gio/modules`, named by
   `GIO_EXTRA_MODULES`. The proxy modules in the same package are left out, so
   the desktop's proxy settings are still not read by the web view.
@@ -294,6 +297,10 @@ last rows were run twice; the middle one once, by the same method:
 Asked directly, the bundled libgio gives `GTlsBackendGnutls` with that module
 and `GDummyTlsBackend` as shipped.
 
+With this host's bwrap hidden, and again with Ubuntu's 0.9.0 in its place, the
+bundled 0.9.0 left `WebKitNetworkProcess` not found. The bundled 0.13.1 loaded
+example.com and refused the expired certificate in both cases (one run each).
+
 Simulated Fedora and Debian layouts put the helpers and bundle at the multiarch
 path. `--doctor` gave the same report inside and outside the namespace on an
 RX 6800 XT. Not tried: an image built by the changed script, a real Fedora or
@@ -301,10 +308,10 @@ Debian host, aarch64, Roblox's sign-in, and accelerated drawing.
 
 Still limited:
 
-- **The bundled bwrap cannot make this namespace.** Ubuntu 24.04's is 0.9.0 and
-  `--overlay-src` arrived in 0.11, so the host needs 0.11 or newer. A 24.04
-  host, or one with no bwrap, gets the warning instead. Building a newer
-  bubblewrap in the job would close this.
+- **Ubuntu 24.04 and newer probably still refuse the namespace** (`INFERRED`).
+  AppArmor restricts unprivileged user namespaces there by default, and a bwrap
+  inside an AppImage has no profile. WebKitGTK's own sandbox needs one too. The
+  warning points at the Flatpak rather than at turning the restriction off.
 - A host with something mounted under `/usr/lib` cannot be overlaid either
   (measured with a tmpfs on `/usr/lib/modules`).
 - The bundled GnuTLS reads `/etc/ssl/certs/ca-certificates.crt`. Arch and

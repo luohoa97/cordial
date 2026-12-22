@@ -45,9 +45,9 @@ export WEBKIT_INJECTED_BUNDLE_PATH="$ours/injected-bundle"
 
 # Make the path real in a mount namespace only this process tree sees: a tmpfs
 # overlay on the narrowest directory that exists, with our copy bound inside.
-# Arch and Fedora have no multiarch directory, so there that is /usr/lib. This
-# needs bubblewrap 0.11 or newer for --overlay-src. The bundled one is 0.9 and
-# fails the probe, which leaves the host's.
+# Arch and Fedora have no multiarch directory, so there that is /usr/lib. The
+# bundled bwrap goes first because --overlay-src needs 0.11 or newer. The host's
+# is the fallback for a policy that allows only /usr/bin/bwrap.
 #
 # CORDIAL_APPIMAGE_NO_WRAP=1 skips it; CORDIAL_APPIMAGE_WRAPPED is the
 # recursion guard, set by the re-exec and not by a user.
@@ -96,7 +96,8 @@ fi
 if [ ! -x "$webkit_dir/WebKitNetworkProcess" ]; then
     echo "cordial: WebKitGTK's helpers are not at $webkit_dir," >&2
     echo "  so sign-in and in-game web windows will fail. Putting them there needs" >&2
-    echo "  bubblewrap 0.11 or newer and unprivileged user namespaces." >&2
+    echo "  unprivileged user namespaces, which this system may not allow; Ubuntu" >&2
+    echo "  24.04 restricts them by default. Use the Flatpak instead." >&2
 fi
 
 # TLS for the web windows is a GIO module, loaded by directory rather than as
