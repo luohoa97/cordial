@@ -25,6 +25,7 @@ mod diagnostics;
 mod doctor_run;
 mod download_progress;
 mod flag_import;
+mod game_search;
 mod install;
 mod instructions;
 mod landing;

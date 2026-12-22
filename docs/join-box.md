@@ -1,9 +1,21 @@
-# Join from a link
+# Join a game from the launcher
 
-<!-- description: Paste a Roblox game link or a place ID into the launcher and join it. -->
+<!-- description: Search for a game in the launcher, or paste a link or a place ID, and join it. -->
 <!-- icon: link -->
 
-Press **Join** in the launcher, or just start typing or paste (Ctrl+V) with the launcher in front. Put in what you were sent and press Enter, and Cordial starts the selected profile on that place. It goes through the same launch as **Play**, so it works the same for Cordial (android) and Cordial (rosemary). Esc clears the bar, then closes it; Enter in an empty bar is Play.
+Press **Join** in the launcher, or just start typing or paste (Ctrl+V) with the launcher in front. Type a game's name and pick a result with the arrow keys or the mouse, or put in a link you were sent. Press Enter, and Cordial starts the selected profile on that place. It goes through the same launch as **Play**, so it works the same for Cordial (android) and Cordial (rosemary). Esc clears the bar, then closes it; Enter in an empty bar is Play.
+
+## Search
+
+- The results are Roblox's own, up to six, without the advertised ones.
+- What you type is sent to Roblox while you type, without your account. Links and place IDs are not sent.
+- A profile that requires a VPN searches only while its check passes.
+- Roblox does not document this search, so it can stop working. Links and place IDs do not depend on it.
+- A name made only of digits is read as a place ID.
+
+Why: [ADR-082](adr/ADR-082-the-launcher-searches-games.md).
+
+## Links and place IDs
 
 | Paste | Joins |
 |---|---|

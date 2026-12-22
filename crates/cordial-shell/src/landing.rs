@@ -11,6 +11,7 @@
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
 
 use cordial_shell::branding::{self, Brand};
 use cordial_shell::{profile, version};
@@ -22,10 +23,14 @@ use libadwaita::prelude::*;
 use libadwaita::subclass::prelude::*;
 
 use crate::deep_link::{self, Pasted};
+use crate::game_search::{self, Failed, Game};
 use crate::shell_config::ShellConfig;
 
 /// How long the bar takes to open. The CSS below repeats it for the corners.
 const MOTION_MS: u32 = 300;
+
+/// How long the typing has to pause before the search is asked.
+const PAUSE: Duration = Duration::from_millis(200);
 
 /// Points rather than pixels, so the desktop's text scaling reaches them. The
 /// name is the exception: it can be read at any setting, and at twice the size
@@ -60,6 +65,10 @@ button.landing-go:hover { opacity: .9; }
 .landing-result { opacity: 0; transition: opacity 120ms; }
 .landing.open .landing-result { opacity: 1; transition: opacity 180ms 130ms; }
 .landing-result button { padding: 9px 14px 9px 10px; border-radius: 12px; font-weight: 500; }
+.landing-result button.selected { background: alpha(@window_fg_color, .08); }
+.landing-rows { transition: opacity 120ms; }
+.landing-rows.waiting { opacity: .45; }
+button.landing-go.idle { opacity: .5; }
 .landing-place { min-width: 44px; min-height: 44px; border-radius: 9px; background: alpha(@window_fg_color, .08); }
 .landing-dim { font-size: 9.75pt; font-weight: 400; opacity: .72; }
 ";
@@ -265,6 +274,8 @@ pub enum Glyph {
     Play,
     Link,
     Find,
+    /// Roblox's badge for a creator it has checked.
+    Verified,
     Menu,
     /// The Roblox build.
     Build,
@@ -279,7 +290,8 @@ pub fn glyph(which: Glyph) -> gtk::DrawingArea {
         .valign(gtk::Align::Center)
         .accessible_role(gtk::AccessibleRole::Presentation)
         .build();
-    area.set_draw_func(move |area, cr, _, _| {
+    area.set_draw_func(move |area, cr, width, _| {
+        cr.scale(f64::from(width) / 16.0, f64::from(width) / 16.0);
         cr.set_source_color(&WidgetExt::color(area));
         cr.set_line_width(1.5);
         cr.set_line_cap(cairo::LineCap::Round);
@@ -296,6 +308,19 @@ pub fn glyph(which: Glyph) -> gtk::DrawingArea {
                 cr.arc(7.0, 7.0, 4.5, 0.0, std::f64::consts::TAU);
                 cr.move_to(10.5, 10.5);
                 cr.line_to(14.0, 14.0);
+            }
+            Glyph::Verified => {
+                cr.push_group();
+                cr.arc(8.0, 8.0, 8.0, 0.0, std::f64::consts::TAU);
+                let _ = cr.fill();
+                cr.set_operator(cairo::Operator::DestOut);
+                cr.set_line_width(2.0);
+                cr.move_to(4.4, 8.3);
+                cr.line_to(6.9, 10.8);
+                cr.line_to(11.6, 5.6);
+                let _ = cr.stroke();
+                let _ = cr.pop_group_to_source();
+                let _ = cr.paint();
             }
             Glyph::Menu => {
                 cr.set_line_width(2.0);
@@ -349,7 +374,9 @@ struct Parts {
     entry: gtk::Text,
     go: gtk::Button,
     go_label: gtk::Label,
-    result: gtk::Box,
+    /// What was found, scrolled when the window is too short for it.
+    result: gtk::ScrolledWindow,
+    rows: gtk::Box,
 }
 
 mod imp {
@@ -365,6 +392,12 @@ mod imp {
         pub(super) builds: RefCell<Option<gio::FileMonitor>>,
         /// The logo, and how many pixels across it was drawn.
         pub(super) logo: RefCell<Option<(i32, gdk::Texture)>>,
+        pub(super) config: std::cell::OnceCell<Rc<RefCell<ShellConfig>>>,
+        /// The rows under the bar, each with what joining it gives `win.join`.
+        pub(super) found: RefCell<Vec<(gtk::Button, String)>>,
+        pub(super) selected: Cell<Option<usize>>,
+        /// Counts edits, so an answer to an older one is dropped.
+        pub(super) edit: Cell<u64>,
     }
 
     #[glib::object_subclass]
@@ -470,8 +503,9 @@ glib::wrapper! {
 impl Page {
     /// `note` is the profile's caption, hidden unless it has something to say
     /// that changes what Play does. See `profile_switcher`.
-    pub fn new(note: &gtk::Label) -> Page {
+    pub fn new(note: &gtk::Label, config: Rc<RefCell<ShellConfig>>) -> Page {
         let page: Page = glib::Object::new();
+        let _ = page.imp().config.set(config);
         page.add_css_class("landing");
         page.set_overflow(gtk::Overflow::Hidden);
 
@@ -539,7 +573,7 @@ impl Page {
         find.set_margin_start(23);
         find.set_can_target(false);
         let entry = gtk::Text::builder()
-            .placeholder_text("Paste a link or place ID")
+            .placeholder_text("Search games or paste a link")
             .activates_default(true)
             .can_focus(false)
             .can_target(false)
@@ -547,7 +581,7 @@ impl Page {
             .margin_end(130)
             .css_classes(["landing-entry"])
             .build();
-        entry.update_property(&[gtk::accessible::Property::Label("Link or place ID")]);
+        entry.update_property(&[gtk::accessible::Property::Label("Game name, link or place ID")]);
         // The bar starts closed, and `set_open` only speaks up on a change.
         entry.update_state(&[gtk::accessible::State::Hidden(true)]);
         let field = gtk::Overlay::builder()
@@ -559,8 +593,14 @@ impl Page {
         field.add_overlay(&entry);
         field.add_overlay(&join);
 
-        let result = gtk::Box::builder()
+        let rows = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
+            .valign(gtk::Align::Start)
+            .css_classes(["landing-rows"])
+            .build();
+        let result = gtk::ScrolledWindow::builder()
+            .child(&rows)
+            .hscrollbar_policy(gtk::PolicyType::Never)
             .can_target(false)
             .css_classes(["landing-result"])
             .build();
@@ -600,7 +640,8 @@ impl Page {
         let motion = adw::TimedAnimation::new(&page, 0.0, 1.0, MOTION_MS, target);
         motion.set_easing(adw::Easing::EaseOutQuart);
         let _ = page.imp().motion.set(motion);
-        let _ = page.imp().parts.set(Parts { art, text, title, roblox, field, join, entry, go, go_label, result });
+        let _ =
+            page.imp().parts.set(Parts { art, text, title, roblox, field, join, entry, go, go_label, result, rows });
 
         // The accent and light or dark can both change while this is open.
         page.connect_map(|page| page.colour_title());
@@ -636,24 +677,26 @@ impl Page {
     }
 
     /// Say which Roblox Play starts, now and whenever the store changes.
-    pub fn describe(&self, config: &Rc<RefCell<ShellConfig>>) {
-        let config = config.borrow();
-        self.parts().roblox.set_text(&roblox_line(&config));
+    pub fn describe(&self) {
+        self.parts().roblox.set_text(&roblox_line(&self.config().borrow()));
+    }
+
+    fn config(&self) -> &Rc<RefCell<ShellConfig>> {
+        self.imp().config.get().expect("set before new() returns")
     }
 
     /// Re-describe when a build is installed or removed, whichever of the
     /// updater, Settings or another Cordial did it.
-    pub fn watch_builds(&self, config: &Rc<RefCell<ShellConfig>>) {
+    pub fn watch_builds(&self) {
         let root = gio::File::for_path(store::root());
         let monitor = match root.monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE) {
             Ok(monitor) => monitor,
             Err(e) => return tracing::debug!(target: "window", "not watching the Roblox builds: {e}"),
         };
         let weak = self.downgrade();
-        let config = config.clone();
         monitor.connect_changed(move |_, _, _, _| {
             if let Some(page) = weak.upgrade() {
-                page.describe(&config);
+                page.describe();
             }
         });
         *self.imp().builds.borrow_mut() = Some(monitor);
@@ -702,14 +745,23 @@ impl Page {
         }
     }
 
-    /// Play, or join what is in the bar. An empty bar is not a refusal: Return
+    /// Play, or join the selected row. An empty bar is not a refusal: Return
     /// there means the same as Return with the bar closed.
     fn go(&self) {
-        let text = self.parts().entry.text().to_string();
-        if text.trim().is_empty() {
+        let imp = self.imp();
+        let typed = self.parts().entry.text().to_string();
+        if typed.trim().is_empty() {
             let _ = self.activate_action("win.launch", None);
             return;
         }
+        let row = imp.selected.get().and_then(|i| imp.found.borrow().get(i).map(|(_, join)| join.clone()));
+        let text = match row {
+            Some(join) => join,
+            // `win.join` says what is wrong with it.
+            None if is_link(&typed) => typed,
+            // Still searching, or nothing was found.
+            None => return,
+        };
         // Closed only when the join was accepted, so a refused paste can be
         // corrected in place rather than retyped.
         let accepted = deep_link::from_pasted(&text).is_ok();
@@ -721,51 +773,208 @@ impl Page {
 
     fn typed(&self) {
         let p = self.parts();
+        let edit = self.imp().edit.get() + 1;
+        self.imp().edit.set(edit);
         let text = p.entry.text();
         let text = text.trim();
         p.go_label.set_text(if text.is_empty() { "Play" } else { "Join" });
-        while let Some(old) = p.result.first_child() {
-            p.result.remove(&old);
-        }
         if text.is_empty() {
-            return;
+            self.clear_rows();
+        } else if let Ok(pasted) = deep_link::from_pasted(text) {
+            let (name, about) = describe_join(text, &pasted);
+            self.clear_rows();
+            self.add_row(Some(glyph(Glyph::Link).upcast()), &name, &dim(about), None, text.to_owned());
+            self.select(Some(0));
+        } else if is_link(text) {
+            self.say("Not a Roblox game link or a place ID");
+        } else {
+            // What the last search found stays, dimmed, until this one answers.
+            p.rows.add_css_class("waiting");
+            self.select(None);
+            let (weak, query) = (self.downgrade(), text.to_owned());
+            glib::timeout_add_local_once(PAUSE, move || {
+                if let Some(page) = weak.upgrade().filter(|page| page.imp().edit.get() == edit) {
+                    page.search(query, edit);
+                }
+            });
         }
-        match deep_link::from_pasted(text) {
-            Ok(pasted) => p.result.append(&self.result_row(text, &pasted)),
-            Err(_) => {
-                let note = gtk::Label::builder()
-                    .label("Not a Roblox game link or a place ID")
-                    .xalign(0.0)
-                    .wrap(true)
-                    .margin_start(10)
-                    .margin_top(12)
-                    .css_classes(["landing-dim"])
-                    .build();
-                p.result.append(&note);
+        self.show_whether_it_goes();
+    }
+
+    /// Ask Roblox for `query`, and again for what the first answer leaves out.
+    fn search(&self, query: String, edit: u64) {
+        let Ok(dir) = profile::dir(&self.config().borrow().profile) else { return };
+        let weak = self.downgrade();
+        let current = move || weak.upgrade().filter(|page| page.imp().edit.get() == edit);
+        glib::spawn_future_local(async move {
+            let answer = gio::spawn_blocking(move || game_search::search(&query, &dir)).await;
+            let Some(page) = current() else { return };
+            let games = match answer {
+                Ok(Ok(games)) if games.is_empty() => return page.say("No games found"),
+                Ok(Ok(games)) => games,
+                Ok(Err(Failed::Vpn)) => {
+                    return page.say("This profile's VPN check did not pass, so nothing was searched")
+                }
+                Ok(Err(Failed::NoAnswer)) | Err(_) => {
+                    return page.say("Roblox's search did not answer. A game link or place ID still works")
+                }
+            };
+            page.show_games(&games, 0);
+            drop(page);
+            let Ok(games) = gio::spawn_blocking(move || game_search::decorate(games)).await else { return };
+            if let Some(page) = current() {
+                page.show_games(&games, page.imp().selected.get().unwrap_or(0));
+            }
+        });
+    }
+
+    fn show_games(&self, games: &[Game], selected: usize) {
+        self.clear_rows();
+        for game in games {
+            let icon = game.icon.as_ref().map(|icon| {
+                let image = gtk::Image::from_paintable(Some(icon));
+                image.set_pixel_size(44);
+                image.set_accessible_role(gtk::AccessibleRole::Presentation);
+                image.upcast()
+            });
+            let about = gtk::Box::builder().spacing(5).css_classes(["landing-dim"]).build();
+            if !game.creator.is_empty() {
+                let creator = gtk::Label::new(Some(&game.creator));
+                creator.set_ellipsize(pango::EllipsizeMode::End);
+                about.append(&creator);
+            }
+            if game.verified {
+                let badge = glyph(Glyph::Verified);
+                badge.set_content_width(12);
+                badge.set_content_height(12);
+                badge.set_accessible_role(gtk::AccessibleRole::Img);
+                badge.update_property(&[gtk::accessible::Property::Label("Verified")]);
+                about.append(&badge);
+            }
+            if let Some(liked) = game.liked {
+                let dot = if game.creator.is_empty() { "" } else { "·  " };
+                about.append(&gtk::Label::new(Some(&format!("{dot}{liked}% liked"))));
+            }
+            let playing = format!("{} playing", game_search::grouped(game.players));
+            self.add_row(icon, &game.name, &about, Some(&playing), game.place.to_string());
+        }
+        self.select(Some(selected));
+        self.show_whether_it_goes();
+    }
+
+    /// One line where the rows would be.
+    fn say(&self, what: &str) {
+        self.clear_rows();
+        let note = dim(what);
+        note.set_wrap(true);
+        note.set_margin_start(10);
+        note.set_margin_top(12);
+        self.parts().rows.append(&note);
+        self.show_whether_it_goes();
+    }
+
+    fn clear_rows(&self) {
+        let p = self.parts();
+        self.select(None);
+        self.imp().found.borrow_mut().clear();
+        p.rows.remove_css_class("waiting");
+        while let Some(old) = p.rows.first_child() {
+            p.rows.remove(&old);
+        }
+    }
+
+    /// `join` is what the row hands `win.join`.
+    fn add_row(
+        &self,
+        icon: Option<gtk::Widget>,
+        name: &str,
+        about: &impl IsA<gtk::Widget>,
+        side: Option<&str>,
+        join: String,
+    ) {
+        let place = gtk::CenterBox::builder()
+            .valign(gtk::Align::Center)
+            .overflow(gtk::Overflow::Hidden)
+            .css_classes(["landing-place"])
+            .build();
+        place.set_center_widget(icon.as_ref());
+        let name = gtk::Label::builder().label(name).xalign(0.0).ellipsize(pango::EllipsizeMode::End).build();
+        let lines = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .valign(gtk::Align::Center)
+            .hexpand(true)
+            .build();
+        lines.append(&name);
+        lines.append(about);
+        let content = gtk::Box::builder().spacing(15).build();
+        content.append(&place);
+        content.append(&lines);
+        if let Some(side) = side {
+            content.append(&dim(side));
+        }
+        let row = gtk::Button::builder().child(&content).css_classes(["flat"]).build();
+        let at = self.imp().found.borrow().len();
+        let weak = self.downgrade();
+        row.connect_clicked(move |_| {
+            if let Some(page) = weak.upgrade() {
+                page.select(Some(at));
+                page.go();
+            }
+        });
+        // Motion and not enter: rows that appear under a resting pointer must
+        // not take the selection from the first one.
+        let motion = gtk::EventControllerMotion::new();
+        let weak = self.downgrade();
+        motion.connect_motion(move |_, _, _| {
+            if let Some(page) = weak.upgrade().filter(|page| page.imp().selected.get().is_some_and(|i| i != at)) {
+                page.select(Some(at));
+            }
+        });
+        row.add_controller(motion);
+        self.parts().rows.append(&row);
+        self.imp().found.borrow_mut().push((row, join));
+    }
+
+    /// Mark the row Return joins. Focus stays in the entry, so a screen reader
+    /// is told which one it is.
+    fn select(&self, which: Option<usize>) {
+        let p = self.parts();
+        self.imp().selected.set(which);
+        p.entry.reset_relation(gtk::AccessibleRelation::ActiveDescendant);
+        for (i, (row, _)) in self.imp().found.borrow().iter().enumerate() {
+            if Some(i) != which {
+                row.remove_css_class("selected");
+                continue;
+            }
+            row.add_css_class("selected");
+            p.entry.update_relation(&[gtk::accessible::Relation::ActiveDescendant(row.upcast_ref())]);
+            if let Some(view) = p.result.child().and_downcast::<gtk::Viewport>() {
+                view.scroll_to(row, None);
             }
         }
     }
 
-    fn result_row(&self, text: &str, pasted: &Pasted) -> gtk::Button {
-        let (name, about) = describe_join(text, pasted);
-        let icon = gtk::CenterBox::builder().valign(gtk::Align::Center).css_classes(["landing-place"]).build();
-        icon.set_center_widget(Some(&glyph(Glyph::Link)));
-        let name = gtk::Label::builder().label(name).xalign(0.0).build();
-        let about = gtk::Label::builder().label(about).xalign(0.0).css_classes(["landing-dim"]).build();
-        let lines = gtk::Box::builder().orientation(gtk::Orientation::Vertical).valign(gtk::Align::Center).build();
-        lines.append(&name);
-        lines.append(&about);
-        let content = gtk::Box::builder().spacing(15).build();
-        content.append(&icon);
-        content.append(&lines);
-        let row = gtk::Button::builder().child(&content).css_classes(["flat"]).build();
-        let weak = self.downgrade();
-        row.connect_clicked(move |_| {
-            if let Some(page) = weak.upgrade() {
-                page.go();
-            }
-        });
-        row
+    fn select_next(&self, down: bool) {
+        let Some(last) = self.imp().found.borrow().len().checked_sub(1) else { return };
+        let Some(now) = self.imp().selected.get() else { return };
+        self.select(Some(if down { (now + 1).min(last) } else { now.saturating_sub(1) }));
+        self.parts().entry.grab_focus_without_selecting();
+    }
+
+    /// Dim the button while pressing it would do nothing.
+    ///
+    /// Not `set_sensitive`, which would take the focus from it at every pause in
+    /// the typing.
+    fn show_whether_it_goes(&self) {
+        let p = self.parts();
+        let typed = p.entry.text();
+        let idle = !typed.trim().is_empty() && self.imp().selected.get().is_none() && !is_link(&typed);
+        if idle {
+            p.go.add_css_class("idle");
+        } else {
+            p.go.remove_css_class("idle");
+        }
+        p.go.update_state(&[gtk::accessible::State::Disabled(idle)]);
     }
 
     /// Typing or pasting anywhere in `window` lands in the bar, and Escape
@@ -785,6 +994,10 @@ impl Page {
             }
             let entry = &page.parts().entry;
             if page.imp().open.get() {
+                if matches!(key, gdk::Key::Down | gdk::Key::Up) && !page.imp().found.borrow().is_empty() {
+                    page.select_next(key == gdk::Key::Down);
+                    return glib::Propagation::Stop;
+                }
                 if key != gdk::Key::Escape {
                     return glib::Propagation::Proceed;
                 }
@@ -820,6 +1033,19 @@ impl Page {
         });
         window.add_controller(keys);
     }
+}
+
+fn dim(text: &str) -> gtk::Label {
+    gtk::Label::builder().label(text).xalign(0.0).css_classes(["landing-dim"]).build()
+}
+
+/// Whether `text` is somebody's link rather than a game's name, readable or not.
+///
+/// A link is never sent to the search: it may carry a private server's code.
+fn is_link(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    ["://", "roblox.com", "roblox:", "roblox-player:", "www.", "linkcode"].iter().any(|part| text.contains(part))
+        || text.len() > 200
 }
 
 /// What a pasted link is, in two lines. Never the link itself: it may carry a
@@ -943,6 +1169,22 @@ mod tests {
     fn the_roblox_line_is_short_and_dated_only_when_that_is_known() {
         assert_eq!(with_date("2.749.0.1427", Some("16 Dec 2026")), "Roblox 2.749  ·  updated 16 Dec 2026");
         assert_eq!(with_date("2.749.0.1427", None), "Roblox 2.749");
+    }
+
+    #[test]
+    fn a_link_is_never_searched_for() {
+        for link in [
+            "https://www.roblox.com/share?code=abc&type=Server",
+            "roblox.com/games/920587237/x?privateServerLinkCode=a b",
+            "join me: https://www.roblox.com/games/1818/x?privateServerLinkCode=1",
+            "920587237/x?privateServerLinkCode=1",
+            "roblox-player:1+launchmode:play+gameinfo:secret and more",
+        ] {
+            assert!(is_link(link), "{link}");
+        }
+        for name in ["phantom forces", "Adopt Me!", "[UPD] Tower: Defence", "ドア"] {
+            assert!(!is_link(name), "{name}");
+        }
     }
 
     #[test]

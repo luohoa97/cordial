@@ -231,22 +231,22 @@ pub fn build(
 
     // Play and Join, and what they would start. Both go through `win.launch` and
     // `win.join` below, so the page holds none of this window's state.
-    let page = crate::landing::Page::new(&switcher.note);
+    let page = crate::landing::Page::new(&switcher.note, config.clone());
     page.set_vexpand(true);
-    page.describe(&config);
-    page.watch_builds(&config);
+    page.describe();
+    page.watch_builds();
     // Settings can change the pin and the runtime, and the header bar the
     // profile; each changes which Roblox the page has to name.
     let refresh_profile_row: Rc<dyn Fn()> = {
-        let (refresh, page, config) = (switcher.refresh.clone(), page.clone(), config.clone());
+        let (refresh, page) = (switcher.refresh.clone(), page.clone());
         Rc::new(move || {
             refresh();
-            page.describe(&config);
+            page.describe();
         })
     };
     if let Some(name) = profile_button.child() {
-        let (page, config) = (page.clone(), config.clone());
-        name.connect_notify_local(Some("label"), move |_, _| page.describe(&config));
+        let page = page.clone();
+        name.connect_notify_local(Some("label"), move |_, _| page.describe());
     }
 
     // The banner sits above the page rather than inside it, so that a queued
