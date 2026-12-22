@@ -23,8 +23,8 @@ on the way through.
 ## Why ADR-015 was not enough
 
 ADR-015 permits fetching "from Roblox's own distribution". The investigation
-recorded in `crates/cordial-update/src/download.rs` established, on 2026-08-03
-and at length, that **there is no such distribution for the Android build**.
+recorded in [ADR-015](/adr/ADR-015-fetching-the-roblox-build) established, on
+2026-08-03 and at length, that **there is no such distribution for the Android build**.
 Roblox's deployment CDN carries the desktop clients only — 7210 deployment
 records with not one occurrence of `android` or `apk`; the Android prefix
 answers 403; `client-version` answers 500 for `AndroidApp`; and Roblox's own
@@ -159,6 +159,15 @@ second was not observed on this machine, and a digest in that file is a key
 Cordial accepts builds from forever. Taking one from a report rather than from
 an archive somebody verified is the wrong way to spend that, so it is not there.
 Adding it is a one-line change for whoever does observe it.
+
+**Roblox signs with a 1104-bit RSA key.** The signature in the shipping APK is
+140 bytes and its SubjectPublicKeyInfo 162. `ring`'s ordinary
+`RSA_PKCS1_2048_8192_SHA256` refuses anything under 2048 bits, so the first
+verifier rejected the genuine archive with "the signature does not match",
+which reads as a tampered download. It uses
+`RSA_PKCS1_1024_8192_SHA256_FOR_LEGACY_USE_ONLY`. The signature check is
+therefore only as strong as Roblox's key, and the certificate pin carries the
+weight.
 
 ### One thing the ADR did not anticipate
 
