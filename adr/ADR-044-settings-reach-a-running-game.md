@@ -163,8 +163,7 @@ reachable from this row.
 Four places open the microphone (`AudioRecord` and `WebRtcAudioRecord` in
 `audio_classes.cpp`, the OpenSL ES recorder, the AAudio input stream) and all
 four read the one choice, through `configured_input_device` and
-`resolve_input_target`. The comment at the top of `audio_classes.cpp` still
-says three; the AAudio input path arrived after it was written.
+`resolve_input_target`.
 
 Roblox's own in-game device list is still empty of anything useful: it is
 FMOD's, it shows one "Android audio output" driver, and filling it would mean
