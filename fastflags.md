@@ -131,7 +131,7 @@ Besides Roblox's own flags, these names mean something to Cordial. The `Cordial`
 | `DFIntTaskSchedulerTargetFps` | whole number | The engine's own frame target. Cordial sets it to your monitor's rate above 60 Hz; your value here beats that. |
 | `CordialPresentMode` | `off`, `auto`, `mailbox`, `immediate`, `uncapped`, `fifo`, `fifo-relaxed` | Vulkan present mode. The **Frame pacing** row sets it. A mode the driver does not offer leaves the engine's own choice. |
 | `CordialGraphicsBackend` | `automatic`, `vulkan`, `gles` | Which graphics backend to offer the engine. The **Graphics** row beats a plugin's request. |
-| `CordialDeviceProfile` | `pc-windows-11`, `roblox-app`, `android-tablet`, `meta-quest` | Which device Cordial says it is. **Has no effect from `flags.json` today**; the Graphics optimisation row sets it, through `CORDIAL_DEVICE_PROFILE`. `INFERRED` from reading the code: nothing outside the flag module calls the reader. |
+| `CordialDeviceProfile` | `pc-windows-11`, `roblox-app`, `android-tablet`, `meta-quest` | Which device Cordial says it is. Takes effect at the next launch. `CORDIAL_DEVICE_PROFILE`, which some Graphics optimisation modes set, wins over it, and a VR launch stays `meta-quest` whatever a flag layer says. |
 
 Graphics optimisation sets these flags, sized to your physical core count:
 
