@@ -231,6 +231,16 @@ pub fn build(config: Rc<RefCell<ShellConfig>>) -> adw::Dialog {
             save_logs(parent, toasts.clone(), config.borrow().profile.clone(), text.borrow().clone(), |_| {});
         });
     }
+    let detailed = adw::SwitchRow::builder()
+        .title("Record a detailed log")
+        .subtitle(
+            "For a problem you can make happen again: turn this on, start Roblox, make it happen, then save \
+             the logs. It turns off when Cordial closes.",
+        )
+        .active(crate::launch::detailed_log())
+        .build();
+    detailed.connect_active_notify(|row| crate::launch::set_detailed_log(row.is_active()));
+    group.add(&detailed);
     let logs_row = adw::ActionRow::builder().title("Save logs").subtitle(LOGS_SUBTITLE).build();
     logs_row.add_suffix(&logs);
     group.add(&logs_row);

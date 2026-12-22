@@ -742,8 +742,7 @@ bool identity_known() {
 /// same symptom, which is a landing page. It reports the *field*, and whether an
 /// identity was known at the time; a username or a user id never reaches it.
 void trace_identity(const char* field) {
-    static const bool on = cordial_log_enabled(CORDIAL_LOG_TRACE, "identity");
-    if (!on) return;
+    if (!cordial_log_enabled(CORDIAL_LOG_TRACE, "identity")) return;
     cordial_logf(CORDIAL_LOG_TRACE, "identity", "identity asked: %s (%s)", field,
             identity_known() ? "signed in" : "nobody");
 }

@@ -13,16 +13,14 @@ use super::keyboard::KEYS_HELD;
 /// gesture, and on a machine with both a touchscreen and a mouse a shared
 /// target would bury exactly that.
 pub fn trace_touch() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| tracing::enabled!(target: "input::touch", tracing::Level::TRACE))
+    tracing::enabled!(target: "input::touch", tracing::Level::TRACE)
 }
 
 /// `CORDIAL_LOG=input::gamepad=trace`. Its own target rather than riding on
 /// `input::mouse`, because a pad at rest still emits a steady trickle of
 /// axis noise and mixing that into the mouse trace would bury it.
 pub fn trace_gamepad() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| tracing::enabled!(target: "input::gamepad", tracing::Level::TRACE))
+    tracing::enabled!(target: "input::gamepad", tracing::Level::TRACE)
 }
 
 /// Longest gap between two input pumps that is not worth a line.
@@ -114,13 +112,11 @@ pub(super) fn pump_phase_sentence(gap_ms: u64, gtk_ms: u64, total_ms: u64) -> St
 /// wanted once anyone read it. If hover events arrive and still do nothing, that
 /// inference is the first thing to doubt.
 pub fn trace_mouse() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| tracing::enabled!(target: "input::mouse", tracing::Level::TRACE))
+    tracing::enabled!(target: "input::mouse", tracing::Level::TRACE)
 }
 
 pub fn trace_wheel() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| tracing::enabled!(target: "input::wheel", tracing::Level::TRACE))
+    tracing::enabled!(target: "input::wheel", tracing::Level::TRACE)
 }
 
 /// `CORDIAL_LOG=input::text=trace`. Text entry is the one path where the
@@ -207,8 +203,7 @@ pub(super) fn no_pass_key() -> bool {
 }
 
 pub fn trace_text() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| tracing::enabled!(target: "input::text", tracing::Level::TRACE))
+    tracing::enabled!(target: "input::text", tracing::Level::TRACE)
 }
 
 /// `CORDIAL_LOG=input::keys=trace` -- one line for every key Cordial hands to the engine,
@@ -226,8 +221,7 @@ pub fn trace_text() -> bool {
 /// evdev code of a letter is the letter. See the troubleshooting page before
 /// attaching one to an issue.
 pub fn trace_keys() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| tracing::enabled!(target: "input::keys", tracing::Level::TRACE))
+    tracing::enabled!(target: "input::keys", tracing::Level::TRACE)
 }
 
 /// One `input::keys` line. Pure, so the format is tested rather than

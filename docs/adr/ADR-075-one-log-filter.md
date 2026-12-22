@@ -71,6 +71,14 @@ default log a step that is not mentioned did not fail. `CORDIAL_LOG=debug`
 brings the narration back. A changed switch is INFO, because a reader needs to
 know the run was not a default one.
 
+The filter can change while a program runs (`cordial_log::set_filter`): the
+development socket's `logfilter`, which the MCP offers as `cordial_log_filter`,
+and the report screen's "Record a detailed log", which gives the next client
+`debug` with the libraries at INFO and lasts until the launcher closes. No
+trace is part of it, because traces record input. `linker::*`, `param_reads`
+and `audio` traces decide at startup what to install, so only `CORDIAL_LOG`
+turns them on.
+
 The old names are removed, not aliased. A variable that is still set does
 nothing, and `cordial-run` says so once at startup, naming the filter that
 replaces it. The launcher does not repeat it: it hands its environment to the
