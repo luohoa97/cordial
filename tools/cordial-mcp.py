@@ -43,6 +43,7 @@ import json
 import os
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -102,11 +103,23 @@ class Cordial:
         return reply[3:].strip() if reply.startswith("ok") else reply
 
     def pid(self):
-        """The pid, from `info`, so the debugger tools need no separate search."""
-        for field in self.send("info").split():
-            if field.startswith("pid="):
-                return int(field.split("=", 1)[1])
-        raise RuntimeError("info did not report a pid")
+        """The client's pid as this process sees it, for the debugger tools.
+
+        Asked of the kernel rather than of `info`: a client in a PID namespace
+        reports its number in there, which out here is some other process, and
+        the debugger attached to that one instead.
+        """
+        path = self.find_socket()
+        if not path:
+            raise RuntimeError(f"no devctl socket found under {self.profile_root}")
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(10.0)
+            s.connect(path)
+            cred = s.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+        pid = struct.unpack("3i", cred)[0]
+        if not pid:
+            raise RuntimeError("the client is in a PID namespace that cannot be seen from here")
+        return pid
 
 
 # ------------------------------------------------------------------- gdb
