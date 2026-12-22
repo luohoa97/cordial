@@ -252,6 +252,77 @@ Vulkan and EGL drivers do not link them. The cost of leaving out
 `libwayland-client` is that a host without it, such as the bare `ubuntu:24.04`
 container measured above, can no longer start the AppImage.
 
+## The web view on Arch, and TLS (2026-12-21)
+
+The v0.36.2 AppImage on Arch had two faults. `WebKitNetworkProcess` was not
+found, because AppRun's whole wrap was gated on `/usr/libexec`, which Arch has
+not got, so it was skipped without a word. With the helpers in place, HTTPS
+failed: no GIO TLS module was bundled, and the bundled GIO looks for one in
+`/usr/lib/x86_64-linux-gnu/gio/modules`, which only Debian-family hosts have.
+
+A third fault hid the fix for Debian. AppRun bound `injected-bundle` inside the
+directory it had just bound from the AppDir, which did not contain one. In an
+extracted AppDir bwrap creates it. In a mounted image it cannot (`Can't create
+file .../injected-bundle: Read-only file system`, measured on the v0.36.2 image
+mounted with `--appimage-mount` under a simulated Debian layout), so the wrap
+was dropped. The measurements above used extracted AppDirs and missed it.
+
+What changed:
+
+- AppRun makes one tmpfs overlay, on the multiarch directory where there is one
+  and on `/usr/lib` where there is not. The loader goes behind an overlayfs on
+  Arch and Fedora. That was rejected earlier as having no gain; it now does.
+- The Fedora-path binds are gone. The bundled library names only the multiarch
+  path.
+- The injected bundle ships inside `usr/libexec/webkitgtk-6.0`.
+- The build compiles bubblewrap 0.13.1 from a pinned tarball. Ubuntu 24.04's is
+  0.9.0 and `--overlay-src` arrived in 0.11, so the bundled copy could not make
+  this namespace and a host without its own got no web windows.
+- `libgiognutls.so` ships in `usr/lib/gio/modules`, named by
+  `GIO_EXTRA_MODULES`. The proxy modules in the same package are left out, so
+  the desktop's proxy settings are still not read by the web view.
+
+Measured on Arch with the v0.36.2 AppDir, `cordial-shell` replaced by the
+bundled MiniBrowser, on `gtk4-broadwayd`. The page fetched
+`https://example.com/` and `https://expired.badssl.com/`. The module is Ubuntu
+24.04's own `libgiognutls.so`, and the AppDir was bound read-only. The first and
+last rows were run twice; the middle one once, by the same method:
+
+| | example.com | expired certificate |
+|---|---|---|
+| as shipped | no page, `WebKitNetworkProcess` not found | |
+| new AppRun, no module | fails | fails |
+| new AppRun, module | loads | refused |
+
+Asked directly, the bundled libgio gives `GTlsBackendGnutls` with that module
+and `GDummyTlsBackend` as shipped.
+
+With this host's bwrap hidden, and again with Ubuntu's 0.9.0 in its place, the
+bundled 0.9.0 left `WebKitNetworkProcess` not found. The bundled 0.13.1 loaded
+example.com and refused the expired certificate in both cases (one run each).
+
+Simulated Fedora and Debian layouts put the helpers and bundle at the multiarch
+path. `--doctor` gave the same report inside and outside the namespace on an
+RX 6800 XT. Not tried: an image built by the changed script, a real Fedora or
+Debian host, aarch64, Roblox's sign-in, and accelerated drawing.
+
+Still limited:
+
+- **Ubuntu 24.04 and newer probably still refuse the namespace** (`INFERRED`).
+  AppArmor restricts unprivileged user namespaces there by default, and a bwrap
+  inside an AppImage has no profile. WebKitGTK's own sandbox needs one too. The
+  warning points at the Flatpak rather than at turning the restriction off.
+- A host with something mounted under `/usr/lib` cannot be overlaid either
+  (measured with a tmpfs on `/usr/lib/modules`).
+- The bundled GnuTLS reads `/etc/ssl/certs/ca-certificates.crt`. Arch and
+  Debian have it. So does a fresh Fedora 44, but one upgraded from 42 or 43 can
+  lack it ([Red Hat bug 2461749](https://bugzilla.redhat.com/show_bug.cgi?id=2461749),
+  open when read). Verification then fails rather than being skipped.
+- `GIO_EXTRA_MODULES` reaches programs Cordial starts, as `LD_LIBRARY_PATH` and
+  `XDG_DATA_DIRS` already do. Nothing scrubs any of them.
+- Arch is now wrapped, so what Cordial starts there runs in a user namespace
+  with `no_new_privs`, as it already did on Fedora and Debian.
+
 ## What this does not do
 
 **It does not touch the `.deb` job's own base.** That job's comment currently

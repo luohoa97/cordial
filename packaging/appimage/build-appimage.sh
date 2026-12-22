@@ -14,52 +14,10 @@
 # symbol. All of those are bundled below by hand rather than by the bundler.
 # Making the baked-in paths *resolve* on a host that has never installed
 # WebKitGTK is AppRun's job, and it is a mount namespace rather than an
-# environment variable, because WebKitGTK 2.52 offers no environment variable
-# for them -- AppRun carries the measurement and the offsets.
+# environment variable, because WebKitGTK offers none for the helpers.
 #
-# This paragraph used to end "nobody has launched one yet". Somebody has, on
-# 2026-08-27: the shell starts and draws on Fedora 44 (Bluefin, GNOME,
-# Wayland), first-run window, profile row, Roblox button. The schema handling
-# below survived that; WEBKIT_EXEC_PATH did not.
-#
-# **And a user hit exactly that on 2026-09-02**, from an AppImage mounted at
-# /tmp/.mount_Cordia...: `Failed to spawn child process
-# "/usr/libexec/webkitgtk-6.0/WebKitNetworkProcess" (No such file or
-# directory)`. Installing WebKitGTK on their host did not help, and could not
-# have: only Fedora and its derivatives put the helpers under /usr/libexec.
-# Debian and Ubuntu ship them at /usr/lib/x86_64-linux-gnu/webkitgtk-6.0 and
-# Arch at /usr/lib/webkitgtk-6.0, so the package installs and the path the
-# bundled Fedora library asks for is still empty.
-#
-# AppRun now makes those paths exist in a mount namespace of its own, and this
-# script bundles what goes in them. Measured on 2026-09-02 against an AppImage
-# built from this recipe, on a host standing in for one that has never
-# installed WebKitGTK -- /usr/libexec an empty tmpfs, /usr/bin a copy of itself
-# with bwrap and xdg-dbus-proxy removed: with the wrap, WebKitNetworkProcess
-# and WebKitWebProcess both ran out of the image, loaded the image's own
-# libwebkitgtk and injected bundle, the sandbox engaged on the planted bwrap,
-# and a page finished loading; with CORDIAL_APPIMAGE_NO_WRAP=1, the same image
-# on the same host produced the reported error verbatim. AppRun carries the
-# full reading.
-#
-# Two caveats on that. The binaries inside the tested image came from the
-# installed cordial rpm rather than from the cargo build below, because the
-# machine it was measured on has no webkitgtk6.0-devel and cannot compile the
-# webview feature; and the probe was a WebKitWebView, not cordial-shell's own
-# sign-in view. That whole measurement was taken against a Fedora-built
-# libwebkitgtk-6.0.so, which is no longer what this script bundles -- see the
-# note beside the layout section below and in AppRun for what changed and
-# what is now unverified because of it.
-#
-# **Built inside ubuntu:24.04, not Fedora, since ADR-032.** The base moved
-# because the declared glibc floor is 2.39 and Fedora 44 is 2.43: eighteen
-# bundled libraries came out needing a glibc no host older than Fedora 44
-# had, which is what made v0.13.2's AppImage fail almost everywhere. Fedora
-# was the base in the first place only because gtk4 was pinned at the `v4_20`
-# Cargo feature; the code needs 4.12, and Ubuntu 24.04 carries 4.14.5 and
-# libadwaita 1.5.0 -- see ADR-032 for why 22.04 (GTK 4.6) does not clear that
-# bar either. The rest of this comment describes a Fedora 44 build and is
-# kept for its reasoning, not as a description of what runs today.
+# Built inside ubuntu:24.04 so that the bundled libraries stay at or below the
+# glibc 2.39 floor; ADR-032 records why, and what has been measured.
 #
 # Usage:
 #     packaging/appimage/build-appimage.sh [--outdir DIR]
@@ -176,6 +134,14 @@ fetch_pinned \
     "$runtime_sha256" \
     "$tools_dir/runtime-${appimage_arch}"
 
+# Ubuntu 24.04's bwrap is 0.9.0, which has no --overlay-src, so AppRun could not
+# make its namespace on a host with no bwrap of its own (ADR-032).
+bwrap_version=0.13.1
+fetch_pinned \
+    "https://github.com/containers/bubblewrap/releases/download/v${bwrap_version}/bubblewrap-${bwrap_version}.tar.xz" \
+    0e85c8702248b8dd64144f594147553650cdd0e4c951690345faace79c217c4d \
+    "$tools_dir/bubblewrap-${bwrap_version}.tar.xz"
+
 # Both tools are themselves AppImages, and this normally needs FUSE to mount.
 # A container has none, so this extracts and runs instead -- the same
 # variable mocktail's own packages.yml sets around the equivalent step.
@@ -224,6 +190,19 @@ export CORDIAL_GIT_SHA="$CORDIAL_SHORTHASH"
 # webview::open silently and the binary carries no WebKitGTK, with no error
 # anywhere in the build. `cordial-runtime/vr` is Play in VR (ADR-053), and
 # why the build needs Boost's headers.
+bwrap_src="$tools_dir/bubblewrap-${bwrap_version}"
+rm -rf "$bwrap_src"
+tar -xf "$bwrap_src.tar.xz" -C "$tools_dir"
+meson setup "$bwrap_src/build" "$bwrap_src" --buildtype=release \
+    -Dselinux=disabled -Dman=disabled -Dtests=false \
+    -Dbash_completion=disabled -Dzsh_completion=disabled
+meson compile -C "$bwrap_src/build"
+bwrap_bin="$bwrap_src/build/bwrap"
+"$bwrap_bin" --help | grep -- --overlay-src >/dev/null || {
+    echo "error: the bwrap just built has no --overlay-src, which AppRun needs" >&2
+    exit 1
+}
+
 cargo build --release --locked \
     --features cordial-shell/webview,cordial-runtime/webview,cordial-runtime/vr
 
@@ -380,9 +359,8 @@ else
     exit 1
 fi
 
-# The injected bundle: a .so the WebProcess dlopens, from a second absolute
-# path baked into libwebkitgtk-6.0.so (/usr/lib64/webkitgtk-6.0/injected-bundle
-# on Fedora, /usr/lib/x86_64-linux-gnu/webkitgtk-6.0/injected-bundle on Debian).
+# The injected bundle: a .so the WebProcess dlopens, from a path baked into
+# libwebkitgtk-6.0.so (inside the libexec directory on Debian).
 # --library rather than --executable because it is dlopened, not exec'd, and
 # linuxdeploy's walk still needs to see it or its own dependencies go
 # unbundled.
@@ -406,16 +384,15 @@ fi
 # AppImage is for. Passed as --executable so their own DT_NEEDED entries
 # (libcap, libselinux) are bundled -- a planted binary that cannot start is
 # the same gap one level down.
-for tool in bwrap xdg-dbus-proxy; do
-    tool_path=$(command -v "$tool" 2>/dev/null || true)
-    if [ -z "$tool_path" ]; then
-        echo "error: $tool is not installed" >&2
-        echo "  WebKitGTK execs it by absolute path for its own sandbox, and the" >&2
-        echo "  AppImage would carry no copy to plant on a host that lacks one" >&2
-        exit 1
-    fi
-    deploy_args+=(--executable "$tool_path")
-done
+# bwrap is the one built above, because AppRun runs it too.
+proxy_bin=$(command -v xdg-dbus-proxy 2>/dev/null || true)
+if [ -z "$proxy_bin" ]; then
+    echo "error: xdg-dbus-proxy is not installed" >&2
+    echo "  WebKitGTK execs it by absolute path for its own sandbox, and the" >&2
+    echo "  AppImage would carry no copy to plant on a host that lacks one" >&2
+    exit 1
+fi
+deploy_args+=(--executable "$bwrap_bin" --executable "$proxy_bin")
 
 "$tools_dir/linuxdeploy-${appimage_arch}.AppImage" \
     --appdir "$appdir" \
@@ -425,54 +402,26 @@ done
 
 echo "==> laying out what WebKitGTK reaches by absolute path"
 # linuxdeploy was just given each helper as an --executable so their own
-# library dependencies land in usr/lib, but linuxdeploy places binaries named
-# as --executable next to usr/bin, not back where WebKitGTK's ProcessLauncher
-# expects to find them. The layout below is not decoration: AppRun binds each
-# of these directories over the path baked into libwebkitgtk-6.0.so, in a
-# mount namespace of its own, and it binds them *by these names*. Change one
-# here and change it there.
-#
-#   usr/libexec/webkitgtk-6.0          -> /usr/libexec/webkitgtk-6.0
-#   usr/lib/webkitgtk-6.0/injected-bundle
-#                                      -> /usr/lib64/webkitgtk-6.0, or, where
-#                                         that cannot be bound, reached by
-#                                         WEBKIT_INJECTED_BUNDLE_PATH
-#   usr/bin/bwrap, usr/bin/xdg-dbus-proxy
-#                                      -> /usr/bin/..., planted only on a host
-#                                         that has none
-#
-# The environment variable that would have made all of this unnecessary,
-# WEBKIT_EXEC_PATH, does not exist in the shipped library at all -- zero
-# occurrences against thirty-odd other WEBKIT_* names -- and exporting it
-# anyway, measured 2026-08-27, left MiniBrowser spawning the *host's*
-# WebKitWebProcess. AppRun carries the full measurement and the byte offsets
-# of each baked-in path.
-#
-# **That measurement was of a Fedora-built libwebkitgtk-6.0.so, and this
-# script no longer bundles one.** Since ADR-032, `webkit_libexec` above
-# resolves to `/usr/lib/x86_64-linux-gnu/webkitgtk-6.0` -- confirmed with
-# `grep -abo` against Ubuntu 24.04's own library, 2026-09-13 -- which is a
-# single directory serving both the helper processes and the injected
-# bundle, not Fedora's split `/usr/libexec/webkitgtk-6.0` plus
-# `/usr/lib64/webkitgtk-6.0`. AppRun now binds that merged path too, added
-# and re-measured with a live Wayland display the same day: with only the
-# Fedora binds, MiniBrowser out of the extracted AppImage failed outright
-# with WebKitNetworkProcess not found; with the merged bind added, that
-# spawn succeeds. See AppRun for the full measurement and what is still
-# unverified.
+# library dependencies land in usr/lib, but it places them next to usr/bin, not
+# where WebKitGTK's ProcessLauncher looks. AppRun binds usr/libexec/webkitgtk-6.0
+# over the path baked into libwebkitgtk-6.0.so, so the injected bundle goes
+# inside it, as in Ubuntu's own package. It has to be inside already: a mounted
+# AppImage is read-only, so bwrap cannot create a mount point for it there.
 install -d "$appdir/usr/libexec/webkitgtk-6.0"
 find "$webkit_libexec" -maxdepth 1 -type f -executable -exec \
     install -m755 {} "$appdir/usr/libexec/webkitgtk-6.0/" \;
-install -d "$appdir/usr/lib/webkitgtk-6.0/injected-bundle"
+install -d "$appdir/usr/libexec/webkitgtk-6.0/injected-bundle"
 find "$webkit_bundle" -maxdepth 1 -name '*.so' -exec \
-    install -m755 {} "$appdir/usr/lib/webkitgtk-6.0/injected-bundle/" \;
+    install -m755 {} "$appdir/usr/libexec/webkitgtk-6.0/injected-bundle/" \;
 # linuxdeploy puts --executable binaries in usr/bin already, but say so
 # explicitly rather than depending on that: AppRun tests for these two paths
 # by name and silently skips planting them if they are absent, which is
 # exactly the kind of quiet gap this file exists to avoid.
-for tool in bwrap xdg-dbus-proxy; do
-    [ -x "$appdir/usr/bin/$tool" ] || install -m755 "$(command -v "$tool")" "$appdir/usr/bin/$tool"
+for tool in "$bwrap_bin" "$proxy_bin"; do
+    [ -x "$appdir/usr/bin/${tool##*/}" ] || install -m755 "$tool" "$appdir/usr/bin/"
 done
+# linuxdeploy copies licences for distribution packages only.
+install -Dm644 "$bwrap_src/COPYING" "$appdir/usr/share/doc/bubblewrap/copyright"
 # WebKitGTK also reads its own injected bundle and sandbox profile from
 # beside the libexec directory in some layouts; copied best-effort rather
 # than gated on, since an absent one is a narrower loss (likely the GPU
@@ -482,6 +431,20 @@ if [ -n "$webkit_share" ] && [ -d "$webkit_share" ]; then
     install -d "$appdir/usr/share/webkitgtk-6.0"
     cp -a "$webkit_share/." "$appdir/usr/share/webkitgtk-6.0/"
 fi
+
+# glib-networking's TLS backend, without which every HTTPS load in the web view
+# fails with "TLS support is not available". GIO dlopens it from a directory,
+# so linuxdeploy never sees it; the closure pass below picks up what it needs.
+# AppRun points GIO_EXTRA_MODULES here. It verifies against the build base's
+# trust path, /etc/ssl/certs/ca-certificates.crt, on the user's machine too.
+tls_module="$(pkg-config --variable=giomoduledir gio-2.0)/libgiognutls.so"
+if [ ! -f "$tls_module" ]; then
+    echo "error: $tls_module is missing; install glib-networking" >&2
+    echo "  the AppImage's web view would have no HTTPS" >&2
+    exit 1
+fi
+install -Dm755 "$tls_module" "$appdir/usr/lib/gio/modules/libgiognutls.so"
+patchelf --set-rpath '$ORIGIN/../..' "$appdir/usr/lib/gio/modules/libgiognutls.so"
 
 echo "==> completing the dependency closure linuxdeploy's excludelist dropped"
 # linuxdeploy carries its own fixed list of libraries it assumes every host
@@ -670,19 +633,5 @@ chmod +x "$outfile"
 ls -lh "$outfile"
 echo "built: $outfile"
 echo
-echo "The shell starts and draws: launched on Fedora 44 (Bluefin, GNOME,"
-echo "Wayland) on 2026-08-27, first-run window titled with CORDIAL_DESCRIBE,"
-echo "profile row and Roblox button, as a wl_surface with the right app id."
-echo "That run was against a Fedora-built AppImage, before ADR-032 moved the"
-echo "base to ubuntu:24.04; not yet repeated against this one."
-echo
-echo "The web view's mount-namespace trick (AppRun binding WebKitGTK's helper"
-echo "processes, injected bundle, bwrap and xdg-dbus-proxy over the absolute"
-echo "paths baked into libwebkitgtk-6.0.so) was measured 2026-09-02 against a"
-echo "Fedora-built copy of that library, whose baked-in path was"
-echo "/usr/libexec/webkitgtk-6.0. Ubuntu 24.04's build of the same library"
-echo "bakes in /usr/lib/x86_64-linux-gnu/webkitgtk-6.0 instead, and AppRun now"
-echo "binds that path too, re-measured 2026-09-13 with a live Wayland display:"
-echo "WebKitNetworkProcess, which failed to spawn at all with only the Fedora"
-echo "binds, now starts. Treat the web view as UNVERIFIED on this AppImage:"
-echo "no page has been seen drawn."
+echo "The web view needs a host that allows unprivileged user namespaces; see"
+echo "ADR-032 for what has been measured."
