@@ -50,9 +50,8 @@ control is `--client-env CORDIAL_X11_EDITOR=off`, which must fail every
 visibility assertion and none of the readback ones.
 
 `--visibility` is the one case here that asks whether typed text can be *seen*:
-it photographs the compositor's output (grim under sway, ScreenShot2 under KWin
-— the only instrument that sees a GTK widget) and compares the editor's
-rectangle with and without the text.
+it photographs the compositor's output (the only instrument that sees
+a GTK widget) and compares the editor's rectangle with and without the text.
 Its controls are `--client-env CORDIAL_VISIBILITY_ANCHOR=off` (fullscreen and
 tiled-after must fail, ADR-056) and, with `--gles`, `VK_ICD_FILENAMES=/nonexistent
 GSK_RENDERER=ngl` (every case must fail, ADR-047). Set `CORDIAL_E2E_XDG_ROOT` to
@@ -64,10 +63,10 @@ import argparse, json, os, re, shutil, socket, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
-from headless_compositor import Execution, Unsupported, start  # noqa: E402
+from headless_compositor import Execution, start  # noqa: E402
 
 HOLDERS = os.environ.get("CORDIAL_HOLDER_BIN", "/tmp/cordial-wl-holders")
-BOX = "cordial"                       # fallback when no session has started yet
+BOX = "cordial"                       # the distrobox the X11 mode runs in
 OUT = os.environ.get("CORDIAL_E2E_OUT", "/tmp/cordial-text-e2e")
 COMP = None                           # the running Session, once main() starts one
 
@@ -124,17 +123,9 @@ class Devctl:
 class Holder:
     """A persistent virtual input device, driven a line at a time."""
 
-    def __init__(self, binary, display, args=()):
-        if COMP is not None:
-            self.p = COMP.popen([binary] + list(args), stdin=subprocess.PIPE,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                text=True)
-        else:
-            self.p = subprocess.Popen(
-                ["distrobox", "enter", BOX, "--", "bash", "-lc",
-                 f"export WAYLAND_DISPLAY={display}; exec {binary} {' '.join(args)}"],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE, text=True)
+    def __init__(self, binary, args=()):
+        self.p = COMP.popen([binary] + list(args), stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         # The holder prints "ready" once the device exists. Waiting for it is
         # the difference between a keyboard the seat has and one it is about
         # to have; every key sent before it is silently dropped.
@@ -191,16 +182,11 @@ class Case:
 
 
 def start_compositor(width, height, backend=None, direct=False):
-    """Start a compositor with everything this file's window checks need.
+    """A compositor with everything this file's window checks need.
 
-    This harness asks for the five capabilities it actually uses: a window
-    model, a composited screenshot, output resize, and the virtual keyboard and
-    pointer. KWin has the first two but no wlroots virtual-input globals and no
-    output-mode change after start, so the capability list selects sway rather
-    than silently running half of itself. KWin is still a working headless
-    backend for the launch-only harnesses (`frame-pacing-check.py`,
-    `startup-freeze-survey.sh`) and for the screenshot-only
-    `text-entry-check.sh`.
+    KWin has the window model and the screenshot, but no wlroots virtual-input
+    globals and no output-mode change after start, so asking for all of them
+    selects sway rather than silently running half of this.
     """
     global COMP
     os.makedirs(OUT, exist_ok=True)
@@ -309,28 +295,22 @@ def main():
         if args.scale:
             os.environ["CORDIAL_E2E_SWAY_EXTRA"] = (
                 os.environ.get("CORDIAL_E2E_SWAY_EXTRA", "") + f"\noutput HEADLESS-1 scale {args.scale}")
-        try:
-            comp = start_compositor(args.width, args.height, args.backend, args.direct)
-        except (Unsupported, SystemExit) as exc:
-            chosen = args.backend or "the available backends"
-            sys.exit(f"FAIL: this harness needs a window tree, a screenshot, output "
-                     f"resize and wlroots virtual input, which {chosen} do not "
-                     f"provide ({exc})")
+        comp = start_compositor(args.width, args.height, args.backend, args.direct)
         display = comp.wayland_display
         print(f"== nested {comp.backend.name} on {display}, {args.width}x{args.height}")
 
         # Both devices before the client, so the seat advertises a keyboard and
         # a pointer at the moment Cordial reads its capabilities. This is the
         # whole reason the double-insert guard has never been exercised.
-        kbd = Holder(f"{HOLDERS}/wl-keyboard-holder", display)
-        ptr = Holder(f"{HOLDERS}/wl-pointer-holder", display, [str(args.width), str(args.height)])
-        caps = COMP.seat_capabilities()
+        kbd = Holder(f"{HOLDERS}/wl-keyboard-holder")
+        ptr = Holder(f"{HOLDERS}/wl-pointer-holder", [str(args.width), str(args.height)])
+        caps = comp.seat_capabilities()
         print(f"== seat: {caps}")
-        if caps["capabilities"] & 3 != 3 or not caps["keyboards"] or not caps["pointers"]:
+        if caps & 3 != 3:
             sys.exit("FAIL: the seat does not advertise both a keyboard and a pointer; "
                      "every reading below would be taken with Cordial's key path switched off")
 
-        env = comp.host_env({
+        env = comp.env({
             "GDK_BACKEND": "wayland",
             "CORDIAL_DEV_CONTROL": "1",
             "CORDIAL_LOG": "info,engine=debug,input::text=trace",
@@ -1120,11 +1100,6 @@ FAKE_INK = (0xd5, 0xd5, 0xdd)
 VIS_INK_MIN = 8
 
 
-def window_origin(pid):
-    """Where the client's surface starts on the output, in logical pixels."""
-    return COMP.window_origin(pid)
-
-
 VIS_TEXT = "MMMMMMMMMMMM"
 # A twelve-character run of capital Ms at the synthetic box's 16 px is several
 # hundred strokes of ink; the caret alone is a column of about twenty. The floor
@@ -1143,7 +1118,7 @@ def visibility_case(case, label, dev, kbd, pid, display, multiline=False):
     # engine's space is the canvas's, which at output scale 2 is 640 wide: the
     # first scale-2 run put a box at x=300 w=400 and read the fallback bar's
     # behaviour as a finding.
-    org = window_origin(pid)
+    org = COMP.window_origin(pid)
     ext = re.search(r"extent=(\d+)x(\d+)", dev.send("info"))
     cw, ch = int(ext.group(1)), int(ext.group(2))
     if cw == 0 or ch == 0:
@@ -1168,7 +1143,7 @@ def visibility_case(case, label, dev, kbd, pid, display, multiline=False):
                dev.textbox().get("placed"), "engine")
     kbd.cmd("key ctrl+a"); kbd.cmd("key BackSpace")
     time.sleep(0.8)
-    origin = window_origin(pid)
+    origin = COMP.window_origin(pid)
     if origin is None:
         case.check(f"[{label}] the client's window was found in the compositor's window list", False, True)
         return
@@ -1220,12 +1195,7 @@ def visibility_case(case, label, dev, kbd, pid, display, multiline=False):
 
 
 def client_window(pid):
-    """The client's window, or the only window on the output."""
-    win = COMP.window(pid=pid)
-    if win is None:
-        windows = COMP.windows()
-        if len(windows) == 1:
-            win = windows[0]
+    win = COMP.window(pid)
     if win is None:
         sys.exit("FAIL: could not find the client's window to change its mode")
     return win

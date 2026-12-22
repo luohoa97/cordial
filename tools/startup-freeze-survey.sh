@@ -44,11 +44,10 @@
 # input prevents a freeze when nothing freezes.
 #
 # **The compositor is no longer fixed to sway.** `COMPOSITOR=kwin` uses KWin's
-# virtual backend, `HEADLESS_DIRECT=1` runs it on this host instead of in the
-# distrobox, and the default is the first backend able to launch. `NOFOCUS=1`
-# keeps its meaning on both: sway with a `no_focus` rule, KWin with a focus
-# holder and focus-stealing prevention. See
-# `docs/analysis/headless-compositors.md`.
+# virtual backend and `HEADLESS_DIRECT=1` runs it on this host instead of in the
+# distrobox. The default is still sway wherever it is installed, because every
+# rate recorded above was measured on it. `NOFOCUS=1` keeps its meaning on both,
+# as a rule on the client's app id. See ADR-077.
 #
 # The nudge instrument was live this time, which is the part worth keeping. The
 # previous NUDGE arm was a silent no-op: the virtual pointer holder was started
@@ -157,15 +156,14 @@ printf '{\n  "fullscreen": false,\n  "maximised": false,\n  "width": null,\n  "h
   > "$HOME/.local/share/cordial/profiles/$PROFILE/game-window.json"
 
 # The compositor is chosen by the harness, not baked into this script. It is
-# still headless — `--virtual` under KWin, `WLR_BACKENDS=headless` under sway,
-# or the backend's own headless flag — and its socket is under a private
-# `XDG_RUNTIME_DIR` under `$OUT`, so nothing appears on the developer's session.
+# still headless -- `--virtual` under KWin, `WLR_BACKENDS=headless` under sway
+# -- and its socket is under a private `XDG_RUNTIME_DIR`, so nothing appears on
+# the developer's session.
 #
 # `NOFOCUS=1` keeps the client's window from ever taking keyboard focus, which
 # is the user's own report: press Launch, do not click the new window, and it
-# freezes. Sway does that with a `no_focus` rule; KWin uses a focus-holder
-# window plus its focus-stealing-prevention setting. Both are implemented in
-# `tools/headless_compositor.py` so the arm means the same thing on either.
+# freezes. `tools/headless_compositor.py` does that with a window rule on
+# either compositor, so the arm means the same thing on both.
 COMPOSITOR_ARGS=()
 [ -n "${COMPOSITOR:-}" ] && COMPOSITOR_ARGS+=(--backend "$COMPOSITOR")
 [ "${HEADLESS_DIRECT:-0}" = "1" ] && COMPOSITOR_ARGS+=(--direct)
@@ -180,9 +178,9 @@ if ! python3 "$ROOT/tools/headless_compositor.py" \
   printf '%s\tNO-COMPOSITOR\t-\t-\t-\t-\t-\n' "$RUN"
   exit 1
 fi
-eval "$(python3 "$ROOT/tools/headless_compositor.py" env --state "$STATE")"
-DISP="$WAYLAND_DISPLAY"
-[ -n "$DISP" ] || { printf '%s\tNO-COMPOSITOR\t-\t-\t-\t-\t-\n' "$RUN"; exit 1; }
+# Handed to the client alone and never exported: a `distrobox enter` that
+# inherits a private `XDG_RUNTIME_DIR` cannot find its container.
+mapfile -t COMP_ENV < <(python3 "$ROOT/tools/headless_compositor.py" env --state "$STATE")
 trap 'python3 "$ROOT/tools/headless_compositor.py" stop --state "$STATE" >/dev/null 2>&1 || true' EXIT
 
 # GDK_BACKEND=wayland explicitly: the container exports x11, and a GTK window
@@ -254,7 +252,7 @@ for line in sys.stdin:
 ' < "$STDOUT_FIFO" > "$LOG" &
 STAMPER=$!
 
-env WAYLAND_DISPLAY=$DISP GDK_BACKEND=wayland CORDIAL_DEV_CONTROL=1 \
+env -u DISPLAY "${COMP_ENV[@]}" GDK_BACKEND=wayland CORDIAL_DEV_CONTROL=1 \
   ${CORDIAL_POLL_COALESCE_US:+CORDIAL_POLL_COALESCE_US=$CORDIAL_POLL_COALESCE_US} \
   ${CORDIAL_BRIDGE_DELAY_MS:+CORDIAL_BRIDGE_DELAY_MS=$CORDIAL_BRIDGE_DELAY_MS} \
   ${CORDIAL_REPORT_FOCUS:+CORDIAL_REPORT_FOCUS=$CORDIAL_REPORT_FOCUS} \

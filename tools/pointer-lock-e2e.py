@@ -60,7 +60,7 @@ import argparse, os, re, socket, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
-from headless_compositor import Execution, Unsupported, start  # noqa: E402
+from headless_compositor import Execution, start  # noqa: E402
 
 HOLDERS = os.environ.get("CORDIAL_HOLDER_BIN", "/tmp/cordial-wl-holders")
 OUT = os.environ.get("CORDIAL_LOCK_E2E_OUT", "/tmp/cordial-lock-e2e")
@@ -195,28 +195,22 @@ def main():
     comp = client = kbd = ptr = None
     log_path = os.path.join(OUT, "client.log")
     try:
-        try:
-            comp = start(args.width, args.height, out_dir=OUT, backend=args.backend,
-                         execution=Execution.from_env(direct=args.direct),
-                         required=("launch", "virtual_input"))
-        except (Unsupported, SystemExit) as exc:
-            sys.exit(f"FAIL: this test needs a compositor with wlroots virtual "
-                     f"input, which {args.backend or 'the available backends'} do "
-                     f"not provide ({exc})")
+        comp = start(args.width, args.height, out_dir=OUT, backend=args.backend,
+                     execution=Execution.from_env(direct=args.direct),
+                     required=("launch", "virtual_input"))
         display = comp.wayland_display
         print(f"== nested {comp.backend.name} on {display}, {args.width}x{args.height}")
         kbd = Holder(comp, f"{HOLDERS}/wl-keyboard-holder")
         ptr = Holder(comp, f"{HOLDERS}/wl-pointer-holder",
                      [str(args.width), str(args.height)])
         caps = comp.seat_capabilities()
-        print(f"== seat: {caps}")
-        if caps["capabilities"] & 3 != 3 or not caps["keyboards"] or not caps["pointers"]:
-            sys.exit("FAIL: the seat has no devices; every reading below would be "
+        if caps & 3 != 3:
+            sys.exit("FAIL: the seat lacks a keyboard or a pointer; every reading below would be "
                      "taken with Cordial's own input paths switched off")
 
-        env = comp.host_env({"GDK_BACKEND": "wayland",
-                             "CORDIAL_DEV_CONTROL": "1",
-                             "CORDIAL_LOG": "info,engine=debug,input::mouse=trace"})
+        env = comp.env({"GDK_BACKEND": "wayland",
+                        "CORDIAL_DEV_CONTROL": "1",
+                        "CORDIAL_LOG": "info,engine=debug,input::mouse=trace"})
         log = open(log_path, "w")
         client = subprocess.Popen(
             [binary, "--lib-dir", lib, "--apk", apk, "--host-libc",

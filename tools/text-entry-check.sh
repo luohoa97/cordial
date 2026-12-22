@@ -37,8 +37,8 @@
 #
 # Usage:  tools/text-entry-check.sh [profile] [text]
 # Needs:  a signed-in profile, a headless compositor this runner can start,
-#         and a build. `CORDIAL_HEADLESS_COMPOSITOR=kwin` uses KWin's virtual
-#         backend; sway is the default where it is installed.
+#         and a build. sway is used where it is installed and KWin where it
+#         is not; CORDIAL_HEADLESS_COMPOSITOR=kwin asks for KWin.
 
 set -uo pipefail
 
@@ -76,11 +76,9 @@ echo "== text entry check: profile=$PROFILE typing=$TYPED"
 reap
 : > "$LOG"
 
-python3 "$ROOT/tools/headless_compositor.py" stop --state "$STATE" >/dev/null 2>&1 || true
 python3 "$ROOT/tools/headless_compositor.py" start --state "$STATE" \
   --out-dir "$COMP" --width 1280 --height 800 --require screenshot >/dev/null ||
   fail "could not start a headless compositor with screenshot support"
-eval "$(python3 "$ROOT/tools/headless_compositor.py" env --state "$STATE")"
 trap 'python3 "$ROOT/tools/headless_compositor.py" stop --state "$STATE" >/dev/null 2>&1 || true' EXIT
 
 nohup env CORDIAL_DEV_CONTROL=1 CORDIAL_LOG='info,engine=debug,input::text=trace' CORDIAL_INSTR=1 \

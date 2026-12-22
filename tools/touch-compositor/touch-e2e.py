@@ -31,7 +31,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
-from headless_compositor import Execution, Unsupported, start  # noqa: E402
+from headless_compositor import Execution, start  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROXY = os.path.join(HERE, "wl-touch-proxy.py")
@@ -109,16 +109,11 @@ def main():
             os.symlink(f"{src}/{f}", f"{build}/{f}")
 
     # ---- the real compositor
-    comp = proxy = None
-    try:
-        comp = start(W, H, out_dir=root, backend=a.backend,
-                     execution=Execution.from_env(direct=a.direct),
-                     required=("launch", "virtual_input"))
-    except (Unsupported, SystemExit) as exc:
-        sys.exit(f"FAIL: this test needs wlroots virtual input, which "
-                 f"{a.backend or 'the available backends'} do not provide ({exc})")
+    comp = start(W, H, out_dir=root, backend=a.backend,
+                 execution=Execution.from_env(direct=a.direct),
+                 required=("launch", "virtual_input"))
     upstream = comp.wayland_display
-    print(f"== {comp.backend.name} {upstream} {W}x{H} pid {comp.pid}", flush=True)
+    print(f"== {comp.backend.name} {upstream} {W}x{H}", flush=True)
 
     # A seat with no keyboard or pointer makes Cordial skip binding them, which
     # would leave the pointer half of this test measuring nothing.
@@ -137,7 +132,7 @@ def main():
     listen, control = f"cordial-touch-{os.getpid()}", f"{root}/control.sock"
     proxy = subprocess.Popen(
         [sys.executable, PROXY, "serve", "--upstream", upstream, "--listen", listen, "--control", control, "--trace-cursor"],
-        env=comp.host_env({"WAYLAND_DISPLAY": upstream}),
+        env=comp.env({"WAYLAND_DISPLAY": upstream}),
         stdout=open(f"{root}/proxy.log", "w"), stderr=subprocess.STDOUT)
     t = time.time() + 10
     while time.time() < t and not os.path.exists(control):
@@ -146,10 +141,10 @@ def main():
     def ctl(*words):
         return sh([sys.executable, PROXY, "send", control, *map(str, words)]).stdout.strip()
 
-    env = comp.host_env({"WAYLAND_DISPLAY": listen, "GDK_BACKEND": "wayland",
-                         "CORDIAL_DEV_CONTROL": "1",
-                         "CORDIAL_LOG": "info,engine=debug,input::touch=trace,input::mouse=trace",
-                         "XDG_DATA_HOME": root + "/data"})
+    env = comp.env({"WAYLAND_DISPLAY": listen, "GDK_BACKEND": "wayland",
+                    "CORDIAL_DEV_CONTROL": "1",
+                    "CORDIAL_LOG": "info,engine=debug,input::touch=trace,input::mouse=trace",
+                    "XDG_DATA_HOME": root + "/data"})
     for kv in a.env:
         k, _, v = kv.partition("=")
         env[k] = v
@@ -257,10 +252,8 @@ def main():
                 client.wait(timeout=15)
             except Exception:
                 client.kill()
-        if proxy:
-            proxy.terminate()
-        if comp:
-            comp.stop()
+        proxy.terminate()
+        comp.stop()
 
     print()
     if failures:

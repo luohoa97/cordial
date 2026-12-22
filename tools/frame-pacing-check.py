@@ -62,11 +62,10 @@ def main():
     time.sleep(3)
 
     comp = start(1280, 800, out_dir=out, backend=args.backend,
-                 execution=Execution.from_env(direct=args.direct),
-                 required=("launch",))
+                 execution=Execution.from_env(direct=args.direct))
     client = None
     try:
-        env = comp.host_env({"GDK_BACKEND": "wayland", "CORDIAL_DEV_CONTROL": "1"})
+        env = comp.env({"GDK_BACKEND": "wayland", "CORDIAL_DEV_CONTROL": "1"})
         apk = os.path.expanduser("~/.var/app/org.vinegarhq.Sober/data/sober/packages/"
                                  "x86_64/com.roblox.client/base.apk")
         client = subprocess.Popen(

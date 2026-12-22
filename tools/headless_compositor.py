@@ -8,32 +8,16 @@ so a result taken under one compositor could not be repeated under another
 without rewriting the harness first. This module is the one place that knows
 how to start one.
 
-**Why the choice belongs to the harness and not to this file.** Sway is still
-the only compositor here that can hold a virtual keyboard and pointer
+**Why the choice belongs to the harness and not to this file.** Sway is the
+only compositor here that can hold a virtual keyboard and pointer
 (`zwp_virtual_keyboard_v1`, `zwlr_virtual_pointer_v1`), so the input tests need
 it. KWin has no such globals, but it does have `--virtual`, a screen-shot API
 and a scriptable window list. A harness says what it needs; this module picks a
 compositor that can provide it, or says in one line which capability is
 missing. It never silently runs a weaker experiment.
 
-**What was measured, on 2026-11-09, with `kwin_wayland` 6.8.2 on a KDE
-Wayland session:**
-
-- `kwin_wayland --virtual --socket ... --width 1280 --height 800` starts with
-  no window on the developer's session and creates its own socket under a
-  private `XDG_RUNTIME_DIR`. `alacritty` connected, mapped and was listed.
-- A KWin script loaded through `org.kde.kwin.Scripting.loadScript` can read
-  `workspace.windowList()` and write `frameGeometry`, `fullScreen` and the
-  active window. The first two are asynchronous: a script reads the old value
-  immediately after writing, so the driver polls until the change appears.
-- `org.kde.KWin.ScreenShot2.CaptureWorkspace` writes a raw RGBX8888 image
-  (1280x800, stride 5120, format 16) down a pipe. The call deadlocks if the
-  caller waits for its reply before reading the pipe; a reader thread is part
-  of the implementation, not an optimisation.
-- The older `mutter --headless` path still dies when the engine presents
-  (`examples/pointer_capture_probe.rs`), so Mutter is offered as a launch
-  backend and not advertised as an equivalent. See
-  `docs/analysis/headless-compositors.md`.
+The decision, the measurements and what each harness asks for are in
+`docs/adr/ADR-077-headless-harnesses-ask-for-capabilities-not-a-compositor.md`.
 
 Usage from Python:
 
@@ -47,10 +31,16 @@ Usage from a shell harness:
 
     python3 tools/headless_compositor.py start --state /tmp/run/comp.json \
         --width 1280 --height 800 --out-dir /tmp/run --no-focus
-    eval "$(python3 tools/headless_compositor.py env --state /tmp/run/comp.json)"
+    mapfile -t COMP_ENV < <(python3 tools/headless_compositor.py env \
+        --state /tmp/run/comp.json)
+    env -u DISPLAY "${COMP_ENV[@]}" target/release/cordial-run ...
     python3 tools/headless_compositor.py exec --state /tmp/run/comp.json -- \
         /tmp/cordial-wl-holders/wl-pointer-holder 1280 800
     python3 tools/headless_compositor.py stop --state /tmp/run/comp.json
+
+**Never export those variables for a whole script.** Rootless podman keeps its
+own state under `XDG_RUNTIME_DIR`, so a `distrobox enter` that inherits the
+private one is looking for a container that is not there.
 """
 
 from __future__ import annotations
@@ -58,12 +48,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import shlex
 import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import zlib
@@ -73,19 +63,20 @@ from typing import Iterable, Sequence
 # Capabilities a harness can ask for. A backend advertises what it has actually
 # been made to do here; "launch" is not enough to run an input test.
 LAUNCH = "launch"
-IPC = "ipc"                      # list windows and move/focus/fullscreen them
+IPC = "ipc"                      # list windows and move/fullscreen them
 SCREENSHOT = "screenshot"        # photograph the composited output
 VIRTUAL_INPUT = "virtual_input"  # wlroots virtual keyboard/pointer globals
 OUTPUT_RESIZE = "output_resize"  # change the output mode while running
-MULTI_CLIENT = "multi_client"    # host more than the one client it starts
 
-BACKEND_ORDER = ("kwin", "sway", "weston", "mutter")
+# Sway first, so installing KWin does not quietly change the compositor under a
+# harness whose recorded numbers were taken on sway.
+BACKEND_ORDER = ("sway", "kwin")
 
 # How long a compositor may take to create its socket. The first KWin under a
 # cold shader cache is the slowest thing here, and a timeout is not a result.
 SOCKET_TIMEOUT = 30.0
-# KWin and Weston apply a configure on their own event loop; a reading taken in
-# the same turn as the write is the old one.
+# KWin applies a configure on its own event loop; a reading taken in the same
+# turn as the write is the old one.
 SETTLE_TIMEOUT = 5.0
 
 
@@ -103,30 +94,21 @@ class Backend:
 BACKENDS = {
     "sway": Backend(
         "sway", "sway",
-        frozenset({LAUNCH, IPC, SCREENSHOT, VIRTUAL_INPUT, OUTPUT_RESIZE, MULTI_CLIENT}),
+        frozenset({LAUNCH, IPC, SCREENSHOT, VIRTUAL_INPUT, OUTPUT_RESIZE}),
         "wlroots headless backend; the only backend here with virtual input"),
     "kwin": Backend(
         "kwin", "kwin_wayland",
-        frozenset({LAUNCH, IPC, SCREENSHOT, MULTI_CLIENT}),
+        frozenset({LAUNCH, IPC, SCREENSHOT}),
         "KWin virtual backend; window control through KWin scripting, screenshots "
         "through ScreenShot2; no virtual keyboard or pointer globals"),
-    "weston": Backend(
-        "weston", "weston",
-        frozenset({LAUNCH, MULTI_CLIENT}),
-        "weston headless backend; no scripting IPC, no screenshot backend and "
-        "no virtual input"),
-    "mutter": Backend(
-        "mutter", "mutter",
-        frozenset({LAUNCH, MULTI_CLIENT}),
-        "mutter headless; kept for probes, not advertised as a harness: the "
-        "engine has been observed to break its socket when it starts presenting"),
 }
 
-# cage is deliberately absent. It runs one client as a kiosk and exits with it,
-# so it cannot hold a session while the input holders connect before the client
-# starts. Its seat also never gains a keyboard, which switches off the code
-# `tools/text-input-e2e.py` exists to exercise. Naming it here would invite a
-# run that looks like a test and is not one.
+# A backend is listed once a client has been run under it, and these are absent
+# for reasons. cage runs one client as a kiosk and exits with it, and its seat
+# never gains a keyboard, which switches off the code `tools/text-input-e2e.py`
+# exists to exercise. `mutter --headless` dies within a second of the engine
+# presenting (`examples/pointer_capture_probe.rs`). Either would start, look
+# like a test and not be one.
 
 
 def backends_for(required: Iterable[str] = (LAUNCH,)) -> list[Backend]:
@@ -173,51 +155,51 @@ class Execution:
             return cls("cordial")
         return cls(None, forced=True)
 
-    def wrap(self, argv: Sequence[str]) -> list[str]:
+    def wrap(self, argv: Sequence[str], env: dict | None = None) -> list[str]:
+        """The argv that runs `argv` here, with `env` applied inside the box.
+
+        `distrobox enter` itself always runs with this process's environment.
+        Rootless podman and crun look the container up under
+        `XDG_RUNTIME_DIR`, so handing them the private one loses the box.
+        """
         if self.box is None:
             return list(argv)
-        return ["distrobox", "enter", self.box, "--"] + list(argv)
+        inner: list[str] = []
+        if env is not None:
+            gone = (set(os.environ) | {"DISPLAY", "WAYLAND_DISPLAY"}) - set(env)
+            inner = ["env"]
+            for key in sorted(gone):
+                inner += ["-u", key]
+            inner += [f"{k}={v}" for k, v in env.items() if os.environ.get(k) != v]
+        return ["distrobox", "enter", self.box, "--"] + inner + list(argv)
+
+    def _host_env(self, env: dict | None) -> dict | None:
+        return env if self.box is None else None
 
     def run(self, argv: Sequence[str], *, env: dict | None = None,
-            timeout: float | None = None, check: bool = False,
-            input: str | None = None) -> subprocess.CompletedProcess:
-        return subprocess.run(self.wrap(argv), capture_output=True, text=True,
-                              env=env, timeout=timeout, check=check, input=input)
+            timeout: float | None = None) -> subprocess.CompletedProcess:
+        return subprocess.run(self.wrap(argv, env), capture_output=True, text=True,
+                              env=self._host_env(env), timeout=timeout)
 
     def popen(self, argv: Sequence[str], *, env: dict | None = None,
               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-              stderr=subprocess.DEVNULL) -> subprocess.Popen:
-        return subprocess.Popen(self.wrap(argv), env=env, stdin=stdin,
-                                stdout=stdout, stderr=stderr,
-                                start_new_session=True)
-
-    def shell(self, command: str, *, env: dict | None = None,
-              timeout: float | None = None) -> subprocess.CompletedProcess:
-        if self.box is None:
-            return subprocess.run(["bash", "-lc", command], capture_output=True,
-                                  text=True, env=env, timeout=timeout)
-        return subprocess.run(["distrobox", "enter", self.box, "--", "bash", "-lc", command],
-                              capture_output=True, text=True, env=env, timeout=timeout)
+              stderr=subprocess.DEVNULL, text: bool = False) -> subprocess.Popen:
+        return subprocess.Popen(self.wrap(argv, env), env=self._host_env(env),
+                                stdin=stdin, stdout=stdout, stderr=stderr,
+                                text=text, start_new_session=True)
 
     def which(self, name: str) -> str | None:
         if self.box is None:
             return shutil.which(name)
         if name not in self._which_cache:
             try:
-                r = self.shell(f"command -v {shlex.quote(name)}")
+                r = self.run(["bash", "-lc", f"command -v {shlex.quote(name)}"])
                 self._which_cache[name] = r.stdout.strip() or None
             except OSError:
                 # A named box that does not exist is reported by the selector
                 # as "no compositor", not as a Python traceback.
                 self._which_cache[name] = None
         return self._which_cache[name]
-
-    def prefix(self) -> dict:
-        return {"box": self.box}
-
-    @classmethod
-    def from_prefix(cls, prefix: dict) -> "Execution":
-        return cls(prefix.get("box"), forced=True)
 
 
 @dataclass
@@ -228,20 +210,12 @@ class Window:
     active: bool
     fullscreen: bool
     rect: tuple[int, int, int, int]
-    pid: int | None = None
     # The client surface, not the frame. Sway's `rect` includes the container
     # and `window_rect` is the surface inside it; KWin's `frameGeometry` does
     # the same against `clientGeometry`. Harnesses that photograph a widget
     # need the surface, because the header bar shifts it down.
-    client_rect: tuple[int, int, int, int] | None = None
-
-    @property
-    def width(self) -> int:
-        return self.rect[2]
-
-    @property
-    def height(self) -> int:
-        return self.rect[3]
+    client_rect: tuple[int, int, int, int]
+    pid: int | None = None
 
 
 class Unsupported(RuntimeError):
@@ -264,13 +238,9 @@ class Session:
     """A running nested compositor and everything started to support it."""
 
     def __init__(self, backend: Backend, execution: Execution, *, out_dir: str,
-                 runtime_dir: str, width: int, height: int, display: str,
-                 log_path: str, pid: int | None, state_path: str | None = None,
-                 bus_address: str | None = None, bus_pid: int | None = None,
-                 bridge_pid: int | None = None, focus_pid: int | None = None,
-                 focus_marker: str | None = None,
-                 marker: str = "", app_id: str = "Cordial",
-                 output_name: str | None = None):
+                 runtime_dir: str, width: int, height: int, marker: str,
+                 display: str = "", bus_address: str | None = None,
+                 state_path: str | None = None, app_id: str = "Cordial"):
         self.backend = backend
         self.execution = execution
         self.out_dir = out_dir
@@ -278,71 +248,52 @@ class Session:
         self.width = width
         self.height = height
         self.wayland_display = display
-        self.log_path = log_path
-        self.pid = pid
         self.state_path = state_path
         self.bus_address = bus_address
-        self.bus_pid = bus_pid
-        self.bridge_pid = bridge_pid
-        self.focus_pid = focus_pid
-        self.focus_marker = focus_marker
+        # Unique to this session and in the argv of every process started for
+        # it. `stop` kills by it and by nothing else.
         self.marker = marker
         self.app_id = app_id
-        self.output_name = output_name
-        self._sway_pid: int | None = None
+        self.log_path = os.path.join(out_dir, f"{backend.name}.log")
         self._stopped = False
 
     # -- environment --------------------------------------------------------
 
-    def host_env(self, extra: dict | None = None) -> dict:
-        """An environment for a process on the host that should talk to it.
+    def env(self, extra: dict | None = None) -> dict:
+        """The environment for a client that should appear in this session.
 
-        `WAYLAND_DISPLAY` and `XDG_RUNTIME_DIR` are the point. `DISPLAY` is
-        removed because a client that falls back to X11 would render on the
-        developer's session, which is the one thing a nested run must not do.
+        `DISPLAY` is removed because a client that falls back to X11 would
+        render on the developer's session, which is the one thing a nested run
+        must not do. The session bus is left alone: a signed-in profile's
+        cookies are in the keyring on the real one, and a client on the
+        compositor's private bus comes up signed out.
         """
         env = dict(os.environ)
         env.pop("DISPLAY", None)
         env.pop("GNOME_SETUP_DISPLAY", None)
-        env["XDG_RUNTIME_DIR"] = self.runtime_dir
-        env["WAYLAND_DISPLAY"] = self.wayland_display
+        env.update(self.exports())
         if extra:
             env.update(extra)
         return env
 
-    def env(self, extra: dict | None = None) -> dict:
-        """The compositor's own environment, for a command run inside it."""
-        env = self.host_env(extra)
-        if self.bus_address:
-            env["DBUS_SESSION_BUS_ADDRESS"] = self.bus_address
-        return env
-
     def compositor_env(self, extra: dict | None = None) -> dict:
-        """The environment used to *start* a compositor.
+        """The environment for the compositor and what supports it.
 
         `WAYLAND_DISPLAY` must be absent, not empty: several compositors treat
         an empty value as "connect to the first socket" and nest into the
         developer's session, which is the one failure this module exists to
         prevent.
         """
-        env = self.host_env(extra)
+        env = self.env(extra)
         env.pop("WAYLAND_DISPLAY", None)
-        env.pop("DISPLAY", None)
+        env.pop("DBUS_SESSION_BUS_ADDRESS", None)
         if self.bus_address:
             env["DBUS_SESSION_BUS_ADDRESS"] = self.bus_address
-        else:
-            env.pop("DBUS_SESSION_BUS_ADDRESS", None)
         return env
 
     def exports(self) -> dict[str, str]:
-        values = {"XDG_RUNTIME_DIR": self.runtime_dir,
-                  "WAYLAND_DISPLAY": self.wayland_display}
-        if self.bus_address:
-            values["DBUS_SESSION_BUS_ADDRESS"] = self.bus_address
-        return values
-
-    def enter(self, argv: Sequence[str]) -> list[str]:
-        return self.execution.wrap(argv)
+        return {"XDG_RUNTIME_DIR": self.runtime_dir,
+                "WAYLAND_DISPLAY": self.wayland_display}
 
     def run(self, argv: Sequence[str], **kw) -> subprocess.CompletedProcess:
         return self.execution.run(argv, env=kw.pop("env", self.env()), **kw)
@@ -350,65 +301,39 @@ class Session:
     def popen(self, argv: Sequence[str], **kw) -> subprocess.Popen:
         return self.execution.popen(argv, env=kw.pop("env", self.env()), **kw)
 
-    def shell(self, command: str, **kw) -> subprocess.CompletedProcess:
-        return self.execution.shell(command, env=kw.pop("env", self.env()), **kw)
-
-    def which(self, name: str) -> str | None:
-        return self.execution.which(name)
-
     # -- state --------------------------------------------------------------
 
     def to_state(self) -> dict:
         return {
             "backend": self.backend.name,
-            "execution": self.execution.prefix(),
+            "box": self.execution.box,
             "out_dir": self.out_dir,
             "runtime_dir": self.runtime_dir,
             "width": self.width,
             "height": self.height,
             "wayland_display": self.wayland_display,
-            "log_path": self.log_path,
-            "pid": self.pid,
-            "state_path": self.state_path,
             "bus_address": self.bus_address,
-            "bus_pid": self.bus_pid,
-            "bridge_pid": self.bridge_pid,
-            "focus_pid": self.focus_pid,
-            "focus_marker": self.focus_marker,
             "marker": self.marker,
             "app_id": self.app_id,
-            "output_name": self.output_name,
         }
 
-    def write_state(self, path: str | None = None) -> str:
-        path = path or self.state_path
-        if not path:
-            raise ValueError("no state path")
+    def write_state(self, path: str) -> None:
         self.state_path = path
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-        tmp = path + ".tmp"
-        with open(tmp, "w") as fh:
+        with open(path, "w") as fh:
             json.dump(self.to_state(), fh, indent=2)
             fh.write("\n")
-        os.replace(tmp, path)
-        return path
 
     @classmethod
-    def from_state(cls, state: dict) -> "Session":
-        return cls(BACKENDS[state["backend"]],
-                   Execution.from_prefix(state.get("execution") or {}),
+    def from_state(cls, path: str) -> "Session":
+        with open(path) as fh:
+            state = json.load(fh)
+        return cls(BACKENDS[state["backend"]], Execution(state["box"], forced=True),
                    out_dir=state["out_dir"], runtime_dir=state["runtime_dir"],
                    width=state["width"], height=state["height"],
-                   display=state["wayland_display"], log_path=state["log_path"],
-                   pid=state.get("pid"), state_path=state.get("state_path"),
-                   bus_address=state.get("bus_address"),
-                   bus_pid=state.get("bus_pid"),
-                   bridge_pid=state.get("bridge_pid"),
-                   focus_pid=state.get("focus_pid"),
-                   focus_marker=state.get("focus_marker"),
-                   marker=state.get("marker", ""),
-                   app_id=state.get("app_id", "Cordial"),
-                   output_name=state.get("output_name"))
+                   marker=state["marker"], display=state["wayland_display"],
+                   bus_address=state["bus_address"], state_path=path,
+                   app_id=state["app_id"])
 
     # -- windows ------------------------------------------------------------
 
@@ -419,69 +344,27 @@ class Session:
             return self._kwin_windows()
         raise Unsupported(self.backend.name, IPC)
 
-    def ipc(self, args: str, raw: bool = True) -> subprocess.CompletedProcess:
-        """Run a compositor's own IPC command where it has one.
+    def seat_capabilities(self) -> int:
+        """The seat's `wl_seat.capability` bitmask: 1 pointer, 2 keyboard, 4 touch.
 
-        Only sway exposes this. It is kept public for the harnesses that need
-        a reading the window model does not carry (seat capabilities, for
-        example), and it says `Unsupported` rather than pretending on the
-        backends that have no IPC.
+        A harness that needs a real keyboard and pointer asks here before it
+        starts its client, because Cordial reads these once at `open()`.
         """
-        self._require(IPC)
-        if self.backend.name == "sway":
-            return self._swaymsg(args, raw=raw)
-        raise Unsupported(self.backend.name, IPC)
-
-    def seat_capabilities(self) -> dict:
-        """What the seat advertises: capabilities bitmask and device counts.
-
-        A harness that needs a real keyboard or pointer asks here before it
-        starts, because Cordial reads these once at `open()`. Sway can answer
-        through `swaymsg`; the other backends cannot, so this raises rather
-        than reporting an optimistic zero or three.
-        """
-        self._require(IPC)
         if self.backend.name != "sway":
             raise Unsupported(self.backend.name, IPC, "no seat introspection")
-        r = self._swaymsg("-t get_seats", raw=True)
-        if r.returncode != 0:
-            raise RuntimeError(f"swaymsg get_seats failed: {r.stderr.strip()}")
-        seats = json.loads(r.stdout)
-        if not seats:
-            return {"capabilities": 0, "keyboards": 0, "pointers": 0, "touch": 0}
-        seat = seats[0]
-        devices = seat.get("devices") or []
-        return {
-            "capabilities": int(seat.get("capabilities", 0)),
-            "keyboards": sum(1 for d in devices if d.get("type") == "keyboard")
-            if devices else int(seat.get("keyboards", 0)),
-            "pointers": sum(1 for d in devices if d.get("type") == "pointer")
-            if devices else int(seat.get("pointers", 0)),
-            "touch": sum(1 for d in devices if d.get("type") == "touch")
-            if devices else int(seat.get("touch", 0)),
-        }
+        seats = json.loads(self._swaymsg("-t", "get_seats"))
+        return int(seats[0]["capabilities"]) if seats else 0
 
-    def window(self, *, app_id: str | None = None, caption: str | None = None,
-               pid: int | None = None, index: int = 0) -> Window | None:
-        found = []
-        for w in self.windows():
-            if app_id is not None and w.app_id != app_id:
-                continue
-            if caption is not None and not re.search(caption, w.caption):
-                continue
-            if pid is not None and w.pid != pid:
-                continue
-            found.append(w)
-        return found[index] if index < len(found) else None
+    def window(self, pid: int) -> Window | None:
+        """The window `pid` owns, or the only window there is.
 
-    def activate(self, window: Window) -> None:
-        self._require(IPC)
-        if self.backend.name == "sway":
-            self._swaymsg(f"[con_id={window.id}] focus")
-        elif self.backend.name == "kwin":
-            self._kwin_command({"op": "activate", "id": window.id})
-        else:
-            raise Unsupported(self.backend.name, IPC)
+        An Xwayland client's pid is not always the one the compositor records.
+        """
+        windows = self.windows()
+        for w in windows:
+            if w.pid == pid:
+                return w
+        return windows[0] if len(windows) == 1 else None
 
     def set_fullscreen(self, window: Window, on: bool) -> None:
         self._require(IPC)
@@ -490,8 +373,6 @@ class Session:
         elif self.backend.name == "kwin":
             self._kwin_command({"op": "fullscreen", "id": window.id, "on": on})
             self._wait_window(window.id, lambda w: w.fullscreen == on)
-        else:
-            raise Unsupported(self.backend.name, IPC)
 
     def set_geometry(self, window: Window, x: int, y: int, w: int, h: int) -> None:
         self._require(IPC)
@@ -502,17 +383,6 @@ class Session:
             self._kwin_command({"op": "geometry", "id": window.id,
                                 "x": x, "y": y, "w": w, "h": h})
             self._wait_window(window.id, lambda win: win.rect == (x, y, w, h))
-        else:
-            raise Unsupported(self.backend.name, IPC)
-
-    def close(self, window: Window) -> None:
-        self._require(IPC)
-        if self.backend.name == "sway":
-            self._swaymsg(f"[con_id={window.id}] kill")
-        elif self.backend.name == "kwin":
-            self._kwin_command({"op": "close", "id": window.id})
-        else:
-            raise Unsupported(self.backend.name, IPC)
 
     def set_floating(self, window: Window, on: bool) -> None:
         """Take a window out of (or put it back into) tiling, where it tiles.
@@ -524,37 +394,20 @@ class Session:
         self._require(IPC)
         if self.backend.name == "sway":
             self._swaymsg(f"[con_id={window.id}] floating {'enable' if on else 'disable'}")
-        elif self.backend.name == "kwin":
-            return  # every ordinary KWin toplevel is free-floating already
-        else:
-            raise Unsupported(self.backend.name, IPC)
 
     def resize_output(self, width: int, height: int) -> None:
         self._require(OUTPUT_RESIZE)
-        if self.backend.name != "sway":
-            raise Unsupported(self.backend.name, OUTPUT_RESIZE)
-        r = self._swaymsg(f"output {self.output_name or 'HEADLESS-1'} mode {width}x{height}")
-        if r.returncode != 0:
-            raise RuntimeError(f"sway refused the output mode: {r.stderr.strip()}")
+        self._swaymsg(f"output HEADLESS-1 mode {width}x{height}")
         self.width, self.height = width, height
 
     def output_rect(self) -> tuple[int, int, int, int]:
-        """The first active output's rectangle, in the compositor's coordinates."""
-        if self.backend.name == "sway":
-            r = self._swaymsg("-t get_outputs", raw=True)
-            if r.returncode != 0:
-                raise RuntimeError(f"swaymsg get_outputs failed: {r.stderr.strip()}")
-            for output in json.loads(r.stdout):
-                if output.get("active", True):
-                    rect = output["rect"]
-                    return (int(rect.get("x", 0)), int(rect.get("y", 0)),
-                            int(rect.get("width", self.width)),
-                            int(rect.get("height", self.height)))
-            return (0, 0, self.width, self.height)
+        """The output's rectangle, in the compositor's coordinates."""
+        self._require(IPC)
         if self.backend.name == "kwin":
             # The virtual backend puts its one output at the origin.
             return (0, 0, self.width, self.height)
-        raise Unsupported(self.backend.name, IPC)
+        rect = json.loads(self._swaymsg("-t", "get_outputs"))[0]["rect"]
+        return (rect["x"], rect["y"], rect["width"], rect["height"])
 
     def window_origin(self, pid: int) -> tuple[int, int, int, int, int, int] | None:
         """Where a client's surface starts, plus the output and surface sizes.
@@ -565,22 +418,10 @@ class Session:
         two. Returning `None` means the window was not found, which the caller
         reports rather than photographing empty space.
         """
-        self._require(IPC)
-        out = self.output_rect()
-        win = None
-        if self.backend.name == "sway":
-            windows = self._sway_windows()
-            win = next((w for w in windows if w.pid == pid), None)
-            if win is None and len(windows) == 1:
-                # An Xwayland client's pid is not always the one sway records.
-                win = windows[0]
-        elif self.backend.name == "kwin":
-            windows = self._kwin_windows()
-            win = next((w for w in windows if w.pid == pid), None)
-            if win is None and len(windows) == 1:
-                win = windows[0]
-        if win is None or win.client_rect is None:
+        win = self.window(pid)
+        if win is None:
             return None
+        out = self.output_rect()
         cx, cy, cw, ch = win.client_rect
         return (cx - out[0], cy - out[1], out[2], out[3], cw, ch)
 
@@ -601,57 +442,31 @@ class Session:
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         ppm = path.lower().endswith(".ppm")
         if self.backend.name == "sway":
-            r = self.run(["grim", "-t", "ppm", path] if ppm else ["grim", path])
+            r = self.run(["grim", "-t", "ppm" if ppm else "png", path])
             if r.returncode != 0:
                 raise RuntimeError(f"grim failed: {r.stderr.strip()}")
             return path
-        if self.backend.name == "kwin":
-            raw = _kwin_capture(self.bus_address)
-            if ppm:
-                _write_ppm(path, raw["width"], raw["height"], raw["stride"],
-                           raw["format"], raw["data"])
-            elif raw.get("type") == "png":
-                with open(path, "wb") as fh:
-                    fh.write(raw["data"])
-            else:
-                _write_png(path, raw["width"], raw["height"], raw["stride"],
-                           raw["format"], raw["data"])
-            return path
-        raise Unsupported(self.backend.name, SCREENSHOT)
+        width, height, rgb = _kwin_capture(self.bus_address)
+        with open(path, "wb") as fh:
+            fh.write(_ppm(width, height, rgb) if ppm else _png(width, height, rgb))
+        return path
 
     # -- sway ---------------------------------------------------------------
 
-    def _sway_pid_value(self) -> int:
-        if self._sway_pid is not None:
-            return self._sway_pid
-        if self.pid:
-            # The host pid is not the container's pid, so ask inside it.
-            r = self.shell("pidof sway")
-            for token in r.stdout.split():
-                try:
-                    pid = int(token)
-                except ValueError:
-                    continue
-                cmd = self.shell(f"tr '\\0' ' ' < /proc/{pid}/cmdline").stdout
-                if self.marker and self.marker in cmd:
-                    self._sway_pid = pid
-                    return pid
-            if self.execution.box is None:
-                self._sway_pid = self.pid
-                return self.pid
-        raise RuntimeError("could not find the nested sway process to talk to")
+    def _swaymsg(self, *args: str) -> str:
+        """Run swaymsg against *this session's* compositor and return its reply.
 
-    def _swaymsg(self, args: str, raw: bool = False) -> subprocess.CompletedProcess:
-        pid = self._sway_pid_value()
-        sock = f"{self.runtime_dir}/sway-ipc.{os.getuid()}.{pid}.sock"
-        quoted = shlex.quote(sock)
-        return self.shell(f"SWAYSOCK={quoted} swaymsg {'-r ' if raw else ''}{args}")
+        `ls -t sway-ipc.*.sock | head -1` picked the newest socket, which was
+        another agent's compositor whenever two of these ran at once.
+        """
+        env = self.env({"SWAYSOCK": f"{self.runtime_dir}/sway.sock"})
+        r = self.run(["swaymsg", "-r", *args], env=env)
+        if r.returncode != 0:
+            raise RuntimeError(f"swaymsg {' '.join(args)} failed: "
+                               f"{(r.stderr or r.stdout).strip()}")
+        return r.stdout
 
     def _sway_windows(self) -> list[Window]:
-        r = self._swaymsg("-t get_tree", raw=True)
-        if r.returncode != 0:
-            raise RuntimeError(f"swaymsg get_tree failed: {r.stderr.strip()}")
-        tree = json.loads(r.stdout)
         out: list[Window] = []
 
         def walk(node):
@@ -677,9 +492,7 @@ class Session:
             for child in node.get("nodes", []) + node.get("floating_nodes", []):
                 walk(child)
 
-        for root in (tree,):
-            for child in root.get("nodes", []) + root.get("floating_nodes", []):
-                walk(child)
+        walk(json.loads(self._swaymsg("-t", "get_tree")))
         return out
 
     # -- KWin ---------------------------------------------------------------
@@ -688,58 +501,31 @@ class Session:
         if not self.backend.has(capability):
             raise Unsupported(self.backend.name, capability)
 
-    def _kwin_tool(self) -> list[str]:
-        # The bus socket is shared, so a qdbus on the host can drive a KWin in
-        # the project box and vice versa. Prefer whichever side can see the
-        # compositor's environment first.
-        for name in ("qdbus6", "qdbus"):
-            found = self.which(name)
-            if found:
-                return [found]
-            host = shutil.which(name)
-            if host:
-                return [host]
-        raise Unsupported("kwin", IPC, "qdbus is not installed")
-
-    def _kwin_env(self) -> dict:
-        env = self.env()
-        return env
+    def _report_path(self) -> str:
+        return os.path.join(self.runtime_dir, f"{self.marker}.json")
 
     def _kwin_run_script(self, source: str, marker: str) -> dict:
         """Load a KWin script that reports one JSON object back to the bridge."""
-        if not self.bridge_pid or not self.bus_address:
-            raise Unsupported("kwin", IPC, "the scripting bridge did not start")
-        report = os.path.join(self.out_dir, "kwin-report.json")
-        for path in (report, report + ".tmp"):
-            try:
-                os.unlink(path)
-            except FileNotFoundError:
-                pass
+        report = self._report_path()
+        if not os.path.exists(report + ".ready"):
+            raise Unsupported("kwin", IPC, "the scripting bridge did not start; see "
+                              f"{self.out_dir}/kwin-bridge.log")
+        if os.path.exists(report):
+            os.unlink(report)
         script = os.path.join(self.out_dir, f"kwin-{marker}.js")
         with open(script, "w") as fh:
-            fh.write(source.replace("__REPORT__", json.dumps(report)))
+            fh.write(source)
         name = f"cordial-{os.getpid()}-{marker}-{time.monotonic_ns()}"
-        tool = self._kwin_tool()
-        env = self._kwin_env()
-        load = subprocess.run(tool + ["org.kde.KWin", "/Scripting",
-                                      "org.kde.kwin.Scripting.loadScript", script, name],
-                              capture_output=True, text=True, env=env)
-        if load.returncode != 0:
-            raise RuntimeError(f"KWin refused the script: {load.stderr.strip()}")
+        scripting = _kwin_interface(self.bus_address, "/Scripting", "org.kde.kwin.Scripting")
+        # Overloaded, and the bindings introspect their way to the wrong one.
+        scripting.loadScript(script, name, signature="ss")
         try:
-            start = subprocess.run(tool + ["org.kde.KWin", "/Scripting",
-                                           "org.kde.kwin.Scripting.start"],
-                                   capture_output=True, text=True, env=env)
-            if start.returncode != 0:
-                raise RuntimeError(f"KWin could not run the script: {start.stderr.strip()}")
+            scripting.start()
             deadline = time.time() + SETTLE_TIMEOUT
             while time.time() < deadline:
                 if os.path.exists(report):
-                    try:
-                        with open(report) as fh:
-                            return json.load(fh)
-                    except (OSError, json.JSONDecodeError):
-                        pass
+                    with open(report) as fh:
+                        return json.load(fh)
                 time.sleep(0.02)
             raise RuntimeError(f"KWin script {marker} did not report within "
                                f"{SETTLE_TIMEOUT:.0f}s")
@@ -747,9 +533,7 @@ class Session:
             # `start` runs every loaded script. Leaving this one loaded would
             # make the next call re-run its side effect as well, which is how
             # a harmless query turns into a second fullscreen request.
-            subprocess.run(tool + ["org.kde.KWin", "/Scripting",
-                                   "org.kde.kwin.Scripting.unloadScript", name],
-                           capture_output=True, text=True, env=env)
+            scripting.unloadScript(name)
 
     def _kwin_windows(self) -> list[Window]:
         source = """
@@ -773,10 +557,9 @@ callDBus("io.github.cordial.Headless", "/", "", "Report",
                                app_id=row.get("app_id", ""),
                                active=bool(row.get("active")),
                                fullscreen=bool(row.get("fullscreen")),
-                               rect=tuple(row.get("rect") or (0, 0, 0, 0)),
+                               rect=tuple(row.get("rect")),
                                pid=row.get("pid"),
-                               client_rect=tuple(row["client_rect"])
-                               if row.get("client_rect") else None))
+                               client_rect=tuple(row["client_rect"])))
         return rows
 
     def _kwin_command(self, command: dict) -> None:
@@ -792,15 +575,11 @@ if (!w) {{
     callDBus("io.github.cordial.Headless", "/", "", "Report",
              JSON.stringify({{error: "window not found"}}));
 }} else {{
-    if (command.op === "activate") {{
-        workspace.activeWindow = w;
-    }} else if (command.op === "fullscreen") {{
+    if (command.op === "fullscreen") {{
         w.fullScreen = !!command.on;
     }} else if (command.op === "geometry") {{
         w.frameGeometry = {{x: command.x, y: command.y,
                             width: command.w, height: command.h}};
-    }} else if (command.op === "close") {{
-        w.closeWindow();
     }}
     callDBus("io.github.cordial.Headless", "/", "", "Report", JSON.stringify({{ok: true}}));
 }}
@@ -809,99 +588,35 @@ if (!w) {{
         if data.get("error"):
             raise RuntimeError(f"KWin: {data['error']}")
 
-    # -- focus --------------------------------------------------------------
-
-    def hold_focus(self) -> None:
-        """Put a harmless window in front so a later client never takes focus.
-
-        KWin's default policy gives focus to the first window that maps. The
-        client under test must map second, so this starts before it. Sway does
-        this with a `no_focus` rule instead and does not need a holder.
-        """
-        if self.backend.name == "sway":
-            return
-        if self.backend.name != "kwin":
-            return
-        self._require(IPC)
-        candidates = [
-            ("alacritty", ["alacritty", "--class", "CordialFocusHolder",
-                           "-e", "sleep", "3600"]),
-            ("zenity", ["zenity", "--info", "--title=Cordial headless",
-                        "--text=Focus holder. Safe to close.", "--no-wrap"]),
-        ]
-        available = [(name, argv) for name, argv in candidates if self.which(name)]
-        if not available:
-            raise Unsupported("kwin", IPC,
-                              "no focus-holder client found (alacritty or zenity)")
-        errors = []
-        for name, argv in available:
-            before = {w.id for w in self.windows()}
-            log = open(os.path.join(self.out_dir, "focus-holder.log"), "w")
-            proc = self.popen(argv, stdout=log, stderr=subprocess.STDOUT)
-            self.focus_pid = proc.pid
-            self.focus_marker = ("CordialFocusHolder" if name == "alacritty"
-                                 else "Cordial headless")
-            deadline = time.time() + 10.0
-            while time.time() < deadline:
-                if proc.poll() is not None:
-                    errors.append(f"{name} exited with {proc.returncode}")
-                    break
-                new = [w for w in self.windows() if w.id not in before]
-                if new:
-                    self.activate(new[0])
-                    return
-                time.sleep(0.1)
-            else:
-                errors.append(f"{name} never mapped a window")
-            _kill_pid(self.focus_pid)
-            self.focus_pid = None
-        raise RuntimeError("no focus holder could map: " + "; ".join(errors))
-
     # -- teardown -----------------------------------------------------------
 
     def stop(self) -> None:
+        """Stop every process started for this session, and only those.
+
+        Matched on the marker in their argv, read from the host's `/proc`. A
+        pid would name the `distrobox enter` wrapper rather than the compositor
+        behind it, and one read back from an old state file may since have been
+        given to something else.
+        """
         if self._stopped:
             return
         self._stopped = True
-        for pid in (self.focus_pid, self.bridge_pid):
-            _kill_pid(pid)
-        if self.focus_marker:
-            # In a box the pid above is the `distrobox enter` wrapper; the
-            # holder itself is in the container's pid namespace. Match the
-            # class/title it was started with instead of the wrapper. A box
-            # that has gone away must not stop the host-side cleanup below.
-            try:
-                self.shell(
-                    "for p in $(pidof alacritty zenity 2>/dev/null); do "
-                    "tr '\\0' ' ' < /proc/$p/cmdline 2>/dev/null | "
-                    f"grep -qF -- {shlex.quote(self.focus_marker)} && kill -9 $p; done",
-                    env=self.env())
-            except Exception:
-                pass
-        # The compositor may be in a container pid namespace. Kill by its
-        # command line marker as well as by the host pid, for the same reason
-        # `tools/text-input-e2e.py` stopped killing the `distrobox enter`
-        # wrapper: that leaves the compositor holding the display.
-        if self.marker:
-            names = {"sway": "sway", "kwin": "kwin_wayland",
-                     "weston": "weston", "mutter": "mutter"}
-            name = names.get(self.backend.name)
-            if name:
+        for sig, patience in ((signal.SIGTERM, 2.0), (signal.SIGKILL, 1.0)):
+            deadline = time.time() + patience
+            pids = _marked(self.marker)
+            for pid in pids:
                 try:
-                    self.shell(
-                        f"for p in $(pidof {name} 2>/dev/null); do "
-                        f"tr '\\0' ' ' < /proc/$p/cmdline 2>/dev/null | "
-                        f"grep -qF -- {shlex.quote(self.marker)} && kill -9 $p; done",
-                        env=self.env())
-                except Exception:
+                    os.kill(pid, sig)
+                except (ProcessLookupError, PermissionError):
                     pass
-        _kill_pid(self.pid)
-        _kill_pid(self.bus_pid)
-        if self.state_path:
-            try:
-                os.unlink(self.state_path)
-            except FileNotFoundError:
-                pass
+            while pids and time.time() < deadline:
+                time.sleep(0.05)
+                pids = _marked(self.marker)
+            if not pids:
+                break
+        shutil.rmtree(self.runtime_dir, ignore_errors=True)
+        if self.state_path and os.path.exists(self.state_path):
+            os.unlink(self.state_path)
 
     def __enter__(self) -> "Session":
         return self
@@ -918,52 +633,41 @@ def start(width: int = 1280, height: int = 800, *, out_dir: str,
           backend: str | None = None, required: Iterable[str] = (LAUNCH,),
           execution: Execution | None = None, no_focus: bool = False,
           app_id: str = "Cordial", state_path: str | None = None,
-          clean: bool = True, extra_config: str = "") -> Session:
+          extra_config: str = "") -> Session:
     """Start a nested compositor and return a session for it."""
     execution = execution or Execution.from_env()
     required = tuple(required)
     try:
         backend_name = _choose_backend(execution, backend, required)
-    except SystemExit:
-        if execution.forced or execution.box is None:
+    except NoCompositor:
+        if execution.forced:
             raise
-        host = Execution(None, forced=True)
-        backend_name = _choose_backend(host, backend, required)
-        execution = host
-    spec = BACKENDS[backend_name]
+        execution = Execution(None, forced=True)
+        backend_name = _choose_backend(execution, backend, required)
     out_dir = os.path.abspath(out_dir)
     os.makedirs(out_dir, exist_ok=True)
-    runtime_dir = os.path.join(out_dir, "runtime")
-    if clean and os.path.isdir(runtime_dir):
-        shutil.rmtree(runtime_dir, ignore_errors=True)
-    os.makedirs(runtime_dir, mode=0o700, exist_ok=True)
-    os.chmod(runtime_dir, 0o700)
-    log_path = os.path.join(out_dir, f"{backend_name}.log")
-    marker = f"--cordial-headless-{os.path.basename(out_dir)}-{os.getpid()}-{time.monotonic_ns()}"
-    session = Session(spec, execution, out_dir=out_dir, runtime_dir=runtime_dir,
-                      width=width, height=height, display="", log_path=log_path,
-                      pid=None, state_path=state_path, marker=marker, app_id=app_id)
+    session = Session(
+        BACKENDS[backend_name], execution, out_dir=out_dir,
+        # Not under `out_dir`: a socket path has 108 bytes and a caller's
+        # directory can use most of them. /tmp is shared with a distrobox.
+        runtime_dir=tempfile.mkdtemp(prefix="cordial-hl-", dir="/tmp"),
+        width=width, height=height, state_path=state_path, app_id=app_id,
+        marker=f"cordial-headless-{os.getpid()}-{time.monotonic_ns()}")
     try:
         if backend_name == "sway":
             _start_sway(session, extra_config, no_focus)
-        elif backend_name == "kwin":
+        else:
             _start_kwin(session, no_focus)
-            if no_focus:
-                session.hold_focus()
-        elif backend_name == "weston":
-            _start_weston(session)
-        elif backend_name == "mutter":
-            _start_mutter(session)
-        else:  # pragma: no cover - _choose_backend only returns known names
-            raise AssertionError(backend_name)
-        if not session.wayland_display:
-            raise RuntimeError(f"{backend_name} did not report a display; see {log_path}")
-    except Exception:
+        if state_path:
+            session.write_state(state_path)
+    except BaseException:
         session.stop()
         raise
-    if state_path:
-        session.write_state(state_path)
     return session
+
+
+class NoCompositor(SystemExit):
+    """Nothing here can run this harness. Its message is the whole report."""
 
 
 def _choose_backend(execution: Execution, explicit: str | None,
@@ -971,25 +675,25 @@ def _choose_backend(execution: Execution, explicit: str | None,
     explicit = explicit or os.environ.get("CORDIAL_HEADLESS_COMPOSITOR")
     if explicit:
         if explicit not in BACKENDS:
-            raise SystemExit(f"unknown compositor `{explicit}`; choose from "
-                             f"{', '.join(BACKEND_ORDER)}")
+            raise NoCompositor(f"unknown compositor `{explicit}`; choose from "
+                               f"{', '.join(BACKEND_ORDER)}")
         spec = BACKENDS[explicit]
         missing = [c for c in required if not spec.has(c)]
         if missing:
-            raise SystemExit(f"{explicit} cannot run this harness: it provides no "
-                             f"{', '.join(missing)}. Backends that do: "
-                             + ", ".join(b.name for b in backends_for(required)))
+            raise NoCompositor(f"{explicit} cannot run this harness: it provides no "
+                               f"{', '.join(missing)}. Backends that do: "
+                               + ", ".join(b.name for b in backends_for(required)))
         if not execution.which(spec.executable):
             hint = (f" inside the `{execution.box}` box" if execution.box else "")
-            raise SystemExit(f"{explicit} needs `{spec.executable}`, which is not "
-                             f"on PATH{hint}")
+            raise NoCompositor(f"{explicit} needs `{spec.executable}`, which is not "
+                               f"on PATH{hint}")
         return explicit
     for spec in backends_for(required):
         if execution.which(spec.executable):
             return spec.name
     names = ", ".join(f"{b.name} ({b.executable})" for b in backends_for(required))
-    raise SystemExit(f"no compositor providing {', '.join(required)} was found; "
-                     f"tried {names}. Set CORDIAL_HEADLESS_COMPOSITOR to choose one.")
+    raise NoCompositor(f"no compositor providing {', '.join(required)} was found; "
+                       f"tried {names}. Set CORDIAL_HEADLESS_COMPOSITOR to choose one.")
 
 
 def sway_config(session: Session, extra_config: str, no_focus: bool) -> str:
@@ -1000,7 +704,7 @@ def sway_config(session: Session, extra_config: str, no_focus: bool) -> str:
     disable` is deliberate: an X11 client here would render into a display the
     harness is not photographing.
     """
-    stamp = os.path.join(session.out_dir, "sway-display")
+    stamp = os.path.join(session.runtime_dir, "sway-display")
     lines = [
         "xwayland disable",
         f"output HEADLESS-1 mode {session.width}x{session.height}",
@@ -1021,204 +725,151 @@ def sway_config(session: Session, extra_config: str, no_focus: bool) -> str:
 
 
 def _start_sway(session: Session, extra_config: str, no_focus: bool) -> None:
-    stamp = os.path.join(session.out_dir, "sway-display")
-    cfg = os.path.join(session.out_dir, "sway.cfg")
-    for path in (stamp, cfg):
-        try:
-            os.unlink(path)
-        except FileNotFoundError:
-            pass
+    cfg = os.path.join(session.runtime_dir, f"{session.marker}.cfg")
     with open(cfg, "w") as fh:
         fh.write(sway_config(session, extra_config, no_focus))
-    # The config path is unique to this run and appears in sway's argv, so it
-    # is the marker cleanup matches on inside the container.
-    session.marker = cfg
-    log = open(session.log_path, "w")
-    env = session.compositor_env()
-    env.update({"WLR_BACKENDS": "headless", "WLR_LIBINPUT_NO_DEVICES": "1",
-                "WLR_HEADLESS_OUTPUTS": "1"})
-    proc = session.execution.popen(
-        ["sway", "-c", cfg], env=env, stdout=log, stderr=subprocess.STDOUT)
-    session.pid = proc.pid
+    stamp = os.path.join(session.runtime_dir, "sway-display")
+    _launch(session, ["sway", "-c", cfg],
+            {"WLR_BACKENDS": "headless", "WLR_LIBINPUT_NO_DEVICES": "1",
+             "WLR_HEADLESS_OUTPUTS": "1",
+             "SWAYSOCK": f"{session.runtime_dir}/sway.sock"},
+            lambda: os.path.exists(stamp) and os.path.getsize(stamp))
+    with open(stamp) as fh:
+        session.wayland_display = fh.read().strip()
+
+
+def _launch(session: Session, argv: Sequence[str], extra: dict, ready) -> None:
+    """Start the compositor and wait until `ready()`.
+
+    Its output goes to a file and not to this process's stdout: a compositor
+    holding that pipe leaves whoever reads the harness through one waiting for
+    an EOF that only arrives when the compositor dies.
+    """
+    with open(session.log_path, "w") as log:
+        proc = session.execution.popen(argv, env=session.compositor_env(extra),
+                                       stdout=log, stderr=subprocess.STDOUT)
     deadline = time.time() + SOCKET_TIMEOUT
     while time.time() < deadline:
-        if proc.poll() is not None:
-            raise RuntimeError(f"sway exited with {proc.returncode}; see {session.log_path}")
-        if os.path.exists(stamp) and os.path.getsize(stamp):
-            with open(stamp) as fh:
-                session.wayland_display = fh.read().strip()
+        if ready():
             return
+        if proc.poll() is not None:
+            raise RuntimeError(f"{argv[0]} exited with {proc.returncode}; "
+                               f"see {session.log_path}")
         time.sleep(0.05)
-    raise RuntimeError(f"sway never reported a display; see {session.log_path}")
+    raise RuntimeError(f"{argv[0]} never came up; see {session.log_path}")
+
+
+def kwin_no_focus_rule(app_id: str) -> str:
+    """KWin's counterpart of sway's `no_focus`: a window rule, forced.
+
+    Not `FocusStealingPreventionLevel=4` with another window holding the focus.
+    That kept alacritty out and let every GTK and Qt client through on KWin
+    6.8.4, and Cordial is a GTK client, so the arm measured the focused case.
+    """
+    return ("[General]\ncount=1\nrules=no-focus\n\n[no-focus]\n"
+            "Description=no focus\n"
+            f"wmclass={app_id}\nwmclassmatch=1\n"
+            "acceptfocus=false\nacceptfocusrule=2\n")
 
 
 def _start_kwin(session: Session, no_focus: bool) -> None:
-    socket = f"wayland-headless-{os.getpid()}-{int(time.monotonic() * 1000) % 100000}"
-    session.wayland_display = socket
-    session.marker = socket
-    bus = _start_private_bus(session)
-    if bus:
-        session.bus_address, session.bus_pid = bus
-        session.bridge_pid = _start_bridge(session)
-    env = session.compositor_env()
-    env.update({"KWIN_WAYLAND_NO_PERMISSION_CHECKS": "1"})
-    # A nested KWin must not read or rewrite the developer's `kwinrc`. Under a
-    # private config root it also becomes possible to set the one focus rule
-    # the no-focus arm needs: a new window must not steal focus from the
-    # holder, however recently the holder was activated.
-    config_home = os.path.join(session.out_dir, "config")
-    os.makedirs(config_home, exist_ok=True)
-    env["XDG_CONFIG_HOME"] = config_home
+    _start_private_bus(session)
+    _start_bridge(session)
+    # A nested KWin must not read or rewrite the developer's `kwinrc`.
+    config_home = os.path.join(session.runtime_dir, "config")
+    os.makedirs(config_home)
     if no_focus:
-        with open(os.path.join(config_home, "kwinrc"), "w") as fh:
-            fh.write("[Windows]\nFocusPolicy=ClickToFocus\n"
-                     "FocusStealingPreventionLevel=4\n")
-    log = open(session.log_path, "w")
-    # `--virtual` is the headless/framebuffer backend. The socket lives under
-    # the private runtime dir, so it cannot be mistaken for the session's own.
-    argv = ["kwin_wayland", "--virtual", "--socket", socket,
-            "--width", str(session.width), "--height", str(session.height),
-            "--scale", "1", "--no-lockscreen", "--no-global-shortcuts"]
-    proc = session.execution.popen(argv, env=env, stdout=log, stderr=subprocess.STDOUT)
-    session.pid = proc.pid
-    deadline = time.time() + SOCKET_TIMEOUT
-    while time.time() < deadline:
-        if proc.poll() is not None:
-            raise RuntimeError(f"kwin_wayland exited with {proc.returncode}; "
-                               f"see {session.log_path}")
-        if os.path.exists(os.path.join(session.runtime_dir, socket)):
-            break
-        time.sleep(0.05)
-    else:
-        raise RuntimeError(f"kwin_wayland never created {socket}; see {session.log_path}")
-    # The socket exists before the D-Bus object does. Calling `loadScript` in
-    # that gap fails with "Cannot find ... in object /Scripting", which looks
+        with open(os.path.join(config_home, "kwinrulesrc"), "w") as fh:
+            fh.write(kwin_no_focus_rule(session.app_id))
+    socket = session.wayland_display = session.marker
+    _launch(session, ["kwin_wayland", "--virtual", "--socket", socket,
+                      "--width", str(session.width), "--height", str(session.height),
+                      "--scale", "1", "--no-lockscreen", "--no-global-shortcuts"],
+            {"KWIN_WAYLAND_NO_PERMISSION_CHECKS": "1", "XDG_CONFIG_HOME": config_home},
+            lambda: os.path.exists(os.path.join(session.runtime_dir, socket)))
+    # The socket exists before the D-Bus objects do. A call in that gap fails
     # like a missing build feature rather than a race.
-    if session.bus_address:
+    try:
+        import dbus
+    except ImportError:
+        return
+    deadline = time.time() + 10.0
+    while True:
         try:
-            tool = session._kwin_tool()
-        except Unsupported:
+            _kwin_interface(session.bus_address, "/Scripting",
+                            "org.freedesktop.DBus.Peer").Ping()
             return
-        deadline = time.time() + 10.0
-        while time.time() < deadline:
-            probe = subprocess.run(tool + ["org.kde.KWin", "/Scripting"],
-                                   capture_output=True, text=True, env=session.env())
-            if probe.returncode == 0 and "Scripting" in probe.stdout:
-                return
+        except dbus.DBusException as exc:
+            if time.time() > deadline:
+                raise RuntimeError(f"KWin's scripting interface never appeared ({exc}); "
+                                   f"see {session.log_path}") from exc
             time.sleep(0.05)
-        raise RuntimeError("KWin's scripting interface never appeared on "
-                           f"{session.bus_address}")
-
-
-def _start_weston(session: Session) -> None:
-    socket = f"wayland-headless-{os.getpid()}"
-    session.wayland_display = socket
-    session.marker = socket
-    log = open(session.log_path, "w")
-    argv = ["weston", "-B", "headless", "--renderer=pixman", "-S", socket,
-            f"--width={session.width}", f"--height={session.height}", "--fake-seat"]
-    proc = session.execution.popen(argv, env=session.compositor_env(), stdout=log,
-                                   stderr=subprocess.STDOUT)
-    session.pid = proc.pid
-    deadline = time.time() + SOCKET_TIMEOUT
-    while time.time() < deadline:
-        if proc.poll() is not None:
-            raise RuntimeError(f"weston exited with {proc.returncode}; "
-                               f"see {session.log_path}")
-        if os.path.exists(os.path.join(session.runtime_dir, socket)):
-            return
-        time.sleep(0.05)
-    raise RuntimeError(f"weston never created {socket}; see {session.log_path}")
-
-
-def _start_mutter(session: Session) -> None:
-    socket = f"wayland-headless-{os.getpid()}"
-    session.wayland_display = socket
-    session.marker = socket
-    log = open(session.log_path, "w")
-    argv = ["mutter", "--headless", "--wayland", f"--wayland-display={socket}",
-            f"--virtual-monitor={session.width}x{session.height}"]
-    proc = session.execution.popen(argv, env=session.compositor_env(), stdout=log,
-                                   stderr=subprocess.STDOUT)
-    session.pid = proc.pid
-    deadline = time.time() + SOCKET_TIMEOUT
-    while time.time() < deadline:
-        if proc.poll() is not None:
-            raise RuntimeError(f"mutter exited with {proc.returncode}; "
-                               f"see {session.log_path}")
-        if os.path.exists(os.path.join(session.runtime_dir, socket)):
-            return
-        time.sleep(0.05)
-    raise RuntimeError(f"mutter never created {socket}; see {session.log_path}")
 
 
 # ---------------------------------------------------------------------------
 # KWin's private bus and scripting bridge
 # ---------------------------------------------------------------------------
 
-def _start_private_bus(session: Session) -> tuple[str, int] | None:
-    """A session bus for this compositor alone.
+def _start_private_bus(session: Session) -> None:
+    """A session bus for this compositor alone, which can start nothing.
 
     Without one, the nested KWin registers `org.kde.KWin` on the developer's
-    real bus and KDE applications start talking to the wrong compositor. The
-    address is exported to every child so the scripting calls land here too.
+    real bus and KDE applications start talking to the wrong compositor.
+
+    **No service directories, and the private environment.** The stock session
+    config activates services on demand in the bus's own environment. Started
+    from a harness that is the developer's, and the accessibility bus and
+    document portal it launched were measured creating their sockets in the
+    real `XDG_RUNTIME_DIR`, over the desktop's own.
     """
+    daemon = shutil.which("dbus-daemon")
+    if not daemon:
+        raise Unsupported("kwin", LAUNCH, "dbus-daemon is not installed")
     sock = os.path.join(session.runtime_dir, "bus")
-    args = ["--session", "--fork", "--print-address=1", "--print-pid=1",
-            f"--address=unix:path={sock}"]
-    daemon = session.execution.which("dbus-daemon")
-    if daemon:
-        r = session.execution.run([daemon] + args, timeout=10)
-    else:
-        daemon = shutil.which("dbus-daemon")
-        if not daemon:
-            return None
-        r = subprocess.run([daemon] + args, capture_output=True, text=True,
-                           timeout=10)
-    if r.returncode != 0:
-        return None
-    lines = [line.strip() for line in r.stdout.splitlines() if line.strip()]
-    if len(lines) < 2:
-        return None
-    return lines[0], int(lines[1])
+    conf = os.path.join(session.runtime_dir, f"{session.marker}-bus.conf")
+    with open(conf, "w") as fh:
+        fh.write(f"""<busconfig>
+  <type>session</type>
+  <listen>unix:path={sock}</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+""")
+    with open(os.path.join(session.out_dir, "kwin-bus.log"), "w") as log:
+        subprocess.Popen([daemon, f"--config-file={conf}", "--nofork"],
+                         env=session.compositor_env(), stdin=subprocess.DEVNULL,
+                         stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    deadline = time.time() + 5.0
+    while not os.path.exists(sock):
+        if time.time() > deadline:
+            raise RuntimeError(f"the private session bus never came up; see {log.name}")
+        time.sleep(0.02)
+    session.bus_address = f"unix:path={sock}"
 
 
-def _start_bridge(session: Session) -> int | None:
-    """A tiny D-Bus service the KWin scripts can radiate results into.
+def _start_bridge(session: Session) -> None:
+    """A tiny D-Bus service the KWin scripts can report results into.
 
     KWin's script API has no file access; `callDBus` is how a script reports
-    anything. The bridge is a separate process because the caller also uses
-    the same interpreter for screenshot pipes.
+    anything. Without the Python bindings this needs, the session still
+    launches clients and `windows()` says why it cannot answer.
     """
-    if not session.bus_address:
-        return None
-    # The same path `_kwin_run_script` clears and waits on, so the script and
-    # the bridge cannot disagree about where a report goes.
-    report = os.path.join(session.out_dir, "kwin-report.json")
-    ready = os.path.join(session.out_dir, "kwin-bridge.ready")
-    for path in (report, ready):
-        try:
-            os.unlink(path)
-        except FileNotFoundError:
-            pass
-    env = session.env()
-    log = open(os.path.join(session.out_dir, "kwin-bridge.log"), "w")
-    proc = subprocess.Popen([sys.executable, os.path.abspath(__file__),
-                             "--bridge", report, "--ready", ready],
-                            env=env, stdin=subprocess.DEVNULL, stdout=log,
-                            stderr=subprocess.STDOUT, start_new_session=True)
+    ready = session._report_path() + ".ready"
+    with open(os.path.join(session.out_dir, "kwin-bridge.log"), "w") as log:
+        proc = subprocess.Popen(
+            [sys.executable, os.path.abspath(__file__), "--bridge", session._report_path()],
+            env=session.compositor_env(), stdin=subprocess.DEVNULL,
+            stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     deadline = time.time() + 5.0
-    while time.time() < deadline:
-        if os.path.exists(ready):
-            return proc.pid
-        if proc.poll() is not None:
-            return None
+    while time.time() < deadline and proc.poll() is None and not os.path.exists(ready):
         time.sleep(0.02)
-    _kill_pid(proc.pid)
-    return None
 
 
-def _bridge_main(report: str, ready: str) -> int:
+def _bridge_main(report: str) -> int:
     try:
         import dbus
         import dbus.service
@@ -1229,7 +880,8 @@ def _bridge_main(report: str, ready: str) -> int:
         return 1
     DBusGMainLoop(set_as_default=True)
     bus = dbus.SessionBus()
-    name = dbus.service.BusName("io.github.cordial.Headless", bus)
+    name = dbus.service.BusName(  # held for as long as the process runs
+        "io.github.cordial.Headless", bus)
 
     class Bridge(dbus.service.Object):
         @dbus.service.method("io.github.cordial.Headless", in_signature="s",
@@ -1241,28 +893,32 @@ def _bridge_main(report: str, ready: str) -> int:
             os.replace(tmp, report)
 
     Bridge(bus, "/")
-    with open(ready, "w") as fh:
+    with open(report + ".ready", "w") as fh:
         fh.write("ready\n")
     GLib.MainLoop().run()
     return 0
 
 
-def _kwin_capture(bus_address: str) -> dict:
+def _kwin_interface(bus_address: str, path: str, interface: str):
+    try:
+        import dbus
+        import dbus.bus
+    except ImportError as exc:
+        raise Unsupported("kwin", IPC, f"python dbus bindings are missing: {exc}") from exc
+    bus = dbus.bus.BusConnection(bus_address)
+    return dbus.Interface(bus.get_object("org.kde.KWin", path), interface)
+
+
+def _kwin_capture(bus_address: str) -> tuple[int, int, bytes]:
     """One CaptureWorkspace, drained while the call is still in flight.
 
     KWin writes the whole image into the pipe passed to the call. Waiting for
     the reply first fills the pipe buffer and deadlocks both ends; measured on
     KWin 6.8.2. The reader thread is the fix, not a precaution.
     """
-    try:
-        import dbus
-        import dbus.types
-    except ImportError as exc:
-        raise Unsupported("kwin", SCREENSHOT,
-                          f"python dbus bindings are missing: {exc}") from exc
-    bus = dbus.bus.BusConnection(bus_address)
-    obj = bus.get_object("org.kde.KWin", "/org/kde/KWin/ScreenShot2")
-    iface = dbus.Interface(obj, "org.kde.KWin.ScreenShot2")
+    iface = _kwin_interface(bus_address, "/org/kde/KWin/ScreenShot2",
+                            "org.kde.KWin.ScreenShot2")
+    import dbus.types
     r, w = os.pipe()
     data = bytearray()
 
@@ -1282,184 +938,105 @@ def _kwin_capture(bus_address: str) -> dict:
         os.close(w)
     reader.join(timeout=5)
     os.close(r)
-    meta = {str(k): meta[k] for k in meta}
-    return {
-        "type": str(meta.get("type", "raw")),
-        "width": int(meta.get("width", 0)),
-        "height": int(meta.get("height", 0)),
-        "stride": int(meta.get("stride", 0)),
-        "format": int(meta.get("format", 0)),
-        "data": bytes(data),
-    }
+    return (int(meta["width"]), int(meta["height"]),
+            _rgb(int(meta["width"]), int(meta["height"]), int(meta["stride"]),
+                 int(meta["format"]), data))
 
 
 # ---------------------------------------------------------------------------
 # Utilities
 # ---------------------------------------------------------------------------
 
-def _pid_alive(pid: int) -> bool:
-    """Whether `pid` is still running, treating a zombie as gone.
-
-    `os.kill(pid, 0)` succeeds for a zombie, and a child we started but did
-    not wait for stays one until somebody reaps it. Without this every
-    `stop()` spent two seconds per pid waiting for a process that had already
-    exited.
-    """
-    try:
-        with open(f"/proc/{pid}/stat") as fh:
-            state = fh.read().rsplit(") ", 1)[1].split()[0]
-    except (OSError, IndexError):
-        return False
-    return state != "Z"
-
-
-def _kill_pid(pid: int | None) -> None:
-    if not pid:
-        return
-    try:
-        os.killpg(pid, signal.SIGTERM)
-    except (ProcessLookupError, PermissionError):
+def _marked(marker: str) -> list[int]:
+    """Every process but this one with `marker` in its argv. Zombies have none."""
+    pids = []
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit() or int(entry) == os.getpid():
+            continue
         try:
-            os.kill(pid, signal.SIGTERM)
-        except ProcessLookupError:
-            return
-    deadline = time.time() + 2.0
-    while time.time() < deadline:
-        if not _pid_alive(pid):
-            return
-        time.sleep(0.05)
-    try:
-        os.killpg(pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except ProcessLookupError:
+            with open(f"/proc/{entry}/cmdline", "rb") as fh:
+                if marker.encode() in fh.read():
+                    pids.append(int(entry))
+        except OSError:
             pass
+    return pids
 
 
-def _write_ppm(path: str, width: int, height: int, stride: int,
-               fmt: int, data: bytes) -> None:
-    """KWin's raw capture as a binary PPM, for the pixel-comparison harness."""
-    if fmt not in (16, 17):
-        raise RuntimeError(f"KWin returned unsupported QImage format {fmt}")
-    if len(data) < stride * height:
-        raise RuntimeError("KWin returned a truncated image")
-    rgb = bytearray()
-    for y in range(height):
-        row = data[y * stride:(y + 1) * stride]
-        for x in range(width):
-            rgb.extend(row[x * 4:x * 4 + 3])
-    with open(path, "wb") as fh:
-        fh.write(f"P6\n{width} {height}\n255\n".encode())
-        fh.write(rgb)
+def _rgb(width: int, height: int, stride: int, fmt: int, data: bytes) -> bytes:
+    """KWin's raw QImage as packed RGB.
 
-
-def _write_png(path: str, width: int, height: int, stride: int,
-               fmt: int, data: bytes) -> None:
-    """Write KWin's raw QImage as PNG without an image library.
-
-    KWin 6.8.2 reports format 16 (RGBX8888) and writes bytes in R,G,B,X order,
-    which was measured against a window painted a known colour rather than
-    taken from Qt's documentation: the first version swapped red and blue and
-    produced a plausible-looking screenshot of the wrong colours. Format 17
-    (RGBA8888) is treated the same way. Anything else is reported rather than
-    guessed at.
+    Formats 16 and 17 are RGBX8888 and RGBA8888, whose bytes are in that order
+    whatever the host's endianness. Reading them as 32-bit words swapped red
+    and blue and gave a plausible screenshot of the wrong colours. Anything
+    else is reported rather than guessed at.
     """
     if fmt not in (16, 17):
         raise RuntimeError(f"KWin returned unsupported QImage format {fmt}")
     if len(data) < stride * height:
         raise RuntimeError("KWin returned a truncated image")
-    raw = bytearray()
-    for y in range(height):
-        row = data[y * stride:(y + 1) * stride]
-        raw.append(0)  # PNG filter: none
-        for x in range(width):
-            raw.extend(row[x * 4:x * 4 + 3])
+    pixels = b"".join(data[y * stride:y * stride + width * 4] for y in range(height))
+    rgb = bytearray(width * height * 3)
+    for channel in range(3):
+        rgb[channel::3] = pixels[channel::4]
+    return bytes(rgb)
 
+
+def _ppm(width: int, height: int, rgb: bytes) -> bytes:
+    return f"P6\n{width} {height}\n255\n".encode() + rgb
+
+
+def _png(width: int, height: int, rgb: bytes) -> bytes:
+    """A PNG without an image library."""
     def chunk(tag: bytes, payload: bytes) -> bytes:
         return (len(payload).to_bytes(4, "big") + tag + payload
-                + (zlib.crc32(tag + payload) & 0xFFFFFFFF).to_bytes(4, "big"))
+                + zlib.crc32(tag + payload).to_bytes(4, "big"))
 
-    png = (b"\x89PNG\r\n\x1a\n"
-           + chunk(b"IHDR", width.to_bytes(4, "big") + height.to_bytes(4, "big")
-                   + bytes((8, 2, 0, 0, 0)))
-           + chunk(b"IDAT", zlib.compress(bytes(raw), 6))
-           + chunk(b"IEND", b""))
-    with open(path, "wb") as fh:
-        fh.write(png)
+    rows = b"".join(b"\0" + rgb[y * width * 3:(y + 1) * width * 3] for y in range(height))
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", width.to_bytes(4, "big") + height.to_bytes(4, "big")
+                    + bytes((8, 2, 0, 0, 0)))
+            + chunk(b"IDAT", zlib.compress(rows, 6))
+            + chunk(b"IEND", b""))
 
 
 # ---------------------------------------------------------------------------
 # Command line
 # ---------------------------------------------------------------------------
 
-def _load_state(path: str) -> tuple[dict, Session]:
-    with open(path) as fh:
-        state = json.load(fh)
-    return state, Session.from_state(state)
-
-
 def _cmd_start(args) -> int:
-    if args.state and os.path.exists(args.state):
-        try:
-            _, old = _load_state(args.state)
-            old.stop()
-        except Exception:
-            pass
-    required = tuple(args.require or (LAUNCH,))
+    _cmd_stop(args)
     session = start(args.width, args.height, out_dir=args.out_dir,
-                    backend=args.backend, required=required,
+                    backend=args.backend, required=(LAUNCH, *args.require),
                     execution=Execution.from_env(box=args.box, direct=args.direct),
-                    no_focus=args.no_focus, app_id=args.app_id,
-                    state_path=args.state, clean=not args.reuse,
-                    extra_config=args.sway_extra or "")
-    if args.json:
-        print(json.dumps(session.to_state()))
-    else:
-        print(f"WAYLAND_DISPLAY={session.wayland_display}")
-        print(f"XDG_RUNTIME_DIR={session.runtime_dir}")
-        if session.bus_address:
-            print(f"DBUS_SESSION_BUS_ADDRESS={session.bus_address}")
+                    no_focus=args.no_focus, app_id=args.app_id, state_path=args.state)
+    print(f"{session.backend.name} on {session.wayland_display}")
     return 0
 
 
 def _cmd_stop(args) -> int:
-    if not os.path.exists(args.state):
-        return 0
-    _, session = _load_state(args.state)
-    session.stop()
+    if os.path.exists(args.state):
+        Session.from_state(args.state).stop()
     return 0
 
 
 def _cmd_env(args) -> int:
-    _, session = _load_state(args.state)
-    for key, value in session.exports().items():
-        print(f"export {key}={shlex.quote(value)}")
+    for key, value in Session.from_state(args.state).exports().items():
+        print(f"{key}={value}")
     return 0
 
 
 def _cmd_exec(args) -> int:
-    _, session = _load_state(args.state)
-    argv = args.command
-    if argv and argv[0] == "--":
-        argv = argv[1:]
+    session = Session.from_state(args.state)
+    argv = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not argv:
         raise SystemExit("exec needs a command after --")
     env = session.env()
-    wrapped = session.enter(argv)
-    os.execvpe(wrapped[0], wrapped, env)
-    return 1
-
-
-def _cmd_info(args) -> int:
-    state, _ = _load_state(args.state)
-    print(json.dumps(state, indent=2))
-    return 0
+    wrapped = session.execution.wrap(argv, env)
+    os.execvpe(wrapped[0], wrapped, session.execution._host_env(env) or os.environ)
 
 
 def _cmd_screenshot(args) -> int:
-    _, session = _load_state(args.state)
-    print(session.screenshot(args.path))
+    print(Session.from_state(args.state).screenshot(args.path))
     return 0
 
 
@@ -1475,82 +1052,50 @@ def _cmd_check(args) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
-    argv = list(sys.argv[1:] if argv is None else argv)
-    if argv[:1] == ["--bridge"]:
-        ap = argparse.ArgumentParser()
-        ap.add_argument("--bridge", required=True, metavar="REPORT")
-        ap.add_argument("--ready", required=True)
-        a = ap.parse_args(argv)
-        return _bridge_main(a.bridge, a.ready)
+def main() -> int:
+    # How this file starts its own helper; see `_start_bridge`.
+    if sys.argv[1:2] == ["--bridge"]:
+        return _bridge_main(sys.argv[2])
 
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--box", help="distrobox to run inside (default: auto)")
-    ap.add_argument("--direct", action="store_true", help="run on this host")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    def execution_flags(parser):
-        # Also accepted after the subcommand, because a shell harness builds
-        # `start --state ... --direct` and argparse otherwise rejects it.
-        # SUPPRESS keeps an absent subcommand flag from overwriting the
-        # top-level spelling.
-        parser.add_argument("--box", default=argparse.SUPPRESS,
-                            help="distrobox to run inside (default: auto)")
-        parser.add_argument("--direct", action="store_true",
-                            default=argparse.SUPPRESS, help="run on this host")
+    def command(name, func, help, state=True, execution=False):
+        p = sub.add_parser(name, help=help)
+        p.set_defaults(func=func)
+        if state:
+            p.add_argument("--state", required=True, help="the session's state file")
+        if execution:
+            p.add_argument("--box", help="distrobox to run inside (default: `cordial` "
+                                         "where distrobox is installed)")
+            p.add_argument("--direct", action="store_true", help="run on this host")
+        return p
 
-    p = sub.add_parser("start", help="start a nested compositor")
-    execution_flags(p)
+    p = command("start", _cmd_start, "start a nested compositor", execution=True)
     p.add_argument("--width", type=int, default=1280)
     p.add_argument("--height", type=int, default=800)
-    p.add_argument("--out-dir", default="/tmp/cordial-headless")
+    p.add_argument("--out-dir", required=True, help="where logs go")
     p.add_argument("--backend", choices=BACKEND_ORDER)
-    p.add_argument("--require", action="append",
-                   choices=(LAUNCH, IPC, SCREENSHOT, VIRTUAL_INPUT,
-                            OUTPUT_RESIZE, MULTI_CLIENT),
+    p.add_argument("--require", action="append", default=[],
+                   choices=(LAUNCH, IPC, SCREENSHOT, VIRTUAL_INPUT, OUTPUT_RESIZE),
                    help="capability the harness needs (repeatable)")
-    p.add_argument("--no-focus", action="store_true")
+    p.add_argument("--no-focus", action="store_true",
+                   help="never give a later window the keyboard focus")
     p.add_argument("--app-id", default="Cordial")
-    p.add_argument("--state", help="write the session description here")
-    p.add_argument("--json", action="store_true")
-    p.add_argument("--reuse", action="store_true",
-                   help="keep an existing runtime directory")
-    p.add_argument("--sway-extra", help="extra lines for the sway config")
-    p.set_defaults(func=_cmd_start)
-
-    p = sub.add_parser("stop", help="stop the compositor in a state file")
-    execution_flags(p)
-    p.add_argument("--state", required=True)
-    p.set_defaults(func=_cmd_stop)
-
-    p = sub.add_parser("env", help="print shell exports for a state file")
-    execution_flags(p)
-    p.add_argument("--state", required=True)
-    p.set_defaults(func=_cmd_env)
-
-    p = sub.add_parser("exec", help="run a command inside the session environment")
-    execution_flags(p)
-    p.add_argument("--state", required=True)
+    command("stop", _cmd_stop, "stop the session")
+    command("env", _cmd_env, "print KEY=value lines for a client of the session")
+    p = command("exec", _cmd_exec, "run a command as a client of the session")
     p.add_argument("command", nargs=argparse.REMAINDER)
-    p.set_defaults(func=_cmd_exec)
-
-    p = sub.add_parser("info", help="print a session state file")
-    execution_flags(p)
-    p.add_argument("--state", required=True)
-    p.set_defaults(func=_cmd_info)
-
-    p = sub.add_parser("screenshot", help="photograph the composited output")
-    execution_flags(p)
-    p.add_argument("--state", required=True)
+    p = command("screenshot", _cmd_screenshot, "photograph the composited output")
     p.add_argument("--path", required=True)
-    p.set_defaults(func=_cmd_screenshot)
+    command("check", _cmd_check, "report which compositors and capabilities exist",
+            state=False, execution=True)
 
-    p = sub.add_parser("check", help="report which compositors and capabilities exist")
-    execution_flags(p)
-    p.set_defaults(func=_cmd_check)
-
-    args = ap.parse_args(argv)
-    return args.func(args)
+    args = ap.parse_args()
+    try:
+        return args.func(args)
+    except RuntimeError as exc:
+        sys.exit(f"FAIL: {exc}")
 
 
 if __name__ == "__main__":
