@@ -1,24 +1,9 @@
 //! Does a WebKitGTK user script reach a nested frame, and can that frame use
 //! `window.webkit.messageHandlers`?
 //!
-//! `crates/cordial-window/src/webview.rs` injects the Roblox bridge shim with
-//! `UserContentInjectedFrames::TopFrame`. The gir documents `all_frames` as
-//! the *default* and `top_frame` as inserting "only in the top-level frame
-//! loaded by the web view, and not in the nested frames" -- so Cordial has
-//! deliberately opted out of reaching subframes.
-//!
-//! The open question is whether that matters, and it has two halves that a
-//! reading of the documentation cannot separate:
-//!
-//! 1. Does the script get injected into a nested frame under `AllFrames`?
-//! 2. Is `window.webkit.messageHandlers.<name>` even *present* in a nested
-//!    frame? The handler is documented as registered "in script world", with
-//!    no frame qualifier -- which suggests yes, and suggesting is not knowing.
-//!
-//! **If the answer to (2) is no, switching to `AllFrames` is a no-op** and any
-//! fix for a bridge-in-an-iframe bug has to be something else entirely. That is
-//! why this exists rather than a one-line change: flipping the flag blind would
-//! have been indistinguishable from fixing it, right up until it did not.
+//! `webview.rs` injects the bridge shim with `TopFrame` although `AllFrames` is
+//! the default, and the documentation does not settle either question. The
+//! result is in `docs/analysis/webview-surface.md` section 11.
 //!
 //! ```bash
 //! cargo run -p cordial-window --features webview --example frame_scope_probe

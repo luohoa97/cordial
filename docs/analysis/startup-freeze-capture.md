@@ -387,3 +387,11 @@ the call; that regime did not freeze in this session, but holding Cordial's
 thread in it left the client at four presents, the render thread in
 `vkAcquireNextImageKHR`. Evidence, counts and what was not measured:
 `docs/analysis/log-startup.md`, "#92: two startup regimes".
+
+## Moving `data/` aside cleared it (2026-08-24)
+
+A signed-in client reached Home and then presented nothing. Moving the
+profile's `data/` directory aside fixed it twice running. Why is unknown, and
+an attempt to narrow it to the 2.0 GB cache alone was invalid, which is why
+the Settings control (`profile::engine_data_dir`) removes the whole
+directory.

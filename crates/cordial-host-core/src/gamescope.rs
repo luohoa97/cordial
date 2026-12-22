@@ -1,28 +1,18 @@
 //! Running inside gamescope.
-//!
 //! [ADR-058](../../../docs/adr/ADR-058-partydeck-and-gamescope.md) has the
-//! measurements. The short version is that gamescope gives a client two
-//! displays and **neither of them is the one Cordial's Wayland backend wants**:
+//! measurements.
 //!
-//! * Without `--expose-wayland` it sets `WAYLAND_DISPLAY` to the *empty string*,
-//!   not to nothing. `android::backend()` asked whether the variable was set,
-//!   found it was, chose Wayland, and `cordial-run` stopped at "no window:
-//!   libadwaita would not initialise: Failed to initialize GTK" and exited 0.
-//! * With `--expose-wayland` the variable names a real socket, and that
-//!   compositor advertises no `wl_subcompositor`, which is how the engine's
-//!   surface is embedded in the GTK toplevel (ADR-011). The client says "no
-//!   window: compositor advertises no wl_subcompositor" and exits 0 again.
+//! Gamescope offers two displays and **Cordial's Wayland backend can use
+//! neither**: without `--expose-wayland` `WAYLAND_DISPLAY` is the *empty
+//! string* (set, so a presence check picks Wayland and GTK fails to start);
+//! with it, the compositor has no `wl_subcompositor`, which embedding the
+//! engine's surface needs (ADR-011). So the game opens through gamescope's
+//! Xwayland (ADR-024), which costs in-app web views and so sign-in from inside
+//! the window.
 //!
-//! Both end at the same answer: inside gamescope the game opens through the
-//! Xwayland it provides, which `window.rs` already supports (ADR-024). The cost
-//! is the one X11 always carries -- no in-app web views, so no sign-in from
-//! inside the window -- and it is documented where the reader acts on it.
-//!
-//! This is in the library half, with the rule as a pure function over what it
-//! was told, for the reason `doctor::uses_x11` gives: the launcher's banner,
-//! `--doctor` and the loader must not disagree about which backend a session
-//! gets, and a rule that reads the process environment cannot be tested without
-//! interleaving with every other test that does.
+//! The rule is a pure function here so the launcher's banner, `--doctor` and
+//! the loader cannot disagree, and so it can be tested without touching the
+//! process environment.
 
 /// The variable gamescope exports to its child and nothing else does: the name
 /// of gamescope's own Wayland socket, set whether or not `--expose-wayland` was

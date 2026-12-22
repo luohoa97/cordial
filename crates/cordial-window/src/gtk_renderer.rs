@@ -1,40 +1,20 @@
 //! Which renderer GTK draws the host window with, decided before it asks.
 //!
-//! **Why this exists.** The engine's window is a GTK toplevel with the canvas
-//! as a subsurface, and a focused TextBox is drawn by GTK over the game
-//! (ADR-047). With no working Vulkan the engine falls back to GLES3 in the same
-//! process as GTK, GTK falls back to its GL renderer, and from then on GTK
-//! never attaches a buffer to the window again: no frame, no editor, whatever
-//! the stacking does. `GSK_RENDERER=cairo` takes GTK off that path and was
-//! measured to present normally on the same reproduction (issue #53, nested
-//! KWin, `VK_ICD_FILENAMES=/nonexistent`).
+//! With no working Vulkan the engine falls back to GLES3 in GTK's process, GTK
+//! falls back to GL, and GTK never attaches a buffer to the window again: no
+//! frame and no editor (issue #53). `GSK_RENDERER=cairo` presents normally, and
+//! software drawing costs nothing for a header bar and a transparent hole.
 //!
-//! The window holds a header bar and a transparent hole where the canvas
-//! shows, so software drawing costs nothing worth the name, and this chooses
-//! it for exactly the machines that would otherwise get nothing.
+//! The test is the Vulkan probe ([`crate::vulkan_probe`]), not the Graphics
+//! setting: what breaks GTK is that *GTK* has no Vulkan, and
+//! `CORDIAL_GRAPHICS=gles` on a machine with working Vulkan presents fine.
 //!
-//! **Why the Vulkan probe and not the Graphics setting.** What breaks GTK is
-//! that *GTK* has no Vulkan to render with, not that the engine took GLES:
-//! forcing the engine to GLES on a machine whose Vulkan works leaves GTK on
-//! Vulkan and presenting (ADR-047), so `CORDIAL_GRAPHICS=gles` alone is not a
-//! reason. The question is whether a hardware Vulkan device exists, which is
-//! what [`crate::vulkan_probe`] already answers in a child process.
+//! **NVIDIA's own driver gets cairo too**, for the opposite failure: GTK's
+//! Vulkan renderer crashes inside the driver (seen on 620.70.06, cause unknown).
+//! ADR-047 has both.
 //!
-//! **Why NVIDIA's own driver is cairo as well.** There the failure is the
-//! opposite one: GTK has a Vulkan renderer and it is the problem. Every core
-//! of a crashed client on driver 620.70.06 (2026-11-15 to 17: four from the
-//! 0.34.1 Flatpak, and each one a source build gave with GTK put back on
-//! Vulkan) stops on the main thread at address zero, called from inside the
-//! driver, called from GTK's frame (`gdk_vulkan_context_begin_frame` at its
-//! `vkAcquireNextImageKHR`, or `_end_frame`), not the engine's. Cairo takes GTK
-//! out of the driver altogether, which is the only one of GTK's renderers that
-//! does. What the driver trips over is not known; ADR-047 has the counts.
-//!
-//! **When it runs.** The probe starts in `cordial-run`'s `main`, concurrent
-//! with everything the client does before the engine asks for its window, and
-//! [`settle`] collects it there. On a healthy machine that is no added
-//! startup latency: the child finishes long before the window is wanted. A
-//! user's own `GSK_RENDERER` skips the probe entirely.
+//! The probe starts in `cordial-run`'s `main` and [`settle`] collects it, so a
+//! healthy machine pays no startup latency. A user's own `GSK_RENDERER` skips it.
 
 use std::sync::Mutex;
 use std::thread::JoinHandle;

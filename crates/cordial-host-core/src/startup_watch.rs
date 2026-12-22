@@ -1,19 +1,13 @@
 //! Says what the launcher was doing when its window did not appear.
 //!
-//! **Why this exists.** Several reports (#38, #88) describe the launcher
-//! starting, using a full core and never mapping a window, on COSMIC, KWin and
-//! Mango sessions, with nothing on the terminal. A WAYLAND_DEBUG trace from one
-//! of them stops right after GTK binds `xdg_wm_base`, which is where a healthy
-//! run goes on to build the launcher and create the toplevel. Five nested
-//! compositors here (sway, KWin, weston, cage, Hyprland) all mapped it, so the
-//! cause is something about those machines, and the only way to learn what is
-//! to make the stall describe itself.
+//! Issues #38 and #88: the launcher starts, uses a full core and never maps a
+//! window, with nothing on the terminal, on machines we cannot reproduce
+//! (`docs/analysis/log-window-graphics.md`). So the stall describes itself.
 //!
-//! What it prints, once, if no window has mapped after [`LIMIT`]: the last
-//! step `start()` recorded, whether the main thread was burning CPU or
-//! waiting (a spin and a block look the same in a backtrace), and the
-//! variables that choose a display backend and renderer. It runs on its own
-//! thread precisely because the main thread is the one that is stuck.
+//! Once, if no window has mapped after [`LIMIT`], it prints the last step
+//! `start()` recorded, whether the main thread is burning CPU or waiting, and
+//! the variables that choose a display backend and renderer. It runs on its
+//! own thread because the main thread is the stuck one.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};

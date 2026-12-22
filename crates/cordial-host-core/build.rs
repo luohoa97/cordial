@@ -1,19 +1,10 @@
 //! Stamp the build with the commit it came from.
 //!
-//! `Cargo.toml` is the version and this script never computes one -- see
-//! `crate::version`. What it emits is provenance: `CORDIAL_GIT_SHA`, the short
-//! commit, with `-dirty` appended when the tree had uncommitted changes, and
-//! nothing at all on a clean checkout of a tag matching the manifest.
-//!
-//! **This header used to describe `git describe --tags --always --dirty` as
-//! the version, and named `CORDIAL_BUILD_VERSION` as the packager's override.
-//! Both were wrong, and wrong in a file whose own body says so.** That scheme
-//! made a tree whose manifest said 0.11.0 display the previous release, and
-//! nothing has read `CORDIAL_BUILD_VERSION` since it gave way to
-//! `CORDIAL_GIT_SHA` -- which build-appimage.sh, build-deb.sh, cordial.spec
-//! and flake.nix all set. The comments further down were right the whole time
-//! this one contradicted them, which is the more expensive half of the
-//! mistake: a reader who stops at the header learns the opposite of the truth.
+//! `Cargo.toml` is the version and this script never computes one (see
+//! `crate::version`). It emits provenance: `CORDIAL_GIT_SHA`, the short commit,
+//! with `-dirty` appended when the tree had uncommitted changes, and nothing on
+//! a clean checkout of a tag matching the manifest. Packagers set the same
+//! variable.
 
 use std::process::Command;
 
@@ -24,27 +15,13 @@ mod build_remote;
 fn main() {
     stamp_origin();
 
-    // These catch a commit, a checkout and a staging operation, which is most of
-    // what moves the stamp.
+    // These catch a commit, a checkout and a staging operation.
     //
-    // **They do not catch an unstaged edit, and that is the case this file cares
-    // about most.** Measured: editing a tracked file flips `git describe --dirty`
-    // from `v1.0.0` to `v1.0.0-dirty` while leaving HEAD, refs and `.git/index`
-    // all untouched — so cargo keeps the previous build script output and the
-    // binary goes on claiming a clean tree it was not built from. That is exactly
-    // the confusion the module comment above describes, surviving the fix for it.
-    //
-    // Forcing a re-run every build does fix it and is not worth what it costs:
-    // re-running the script invalidates the crate whether or not the stamp
-    // actually changed, and three consecutive no-op builds measured here took
-    // 14 s, 16 s and 21 s instead of 0.3 s. Every developer and every agent would
-    // pay a relink on every build to keep one string honest.
-    //
-    // So that gap stays, and the workaround for it is
-    // `touch crates/cordial-host-core/build.rs` before a build whose version string
-    // anyone is going to quote. **The separate and worse gap below -- commits
-    // not being noticed at all -- is fixed rather than documented**, because a
-    // stamp that is stale by thirteen commits is not a caveat, it is wrong.
+    // **They do not catch an unstaged edit**, so a binary can claim a clean tree
+    // it was not built from. Forcing a rerun every build would fix it but takes a
+    // no-op build from 0.3 s to 14-21 s. Run
+    // `touch crates/cordial-host-core/build.rs` before a build whose version
+    // string anyone is going to quote.
     println!("cargo:rerun-if-changed=../../.git/HEAD");
     println!("cargo:rerun-if-changed=../../.git/index");
     println!("cargo:rerun-if-changed=../../.git/refs");
@@ -56,56 +33,22 @@ fn main() {
     }
     println!("cargo:rerun-if-env-changed=CORDIAL_GIT_SHA");
 
-    // **`.git/refs` above does not catch a commit, and the three lines before
-    // this one were measured not catching thirteen of them.** A window titled
-    // `Cordial 0.6.0-126-gb735207` was screenshotted out of a binary built from
-    // `v0.7.0-12-gd52e528`, which is precisely the plausible-looking lie the
-    // module comment says an explicit stamp exists to prevent -- arriving
-    // through the mechanism meant to prevent it.
-    //
-    // Why the existing watches miss it: a commit does not rewrite `.git/HEAD`,
-    // which still reads `ref: refs/heads/main`; and rewriting
-    // `.git/refs/heads/main` does not change the mtime of the `.git/refs`
-    // directory that is being watched, because the file is replaced inside a
-    // subdirectory of it. `.git/index` does change, which is why some commits
-    // appear to work and the failure is intermittent -- the worst kind to have
-    // in a version string.
-    //
-    // So watch the file HEAD actually points at. This is one `read_to_string`
-    // of a file under 64 bytes at build-script time and it costs nothing;
-    // unlike forcing a rerun every build, which the comment above rejects on
-    // measured grounds that still hold.
+    // **The watches above do not catch every commit.** A commit leaves
+    // `.git/HEAD` reading `ref: refs/heads/main`, and replacing the ref file
+    // inside a subdirectory does not change the mtime of `.git/refs`. So watch the
+    // file HEAD points at, or the version string goes stale by commits.
     if let Ok(head) = std::fs::read_to_string("../../.git/HEAD") {
         if let Some(reference) = head.trim().strip_prefix("ref: ") {
             println!("cargo:rerun-if-changed=../../.git/{reference}");
         }
     }
 
-    // **`Cargo.toml` is the version. `git` is provenance. They are not
-    // alternatives, and treating them as alternatives was the bug.**
-    //
-    // This used to stamp `git describe --tags --always --dirty` as *the*
-    // version, so a tree whose manifest said 0.11.0 displayed `0.10.0-26-g...`
-    // -- the previous release -- and was reported as "wheres 0.11.0". The first
-    // repair here was worse: it synthesised `0.11.0-dev-26-g...`, which is a
-    // version-shaped string that is not a version, and anything wanting to
-    // order two of them would need a parser for Cordial's own build metadata.
-    //
-    // The binary was already carrying the contradiction. `cordial-update`'s
-    // User-Agent has always been `concat!("Cordial/", env!("CARGO_PKG_VERSION"))`
-    // -- so one build announced itself to a mirror as 0.11.0 while its title
-    // bar read 0.10.0-26-g571e69b-dirty. Two numbers that can disagree
-    // eventually do.
-    //
-    // So: `CARGO_PKG_VERSION` is the version, read directly by
-    // `crate::version::VERSION` and never computed here. It survives a tarball,
-    // an AUR source package, a `cargo publish` and the Flatpak's `type: dir`
-    // source -- none of which has a usable `.git` -- and it compares as semver,
-    // which is what anything asking "is the remote newer" needs.
-    //
-    // This build script emits only the short commit, and only when there is
-    // one. `option_env!` on the reading side means no git is not a build
-    // failure, which is the property the old scheme lacked.
+    // **`Cargo.toml` is the version; `git` is provenance.** Stamping
+    // `git describe` as the version made a tree at 0.11.0 display the previous
+    // release while the User-Agent said 0.11.0. `CARGO_PKG_VERSION` is read by
+    // `crate::version::VERSION`, survives sources with no `.git` and compares as
+    // semver. This script emits only the short commit, and only when there is one,
+    // so no git is not a build failure.
     // The manifest's version, needed below to tell "this is the release" from
     // "this is somewhere after it".
     let crate_version = std::env::var("CARGO_PKG_VERSION").unwrap_or_default();
@@ -181,23 +124,16 @@ fn main() {
 }
 
 /// Whether this is the project's own build, and where the source was cloned
-/// from. **Triage for a bug report and nothing else**, exactly as `version::NOTICE`
-/// is a notice and not a watermark: nothing may read it back or behave
-/// differently because of it, and it is trivially spoofable, since a fork can
-/// set the same variable or delete the stamp. What it does is tell a maintainer
-/// reading a report whether the reporter ran a release the project made.
+/// from. **Triage for a bug report and nothing else**: nothing may read it back
+/// or behave differently because of it, and it is trivially spoofable.
 ///
-/// Two facts are emitted, separately, because they are separate claims:
-///
-/// - `CORDIAL_OFFICIAL_BUILD`: what the release workflows set, the repository
-///   that ran them (`${{ github.repository }}`). A fork's own CI stamps the
-///   fork's name, so it is reported as the fork's without anybody editing the
-///   workflow. The Flatpak build is sandboxed and cannot see the environment,
-///   so `flatpak.yml` also writes it to `.cordial-official-build`, read here as
-///   the fallback.
+/// - `CORDIAL_OFFICIAL_BUILD`: the repository whose release workflow ran
+///   (`${{ github.repository }}`), so a fork's CI stamps the fork's name. The
+///   Flatpak build cannot see the environment, so `flatpak.yml` also writes it
+///   to `.cordial-official-build`, read here as the fallback.
 /// - `CORDIAL_BUILD_REMOTE`: the checkout's git remote, reduced by
-///   `build_remote::clean` to a plain `https://host/owner/repo`, credentials
-///   and local paths removed, because it is compiled into a shipped binary.
+///   `build_remote::clean` to `https://host/owner/repo` with credentials and
+///   local paths removed, because it is compiled into a shipped binary.
 fn stamp_origin() {
     println!("cargo:rerun-if-env-changed=CORDIAL_OFFICIAL_BUILD");
     println!("cargo:rerun-if-changed=../../.git/config");

@@ -1,45 +1,29 @@
-//! The text editor on the X11 backend: a small GTK window laid over the
-//! focused Roblox TextBox, holding a real `gtk::Text` that owns the text.
+//! The text editor on the X11 backend: a small GTK window over the focused
+//! Roblox TextBox, holding a real `gtk::Text` that owns the text.
 //!
 //! [ADR-062](../../../docs/adr/ADR-062-the-x11-editor-is-an-override-redirect-window.md)
-//! is the decision and its alternatives. The shape of it:
+//! has the decision, alternatives and which window managers were measured.
 //!
-//! * The engine's window is a bare Xlib one, created before GTK exists
-//!   (`cordial-runtime`'s `android/window.rs`). It stays that. Nothing here
-//!   reparents it, which is what ADR-024 priced as the expensive way and what
-//!   would have moved X keyboard focus off the one connection that reads the
+//! * The engine's window is a bare Xlib one created before GTK
+//!   (`cordial-runtime`'s `android/window.rs`), and nothing reparents it
+//!   (ADR-024), which would move keyboard focus off the connection that reads the
 //!   game's keys.
-//! * The editor is a *separate* GTK toplevel made **override-redirect** after
-//!   it is realised, positioned over the box with `XMoveResizeWindow` and
-//!   given keyboard focus with `XSetInputFocus`. Override-redirect because
-//!   a window manager would otherwise place, decorate, animate and decide the
-//!   focus of it. An undecorated transient window did take focus and the
-//!   position asked for under openbox, xfwm4 and icewm in a prototype, so this
-//!   is not because managers cannot do it; it is that a managed window leaves
-//!   the answer to each manager, and the ones not tried (tiling, compositing
-//!   desktops) are where it differs. Override-redirect takes the question
-//!   away. Measured under openbox, icewm and xfwm4 (with and without its
-//!   compositor) on a private Xvfb, and under sway's Xwayland; not under KWin,
-//!   Mutter, a tiling manager or gamescope.
-//! * A window of its own means a window nobody composites for us. On a
-//!   compositing desktop the editor is ARGB and transparent over the box, as
-//!   on Wayland. On a bare X server a transparent window is painted *black*
-//!   (measured), so there it is opaque, in a colour read from the pixels it is
-//!   about to cover or, failing that, chosen to contrast with the text.
+//! * The editor is a separate toplevel made **override-redirect** after it is
+//!   realised, placed with `XMoveResizeWindow` and focused with
+//!   `XSetInputFocus`, so no window manager decides its placement or focus.
+//! * On a compositing desktop it is ARGB and transparent over the box. On a bare
+//!   X server a transparent window is painted *black*, so there it is opaque, in
+//!   a colour read from the pixels it covers or chosen to contrast with the text.
 //!
-//! **Keyboard focus is the part that is not obvious.** While a box is focused
-//! the editor holds X input focus, so the engine's own connection hears no
-//! keys at all, which is what makes "the widget owns the text" true here and
-//! why `dispatch_key` has nothing to guard against. Three things move focus
-//! away from it and each is handled in [`X11Editor::tick`]: a focus-follows-
-//! mouse window manager handing it back to the engine when the pointer crosses
-//! the edge (taken straight back), the user switching to another application
-//! (the editor hides, or it would float over that application), and the engine
-//! window being unmapped.
+//! **Keyboard focus is the part that is not obvious.** While a box is focused the
+//! editor holds X input focus, so the engine's connection hears no keys, which is
+//! why `dispatch_key` has nothing to guard against. [`X11Editor::tick`] handles
+//! three ways focus moves: a focus-follows-mouse manager handing it back to the
+//! engine (taken straight back), the user switching application (the editor
+//! hides) and the engine window being unmapped.
 //!
-//! Every Xlib symbol is looked up with `dlsym` against the process, never
-//! linked: this crate is built on hosts with no X headers
-//! and must still link, and these are symbols GTK already pulled in.
+//! Every Xlib symbol is looked up with `dlsym`, never linked: this crate must
+//! build on hosts with no X headers, and GTK already pulled the symbols in.
 
 use crate::editor::{EditorCore, EDITOR_SHEET};
 use crate::host_window::TextOverlay;

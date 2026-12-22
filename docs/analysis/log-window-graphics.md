@@ -1166,3 +1166,12 @@ question: `SurfaceController`/`RenderJob` log at startup and then go silent for
 the rest of the session on both backends, identically, so there is no
 per-frame signal to read there either. What works is the Vulkan call counter,
 or looking at the window.
+
+## The launch size is clamped to the smallest monitor
+
+Measured with a 3440x1440 monitor beside a 1920x1200 one, asking for
+5000x1300: with `smallest_monitor`'s clamp the window is 1824x1058, without it
+3440x1301, and the build before the clamp's commit gave 5000x1300 (each clamp
+reading taken twice). The default 1280x720 is unaffected. A second, tighter
+clamp after mapping was tried and dropped, since the build-time bound already
+fits every monitor.

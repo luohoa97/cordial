@@ -687,3 +687,32 @@ callback and a `Connection` per message id rather than one of each. It is
 ordinary C++ and it is not large; it is simply not something to bolt onto
 clipboard's globals in passing, because the failure mode is the clipboard
 quietly ceasing to work with nothing in the log to say why.
+
+## 11. User scripts and nested frames
+
+Measured with `cargo run -p cordial-window --features webview --example
+frame_scope_probe`, against a page with one same-origin `srcdoc` child:
+
+    TopFrame   -> ["top"]
+    AllFrames  -> ["top", "nested"]
+
+A nested frame does receive the script under `AllFrames`, and can reach
+`window.webkit.messageHandlers`: handlers are registered per script world, not
+per frame. `AllFrames` is WebKitGTK's documented default. Cordial narrows to
+`TopFrame` because `script-message-received` does not say which frame sent a
+message.
+
+## 12. `about:` frames and the sign-in security check (2026-12-13)
+
+Signing in on Roblox 2.749.0.1427 reached the security check at
+`/challenge/cdn/hybrid`, which rejected every answer and asked for another.
+The log showed `[webview] blocked navigation to scheme about host none` eleven
+times across two openings. Only the exact string `about:blank` was allowed
+then, so every refusal was another `about:` form; `about:srcdoc` and
+`about:blank` with a fragment or query are the forms a page produces by itself.
+
+Roblox's player log records the check's `challengeDisplayed` and
+`challengeCompleted` bridge messages. Before allowing those forms, 2 of 2
+openings were displayed and never completed; after, the check completed
+(`captchav2`) on two accounts, one opening each. Not repeated with the change
+reverted. The refusal line now prints the path.

@@ -1,17 +1,9 @@
-//! Measure the compact title bar's close-button offsets, because the eye is
-//! right and the box model is not obvious.
-//!
-//! Reported as the close button sitting too far left -- the gap to the right
-//! edge visibly larger than the gap above and below it. The compact sheet in
-//! `host_window.rs` sets `padding: 0 6px` on the header bar *and* `margin: 2px`
-//! on the control buttons, so the right-hand gap is the sum of the two while
-//! the vertical gap is only the margin. Arithmetic says 8px against 3px; this
-//! prints what GTK actually allocates, which is the only version of that claim
-//! worth putting in a commit.
+//! Measure the compact title bar's close-button offsets as GTK allocates them.
+//! The compact sheet in `host_window.rs` pads the header bar and also gives the
+//! control buttons a margin, so the right-hand gap can exceed the vertical one.
 //!
 //! `CORDIAL_PROBE_SHEET=old` measures the sheet as it shipped, `new` the
-//! candidate. Run both and compare -- a fix that nobody measured against the
-//! unfixed control is how this project has been wrong before.
+//! candidate. Run both and compare.
 //!
 //! ```
 //! cargo run -p cordial-window --example compact_bar_offsets

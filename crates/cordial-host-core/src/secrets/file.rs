@@ -4,23 +4,14 @@ use std::path::Path;
 
 /// Write a file in a profile at `0600`, atomically.
 ///
-/// Temp file plus rename rather than truncate-and-write. An interrupted write
-/// to the real path would leave a jar cut off mid-value, and half a cookie
-/// still parses as a cookie — the engine would take it on the next launch and
-/// fail authentication for a reason with no visible relationship to a power
-/// cut. `rename` within a directory is atomic, so a reader sees the old file or
-/// the new one.
+/// Temp file plus rename: an interrupted truncate-and-write would leave half a
+/// cookie, which still parses as one and fails authentication on the next
+/// launch. The mode is set on the temp file *before* anything is written to
+/// it, so there is no `0644` window with a live session in it.
 ///
-/// The mode is set on the temp file *before* anything is written to it, not
-/// after: a `0644` window with a live session in it is still a window, and it
-/// is the one an attacker with a loop would use.
-///
-/// **One writer, for both stores and both kinds.** This began in `cookies.rs`
-/// and was shared with `identity.rs` rather than copied, because a second
-/// writer is a second chance to get the mode or the rename wrong — including
-/// later, when only one of the two gets a fix. It moved here when the file
-/// stopped being the only place a session can live; it is still the only thing
-/// in Cordial that writes one to disk.
+/// **One writer, for both stores and both kinds**, so the mode and the rename
+/// cannot drift. It is the only thing in Cordial that writes a session to
+/// disk.
 pub(super) fn write_private(dir: &Path, name: &str, body: &str) -> std::io::Result<()> {
     let final_path = dir.join(name);
     let tmp = dir.join(format!("{name}.new"));
@@ -66,21 +57,13 @@ pub(super) fn read_bounded(path: &Path, max_bytes: usize) -> BoundedRead {
     }
 }
 
-/// Overwrite a file's bytes, then unlink it.
+/// Overwrite a file's bytes, then unlink it, because `remove_file` alone
+/// leaves a live session token in unallocated blocks.
 ///
-/// `remove_file` unlinks; it does not erase. The blocks stay on the device with
-/// a live session token in them until something else happens to allocate them,
-/// which on a half-empty disk can be never, and undelete is a normal thing for
-/// a filesystem to support. Overwriting first is what makes "the plaintext copy
-/// is gone" mean anything at all.
-///
-/// **What this does not do**, said plainly rather than left for somebody to
-/// assume: on a copy-on-write filesystem — btrfs, which is Fedora's default and
-/// is what this was written on — a rewrite may land in new blocks and leave the
-/// originals intact, and no user-space overwrite touches a snapshot, an SSD's
-/// remapped blocks, or a backup that was taken yesterday. This is a floor, not
-/// a guarantee, and the honest instruction after a migration is still to change
-/// your password if the file was ever somewhere it should not have been.
+/// **A floor, not a guarantee**: a copy-on-write filesystem (btrfs) may write
+/// new blocks and leave the originals, and no overwrite touches snapshots,
+/// remapped SSD blocks or backups. Changing the password is still the honest
+/// advice if the file was ever somewhere it should not have been.
 pub(super) fn shred(path: &Path) -> std::io::Result<()> {
     let len = std::fs::metadata(path)?.len();
     {
