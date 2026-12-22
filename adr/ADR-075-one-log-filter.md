@@ -120,7 +120,8 @@ These still print directly, stamped by the launcher's pump, with no level:
 
 - `load.rs`'s arm64 guest path, the runtime's `guest_*.rs` and `cordial-guest`.
 - Last words: `stubs.rs`, the bionic assertion and mutex reports, `liblog`'s
-  fatal assertion and `jni_shim`'s terminate handler. The subscriber formats
+  fatal assertion, `jni_shim`'s terminate handler, the crash report
+  ([ADR-078](/adr/ADR-078-a-crash-describes-itself)) and panics. The subscriber formats
   into a thread-local, which panics if the thread is already tearing down, and
   a stub can be reached from exactly there.
 - Output of commands that print and exit (`--help`, `--diagnostics`,
