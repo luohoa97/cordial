@@ -13,22 +13,14 @@
 //! }
 //! ```
 //!
-//! Capabilities are **requested**, not granted. A manifest asking for something
-//! is the start of a conversation with the user, not the end of one — nothing
-//! here decides what a plugin gets, and a manifest that asks for everything is
-//! not thereby entitled to anything.
+//! Capabilities are **requested**, not granted: nothing here decides what a plugin gets.
 //!
-//! An unrecognised capability name is an error rather than something to skip
-//! quietly. Skipping would mean a plugin built against a newer Cordial appears
-//! to install correctly and then behaves strangely, which is a much worse
-//! failure than refusing to load it.
+//! An unrecognised capability name is an error. Skipping it would let a plugin built for a
+//! newer Cordial install and then behave strangely.
 //!
-//! **`dependencies` names other Cordial plugins and nothing else.** It is not
-//! npm's field under another roof: a plugin written in TypeScript may well need
-//! both a Cordial plugin and a JavaScript package, and one key cannot honestly
-//! carry both. A `deno.json` beside this file is the JS runtime's business and
-//! Cordial neither reads nor validates it. See
-//! [ADR-014](../../../docs/adr/ADR-014-plugin-registry-and-unpacking.md).
+//! **`dependencies` names other Cordial plugins and nothing else**, not JavaScript packages. A
+//! `deno.json` beside this file is Deno's business and Cordial neither reads nor validates it
+//! ([ADR-014](../../../docs/adr/ADR-014-plugin-registry-and-unpacking.md)).
 
 use crate::capability::Capability;
 use semver::{Version, VersionReq};
@@ -44,19 +36,10 @@ pub struct Manifest {
     pub name: String,
     /// The module to run, if this plugin runs anything.
     ///
-    /// **Optional, and its absence is the whole signal that this plugin is
-    /// data** — a texture pack, a flag preset, a set of preferences — rather
-    /// than something with code in it
-    /// ([ADR-021](../../../docs/adr/ADR-021-everything-is-a-plugin.md)). There
-    /// is deliberately no `type` key saying which sort of thing this is: two
-    /// facts that can disagree eventually do, and the disagreement here would
-    /// be a plugin declaring itself data while shipping an entry module, or an
-    /// entry module that never runs because a key says it should not.
-    ///
-    /// It is also what the install prompt is gated on. A plugin with nothing
-    /// to run and nothing to reach gets no prompt at all, because a prompt
-    /// that appears for every import is answered yes by everybody by the third
-    /// one, and then it is not protecting anything. See
+    /// **Its absence is the signal that the plugin is data** (a texture pack, a flag preset,
+    /// preferences), with no `type` key that could disagree with it
+    /// ([ADR-021](../../../docs/adr/ADR-021-everything-is-a-plugin.md)). The install prompt is
+    /// gated on it too: nothing to run and nothing to reach means no prompt. See
     /// [`crate::consent`].
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub entry: String,
@@ -206,30 +189,15 @@ impl Plugin {
     }
 }
 
-/// Where plugins are installed.
 /// Plugin folders loaded from wherever they happen to be, for development.
 ///
-/// **Each entry is one plugin's own folder -- the one with `plugin.json` in it
-/// -- and not a folder that plugins are kept in.** That distinction is the
-/// whole feature. `plugin_root` and `system_plugin_dir` below are both
-/// *collections*: Cordial reads every subdirectory and each one is a plugin.
-/// This is the other thing entirely, and it is what "load unpacked" means
-/// elsewhere -- you point at the thing you are working on, in the checkout
-/// where you are working on it, and it loads.
+/// **Each entry is one plugin's own folder, the one holding `plugin.json`, not a folder of
+/// plugins** like `plugin_root` and `system_plugin_dir`. This is "load unpacked".
 ///
-/// Getting that backwards would mean somebody has to make a containing
-/// directory to hold their one plugin, and put their working copy inside it,
-/// which is the packaging step this exists to remove.
-///
-/// `CORDIAL_UNPACKED_PLUGINS`, colon-separated in the shape of `PATH`. The
-/// launcher sets it from Developer mode; nothing sets it otherwise, so an
-/// ordinary run pays one `var_os` miss.
-///
-/// Nothing here is trusted more for having been named explicitly. A folder
-/// listed here still parses through [`parse`], still starts with no grants at
-/// all (ADR-003's default deny), and still has to be granted whatever it asks
-/// for. The only step skipped is the copy into the plugin root -- not consent,
-/// not the manifest checks, not the id rules.
+/// `CORDIAL_UNPACKED_PLUGINS`, colon-separated like `PATH`; the launcher sets it from Developer
+/// mode. Nothing here is trusted more for being named: it still parses through [`parse`],
+/// starts with no grants (ADR-003) and must be granted whatever it asks for. Only the copy into
+/// the plugin root is skipped.
 pub fn unpacked_dirs() -> Vec<PathBuf> {
     let Some(raw) = std::env::var_os("CORDIAL_UNPACKED_PLUGINS") else {
         return Vec::new();
@@ -266,6 +234,7 @@ pub fn discover_unpacked() -> Vec<Plugin> {
     found
 }
 
+/// Where plugins are installed.
 pub fn plugin_root() -> PathBuf {
     std::env::var_os("CORDIAL_PLUGIN_DIR").map(PathBuf::from).unwrap_or_else(|| {
         std::env::var_os("XDG_DATA_HOME")
@@ -372,27 +341,16 @@ pub fn parse(text: &str, dir: &Path) -> Result<Plugin, String> {
 
 /// Every plugin under `root`, one subdirectory each.
 ///
-/// A plugin that fails to parse is reported and skipped rather than aborting
-/// discovery: one bad manifest should not stop every other plugin from loading.
+/// A plugin that fails to parse is reported and skipped, so one bad manifest does not stop the
+/// rest.
 ///
-/// A plugin id must be unique across the whole root. This matters beyond
-/// tidiness: the event registry (ADR-006) namespaces a plugin's declared
-/// event types by its id, and grants and the broker index by id too, so two
-/// on-disk plugins claiming the same id would let the second one silently
-/// inherit whatever was approved for, or later declared by, the first. The
-/// second claimant is reported and skipped, the same way an unparseable
-/// manifest is — first one in the sorted directory listing wins, which keeps
-/// discovery deterministic rather than dependent on filesystem enumeration
-/// order.
+/// **Ids must be unique across the root.** Grants, the broker and the event namespace (ADR-006)
+/// are keyed by id, so a second claimant would inherit what was approved for the first. It is
+/// reported and skipped; the first in sorted directory order wins.
 ///
-/// **A directory whose name begins with `.` is not a plugin and is not looked
-/// at.** `unpack` builds an install in a dot-prefixed sibling of the finished
-/// directory and renames it into place only once it is whole, and the whole
-/// point of that is defeated if discovery can see the half-written copy: an
-/// interrupted install would leave a directory holding a real `plugin.json` and
-/// a truncated entry module, and Cordial would load it. `is_valid_id` already
-/// refuses a `.`, so no directory skipped here could ever have been a plugin
-/// under its own name.
+/// **A directory whose name begins with `.` is not looked at.** `unpack` builds an install in a
+/// dot-prefixed sibling and renames it when whole, so a half-written copy must stay invisible.
+/// `is_valid_id` refuses a `.`, so no real plugin is skipped.
 pub fn discover(root: &Path) -> Vec<Plugin> {
     let mut found = Vec::new();
     let mut seen_ids = BTreeSet::new();

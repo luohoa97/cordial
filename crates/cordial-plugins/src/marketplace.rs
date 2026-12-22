@@ -1,32 +1,18 @@
-//! Turning an index source into an install, without a second install path.
+//! Turning an index source into an install, without a second install path
+//! ([ADR-014](../../../docs/adr/ADR-014-plugin-registry-and-unpacking.md)).
 //!
-//! This is the piece [ADR-014](../../../docs/adr/ADR-014-plugin-registry-and-unpacking.md)
-//! describes and this crate did not yet have: given somewhere an index comes
-//! from ([`crate::source`]) and, if there is one, a key to check it against
-//! ([`crate::sign`]), resolve what the user asked for ([`crate::resolve`]),
-//! fetch exactly the archives the plan needs, and install each one through
-//! [`crate::unpack::install`] — the same hardened unpacker `install_local`
-//! already goes through for a file picked off disk. Nothing here parses an
-//! archive, checks a path, or writes a file itself; every one of those
-//! belongs to `unpack` and stays there; a marketplace that reimplemented any
-//! part of it, however small, would be the "new extraction path" this module
-//! exists to not be.
+//! Given an index source ([`crate::source`]) and, if there is one, a key ([`crate::sign`]),
+//! this resolves the request ([`crate::resolve`]), fetches the archives the plan needs and
+//! installs each through [`crate::unpack::install`]. It never parses an archive, checks a path
+//! or writes a plugin file itself: that all stays in `unpack`, and no new extraction path
+//! belongs here.
 //!
-//! ## Verification is required, not offered
+//! ## Verification is required to install
 //!
-//! [`open`] will parse an index with no key configured — [`Trust::Unconfigured`]
-//! — because a UI has to be able to show what a source offers before a key
-//! exists for it, the same way [`crate::resolve::resolve`] builds a plan
-//! before grants are consulted so a user can be shown it. [`install`] is
-//! where the difference is enforced: it refuses outright, before fetching a
-//! single byte, if the index it was given was opened without a verified
-//! signature. ADR-014's own words are the reason — "a marketplace UI...
-//! [must] show what a plugin is asking for and let the user decide, rather
-//! than presenting listing in an index as an endorsement" — and an installer
-//! that unpacked an index nobody vouched for, on the strength of a content
-//! hash the same unverified index also supplied, would be exactly the
-//! endorsement-by-appearance ADR-014 warns against. See `crate::sign` for why
-//! no key is configured by default.
+//! [`open`] parses an index with no key ([`Trust::Unconfigured`]) so a UI can show what a
+//! source offers. [`install`] refuses, before fetching a byte, an index opened without a
+//! verified signature: a content hash supplied by the same unverified index vouches for
+//! nothing. See `crate::sign` for why no key is configured by default.
 
 use crate::capability::Capability;
 use crate::manifest::{self, Dependency};

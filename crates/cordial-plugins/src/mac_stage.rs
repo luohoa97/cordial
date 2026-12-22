@@ -1,26 +1,17 @@
-//! What Cordial writes for Roblox's macOS client before it starts: the flags
-//! document the client reads, and the user's asset overlay.
+//! What Cordial writes for Roblox's macOS client before it starts: the flags document it reads
+//! and the user's asset overlay. That client is a separate program run by Rosemary, so files
+//! are the only way to reach it. No executable, library or resource Roblox shipped is changed.
 //!
-//! The Android runtime answers these in-process (`flags.rs`, `asset.rs`). The
-//! macOS client is a separate program run by Rosemary, so the only way to reach
-//! it is the files it reads itself, which is why this exists and why it writes
-//! nothing else: no executable, library or resource Roblox shipped is changed.
-//!
-//! **The installed build is never written to.** Builds are shared by every
-//! profile, so a flags file put into one would leak into the next profile's
-//! launch and two launches would race. Instead a per-profile tree of hard
-//! links to the build is made, and the few files that differ are *replaced*
-//! (unlink, then create) so the link back to the shared copy is never written
-//! through. A hard link needs the same filesystem; when it fails the launch
-//! carries on with the unstaged build and says so, since copying hundreds of
-//! megabytes on every Play would be a worse default.
+//! **The installed build is never written to.** Builds are shared by every profile, so a flags
+//! file put into one would leak into the next profile's launch and two launches would race. A
+//! per-profile tree of hard links is made instead, and differing files are *replaced* (unlink,
+//! then create) so the shared copy is never written through. Hard links need one filesystem;
+//! when that fails the launch carries on unstaged and says so.
 //!
 //! **INFERRED, not observed on a Mac client:** that the client reads
-//! `Contents/MacOS/ClientSettings/ClientAppSettings.json` (the layout
-//! Bloxstrap-style launchers use beside the executable), that it keeps honouring
-//! the flags in it, and that `Contents/Resources/content` is where its loose
-//! assets are read from. No macOS build could be downloaded where this was
-//! written.
+//! `Contents/MacOS/ClientSettings/ClientAppSettings.json` (the Bloxstrap-style layout), that it
+//! honours the flags in it, and that `Contents/Resources/content` is where its loose assets are
+//! read from.
 
 use crate::flag_document::{self, Kind};
 use crate::{enablement, manifest};

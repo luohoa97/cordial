@@ -1,35 +1,19 @@
-//! What the client is doing right now, kept by Cordial and read by plugins.
+//! What the client is doing right now, kept by Cordial and read by plugins, so plugins do not
+//! each fold the event stream into their own slightly wrong copy.
 //!
-//! **Cordial keeps this so that plugins do not each keep their own.** The
-//! alternative is what the core bus alone would give you: every plugin that
-//! wants to know which server you are on subscribes to a stream of events,
-//! folds them into a private copy, and gets the folding subtly wrong in its own
-//! way. Three plugins would disagree about how long you had been playing, and
-//! each one would be right about the events it happened to see.
+//! It is not a second source of truth: `cordial_runtime::game_log` derives it from the engine's
+//! log and publishes the core events from the same updates, so snapshot and stream cannot
+//! drift.
 //!
-//! **This is not a second source of truth.** Cordial derives it from the
-//! engine's own log -- `cordial_runtime::game_log` -- and publishes the core
-//! events *from the same updates*, so the snapshot and the stream cannot drift:
-//! one is a view of the other. A plugin may read the snapshot when it starts
-//! and follow the events after, or ignore the events entirely and poll; both
-//! see the same thing.
+//! Deliberately absent:
 //!
-//! ## What is deliberately not here
-//!
-//! **Username and display name.** Only the numeric user id is in the log. A
-//! name needs a request to `users.roblox.com` on the player's behalf, which is
-//! a network call Cordial would be making for a plugin's convenience and a
-//! third party would see. Left out rather than stubbed: a field that is always
-//! `null` is worse than an absent one, because it reads as "not playing" rather
-//! than "never implemented".
-//!
-//! **A server *location*.** [`SessionState::server_address`] is the address the
-//! client connected through, which is what the log carries. Turning it into a
-//! city means a geo-IP lookup against somebody else's service, which is the
-//! same objection one step further along.
-//!
-//! **Anything the engine did not say.** No frame rate, no memory, no player
-//! list. Those need engine introspection, which ADR-001 and ADR-003 rule out.
+//! - **Username and display name.** Only the numeric user id is logged; a name would need a
+//!   request to `users.roblox.com` on the player's behalf. An always-`null` field would read as
+//!   "not playing".
+//! - **A server location.** Turning [`SessionState::server_address`] into a city means a
+//!   third-party geo-IP lookup.
+//! - **Anything the engine did not say** (frame rate, memory, player list), which needs engine
+//!   introspection that ADR-001 and ADR-003 rule out.
 
 use serde::{Deserialize, Serialize};
 

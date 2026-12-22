@@ -1,18 +1,12 @@
-//! Discord Rich Presence — ADR-007's worked example, made to actually work.
+//! Discord Rich Presence, ADR-007's worked example.
 //!
-//! Cordial holds the connection to Discord's IPC socket; the plugin only ever
-//! sends a [`PresencePayload`]. Nothing here hands a socket, a file
-//! descriptor, or Discord's raw protocol to a plugin — see the module comment
-//! in `broker.rs` and ADR-007 for why that boundary is the whole point.
+//! Cordial holds the connection to Discord's IPC socket; the plugin only sends a
+//! [`PresencePayload`]. No socket, descriptor or raw protocol reaches a plugin.
 //!
-//! The protocol is Discord's own IPC framing, used by every third-party Rich
-//! Presence integration (Cordial is not the first non-Electron client to
-//! implement it): a Unix domain socket at a fixed, well-known location, and
-//! frames of `opcode: u32 LE`, `length: u32 LE`, then that many bytes of
-//! JSON. Opcode 0 is the handshake (`{"v":1,"client_id":"..."}`); opcode 1
-//! carries every subsequent command, including `SET_ACTIVITY`. This is public
-//! protocol documentation, not anything extracted from Roblox — AGENTS.md's
-//! rule against decompiling Roblox has nothing to do with this file.
+//! The protocol is Discord's public IPC framing over a Unix socket: `opcode: u32 LE`, `length:
+//! u32 LE`, then that many bytes of JSON. Opcode 0 is the handshake
+//! (`{"v":1,"client_id":"..."}`), opcode 1 carries later commands including `SET_ACTIVITY`.
+//! Nothing here comes from Roblox.
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -50,22 +44,15 @@ pub struct PresencePayload {
     pub end: Option<i64>,
     /// The big picture beside the activity, as **a token Cordial minted**.
     ///
-    /// Not a URL and not something a plugin composes. Cordial resolves Roblox
-    /// ids to pictures in its runtime -- that is where the HTTP client is --
-    /// and hands out an opaque key for each one; this field echoes a key back.
-    /// A key nothing has resolved renders as no picture.
+    /// Not a URL. Cordial resolves Roblox ids to pictures in its runtime and hands out an
+    /// opaque key; this echoes one back, and an unresolved key renders as no picture.
     ///
-    /// **That is deliberately stronger than validating a URL.** These were
-    /// free strings passed straight into Discord's `large_image`, which is the
-    /// hole `buttons` is guarded against: a plugin could publish an arbitrary
-    /// external link under Cordial's name and icon. Checking the host would
-    /// still be letting a URL cross this boundary and then arguing about which
-    /// hosts are acceptable; a key cannot be a link at all, so there is no
-    /// argument to have.
+    /// **Stronger than validating a URL on purpose.** A free string here would let a plugin
+    /// publish an arbitrary link under Cordial's name and icon, and a key cannot be a link at
+    /// all.
     ///
-    /// An empty string is "the game cleared this", a different statement from
-    /// absent, and renders as no picture rather than Cordial's own. See
-    /// `bloxstrap_rpc::Presence::to_payload`.
+    /// An empty string is "the game cleared this" (no picture), which is different from absent
+    /// (Cordial's own). See `bloxstrap_rpc::Presence::to_payload`.
     #[serde(default)]
     pub large_image_key: Option<String>,
     #[serde(default)]
@@ -191,29 +178,14 @@ impl PresencePayload {
     }
 }
 
-/// The button Discord renders under every activity Cordial publishes.
-///
-/// One, not two. Discord allows two, and the second is the one that would get
-/// filled with whatever seemed useful at the time; leaving it empty keeps the
-/// activity small and keeps this from becoming a place to advertise.
-///
-/// The label is well inside Discord's 32-character limit and the URL is
-/// `https`, which Discord requires -- it rejects the whole activity otherwise,
-/// silently, which is the failure mode this comment exists to stop somebody
-/// reintroducing with a nicer label.
 /// Pictures Cordial has resolved, by the asset id they came from.
 ///
-/// **A plugin names an id; it never supplies a URL.** This is the answer to
-/// "should the host check be a whitelist" -- a whitelist would still be
-/// letting a URL cross the plugin boundary and then arguing about which URLs
-/// are acceptable, and the argument is unnecessary. Only Cordial writes this
-/// map, from what Roblox's own thumbnail service answered, so the worst a
-/// plugin can do with a made-up id is get no picture. There is no string a
-/// plugin can send that becomes a link under Cordial's name and icon, which
-/// is the same guarantee `buttons_for` gives and for the same reason.
+/// **A plugin names an id; it never supplies a URL.** Only Cordial writes this map, from what
+/// Roblox's thumbnail service answered, so a made-up id gets no picture and no plugin string
+/// becomes a link under Cordial's name. A host whitelist would still let a URL cross the
+/// boundary.
 ///
-/// A map rather than one current image because a presence carries two slots
-/// and a game may change either between heartbeats.
+/// A map, not one current image, because a presence has two slots.
 static RESOLVED_IMAGES: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> =
     std::sync::Mutex::new(None);
 
@@ -239,33 +211,22 @@ fn resolved_image(key: Option<&str>) -> Option<String> {
     guard.as_ref()?.get(id).cloned()
 }
 
+/// Cordial's own button. Discord requires an `https` URL and a label of at most
+/// 32 characters, and silently rejects the whole activity otherwise.
 fn cordial_button() -> Value {
     json!({ "label": "Cordial on GitHub", "url": "https://github.com/luohoa97/cordial" })
 }
 
 /// The buttons under an activity: at most one about the game, then Cordial's.
 ///
-/// **Discord allows exactly two, and that is what decides the shape.**
-/// Bloxstrap uses both of its own -- "Join server" and "See game page" -- and
-/// Cordial's own link has to be on every activity, so one of theirs gives way.
-/// The join link goes first when there is one, because it is the only button
-/// that does something you cannot do from the other; the game page is the
-/// fallback, because a place id alone still tells somebody what is being
-/// played.
+/// Discord allows two and Cordial's link is on every activity, so only one is about the game:
+/// the join link when there is one, otherwise the game page. The URL shape is adapted from
+/// Bloxstrap (MIT, Bloxstrap Labs): `roblox://experiences/start?placeId=…&gameInstanceId=…`.
 ///
-/// The URL shape is Bloxstrap's, adapted rather than transcribed (MIT,
-/// Bloxstrap Labs): `roblox://experiences/start?placeId=…&gameInstanceId=…`.
+/// **No join button without a job id**: a `placeId` alone launches a *new* server.
 ///
-/// **No join button without a job id**, and that is not caution for its own
-/// sake -- a `placeId` on its own launches a *new* server, so a "Join server"
-/// button built from one would take somebody somewhere the player is not. A
-/// button that does the wrong thing is worse than an absent one.
-///
-/// Cordial does not know whether the server is public. Bloxstrap does, and
-/// hides the button for private ones; here the link is simply offered and
-/// Roblox refuses it if the clicker cannot join, which is a worse experience
-/// than Bloxstrap's and an honest one -- inventing a server-type guess would
-/// be the kind of plausible inference this project keeps retracting.
+/// Cordial does not know whether the server is public, so the link is offered and Roblox
+/// refuses it if the clicker cannot join.
 fn buttons_for(place_id: Option<u64>, job_id: Option<&str>) -> Vec<Value> {
     let mut buttons = Vec::with_capacity(2);
     if let Some(place) = place_id {

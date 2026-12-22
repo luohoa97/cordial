@@ -1,40 +1,19 @@
 //! Working out what installing one plugin actually installs.
 //!
-//! Given an index and a list of things the user asked for, this produces an
-//! ordered plan — dependencies before the plugins that need them — or refuses,
-//! by name. It never fetches anything; resolution against an index somebody
-//! hands you is entirely offline, and that is a property worth keeping, because
-//! it is what makes every refusal below testable without a network.
+//! Given an index and what the user asked for, this produces an ordered plan, dependencies
+//! first, or refuses by name. It never fetches anything, so every refusal is testable without a
+//! network.
 //!
-//! ## The order here is the start order in ADR-006
+//! The order is also the start order of
+//! [ADR-006](../../../docs/adr/ADR-006-plugin-events-and-first-party.md): a subscriber whose
+//! declarer has not started is refused. Keep it one order. [`Plan::pending`] drops steps
+//! already installed at the exact version, but the full order still contains them, as they must
+//! still start first.
 //!
-//! [ADR-006](../../../docs/adr/ADR-006-plugin-events-and-first-party.md) already
-//! establishes that plugins have a start order: `events.subscribe` is filtered
-//! at subscribe time against types that have already been declared, so a
-//! subscriber whose declarer has not started yet is refused rather than parked.
-//! The order this module produces is the same order, and deliberately so —
-//! dependencies first, each plugin appearing after everything it depends on.
-//!
-//! They are the same order because they answer the same question. Install order
-//! exists because a plugin's dependency has to be on disk before the plugin is
-//! any use; start order exists because a plugin's dependency has to be running
-//! before the plugin is any use. Producing two orders from the same graph would
-//! be two chances to disagree, and the disagreement would surface as a plugin
-//! that installs cleanly and then fails to subscribe on every launch until
-//! something unrelated changed the enumeration order.
-//!
-//! The one difference: [`Plan::pending`] filters out steps already installed at
-//! the exact version, because those need no download. The *order* still
-//! contains them — what is already on disk still has to start first.
-//!
-//! ## Capabilities are still the user's to grant
-//!
-//! Resolution and approval are two calls, not one, because a user cannot
-//! approve a plan they have not been shown and the plan is what resolution
-//! produces. [`resolve`] builds it; [`Plan::refuse_ungranted`] is what refuses
-//! an install where some plugin in the plan asks for a capability the user has
-//! not granted it. [`plan`] does both and is what an installer should call:
-//! installing A must never quietly bring in B holding `assets.override`.
+//! [`resolve`] builds a plan and [`Plan::refuse_ungranted`] refuses one that needs an ungranted
+//! capability, separately because a user cannot approve a plan they have not seen. An installer
+//! should call [`plan`], which does both: installing A must never quietly bring in B holding
+//! `assets.override`.
 
 use crate::capability::Capability;
 use crate::manifest::{Dependency, Requirement};

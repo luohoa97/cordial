@@ -1,45 +1,27 @@
 //! Unpacking a plugin, on the assumption that it is hostile.
 //!
-//! A distribution archive is a `.tar.zst`: a tar of the plugin directory's
-//! contents, zstd-compressed. Zstd rather than gzip for ratio and speed with a
-//! mature Rust binding; tar rather than zip because zip's Unix mode bits are
-//! carried inconsistently between producers, which would mean the same archive
-//! unpacking differently depending on what wrote it. See
+//! A distribution archive is a `.tar.zst` of the plugin directory's contents. Tar rather than
+//! zip because zip's Unix mode bits differ between producers. See
 //! [ADR-014](../../../docs/adr/ADR-014-plugin-registry-and-unpacking.md).
 //!
-//! Everything below is written on the assumption that whoever produced the
-//! archive wants to get out of the directory it is being unpacked into. The
-//! rules, each of which refuses by name rather than skipping the entry:
+//! Assume whoever produced the archive wants to get out of the destination. Each rule refuses
+//! by name rather than skipping the entry:
 //!
-//! An entry is a regular file or a directory, and nothing else. A symlink or a
-//! hard link is refused whether or not its target looks like it stays inside —
-//! `plugin.json -> ../../../etc/passwd` is obvious, but `a -> .` followed by
-//! `a/b` is the same attack written in two entries, and deciding which links
-//! are safe means simulating the filesystem the archive is building. Refusing
-//! all of them means never having to be right about that. Device nodes and
-//! FIFOs are refused because a plugin has no use for one and creating one is
-//! how an unpacker becomes interesting.
+//! - An entry is a regular file or a directory. Every symlink and hard link is refused even if
+//!   it looks like it stays inside: `a -> .` followed by `a/b` escapes in two entries, and
+//!   telling safe links apart means simulating the filesystem. Device nodes and FIFOs are
+//!   refused too.
+//! - A path has no `..`, is not absolute, and lands inside the destination once normalised.
+//! - Setuid and setgid bits are refused rather than stripped. Files are written `0644` and
+//!   directories `0755` whatever the archive asked, because Cordial never executes anything out
+//!   of a plugin directory.
+//! - The number of entries and the total *uncompressed* size are capped: zstd turns gigabytes
+//!   of zeroes into a few hundred bytes.
 //!
-//! A path has no `..` in it, is not absolute, and still lands inside the
-//! destination once normalised. Setuid and setgid bits are refused rather than
-//! stripped: nothing in a plugin needs one, and an archive carrying one is
-//! telling you something about itself worth stopping for. Files are written
-//! `0644` and directories `0755` regardless of what the archive asked for,
-//! because Cordial never executes anything out of a plugin directory — it runs
-//! `deno run` against the entry module — so an executable bit could only ever
-//! be useful to something else.
-//!
-//! Both the number of entries and the total *uncompressed* size are capped.
-//! Zstd compresses a few gigabytes of zeroes into a few hundred bytes, so the
-//! size of the thing that was downloaded says nothing at all about the size of
-//! the thing being written.
-//!
-//! The content hash is checked **before anything is decompressed**, so a
-//! tampered download never reaches the tar parser. Extraction happens into a
-//! dot-prefixed staging directory that `manifest::discover` will not look at,
-//! and is renamed into place only once the whole archive has been read and the
-//! manifest inside it has been checked against the index entry it claimed to
-//! be. A failed install leaves nothing that discovery can find.
+//! The content hash is checked **before anything is decompressed**, so a tampered download
+//! never reaches the tar parser. Extraction goes into a dot-prefixed staging directory that
+//! `manifest::discover` ignores, renamed into place only once the whole archive is read and its
+//! manifest matches the index entry.
 
 use crate::manifest;
 use crate::registry::{ContentHash, Entry};
@@ -171,24 +153,14 @@ pub fn install_with(archive: &[u8], entry: &Entry, root: &Path, limits: Limits) 
     }
 }
 
-/// Unpack an archive the user supplied directly — a file they downloaded or
-/// were sent — with no index entry to check it against.
+/// Unpack an archive the user supplied directly, with no index entry to check it against.
 ///
-/// [`install`] exists for the case ADR-014 designs for: an index told the user
-/// what a release claims, and the archive is held to that claim before
-/// anything is trusted. A locally supplied archive has no such claim to hold
-/// it to — there is no index, so there is nothing for `plugin.json` to
-/// disagree *with*. What does not change is everything [`extract_into`]
-/// enforces regardless of an `Entry` ever existing: no symlink, no path that
-/// escapes the destination, no setuid bit, the same entry and size caps. Only
-/// the "does the archive match what was published" check is absent, because
-/// there is no publication here to match.
+/// Only the "does it match what was published" check is absent. Everything [`extract_into`]
+/// enforces still applies: no links, no escaping paths, no setuid, the same caps.
 ///
-/// Returns the parsed manifest alongside the installed directory so a caller
-/// can show what the plugin requests **before** granting it anything — this
-/// installs the code, not a capability. Nothing here writes to
-/// `plugin-grants.json`; ADR-003's default deny holds exactly as it does for
-/// a plugin copied into place by hand.
+/// Returns the manifest with the directory so a caller can show what the plugin requests before
+/// granting anything. This installs code, not a capability: nothing is written to
+/// `plugin-grants.json` (ADR-003's default deny).
 pub fn install_local(archive: &[u8], root: &Path) -> Result<(manifest::Plugin, PathBuf), Refusal> {
     install_local_with(archive, root, Limits::default())
 }
@@ -318,27 +290,20 @@ fn nonce() -> String {
     format!("{pid}-{now}")
 }
 
-/// What the archive says it is has to be what the index said it was.
+/// Read and parse the `plugin.json` an extraction produced, with no index entry to hold it to.
 ///
-/// The index carries a plugin's capabilities and dependencies so the user can
-/// be shown them before anything is downloaded. That is only honest if the
-/// archive is then held to it: without this check an index entry could ask for
-/// `log`, be approved for `log`, and unpack a manifest requesting
-/// `assets.override`, and the approval the user gave would have been for a
-/// different plugin than the one on disk.
-/// Read and parse the `plugin.json` an extraction produced, with no index
-/// entry to hold it to yet.
-///
-/// Split out of [`check_manifest`] so [`install_local`] — which has no
-/// [`Entry`] to compare against, because there is no index behind a locally
-/// supplied archive — can still get a real, parsed manifest rather than
-/// re-reading the file itself and duplicating the two failure cases below.
+/// Split out of [`check_manifest`] for [`install_local`], which has no [`Entry`].
 fn read_manifest(dir: &Path) -> Result<manifest::Plugin, Refusal> {
     let path = dir.join("plugin.json");
     let text = std::fs::read_to_string(&path).map_err(|_| Refusal::NoManifest)?;
     manifest::parse(&text, dir).map_err(Refusal::ManifestMismatch)
 }
 
+/// What the archive says it is has to be what the index said it was.
+///
+/// The index's capabilities and dependencies are what the user was shown before
+/// downloading. Without this an entry could be approved for `log` and unpack a
+/// manifest requesting `assets.override`.
 fn check_manifest(dir: &Path, entry: &Entry) -> Result<(), Refusal> {
     let plugin = read_manifest(dir)?;
     if plugin.manifest.id != entry.id {
@@ -491,31 +456,19 @@ pub fn extract_into(archive_bytes: &[u8], dest: &Path, limits: Limits) -> Result
 /// budget is the one that gives the precise answer.
 const SLACK: u64 = 8 * 1024 * 1024;
 
-/// The single directory every entry sits inside, when stripping it is the only
-/// thing standing between this archive and a valid plugin.
+/// The single directory every entry sits inside, when stripping it is the only thing standing
+/// between this archive and a valid plugin.
 ///
-/// `tar -czf x.tar.zst fps-flex/` produces `fps-flex/plugin.json`, and so does
-/// every tarball GitHub generates for a tag. Refusing those with "the archive
-/// has no plugin.json at its root" is technically accurate and useless: the
-/// manifest is right there, one level down, and the person who packed it did
-/// the obvious thing. So one wrapper directory is stripped, the way
-/// `tar --strip-components=1` and every package manager that consumes a GitHub
-/// tarball does.
+/// `tar` of a folder, and every GitHub tag tarball, produces `fps-flex/plugin.json`, so one
+/// wrapper directory is stripped. The rule is deliberately narrow so no archive that installs
+/// without it behaves differently. All must hold:
 ///
-/// **The rule is deliberately narrow, so that no archive which installs today
-/// can change behaviour.** All three must hold:
+/// - there is no `plugin.json` at the archive's root;
+/// - every entry shares one first component, so nothing is merged and no files collide;
+/// - after stripping, `plugin.json` is at the root.
 ///
-/// - there is no `plugin.json` at the archive's own root, so this archive is
-///   currently refused outright;
-/// - every entry shares one first component, so nothing is being merged and no
-///   file can collide with another that was previously distinct;
-/// - after stripping it, a `plugin.json` appears at the root, so the strip
-///   actually produces a plugin rather than burrowing hopefully.
-///
-/// Anything else returns `None` and the caller refuses exactly as before.
-/// Reading the archive twice is affordable because it is already wholly in
-/// memory and capped; the alternative is deciding the layout while half of it
-/// is on disk.
+/// Anything else returns `None` and the caller refuses. Reading the archive twice is
+/// affordable: it is in memory and capped.
 fn wrapper_dir(archive_bytes: &[u8], limits: Limits) -> Option<PathBuf> {
     let decoder = zstd::stream::read::Decoder::new(io::Cursor::new(archive_bytes)).ok()?;
     let mut capped = Capped::new(decoder, limits.max_total_bytes.saturating_add(SLACK));

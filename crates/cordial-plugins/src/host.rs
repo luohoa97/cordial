@@ -85,24 +85,10 @@ pub struct Delivered {
 
 /// A plugin's own delivery queue, so publishing never blocks the publisher.
 ///
-/// **This exists because [`Plugin::push`] is a blocking write into a pipe.** A
-/// plugin that stops reading its stdin fills it -- 64 KiB on Linux -- and then
-/// whoever called `push` waits, indefinitely, on a process that may never read
-/// again. For a reply that is merely bad. For a platform event it is a thread
-/// the client is waiting on, and the engine's looper is measured in millions of
-/// polls a second; it cannot queue behind a wedged plugin.
-///
-/// So the write happens on a thread of the plugin's own and the publisher hands
-/// over a bounded queue instead. A full queue means the plugin is not keeping
-/// up, and the event is **dropped and counted** rather than waited on. Dropping
-/// is the honest outcome for an observation -- there is no correct way to make
-/// the client wait -- and the count is what keeps it from being silent.
-///
-/// This documentation used to sit on [`Delivered`], one item below, where the
-/// reasoning for the whole mechanism was filed under its counter and `Pump`
-/// itself had none. That was survivable while `Pump` was reachable only from
-/// this crate's own tests; it stopped being so when `plugin_host::publish_core`
-/// made it the primitive the shipping client's core bus is built on.
+/// [`Plugin::push`] is a blocking write into a pipe: a plugin that stops reading fills it (64
+/// KiB on Linux) and the caller waits indefinitely. For a platform event that is a thread the
+/// client is waiting on. So the write happens on a thread of the plugin's own behind a bounded
+/// queue, and an event that finds it full is **dropped and counted**.
 pub struct Pump {
     tx: std::sync::mpsc::SyncSender<Push>,
     dropped: Arc<std::sync::atomic::AtomicU64>,
@@ -365,21 +351,8 @@ impl Plugin {
         self.child.id()
     }
 
-    /// **A single `SIGKILL` to this pid, alone, was once believed not enough**
-    /// -- see [`kill_process_group`]'s doc for the correction. That belief is
-    /// why this method still sends both a group signal and a direct one
-    /// rather than either alone: whichever one actually reaps the tree on a
-    /// given bwrap build, this covers it, and the second call costs one
-    /// syscall against an already-dead target when it was not needed.
-    ///
-    /// Measured directly, twice now, with different results each time --
-    /// once (2026-08-26-ish) that the group signal alone left an orphaned
-    /// inner fork behind, and once (ADR-038's live verification) that the
-    /// group signal alone reached nothing at all because this pid was not
-    /// its own group leader on this host's bwrap. Both measurements are
-    /// real; neither generalises past "one bwrap build, once", which is the
-    /// whole reason this sends both rather than picking the one that was
-    /// right last time.
+    /// Signals both the pid and its process group (see [`kill_process_group`]): which of the
+    /// two reaps the tree depends on the bwrap build.
     pub fn kill(&mut self) {
         kill_process_group(self.child.id());
         let _ = self.child.kill();
@@ -387,69 +360,26 @@ impl Plugin {
     }
 }
 
-/// Send `SIGKILL` to `pid` itself and to the process group its comment used
-/// to claim `pid` leads, ignoring both results.
+/// Send `SIGKILL` to `pid` and to the process group it may lead, ignoring both results.
 ///
-/// **Correction, found live rather than reasoned out in advance (ADR-038).**
-/// This function used to send only the group signal, on the strength of the
-/// paragraph `Plugin::kill` still carries above: that `--new-session` makes
-/// `pid` a session and process-group leader, so signalling the group led by
-/// `pid` reaches everything bwrap forked. Measured directly, on this host,
-/// with `ps -o pid,ppid,pgid` while a plugin sat mid-teardown: the **outer**
-/// bwrap process -- the one `std::process::Command::spawn` returns and the
-/// one `pid` here always is -- kept the process group it inherited from
-/// *its own parent*; it was the **inner** bwrap fork, one level further down
-/// and holding a different pid entirely, that actually became the session
-/// and group leader. `killpg(pid, SIGKILL)` with the outer pid therefore
-/// signalled a group with nothing in it -- a syscall that succeeds and
-/// changes nothing, which is a worse failure than one that errors, because
-/// it looks identical to working. The hot-swap reconciler's own first
-/// integration test caught this: a plugin told to stop stayed alive for the
-/// whole test, `ps` showing it untouched down to the millisecond.
+/// **The group signal alone is not enough.** The pid `Command::spawn` returns is the outer
+/// bwrap, which on some builds keeps its parent's process group while the inner fork leads the
+/// new one. `killpg(pid)` then succeeds and changes nothing. Killing the pid itself works
+/// because `--die-with-parent` takes the rest of the tree with it. The group signal is kept for
+/// a bwrap that does make the outer process leader. See
+/// [ADR-038](../../../docs/adr/ADR-038-plugin-hot-swap.md).
 ///
-/// A plain `SIGKILL` to `pid` itself is what actually reaps the tree, and
-/// `--die-with-parent` is why: bwrap arranges to die when its own parent
-/// does, so the inner fork's parent (the outer bwrap) dying takes the inner
-/// fork and the Deno process under it down with it. That is also, in
-/// hindsight, the likelier explanation for `Plugin::kill`'s own "measured
-/// directly" paragraph -- a run that exercised both this call and its
-/// `child.kill()` cannot tell which one actually did the work, only that
-/// the pair together did. Both signals are sent here rather than removing
-/// the group one entirely, because a bwrap built differently, or an older
-/// one, may yet make the outer process the leader the original comment
-/// described -- and a `killpg` against an empty group costs one syscall
-/// that changes nothing, which is a cheap hedge against reasoning about a
-/// sandbox internal that has already been wrong once.
-///
-/// The only failures from either call are ESRCH (already gone) and EPERM,
-/// both ignored: either way there is nothing left running that this call
-/// could still reach. If `pid` will not fit a `Pid`, both signals are
-/// skipped; the caller's own retry (`plugin_host::reconcile_tick`, via
-/// `Shared::stopping`) tries again next tick rather than this function
-/// pretending to have done something it could not.
+/// The only failures are ESRCH and EPERM, both ignored. If `pid` will not fit a `Pid` both are
+/// skipped; `plugin_host::reconcile_tick` retries through `Shared::stopping`.
 pub fn kill_process_group(pid: u32) {
     let Some(pid) = rustix::process::Pid::from_raw(pid as i32) else { return };
     let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
     let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
 }
 
-/// **The reason this exists rather than trusting every caller to remember
-/// `kill()`.** `std::process::Child` is not killed on drop -- that is
-/// documented, deliberate, and exactly the wrong default for a sandboxed
-/// child nobody else is going to reap.
-///
-/// It went unnoticed because most fixtures make it look harmless: a plugin
-/// that keeps reading its own stdin notices the pipe close the moment a
-/// `Plugin` is dropped and exits on its own, EOF standing in for a kill
-/// nobody sent. `tests/fixtures/deaf_plugin.ts` does not read at all, so
-/// dropping it without calling `kill()` first leaves a live `bwrap`-sandboxed
-/// Deno process behind with nothing watching it -- measured on 2026-08-28,
-/// ten or more of exactly this shape were found still running, reparented to
-/// init, some past an hour old. Every caller in this file's own tests and in
-/// `cordial-runtime`'s already called `kill()` on the path where its
-/// assertions pass; what none of them survived was a panic *before* that
-/// call, which unwinds straight past it. A guard on the type is the only
-/// place that fires regardless of how the scope is left, including that one.
+/// `std::process::Child` is not killed on drop. A plugin that reads its stdin exits on EOF
+/// anyway, but one that never reads would be left running with nothing watching it, including
+/// when a panic unwinds past an explicit `kill()`.
 impl Drop for Plugin {
     fn drop(&mut self) {
         self.kill();
@@ -471,23 +401,17 @@ pub fn authorise(broker: &mut Broker, plugin: &str, req: &Request) -> Result<(),
     }
 }
 
-/// Everything one running Cordial process needs to serve the capabilities
-/// this crate actually performs an effect for: the grants, the event
-/// registry, and the one live Discord connection. A `Session` is where
-/// ADR-007 stops being a description and starts being true — it is the one
-/// place that has both a plugin's authorised request and the host resource
-/// the request wants to act on, and nothing upstream of it ever holds the
-/// two together.
+/// Everything one running Cordial process needs to serve the capabilities this crate performs
+/// an effect for: the grants, the event registry and the Discord connection. It is where an
+/// authorised request meets the host resource it acts on (ADR-007).
 ///
-/// `Session` only ever answers the methods it has a real broker for —
-/// `presence.*`, `notify.send`, `url.open`, `settings.*`, `events.*`, and the
-/// `lifecycle.subscribe` acknowledgement paired with `push_lifecycle` below.
-/// Everything else (`flags.*`, `log.write`, `assets.override`) is still only
-/// `authorise`d here; a caller that wants those served has to do it itself,
-/// the way `tests/flag_inspector.rs` already does. Falling through to an
-/// explicit "no broker wired" error rather than silently returning `Ok`
-/// keeps this file honest about what it does and does not implement — see
-/// AGENTS.md on a stub never claiming success it did not have.
+/// `Session` answers `presence.*`, `notify.send`, `url.open`, `settings.*`, `events.*` and
+/// `lifecycle.subscribe`. Everything else (`flags.*`, `log.write`, `assets.override`) is only
+/// authorised here and returns an explicit "no broker wired" error rather than claiming
+/// success.
+///
+/// **The client does not run this type.** `cordial-run`'s host is `cordial_plugin_host`;
+/// `Session` is constructed only by tests.
 pub struct Session {
     pub broker: Broker,
     pub events: EventRegistry,
@@ -579,22 +503,13 @@ impl Session {
 
     /// Deliver one core event to every plugin entitled to hear it.
     ///
-    /// `publish_core` rather than `publish`, which belongs to `events.publish`
-    /// and is a plugin publishing to other plugins. Two different buses with
-    /// two different authorisation rules; sharing a name would invite somebody
-    /// to assume they share anything else.
+    /// Named apart from `publish`, which is plugin-to-plugin with different authorisation
+    /// rules. **Never blocks and never fails**; returns how many heard it and how many were too
+    /// slow.
     ///
-    /// **Never blocks, and never fails.** Publishing is something the client
-    /// does on its way past; there is no answer to wait for and nothing
-    /// sensible to do about a plugin that is not listening. What comes back is
-    /// how many heard it and how many were too slow, so a caller that wants to
-    /// notice can.
-    ///
-    /// A plugin hears an event when it holds the capability the event's family
-    /// requires -- see [`crate::core_events::capability_for`]. An event absent
-    /// from that table requires a capability nobody has, so it reaches no one;
-    /// that is deliberate and is the safe direction for a name somebody added
-    /// and forgot to gate.
+    /// A plugin hears an event when it holds the capability
+    /// [`crate::core_events::capability_for`] names. An event missing from that table reaches
+    /// no one, the safe direction for a name added and not gated.
     pub fn publish_core(&mut self, event: &crate::core_events::CoreEvent) -> Delivered {
         let Some(needed) = crate::core_events::capability_for(event.name) else {
             tracing::warn!(
@@ -749,38 +664,13 @@ mod tests {
         Request { id: 1, method: method.into(), params: serde_json::Value::Null }
     }
 
-    /// **Publishing takes bounded time however slow the consumer is, and the
-    /// overflow is counted.**
+    /// **Publishing takes bounded time however slow the consumer is, and the overflow is
+    /// counted.**
     ///
-    /// The hazard is real: a push is a blocking write into a pipe, and a
-    /// plugin that stops reading fills it -- 64 KiB on Linux -- after which
-    /// whoever published waits on a process that may never read again. For a
-    /// platform event that is a thread the client is waiting on.
-    ///
-    /// **What this test does *not* do is wedge a plugin**, and the first
-    /// version of this comment claimed it did. Measured: swapping `offer` back
-    /// for the blocking `push` does not hang the loop, it fails it in 0.38 s,
-    /// because the fixture process exits and the pipe then returns `EPIPE`
-    /// immediately rather than blocking. A genuinely wedged consumer -- alive,
-    /// holding the pipe open, never reading -- is a harder fixture than this
-    /// and does not exist here yet.
-    ///
-    /// **That last sentence stopped being true on 2026-08-28**:
-    /// `tests/fixtures/deaf_plugin.ts` is exactly such a consumer -- alive on a
-    /// timer, holding its stdin open, never reading -- and
-    /// `cordial-runtime`'s `plugin_host` tests use it for this property and for
-    /// the shutdown flush. This test is left on the reading fixture on purpose:
-    /// the numbers below are quoted in ADR-026, and changing what they were
-    /// measured against would make the ADR describe a run nobody did. A wedged
-    /// version of this test belongs beside the ones that already exist on the
-    /// host the client runs, which is where it now is.
-    ///
-    /// So what is actually demonstrated is the property that matters anyway:
-    /// 4000 events at 4 KiB each, published in about 6 ms, with 3735 of them
-    /// dropped and counted because the writer thread could not drain that
-    /// fast. The publisher's cost does not depend on the reader's speed. That
-    /// is the guarantee the engine's looper needs, and the drop count is what
-    /// keeps the loss from being silent.
+    /// This does not wedge a plugin: the fixture reads, and with a blocking `push` swapped back
+    /// in it fails on `EPIPE` when the process exits instead of hanging. The wedged case is
+    /// `tests/fixtures/deaf_plugin.ts`, used by `cordial_plugin_host`'s tests. Numbers from
+    /// this one are quoted in [ADR-026](../../../docs/adr/ADR-026-the-core-event-bus.md).
     #[test]
     fn publishing_is_bounded_time_and_counts_what_it_could_not_deliver() {
         if std::process::Command::new("deno").arg("--version").output().is_err() {
