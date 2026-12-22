@@ -57,7 +57,7 @@ pub(crate) fn prepare(opt: &mut Options) -> Result<(), ExitCode> {
 
     // Ask Vulkan what it can drive while the engine loads, so that GTK's renderer
     // can be chosen before the window exists. Collected in `wayland::open`.
-    cordial_shell::gtk_renderer::begin();
+    cordial_window::gtk_renderer::begin();
 
     // Before anything can resolve a path: Android's `/system`, built from the host's
     // fonts. Roblox turns a missing `/system/fonts/NotoSansCJK-Regular.ttc` into an

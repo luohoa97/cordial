@@ -302,11 +302,31 @@ logging and the protocol's client half from `cordial-log` and
 `cordial-runtime-link`. `cordial-shell` re-exports the moved modules under their
 old paths.
 
-`cordial-runtime` still depends on `cordial-shell`, for the code that needs GTK:
-`host_window`, `x11_editor`, `webview`, `webview_policy` (`glib::Uri`),
-`gtk_renderer`, `window_state` and `prefers_dark`. One test also uses its log
-redactor. Until that dependency goes, a fork of the runtime still pulls in the
-launcher.
+At that step `cordial-runtime` still depended on `cordial-shell` for the code
+that needs GTK. The next update removes that.
+
+## Update: the runtime no longer depends on the launcher
+
+`cordial-window` holds what both programs need that has GTK: `host_window`,
+`editor`, `x11_editor`, `webview` (behind the `webview` feature),
+`webview_policy` (`glib::Uri`), `gtk_renderer`, `window_state`, `refresh_watch`
+and the theme helpers (`prefers_dark`, `portal_colour_scheme`).
+`cordial-runtime` imports it directly and `cordial-shell` re-exports it under the
+old paths. `refresh_watch` went too, although only the launcher calls it today:
+wiring it onto the engine's window is still to be done, and from the launcher's
+crate the runtime could not reach it.
+
+`cordial-shell` is now a dev-dependency of `cordial-runtime` only, for two tests,
+so `cordial-run` does not link the launcher and a fork of the runtime builds
+without it.
+
+One thing had travelled over the old edge besides code. `cordial-runtime/vr`
+turned on `cordial-shell/vr` so that the launcher would offer Play in VR
+(ADR-053, decision 8), and every package names only the runtime's feature. A
+feature cannot turn on one in a crate it does not depend on, and naming a
+dev-dependency's feature is accepted and does nothing in `cargo build`, so the
+flag is `cordial-host-core/vr` now. `launcher_vr` in the runtime's tests fails if
+the launcher stops hearing it.
 
 ## What is not decided
 

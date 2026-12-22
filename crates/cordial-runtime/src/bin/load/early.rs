@@ -19,7 +19,7 @@ pub(crate) fn enter_process() -> Result<(), ExitCode> {
     if cordial_host_core::vulkan_probe::radv_gpu_etc2_wanted() {
         std::env::set_var("vk_require_etc2", "true");
     }
-    // What `cordial_shell::gtk_renderer` runs in a child of this binary, to ask
+    // What `cordial_window::gtk_renderer` runs in a child of this binary, to ask
     // Vulkan for its devices without loading a driver into the client. Before the
     // profile is claimed: the child must not be refused the one its parent holds.
     if std::env::args_os().nth(1).is_some_and(|a| a == "--vulkan-probe") {
@@ -29,7 +29,7 @@ pub(crate) fn enter_process() -> Result<(), ExitCode> {
     cordial_runtime::crash_handler::install();
 
     // Before the engine has a thread; see the function's own doc.
-    cordial_shell::host_window::adopt_user_locale_for_gtk();
+    cordial_window::host_window::adopt_user_locale_for_gtk();
 
     // Before the arguments are parsed, because parsing `--profile` latches the
     // profile, and the nested compositor has to be this process's parent before

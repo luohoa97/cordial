@@ -81,7 +81,7 @@ Two things worth knowing that are easy to assume are bugs and are not:
   directory` on every click before this was fixed. If this reads like a typo
   in a future pass, it is not one.
 - **`StartupWMClass=Cordial` is enforced by a compiled-in test**, not just a
-  comment: `crates/cordial-shell/src/host_window.rs` has
+  comment: `crates/cordial-window/src/host_window.rs` has
   `app_id_matches_the_desktop_entry`, which `include_str!`s the `.desktop`
   file at compile time and asserts its `StartupWMClass` equals the
   `host_window::APP_ID` constant GTK actually sets on the toplevel. A drift

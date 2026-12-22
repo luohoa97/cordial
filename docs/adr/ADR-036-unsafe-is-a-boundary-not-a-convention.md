@@ -81,6 +81,11 @@ further down and calling the outer layer clean.
 
 ## `cordial-shell` is not a third ABI-edge crate, but it is not zero either
 
+*Since this was written `profile.rs` has moved to `cordial-host-core` and
+`host_window.rs` to `cordial-window`, with `x11_editor.rs` and
+`gtk_renderer.rs` (ADR-055). Each of the three crates carries its own allow and
+says why in its `lib.rs`; `tools/unsafe-audit.py` counts all of them.*
+
 `cordial-shell`'s 15 unsafe sites are not ABI-edge unsafe in the sense the
 two crates above are -- nothing in it exists because Roblox is calling in.
 But three real things do belong there and have no safe wrapper available:

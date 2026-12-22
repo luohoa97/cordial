@@ -38,7 +38,7 @@
 //! window being unmapped.
 //!
 //! Every Xlib symbol is looked up with `dlsym` against the process, never
-//! linked: the library half of this crate is built on hosts with no X headers
+//! linked: this crate is built on hosts with no X headers
 //! and must still link, and these are symbols GTK already pulled in.
 
 use crate::editor::{EditorCore, EDITOR_SHEET};

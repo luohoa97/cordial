@@ -1,7 +1,7 @@
 //! Does a WebKitGTK user script reach a nested frame, and can that frame use
 //! `window.webkit.messageHandlers`?
 //!
-//! `crates/cordial-shell/src/webview.rs` injects the Roblox bridge shim with
+//! `crates/cordial-window/src/webview.rs` injects the Roblox bridge shim with
 //! `UserContentInjectedFrames::TopFrame`. The gir documents `all_frames` as
 //! the *default* and `top_frame` as inserting "only in the top-level frame
 //! loaded by the web view, and not in the nested frames" -- so Cordial has
@@ -21,7 +21,7 @@
 //! have been indistinguishable from fixing it, right up until it did not.
 //!
 //! ```bash
-//! cargo run -p cordial-shell --example frame_scope_probe
+//! cargo run -p cordial-window --features webview --example frame_scope_probe
 //! ```
 
 use libadwaita as adw;

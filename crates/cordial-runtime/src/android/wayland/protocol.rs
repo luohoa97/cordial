@@ -490,7 +490,7 @@ mod tests {
     use std::ffi::CStr;
 
     // The `app_id_matches_the_desktop_entry` test that lived here moved to
-    // `cordial_shell::host_window`, which is what sets the app_id now that GTK
+    // `cordial_window::host_window`, which is what sets the app_id now that GTK
     // owns the toplevel. Same test, same ADR-009 reason; it has to sit beside
     // the constant that actually reaches the wire or it pins nothing.
 

@@ -241,7 +241,7 @@ fn take_err(err: Vec<u8>) -> String {
 // `native/init_params.cpp`'s `build_user_agent` is what fills
 // `InitParams.userAgent` -- the string the engine's own HTTP client sends.
 // `cordial_build_user_agent` hands the identical bytes out to Rust, so the
-// desktop web view (`cordial_shell::webview::open`) and
+// desktop web view (`cordial_window::webview::open`) and
 // `NativeGLInterface.setWebviewUserAgent` (`bin/load/`'s call, beside the
 // other `NativeGLInterface` calls) can present the same client the engine
 // already told the server it was, rather than a second, Rust-side
@@ -291,7 +291,7 @@ pub fn user_agent() -> Option<String> {
 //
 // Everything above this point receives the message and, until this change,
 // only measured it. What follows turns the JSON into something
-// `cordial_shell::webview::open` can act on, and names the one call site that
+// `cordial_window::webview::open` can act on, and names the one call site that
 // is still missing — see [`set_presenter`].
 
 /// The JSON keys this build's engine uses for an `openWindow` message.
@@ -341,7 +341,7 @@ impl OpenWindowKeys {
 }
 
 /// An `openWindow` request, parsed and ready to become a
-/// `cordial_shell::webview::WindowRequest` — kept as this crate's own type
+/// `cordial_window::webview::WindowRequest` — kept as this crate's own type
 /// rather than that one directly, so [`parse_open_window`] and its tests
 /// compile without `webkitgtk6.0-devel` even when the `webview` feature is
 /// off (see `Cargo.toml`).
@@ -365,7 +365,7 @@ pub struct OpenWindowRequest {
 /// `url` is the one field a window cannot open without, so a payload missing
 /// it — or carrying it empty — is refused outright rather than opening a
 /// blank window that says nothing about why. The three booleans default to
-/// `false` when absent, which is [`cordial_shell::webview::WindowRequest`]'s
+/// `false` when absent, which is [`cordial_window::webview::WindowRequest`]'s
 /// own conservative default (see that type's test): a flag the engine did not
 /// send is a flag Cordial should not invent an opinion about.
 pub fn parse_open_window(json: &str, keys: &OpenWindowKeys) -> Result<OpenWindowRequest, String> {
@@ -451,7 +451,7 @@ pub fn extract_roblosecurity(jar: &str) -> Result<String, &'static str> {
 /// has never established is safe to block on a Secret Service round trip
 /// (`secrets.rs`'s own `CALL_TIMEOUT` is five seconds) — reading a stored
 /// cookie belongs at the point something is about to call
-/// `cordial_shell::webview::open`, on whatever thread that turns out to be,
+/// `cordial_window::webview::open`, on whatever thread that turns out to be,
 /// not folded into message receipt on a thread this module does not own.
 ///
 /// Never logs the value — only [`extract_roblosecurity`]'s error strings,
@@ -470,7 +470,7 @@ pub fn roblox_session_cookie(dir: &std::path::Path) -> Option<String> {
 }
 
 /// What actually presents a parsed request as a window, installed once by
-/// whoever owns a live `cordial_shell::host_window::HostWindow` to attach it
+/// whoever owns a live `cordial_window::host_window::HostWindow` to attach it
 /// to.
 ///
 /// **Corrected**: this doc used to say "nothing in this crate installs one"
@@ -484,7 +484,7 @@ pub fn roblox_session_cookie(dir: &std::path::Path) -> Option<String> {
 /// "marshal onto the GTK thread" effect) and, once there, reads
 /// `android::wayland::current()` for the live `HostWindow`, fetches a session
 /// cookie via [`roblox_session_cookie`], and calls
-/// `cordial_shell::webview::open`. What was never established until a real
+/// `cordial_window::webview::open`. What was never established until a real
 /// run proved it, and is the reason [`dev_trigger_open_window`] exists: an
 /// `openWindow` message from the engine needs a click nobody could produce
 /// without one, so this path had never actually run end to end.
@@ -508,7 +508,7 @@ pub fn set_presenter(f: impl Fn(OpenWindowRequest) + Send + Sync + 'static) {
 /// Installed once, from `bin/load/`, the same shape and for the same reason as
 /// [`set_presenter`] -- this module knows the engine's message bus, and
 /// nothing here can safely touch a `gtk4`/`libadwaita` object, which is why
-/// closing goes through a callback into `cordial_shell::webview::
+/// closing goes through a callback into `cordial_window::webview::
 /// close_current` rather than this module reaching for one directly.
 type CloseHandler = dyn Fn() + Send + Sync;
 static CLOSE_HANDLER: OnceLock<std::sync::Arc<CloseHandler>> = OnceLock::new();
@@ -583,9 +583,9 @@ extern "C" fn on_close_window(_json: *const c_char) {
 /// everything downstream of a real parse: the presenter this hands off to is
 /// the identical closure `install_webview_presenter` installed, so it re-enters
 /// the GTK thread, re-fetches the profile's session cookie, and calls
-/// `cordial_shell::webview::open`, which runs the full
+/// `cordial_window::webview::open`, which runs the full
 /// [`crate::android::wayland`]-independent [`webview_policy::evaluate`] check
-/// this crate depends on `cordial_shell` for. A refused URL is refused here
+/// this crate depends on `cordial_window` for. A refused URL is refused here
 /// exactly as it would be for a real message; this function cannot open
 /// anything the policy would not have allowed a real click to open.
 ///
@@ -925,7 +925,7 @@ static SIGNAL_JAVASCRIPT_CALLBACK_NATIVE: OnceLock<usize> = OnceLock::new();
 /// acted on directly here.
 ///
 /// **The URL itself is never printed**, only what
-/// `cordial_shell::webview_policy::evaluate` says about it — a scheme and a
+/// `cordial_window::webview_policy::evaluate` says about it — a scheme and a
 /// host — because a Roblox web-view URL can carry a one-time authentication
 /// ticket in its query string (`docs/analysis/webview-surface.md` §4's rule,
 /// applied here). That module needs no `webkitgtk6.0-devel` and is always
@@ -959,7 +959,7 @@ extern "C" fn on_open_window(json: *const c_char) {
             let mut request = request;
             let screen = cordial_linker_sys::game_activity::last_app_ready();
             request.native_bridge = screen_needs_native_bridge(screen.as_deref());
-            let verdict = cordial_shell::webview_policy::evaluate(&request.url);
+            let verdict = cordial_window::webview_policy::evaluate(&request.url);
             tracing::info!(
                 target: "webview",
                 "openWindow message arrived: {} bytes, host {} (scheme {}), path {}, \
@@ -968,7 +968,7 @@ extern "C" fn on_open_window(json: *const c_char) {
                 bytes.len(),
                 verdict.host,
                 verdict.scheme,
-                cordial_shell::webview_policy::loggable_path(&request.url),
+                cordial_window::webview_policy::loggable_path(&request.url),
                 verdict.privileged_bridge_allowed,
                 request.hide_header,
                 request.back_button_visible,
@@ -1351,7 +1351,7 @@ pub fn report_window_closed() {
 
 /// The runtime half of the default fix for issue #40/#34, on unless
 /// `CORDIAL_WEBVIEW_DISABLE_HYBRID_LAUNCH` is set --
-/// `cordial_shell::webview`'s own doc on `hybrid_launch_enabled` describes it
+/// `cordial_window::webview`'s own doc on `hybrid_launch_enabled` describes it
 /// in full. The shell's injected script wraps `Roblox.Hybrid.Game.launchGame`
 /// and posts its JSON payload through `executeRoblox` exactly as any other
 /// bridge message; this is what recognises that specific payload on arrival
@@ -1454,10 +1454,10 @@ fn route_as_hybrid_launch(message: &str) -> bool {
 
 /// Hand an approved bridge message to `WebViewProtocol.signalJavascriptCallback`.
 ///
-/// The receiving half of `cordial_shell::webview::set_bridge_sink`, wired to
+/// The receiving half of `cordial_window::webview::set_bridge_sink`, wired to
 /// it by `bin/load/`'s `install_webview_presenter` — see that setter's doc for
 /// the crate dependency edge that rules out the shell calling this directly,
-/// and `cordial_shell::webview::open`'s bridge handler for the policy every
+/// and `cordial_window::webview::open`'s bridge handler for the policy every
 /// message has already passed before it arrives here.
 ///
 /// This is the half whose absence made "pressing Join opens the game's detail
@@ -1548,7 +1548,7 @@ pub fn connected() -> Option<bool> {
     (rc == 0).then_some(out != 0)
 }
 
-/// Convert a parsed request into what `cordial_shell::webview::open` takes.
+/// Convert a parsed request into what `cordial_window::webview::open` takes.
 ///
 /// A one-for-one field mapping, kept as an explicit function rather than
 /// inlined at the one call site that needs it (see [`set_presenter`]'s doc)
@@ -1563,8 +1563,8 @@ pub fn to_shell_request(
     request: &OpenWindowRequest,
     roblox_session_cookie: Option<String>,
     theme: &'static str,
-) -> cordial_shell::webview::WindowRequest {
-    cordial_shell::webview::WindowRequest {
+) -> cordial_window::webview::WindowRequest {
+    cordial_window::webview::WindowRequest {
         url: request.url.clone(),
         title: request.title.clone(),
         hide_header: request.hide_header,
@@ -1576,7 +1576,7 @@ pub fn to_shell_request(
         // `bin/load/`'s call, wired beside the other `NativeGLInterface`
         // natives) -- one source of truth in `user_agent()` above, so the
         // view and the engine cannot disagree about what this client claims
-        // to be. `None` here means `cordial_shell::webview::open` leaves
+        // to be. `None` here means `cordial_window::webview::open` leaves
         // WebKitGTK's own default in place rather than fabricating a string;
         // see that module for why a mismatch is worse than a fallback.
         //

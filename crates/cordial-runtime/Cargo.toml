@@ -12,13 +12,13 @@ workspace = true
 name = "cordial-run"
 path = "src/bin/load/main.rs"
 
-# Off by default for the same reason `cordial-shell/webview` is: it needs
+# Off by default for the same reason `cordial-window/webview` is: it needs
 # `webkitgtk6.0-devel`, which an immutable host does not have. `webview.rs`'s
 # JSON parsing and cookie extraction are plain Rust and stay compiled either
-# way; only `cordial_shell::webview::{WindowRequest, open}` -- an actual
+# way; only `cordial_window::webview::{WindowRequest, open}` -- an actual
 # `WebKitWebView` -- sits behind this.
 [features]
-webview = ["cordial-shell/webview"]
+webview = ["cordial-window/webview"]
 # Play in VR (ADR-053): `--guest-arm64`, the translator, the guest's Vulkan and
 # OpenXR bridges and the window mirror. Off by default because dynarmic needs
 # Boost's headers, and its tests an arm64-capable clang, lld and llvm, which a
@@ -47,7 +47,7 @@ cordial-plugin-host = { path = "../cordial-plugin-host" }
 # that it could not tell which build was installed. One copy, in the crate that
 # needs to compare it against what Roblox has published. The dependency is new
 # only as a direct edge: this crate already pulls `cordial-update` in through
-# `cordial-shell`.
+# `cordial-host-core`.
 cordial-update = { path = "../cordial-update" }
 # Only for `client_settings`'s `CORDIAL_SETTINGS_HISTORY` diagnostic: the
 # engine's own settings fetch is `.zst`-compressed
@@ -58,11 +58,11 @@ cordial-update = { path = "../cordial-update" }
 zstd = "0.13"
 # The window. ADR-011 makes it GTK4/libadwaita and says of the shell's window
 # and the engine's host window that they "are the same window"; the engine's
-# `wl_surface` is a subsurface of the one `cordial_shell::host_window` builds,
+# `wl_surface` is a subsurface of the one `cordial_window::host_window` builds,
 # and a Wayland subsurface must share a connection — and therefore a process —
 # with its parent. ADR-002 already accepted core taking a GTK dependency; this
 # is where the runtime takes it too.
-cordial-shell = { path = "../cordial-shell" }
+cordial-window = { path = "../cordial-window" }
 # What the launcher needs too and has no GTK: profiles, secrets, the network
 # gate, the version stamp.
 cordial-host-core = { path = "../cordial-host-core" }
@@ -78,16 +78,16 @@ cordial-runtime-core = { path = "../cordial-runtime-core" }
 cordial-window-policy = { path = "../cordial-window-policy" }
 # Only for `instr_close_window`, which is how the window-close shutdown path is
 # driven from a scripted run — see `wayland::instr_close_window`. The window
-# itself is `cordial-shell`'s and stays there; this is the one GTK *call* the
+# itself is `cordial-window`'s and stays there; this is the one GTK *call* the
 # runtime makes, and it needs the trait that carries it. Same version
-# cordial-shell pins, because two versions of gtk4-rs in one process would be
+# cordial-window pins, because two versions of gtk4-rs in one process would be
 # two sets of GObject type registrations for the same C types.
 gtk4 = { version = "0.11", features = ["v4_12"] }
 # The one `adw::Window` type name this crate needs: `HostWindowCell` wraps
 # one inside `android::wayland::WaylandWindow`, and `window()` there hands it
 # back so `wire_refresh_rate` can find the output the window is actually on
 # and `cordial_runtime::webview`'s presenter can attach an opened web window
-# to it. Same version and feature `cordial-shell` pins, for the reason
+# to it. Same version and feature `cordial-window` pins, for the reason
 # `gtk4`'s own comment just above gives: one set of GObject type
 # registrations, not two.
 libadwaita = { version = "0.9", features = ["v1_5"] }
@@ -96,13 +96,13 @@ ureq = "3.3.0"
 # into it correctly. A textual splice on a 1.2 MB document is not correctness.
 serde_json = "1"
 # Raw syscalls and `localtime_r`; already in the workspace through
-# `cordial-shell`, which uses it for the same reason.
+# `cordial-window`, which uses it for the same reason.
 libc = "0.2"
 # Assets live in the APK, which is a zip.
 zip = { version = "2", default-features = false, features = ["deflate"] }
 # The AT-SPI bridge (android::accessibility) speaks org.a11y.atspi.* directly
 # over D-Bus — see that module's own doc comment for why a hand-rolled bridge
-# was chosen over routing through cordial-shell's GTK/libadwaita widgets.
+# was chosen over routing through cordial-window's GTK/libadwaita widgets.
 # Same version cordial-plugins already pins, so this adds an edge to an
 # already-resolved dependency rather than a new one to fetch.
 zbus = { version = "5.18.0", features = ["blocking"] }
@@ -116,5 +116,9 @@ zbus = { version = "5.18.0", features = ["blocking"] }
 libmimalloc-sys = { version = "0.1.49", features = ["extended"] }
 
 [dev-dependencies]
+# The launcher, for two tests only: `crash_handler` runs a report through its
+# log redactor, and `launcher_vr` asks it whether it heard about VR. Never a
+# normal dependency: `cordial-run` does not link the launcher (ADR-055).
+cordial-shell = { path = "../cordial-shell" }
 # The shared conformance cases, run against the real server in `control`'s tests.
 cordial-protocol = { path = "../cordial-protocol", features = ["conformance"] }

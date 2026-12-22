@@ -424,7 +424,7 @@ the flow needs is absent from the browser engine, not merely disabled in it.
 
 ### What was measured
 
-`crates/cordial-shell/examples/webauthn_probe.rs` drives the same
+`crates/cordial-window/examples/webauthn_probe.rs` drives the same
 `webview::open` the engine's `openWindow` request takes — same ephemeral
 `NetworkSession`, same `UserContentManager`, same policy — and `open` asks the
 loaded page three questions. Against `https://www.roblox.com/login`, six

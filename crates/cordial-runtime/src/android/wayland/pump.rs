@@ -228,7 +228,7 @@ impl WaylandWindow {
     /// this client sent.
     ///
     /// The description of *what* it rejected is recovered elsewhere, by
-    /// [`cordial_shell::host_window`]'s GDK-domain log handler; read that
+    /// [`cordial_window::host_window`]'s GDK-domain log handler; read that
     /// function's comment first, because it is the one that actually works.
     /// This is the second net, and a poor one: whichever side pulls the error
     /// off the socket dispatches it, and when GDK does, it exits before this

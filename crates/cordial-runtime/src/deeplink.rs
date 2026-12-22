@@ -1105,7 +1105,7 @@ pub struct HybridLaunch<'a> {
 /// server-selecting parameter out of one *alone* would join the wrong game.
 /// This function starts from a different, richer input -- the page's own
 /// call, intercepted directly, in
-/// `crates/cordial-shell/src/webview.rs`'s `hybrid_launch_enabled` -- where
+/// `crates/cordial-window/src/webview.rs`'s `hybrid_launch_enabled` -- where
 /// nothing is lost: every field the payload carries is available here, so
 /// there is nothing left to silently drop the way the old path would have.
 ///

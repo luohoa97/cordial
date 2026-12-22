@@ -3,7 +3,7 @@
 //! desktop changes underneath it.
 //!
 //! **This module cannot import `cordial_runtime::refresh`, and that is not a
-//! style choice.** `cordial-runtime` already depends on `cordial-shell` for
+//! style choice.** `cordial-runtime` already depends on this crate for
 //! `host_window` (see `lib.rs` and ADR-011), so the reverse edge this task's
 //! brief describes -- `use cordial_runtime::refresh::{Output, ...}` from
 //! here -- is a Cargo dependency cycle, not merely an unwanted one:
@@ -13,7 +13,7 @@
 //! ```
 //!
 //! Measured by actually adding the dependency line and running `cargo check
-//! -p cordial-shell`, which is what printed the above, rather than assumed
+//! -p cordial-shell` while this module lived there, which printed the above, rather than assumed
 //! from reading `Cargo.toml`. `profile.rs`'s header already says the same
 //! thing about why *that* module cannot depend on `cordial-runtime` either --
 //! this is the same wall, hit from a different room.
@@ -184,7 +184,7 @@ fn log(outputs: &[Output]) {
 ///
 /// ```ignore
 /// let previous_current = Rc::new(Cell::new(None));
-/// cordial_shell::refresh_watch::watch(&window, move |outs| {
+/// cordial_window::refresh_watch::watch(&window, move |outs| {
 ///     let real: Vec<cordial_runtime::refresh::Output> = outs
 ///         .iter()
 ///         .map(|o| cordial_runtime::refresh::Output { hz: o.hz, current: o.current })
@@ -199,14 +199,6 @@ fn log(outputs: &[Output]) {
 ///     previous_current.set(now);
 /// });
 /// ```
-///
-/// (That example calls this as `cordial_shell::refresh_watch::watch`, which
-/// is where it would need to live for `cordial-runtime` to reach it; today
-/// this module is registered only in the `cordial-shell` *binary*, via
-/// `main.rs`, and is not part of the library half `cordial-runtime` already
-/// depends on. Moving it there is a one-file change and is called out in this
-/// task's report rather than done here, since `lib.rs` is not among the files
-/// this task was scoped to edit.)
 pub fn watch(window: &impl IsA<gtk::Window>, on_change: impl Fn(&[Output]) + 'static) {
     let window = window.as_ref().clone();
     let state =

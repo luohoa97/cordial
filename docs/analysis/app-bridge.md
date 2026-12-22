@@ -628,7 +628,7 @@ form. There was no native layer underneath the call for it to reach, which
 is the entire reason pressing Join did nothing.
 
 **`StartGameParams` (§2.2) was not needed for this, and was deliberately not
-built.** The fix (`crates/cordial-shell/src/webview.rs`,
+built.** The fix (`crates/cordial-window/src/webview.rs`,
 `crates/cordial-runtime/src/webview.rs`,
 `crates/cordial-runtime/src/deeplink.rs::publish_hybrid_game_launch`) wraps
 `launchGame` in the page's own JS, forwards the same payload through the

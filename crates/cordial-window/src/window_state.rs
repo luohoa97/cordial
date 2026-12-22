@@ -83,7 +83,7 @@ use std::path::{Path, PathBuf};
 /// One profile's remembered window state. `#[serde(default)]` on the struct
 /// and `Option` on the size fields mean a file written before a field existed,
 /// or one with only `fullscreen` in it, still loads -- same shape as
-/// `ShellConfig` and `NetworkConfig` in this crate.
+/// the launcher's `ShellConfig` and `cordial-host-core`'s `NetworkConfig`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct WindowState {

@@ -14,8 +14,8 @@
 //! unfixed control is how this project has been wrong before.
 //!
 //! ```
-//! cargo run -p cordial-shell --example compact_bar_offsets
-//! CORDIAL_PROBE_SHEET=old cargo run -p cordial-shell --example compact_bar_offsets
+//! cargo run -p cordial-window --example compact_bar_offsets
+//! CORDIAL_PROBE_SHEET=old cargo run -p cordial-window --example compact_bar_offsets
 //! ```
 
 use libadwaita as adw;

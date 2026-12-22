@@ -59,7 +59,7 @@
 //! window and this one "are the same window"; a bare toplevel here was the
 //! part that had not caught up.
 //!
-//! So GTK owns the toplevel now — [`cordial_shell::host_window`], the same
+//! So GTK owns the toplevel now — [`cordial_window::host_window`], the same
 //! definition the shell binary uses — and the engine's `wl_surface` is a
 //! `wl_subsurface` of it, positioned over the window's content area.
 //! Consequences worth knowing before changing anything here:
@@ -104,7 +104,7 @@
 //! default z position is immediately above its parent, and nothing in this
 //! module ever moved it -- `grep` for `place_above`/`place_below` before this
 //! change found neither. An `AdwDialog` is not a second `xdg_toplevel`; per
-//! `cordial_shell::webview`'s own module doc it "draws inside its parent's
+//! `cordial_window::webview`'s own module doc it "draws inside its parent's
 //! own surface", meaning inside GTK's *toplevel* `wl_surface` -- the very
 //! surface the engine's subsurface sits in front of by default. So the
 //! moment a web-view dialog opens, it is painted correctly, into a surface
@@ -260,7 +260,7 @@ struct Geometry {
 /// called `open`, which is the same thread `looper::pump` runs on, which is
 /// the thread Android calls the UI thread. Nothing else may touch it, and
 /// that is the whole justification for the `unsafe impl` below.
-struct HostWindowCell(cordial_shell::host_window::HostWindow);
+struct HostWindowCell(cordial_window::host_window::HostWindow);
 // SAFETY: see above — main-thread-only by construction, and only reachable
 // through `&WaylandWindow`, whose other users (Mesa's EGL/Vulkan paths, from
 // the engine's render thread) never call the methods that go through here.
@@ -532,7 +532,7 @@ pub fn focused() -> Option<bool> {
 /// throttle policy.
 ///
 /// `None` is "not known yet" and must not be read as "not visible" — see
-/// [`cordial_shell::host_window::HostWindow::visible`], which carries the
+/// [`cordial_window::host_window::HostWindow::visible`], which carries the
 /// protocol detail and the note about what was measured rather than assumed.
 pub fn visible() -> Option<bool> {
     current().and_then(|w| w.host.0.visible())
@@ -540,7 +540,7 @@ pub fn visible() -> Option<bool> {
 
 /// The physical size in millimetres of the monitor the window is on.
 ///
-/// See [`cordial_shell::host_window::HostWindow::monitor_physical_mm`], which
+/// See [`cordial_window::host_window::HostWindow::monitor_physical_mm`], which
 /// carries the reasoning about why it is the window's own monitor rather than
 /// the first in the list.
 pub fn display_physical_mm() -> Option<(i32, i32)> {
@@ -557,7 +557,7 @@ pub fn instr_toplevel_state() -> String {
 }
 
 /// Minimise or restore from a scripted run. See
-/// [`cordial_shell::host_window::HostWindow::set_minimised`] for why this is
+/// [`cordial_window::host_window::HostWindow::set_minimised`] for why this is
 /// the only honest way to exercise the visibility path here.
 pub fn instr_set_minimised(on: bool) {
     if let Some(w) = current() {

@@ -26,7 +26,7 @@ pub(crate) fn install_webview_presenter() {
                 cordial_runtime::profile::engine_data().join("files/appData/LocalStorage/appStorage.json");
             let theme = cordial_runtime::webview::page_theme(&std::fs::read_to_string(app_storage).unwrap_or_default());
             let shell_request = cordial_runtime::webview::to_shell_request(&request, cookie, theme);
-            match cordial_shell::webview::open(window.window(), &shell_request) {
+            match cordial_window::webview::open(window.window(), &shell_request) {
                 Some(dialog) => {
                     tracing::debug!(target: "webview", "presented an openWindow request");
                     // The engine's subsurface sits above the host window's own content, where
@@ -50,15 +50,15 @@ pub(crate) fn install_webview_presenter() {
         });
     });
     // The other direction: a command the page issues, back into the engine. Here because
-    // `cordial-runtime` depends on `cordial-shell` and not the reverse, so only this binary
+    // `cordial-runtime` depends on `cordial-window` and not the reverse, so only this binary
     // sees both.
-    cordial_shell::webview::set_bridge_sink(cordial_runtime::webview::forward_bridge_message);
+    cordial_window::webview::set_bridge_sink(cordial_runtime::webview::forward_bridge_message);
 
     // `on_close_window` cannot reach the shell's dialog, for the same reason, and can
     // arrive on any thread.
     cordial_runtime::webview::set_close_handler(|| {
         gtk4::glib::MainContext::default().invoke(|| {
-            cordial_shell::webview::close_current();
+            cordial_window::webview::close_current();
         });
     });
     tracing::debug!(target: "webview", "presenter installed; an openWindow request will now be attached to the host window");

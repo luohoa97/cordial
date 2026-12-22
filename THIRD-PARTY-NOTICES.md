@@ -116,7 +116,7 @@ Licensed under the Apache License, Version 2.0
 
 Full text: `third_party/mocktail-webview/LICENSE`.
 
-**Derived and adapted.** Cordial's `crates/cordial-shell/src/webview_policy.rs`
+**Derived and adapted.** Cordial's `crates/cordial-window/src/webview_policy.rs`
 is derived from mocktail's `webview_helper_policy.cc`;
 `crates/cordial-runtime/src/permissions.rs` follows the discovery pattern in its
 `roblox_permissions_bridge.cc`; and the performance tables in

@@ -24,7 +24,7 @@ pub(super) fn fixed_to_f32(v: i32) -> f32 {
 ///
 /// 1 without a viewport, because then nothing can tell the compositor that the
 /// buffer is not the surface's size. Asks GTK, so main thread only.
-pub(super) fn canvas_scale(host: &cordial_shell::host_window::HostWindow, viewport: *mut c_void) -> f32 {
+pub(super) fn canvas_scale(host: &cordial_window::host_window::HostWindow, viewport: *mut c_void) -> f32 {
     static OVERRIDE: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
     if viewport.is_null() {
         return 1.0;

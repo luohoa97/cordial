@@ -366,8 +366,8 @@ pub fn write_plugin_layer(id: &str, values: &BTreeMap<String, String>) -> Result
 ///
 /// Delegates to [`cordial_plugins::flag_document::parse`], which is where the
 /// format lives so that the settings window can use the identical rule --
-/// `cordial-runtime` depends on `cordial-shell`, so the window cannot depend
-/// back on this crate. That module's header has the argument in full; the
+/// the launcher does not depend on the runtime (ADR-055), so the window cannot
+/// depend on this crate. That module's header has the argument in full; the
 /// short version is that two implementations of "is this document valid" is
 /// how a window comes to say "Saved 40 flags" about a file the client then
 /// ignores.

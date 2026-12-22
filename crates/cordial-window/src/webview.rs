@@ -220,7 +220,7 @@ fn hybrid_launch_enabled() -> bool {
 /// address.
 ///
 /// This crate cannot call into `cordial_runtime` directly to reach the
-/// engine's JNI natives — `cordial-runtime` depends on `cordial-shell` for
+/// engine's JNI natives — `cordial-runtime` depends on this crate for
 /// `host_window`, not the reverse, and adding the opposite edge would be a
 /// cycle. The presenter side of this same problem (`cordial_runtime::webview
 /// ::set_presenter`) solved it with a callback installed once at startup;
@@ -1461,8 +1461,8 @@ fn register_bridge(user_content: &webkit6::UserContentManager) {
     // end and the obvious "fix" for a bridge-in-an-iframe bug is to flip this
     // constant.
     //
-    // Measured on this machine with `cargo run -p cordial-shell --example
-    // frame_scope_probe`, against a page with one same-origin `srcdoc` child:
+    // Measured on this machine with `cargo run -p cordial-window --features
+    // webview --example frame_scope_probe`, against a page with one same-origin `srcdoc` child:
     //
     //     TopFrame   -> ["top"]
     //     AllFrames  -> ["top", "nested"]

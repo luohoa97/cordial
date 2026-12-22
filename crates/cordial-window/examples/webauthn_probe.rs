@@ -1,4 +1,4 @@
-//! Open one web window through [`cordial_shell::webview::open`] and let it
+//! Open one web window through [`cordial_window::webview::open`] and let it
 //! report what the page got.
 //!
 //! Why this exists rather than a note in a document: the question "does this
@@ -14,7 +14,7 @@
 //! `UserContentManager`, same policy — with a URL given on the command line,
 //! and quits. It signs in to nothing, types nothing, and stores nothing.
 //!
-//!     cargo run --release --features webview --example webauthn_probe \
+//!     cargo run --release -p cordial-window --features webview --example webauthn_probe \
 //!         -- https://www.roblox.com/login
 //!
 //! The URL must pass `webview_policy::evaluate`, which means HTTPS on the
@@ -46,9 +46,9 @@ fn main() -> libadwaita::glib::ExitCode {
         // The dialog is deliberately dropped: `open` returns a handle so a
         // later `closeWindow` can find it, and this example has no protocol to
         // serve. The dialog stays presented on its parent regardless.
-        if cordial_shell::webview::open(
+        if cordial_window::webview::open(
             &window,
-            &cordial_shell::webview::WindowRequest {
+            &cordial_window::webview::WindowRequest {
                 url: url.clone(),
                 show_domain_as_title: true,
                 ..Default::default()

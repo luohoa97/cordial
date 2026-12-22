@@ -416,6 +416,7 @@ dependencies = [
  "cordial-runtime-link",
  "cordial-shell",
  "cordial-update",
+ "cordial-window",
  "cordial-window-policy",
  "gtk4",
  "libadwaita",
@@ -473,9 +474,7 @@ dependencies = [
  "cordial-protocol",
  "cordial-runtime-link",
  "cordial-update",
- "cordial-webview-core",
- "cordial-window-policy",
- "gdk4-wayland",
+ "cordial-window",
  "gtk4",
  "libadwaita",
  "libc",
@@ -486,7 +485,6 @@ dependencies = [
  "tempfile",
  "tracing",
  "ureq",
- "webkit6",
  "zbus",
  "zip",
 ]
@@ -514,6 +512,23 @@ name = "cordial-webview-core"
 version = "0.36.2"
 dependencies = [
  "serde_json",
+]
+
+[[package]]
+name = "cordial-window"
+version = "0.36.2"
+dependencies = [
+ "cordial-host-core",
+ "cordial-webview-core",
+ "cordial-window-policy",
+ "gdk4-wayland",
+ "gtk4",
+ "libadwaita",
+ "libc",
+ "serde",
+ "serde_json",
+ "tracing",
+ "webkit6",
 ]
 
 [[package]]
