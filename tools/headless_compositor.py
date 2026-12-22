@@ -400,6 +400,12 @@ class Session:
         self._swaymsg(f"output HEADLESS-1 mode {width}x{height}")
         self.width, self.height = width, height
 
+    def output_mode(self) -> tuple[int, int]:
+        """The output's mode in pixels, which `output_rect` divides by the scale."""
+        self._require(OUTPUT_RESIZE)
+        mode = json.loads(self._swaymsg("-t", "get_outputs"))[0]["current_mode"]
+        return (mode["width"], mode["height"])
+
     def output_rect(self) -> tuple[int, int, int, int]:
         """The output's rectangle, in the compositor's coordinates."""
         self._require(IPC)
@@ -713,6 +719,8 @@ def sway_config(session: Session, extra_config: str, no_focus: bool) -> str:
         "focus_follows_mouse no",
     ]
     if no_focus:
+        # sway ignores this for the first window in a workspace (sway(5)), so a
+        # client that is alone on the output takes the focus anyway.
         lines.append(f'no_focus [app_id="{session.app_id}"]')
     if extra_config:
         lines.append(extra_config.rstrip())
@@ -1080,7 +1088,7 @@ def main() -> int:
                    choices=(LAUNCH, IPC, SCREENSHOT, VIRTUAL_INPUT, OUTPUT_RESIZE),
                    help="capability the harness needs (repeatable)")
     p.add_argument("--no-focus", action="store_true",
-                   help="never give a later window the keyboard focus")
+                   help="refuse the client the focus (sway ignores this for a lone window)")
     p.add_argument("--app-id", default="Cordial")
     command("stop", _cmd_stop, "stop the session")
     command("env", _cmd_env, "print KEY=value lines for a client of the session")

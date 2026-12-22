@@ -46,8 +46,10 @@
 # **The compositor is no longer fixed to sway.** `COMPOSITOR=kwin` uses KWin's
 # virtual backend and `HEADLESS_DIRECT=1` runs it on this host instead of in the
 # distrobox. The default is still sway wherever it is installed, because every
-# rate recorded above was measured on it. `NOFOCUS=1` keeps its meaning on both,
-# as a rule on the client's app id. See ADR-077.
+# rate recorded above was measured on it. **`NOFOCUS=1` only works on KWin.**
+# sway ignores `no_focus` for the first window in a workspace, and the client is
+# the only one, so every sway row taken with it measured a focused client. See
+# ADR-077.
 #
 # The nudge instrument was live this time, which is the part worth keeping. The
 # previous NUDGE arm was a silent no-op: the virtual pointer holder was started
@@ -162,8 +164,8 @@ printf '{\n  "fullscreen": false,\n  "maximised": false,\n  "width": null,\n  "h
 #
 # `NOFOCUS=1` keeps the client's window from ever taking keyboard focus, which
 # is the user's own report: press Launch, do not click the new window, and it
-# freezes. `tools/headless_compositor.py` does that with a window rule on
-# either compositor, so the arm means the same thing on both.
+# freezes. `tools/headless_compositor.py` does that with a window rule, which
+# KWin honours and sway ignores for a lone window: use `COMPOSITOR=kwin`.
 COMPOSITOR_ARGS=()
 [ -n "${COMPOSITOR:-}" ] && COMPOSITOR_ARGS+=(--backend "$COMPOSITOR")
 [ "${HEADLESS_DIRECT:-0}" = "1" ] && COMPOSITOR_ARGS+=(--direct)

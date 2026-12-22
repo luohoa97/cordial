@@ -57,8 +57,11 @@ nesting is what they test.
   is. A signed-in profile started without one comes up signed out, writes that to
   a file, and the next ordinary launch moves the file into the keyring over the
   saved login.
-- **`--no-focus` is a rule on the client's app id on both**: `no_focus` in sway, a
-  forced `acceptfocus=false` window rule in KWin.
+- **`--no-focus` is a rule on the client's app id, and only KWin's works on a lone
+  client.** KWin gets a forced `acceptfocus=false` window rule. sway gets
+  `no_focus`, which has no effect on the first window in a workspace (sway(5)), so
+  `NOFOCUS=1` rows taken on sway, before and after this change, measured a focused
+  client.
 - **`stop` kills by a marker in the argv of what this session started**, not by
   the pids in a state file, which may belong to something else by then.
 
@@ -83,11 +86,19 @@ KWin 6.8.4, 2026-12-21, in a PID namespace with a stand-in for the outer session
 - ScreenShot2 writes R, G, B, X (QImage format 16), and its call deadlocks unless
   the pipe is drained while it is in flight.
 
+sway 1.12, 2026-12-21, real engine, signed out, one run each:
+
+- `text-input-e2e.py --visibility` in all four window modes: 48 of 48, the same as
+  the harness it replaces. `touch-e2e.py` passes on both as well.
+- `pointer-lock-e2e.py` passes. `frame-pacing-check.py`: p50 16.8 ms, 60 fps.
+  `startup-freeze-survey.sh`: `Landing`, `HEALTHY`.
+- `--no-focus` with one KWrite window: it took the focus with the rule on it, with
+  the rule on another name, and with no rule.
+
 **`INFERRED`:**
 
-- The sway backend, and the harnesses that need it, have not been run since they
-  moved to the runner. Its code was exercised against stub `sway`, `swaymsg` and
-  `grim` commands only.
+- `text-input-e2e.py` without `--visibility`, and typing in `text-entry-check.sh`,
+  need a signed-in profile and have not been run since they moved to the runner.
 - The distrobox path was run against a stand-in that refuses a changed
   `XDG_RUNTIME_DIR`, not against podman.
 

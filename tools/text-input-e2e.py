@@ -946,8 +946,7 @@ def run_cases(case, dev, kbd, ptr, log_path, args, display):
         new_w, new_h = int(args.width) - 120, int(args.height) - 80
         try:
             COMP.resize_output(new_w, new_h)
-            out = COMP.output_rect()
-            got_mode = f"{out[2]}x{out[3]}"
+            got_mode = "{}x{}".format(*COMP.output_mode())
         except Exception as e:
             got_mode = f"error: {e}"
         # **Prove the resize happened before asserting anything about it.**
