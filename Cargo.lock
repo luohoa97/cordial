@@ -310,21 +310,21 @@ dependencies = [
 
 [[package]]
 name = "cordial-autostart"
-version = "0.36.2"
+version = "0.36.3"
 dependencies = [
  "zbus",
 ]
 
 [[package]]
 name = "cordial-guest"
-version = "0.36.2"
+version = "0.36.3"
 dependencies = [
  "cmake",
 ]
 
 [[package]]
 name = "cordial-host-core"
-version = "0.36.2"
+version = "0.36.3"
 dependencies = [
  "cordial-protocol",
  "cordial-update",
@@ -338,14 +338,14 @@ dependencies = [
 
 [[package]]
 name = "cordial-linker-sys"
-version = "0.36.2"
+version = "0.36.3"
 dependencies = [
  "cmake",
 ]
 
 [[package]]
 name = "cordial-log"
-version = "0.36.2"
+version = "0.36.3"
 dependencies = [
  "libc",
  "tracing",
@@ -354,7 +354,7 @@ dependencies = [
 
 [[package]]
 name = "cordial-plugin-host"
-version = "0.36.2"
+version = "0.36.3"
 dependencies = [
  "cordial-plugins",
  "serde_json",
@@ -363,7 +363,7 @@ dependencies = [
 
 [[package]]
 name = "cordial-plugins"
-version = "0.36.2"
+version = "0.36.3"
 dependencies = [
  "base64 0.23.1",
  "blake2",
@@ -390,7 +390,7 @@ dependencies = [
 
 [[package]]
 name = "cordial-rosemary"
-version = "0.36.2"
+version = "0.36.3"
 dependencies = [
  "cordial-autostart",
  "cordial-log",
@@ -403,7 +403,7 @@ dependencies = [
 
 [[package]]
 name = "cordial-runtime"
-version = "0.36.2"
+version = "0.36.3"
 dependencies = [
  "cordial-guest",
  "cordial-host-core",
@@ -431,7 +431,7 @@ dependencies = [
 
 [[package]]
 name = "cordial-runtime-core"
-version = "0.36.2"
+version = "0.36.3"
 dependencies = [
  "cordial-protocol",
  "serde_json",
@@ -440,7 +440,7 @@ dependencies = [
 
 [[package]]
 name = "cordial-runtime-link"
-version = "0.36.2"
+version = "0.36.3"
 dependencies = [
  "cordial-protocol",
  "rustix",
@@ -449,7 +449,7 @@ dependencies = [
 
 [[package]]
 name = "cordial-session"
-version = "0.36.2"
+version = "0.36.3"
 dependencies = [
  "cordial-log",
  "cordial-plugin-host",
@@ -465,7 +465,7 @@ dependencies = [
 
 [[package]]
 name = "cordial-shell"
-version = "0.36.2"
+version = "0.36.3"
 dependencies = [
  "cordial-host-core",
  "cordial-log",
@@ -493,7 +493,7 @@ dependencies = [
 
 [[package]]
 name = "cordial-update"
-version = "0.36.2"
+version = "0.36.3"
 dependencies = [
  "cordial-plugins",
  "http",
@@ -511,7 +511,7 @@ dependencies = [
 
 [[package]]
 name = "cordial-webview-core"
-version = "0.36.2"
+version = "0.36.3"
 dependencies = [
  "serde_json",
 ]

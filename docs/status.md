@@ -94,7 +94,7 @@ From the [0.23.2 release notes](releases/v0.23.2.md), the newest list:
 - **Some games show the mobile (touch) interface**, also when a keyboard and
   mouse are in use ([#152](https://github.com/luohoa97/cordial/issues/152)). It
   happens on a machine with a touchscreen, because Roblox is told about the
-  screen. Fixed on `main` after 0.36.2: games are no longer told when there is
+  screen. Fixed in 0.36.3: games are no longer told when there is
   also a keyboard and mouse. To play with your fingers on such a machine, set
   **Settings > General > Report touchscreen** to Always, or some
   games show no thumbstick. On 0.36.2 and older, start Cordial with
