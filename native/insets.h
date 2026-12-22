@@ -2,24 +2,13 @@
 
 /// `androidx.core.graphics.Insets`, shared between the two files that need it.
 ///
-/// **It is in a header so a hook can *return* it, which is the whole point.**
-/// libjnivm derives a method's JNI descriptor from its C++ signature, so a hook
-/// declared `std::shared_ptr<Object>` binds as `()Ljava/lang/Object;` whatever
-/// it actually hands back. `GameActivity.getWaterfallInsets` is declared in the
-/// dex as `()Landroidx/core/graphics/Insets;`, so it did not bind at all --
-/// silently, in both directions, which is the failure mode
-/// `tools/hook_descriptors.py` exists to catch and had been reporting for
-/// weeks (issue #11). Returning the real type is the fix, and the real type
-/// has to be visible where the hook is written.
+/// **It is in a header so a hook can *return* it.** libjnivm derives the JNI
+/// descriptor from the C++ signature, so a hook declared `shared_ptr<Object>`
+/// silently fails to bind to `()Landroidx/core/graphics/Insets;`.
 ///
-/// Four fields. Zero on every one is the correct answer and, unusually here,
-/// not a placeholder: Cordial's window has no status bar, no navigation bar,
-/// no display cutout and no gesture areas, so there is genuinely nothing for
-/// the engine to inset its layout by. A phone's values invented here would
-/// push Roblox's UI inward from edges that do not exist.
-///
-/// Registering the fields matters separately from returning the object: an
-/// unresolved *field* is not the same as a field that reads zero.
+/// Zero on every edge is the correct answer: Cordial's window has no system bars,
+/// cutout or gesture areas. The fields are registered too, because an unresolved
+/// field is not the same as one that reads zero.
 
 #include <jnivm.h>
 
@@ -45,23 +34,14 @@ public:
         return p;
     }
 
-    /// Make the class known, without hooking anything on it.
+    /// Make the class known without hooking anything on it.
     ///
-    /// **Order matters and cost a debugging session.** `jni_shim.cpp` registers
-    /// the GameActivity classes *before* the init-params ones, and
-    /// `GameActivity.getWaterfallInsets` now returns this type -- so libjnivm
-    /// has to resolve `androidx/core/graphics/Insets` while deriving that
-    /// hook's descriptor, before `Register` below has ever run. It could not,
-    /// and threw; the exception unwound through Rust's `extern "C"` boundary
-    /// and the process died on `fatal runtime error: Rust cannot catch foreign
-    /// exceptions` immediately after `JNI_OnLoad` was found, with nothing
-    /// naming the class.
-    ///
-    /// Separate from `Register` rather than merged into it because the fields
-    /// must be hooked exactly once, and this may be called before the owner of
-    /// those fields has had its turn. `GetClass` is get-or-create, so calling
-    /// it twice is fine; `HookInstance` twice is not something to find out
-    /// about later.
+    /// **Order matters.** `jni_shim.cpp` registers GameActivity before the
+    /// init-params classes, and libjnivm must resolve this class while deriving
+    /// `getWaterfallInsets`' descriptor. Without it, it throws across Rust's
+    /// `extern "C"` boundary and the process dies just after `JNI_OnLoad`, naming
+    /// no class. Separate from `Register` because the fields must be hooked
+    /// exactly once.
     static void Declare(jnivm::ENV* env) {
         env->GetClass<Insets>("androidx/core/graphics/Insets");
     }

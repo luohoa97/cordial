@@ -1,38 +1,15 @@
-// ALSA, the third host backend (ADR-023), and the one whose shape differs most.
+// ALSA, a host backend (ADR-023). PipeWire and PulseAudio call this process to
+// fill a buffer; **ALSA hands over nothing**, only a device whose write blocks
+// when full. So this backend owns a writer thread, the only thing that touches the
+// device once open. Three rules:
 //
-// PipeWire and PulseAudio both hand this process a thread and ask it to fill a
-// buffer, which is the pull contract `OutputStream` was drawn around. **ALSA
-// hands over nothing.** There is no callback, no loop thread, and no "there is
-// room for N" notification -- there is a device you write to, which blocks when
-// it is full. So this backend owns a writer thread, and that thread is the only
-// thing in the file that touches the device once it is open.
+// - **Report what was granted, not what was asked.** ALSA's `_near` setters change the value, and the engine reads rate and channels back (docs/analysis/aaudio-contract.md).
+// - **The burst is the real period size**, since FMOD sizes itself from `getFramesPerBurst`.
+// - **No mutex on `snd_pcm_t*`.** The writer owns the handle for its whole life; `close` asks it to stop with an atomic, joins, and only then frees. A shared mutex here is an AB-BA deadlock.
 //
-// That single difference is where a port like this goes wrong, and it goes
-// wrong in three specific ways this file is arranged to avoid:
-//
-//   * **Reporting what was asked for rather than what was granted.** ALSA's
-//     `_near` setters take a value and *change it* to the nearest the hardware
-//     will do. The engine looks up no `AAudioStreamBuilder_setSampleRate` and
-//     no `_setChannelCount` (`docs/analysis/aaudio-contract.md`); it opens a
-//     stream and reads back what it got. So every number this reports is read
-//     out of the configured device afterwards, never remembered from the
-//     request.
-//   * **Guessing the burst.** `getFramesPerBurst` is what FMOD multiplies by
-//     nine to size itself, so it must be the real period size and nothing else.
-//   * **Locking against the writer.** The obvious ALSA idiom is a mutex around
-//     `snd_pcm_t*` taken by both the writer and `close()`. That is the AB-BA
-//     shape `c7215eb` fixed on the OpenSL path -- `close` holding a lock while
-//     waiting for a thread that wants the same lock. There is no such mutex
-//     here: the writer owns the handle for its whole life, `close` asks it to
-//     stop with an atomic and joins, and only then is anything freed.
-//
-// One capability is genuinely lost and ADR-023 records it rather than papering
-// over it. An empty `CORDIAL_AUDIO_SINK` on PipeWire and PulseAudio means
-// "follow whatever the session calls the default, and keep following it" -- a
-// standing instruction, so changing the default sink mid-game moves the stream.
-// ALSA resolves `default` once, inside alsa-lib's configuration, at
-// `snd_pcm_open`. Nothing moves a running stream. The device string is not
-// portable either: a PipeWire `node.name` is not a PCM name.
+// An empty `CORDIAL_AUDIO_SINK` does not follow the default sink here: ALSA
+// resolves `default` once, at `snd_pcm_open`. A PipeWire `node.name` is not a PCM
+// name either.
 
 #include "pipewire_backend.h"
 #include "cordial_log.h"

@@ -1,34 +1,16 @@
-// PipeWire, reached without ever appearing in `libcordial_liblog.a`'s
-// `DT_NEEDED`.
+// PipeWire, without `libpipewire` ever appearing in `DT_NEEDED`.
 //
-// Two separate "optional" decisions are stacked here and it is worth being
-// precise about which is which:
+// Two separate "optional" decisions are stacked here:
 //
-// 1. **Compile time.** `CMakeLists.txt` looks for `libpipewire-0.3` and
-//    `spa-0.2` with `pkg_check_modules` and defines `CORDIAL_HAVE_PIPEWIRE`
-//    only if it finds them. If it does not — a machine with no
-//    `pipewire-devel` installed — this whole file compiles down to the
-//    fallback at the bottom, and the rest of the tree builds exactly as it
-//    did before this file existed. Everything above that `#else` uses the
-//    real headers, because writing out `spa_pod`'s binary layout by hand
-//    when the header that does it correctly is one `pkg-config` call away
-//    is not a trade worth making.
+// 1. **Compile time.** `CMakeLists.txt` defines `CORDIAL_HAVE_PIPEWIRE` only if
+// `pkg_check_modules` finds `libpipewire-0.3` and `spa-0.2`. Otherwise this file
+// compiles to the fallback at the bottom. 2. **Run time.** `libpipewire-0.3.so` is
+// never linked: every function is `dlsym`'d through `load_library()`, and a
+// missing one means "no audio" rather than a failure to start.
 //
-// 2. **Link and run time.** Even when the headers were present at compile
-//    time, `libpipewire-0.3.so` is never linked. Every function in it that
-//    this file calls is `dlsym`'d through `load_library()` below, and a
-//    missing library or a missing symbol degrades to "no audio" rather than
-//    a failure to start. This is what makes a Cordial binary built on a
-//    PipeWire machine still run — audio-less — on one that has neither the
-//    daemon nor the library.
-//
-// A third category of PipeWire call needs neither: `pw_core_add_listener`,
-// `pw_core_sync` and friends are `static inline` in `<pipewire/core.h>`,
-// reading a method table embedded in the `pw_core` object itself (the same
-// `spa_interface` pattern used throughout SPA). Those compile straight into
-// this translation unit and never touch `dlsym` at all — only the functions
-// that *construct* those objects (`pw_context_connect`, `pw_stream_new_simple`,
-// ...) are real, exported, and therefore looked up by name.
+// `pw_core_add_listener`, `pw_core_sync` and friends are `static inline` and
+// dispatch through a method table in the object, so only the functions that
+// construct objects are looked up by name.
 
 #include "pipewire_backend.h"
 #include "cordial_log.h"
@@ -1193,23 +1175,11 @@ bool CallbackStream::open(uint32_t sample_bits, bool is_float, const char* node_
     Session* session = get_session();
     if (!session) return false;
 
-    // `sample_bits == 0` is "no preference", and it must still name a format.
-    //
-    // The first revision left `wanted` at `SPA_AUDIO_FORMAT_UNKNOWN` in that
-    // case, on the theory that an unconstrained EnumFormat lets PipeWire pick
-    // everything. It does not: `spa_format_audio_raw_build` omits every zero
-    // field, so the pod went out carrying nothing but mediaType and
-    // mediaSubtype, and PipeWire never answered with a Format at all. Measured
-    // — FMOD asks for `AAUDIO_FORMAT_UNSPECIFIED`, so this was the path every
-    // real stream took, and every one of them failed with
-    //
-    //     PipeWire did not negotiate a format and turn a cycle within 3s
-    //     (format no, first cycle no)
-    //
-    // F32 is the right default and not merely a working one: it is PipeWire's
-    // own internal sample format, so choosing it means no conversion anywhere
-    // between the engine's mixer and the sink. Rate and channel count are
-    // still left at zero, and those two really are filled in by the graph.
+    // `sample_bits == 0` is "no preference" and must still name a format: with
+    // `SPA_AUDIO_FORMAT_UNKNOWN` the pod omits it and PipeWire never answers with
+    // a Format at all, and FMOD's `AAUDIO_FORMAT_UNSPECIFIED` takes this path for
+    // every stream. F32 is PipeWire's internal format, so nothing is converted.
+    // Rate and channel count stay zero and the graph fills them in.
     spa_audio_format wanted = SPA_AUDIO_FORMAT_F32_LE;
     if (sample_bits != 0 && !map_aaudio_format(sample_bits, is_float, wanted)) {
         cordial_logf(CORDIAL_LOG_ERROR, "audio",
@@ -1471,28 +1441,12 @@ bool CaptureStream::open(uint32_t rate_hz, uint32_t channels, const std::string&
     impl_->failed.store(false, std::memory_order_release);
     const std::string chosen_at_open = configured_input_device();
 
-    // Cordial has three independent owners of a `CaptureStream`:
-    // `AudioRecord` and `WebRtcAudioRecord` in `audio_classes.cpp`, and
-    // `AudioRecorderObject` in `opensles.cpp`. Nothing about the engine's own
-    // calling pattern rules out two of them recording at once -- Roblox could
-    // legitimately have a live voice call open through WebRTC while something
-    // else opens the OpenSL recorder that `SL_IID_RECORD` being linked implies
-    // exists -- and until review found it, nothing here stopped that: each
-    // owner opens its own stream against its own object, with no shared state
-    // between the files. Found, not merely unlikely, is the standard
-    // `AGENTS.md` sets for "make it impossible rather than unlikely" -- this
-    // is that fix, made here rather than divided across the three callers,
-    // because this is the one place all three funnel through and the one
-    // place the answer can be enforced rather than merely hoped for.
-    //
-    // A hard refusal rather than a queue or a shared handle: this project has
-    // no observed case of Cordial genuinely needing two concurrent captures,
-    // real Android's own microphone is a scarcer resource than PipeWire lets
-    // it look, and a caller told "no" gets exactly the same honest failure
-    // path every other refusal in this file already produces -- see
-    // `AGENTS.md`'s rule against a stub that reports success it did not
-    // deliver, which a second, silently-degraded capture stream would be a
-    // quieter version of.
+    // There are three independent owners of a `CaptureStream` (`AudioRecord` and
+    // `WebRtcAudioRecord` in `audio_classes.cpp`, `AudioRecorderObject` in
+    // `opensles.cpp`) with no shared state, so two recording at once is refused
+    // here, the one place they all funnel through. A hard refusal, not a queue or
+    // a shared handle: a silently degraded second stream would be a stub that
+    // lies.
     if (g_open_capture_streams.load() != 0) {
         cordial_logf(CORDIAL_LOG_ERROR, "audio",
             "refusing a second capture stream while %u is already "
@@ -2162,21 +2116,10 @@ const char* host_backend_name() {
     return name;
 }
 
-/// The backend this run will actually use, resolved once.
-///
-/// **This is what makes "detect" mean anything.** `host_backend_name()` reports
-/// what was *asked for*; this reports what is *there*, by probing in the order
-/// ADR-023 sets out -- and the probes are real: `oss_available()` opens
-/// `/dev/dsp`, `pulse_available()` connects to a server and tears the
-/// connection down, `pipewire_available()` waits for a session to answer. A
-/// "no" here is a measured absence rather than a guess about the machine.
-///
-/// PipeWire first, so nobody who has one sees any change. The order after it is
-/// PulseAudio, ALSA, OSS -- most to least likely on a desktop, and OSS last
-/// because the machines that have it are the ones that have nothing else.
-///
-/// Cached, because these probes cost a connection attempt each and the answer
-/// cannot change while the process runs.
+/// The backend this run will use, resolved once. `host_backend_name()` is what was
+/// *asked for*; this probes what is *there*, in ADR-023's order (PipeWire,
+/// PulseAudio, ALSA, OSS), and each probe really connects or opens. Cached,
+/// because probes cost a connection attempt and the answer cannot change.
 const char* effective_backend_name() {
     static const char* const chosen = [] () -> const char* {
         const char* asked = host_backend_name();

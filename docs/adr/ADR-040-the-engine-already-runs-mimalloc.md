@@ -170,6 +170,14 @@ Every other import that returns or takes memory was checked and needs nothing:
   and `setenv` are not imported, `setvbuf` was never called, and glibc does not
   free a caller-supplied stdio or thread-stack buffer.
 
+## The other calls that hand back a host block
+
+`vasprintf` and `getcwd(NULL, n)` are refused in `native/foreign_alloc.cpp`;
+neither was seen to fire. `sscanf`/`fscanf`/`vsscanf` allocate for `%m` and are
+left alone: over 110 s under gdb (2026-09-29, signed out) the engine made 34,049
+`fscanf` and 1,546 `sscanf` calls with no such format, never called `vsscanf`,
+and `libroblox.so` holds no `%ms`, `%mc` or `%m[` string.
+
 ## What would change this
 
 If a future Roblox build drops its statically-linked mimalloc — the log stops

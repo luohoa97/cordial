@@ -246,8 +246,8 @@ mocktail's. Applied to this struct's slots it settles all of `i6`=`xAlignment`,
 rather than merely excusing it), `i10`=`textInputType`, `i11`=`returnKeyType`.
 `i6`/`i7` are renamed to `x_alignment`/`y_alignment` in `RawTextBoxInfo` and
 `CordialTextBoxInfo`; `i9`/`i10`/`i11` are left numbered to keep this change to
-the slots the fix needed -- see `native/android_classes.cpp`'s updated comment
-for the reasoning kept in one place.
+the slots the fix needed. The other slots are covered under "The
+`NativeTextBoxInfo` constructor's slots" at the end of this file.
 
 **Horizontal is a real GTK property and is applied outright.**
 `gtk::Text` implements `Editable`, which has `set_alignment(xalign: f32)` --
@@ -1522,3 +1522,23 @@ established.
 
 The capture never shows `updateKeyboardSize` with `visible=true`, so it cannot
 say what rectangle the engine gets when an IME is actually up.
+
+## The `NativeTextBoxInfo` constructor's slots
+
+The descriptor is `(FFFFFZIIIIIIZZZ)V`. The dex gives the class fifteen fields
+(`classes2.dex`, `class_data_off=0x6e33f5`): `x y width height fontSize` (F),
+`editable textWrapped multiline manualFocusRelease` (Z) and `font textColor
+textInputType returnKeyType xAlignment yAlignment` (I). The list is sorted by
+name, so it is not the constructor's order, and parameter names are stripped.
+
+- Slots 0 to 2 are x, y and width: on the Login screen at 1280x720, 470 is
+  `(1280-340)/2` and the two boxes differ only in slot 1.
+- Slot 8 is `textColor` (`0xffd5d5dd`), so the alphabetical guess that puts it at
+  slot 7 is wrong.
+- Slots 3 and 4 as height then font size is `INFERRED`: a 16px box holding 22pt
+  text is not a text field.
+- Slots 6, 7, 9, 10 and 11 follow mocktail's declared order, as above.
+- Slot 5 is `multiline`, 12 `manualFocusRelease` and 13 `textWrapped`, also from
+  mocktail's fourteen-argument form. Both Login boxes are single-line and read 1
+  at slot 12, so captures alone could not place it.
+- `z14` has no counterpart in mocktail; `editable` is the likeliest name.

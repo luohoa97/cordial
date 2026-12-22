@@ -400,3 +400,33 @@ How to read it:
   the actual complaint. If keys print here but the character does not move, the
   break is above the engine's input layer and below Lua, and neither this change
   nor `PlatformParams` is where to look next.
+
+## 5. What roblox.com serves each `User-Agent`, 2026-08-22
+
+`https://www.roblox.com/games/1818` fetched four times, only the `User-Agent`
+changed:
+
+```text
+User-Agent shape             data-app-type  data-device-type  data-is-desktop  site nav bar
+ROBLOX Windows App .. Desktop uwp            computer          true             absent
+ROBLOX Android App .. Tablet  android        tablet            false            absent
+RobloxApp/<v>(GlobalDist;..)  universalapp   computer          true             absent
+an ordinary browser           unknown        computer          true             PRESENT
+```
+
+The in-experience web view gets the embedded layout for every app identity and
+the full site only for a browser. Sober's string (`appData/LocalStorage/
+appStorage.json`, key `WebViewUserAgent`) is `Mozilla/5.0 AppleWebKit/605.1.15
+(KHTML, like Gecko)  ROBLOX Android App 2.730.790 Tablet Hybrid()
+GooglePlayStore RobloxApp/2.730.790(GlobalDist; GooglePlayStore)`, with no
+parenthesised device block.
+
+## 6. The APK's signing certificate
+
+The supplied APK carries Roblox's certificate in its v2 and v3 signing blocks
+(`O=Roblox Corporation, OU=Mobile`, self-signed, 2014 to 2039, DER SHA-256
+`44932ea35a17a267372d71b54d1a0cb3da0dca5113e94406ae2fe18090ba1477` on the build
+measured). It can be read with no key material: End of Central Directory, back to
+the `APK Sig Block 42` footer, first signer's first certificate. So if the
+`PackageManager`/`SigningInfo` chain were ever needed there is a truthful answer;
+nothing has been observed asking for it.

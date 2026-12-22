@@ -1,10 +1,6 @@
 // `getaddrinfo` across the bionic/glibc boundary.
 //
-// This is the same class of defect as `struct stat` and `pthread_mutex_t`, and
-// it belongs on that list: **bionic and glibc disagree about `struct addrinfo`,
-// and they disagree about the `AI_*` constants.**
-//
-// Layout, from the two headers in this tree:
+// **bionic and glibc disagree about `struct addrinfo` and the `AI_*` constants.**
 //
 //     bionic                          glibc
 //     int       ai_flags;             int       ai_flags;
@@ -16,26 +12,17 @@
 //     sockaddr* ai_addr;        <-->  char*     ai_canonname;
 //     addrinfo* ai_next;              addrinfo* ai_next;
 //
-// The two pointers are swapped. Roblox is compiled against the left column, so
-// reading `ai_addr` off a glibc result hands it the canonical *name* — a
-// NUL-terminated hostname — which it then reads as a `sockaddr`. `sa_family`
-// comes out as the first two ASCII bytes of the hostname, matches no address
-// family, and every address is discarded.
-//
-// The constants are worse, because they break the call before it runs:
+// The two pointers are swapped, so bionic code reads the canonical name as a
+// `sockaddr` and discards every address.
 //
 //     AI_NUMERICSERV   bionic 0x0008    glibc 0x0400
 //     AI_ALL           bionic 0x0100    glibc 0x0010
-//     AI_V4MAPPED_CFG  bionic 0x0200    glibc —
+//     AI_V4MAPPED_CFG  bionic 0x0200    glibc -
 //     AI_ADDRCONFIG    bionic 0x0400    glibc 0x0020
 //     AI_V4MAPPED      bionic 0x0800    glibc 0x0008
 //
-// bionic's `AI_DEFAULT` is `AI_V4MAPPED_CFG|AI_ADDRCONFIG` = 0x600. glibc
-// validates `ai_flags` against its own mask and answers `EAI_BADFLAGS` for the
-// unknown 0x200 bit, so the lookup fails outright — which is exactly what the
-// engine reported, on every request, for every host:
-//
-//     [DFLog::HttpTraceError] CURLOPT_ERRORBUFFER: Could not resolve host: apis.roblox.com
+// bionic's `AI_DEFAULT` includes 0x200, which glibc rejects with `EAI_BADFLAGS`,
+// so every lookup fails with `Could not resolve host`.
 //
 // `struct hostent` is identical in both and needs no translation.
 

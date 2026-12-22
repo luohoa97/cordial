@@ -1094,9 +1094,21 @@ field would be invented rather than observed.
 the wrong one to start with: it is a game-session call and it does not appear
 in the Home trace.
 
+**The lifecycle split, 2026-08-27**, fifteen runs an arm on a signed-in profile.
+Skipping all three lifecycle natives took the present-freeze from 9/15 to 2/15
+(Fisher one-tailed p = 0.011), but counting every shape of stall it was 4/15
+against 9/15 (p = 0.14), two of them a new hang on the Startup screen, and
+`StartupController started: stage` was never logged. `onStartNative` and
+`onResumeNative` block in `android_app_set_activity_state`;
+`onWindowFocusChangedNative` does not. Dropping only the blocking pair froze
+0/15, only the non-blocking call 0/15, neither 13/15, so waiting on the
+acknowledgement is not what freezes. Skipping either of the two halves
+(surface, lifecycle) also took it from 13/15 to 0/15 (p = 1.75e-06), with a
+blank window that the present-count verdict scores healthy.
+
 **Ruled out, and not to be re-run:** every single-group AGDK skip (state-only,
 focus-only, lifecycle-only, surface-only) is blank; the blocking-acknowledgement
-account is refuted at 0/15 against 0/15 (`native/game_activity.cpp`);
+account is refuted at 0/15 against 0/15 (the lifecycle split, below);
 `CORDIAL_SKIP_AGDK=1` dies on `Can't initialize the TaskScheduler before flags
 have been loaded`, and that path never calls `nativeInitClientSettings`,
 `nativePostClientSettingsLoadedInitialization3` or
