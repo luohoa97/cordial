@@ -165,6 +165,9 @@ public:
 /// registered for the full one ran off the end of the empty one.
 std::shared_ptr<Object> make_configuration(ENV* env);
 
+/// Defined in cookies.cpp.
+void sync_cookies();
+
 /// `com.google.androidgamesdk.GameActivity`, as an object to pass as `thiz`.
 class GameActivity : public Object {
 public:
@@ -254,6 +257,16 @@ public:
         fn();
     }
 
+    /// Android copies the engine's cookies into the app's own store here.
+    /// Cordial's equivalent is saving the jar, so ask for that.
+    void syncCookiesFromEngine(ENV*) { cordial::sync_cookies(); }
+
+    /// Empty because Cordial has no upgrade key. What the engine does with one
+    /// is not known.
+    static std::shared_ptr<String> getAppUpgradeKey(ENV*, Class*) {
+        return std::make_shared<String>("");
+    }
+
     static void Register(ENV* env) {
         env->GetClass<GameActivity>("com/google/androidgamesdk/GameActivity");
         auto c = env->GetClass("com/google/androidgamesdk/GameActivity");
@@ -262,6 +275,8 @@ public:
         c->HookInstanceFunction(env, "getWindowInsets", &GameActivity::getWindowInsets);
         c->HookInstanceFunction(env, "getWaterfallInsets", &GameActivity::getWaterfallInsets);
         c->HookInstanceFunction(env, "bootstrapTheApp", &GameActivity::bootstrapTheApp);
+        c->HookInstanceFunction(env, "syncCookiesFromEngine", &GameActivity::syncCookiesFromEngine);
+        c->Hook(env, "getAppUpgradeKey", &GameActivity::getAppUpgradeKey);
     }
 };
 
