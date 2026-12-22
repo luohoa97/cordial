@@ -1,37 +1,20 @@
 //! `--headless`: run the client inside a nested compositor of its own, so a
 //! test run never appears on the developer's screen or takes their focus.
 //!
-//! This exists because agents testing Cordial were opening windows on the
-//! machine's owner's session while they were using it. A client that steals
-//! focus mid-sentence is not a small annoyance when several runs happen an
-//! hour, and the alternative everybody reaches for first -- "just put it on
-//! another workspace" -- is not something a Wayland client may ask for.
-//!
 //! **The compositor has to be the parent process, which is why this re-execs.**
-//! A Wayland client cannot create a compositor for itself after it has
-//! connected to one, and by the time `main` has parsed its arguments GTK is
-//! already talking to whatever `WAYLAND_DISPLAY` pointed at. So the only place
-//! this can be done is before anything else happens: strip the flag, put `cage`
-//! in front, and hand the process over.
+//! A Wayland client cannot create a compositor for itself after it has connected
+//! to one, and by the time `main` has parsed its arguments GTK is already talking
+//! to `WAYLAND_DISPLAY`. So: strip the flag, put `cage` in front, and hand the
+//! process over, before anything else happens.
 //!
-//! What was measured, on 2026-08-23, before any of this was written:
+//! `cage --backend headless` works, and depends on Cordial checking the seat's
+//! capabilities before asking for a pointer, because wlroots' headless seat has
+//! none and `wl_seat.get_pointer` then kills the client.
 //!
-//! - `cage --backend headless` works. `presents` climbed 796 -> 804 over eight
-//!   seconds read through devctl, and `cordial_screenshot` returned a real
-//!   frame of the sign-in page. About 1/s is the documented idle throttle with
-//!   no input flowing, not a frame rate -- see AGENTS.md before quoting it.
-//! - It only works with `be4b551`. Before that commit Cordial asked the seat
-//!   for a pointer without checking whether it had one, and wlroots' headless
-//!   backend advertises no capabilities at all, so the compositor killed the
-//!   client on startup with `wl_seat.get_pointer called when no pointer
-//!   capability has existed`.
-//! - **Xvfb is not an alternative and no fallback to it should be written.**
-//!   Mesa reports `No DRI3 support detected - required for presentation`,
-//!   Vulkan's X11 WSI has no non-DRI3 path, and `presents` read a flat 0 twice
-//!   twenty seconds apart. That is structural, not a missing Xorg option.
-//! - `mutter --headless` is separately ruled out and has been since before
-//!   this: it dies within a second of the engine presenting and takes the
-//!   client with it. `examples/pointer_capture_probe.rs` records the control.
+//! **Xvfb is not an alternative and no fallback to it should be written**: Mesa
+//! has no DRI3 there and Vulkan's X11 WSI has no other path, so nothing is
+//! presented. `mutter --headless` dies within a second of the engine presenting
+//! and takes the client with it.
 
 use std::ffi::OsString;
 

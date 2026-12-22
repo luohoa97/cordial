@@ -163,22 +163,16 @@ unsafe extern "C" {
 
 /// bionic's pre-API-23 `FILE __sF[3]`, where `stdout` was the macro `&__sF[1]`.
 ///
-/// Roblox targets SDK 35 and reaches the standard streams through the modern
-/// `stdin`/`stdout`/`stderr` pointer variables, which resolve to the host's
-/// directly — both libcs store a `FILE*` in a variable of that name, so the
-/// indirection matches and no translation is needed. Something statically linked
-/// into libroblox.so was nonetheless compiled against the older headers and
-/// still imports `__sF`.
+/// Roblox reaches the standard streams through the modern pointer variables, but
+/// something statically linked into libroblox.so still imports `__sF`.
 ///
-/// It must at least be readable memory. As a function-pointer stub it is not:
-/// glibc walks its stream list at process exit, finds the stub address where a
-/// FILE should be, and reports "invalid stdio handle" after everything else has
-/// already succeeded.
+/// It must at least be readable memory. As a function-pointer stub, glibc finds
+/// it while walking its stream list at exit and reports "invalid stdio handle".
 ///
-/// Zeroed storage stops the crash. It does **not** make the legacy streams work
-/// — anything that actually writes through `&__sF[k]` needs each FILE*-taking
-/// function wrapped to remap the pointer onto the host's real stream, which is
-/// only worth building once something is observed using it.
+/// Zeroed storage stops the crash. It does **not** make the legacy streams work:
+/// anything that writes through `&__sF[k]` needs each FILE*-taking function
+/// wrapped to remap the pointer, which is only worth building once something is
+/// observed using it.
 static LEGACY_SF: [[u8; LEGACY_FILE_SIZE]; 3] = [[0; LEGACY_FILE_SIZE]; 3];
 
 /// The array's address and stride, for `native/legacy_stdio.cpp`.
@@ -488,27 +482,14 @@ const PROPERTIES: &[(&str, &str)] = &[
     ("ro.product.device", "linux"),
     ("ro.product.name", "cordial"),
     ("ro.hardware", "cordial"),
-    // **`ro.soc.manufacturer` is deliberately not here, and this comment is the
-    // answer to issue #12 rather than a note that nobody got round to it.**
+    // **`ro.soc.manufacturer` is deliberately not here** (issue #12).
     //
     // The engine asks for it twice a run and gets `""`, which is what an unset
-    // Android property returns -- plenty of real devices leave it unset, since
-    // it only arrived in API 31. So the empty answer is not a gap in the table;
-    // it is a value Android itself produces.
-    //
-    // The issue asked to establish what the field is used for before filling
-    // it. That was checked the way this repository checks such things first:
-    // `docs/traces/waydroid-roblox-startup.log.gz`, a capture of the same APK
-    // on real Android, does not mention `ro.soc` anywhere -- so there is no
-    // evidence the engine does anything with the answer, and none that a
-    // different one would change behaviour.
-    //
-    // Filling it in would mean choosing a SoC vendor. Cordial is not running on
-    // one, every plausible string is a lie the engine may act on, and AGENTS.md
-    // is explicit that a stub which lies is worse than one which fails. `""`
-    // fails honestly, so `""` stays. If something is ever traced to it, this is
-    // the comment to come back to and the trace is the thing that would settle
-    // it -- not a guess at a vendor name.
+    // Android property returns and what many real devices give. The waydroid
+    // capture of the same APK never mentions `ro.soc`, so nothing shows the answer
+    // matters. Cordial is not running on a SoC vendor, so any name would be a lie
+    // the engine may act on; `""` fails honestly. If something is ever traced to
+    // it, a trace should settle the value, not a guess.
     ("ro.board.platform", "cordial"),
     ("ro.debuggable", "0"),
     ("ro.secure", "1"),

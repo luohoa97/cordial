@@ -50,20 +50,11 @@ fn join_timeout() -> std::time::Duration {
 /// How long an "infinite" `ALooper_pollOnce` is actually allowed to sleep.
 ///
 /// Android's contract for a negative timeout is to block until something
-/// arrives, and Cordial honoured that literally until 2026-08-23, when two
-/// clients were caught frozen at the same time. Both sat at 0.01 cores with
-/// their engine looper thread in `epoll_wait(-1)` and their present counts
-/// nailed down -- 2198 and 2198 eight seconds apart on one, 1 and 1 on the
-/// other. One had rendered for half a minute and one had never finished a
-/// frame, which is what a lost wakeup looks like: the race does not care how
-/// far in you are. Nothing else in either process was holding a lock, and the
-/// main pump was healthily awake at 20 Hz the whole time.
-///
-/// A ceiling does not fix the race. What it does is convert its consequence
-/// from a permanently dead window into one late frame, and make the rate
-/// countable via `BLOCK_EXPIRED` instead of leaving it to be noticed by a
-/// user. 50 ms matches the cadence `pump` already runs at, so a thread parked
-/// here costs 20 wakeups a second and nothing measurable.
+/// arrives, and honouring that literally let a lost wakeup freeze a client for
+/// good: the engine's looper thread sat in `epoll_wait(-1)` with the present
+/// count fixed and no lock held anywhere. A ceiling does not fix the race; it
+/// turns a permanently dead window into one late frame, and `BLOCK_EXPIRED`
+/// makes the rate countable. 50 ms matches `pump`'s own cadence.
 const BLOCK_CEILING_MS: c_int = 50;
 
 /// Infinite waits that hit `BLOCK_CEILING_MS` with no event to report.
@@ -242,30 +233,17 @@ pub const POLL_ERROR: c_int = -4;
 /// How long a zero-timeout poll that found nothing is allowed to answer from
 /// memory before going back to the kernel. Microseconds.
 ///
-/// **This exists because the engine busy-polls and it was costing a whole
-/// core.** Roblox calls `ALooper_pollOnce(0)` in a tight loop, and answering
-/// each one with a real `epoll_wait` meant a syscall per iteration at whatever
-/// rate the kernel would sustain. Measured on a live client in Brookhaven --
-/// a deliberately light game -- one thread pegged at 99.5% of a core with
-/// every stack sample inside `epoll_wait` under `looper_poll_once`, while the
-/// GPU sat at 45% and would not even clock up past 967 MHz of its 1.50 GHz
-/// boost. The engine was starving the GPU by burning the core that feeds it.
+/// The engine calls `ALooper_pollOnce(0)` in a tight loop, which cost a whole
+/// core (`docs/analysis/startup-and-idle-cost.md`). mocktail's version returns
+/// `POLL_TIMEOUT` without looking (`stubs/libandroid_stub.cc`); Cordial cannot,
+/// because this looper carries the Wayland connection and the input descriptors,
+/// so the idea is taken and bounded: still look, just not a million times a
+/// second.
 ///
-/// mocktail sidesteps the same loop by not implementing a looper at all: its
-/// `ALooper_pollOnce` returns `POLL_TIMEOUT` immediately, no syscall, no fds
-/// (`stubs/libandroid_stub.cc`). Cordial cannot do that -- this looper carries
-/// the Wayland connection and the input descriptors, and answering "nothing
-/// happened" without looking would drop real events on the floor. So the idea
-/// is taken and bounded instead: still look, just not a million times a second.
+/// 250 microseconds is a thirtieth of a frame at 120 fps, and caps the syscalls
+/// at 4000 a second. Any poll that finds something clears the damper.
 ///
-/// 250 microseconds is a thirtieth of a frame at 120 fps, so the worst case an
-/// event can sit unnoticed is far below anything a player can perceive, while
-/// the syscall ceiling drops to 4000 a second. Any poll that actually finds
-/// something clears the damper immediately, so a burst of input is never
-/// throttled -- only an idle spin is.
-///
-/// `CORDIAL_POLL_COALESCE_US=0` turns it off, which is the control this was
-/// measured against.
+/// `CORDIAL_POLL_COALESCE_US=0` turns it off, which is the control.
 const ZERO_TIMEOUT_COALESCE_US_DEFAULT: u64 = 250;
 
 /// Empty zero-timeout polls in a row before the loop is treated as idle.
@@ -276,32 +254,15 @@ const IDLE_SPIN_THRESHOLD: u64 = 64;
 
 /// Do not touch the poll loop until the engine has drawn this many frames.
 ///
-/// The startup freeze (docs/analysis/log-startup.md §0) is a race, and the backoff below puts a
-/// 250µs sleep into a loop the engine runs millions of times a second while
-/// that race is being decided. Twenty-five launches with the backoff on froze
-/// nine times; twenty-five with `CORDIAL_POLL_COALESCE_US=0` froze three.
-/// Fisher's exact test puts that at p=0.10, the two arms ran one after the
-/// other rather than interleaved, and **the freeze then went on happening with
-/// this gate in place** -- six of eleven launches, on a build where a frozen
-/// client never presents enough frames for the sleep to run at all. So the
-/// backoff is very probably not the cause and that comparison was noise.
+/// The startup freeze (`docs/analysis/log-startup.md` §0) is a race, and the
+/// backoff below puts a 250µs sleep into a loop the engine runs millions of
+/// times a second while it is being decided. The backoff is very probably not
+/// the cause, because the freeze went on happening with this gate in place. The
+/// gate stays anyway: it costs one atomic load per poll, and **the core the
+/// backoff saves is burned during play while the race happens during startup**,
+/// so there is no reason for the two to touch.
 ///
-/// The gate stays anyway, because it costs one atomic load per poll and buys
-/// the one thing worth having: **the core this saves is burned during play, and
-/// the race happens during startup**, so there is no reason for the two to
-/// touch. Below this many frames the poll loop behaves exactly as it did before
-/// the backoff existed.
-///
-/// What the backoff does once it is allowed to engage, measured in one session
-/// against `CORDIAL_POLL_COALESCE_US=0` as the control:
-///
-/// ```text
-/// gated (default)   3,261 polls/s   1.2% on that thread    9.0% process
-/// backoff off   9,670,516 polls/s  99.7% on that thread  108.7% process
-/// ```
-///
-/// with median frame rates of 240 and 237. A whole core, and the frames are the
-/// same. `cordial_loopers` is where those poll rates come from.
+/// `cordial_loopers` is where the poll rates come from.
 const BACKOFF_AFTER_PRESENTS: u64 = 120;
 
 #[repr(C)]
@@ -391,21 +352,12 @@ pub static STARTUP_RECOVERY: OnceLock<Box<dyn Fn() -> Result<(), String> + Send 
 /// `CORDIAL_STARTUP_RETRY=1`: re-drive the app bridge when the engine stops
 /// during startup. **Off, and it must stay off.**
 ///
-/// This is a recorded experiment, not a setting, in the same sense as
-/// `CORDIAL_LOOPER_BLOCK`. The reasoning was sound: a healthy run starts the
-/// Lua app twice and a frozen one once, so ask the platform's own entry point
-/// for the second start. What happens is that `nativeAppBridgeStartLuaAppDM`
-/// **never returns** -- observed on the first frozen client it was tried
-/// against, with the announcement flushed and no completion line after it -- so
-/// the pump thread joins the engine in being stuck and the window stops
-/// responding at all, which is strictly worse than the freeze.
-///
-/// That failure is worth more than the fix would have been. **A call that
-/// blocks means the wedged thread is holding something the app bridge needs**,
-/// so the freeze is a lock and not a lost message, and the next person should
-/// be looking for what the engine's app thread still holds while it sits in
-/// `ALooper_pollOnce`. Left in, off, so that reasoning is reproducible in one
-/// environment variable rather than rediscovered.
+/// A recorded experiment, not a setting, like `CORDIAL_LOOPER_BLOCK`:
+/// `nativeAppBridgeStartLuaAppDM` **never returns** on a frozen client, so the
+/// pump thread joins the engine in being stuck and the window stops responding,
+/// which is strictly worse than the freeze. That a call blocks means the wedged
+/// thread holds something the app bridge needs, so the freeze is a lock and not
+/// a lost message (`docs/analysis/log-startup.md`).
 fn startup_retry_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| matches!(std::env::var("CORDIAL_STARTUP_RETRY").as_deref(), Ok("1") | Ok("on")))
@@ -584,26 +536,6 @@ pub fn prepare_for_current_thread() -> bool {
     Looper::prepare().is_some()
 }
 
-/// Pump this thread's looper, as Android's UI thread does.
-///
-/// AGDK registers its command and input pipes on the looper belonging to the
-/// thread that called `initializeNativeCode`, and expects that thread to keep
-/// polling. Sleeping instead means the engine's own messages — including the one
-/// that says the window is ready — are queued and never delivered, so it sits
-/// with a surface it has not been told about and never draws.
-///
-/// `game_activity_handle`, when set, is also where host input joins this same
-/// loop: every ~50ms iteration — the bounded timeout below — is a chance to
-/// drain whatever mouse/keyboard events queued up on the active display
-/// backend and deliver them through
-/// `onTouchEventNative`/`onKeyDownNative`/`onKeyUpNative`, via
-/// `android::pump_input_events`, which dispatches to whichever of `window`
-/// (X11) or `wayland` is live — see `android::backend`. That function is
-/// non-blocking by construction (see its own doc comment), so folding it into
-/// this loop does not change this function's own timing behaviour — it is
-/// still bounded by the same 50ms `epoll_wait` timeout either way. `None` (no
-/// handle) is the case for callers that never bring AGDK up at all, e.g. the
-/// app-bridge-only path driven by `CORDIAL_SKIP_AGDK`.
 /// Set from the `SIGTERM`/`SIGINT` handler. The only thing a signal handler is
 /// allowed to touch here, and the only thing it needs to: the pump notices
 /// within one 50ms iteration and takes the same way out as a closed window.
@@ -703,6 +635,18 @@ fn no_close_exit() -> bool {
     *ON.get_or_init(|| std::env::var_os("CORDIAL_NO_CLOSE_EXIT").is_some())
 }
 
+/// Pump this thread's looper, as Android's UI thread does.
+///
+/// AGDK registers its command and input pipes on the looper belonging to the
+/// thread that called `initializeNativeCode`, and expects that thread to keep
+/// polling. Sleeping instead means the engine's own messages, including the one
+/// that says the window is ready, are never delivered and it never draws.
+///
+/// `game_activity_handle`, when set, is also where host input joins this loop:
+/// each iteration drains the active display backend through
+/// `android::pump_input_events`, which never blocks, so the loop's timing is
+/// unchanged. `None` is for callers that never bring AGDK up, such as the
+/// app-bridge-only path driven by `CORDIAL_SKIP_AGDK`.
 pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
     install_signal_handlers();
     // `--run 0` means no deadline at all: run until the window is closed or a
@@ -854,32 +798,21 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                     "visible-off" => visible_override = Some(false),
                     "visible-on" => visible_override = Some(true),
                     "visible-real" => visible_override = None,
-                    // `redraw` sends one `onSurfaceRedrawNeededNative`, which
-                    // nothing else in this process ever sends at cold start.
+                    // `redraw` sends one `onSurfaceRedrawNeededNative`, which nothing else
+                    // in this process sends at cold start: every other call site reacts to
+                    // something later (an Expose, a resize, a text edit, a paste).
+                    // mocktail's attested bring-up ends with this call before the engine
+                    // reaches steady rendering (`src/legacy/legacy_runtime.cc:31121`,
+                    // Apache-2.0, read there and not copied).
                     //
-                    // Every other call site for it is a reaction to something
-                    // that only happens later -- an X11 Expose, a resize, a
-                    // text edit, a clipboard paste (`input::deliver_surface_redraw`
-                    // and its callers). A client that is launched and left alone
-                    // therefore never sends one at all, and mocktail's attested
-                    // bring-up ends with exactly this call before the engine
-                    // reaches steady rendering
-                    // (`src/legacy/legacy_runtime.cc:31121`, Apache-2.0, read
-                    // there and not copied).
+                    // The frozen shape it is aimed at: presents stop at exactly 1 while the
+                    // engine spins on its own command pipe, as if it drew one frame and never
+                    // got permission to draw the second.
                     //
-                    // What makes that worth an arm rather than a guess is the
-                    // shape of a frozen run measured on 2026-08-27: presents
-                    // stop at exactly 1 while the engine spins at 103% CPU on
-                    // its own command pipe, nine events delivered and no tenth.
-                    // "Drew the first frame and never got permission to draw
-                    // the second" is what that looks like from outside, and
-                    // this is the call that would grant it.
-                    //
-                    // As a script action rather than a switch because the
-                    // timing is the experiment -- too early and the engine has
-                    // not built its renderer, too late and it has already
-                    // wedged. `CORDIAL_SCRIPT=2:redraw` and `0.5:redraw` are
-                    // different arms, and both are one launch each.
+                    // A script action rather than a switch because the timing is the
+                    // experiment: too early and the engine has no renderer, too late and it
+                    // has wedged. `CORDIAL_SCRIPT=2:redraw` and `0.5:redraw` are different
+                    // arms.
                     "redraw" => redraw_requested = true,
                     "focus-off" => focus_override = Some(false),
                     "focus-on" => focus_override = Some(true),
@@ -1041,12 +974,9 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                 super::input::pass_mouse_move(x, y);
             }
             if motion_ping {
-                // Fixed position -- see `ping-on`'s own comment. Deliberately
-                // not `pass_mouse_move_delta(x, y, 0.0, 0.0)`, which would ALSO
-                // move `MOUSE_LAST`'s idea of where the pointer sits away from
-                // wherever the real pointer last was, and desync the very next
-                // real move's delta. Calling `pass_mouse_move` with the same
-                // position keeps `MOUSE_LAST` honestly at that position too.
+                // Fixed position; see `ping-on`'s own comment. `pass_mouse_move` and
+                // not `pass_mouse_move_delta`, so that the last position Cordial
+                // remembers is the one the engine was just told.
                 if game_activity_handle.is_some() {
                     super::input::pass_mouse_move(640.0, 360.0);
                 }
@@ -1066,32 +996,18 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
         }
         // **A present count in the log, every thirty seconds, always.**
         //
-        // The stall detector below catches presents stopping *dead*. It does
-        // not catch the case that actually cost an hour on 2026-09-06: a user
-        // reported a session freezing, and the log of that session was
-        // indistinguishable from one where somebody had left the client sitting
-        // in a menu. Both are two minutes of nothing but the cookie timer. The
-        // stall detector had not fired, which was the single most useful fact
-        // available about that run -- and it was only knowable by grepping for
-        // the absence of a line, which is not a thing anyone thinks to do.
+        // The stall detector below catches presents stopping *dead*. Without this,
+        // a log of a client that froze some other way is indistinguishable from
+        // one left sitting in a menu, and by the time anybody reads a report the
+        // live `cordial_info` count is gone.
         //
-        // `cordial_info`'s present count is the reading AGENTS.md calls the
-        // best test for a wedged client, and it was reachable only over the
-        // development control socket, live, while the client was up. By the
-        // time anybody looks at a report the run is over. So it goes in the
-        // log, where a report can carry it.
+        // The numbers to read it by: about 1800 in thirty seconds is a client
+        // drawing at 60/s with input; about 30 is the engine's idle throttle,
+        // which holds exactly 1.0/s and is *healthy*; 0 is stopped. The line names
+        // the rate because reading the middle one as a freeze is easy.
         //
-        // The three states it separates, and the numbers to read it by: about
-        // 1800 in thirty seconds is a client drawing at 60/s with input;
-        // about 30 is the engine's idle throttle, which holds exactly 1.0/s and
-        // is *healthy*; 0 is stopped. Reading the middle one as a freeze has
-        // already wasted a day here, which is why the line names the rate
-        // rather than leaving it to be divided out.
-        //
-        // Unconditional, for the same reason the stall detector is: the whole
-        // difficulty is that this happens when nobody was measuring. Two lines
-        // a minute, against the four a minute the battery reporter already
-        // writes.
+        // Unconditional for the same reason the stall detector is: this happens
+        // when nobody was measuring. Two lines a minute.
         if heartbeat_at.elapsed() >= std::time::Duration::from_secs(30) {
             let now = super::glcount::QUEUE_PRESENT.load(Ordering::Relaxed);
             let secs = heartbeat_at.elapsed().as_secs_f64();
@@ -1122,26 +1038,18 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             }
             // **Ask the app bridge to start the Lua app again.**
             //
-            // The startup freeze (docs/analysis/log-startup.md §0) leaves the engine's own
-            // thread parked in `ALooper_pollOnce` with nothing to do, having
-            // logged `Lua app running status has been updated to true` and
-            // stopped. A healthy run starts the Lua app *twice* -- the second
-            // time after the experience coordinator is destructed -- and a
-            // frozen one only once; that is 25 for 25 across two surveys, and
-            // it is visible from outside as `app ready: PlatformAccountRouter`
-            // appearing once instead of twice. So the missing step is the
-            // second `initializeLuaAppWithLoggedInUser`, and the platform's own
-            // way of asking for it is `nativeAppBridgeStartLuaAppDM`, which
-            // Cordial already calls once during bring-up.
+            // The startup freeze (`docs/analysis/log-startup.md` §0) leaves the
+            // engine's own thread parked in `ALooper_pollOnce` having logged `Lua app
+            // running status has been updated to true`. A healthy run starts the Lua
+            // app *twice* and a frozen one once, seen from outside as `app ready:
+            // PlatformAccountRouter` appearing once. So the missing step is the second
+            // `initializeLuaAppWithLoggedInUser`, requested the platform's own way,
+            // with `nativeAppBridgeStartLuaAppDM`.
             //
-            // **This is a recovery, not a cause.** Nothing here knows why the
-            // engine did not do it itself; Cordial's own behaviour is
-            // byte-identical between a frozen run and a healthy one, checked
-            // line by line across fifty logs. It is written as a retry of a
-            // call this process already makes, gated so tightly that no client
-            // which ever drew a frame properly can reach it, and it says so in
-            // the log when it fires -- so a run that needed it is never
-            // mistaken for one that did not.
+            // **This is a recovery, not a cause.** Nothing here knows why the engine
+            // did not do it itself. It is gated so tightly that no client which ever
+            // drew a frame properly can reach it, and it says so in the log when it
+            // fires, so a run that needed it is never mistaken for one that did not.
             // Cached: this is evaluated on every pump iteration, millions a
             // second, and an uncached `var_os` is a scan of the environment
             // under its lock each time.
@@ -1279,31 +1187,18 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                 }
             }
             // Tell the engine when the user has switched away, and when they
-            // have come back.
+            // have come back. Without this Roblox believes it is always
+            // focused and renders at full rate behind whatever the user
+            // switched to.
             //
-            // `onWindowFocusChangedNative` used to reach the engine exactly
-            // twice: `true` inline in `cordial_game_activity_start`, and
-            // `false` from `teardown` below. Nothing in between, so Roblox
-            // spent the whole session believing it was the focused window and
-            // kept simulating and rendering at full rate behind whatever the
-            // user had switched to -- the "takes away your resources from your
-            // other programs when you are unfocused" report.
-            //
-            // Only on a genuine transition. `window_focus` crosses into the
-            // engine through JNI and Android itself only sends this on a
-            // change; driving it every tick would be a call the engine has
-            // never seen at that rate, which is the shape of change this
-            // codebase's history says to avoid making casually.
-            //
+            // Only on a genuine transition: `window_focus` crosses into the
+            // engine through JNI and Android only sends this on a change.
             // `None` from the backend means "not known" and leaves the last
-            // reported state alone -- see `backend_focused`.
-            // `CORDIAL_SCRIPT=...,60:focus-off,120:focus-on` overrides what
-            // the backend reports, so the two states can be measured against
-            // each other inside one run without going near the compositor --
-            // AGENTS.md forbids synthesising input at one, and alt-tabbing by
-            // hand mid-measurement is not a control. It overrides the *report*
-            // and nothing else, so what the engine is told is the same call it
-            // would get from a real switch away.
+            // reported state alone; see `backend_focused`.
+            //
+            // `CORDIAL_SCRIPT=...,60:focus-off,120:focus-on` overrides the
+            // *report* and nothing else, so both states can be compared inside
+            // one run without synthesising input at the compositor.
             if redraw_requested {
                 redraw_requested = false;
                 super::input::deliver_surface_redraw(handle);
@@ -1341,12 +1236,9 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             // throttled mid-play unless something keeps sending that call.
             //
             // Gated, because the background is precisely where the engine's
-            // own throttle is wanted. Without a gate this defeats it
-            // unconditionally, so a key still held at the moment the user
-            // switched away kept the engine at full rate behind them for as
-            // long as it stayed held -- and `wl_keyboard.leave` delivers no
-            // key-up, so a key held across a focus change stays held in
-            // `KEYS_HELD` for the rest of the run.
+            // throttle is wanted, and `wl_keyboard.leave` delivers no key-up,
+            // so a key held across a focus change stays in `KEYS_HELD` for the
+            // rest of the run.
             //
             // What counts as "the background" is the user's to choose and
             // defaults to "not visible" rather than "not focused"; see
@@ -1445,21 +1337,16 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
 
     drop(freeze_watch);
 
-    // Clean teardown, however the run ended — the timer expiring, the window
-    // closing, or a terminating signal. The three converge here on purpose:
-    // there is one shutdown sequence and three ways to reach it, rather than a
-    // tidy path for the timer and an abrupt one for everything a person
-    // actually does. Cordial previously just fell through
-    // to `main`'s `_exit(0)` here, which is indistinguishable from the
-    // process being killed mid-frame as far as the engine is concerned — it
-    // never got a chance to flush the flag cache and telemetry it writes to
-    // disk on the way through this chain.
+    // Clean teardown, however the run ended: the timer expiring, the window
+    // closing, or a terminating signal. One shutdown sequence for all three,
+    // because falling straight through to `_exit(0)` gives the engine no
+    // chance to flush the flag cache and telemetry it writes on the way down.
     //
-    // The last cookie flush goes *before* that descent, not after: the jar
-    // lives in the engine, and after `terminateNativeCode` there is nothing
-    // left to read it out of. Unconditional rather than dirty-gated, because
-    // the engine only notifies on `Set-Cookie` and a session that was restored
-    // at startup and never changed would otherwise not be written back.
+    // The last cookie flush goes *before* that descent: the jar lives in the
+    // engine, and after `terminateNativeCode` there is nothing left to read it
+    // out of. Unconditional rather than dirty-gated, because the engine only
+    // notifies on `Set-Cookie` and a restored, unchanged session would
+    // otherwise not be written back.
     INPUT_PUMP_WAITING.store(false, Ordering::Release);
     INPUT_PUMP_WAKE_FD.store(-1, Ordering::Release);
     crate::cookies::flush("teardown");
@@ -1495,23 +1382,20 @@ pub fn wake_input_pump_if_pending() {
 /// How long [`pump`]'s main looper may sleep in `epoll_wait` before checking the
 /// display backend again.
 ///
-/// On Wayland, `wl_display` is shared with Mesa's Vulkan/EGL WSI on the render
-/// thread (`vkQueuePresentKHR` / `eglSwapBuffers`). When WSI calls
-/// `wl_display_read_events`, any pointer/keyboard packets that arrived alongside
-/// its frame events are moved out of the kernel socket into `libwayland`'s
-/// userspace queue where `epoll_wait` cannot see them:
-/// - If events are already waiting in userspace right before sleeping, return
-///   `0` so they dispatch immediately.
+/// On Wayland, `wl_display` is shared with Mesa's WSI on the render thread. When
+/// WSI calls `wl_display_read_events`, pointer and keyboard packets that arrived
+/// with its frame events move from the kernel socket into `libwayland`'s
+/// userspace queue, where `epoll_wait` cannot see them:
+/// - If events are already waiting in userspace, return `0` so they dispatch
+///   immediately.
 /// - On Wayland, while focused and within [`PUMP_ACTIVE_WINDOW`] of the last
-///   mouse move or key, cap the sleep at 8 ms (under half a 60 Hz frame) instead
-///   of 50 ms, so a socket read that [`wake_input_pump_if_pending`] does not
-///   cover (EGL's `eglSwapBuffers`, for one) cannot freeze cursor or camera
-///   motion for more than a frame. Input arriving at that rate wakes the pump
-///   anyway, so the shorter ceiling adds wakeups only in the gap after it stops.
+///   mouse move or key, cap the sleep at 8 ms (under half a 60 Hz frame), so a
+///   socket read that [`wake_input_pump_if_pending`] does not cover (EGL's
+///   `eglSwapBuffers`, for one) cannot freeze cursor or camera motion for more
+///   than a frame.
 /// - Everywhere else keep 50 ms. X11 never reports focus, so "focused" cannot be
 ///   told from "in the background" there, and it has no userspace queue for
-///   another thread to fill. An idle Wayland client also stays at 50 ms, which
-///   is what it did before this check existed.
+///   another thread to fill.
 fn pump_poll_timeout_ms(
     watching: bool,
     has_pending_display_events: bool,
@@ -1573,24 +1457,20 @@ fn teardown(handle: i64) {
     }
 
     // **A watchdog, because the engine's own teardown can wait for ever.**
-    // Issue #52: one launch in seven on X11 never exited, and SIGTERM did
-    // nothing -- the main thread was parked in `pthread_cond_wait` inside the
-    // engine's lifecycle callback, called from here, on a condition nothing
-    // was going to signal (that session had presented a single frame). The
-    // signal handler only asks this loop to stop, and this loop was already
-    // stopped, so nothing short of SIGKILL ended it.
+    // Issue #52: on X11 the main thread was parked in `pthread_cond_wait`
+    // inside the engine's lifecycle callback, on a condition nothing was going
+    // to signal, and the signal handler only asks this loop to stop, so only
+    // SIGKILL ended it.
     //
     // Nothing is lost by cutting it short: the cookie jar was written just
-    // before this call, and the profile lock and every descriptor are the
-    // kernel's to release. The watchdog is a separate thread because the
-    // stuck one cannot time itself out, and it stands down as soon as the
-    // sequence returns, so an ordinary exit is untouched.
+    // before this call, and the profile lock and descriptors are the kernel's
+    // to release. The watchdog is a separate thread because the stuck one
+    // cannot time itself out, and it stands down as soon as the sequence
+    // returns.
     //
-    // **It exits with `TEARDOWN_TIMEOUT_EXIT`, not zero.** The first version
-    // called `_exit(0)`, so a client that had to be cut off reported the same
-    // success as one that shut down, and a launcher, a script or a bug report
-    // could not tell them apart. Nothing else here returns 124, so the exit
-    // status alone now says the sequence did not finish.
+    // **It exits with `TEARDOWN_TIMEOUT_EXIT`, not zero**, so that a launcher,
+    // a script or a bug report can tell a cut-off client from one that shut
+    // down. Nothing else here returns 124.
     let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     {
         let finished = finished.clone();
@@ -1929,22 +1809,14 @@ extern "C" fn looper_poll_once(
     let effective_timeout = if requested_block && !block_forever() { BLOCK_CEILING_MS } else { timeout_millis };
 
     // **The idle backoff.** Only the zero-timeout case, which is the one the
-    // engine spins on; a blocking or finite-timeout poll is untouched.
+    // engine spins on.
     //
-    // The first attempt at this made each call cheaper -- answering from a
-    // remembered timestamp instead of the kernel -- and that fixed nothing,
-    // which is the measurement worth keeping. The thread stayed pegged at
-    // 99.8% and simply moved from `epoll_wait` to the `clock_gettime` the
-    // damper itself was doing. **The cost per call was never the problem: the
-    // problem is that the loop has no blocking point and free-runs.** Making
-    // the body cheaper only lets it spin faster.
-    //
-    // So once the poll has come back empty enough times in a row to be
-    // obviously idle, sleep briefly before looking again. That caps the loop
-    // at a few thousand iterations a second instead of millions, which is what
-    // actually gives the core back. Any poll that finds something, and any
-    // wake, resets the streak to zero, so a burst of real events is never
-    // slowed -- only an idle spin is.
+    // Making each call cheaper does not help: answering from a remembered
+    // timestamp only moved the pegged thread from `epoll_wait` to
+    // `clock_gettime`. **The loop has no blocking point and free-runs.** So
+    // once the poll has come back empty enough times in a row, sleep briefly
+    // before looking again. Any poll that finds something, and any wake,
+    // resets the streak, so a burst of real events is never slowed.
     let backoff_ns = zero_timeout_coalesce_ns();
     if timeout_millis == 0
         && backoff_ns > 0

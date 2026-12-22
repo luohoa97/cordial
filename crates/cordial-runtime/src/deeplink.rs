@@ -1,108 +1,41 @@
-//! `roblox-player://` and `roblox://` — a URL from a browser click, into the
+//! `roblox-player://` and `roblox://`: a URL from a browser click, into the
 //! engine.
 //!
-//! The shell registers Cordial as the handler for those two schemes and hands
-//! the client whatever the browser passed, as `cordial-run --join-url <url>`.
-//! Everything after that argument is here.
+//! The shell registers Cordial as the handler for both schemes and hands the
+//! client whatever the browser passed, as `cordial-run --join-url <url>`.
 //!
-//! **What the engine asks for: nothing.** This was the first question, because
-//! a protocol handler that accepts a click and drops it is worse than none at
-//! all. The engine never asks for an `Intent`, a `Uri` or a URL — Roblox's own
-//! Java receives it on Android, and the URL crosses into `libroblox.so` only
-//! because Java *calls inward*. Cordial is the Java side here, so those inward
-//! calls are the interface. `docs/analysis/deep-links.md` records how that was
-//! established; `native/deeplink.cpp` holds the calls themselves.
+//! **The engine never asks for a URL.** On Android Roblox's own Java receives it
+//! and calls inward, and Cordial is the Java side here, so those calls are the
+//! interface (`native/deeplink.cpp`; how that was established and everything
+//! measured is in `docs/analysis/deep-links.md`). Publishing `{"url": …}` on
+//! `Linking.detectURL` makes the app shell answer with a `Game.launch`;
+//! `CORDIAL_DEEPLINK_NO_PUBLISH=1` is the control.
 //!
-//! **What works, measured.** Publishing `{"url": …}` on the engine's own
-//! `Linking.detectURL` message makes the app shell answer with a `Game.launch`
-//! naming the place from the link:
+//! **The engine takes `roblox://` and `robloxmobile://` only**
+//! (`FStringGameLaunchLinkURL`), and roblox.com's desktop play button emits
+//! `roblox-player:`, so [`translate`] rewrites it
+//! (`CORDIAL_DEEPLINK_NO_TRANSLATE=1` is the control). When it refuses, Cordial
+//! says which parameter stopped it and warns that the link will not reach an
+//! experience.
 //!
-//! ```text
-//! [deeplink] (cold start) published Linking.detectURL
-//! [deeplink] (app ready) Game.launch is:
-//!     Some("{\"placeId\":1818,\"referralPage\":\"DeepLink\",\"joinAttemptId\":…}")
-//! ```
+//! The desktop link's `gameinfo`, a one-time authentication ticket, is not
+//! carried by default ([`carry_ticket`]). Whether this engine would redeem one is
+//! unverified, not impossible, and it is a live credential.
 //!
-//! Twice, on two consecutive runs, with `roblox://experiences/start?placeId=1818`.
-//! The control is `CORDIAL_DEEPLINK_NO_PUBLISH=1`: same link, same launch,
-//! publish suppressed, and `Game.launch` stays empty with
-//! `isColdStartDeeplinkToGame()` false at both sampling points.
+//! **Not verified here: an actual join.** `Game.launch` is the engine asking to
+//! launch an experience; every run behind this ended signed out.
 //!
-//! **What the engine will not take, also measured.** A `roblox-player://` link
-//! produces no `Game.launch` at all. The engine's own pattern for a game link —
-//! `FStringGameLaunchLinkURL`, a client setting — admits `roblox://` and
-//! `robloxmobile://` and nothing else. That is the scheme roblox.com's desktop
-//! play button emits, and Cordial is the registered handler for it, so a click
-//! on the web site arrives in a format this engine cannot read.
-//!
-//! **So it is translated.** [`translate`] takes the desktop launcher's format
-//! apart — a version, then `+`-separated `key:value` pairs — percent-decodes its
-//! `placelauncherurl`, and carries the `placeId` out of that launcher query into
-//! `roblox://experiences/start?placeId=<id>`, which is the exact string measured
-//! to work. `CORDIAL_DEEPLINK_NO_TRANSLATE=1` is the control. A launcher query
-//! that names a *particular server* (a private server's codes, a job id) has
-//! that server carried too, under the engine's own parameter names; one that
-//! cannot be carried safely is refused rather than flattened into a join
-//! somewhere else. The desktop link's `gameinfo`, a one-time authentication
-//! ticket, is not carried by default.
-//!
-//! **This used to say the Android client "has no use for" that ticket, and
-//! that was asserted without a citation.** It is what makes browser launches
-//! sign you in on Windows -- Bloxstrap hands the desktop client a `gameinfo`
-//! and the client redeems it -- so whether Cordial can do the same is a fair
-//! question and the answer here was a guess.
-//!
-//! What is actually known, and it is less than the old sentence claimed:
-//!
-//! - This build's `libroblox.so` contains `AuthTicket`, `redeem`, `ticket=`
-//!   and `/v1/authentication-ticket`. The Android client is not innocent of
-//!   ticket machinery.
-//! - **That proves the strings exist and nothing else.** The endpoint is also
-//!   the one that *issues* a ticket, which is what the mobile client's own
-//!   quick sign-in needs, so finding it says nothing about whether a *desktop*
-//!   ticket arriving in a deeplink would be redeemed. AGENTS.md's first rule
-//!   is about exactly this inference, and nine consecutive conclusions drawn
-//!   from this binary have been wrong.
-//! - Sober faces the same question, runs the same Android client, and does not
-//!   do it: its sign-in paths are a password, Quick Sign-in by device code,
-//!   and a browser-login window (their issues #1243, #1434, #1619). No ticket
-//!   redemption appears anywhere in their tracker.
-//!
-//! So the honest state is *unverified*, not *impossible*. The experiment that
-//! would settle it: carry `gameinfo` through the translation, click a play
-//! button on roblox.com while signed out in Cordial, and see whether the
-//! client ends up signed in. It needs an account and a real browser click,
-//! which is why it has not been run rather than why it cannot be.
-//!
-//! Until then the ticket is dropped, which is also the conservative choice: it
-//! is a live credential, and forwarding one into an engine that may ignore it
-//! buys nothing and widens where it has been.
-//!
-//! When the translation refuses, the behaviour is what it was before it existed:
-//! Cordial says which parameter stopped it and warns that the link is not going
-//! to reach an experience, rather than waiting for the silence to speak.
-//!
-//! **Not verified: an actual join.** Reaching `Game.launch` is the engine
-//! asking to launch an experience; whether it then joins one needs a signed-in
-//! account, and no account was used here. Every run above ends at
-//! `app ready: Landing`, which is where a signed-out client belongs.
-//!
-//! **The URL is hostile input.** It arrives from a browser, which got it from a
-//! page, which got it from anywhere. It is length-capped, checked for one of
-//! the two schemes Cordial claims, and restricted to printable ASCII before
-//! anything else sees it — the last of those specifically so a URL cannot carry
-//! a newline into the log and forge a line. It is never interpolated into a
-//! shell command, never used to build a filesystem path, and never used as a
-//! format string. It goes to exactly one place: a `String` argument of a JNI
+//! **The URL is hostile input.** It is length-capped, checked for one of the two
+//! schemes Cordial claims, and restricted to printable ASCII before anything
+//! else sees it (so it cannot carry a newline into the log and forge a line). It
+//! is never interpolated into a shell command, used to build a filesystem path or
+//! used as a format string. It goes to one place: a `String` argument of a JNI
 //! native.
 //!
-//! **Its contents are not printed.** A `roblox://` link is almost entirely
-//! query, and a Roblox query can carry a private-server `accessCode` or
-//! `linkCode` — a capability, not a preference. The desktop form is worse: its
-//! `gameinfo` is a live one-time authentication ticket. Cordial elides web-view
-//! URLs' queries for exactly this reason (`native/android_classes.cpp`), so this
-//! module reports the scheme, the parameter *names*, and the length, and never
-//! a value. [`JoinUrl::describe`] carries the scar of getting that wrong once.
+//! **Its contents are not printed.** A Roblox query can carry a private-server
+//! `accessCode` or `linkCode`, which is a capability, and `gameinfo` is a live
+//! ticket. Report the scheme, the parameter *names* and the length, never a value
+//! ([`JoinUrl::describe`]).
 
 use cordial_linker_sys as linker;
 
@@ -127,12 +60,8 @@ const BUS: &str = "com/roblox/universalapp/messagebus/MessageBus";
 /// getUrlKey            -> "url"
 /// ```
 ///
-/// `Linking.detectURL` is the one Cordial publishes on. Measured: with the app
-/// shell up, publishing a game link on it produced a `Game.launch` message
-/// synchronously, and the three siblings published straight afterwards produced
-/// no further one. The engine's own `isColdStartDeeplinkToGame()` goes from
-/// false to true across the same publish, and stays false when the publish is
-/// suppressed and nothing else changes.
+/// `Linking.detectURL` is the one Cordial publishes on: a game link there
+/// produces a `Game.launch`, and the three siblings produced no further one.
 const DETECT_URL: &str = "Linking.detectURL";
 
 /// `JNIExperienceProtocol.getLaunchId()` answers with this, read from a running
@@ -325,25 +254,14 @@ pub fn validate(raw: &str) -> Result<JoinUrl, String> {
 /// Lower-cased, and compared lower-cased, because the desktop launcher's own
 /// keys are not consistently cased.
 ///
-/// These are the reason [`translate`] can refuse. A private-server link, a
-/// reserved-server link and a "join this running game" link all name a place
-/// *and* one of these, so a translation that carried only the place id would
-/// produce a link that joins — into a different server from the one clicked.
-/// Refusing keeps the failure where somebody can see it, which is the same
-/// reasoning `native/opensles.cpp` applies to a stub that could lie.
+/// A link naming a place *and* one of these must not be flattened to the place,
+/// which would join a different server from the one clicked. [`translate`]
+/// carries each under the engine's own name (see [`server_key`]); a value it
+/// cannot pass on safely refuses the whole link.
 ///
-/// The desktop launcher's `request` kind is deliberately not consulted. It would
-/// have to be enumerated from names nothing here has measured, and every kind
-/// worth refusing carries one of these or no `placeId` at all, so the parameters
-/// answer the question the request kind would have.
-///
-/// **Carried, not refused, since 2026-09-25.** These used to stop the
-/// translation outright, when only the place id could be carried and doing so
-/// would have joined a different server from the one clicked. The engine's
-/// own link grammar names `accessCode`, `linkCode`, `reservedServerAccessCode`
-/// and `gameInstanceId`, so [`translate`] now carries each under that name
-/// (see [`server_key`]); a value it cannot pass on safely still refuses the
-/// whole link rather than flattening it to the place.
+/// The desktop launcher's `request` kind is deliberately not consulted: its names
+/// have not been measured, and every kind worth refusing carries one of these or
+/// no `placeId` at all.
 const SERVER_SELECTING: [&str; 5] = ["accesscode", "linkcode", "reservedserveraccesscode", "gameid", "jobid"];
 
 /// The engine's own name for a server-picking launcher parameter, as its
@@ -374,24 +292,17 @@ pub enum Translated {
     Refused(String),
 }
 
-/// `CORDIAL_DEEPLINK_CARRY_TICKET=1` — pass the browser's sign-in ticket on.
+/// `CORDIAL_DEEPLINK_CARRY_TICKET=1`: pass the browser's sign-in ticket on.
 ///
-/// **Off unless asked for, and the reason is that it moves a live credential.**
-/// A desktop launch link's `gameinfo` is a one-time authentication ticket, and
-/// it is what makes a browser launch sign you in on Windows. Whether this
-/// engine takes one is unverified -- the module comment has what is known and
-/// the experiment that would settle it -- so the default is the behaviour
-/// Cordial has always had: drop it, and let the user sign in themselves.
+/// **Off unless asked for, because it moves a live credential.** A desktop launch
+/// link's `gameinfo` is a one-time authentication ticket, and whether this engine
+/// takes one is unverified (`docs/analysis/deep-links.md` §6.2). Turning it on is
+/// choosing to hand a credential to the engine in exchange for not typing a
+/// password, which is a trade to offer and not one to make for somebody.
 ///
-/// Somebody turning it on is choosing to hand a credential to the engine in
-/// exchange for not typing a password. That is a reasonable trade to offer and
-/// not one to make for them, which is why there is a switch in Settings rather
-/// than a better default.
-///
-/// The environment gives the starting value; the shell's `settings.set`
-/// can change it afterwards ([`set_carry_ticket`], ADR-044). It is consulted
-/// each time a link is translated, so a change applies to the next link and
-/// not to one already handed to the engine.
+/// The environment gives the starting value; the shell's `settings.set` can
+/// change it afterwards ([`set_carry_ticket`], ADR-044). It is consulted each
+/// time a link is translated, so a change applies to the next link.
 pub fn carry_ticket() -> bool {
     carry_ticket_cell().load(std::sync::atomic::Ordering::Relaxed)
 }
@@ -431,39 +342,20 @@ fn ticket_shaped(ticket: &str) -> bool {
 /// Rewrite roblox.com's desktop launch link into the mobile one the engine
 /// matches, or say why not.
 ///
-/// **The problem.** roblox.com's play button emits `roblox-player:`, in a format
-/// that is not a URL query at all:
+/// The play button emits `roblox-player:`, which is not a URL query at all:
 ///
 /// ```text
 /// roblox-player:1+launchmode:play+gameinfo:<ticket>+placelauncherurl:<encoded>+launchtime:…
 /// ```
 ///
-/// and the engine's own pattern for a game link — the client setting
-/// `FStringGameLaunchLinkURL` — admits `roblox://` and `robloxmobile://` and
-/// nothing else. Measured: that link produces no `Game.launch`. Cordial is now
-/// the registered handler for the scheme, so the click had to reach the engine
-/// or stop being claimed.
+/// The `placelauncherurl` decodes to a `PlaceLauncher.ashx` request whose query
+/// names a `placeId`. That id, and any server it picks ([`SERVER_SELECTING`]),
+/// are carried into `roblox://experiences/start?placeId=<id>`, which is measured
+/// to produce a `Game.launch`. Everything else is named in the log and dropped.
 ///
-/// **What is carried, and what is not.** The `placelauncherurl` decodes to a
-/// `PlaceLauncher.ashx` request whose query names a `placeId`. That id, and
-/// any server it picks ([`SERVER_SELECTING`]), are carried into
-/// `roblox://experiences/start?placeId=<id>` — the exact shape measured to
-/// produce a `Game.launch`. Everything else in the launcher query is named in
-/// the log and dropped; nothing is guessed at.
-///
-/// **`gameinfo` is dropped unless [`carry_ticket`] says otherwise, and that is
-/// still the open question.** It is a one-time authentication ticket the
-/// desktop client redeems. This doc used to add that the Android client "has
-/// no such thing"; that was asserted without a citation and does not survive
-/// contact with the binary, which carries `AuthTicket`, `redeem`,
-/// `/v1/authentication-ticket/redeem` and `WebLoginProtocolHandleAuthTicket`.
-/// Those strings prove the names exist and nothing about whether a launch link
-/// can use one, so the default is unchanged and the claim is withdrawn rather
-/// than replaced with a better guess. It remains **not established** that a
-/// join succeeds either with the ticket or without it, because verifying a
-/// join needs a signed-in account and none was used. What is established is
-/// that the translated link reaches the engine and the app shell asks for the
-/// place; see `docs/analysis/deep-links.md`.
+/// **`gameinfo` is dropped unless [`carry_ticket`] says otherwise.** It is **not
+/// established** that a join succeeds with or without it; see
+/// `docs/analysis/deep-links.md`.
 pub fn translate(url: &JoinUrl) -> Translated {
     let Some(payload) = url.desktop_payload() else {
         return Translated::AsIs;
@@ -652,23 +544,15 @@ pub enum Outcome {
 
 /// Hand the URL to the engine.
 ///
-/// Called during bring-up rather than after the app shell settles. Publishing
-/// at cold start produces nothing immediately and a `Game.launch` by the first
-/// `APP_READY`, so the bus holds the message until there is something to act
-/// on it -- but on a profile whose sign-in is restored the shell judges it
-/// before `DID_LOG_IN` and drops it (#151), so by default the link is armed
-/// here and published once, by [`tick`], after the sign-in. Either way it is
-/// published once: a second publish produces a second `Game.launch` with a
-/// second `joinAttemptId`.
+/// Called during bring-up, after `nativeAppBridgeV2InitWithParams`, because the
+/// protocol machinery does not exist until that call has built it. By default the
+/// link is armed here and published once, by [`tick`], after sign-in: on a
+/// restored sign-in the shell judges a cold-start publish before `DID_LOG_IN` and
+/// drops it (#151). A second publish would produce a second `Game.launch`.
 ///
-/// Placed after `nativeAppBridgeV2InitWithParams` for the same reason the
-/// cookie restore is: the protocol machinery it talks to does not exist until
-/// that call has built it.
-///
-/// Everything below [`translate`] works on the translated link rather than the
-/// one that arrived, which is deliberate: a desktop link's `gameinfo` ticket
-/// then never crosses into the engine at all, and there is one link in play
-/// rather than two that could disagree about which place was clicked.
+/// Everything below [`translate`] works on the translated link, so a desktop
+/// link's ticket never crosses into the engine at all and there is one link in
+/// play.
 pub fn deliver(lib: linker::Library, url: &JoinUrl) -> Outcome {
     tracing::info!(target: "deeplink", "delivering {}", url.describe());
 
@@ -761,27 +645,16 @@ pub fn deliver(lib: linker::Library, url: &JoinUrl) -> Outcome {
         }
     }
 
-    // Neither claimed it, so it goes on the message bus, which is where the
-    // engine's own deep-link handling lives. The engine holds the pattern it
-    // matches game links against as a client setting — `FStringGameLaunchLinkURL`
-    // accepts `roblox://` and `robloxmobile://`, with or without
-    // `experiences/start?`, carrying `placeid`, `linkCode`, `accessCode`,
-    // `launchData` and the rest — so the URL is parsed inside the engine and
-    // Cordial does not have to understand it.
+    // Neither claimed it, so it goes on the message bus, where the engine's own
+    // deep-link handling lives. The engine holds the pattern it matches game links
+    // against (`FStringGameLaunchLinkURL`), so the URL is parsed inside the engine.
     //
-    // **Unless the publish is held until the app shell has signed in, which is
-    // now the default.** Published here, the link is evaluated at
-    // `APP_READY PlatformAccountRouter`, and on a profile whose sign-in is
-    // restored that is 350-450 ms *before* the restored session's `DID_LOG_IN`:
-    // the shell finds nobody signed in, drops the link with "Signing in is
-    // required before a join can proceed", and lands on Home (issue #151). So
-    // the link waits for `DID_LOG_IN` and is published then, once, by [`tick`].
-    // Publishing into a shell that is already up is the path
-    // [`publish_hybrid_game_launch`] takes and is measured to join.
-    // `CORDIAL_DEEPLINK_COLD_PUBLISH=1` restores the cold-start publish, as the
-    // control. A link carrying a sign-in `ticket` ([`carry_ticket`]) is not
-    // held: the ticket exists to sign in, so waiting for the sign-in first
-    // would make it useless.
+    // **The publish is held until the app shell has signed in.** Published at
+    // `APP_READY`, on a restored sign-in the link arrives a few hundred ms before
+    // `DID_LOG_IN` and is dropped as "Signing in is required" (#151,
+    // `docs/analysis/deep-links.md` §6.4). `CORDIAL_DEEPLINK_COLD_PUBLISH=1`
+    // restores the cold-start publish, as the control. A link carrying a sign-in
+    // `ticket` ([`carry_ticket`]) is not held: the ticket exists to sign in.
     let hold =
         std::env::var_os("CORDIAL_DEEPLINK_COLD_PUBLISH").is_none() && !url.parameter_names().contains(&"ticket");
     if hold {
@@ -1096,46 +969,29 @@ pub struct HybridLaunch<'a> {
 }
 
 /// Deliver a live `Roblox.Hybrid.Game.launchGame` interception, carrying the
-/// whole payload the page supplied rather than the bare `placeId` [`translate`]
-/// is limited to.
+/// whole payload the page supplied.
 ///
-/// **Why this does not go through [`translate`] or its `SERVER_SELECTING`
-/// refusal.** That refusal exists because a browser-clicked `roblox-player:`
-/// link only ever gave this file a bare place id to work with, so carrying a
-/// server-selecting parameter out of one *alone* would join the wrong game.
-/// This function starts from a different, richer input -- the page's own
-/// call, intercepted directly, in
-/// `crates/cordial-shell/src/webview.rs`'s `hybrid_launch_enabled` -- where
-/// nothing is lost: every field the payload carries is available here, so
-/// there is nothing left to silently drop the way the old path would have.
+/// This does not go through [`translate`]: a browser link only ever gave a bare
+/// place id, whereas the page's own call (intercepted in
+/// `crates/cordial-window/src/webview.rs`, `hybrid_launch_enabled`) hands over
+/// everything.
 ///
-/// **What is carried, and what is not, and why.** `placeId` is required, and
-/// validated exactly as strictly as [`translate`]'s own (digits only,
-/// capped at 20, matching a 64-bit id). `instanceId` — the field naming a
-/// specific running server, per the coordinator's own read of
-/// `docs/analysis/deep-links.md`'s launcher grammar — is carried as
-/// `gameInstanceId` in the built link, which is the key name that grammar
-/// documents for this. `joinAttemptId` and `joinAttemptOrigin` are carried
-/// under their own names, both already confirmed present in a real
-/// `Game.launch` payload (`docs/analysis/deep-links.md` §6.1's own capture).
-/// `browserTrackerId` is carried too, on the same "try it and measure" basis
-/// the coordinator asked for -- nothing here has confirmed the engine's own
-/// pattern names it, only that the pattern's own comment says it "admits
-/// arbitrary `\w+=value` pairs". **`requestType` and `isPlayTogetherGame`
-/// are dropped outright**: neither has any counterpart anywhere in the
-/// engine's own link grammar or in `StartGameParams`'s field list
-/// (`docs/analysis/app-bridge.md`), so there is nowhere honest to put them.
+/// `placeId` is required and validated as strictly as [`translate`]'s (digits
+/// only, capped at 20). `instanceId`, naming a running server, is carried as
+/// `gameInstanceId`; `joinAttemptId` and `joinAttemptOrigin` under their own
+/// names, both seen in a real `Game.launch` payload
+/// (`docs/analysis/deep-links.md` §6.1). `browserTrackerId` is carried on a
+/// try-and-measure basis; nothing has confirmed the engine's pattern names it.
+/// **`requestType` and `isPlayTogetherGame` are dropped**: neither has a
+/// counterpart in the engine's link grammar or in `StartGameParams`
+/// (`docs/analysis/app-bridge.md`).
 ///
-/// Every field is also dropped, individually, if [`url_value_safe`] refuses
-/// it -- reported by name either way, so a link that behaves differently
-/// from the payload that produced it always says which field explains it,
-/// the same discipline [`translate`]'s own `dropped` list already keeps.
+/// A field [`url_value_safe`] refuses is dropped individually and reported by
+/// name.
 ///
 /// **A private or reserved server's codes are carried too** (`accessCode`,
-/// `linkCode`, `reservedServerAccessCode`): all three are in the engine's own
-/// `FStringGameLaunchLinkURL` grammar (`docs/analysis/deep-links.md`), and a
-/// private-server Join from the Servers list sends `RequestPrivateGame` with
-/// them rather than `RequestGameJob`. Without them that Join did nothing. Only
+/// `linkCode`, `reservedServerAccessCode`): a private-server Join from the Servers
+/// list sends `RequestPrivateGame` with them and did nothing without them. Only
 /// their names are ever logged, never their values.
 pub fn publish_hybrid_game_launch(launch: &HybridLaunch<'_>) -> Result<(), String> {
     let place_id = launch.place_id;

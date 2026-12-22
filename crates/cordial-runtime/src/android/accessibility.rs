@@ -3,82 +3,42 @@
 //!
 //! ## What this answers, and what it does not
 //!
-//! Android apps build a semantic UI tree for TalkBack out of
-//! `android.view.accessibility.*` objects; `native/accessibility.cpp` hooks
-//! that surface the way every other class in `native/android_classes.cpp`
-//! does, and mirrors whatever Roblox's engine populates into a small
-//! registry `cordial_linker_sys::accessibility` exposes to Rust. This module
-//! is the other half: it turns that registry into `org.a11y.atspi.*` objects
-//! on the accessibility bus, which is Linux's equivalent of the Android
-//! platform machinery that would otherwise hand TalkBack the same data.
+//! `native/accessibility.cpp` implements the `android.view.accessibility.*`
+//! surface and mirrors whatever the engine puts there into a registry
+//! (`cordial_linker_sys::accessibility`). This module turns that registry into
+//! `org.a11y.atspi.*` objects on the accessibility bus.
 //!
-//! **This was written without a Roblox APK available in the environment.**
-//! Every claim about what Roblox actually calls is labelled INFERRED in
-//! `native/accessibility.cpp`'s own header comment, and nothing in *this*
-//! file changes that — it faithfully republishes whatever the mirror
-//! contains, including "nothing", which is the honest state until someone
-//! runs `--dump-classes`/`CORDIAL_JNI_TRACE=1` against a real client with
-//! `CORDIAL_ACCESSIBILITY=1` forced on. What *is* independently verified,
-//! against a live AT-SPI bus on the machine this was written on (see the
-//! accompanying report): the D-Bus method/property signatures below, the
-//! `GetState` bit-packing (`au` as `[low32, high32]`, bit N = `AtspiStateType`
-//! ordinal N), and the `AtspiRole`/`AtspiStateType` ordinals themselves, all
-//! read from `/usr/include/at-spi-2.0/atspi/atspi-constants.h` and
-//! cross-checked with `gdbus introspect`/`gdbus call` against a running GTK4
-//! application's own AT-SPI objects.
+//! **The mirror is empty on real builds**: that file records, measured four ways,
+//! that Roblox exposes no accessibility tree on Android. This module republishes
+//! whatever the mirror contains, including nothing. What *is* verified, against a
+//! live AT-SPI bus, is the D-Bus signatures below, the `GetState` bit-packing
+//! (`au` as `[low32, high32]`, bit N = `AtspiStateType` ordinal N) and the
+//! `AtspiRole`/`AtspiStateType` ordinals, read from
+//! `at-spi-2.0/atspi/atspi-constants.h` and cross-checked against a running GTK4
+//! application.
 //!
-//! ## Why a hand-rolled D-Bus bridge, not `cordial-shell`'s GTK/libadwaita
+//! ## Why a hand-rolled D-Bus bridge and not GTK's
 //!
-//! GTK4 already runs an AT-SPI bridge for its own widgets — implementing
-//! `GtkAccessible` on a widget is usually far cheaper than speaking
-//! `org.a11y.atspi` by hand, and the task this module was written for asked
-//! that trade-off be evaluated explicitly rather than assumed. It does not
-//! apply here, for a structural reason: `cordial-shell` is the *chooser and
-//! settings* window (ADR-002) and has no dependency on `cordial-runtime` in
-//! the other direction — the actual game surface Roblox renders into is a
-//! raw Wayland client in `crates/cordial-runtime/src/android/wayland.rs`
-//! (registry binding, `xdg_shell`, `wl_seat`, by hand — confirmed by reading
-//! that crate's own `Cargo.toml`, which has no GTK/libadwaita dependency at
-//! all), not a GTK widget. `wayland.rs`/`window.rs`/`input.rs` were also
-//! explicitly out of scope for this change (a live deadlock investigation is
-//! using them). Even without that constraint, bolting a `GtkAccessible`
-//! implementation onto a window that is not a GTK widget would mean
-//! either rewriting the render window in GTK — a far larger, unrelated
-//! change — or running a second, invisible GTK widget purely to host
-//! accessibility, which is the hand-rolled-D-Bus cost with extra steps and a
-//! GTK dependency `cordial-runtime` does not otherwise need. Speaking
-//! `org.a11y.atspi` directly, over `zbus` (already a workspace dependency —
-//! `cordial-plugins` uses it for portals, pinned at the same 5.18.0), costs
-//! one more crate edge and is the same mechanism GTK's own bridge uses
-//! underneath, just without the GTK widget tree on top of it.
+//! The engine's canvas is a bare `wl_surface`, not a GTK widget, so there is
+//! nothing to implement `GtkAccessible` on, short of rewriting the render window
+//! or running an invisible widget just to host it. `zbus` speaks
+//! `org.a11y.atspi` directly, which is what GTK's bridge does underneath.
 //!
 //! ## Shape of the bridge
 //!
 //! One D-Bus object per accessible node, each a real (path, interface)
-//! registration on `zbus`'s `ObjectServer` rather than one object dispatching
-//! by hand — `org.a11y.atspi.Accessible` (every node), `Component` (bounds)
-//! and `Action` (whatever `AccessibilityAction`s the node carries), plus one
-//! `Application` object at `/org/a11y/atspi/accessible/root`, which is also
-//! what gets `Embed`-ed into the desktop's own accessible tree so Cordial
-//! shows up as an application at all.
+//! registration on `zbus`'s `ObjectServer`: `org.a11y.atspi.Accessible` (every
+//! node), `Component` (bounds) and `Action`, plus one `Application` object at
+//! `/org/a11y/atspi/accessible/root`, which is `Embed`-ed into the desktop's
+//! accessible tree so Cordial shows up at all.
 //!
-//! **The tree is flat.** Real `AccessibilityNodeInfo` has no
-//! object-to-object child API (`addChild` takes a `View`/virtual-descendant
-//! id pair, not another node — see `native/accessibility.cpp`'s file
-//! comment), so there is no parent/child structure to recover from the mirror
-//! even in principle without knowing more about how Roblox's engine actually
-//! calls this surface. Every node the engine builds is exposed as a direct
-//! child of the "Cordial" application object. Orca can still read and
-//! activate a flat list; it cannot yet walk a real widget hierarchy.
+//! **The tree is flat.** `AccessibilityNodeInfo` has no object-to-object child API
+//! (see `native/accessibility.cpp`), so every node is a direct child of the
+//! "Cordial" application.
 //!
-//! **`Action::DoAction` always returns `false`.** Real Android delivers an
-//! invoked action back to the app through `AccessibilityNodeProvider
-//! .performAction`, which nothing in this codebase constructs — see the
-//! push-vs-pull discussion in `native/accessibility.cpp`'s header comment.
-//! Reporting success here would be exactly the stub-that-lies AGENTS.md rules
-//! out: the action would not actually happen, and a screen reader user
-//! pressing Enter on a button that silently does nothing is worse than one
-//! that is readable but visibly inert.
+//! **`Action::DoAction` always returns `false`.** Android delivers an invoked
+//! action through `AccessibilityNodeProvider.performAction`, which nothing here
+//! constructs, so reporting success would be a stub that lies.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -629,26 +589,15 @@ fn connect() -> Result<(Connection, ChildIds), String> {
         .at(ROOT_PATH, RootApplication { id: Mutex::new(-1) })
         .map_err(|e| format!("could not register the root Application object: {e}"))?;
 
-    // Announce presence to the desktop's own accessible tree. Real toolkits
-    // call this once at startup (confirmed by reading GTK4's registration
-    // path indirectly — every live GTK4 application probed while writing
-    // this had exactly this Application+Accessible root shape); without it
-    // Cordial's objects exist and answer correctly to a direct D-Bus call,
-    // but nothing tells Orca or `busctl --user tree
-    // org.a11y.atspi.Registry` that Cordial exists at all.
+    // Announce presence to the desktop's own accessible tree. Without it
+    // Cordial's objects answer a direct D-Bus call, but nothing tells Orca or
+    // `busctl --user tree org.a11y.atspi.Registry` that Cordial exists.
     //
-    // `Embed`'s signature is `Embed(in (so) plug, out (so) socket)` — *one*
-    // struct-typed argument, verified by `gdbus introspect` against the
-    // live registry while writing this (see the file header comment). The
-    // first attempt here sent `&(bus_name, ROOT_PATH)` directly, which
-    // zbus/zvariant encodes as *two* top-level arguments of signature `ss`
-    // — the message body a method taking `(so)` never expected — and the
-    // registry's own daemon did not reply at all rather than erroring
-    // cleanly (`NoReply: Remote peer disconnected`), confirmed live before
-    // this fix. Wrapping in an extra one-element tuple makes the struct
-    // itself the sole argument, matching `(so)`; `OwnedObjectPath` rather
-    // than a bare `&str` for the path half makes the encoded member type
-    // `o` rather than `s`, which the same introspection output requires.
+    // `Embed`'s signature is `Embed(in (so) plug, out (so) socket)`: *one*
+    // struct-typed argument. Sending `&(bus_name, ROOT_PATH)` encodes two
+    // arguments of signature `ss`, and the registry then does not reply at all
+    // (`NoReply: Remote peer disconnected`). So wrap in a one-element tuple,
+    // and use `OwnedObjectPath` so the path half is `o` rather than `s`.
     let root_path = OwnedObjectPath::try_from(ROOT_PATH).expect("a fixed valid path");
     let embed_result = conn.call_method(
         Some("org.a11y.atspi.Registry"),

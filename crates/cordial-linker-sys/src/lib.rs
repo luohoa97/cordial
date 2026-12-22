@@ -992,7 +992,7 @@ pub mod game_activity {
     /// builds this by copying `cordial_runtime::battery::Reading`'s fields
     /// across one for one — a field-for-field copy, not a translation, for the
     /// same "no logic on the wrong side of a crate wall" reason
-    /// `cordial_shell::refresh_watch`'s own `Output` type gives.
+    /// `cordial_window::refresh_watch`'s own `Output` type gives.
     ///
     /// `None` means the same thing here as it does in `battery.rs`: this
     /// machine's sysfs did not answer the question, so the field is left null
@@ -2829,7 +2829,7 @@ pub mod game_activity {
         /// enum was reindexed at some point in Roblox's history, swapping
         /// `Right` and `Center`, and this struct's comment had the pre-reindex
         /// order). Fixed alongside `gtk_xalign` in
-        /// `crates/cordial-shell/src/host_window.rs`, which is where the wrong
+        /// `crates/cordial-window/src/host_window.rs`, which is where the wrong
         /// ordinal actually reached a pixel: it drew `Right`-styled boxes
         /// centred and `Center`-styled boxes flush right.
         pub x_alignment: i32,

@@ -1,23 +1,14 @@
 //! The Version page: which Roblox build this profile runs, and which builds
-//! Cordial is keeping.
-//!
-//! ADR-033's picker. The store and the pin already existed and a pin could only
-//! be set by writing a file by hand, which is not a rollback anybody a Roblox
-//! update has just broken is going to find.
+//! Cordial is keeping (ADR-033's picker).
 //!
 //! One list, one row per build, each carrying its own actions: a tick on the one
-//! this profile uses, play to use it and launch now, and remove. It was first
-//! built as a radio group with a second "Kept builds" group repeating every
-//! version beside a Remove button, which put the same build in two places and
-//! the two things anybody does with it on different parts of the page.
+//! this profile uses, play to use it and launch now, and remove.
 //!
-//! Below the kept builds, the versions the mirror lists for x86-64 that are not
-//! kept, each with a download. That list is asked for when this page is first
-//! shown and never at startup, so a slow or absent mirror costs a row saying so
-//! and not a slow Settings window. A download goes through the same signature
-//! check as an update and into the store beside the build in use, and becomes
-//! this profile's pin -- unpinned, it would be the oldest thing in the store and
-//! pruned on the next launch.
+//! Below, the x86-64 versions the mirror lists that are not kept, each with a
+//! download. That list is asked for when this page is first shown, never at
+//! startup. A download passes the same signature check as an update, goes into
+//! the store and becomes this profile's pin: unpinned it would be the oldest
+//! entry and pruned at the next launch.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};

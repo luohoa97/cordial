@@ -1,29 +1,12 @@
 //! The chooser — ADR-002's T1 surface, painted before the plugin host is up.
 //!
-//! It has to be real `AdwPreferencesGroup`/`AdwActionRow` widgets rather than
-//! hand-drawn boxes, for the same reason the rest of this crate is libadwaita:
-//! this is the first thing anyone launching Cordial sees, and getting the
-//! chrome (row hover states, focus rings, spacing against the header bar) to
-//! merely *look* like libadwaita by hand would be more work than using it.
+//! **One entry, and it must work**: a row that looks live and does nothing is a
+//! stub returning success, so Studio (out of scope, ADR-002) has none. The
+//! `EntrySource` seam is where plugin-contributed entries will arrive over
+//! `cap:core.launcher.register`; core still resolves and launches the target.
 //!
-//! **One entry, and it works.** There used to be two, and the second — Roblox
-//! Studio — did nothing when pressed, because ADR-002 puts Studio out of scope
-//! for this runtime. A row that looks live and is not is the interface version
-//! of a stub returning success, so it is gone rather than disabled. The
-//! `EntrySource` seam below stays: it is where plugin-contributed entries will
-//! arrive over `cap:core.launcher.register` once there is a plugin host to ask,
-//! and core still resolves and launches the target itself.
-//!
-//! **One entry is a button; several are a list.** The single entry used to be
-//! drawn the same way a list of them would be — an `AdwPreferencesGroup` titled
-//! "Launch", holding one `AdwActionRow` subtitled "Start the client" with a
-//! chevron after it. Three pieces of chrome around one verb, in a window whose
-//! entire job is that verb, and the result read as a settings page rather than
-//! a launcher. GNOME's HIG has a control for the one thing a window exists to
-//! do and it is a `suggested-action` button, so that is what a lone entry
-//! becomes. The list is still what more than one produces, because at that
-//! point the user is choosing between them rather than confirming the only
-//! option, and a row per entry is how that choice is shown.
+//! A lone entry is a `suggested-action` button, as the HIG has it for the one
+//! thing a window exists to do. Several become a list, a row per entry.
 
 use libadwaita as adw;
 use libadwaita::gtk;

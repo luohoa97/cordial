@@ -1,47 +1,15 @@
 //! `libmimalloc.so`, backed by the vendored mimalloc rather than a stub.
 //!
-//! Roblox's engine narrates its own allocator choice: on real Android and on
-//! Sober it logs `[DFLog::Mimalloc] Mimalloc integration detected, settings:`
-//! followed by roughly forty `mi_option_*=value` lines. `libroblox.so` does not
-//! link mimalloc — its own undefined-symbol table has zero `mi_`-prefixed
-//! entries (`docs/analysis/undefined-symbols.tsv`) — so whatever asks for it
-//! does so as a library the engine goes looking for at runtime, the same way it
-//! goes looking for Vulkan rather than linking it. Sober answers that lookup by
-//! shipping a real `libmimalloc.so` beside its binary; this does the same thing
-//! by vendoring mimalloc into Cordial itself and registering it as a virtual
-//! library, the same pattern `android::vulkan` uses.
+//! **The engine does not need it**: mimalloc is statically linked into
+//! `libroblox.so` itself
+//! ([ADR-040](../../../../docs/adr/ADR-040-the-engine-already-runs-mimalloc.md)),
+//! and no `dlopen` or `dlsym` naming it has been observed. This is the answer to
+//! "what if the engine asks", registered as a virtual library the way
+//! `android::vulkan` is.
 //!
-//! AGENTS.md is explicit that a stub must never lie about what it can do, and
-//! that applies with extra force here: mimalloc's option getters are cheap to
-//! fake convincingly (they are just an enum-indexed table), but an engine told
-//! "mimalloc is here" that then keeps allocating through glibc via `libc.so`'s
-//! ordinary `malloc` would run — just not through the allocator it believes it
-//! configured, which is a worse failure than an honest absence because nothing
-//! points back at the mismatch. That is why this links the real allocator
-//! (`libmimalloc-sys`, vendoring upstream mimalloc's C source) rather than
-//! writing a handful of functions that only return plausible numbers.
-//!
-//! Whether the engine ever calls any of this is a separate question from
-//! whether it is provided — see the doc comment on `LIBRARY_NAME` below and
-//! the session notes this change shipped with: a direct trace of every guest
-//! `dlopen`/`dlsym` call recorded zero requests naming mimalloc, so linking it
-//! in is necessary but was not, on its own, observed to be sufficient.
-//!
-//! **Now known why, rather than merely observed: the engine never needed to
-//! ask.** [ADR-040](../../../../docs/adr/ADR-040-the-engine-already-runs-mimalloc.md)
-//! establishes, by reading `libroblox.so`'s own strings and by running it and
-//! reading its log, that mimalloc is statically linked *into the engine
-//! itself* — `[DFLog::Mimalloc] Mimalloc integration detected` prints
-//! unconditionally, roughly 1.15 s into every run, with no dependency on
-//! anything Cordial provides. `malloc`, `free` and the rest of that family are
-//! not even present in `libroblox.so`'s dynamic symbol table, as an import or
-//! an export: the engine's C++ calls them directly against its own compiled-in
-//! implementation, which is why nothing here was ever going to see a `dlopen`
-//! for this file. This module is not wrong to exist — it is a faithful answer
-//! to "what if the engine asks" — but the honest status is that there is
-//! nothing left to ask for, and `CORDIAL_ENGINE_ALLOCATOR`-shaped feature that
-//! would pick between "the engine's malloc" and "glibc" has no second option
-//! to pick.
+//! It links the real allocator (`libmimalloc-sys`) rather than a few functions
+//! returning plausible numbers, because an engine told mimalloc is there while it
+//! allocates through glibc would be a stub that lies.
 
 use std::ffi::c_void;
 

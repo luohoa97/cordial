@@ -1166,3 +1166,23 @@ question: `SurfaceController`/`RenderJob` log at startup and then go silent for
 the rest of the session on both backends, identically, so there is no
 per-frame signal to read there either. What works is the Vulkan call counter,
 or looking at the window.
+
+## The launch size is clamped to the smallest monitor
+
+Measured with a 3440x1440 monitor beside a 1920x1200 one, asking for
+5000x1300: with `smallest_monitor`'s clamp the window is 1824x1058, without it
+3440x1301, and the build before the clamp's commit gave 5000x1300 (each clamp
+reading taken twice). The default 1280x720 is unaffected. A second, tighter
+clamp after mapping was tried and dropped, since the build-time bound already
+fits every monitor.
+
+## The GLES fallback's 1 fps was Mesa's vblank wait on Xwayland
+
+The engine calls `eglSwapInterval(1)`. Timing the real `eglSwapBuffers` call, every
+swap blocked for 0.97 to 1.00 s, with or without input focus. `vblank_mode=0`
+made swaps return in under a millisecond, which puts the block in Mesa's
+DRI3/Present vblank wait. `INFERRED`: the X server was rootless Xwayland under
+Mutter, which owns no CRTC and cannot answer `GetMSC`, so `loader_dri3` paced
+swaps on a synthetic 1 Hz interval. Vulkan's WSI does not take that path and the
+same host presented at about 27 fps. `egl_swap_interval` in `android/window.rs`
+forces the interval to 0.

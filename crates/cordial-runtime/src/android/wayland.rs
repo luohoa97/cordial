@@ -1,211 +1,78 @@
 //! The native Wayland backend.
 //!
 //! [ADR-011](../../../../docs/adr/ADR-011-wayland-and-libadwaita.md) makes
-//! Wayland the target and X11 the diagnostic fallback. `window.rs` dlopens
-//! libX11 rather than linking it, so the loader and asset tests still run
-//! with no display at all; this module follows the same rule for
-//! `libwayland-client.so.0`, `libwayland-egl.so.1` and `libxkbcommon.so.0`.
+//! Wayland the target. Like `window.rs` with libX11, this module `dlopen`s
+//! `libwayland-client.so.0`, `libwayland-egl.so.1` and `libxkbcommon.so.0`, so the
+//! loader and asset tests still run with no display at all.
 //!
-//! ## One hand-written protocol table is left, and that is one too many
+//! ## Hand-written protocol tables
 //!
-//! `wl_proxy_marshal_flags` needs a `wl_interface` table to know how many
-//! arguments a request takes and of what type, and the core protocol's tables
-//! are compiled into `libwayland-client.so` and exported as data symbols —
-//! `dlsym` reaches them the same way it reaches `XOpenDisplay` in `window.rs`.
+//! `wl_proxy_marshal_flags` needs a `wl_interface` table for each request. The
+//! core protocol's are exported by `libwayland-client.so`; `xdg_shell` is not
+//! needed, because GTK owns the toplevel. The rest (text input, pointer
+//! constraints, relative pointer, viewporter) are written out in `protocol`,
+//! because GTK exports no tables to borrow and generating them would add a
+//! build-time dependency on `wayland-protocols`.
 //!
-//! This module used to hand-write two protocols that nothing exports, because no
-//! `wayland-protocols` XML was available to generate from. `xdg_shell` is now
-//! gone: GTK owns the `xdg_toplevel`, and the subsurface role this module uses
-//! instead is core protocol. `text-input-unstable-v3` is still hand-written,
-//! and is the one interface, in `protocol`, whose event count is this module's assertion
-//! rather than the library's — see the note on its live bug further down, and
-//! notice that the failure mode it shows is precisely the failure mode a
-//! hand-written table has.
-//!
-//! **Do not add another.** A signature that is wrong by one argument makes
-//! `wl_proxy_marshal_flags` read the wrong number or type of variadic
-//! arguments and corrupts the wire, and this module's comments record a crash of
-//! exactly that family. If a further protocol is genuinely needed
-//! here, generate it — or take it from GTK, which is in the process now.
-//!
-//! **Two more were added anyway, and this paragraph is the justification owed
-//! for it.** `pointer-constraints-unstable-v1` and
-//! `relative-pointer-unstable-v1` are what a locked pointer is made of, and
-//! neither of the two escapes above was open. Taking them from GTK does not
-//! work: `nm -D` on this host's `libgtk-4.so.1` exports no
-//! `zwp_pointer_constraints_v1_interface`, and `strings` finds neither
-//! interface name anywhere in the library, so GDK4 does not speak either
-//! protocol and has no table to borrow. Generating them needs
-//! `wayland-protocols`' XML, and this host has no `/usr/share/wayland-protocols`
-//! at all — a build-time dependency on a package the developer does not have
-//! installed is a worse trade than four small tables.
-//!
-//! So the mitigation is the one the failure above actually calls for. Every
-//! signature in `protocol` was taken from `wayland-scanner private-code` run over the
-//! upstream XML and copied from its output rather than written from the
-//! protocol description, all four interfaces are version 1 with no `since`
-//! prefixes to get wrong, and `pointer_constraints_tables_match_wayland_scanner`
-//! in the tests pins each signature string and every count against what that
-//! generator emitted. That is a weaker guarantee than generating at build time
-//! and a much stronger one than reading the XML and typing what it seemed to
-//! say.
+//! **A signature wrong by one argument corrupts the wire.** So take every
+//! signature and count from `wayland-scanner private-code` output, not from the
+//! protocol description; `pointer_capture_tables_match_wayland_scanner` in the
+//! tests pins the pointer ones. Generate, rather than hand-write, anything more.
 //!
 //! ## The engine's surface is a subsurface, not a toplevel
 //!
-//! This module used to give the engine an `xdg_toplevel` of its own, which made
-//! the engine's canvas *the whole window*: no titlebar, no client-side
-//! decorations, and nowhere to put anything of Cordial's beside the canvas.
-//! ADR-011 already said the window is GTK4 + libadwaita and that the shell's
-//! window and this one "are the same window"; a bare toplevel here was the
-//! part that had not caught up.
+//! GTK owns the toplevel ([`cordial_window::host_window`], the definition the
+//! shell uses), and the engine's `wl_surface` is a `wl_subsurface` of it over the
+//! window's content area. Consequences:
 //!
-//! So GTK owns the toplevel now — [`cordial_shell::host_window`], the same
-//! definition the shell binary uses — and the engine's `wl_surface` is a
-//! `wl_subsurface` of it, positioned over the window's content area.
-//! Consequences worth knowing before changing anything here:
-//!
-//! GTK's `wl_display` is the *only* connection in the process. Wayland object
-//! ids are scoped to the connection that made them, so a subsurface cannot
-//! parent to a surface on another one; `open` takes GDK's display rather than
-//! calling `wl_display_connect`, and Mesa is handed the same pointer (see
-//! `egl_get_display`, whose comment on the second-connection hazard now
-//! applies to GDK's connection rather than to one of this module's own).
+//! GTK's `wl_display` is the *only* connection in the process. Object ids are
+//! scoped to a connection, so a subsurface cannot parent to a surface on another;
+//! `open` takes GDK's display rather than calling `wl_display_connect`, and Mesa
+//! is handed the same pointer (see `egl_get_display`).
 //!
 //! `wl_subsurface.set_desync` is not optional. A subsurface starts
-//! *synchronised*, meaning its commits do not take effect until the parent
-//! commits — the engine would present frames that appear only when GTK
-//! happened to repaint, which for a static window is never.
+//! *synchronised*, so the engine's frames would appear only when GTK happened to
+//! repaint.
 //!
-//! `set_position` is the mirror image: it *is* latched on the parent's commit,
-//! so moving the canvas needs GTK to repaint afterwards
-//! (`HostWindow::queue_commit`).
+//! `set_position` **is** latched on the parent's commit, so moving the canvas
+//! needs GTK to repaint afterwards (`HostWindow::queue_commit`).
 //!
-//! Input is filtered by surface. Cordial's `wl_pointer` is a second pointer
-//! object on the same seat as GDK's, so it sees `enter` for the header bar
-//! too; forwarding those to the engine would have it react to clicks on the
-//! window controls. `pointer_enter` records which surface the pointer is on
-//! and nothing is delivered unless it is the engine's.
+//! Input is filtered by surface. Cordial's `wl_pointer` shares the seat with
+//! GDK's, so it sees `enter` for the header bar too; `pointer_enter` records the
+//! surface and nothing is delivered unless it is the engine's.
 //!
-//! ## A web-view dialog is invisible by default, and this is why
+//! ## A web-view dialog is invisible unless the canvas is lowered
 //!
-//! **Reported as "opening the server browser turns the whole window
-//! white/blank", and it is neither white nor blank.** A first pass at this
-//! screenshotted a nested compositor and saw the real page, no engine canvas
-//! in the way, and wrote up "does not reproduce" -- wrong, and wrong for a
-//! reason worth naming: a nested compositor gives every one of
-//! its clients its own fresh stacking order, so the bug this module has cannot
-//! show up inside one. The tenth instrument fault of this kind recorded here;
-//! see AGENTS.md and `docs/adr/ADR-011-wayland-and-libadwaita.md`'s own list.
-//! Confirmed instead by the maintainer, on the real desktop, undialled.
+//! A new subsurface sits immediately above its parent, and an `AdwDialog` draws
+//! inside GTK's own toplevel surface, so the engine's canvas covers it
+//! completely. The user sees a blank window, because Roblox stops drawing once it
+//! believes a web view covers it. A nested compositor screenshot does not show
+//! this; check on a real desktop.
 //!
-//! The actual mechanism is `wl_subsurface` stacking, and it is exactly what
-//! this module already says about `get_subsurface`: the engine's canvas is
-//! "positioned over the window's content area". A newly created subsurface's
-//! default z position is immediately above its parent, and nothing in this
-//! module ever moved it -- `grep` for `place_above`/`place_below` before this
-//! change found neither. An `AdwDialog` is not a second `xdg_toplevel`; per
-//! `cordial_shell::webview`'s own module doc it "draws inside its parent's
-//! own surface", meaning inside GTK's *toplevel* `wl_surface` -- the very
-//! surface the engine's subsurface sits in front of by default. So the
-//! moment a web-view dialog opens, it is painted correctly, into a surface
-//! that is there, and then the engine's own canvas -- still compositing
-//! above it every frame -- covers it completely. What the user sees is the
-//! engine's ordinary rendering, blank because Roblox itself stops drawing
-//! its own content once it believes a web view is covering it (the
-//! maintainer's own diagnosis, and the reason "blank" rather than "white" is
-//! the more precise word).
+//! So [`WaylandWindow::webview_dialog_opened`] and
+//! [`WaylandWindow::webview_dialog_closed`] `place_below`/`place_above` the
+//! subsurface against `parent_surface` while at least one dialog is open,
+//! reference-counted so two dialogs cannot raise it early. **Never leave it
+//! lowered**: it would be invisible with no dialog open. Reordering is latched on
+//! the *parent's* commit, so `set_engine_stacking` commits `parent_surface`
+//! itself as `sync_canvas_geometry` does; asking GTK to redraw is not the same as
+//! GTK having redrawn (issue #7).
 //!
-//! The fix is [`WaylandWindow::webview_dialog_opened`] /
-//! [`WaylandWindow::webview_dialog_closed`]: `place_below`/`place_above` the
-//! engine's subsurface against `parent_surface` for exactly as long as at
-//! least one dialog is open, reference-counted rather than a bare flag so a
-//! second dialog opening while the first is still up cannot re-lower an
-//! already-lowered canvas, and closing one of two cannot raise it back too
-//! early. **Never leave it lowered permanently** -- it is above by default
-//! for the ordinary case, which is Roblox running with no dialog open, and a
-//! permanently-lowered canvas would be invisible then instead.
+//! ## `zwp_text_input_v3`: declare every event of the version bound
 //!
-//! Like `set_position`, `place_above`/`place_below` are requests on the
-//! *subsurface* but are double-buffered on the *parent's* next commit (the
-//! Wayland protocol XML says so explicitly for reordering requests, the same
-//! paragraph that says it for `set_position`). `set_engine_stacking` follows
-//! `sync_canvas_geometry`'s own fix for that -- `HostWindow::queue_commit`
-//! plus an explicit `wl_surface.commit` on `parent_surface` right here,
-//! because asking GTK to redraw is not the same as GTK having redrawn (see
-//! `sync_canvas_geometry`'s "issue #7" comment for the full account of why
-//! the direct commit is the one that is not optional).
+//! The compositor sends whatever the bound version has, starting as soon as the
+//! toplevel takes keyboard focus. A table one event short makes libwayland refuse
+//! the event and put the **whole display** into a permanent error state, which
+//! freezes every client on the connection, with `errno` left stale rather than
+//! `EPROTO`. So `bind` takes its version from
+//! `TEXT_INPUT_MANAGER_INTERFACE.version`, and `protocol` declares the complete
+//! event set for it (`docs/analysis/log-window-graphics.md`).
 //!
-//! ## `zwp_text_input_v3` had a version-2 event table written to version 1
-//!
-//! **Correction to what this comment used to say.** It recorded `interface
-//! 'zwp_text_input_v3' has no event 8` as a live bug and explained it as
-//! "event 8 exists in `zwp_text_input_v2`", a different protocol. That is
-//! wrong, and the real explanation is entirely inside this module.
-//!
-//! `zwp_text_input_v3` **version 2** — which is what GNOME 50's mutter
-//! advertises, and what the `bind` in `open` has always asked for — adds three
-//! events to the six version 1 has: `action` (6), `language` (7) and
-//! `preedit_hint` (8). Event 8 is `preedit_hint`. The table here declared six.
-//! An object's version on the wire is inherited from the object that created
-//! it, and nothing about passing a smaller number to `wl_proxy_marshal_flags`
-//! changes what the compositor believes it may send — so binding the manager
-//! at 2 and describing the child at 1 asks for events this module then cannot
-//! receive.
-//!
-//! Measured on the wire, `WAYLAND_DEBUG=1`, before the fix:
-//!
-//! ```text
-//! wl_registry#107.global(26, "zwp_text_input_manager_v3", 2)
-//!  -> wl_registry#107.bind(26, "zwp_text_input_manager_v3", 2, new id [unknown]#74)
-//!  -> zwp_text_input_manager_v3#74.get_text_input(new id [unknown]#71, wl_seat#103)
-//! zwp_text_input_v3#71.enter(wl_surface#47)
-//! ```
-//!
-//! Note the last line: the compositor starts talking to this object as soon as
-//! the toplevel takes keyboard focus, with no `enable` sent and no field
-//! clicked. There is no window in a session where it is dormant.
-//!
-//! The failure that follows is *not* a protocol error and this is worth being
-//! precise about, because a wrong errno sends the next person somewhere else.
-//! Reproduced standalone against this same compositor, by binding `wl_seat` at
-//! version 8 behind a deliberately one-event table:
-//!
-//! ```text
-//! interface 'wl_seat' has no event 1
-//! roundtrip=-1  wl_display_get_error=11 (Resource temporarily unavailable)
-//! ```
-//!
-//! libwayland refuses the event, puts the *whole display* into a permanent
-//! error state, and leaves `errno` at whatever it was — 11, not 71. Every
-//! client on the connection stops, which is the freeze. A `wl_display.error`
-//! sent by the compositor is the other thing, gives 71 (`EPROTO`), and prints
-//! `<interface>#<id>: error <code>: <reason>` first.
-//!
-//! The rule this module already applied to `wl_pointer`/`wl_keyboard` is the fix,
-//! plus its converse: declare the complete event set for the version bound, and
-//! never bind above the version whose table is written in `protocol`. `bind` now takes
-//! its version from `TEXT_INPUT_MANAGER_INTERFACE.version` so the two cannot
-//! drift apart when wayland-protocols ships a version 3.
-//!
-//! One thing established earlier and still true, from `WAYLAND_DEBUG=1`:
-//! bringing GTK into the process does not add a second text-input object.
-//! There is exactly one `get_text_input` on the connection and it is this
-//! module's, because GDK creates its own only when a GTK text widget takes
-//! focus, and this window has none. That stops being true the moment anything
-//! focusable-and-editable is added to the window — two `zwp_text_input_v3`
-//! objects on one seat from one client would be a new and much harder bug, and
-//! whoever adds an editor widget here has to resolve which of the two speaks
-//! for Cordial before doing it.
-//!
-//! **That happened on 2026-08-25, and the answer is GTK's.** The overlay is now
-//! a real `gtk::Text` placed on the focused box, so GDK does create a second
-//! `zwp_text_input_v3`, and this module's is no longer enabled while a box has
-//! focus -- see `sync_ime_focus`. The widget is the one holding the text, the
-//! caret rectangle and the surrounding context, which is everything an input
-//! method is given in order to do its job, so it is the one that should have
-//! them. This module's object still exists and still receives `enter`; it is
-//! simply dormant, and is kept rather than destroyed so that whether two of
-//! them on one seat is tolerated stays a question this can answer by running.
+//! The text editor is a real `gtk::Text` over the focused box, so GDK has its own
+//! `zwp_text_input_v3` then. Cordial's is left disabled while a box has focus
+//! (`sync_ime_focus`): the widget holds the text, the caret rectangle and the
+//! surrounding context. Two enabled objects on one seat would be a much harder
+//! bug.
 use std::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -215,6 +82,7 @@ use super::{canvas_size, clipboard, editor_font, input, scale_override, set_scre
 mod drag_hold;
 mod keyboard;
 mod libs;
+mod lock_state;
 mod native_window;
 mod open;
 mod placement;
@@ -260,7 +128,7 @@ struct Geometry {
 /// called `open`, which is the same thread `looper::pump` runs on, which is
 /// the thread Android calls the UI thread. Nothing else may touch it, and
 /// that is the whole justification for the `unsafe impl` below.
-struct HostWindowCell(cordial_shell::host_window::HostWindow);
+struct HostWindowCell(cordial_window::host_window::HostWindow);
 // SAFETY: see above — main-thread-only by construction, and only reachable
 // through `&WaylandWindow`, whose other users (Mesa's EGL/Vulkan paths, from
 // the engine's render thread) never call the methods that go through here.
@@ -500,29 +368,16 @@ pub fn current() -> Option<&'static WaylandWindow> {
 }
 
 /// Whether the compositor currently gives this window keyboard focus, for the
-/// pump to hand on to the engine.
+/// pump to hand on to the engine, which otherwise believes it is always focused
+/// and renders at full rate behind whatever the user switched to.
 ///
-/// The engine was never told. `onWindowFocusChangedNative` reached it exactly
-/// twice in a session — `true` inline in `cordial_game_activity_start`, and
-/// `false` in `looper::teardown` — so for the whole of the run in between,
-/// Roblox believed it was the focused window whatever the user was actually
-/// looking at, and kept rendering and simulating at full rate behind whatever
-/// they had switched to. That is the "takes away your resources from your
-/// other programs when you are unfocused" report.
-///
-/// **`GdkToplevelState::FOCUSED`, not this module's own `KEYBOARD_FOCUSED`.**
-/// The first attempt used the latter and it reported `Some(true)` on every
-/// tick of a run in which the window had been minimised twenty seconds
-/// earlier: `reconcile_keyboard_focus` was re-asserting focus from a stale
-/// `LAST_ENTERED_SURFACE`, which is a bug in its own right and is fixed at
-/// `keyboard::keyboard_leave`. Even with that fixed the toplevel's state is the better
-/// source — it is what `xdg_toplevel.configure` said, which is what Android's
+/// **`GdkToplevelState::FOCUSED`, not this module's own `KEYBOARD_FOCUSED`.** It
+/// is what `xdg_toplevel.configure` said, which is what Android's
 /// `hasWindowFocus` corresponds to, and it comes from the same place as
-/// [`visible`] rather than from a second seat object tracking a related but
-/// different question. Measured against the `minimise` script action it drops
-/// `FOCUSED` within one pump tick, where `SUSPENDED` takes about four seconds.
+/// [`visible`]. It drops within one pump tick of a minimise, where `SUSPENDED`
+/// takes about four seconds.
 ///
-/// `None` until GTK has a toplevel — see [`visible`] for why that is not
+/// `None` until GTK has a toplevel; see [`visible`] for why that is not
 /// `Some(false)`.
 pub fn focused() -> Option<bool> {
     current().and_then(|w| w.host.0.focused())
@@ -532,7 +387,7 @@ pub fn focused() -> Option<bool> {
 /// throttle policy.
 ///
 /// `None` is "not known yet" and must not be read as "not visible" — see
-/// [`cordial_shell::host_window::HostWindow::visible`], which carries the
+/// [`cordial_window::host_window::HostWindow::visible`], which carries the
 /// protocol detail and the note about what was measured rather than assumed.
 pub fn visible() -> Option<bool> {
     current().and_then(|w| w.host.0.visible())
@@ -540,7 +395,7 @@ pub fn visible() -> Option<bool> {
 
 /// The physical size in millimetres of the monitor the window is on.
 ///
-/// See [`cordial_shell::host_window::HostWindow::monitor_physical_mm`], which
+/// See [`cordial_window::host_window::HostWindow::monitor_physical_mm`], which
 /// carries the reasoning about why it is the window's own monitor rather than
 /// the first in the list.
 pub fn display_physical_mm() -> Option<(i32, i32)> {
@@ -557,7 +412,7 @@ pub fn instr_toplevel_state() -> String {
 }
 
 /// Minimise or restore from a scripted run. See
-/// [`cordial_shell::host_window::HostWindow::set_minimised`] for why this is
+/// [`cordial_window::host_window::HostWindow::set_minimised`] for why this is
 /// the only honest way to exercise the visibility path here.
 pub fn instr_set_minimised(on: bool) {
     if let Some(w) = current() {
@@ -565,29 +420,17 @@ pub fn instr_set_minimised(on: bool) {
     }
 }
 
-/// Whether the window has been closed.
+/// Whether the window has been closed. **This is what makes closing the window
+/// end the process**; without it the client runs headless, holding the profile's
+/// `flock`.
 ///
-/// **This is what makes closing the window end the process**, and until it
-/// existed nothing did. `cordial-run` had no run-until-the-window-closes mode
-/// at all: `--run` was a hard timer, the shell passed it a day, and closing the
-/// window left the client running headless for the rest of that day — holding
-/// the profile's `flock` the whole time, so the launcher refused to start
-/// anything and the only way out was `kill`. It was observed in the wild, on a
-/// client reparented to systemd after its launcher quit, holding the
-/// developer's real profile for half an hour.
+/// GTK owns the `xdg_toplevel`, so the compositor's `close` goes to GTK, whose
+/// default handler destroys the window and drops its `GdkSurface`.
+/// `HostWindow::wl_surface` reads that surface, so `None` means GTK no longer has
+/// a window.
 ///
-/// The signal is GTK's `wl_surface` going away. GTK owns the `xdg_toplevel`
-/// (see the module doc), so the compositor's `close` event is delivered to GTK,
-/// not here; GTK's default handler destroys the window, which unrealizes it and
-/// drops its `GdkSurface`. `HostWindow::wl_surface` reads that surface, so
-/// `None` is "GTK no longer has a window", which is a stronger and simpler
-/// statement than trying to intercept a protocol event that is not this module's
-/// to receive.
-///
-/// Deliberately not a minimise or a hide check: GTK4 keeps a minimised window
-/// realized, so this cannot fire for one. A false positive here exits a session
-/// somebody was using, which is worse than the bug being fixed, so the
-/// condition is the narrow one.
+/// Deliberately not a minimise or hide check: GTK4 keeps a minimised window
+/// realised. A false positive here exits a session somebody was using.
 pub fn window_closed() -> bool {
     // Once true, always true. `wl_surface()` is read through GTK, and after
     // teardown has begun there is nothing to be gained from asking it again.

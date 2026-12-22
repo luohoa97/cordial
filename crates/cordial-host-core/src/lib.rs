@@ -1,19 +1,14 @@
-//! What the launcher and the runtime both need from the host, with no GTK.
+//! What the launcher and the runtime both need from the host, with no GTK
+//! (ADR-055). `cordial-shell` re-exports each under its old path.
 //!
-//! These modules began in `cordial-shell`'s library half, which made
-//! `cordial-runtime` depend on the launcher for them (ADR-055). `cordial-shell`
-//! re-exports each under its old path.
+//! [`profile`] holds ADR-012's claim on a profile, taken by the launcher and by
+//! `cordial-run` when started by hand.
 //!
-//! [`profile`] holds ADR-012's claim on a profile. The launcher takes it, and
-//! `cordial-run` takes it too when started by hand, which AGENTS.md documents as
-//! fully supported.
+//! [`network`] is the `vpn-required` gate, here so both entry points refuse the
+//! same profile the same way.
 //!
-//! [`network`] is the `vpn-required` gate, here for the same reason: both entry
-//! points need to refuse the same profile the same way.
-//!
-//! [`nvidia`] is what Cordial does only when the GPU is NVIDIA's. The runtime
-//! needs the same vendor gate and driver decode as the launcher's diagnostics
-//! and crash page.
+//! [`nvidia`] is what Cordial does only when the GPU is NVIDIA's; the runtime
+//! and the launcher's diagnostics share its gate and driver decode.
 
 // ADR-036. Not the Android ABI edge of `cordial-runtime` and
 // `cordial-linker-sys`, but syscalls and extern calls with no safe wrapper:
@@ -37,3 +32,6 @@ pub mod startup_watch;
 pub mod title_bar;
 pub mod version;
 pub mod vulkan_probe;
+
+/// Whether this build was made with `cordial-runtime/vr`.
+pub const VR_COMPILED_IN: bool = cfg!(feature = "vr");

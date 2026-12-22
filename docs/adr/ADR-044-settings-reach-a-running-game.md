@@ -9,7 +9,7 @@
 1. **Each setting is either live or next-launch, and the row says which.** Live
    settings are sent to every client the shell started, as soon as `shell.json`
    changes. Next-launch rows carry "Applies at next launch". The classification
-   is `live::CLASSIFICATION`, a table with a reason per key; a test fails if
+   is `settings_table::SETTINGS`, a table with a reason per key; a test fails if
    `ShellConfig` gains a key that is not in it.
 2. **A new socket, not devctl.** The client listens on
    `<profile>/live/settings.sock`, in a `0700` directory, always on. devctl
@@ -43,7 +43,7 @@ Decision 2's socket, `<profile>/live/settings.sock` with its connect-per-request
 serves at `<profile>/runtime/<session>/ctl.sock`, in a `0700` directory the
 launcher makes (ADR-055, `docs/runtime-spec.md`). What did not change:
 
-- **The closed key set** is `cordial_protocol::settings::KEYS`, ten keys, and
+- **The closed key set** is `cordial_protocol::settings::KEYS`, seven keys, and
   nothing runs, reads a file, or reaches the engine. An unknown key is named in
   the reply's `ignored` and the rest apply; a known key with a bad value refuses
   the whole message. The code that applies a key is `live_settings::apply`,
@@ -58,11 +58,11 @@ What changed: the launcher **asks first**. On connecting it reads `settings.get`
 and diffs against what the client says it is running, not against what the
 launch environment was assumed to have given it. And the client **declares** how
 each key reaches it. The table below is now that declaration for the built-in
-runtime, `cordial_runtime::control::declared_settings`: the ten wire keys `live`,
+runtime, `cordial_runtime::control::declared_settings`: the seven wire keys `live`,
 and `graphics`, `graphics_optimization_mode`, `present_mode`, `mangohud`,
-`vkbasalt` and `unpacked_plugins` `next-launch`. The launcher reports a changed
+`vkbasalt`, `unpacked_plugins` and `touchscreen` `next-launch`. The launcher reports a changed
 next-launch key as applying at the next launch and does not send it; the
-launcher's own copy, `live::CLASSIFICATION`, is the fallback for a runtime that
+launcher's own copy, `settings_table::SETTINGS`, is the fallback for a runtime that
 did not answer and the check that no `shell.json` key was left undecided.
 
 ## Classification
@@ -81,7 +81,7 @@ did not answer and the check that no `shell.json` key was left undecided.
 | `audio_output` | live | the playing streams are re-linked to the new sink in place; see below |
 | `audio_input` | live | an open capture stream is re-linked to the new source in place; with none open nothing is opened and the choice is used the next time Roblox records; see below |
 | `title_bar` | live | revealed, hidden or restyled on the game window in place |
-| `roblox`, `profile`, `fullscreen_accel` | next launch | built or chosen at launch |
+| `roblox`, `profile`, `fullscreen_accel`, `game_runtime`, `rosemary_build`, `vr_openxr_runtime` | next launch | built or chosen at launch |
 | `unpacked_plugins` | next launch | the reconciler never sees unpacked plugins, by design (ADR-038) |
 | `appearance`, `automatic_updates`, `download_on`, `marketplace_*`, `multi_instance_warning_seen` | shell | read by the shell itself |
 
@@ -224,7 +224,7 @@ was not run for this change (INFERRED). The X11 backend has no Cordial header ba
 so the setting did nothing there at launch and does nothing there now.
 
 Verified against real GTK in a nested headless sway on its own display
-(`crates/cordial-shell/tests/title_bar_window.rs`, run with `--ignored`): started
+(`crates/cordial-window/tests/title_bar_window.rs`, run with `--ignored`): started
 on the default bar at 46 px, Hidden gave 0 and no reveal, Compact 40 (30
 since ADR-074's amendment), and
 Default again 46, so the compact sheet was removed and not just outvoted. The
@@ -297,3 +297,9 @@ What would settle it, and neither costs much: take the same input-driven count u
 ## Display refresh follows a fast display (2026-10-15)
 
 The 2026-10-03 measurement above is the reason Display refresh no longer means "set nothing". A 120 Hz user (issue 103) selected Display refresh, had `nativePassCurrentDisplayRefreshRate 120` in the log, and got 60, exactly as the 240 Hz run predicts: the engine takes the rate as information and paces itself on its scheduler target. When the announced rate rounds to more than 60, the frame-rate layer now holds `DFIntTaskSchedulerTargetFps` at it (`flags::frame_rate_limit_flags_for`), and `bin/load/` requests a re-apply when the rate is first announced, because the launch-time document is built before any monitor is known. At 60 Hz or below, or before a rate is known, Display still sets nothing. A number chosen by hand, or in `flags.json`, still wins. **UNVERIFIED on a fast monitor**: the unit tests cover the decision, and nobody here has run the client on a display above 60 Hz since the change.
+
+## Why MAILBOX is the default present mode
+
+FIFO shipped briefly as the default, to save power. The mouse was reported as floaty in Roblox, and switching back to MAILBOX fixed it. FIFO's latency was felt within minutes; MAILBOX's power cost has not been measured.
+
+The engine's own choice is not a constant. It asked for FIFO when the present-mode override was written (August 2026). On 2.738.0.1397, fresh profile, default settings, nested sway on an Intel iGPU, 2026-10-08, `CORDIAL_PRESENT_MODE=off` printed `swapchain present mode IMMEDIATE (the engine's own choice)` on all three swapchains, and a user's log on 2.739 read `IMMEDIATE -> FIFO`. So on those builds `off` is IMMEDIATE and is not a FIFO control.

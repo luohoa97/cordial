@@ -1,27 +1,12 @@
-//! Shared marshalling for the message-bus request/response shape.
+//! Shared marshalling for the message-bus request/response shape, and the other
+//! places the crate touches a raw pointer.
 //!
-//! `linking::on_open_url`, `permissions::reply` and `webview::on_open_window`
-//! each open-coded the same two steps by hand: check a pointer for null and
-//! wrap it in a `CStr` inside one `unsafe` block on the way in, and (for the
-//! two that answer synchronously) check a length and copy bytes back out
-//! inside another `unsafe` block on the way out. Three copies of the same raw
-//! pointer arithmetic are three chances for one of them to get the length
-//! check wrong, and that is exactly backwards for the crate ADR-036 calls the
-//! ABI edge: the two operations that actually touch a raw pointer should live
-//! in one place each, so that everything downstream of them — `open_from_request`,
-//! `answer`, `parse_open_window` — is ordinary safe Rust that never has to
-//! reason about a pointer at all.
-//!
-//! Started on those three call sites and extended to `android/asset.rs`, whose
-//! ten entry points now validate, convert through these helpers and call safe
-//! inner functions; `bionic/signal.rs`'s `sigaction` translation went the same
-//! way and has no pointer in its layout code at all. `bionic/pthread.rs`,
-//! `bionic/mod.rs` and `bionic/trace.rs` followed: the pthread wrappers borrow
-//! the engine's own `pthread_cond_t`/`sem_t` through [`overlay_ref`] and hand a
-//! `&BionicCond` to inner functions, and the seven hand-copied native symbol
-//! tables became one. That is a handful of files of the crate's ~350
-//! `extern "C"` functions, not a rewrite of it -- the tracking issue linked
-//! from ADR-036 says which remain.
+//! Under ADR-036 this crate is the ABI edge: the operations that touch a raw
+//! pointer live here once each, so that what is downstream of them is safe Rust
+//! and there is not a fresh length check to get wrong at every call site. It
+//! covers the message-bus callers, `android/asset.rs`, and the pthread and native
+//! symbol tables in `bionic/`; not every `extern "C"` function in the crate (the
+//! tracking issue linked from ADR-036 says which remain).
 
 use std::ffi::{c_char, c_int, c_void, CStr};
 

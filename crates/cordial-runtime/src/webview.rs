@@ -1,71 +1,36 @@
 //! Roblox's in-experience web window, and the protocol the engine drives it with.
 //!
-//! This is what opens when somebody taps account settings, buys Robux, or
-//! follows any other link the client keeps inside itself rather than handing to
-//! a browser. With nobody answering, those buttons do nothing at all — no error,
-//! no window, no log line. That is the `broken_feature` shape from AGENTS.md and
-//! it is the largest one Cordial has.
+//! This is what opens for account settings, buying Robux and any other link the
+//! client keeps inside itself. With nobody answering, those buttons do nothing at
+//! all: no error, no window, no log line.
 //!
 //! ## The protocol is the engine's, and it describes itself
 //!
 //! `libroblox.so` exports twenty-three natives on
-//! `com/roblox/protocols/webview/WebViewProtocol`. Between them they carry the
-//! whole vocabulary: the protocol's name, the identifiers of the messages the
-//! engine will send, and the JSON keys inside those messages.
+//! `com/roblox/protocols/webview/WebViewProtocol`, mostly getters for the
+//! protocol's name, the message identifiers and the JSON keys inside them.
+//! **Ask the build being run; do not hardcode them.** A hardcoded `"url"` works
+//! until Roblox renames it and then fails silently, with a window that has no
+//! address. The getters are called through the same "static, zero-argument native
+//! returning String" shim as deep links (`native/deeplink.cpp`).
 //!
-//! **Every one of them is a getter, and that is the point.** The message the
-//! engine sends to open a window carries a URL under some key, and that key is
-//! whatever `getUrlKey()` returns *in the build being run*. Hardcoding `"url"`
-//! because that is what it is probably called produces something that works
-//! until Roblox renames it, and then fails silently — the window opens with no
-//! address and nobody can tell why. Reading the vocabulary out of the engine
-//! cannot drift, because it is the same constant the engine matches against.
+//! ## Transport
 //!
-//! The machinery to do that already existed. `JNILinkingProtocol` — deep links —
-//! is the same shape and `native/deeplink.cpp` already has a generic "static,
-//! zero-argument native returning String" shim, parameterised by class name. So
-//! this module is a caller of existing code rather than new plumbing, which is
-//! also why it is small.
+//! `com.roblox.universalapp.messagebus.MessageBus`, the bus deep links use
+//! (`docs/analysis/webview-surface.md`, "The transport"). Receiving `openWindow`
+//! is `getMessageId("WebView", "openWindow")`, then
+//! `doSubscribeRaw(id, callback, false)`, and the callback's `run(String)` gets
+//! the raw JSON. The callback and `Connection` classes are registered by
+//! `native/clipboard.cpp`'s `register_clipboard_classes`: **this module must not
+//! register them again**, because a second registration of the same class name
+//! overwrites the first and silently breaks the clipboard subscription.
+//! `cordial_messagebus_subscribe` is keyed by message id, so each subscriber gets
+//! its own `Subscription`.
 //!
-//! ## What is established and what is not
-//!
-//! Established, by reading the engine's exports and the dex: the class, the
-//! twenty-three natives, their signatures, and — corrected here, because an
-//! earlier version of this comment said the transport was untraced and that is
-//! no longer true — the transport itself. `docs/analysis/webview-surface.md`
-//! §"The transport, found in mocktail's bridge rather than by tracing" names it:
-//! `com.roblox.universalapp.messagebus.MessageBus`, the same bus
-//! `native/deeplink.cpp` already speaks for deep links. Receiving `openWindow`
-//! is three calls — `getMessageId("WebView", "openWindow")` to compose the bus
-//! id, `doSubscribeRaw(id, callback, false)` to subscribe, and the callback's
-//! `run(String)` handed the raw JSON when the engine publishes. The callback and
-//! `Connection` classes that shape needs are already registered, by
-//! `native/clipboard.cpp`'s `register_clipboard_classes` — this module must not
-//! register them a second time, because a second registration of the same class
-//! name overwrites the first and silently breaks the clipboard subscription
-//! that got there first.
-//!
-//! **The two blockers that used to stop here are both cleared.** The first was
-//! that no call shape `cordial-linker-sys` exported fit `getMessageId`'s
-//! descriptor, `(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;` — two
-//! `String`s in, one back out. `cordial_linker_sys::game_activity::
-//! call_static_two_strings_ret_string` now exists for exactly that shape. The
-//! second was that `native/clipboard.cpp`'s subscribe machinery held one
-//! callback and one `Connection` in module-level globals, so a second
-//! subscriber would not add a subscription, it would silently overwrite
-//! clipboard's. That file's `cordial_messagebus_subscribe` is now keyed by
-//! message id, in a map, so [`arm`] below and clipboard's own `arm` in
-//! `crate::android::clipboard` each get a `Subscription` of their own. Neither
-//! of those changes is this module's to make — this module is the first
-//! caller of both, not the place either was fixed.
-//!
-//! [`find_bus_natives`] and [`report_bus_natives`] stay as an early
-//! diagnostic: they run from `bin/load/` before `nativeRetryInit`, while there is
-//! not yet an app bridge for anything to subscribe against. [`arm`] does the
-//! real work — `getMessageId`, then `doSubscribeRaw`, then a first read of
-//! `Connection.isConnected` — and is called later, once the AGDK handle
-//! exists, the same distinction clipboard's own `arm` draws against
-//! `looper::pump`.
+//! [`find_bus_natives`] and [`report_bus_natives`] are an early diagnostic, run
+//! from `bin/load/` before `nativeRetryInit`, when there is no app bridge to
+//! subscribe against yet. [`arm`] does the real work, later, once the AGDK handle
+//! exists.
 
 use std::ffi::{c_char, c_int, c_void, CString};
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -241,7 +206,7 @@ fn take_err(err: Vec<u8>) -> String {
 // `native/init_params.cpp`'s `build_user_agent` is what fills
 // `InitParams.userAgent` -- the string the engine's own HTTP client sends.
 // `cordial_build_user_agent` hands the identical bytes out to Rust, so the
-// desktop web view (`cordial_shell::webview::open`) and
+// desktop web view (`cordial_window::webview::open`) and
 // `NativeGLInterface.setWebviewUserAgent` (`bin/load/`'s call, beside the
 // other `NativeGLInterface` calls) can present the same client the engine
 // already told the server it was, rather than a second, Rust-side
@@ -291,7 +256,7 @@ pub fn user_agent() -> Option<String> {
 //
 // Everything above this point receives the message and, until this change,
 // only measured it. What follows turns the JSON into something
-// `cordial_shell::webview::open` can act on, and names the one call site that
+// `cordial_window::webview::open` can act on, and names the one call site that
 // is still missing — see [`set_presenter`].
 
 /// The JSON keys this build's engine uses for an `openWindow` message.
@@ -341,7 +306,7 @@ impl OpenWindowKeys {
 }
 
 /// An `openWindow` request, parsed and ready to become a
-/// `cordial_shell::webview::WindowRequest` — kept as this crate's own type
+/// `cordial_window::webview::WindowRequest` — kept as this crate's own type
 /// rather than that one directly, so [`parse_open_window`] and its tests
 /// compile without `webkitgtk6.0-devel` even when the `webview` feature is
 /// off (see `Cargo.toml`).
@@ -365,7 +330,7 @@ pub struct OpenWindowRequest {
 /// `url` is the one field a window cannot open without, so a payload missing
 /// it — or carrying it empty — is refused outright rather than opening a
 /// blank window that says nothing about why. The three booleans default to
-/// `false` when absent, which is [`cordial_shell::webview::WindowRequest`]'s
+/// `false` when absent, which is [`cordial_window::webview::WindowRequest`]'s
 /// own conservative default (see that type's test): a flag the engine did not
 /// send is a flag Cordial should not invent an opinion about.
 pub fn parse_open_window(json: &str, keys: &OpenWindowKeys) -> Result<OpenWindowRequest, String> {
@@ -442,21 +407,16 @@ pub fn extract_roblosecurity(jar: &str) -> Result<String, &'static str> {
 }
 
 /// The signed-in session's `.ROBLOSECURITY`, for the profile stored at `dir`,
-/// or `None` for "signed out" and "the store could not be read" alike — both
-/// mean the window opens without a session, the same conservative default
-/// [`crate::cookies::load`] already uses when there is nothing to restore.
+/// or `None` for "signed out" and "the store could not be read" alike; both
+/// mean the window opens without a session, as [`crate::cookies::load`] does.
 ///
-/// Deliberately not called from [`on_open_window`]. That callback runs on
-/// whichever thread the engine published `openWindow` from, which this crate
-/// has never established is safe to block on a Secret Service round trip
-/// (`secrets.rs`'s own `CALL_TIMEOUT` is five seconds) — reading a stored
-/// cookie belongs at the point something is about to call
-/// `cordial_shell::webview::open`, on whatever thread that turns out to be,
-/// not folded into message receipt on a thread this module does not own.
+/// Deliberately not called from [`on_open_window`], which runs on whichever
+/// thread the engine published from: nothing establishes that it is safe to
+/// block that thread on a Secret Service round trip (`secrets.rs`'s
+/// `CALL_TIMEOUT` is five seconds).
 ///
-/// Never logs the value — only [`extract_roblosecurity`]'s error strings,
-/// which name a reason and never a byte of the cookie, are fit to print, the
-/// same discipline `secrets.rs` and `cookies.rs` already hold themselves to.
+/// Never logs the value, only [`extract_roblosecurity`]'s error strings, which
+/// name a reason and never a byte of the cookie.
 pub fn roblox_session_cookie(dir: &std::path::Path) -> Option<String> {
     let jars = crate::cookies::load(dir);
     let (_, jar) = jars.iter().find(|(host, _)| host == "roblox.com" || host == ".roblox.com")?;
@@ -470,24 +430,14 @@ pub fn roblox_session_cookie(dir: &std::path::Path) -> Option<String> {
 }
 
 /// What actually presents a parsed request as a window, installed once by
-/// whoever owns a live `cordial_shell::host_window::HostWindow` to attach it
-/// to.
+/// whoever owns a live `cordial_window::host_window::HostWindow`.
 ///
-/// **Corrected**: this doc used to say "nothing in this crate installs one"
-/// and described the single missing call as future work. That is no longer
-/// true and left uncorrected would be exactly the kind of stale comment
-/// AGENTS.md asks to be fixed rather than tolerated. `bin/load/`'s
-/// `install_webview_presenter` is that call now, made right after [`arm`],
-/// from the same GTK-owning thread `arm` is called from: it installs a
-/// closure that re-enters `glib::MainContext::default().invoke` (not a
-/// channel, which was the shape this doc used to propose, but the same
-/// "marshal onto the GTK thread" effect) and, once there, reads
-/// `android::wayland::current()` for the live `HostWindow`, fetches a session
-/// cookie via [`roblox_session_cookie`], and calls
-/// `cordial_shell::webview::open`. What was never established until a real
-/// run proved it, and is the reason [`dev_trigger_open_window`] exists: an
-/// `openWindow` message from the engine needs a click nobody could produce
-/// without one, so this path had never actually run end to end.
+/// `bin/load/`'s `install_webview_presenter` does it, right after [`arm`], from
+/// the GTK-owning thread: its closure marshals onto the GTK thread with
+/// `glib::MainContext::default().invoke`, fetches a session cookie via
+/// [`roblox_session_cookie`] and calls `cordial_window::webview::open`.
+/// [`dev_trigger_open_window`] exercises it without the click an `openWindow`
+/// from the engine needs.
 type Presenter = dyn Fn(OpenWindowRequest) + Send + Sync;
 static PRESENTER: OnceLock<std::sync::Arc<Presenter>> = OnceLock::new();
 
@@ -508,7 +458,7 @@ pub fn set_presenter(f: impl Fn(OpenWindowRequest) + Send + Sync + 'static) {
 /// Installed once, from `bin/load/`, the same shape and for the same reason as
 /// [`set_presenter`] -- this module knows the engine's message bus, and
 /// nothing here can safely touch a `gtk4`/`libadwaita` object, which is why
-/// closing goes through a callback into `cordial_shell::webview::
+/// closing goes through a callback into `cordial_window::webview::
 /// close_current` rather than this module reaching for one directly.
 type CloseHandler = dyn Fn() + Send + Sync;
 static CLOSE_HANDLER: OnceLock<std::sync::Arc<CloseHandler>> = OnceLock::new();
@@ -525,31 +475,16 @@ pub fn set_close_handler(f: impl Fn() + Send + Sync + 'static) {
 }
 
 /// The sink `cordial_messagebus_subscribe` calls when the engine publishes on
-/// `close-window`'s bus id -- `getCloseWindowId`, read but never subscribed
-/// to before this change. `STRING_GETTERS`'s own comment grouped it with
-/// `getOpenWindowId` and `getMutateWindowId` as one of three parallel
-/// host-facing commands and left it untried.
+/// `close-window`'s bus id (`getCloseWindowId`).
 ///
-/// **Measured, not still open: the engine does not publish on this for a
-/// join.** Live on 2026-09-24, this subscription resolved cleanly (`arm()`'s
-/// log shows `subscribed to WebView.closeWindow`), and a real signed-in join
-/// from the Servers list -- a public Brookhaven server, clicked, the
-/// `RequestGameJob` bridge payload arriving and `Game.launch` publishing
-/// correctly, the game visibly running behind the still-open dialog in a
-/// `grim` capture -- never once reached this callback. That is why the web
-/// window staying open is fixed in [`route_as_hybrid_launch`] instead, by
-/// closing once a join is actually published, rather than here. This
-/// subscription is kept rather than removed: `close-window` may still be
-/// what the engine uses for a window it opened and wants closed for some
-/// other reason (a completed sign-in, a finished purchase) that this session
-/// had no signed-out account or spare Robux to exercise, and answering it
-/// costs nothing if it never fires.
+/// **The engine does not publish this for a join**, which is why the web window
+/// staying open is fixed in [`route_as_hybrid_launch`] instead
+/// (`docs/analysis/webview-surface.md` section 13). It does publish it in other
+/// cases, such as a sign-in challenge it gives up on.
 ///
-/// The payload is not parsed -- [`report_window_closed`]'s own doc gives the
-/// reason a close message has nothing worth reading out of it (no window
-/// identifier exists in this protocol's vocabulary, and Cordial never has
-/// more than one window open), and the same reasoning applies to the message
-/// arriving in this direction.
+/// The payload is not parsed: no window identifier exists in this protocol's
+/// vocabulary and Cordial never has more than one window open (see
+/// [`report_window_closed`]).
 extern "C" fn on_close_window(_json: *const c_char) {
     tracing::info!(target: "webview", "closeWindow message arrived from the engine; closing the open web window");
     match CLOSE_HANDLER.get() {
@@ -562,39 +497,21 @@ extern "C" fn on_close_window(_json: *const c_char) {
     }
 }
 
-/// Synthesise the one message nobody could produce by clicking: drive the
-/// installed presenter directly with `url`, bypassing the engine, the message
-/// bus and `parse_open_window` entirely.
+/// Drive the installed presenter directly with `url`, bypassing the engine, the
+/// message bus and `parse_open_window`.
 ///
-/// **Why this exists at all.** `openWindow` needs a real click in signed-in
-/// UI — the server browser, account settings, a purchase flow — and this
-/// project's own rule against synthesising input at the compositor (AGENTS.md
-/// "Two practical cautions") rules out faking that click from outside
-/// Cordial. It does not rule out calling Cordial's own code path directly,
-/// the same distinction that section draws for `input::pass_key_event`: this
-/// is that, aimed at the presenter instead of the input queue. Called from
-/// exactly one place, `bin/load/`, guarded by the `CORDIAL_WEBVIEW_TEST`
-/// environment variable — see that call site's own comment for why it must
-/// stay off by default and out of the ordinary path.
+/// **Why this exists.** `openWindow` needs a real click in signed-in UI, and
+/// AGENTS.md rules out synthesising input at the compositor; calling Cordial's
+/// own code path is not that. Called from one place, `bin/load/`, guarded by
+/// `CORDIAL_WEBVIEW_TEST`, which must stay off by default.
 ///
-/// **What is bypassed and what is not.** `parse_open_window` and its key
-/// vocabulary are skipped, because there is no real JSON payload to parse —
-/// the caller already has a URL as a Rust `String`. What is *not* skipped is
-/// everything downstream of a real parse: the presenter this hands off to is
-/// the identical closure `install_webview_presenter` installed, so it re-enters
-/// the GTK thread, re-fetches the profile's session cookie, and calls
-/// `cordial_shell::webview::open`, which runs the full
-/// [`crate::android::wayland`]-independent [`webview_policy::evaluate`] check
-/// this crate depends on `cordial_shell` for. A refused URL is refused here
-/// exactly as it would be for a real message; this function cannot open
-/// anything the policy would not have allowed a real click to open.
+/// Everything downstream of a real parse still runs, including
+/// [`webview_policy::evaluate`], so this cannot open anything a real click could
+/// not.
 ///
-/// `title`, `back_button_visible` and `show_domain_as_title` are set rather
-/// than left at the parser's `false` default so the window this produces is
-/// visibly a synthesised one in a screenshot — a plain header with no domain
-/// shown would be indistinguishable from a real request that simply asked for
-/// that chrome, and the whole point of a diagnostic is that it not be mistaken
-/// for the thing it is standing in for.
+/// `title`, `back_button_visible` and `show_domain_as_title` are set rather than
+/// left at the parser's `false`, so a screenshot cannot mistake a synthesised
+/// window for a real one.
 pub fn dev_trigger_open_window(url: String) {
     match PRESENTER.get() {
         Some(present) => present(synthetic_open_window_request(url)),
@@ -658,24 +575,16 @@ pub fn screen_needs_native_bridge(screen: Option<&str>) -> bool {
 
 /// The User-Agent that makes roblox.com run its hybrid layer natively.
 ///
-/// **Measured, not inferred** (`docs/analysis/webview-surface.md` section 10):
-/// one page, one injected bridge, only the User-Agent changed. Under the
-/// default `Windows App ... Desktop` identity `Roblox.Hybrid.Bridge.isNative` is
-/// `false` and `Roblox.Hybrid.Navigation.navigateToFeature(...)` reaches
-/// nothing. Under `Android App ... Tablet Hybrid()` it is `true`, and the same
-/// call posts `{"moduleID":"Navigation","functionName":"navigateToFeature",
-/// "params":{"params":{"feature":"CaptchaShown"}},"callbackID":"..."}` to
-/// `window.__globalRobloxAndroidBridge__.executeRoblox`. A page that finishes a
-/// sign-in challenge tells the app through that bridge, so a window without it
-/// finishes the challenge and the engine never hears (#83). mocktail and Sober
-/// both send this shape to their web views whatever they tell the engine.
+/// Under the desktop identity `Roblox.Hybrid.Bridge.isNative` is `false`, so a
+/// page that finishes a sign-in challenge never tells the engine (#83); see
+/// `docs/analysis/webview-surface.md` section 10. mocktail and Sober both send
+/// this shape to their web views whatever they tell the engine.
 ///
-/// Both tokens are needed (`ROBLOX Android App` and `Hybrid()`): the same string
-/// without `Hybrid()` is not native. The channel stays `Cordial` rather than
-/// borrowing `GooglePlayStore`, and a string that already says Android hybrid
-/// is returned as it is. `None` when the version cannot be read out of
-/// `engine_ua`, in which case the caller keeps the engine's own string and says
-/// so.
+/// Both tokens are needed, `ROBLOX Android App` and `Hybrid()`. The channel
+/// stays `Cordial` rather than borrowing `GooglePlayStore`, and a string that
+/// already says Android hybrid is returned as it is. `None` when the version
+/// cannot be read out of `engine_ua`, in which case the caller keeps the engine's
+/// own string and says so.
 pub fn native_bridge_user_agent(engine_ua: &str) -> Option<String> {
     if engine_ua.contains("ROBLOX Android App") && engine_ua.contains("Hybrid()") {
         return Some(engine_ua.to_string());
@@ -918,18 +827,16 @@ static SIGNAL_JAVASCRIPT_CALLBACK_NATIVE: OnceLock<usize> = OnceLock::new();
 /// The sink `cordial_messagebus_subscribe` calls when the engine publishes
 /// `openWindow`.
 ///
-/// Runs on whichever thread the engine published from, same as clipboard's
-/// `on_payload`. Parsing is safe there — it touches no GTK object, only
-/// `serde_json` — but presenting the result is not, which is why the parsed
-/// request is handed to whatever [`set_presenter`] installed rather than
-/// acted on directly here.
+/// Runs on whichever thread the engine published from. Parsing is safe there
+/// (no GTK object is touched) but presenting is not, so the parsed request is
+/// handed to whatever [`set_presenter`] installed.
 ///
 /// **The URL itself is never printed**, only what
-/// `cordial_shell::webview_policy::evaluate` says about it — a scheme and a
-/// host — because a Roblox web-view URL can carry a one-time authentication
-/// ticket in its query string (`docs/analysis/webview-surface.md` §4's rule,
-/// applied here). That module needs no `webkitgtk6.0-devel` and is always
-/// compiled, so this call does not need the `webview` feature either.
+/// `cordial_window::webview_policy::evaluate` says about it, because a Roblox
+/// web-view URL can carry a one-time authentication ticket in its query string
+/// (`docs/analysis/webview-surface.md` section 4). That module needs no
+/// `webkitgtk6.0-devel` and is always compiled, so this does not need the
+/// `webview` feature either.
 extern "C" fn on_open_window(json: *const c_char) {
     // SAFETY: the C side passes a NUL-terminated string that outlives the
     // call, which is exactly `borrow_request`'s contract.
@@ -959,7 +866,7 @@ extern "C" fn on_open_window(json: *const c_char) {
             let mut request = request;
             let screen = cordial_linker_sys::game_activity::last_app_ready();
             request.native_bridge = screen_needs_native_bridge(screen.as_deref());
-            let verdict = cordial_shell::webview_policy::evaluate(&request.url);
+            let verdict = cordial_window::webview_policy::evaluate(&request.url);
             tracing::info!(
                 target: "webview",
                 "openWindow message arrived: {} bytes, host {} (scheme {}), path {}, \
@@ -968,7 +875,7 @@ extern "C" fn on_open_window(json: *const c_char) {
                 bytes.len(),
                 verdict.host,
                 verdict.scheme,
-                cordial_shell::webview_policy::loggable_path(&request.url),
+                cordial_window::webview_policy::loggable_path(&request.url),
                 verdict.privileged_bridge_allowed,
                 request.hide_header,
                 request.back_button_visible,
@@ -993,45 +900,24 @@ extern "C" fn on_open_window(json: *const c_char) {
 
 /// Subscribe to the engine's `openWindow` message.
 ///
-/// Three calls, each depending on the last having worked: `getMessageId`
-/// composes the bus id the way the engine itself would look it up rather than
-/// guessing at a constant that changes between builds (see the module doc on
-/// [`read_vocabulary`]); `doSubscribeRaw` installs [`on_open_window`] through
-/// the callback class `native/clipboard.cpp`'s `register_clipboard_classes`
-/// already registered; `Connection.isConnected` is the only honest way to say
-/// the subscription is live rather than merely attempted without throwing.
+/// Three calls, each depending on the last: `getMessageId` composes the bus id
+/// rather than guessing a constant that changes between builds (see
+/// [`read_vocabulary`]), `doSubscribeRaw` installs [`on_open_window`], and
+/// `Connection.isConnected` is the only honest way to say the subscription is
+/// live.
 ///
-/// `symbol` is the same JNI-native lookup `bin/load/` already threads through
-/// [`read_vocabulary`] and [`find_bus_natives`]. Call this once the AGDK
-/// handle exists and the app bridge has started — the same point
-/// `android::clipboard::arm` is called from, for the same reason: the bus has
-/// to exist before anything can subscribe to it, and this module cannot reach
-/// `looper::pump` to add itself there, so `bin/load/` calls this directly,
-/// right before it hands control to that pump.
+/// Call this once the AGDK handle exists and the app bridge has started, as
+/// `android::clipboard::arm` is, because the bus has to exist before anything can
+/// subscribe; `bin/load/` calls it right before handing control to `looper::pump`.
 ///
-/// **Also arms the other direction.** Beyond subscribing to `openWindow`,
-/// this now also resolves what [`report_window_closed`] needs to tell the
-/// engine a window closed — see that function's doc for why
-/// `android::wayland`'s subsurface-lowering fix, on its own, leaves the
-/// engine's canvas blank after every web window: it makes the dialog visible
-/// and makes the canvas visible again, but nothing was ever telling the
-/// engine the window it blanked itself for is gone.
+/// **Also arms the other direction**, resolving what [`report_window_closed`]
+/// needs to tell the engine a window closed.
 pub fn arm(mut symbol: impl FnMut(&str) -> Option<*mut c_void>) {
     // Called first and unconditionally, because it is a lifecycle call on
-    // this protocol rather than a step in either direction below. The
-    // zero-argument shape is not a guess: the dex's own `method_ids`/
-    // `proto_ids` tables declare `initializeAndroidWebViewProtocol()V` —
-    // read directly out of the shipping APK the way `docs/analysis/
-    // webview-surface.md` reads every other prototype in this file, not
-    // inferred from the naming convention the way an earlier version of this
-    // comment had to. **Whether calling it is required is still not
-    // established** — `openWindow` subscribes and fires without this ever
-    // having been called (confirmed live, screenshot in hand), which is
-    // evidence it is not a precondition for that half of the protocol. It is
-    // attempted anyway because the maintainer's report named it as the first
-    // thing to rule out for the half that is broken, and now that the shape
-    // is confirmed rather than assumed, there is no argument-list risk left
-    // in trying it.
+    // this protocol. The dex declares `initializeAndroidWebViewProtocol()V`.
+    // **Whether calling it is required is not established**: `openWindow`
+    // subscribes and fires without it, so it is evidently not a
+    // precondition for that half.
     match symbol("Java_com_roblox_protocols_webview_WebViewProtocol_initializeAndroidWebViewProtocol") {
         // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
         Some(f) => match unsafe { cordial_linker_sys::game_activity::protocol_init(f, CLASS) } {
@@ -1234,29 +1120,16 @@ pub fn arm(mut symbol: impl FnMut(&str) -> Option<*mut c_void>) {
         ),
     }
 
-    // The close report. `getMessageId` and `protocol` are the same values
-    // just used for `openWindow`'s bus id -- this is the same class asked
-    // for a different method id, not a second lookup of anything already
-    // established.
+    // The close report's bus id, from the same class as `openWindow`'s.
     //
     // **`getHandleWindowCloseId` is the id used here, and that choice is
     // `INFERRED`.** The dex does not label which of `getCloseWindowId` and
-    // `getHandleWindowCloseId` is which direction, and nothing in this
-    // session observed either one fire. The reasoning: `get{Open,Close,
-    // Mutate}WindowId` are grouped together, both in `libroblox.so`'s own
-    // export order (`docs/analysis/webview-surface.md` §3c) and in
-    // `STRING_GETTERS` above -- three parallel *commands*, which reads
-    // naturally as engine-to-host, the direction `getOpenWindowId` already
-    // has confirmed. `getHandleWindowCloseId` sits apart from that group,
-    // beside `getIsAvailableId`, and "handle" names the thing that consumes
-    // a report rather than the thing that issues a command -- the same shape
-    // `onDataModelNotificationCallback` and `onAppBridgeNotification` have,
-    // both named for handling something that already happened. If a live run
-    // shows the canvas still blank after this publishes, that reading is
-    // wrong and `getCloseWindowId` — which this file does not otherwise use;
-    // by the same grouping argument it is likely the engine asking the host
-    // to close a window, a distinct feature from this one — is the next
-    // thing to try.
+    // `getHandleWindowCloseId` is which direction. `get{Open,Close,
+    // Mutate}WindowId` are grouped in `libroblox.so`'s export order
+    // (`docs/analysis/webview-surface.md` §3c) and in `STRING_GETTERS`,
+    // which reads as three engine-to-host commands; "handle" names the thing
+    // that consumes a report. If the canvas is still blank after this
+    // publishes, that reading is wrong.
     let Some(handle_close_id) = get("handle-window-close") else {
         tracing::warn!(
             target: "webview",
@@ -1300,29 +1173,18 @@ pub fn arm(mut symbol: impl FnMut(&str) -> Option<*mut c_void>) {
 
 /// Tell the engine a web window closed.
 ///
-/// The missing half of the close handshake reported live: `android::wayland`'s
-/// `webview_dialog_opened`/`webview_dialog_closed` (called from `bin/load/`'s
-/// `install_webview_presenter`, in the dialog's own `connect_closed`) lowers
-/// the engine's Wayland subsurface while a dialog is open and raises it again
-/// once the dialog is gone — which makes the *stacking* right, but the engine
-/// blanks its own drawing when a window opens expecting to be covered, and
-/// raising a subsurface back above blank content is still blank content.
-/// Nothing was telling the engine the window it blanked itself for had gone
-/// away. This is that: a publish on [`arm`]'s cached close-report bus id, the
-/// same `MessageBus.publishRaw` mechanism `deeplink.rs`'s `publish_url`
-/// already uses for `Game.launch` — see that function's own doc for why the
-/// engine reading this bus at all is established rather than assumed.
+/// Raising the engine's Wayland subsurface again (`webview_dialog_closed`) fixes
+/// the stacking, but the engine blanks its own drawing when a window opens
+/// expecting to be covered, so without this publish the canvas stays blank. It
+/// goes to [`arm`]'s cached close-report bus id by `MessageBus.publishRaw`, as
+/// `deeplink.rs`'s `publish_url` does for `Game.launch`.
 ///
-/// The payload is `{}`. Nothing in this protocol's key vocabulary names a
-/// window identifier (`STRING_GETTERS` has no `getWindowIdKey`), and Cordial
-/// opens at most one web window at a time, so there is nothing else honest to
-/// put in it — inventing a key nobody asked for would be the same mistake
-/// `nativeReportReceived`'s unused second argument is a warning about.
+/// The payload is `{}`: the protocol's vocabulary has no window identifier,
+/// Cordial opens at most one web window at a time, and inventing a key nobody
+/// asked for would not be honest.
 ///
-/// A loud no-op if [`arm`] never got this far — built without
-/// `getHandleWindowCloseId`, `publishRaw` unexported, or `arm` itself never
-/// run. Silence here would read as "the report was sent" to whoever is
-/// reading the log next to a canvas that is still blank.
+/// A loud no-op if [`arm`] never got this far. Silence would read as "the report
+/// was sent" to whoever is looking at a blank canvas.
 pub fn report_window_closed() {
     // A security check was not opened by the engine's `openWindow`, so the
     // engine is not waiting for `handleWindowClose` -- it is told app focus is
@@ -1351,7 +1213,7 @@ pub fn report_window_closed() {
 
 /// The runtime half of the default fix for issue #40/#34, on unless
 /// `CORDIAL_WEBVIEW_DISABLE_HYBRID_LAUNCH` is set --
-/// `cordial_shell::webview`'s own doc on `hybrid_launch_enabled` describes it
+/// `cordial_window::webview`'s own doc on `hybrid_launch_enabled` describes it
 /// in full. The shell's injected script wraps `Roblox.Hybrid.Game.launchGame`
 /// and posts its JSON payload through `executeRoblox` exactly as any other
 /// bridge message; this is what recognises that specific payload on arrival
@@ -1362,38 +1224,19 @@ pub fn hybrid_launch_enabled() -> bool {
     std::env::var_os("CORDIAL_WEBVIEW_DISABLE_HYBRID_LAUNCH").is_none()
 }
 
-/// Recognises a live `Roblox.Hybrid.Game.launchGame` interception inside an
-/// ordinary `executeRoblox` message, by its `requestType` -- the one field
-/// round 6 of issue #40 confirmed is always present and always
-/// `"RequestGameJob"` for this call, on two different games. Returns whether
-/// the message was claimed: `true` means this function decided what to do
-/// with it and [`forward_bridge_message`] must not also forward it to
-/// `signalJavascriptCallback`, which expects the engine's own "Hybrid
-/// Module" JSON-RPC envelope (`moduleID`/`functionName`) -- a shape this
-/// project has never confirmed and this payload does not match, so
-/// forwarding it there too would not do anything except make the log read as
-/// if two things happened when one did.
+/// Recognises a `Roblox.Hybrid.Game.launchGame` interception inside an ordinary
+/// `executeRoblox` message, by `requestType` `"RequestGameJob"` (issue #40).
+/// Returns whether the message was claimed; if so [`forward_bridge_message`]
+/// must not also forward it to `signalJavascriptCallback`, which expects the
+/// "Hybrid Module" envelope (`moduleID`/`functionName`) and not this payload.
 ///
-/// Every field below is read with `and_then(|v| v.as_str())`, so a field
-/// present but not a JSON string is treated the same as one absent, rather
-/// than passed on as some other type `crate::deeplink::publish_hybrid_game_launch`
-/// was never written to expect.
+/// A field present but not a JSON string is treated as absent.
 ///
-/// **Also closes the web window, once the publish actually succeeds.** Live
-/// on 2026-09-24: joining from the Servers list, with a subscription to
-/// `close-window` (`WebView.closeWindow`, confirmed both exported and
-/// subscribable — see `arm`'s log) armed and watching, never once saw the
-/// engine publish on it, across a real click on a real public server that
-/// joined correctly (screenshot and log both showed the dialog still open,
-/// Join buttons still live, with the game already running behind it). So
-/// Sober closing the window and Cordial not is not a message Cordial was
-/// failing to answer; nothing arrives to answer. This is the fallback the
-/// maintainer asked for: the earliest honest signal available, closing only
-/// once [`crate::deeplink::publish_hybrid_game_launch`] has actually put the
-/// join on the bus, not merely once this function decided to claim the
-/// message -- a failed publish leaves nothing happening, and closing the
-/// window over that would strand the player looking at a blank canvas with
-/// no way back to the server list they were just on.
+/// **Also closes the web window, but only once the publish succeeds**
+/// ([`crate::deeplink::publish_hybrid_game_launch`]). The engine publishes no
+/// `closeWindow` for a join (`docs/analysis/webview-surface.md` section 13), and
+/// closing over a failed publish would strand the player on a blank canvas with
+/// no way back to the server list.
 fn route_as_hybrid_launch(message: &str) -> bool {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(message) else {
         return false;
@@ -1454,44 +1297,25 @@ fn route_as_hybrid_launch(message: &str) -> bool {
 
 /// Hand an approved bridge message to `WebViewProtocol.signalJavascriptCallback`.
 ///
-/// The receiving half of `cordial_shell::webview::set_bridge_sink`, wired to
-/// it by `bin/load/`'s `install_webview_presenter` — see that setter's doc for
-/// the crate dependency edge that rules out the shell calling this directly,
-/// and `cordial_shell::webview::open`'s bridge handler for the policy every
-/// message has already passed before it arrives here.
+/// The receiving half of `cordial_window::webview::set_bridge_sink`, wired by
+/// `bin/load/`'s `install_webview_presenter`; every message has already passed
+/// `cordial_window::webview::open`'s policy. With nothing answering, the page
+/// falls back to ordinary navigation, so Join opens the game's detail page.
 ///
-/// This is the half whose absence made "pressing Join opens the game's detail
-/// page instead of joining it" look like a WebKit bug. It was not: the page's
-/// JS posts its command to `executeRoblox`/`RobloxWKHybrid`, nothing on this
-/// end answered, and the page fell back to ordinary navigation — which is
-/// what a web page does when the application hosting it is not listening.
+/// `signalJavascriptCallback(Ljava/lang/String;)V` is read out of the dex. The
+/// shell mirrors mocktail's two measured contracts before calling this:
+/// `executeRoblox` supplies the posted object's JSON, `RobloxWKHybrid` the
+/// envelope's string `command` property. **A successful call here is not evidence
+/// that Join worked**; only a game actually launching is.
 ///
-/// **The argument shape is established; what the engine does with it is not.**
-/// `signalJavascriptCallback(Ljava/lang/String;)V` is read out of the dex's
-/// own method table (`tools/dex_method.py --class WebViewProtocol`), so the
-/// single `String` is a fact rather than a naming-convention guess. What is
-/// The shell mirrors Mocktail's two measured contracts before calling this:
-/// `executeRoblox` supplies the posted object's JSON, while `RobloxWKHybrid`
-/// supplies the envelope's string `command` property. **A successful call
-/// here is not evidence that Join
-/// worked** — it means the native returned without throwing. The observable
-/// test is a game actually launching, and until someone has seen that, this
-/// having "succeeded" says only that a string reached the engine.
-///
-/// Whether the native is declared static is likewise unsettled, and matters:
-/// [`call_static_strings`] passes the class where an instance method would
-/// want its object. Every other native Cordial reaches this way ignores that
-/// argument, which is why this is worth attempting rather than blocking on —
-/// and a native that does dereference it fails loudly on the error path below
-/// rather than silently doing nothing.
+/// Whether the native is static is unsettled, and matters:
+/// [`call_static_strings`] passes the class where an instance method would want
+/// its object. A native that does dereference it fails loudly on the error path.
 ///
 /// **The message itself is never logged**, only its length, unless
-/// `CORDIAL_LOG=bridge=trace` is set. A bridge command carries whatever the
-/// page and the engine are mid-conversation about, and `docs/analysis/webview-surface.md`
-/// §4's rule about one-time authentication tickets in a web-view url applies
-/// to this direction exactly as it does to that one -- which is why the
-/// switch is opt-in and named for what it does, the same shape as
-/// `CORDIAL_TRACE_TEXT_SHOW_PASSWORDS`.
+/// `CORDIAL_LOG=bridge=trace` is set: a bridge command carries whatever the page
+/// and engine are discussing, which can include a one-time authentication ticket
+/// (`docs/analysis/webview-surface.md` section 4).
 pub fn forward_bridge_message(message: &str) {
     // Written for issue #40: the one fact missing from that whole thread was
     // what the Servers page's Join button actually sends, and a length is not
@@ -1548,7 +1372,7 @@ pub fn connected() -> Option<bool> {
     (rc == 0).then_some(out != 0)
 }
 
-/// Convert a parsed request into what `cordial_shell::webview::open` takes.
+/// Convert a parsed request into what `cordial_window::webview::open` takes.
 ///
 /// A one-for-one field mapping, kept as an explicit function rather than
 /// inlined at the one call site that needs it (see [`set_presenter`]'s doc)
@@ -1563,8 +1387,8 @@ pub fn to_shell_request(
     request: &OpenWindowRequest,
     roblox_session_cookie: Option<String>,
     theme: &'static str,
-) -> cordial_shell::webview::WindowRequest {
-    cordial_shell::webview::WindowRequest {
+) -> cordial_window::webview::WindowRequest {
+    cordial_window::webview::WindowRequest {
         url: request.url.clone(),
         title: request.title.clone(),
         hide_header: request.hide_header,
@@ -1576,7 +1400,7 @@ pub fn to_shell_request(
         // `bin/load/`'s call, wired beside the other `NativeGLInterface`
         // natives) -- one source of truth in `user_agent()` above, so the
         // view and the engine cannot disagree about what this client claims
-        // to be. `None` here means `cordial_shell::webview::open` leaves
+        // to be. `None` here means `cordial_window::webview::open` leaves
         // WebKitGTK's own default in place rather than fabricating a string;
         // see that module for why a mismatch is worse than a fallback.
         //

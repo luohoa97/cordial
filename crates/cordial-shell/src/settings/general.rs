@@ -47,6 +47,7 @@ pub(super) fn add_appearance_groups(
     // Order has to match AppearanceScheme::index/from_index.
     let model = gtk::StringList::new(&["Light", "Dark", "System"]);
     let row = adw::ComboRow::builder()
+        .name("appearance")
         .title("Theme")
         .subtitle("System follows the desktop.")
         .model(&model)
@@ -99,6 +100,7 @@ pub(super) fn add_appearance_groups(
             None => APPLIES_NEXT_PLAY,
         };
         let runtime_row = adw::ComboRow::builder()
+            .name("game_runtime")
             .title("Game runtime")
             .subtitle(subtitle_for(choices.get(selected as usize).and_then(|c| c.0)))
             .model(&runtime_model)
@@ -145,6 +147,7 @@ pub(super) fn add_appearance_groups(
     // Order has to match TitleBar::index/from_index.
     let bar_model = gtk::StringList::new(crate::shell_config::TitleBar::LABELS);
     let bar_row = adw::ComboRow::builder()
+        .name("title_bar")
         .title("Title bar")
         .model(&bar_model)
         .selected(config_for_bar.borrow().title_bar.index())
@@ -171,37 +174,13 @@ pub(super) fn add_appearance_groups(
     page.add(&window_group);
 }
 
-/// "Performance" — the two host-side switches, which are not engine flags.
-///
-/// Separate from the Graphics group above because they are a different kind of
-/// thing: the renderer preference is written into `flags.json` and read by the
-/// engine, whereas these two are environment the shell sets on the client
-/// process and neither of them is Roblox's business.
-///
-/// **The MangoHUD row is insensitive when MangoHUD is not installed, and says
-/// so.** That is the whole reason this function is longer than it looks like it
-/// should be. `MANGOHUD=1` with no layer installed is not an error — the client
-/// starts, nothing appears, and nothing anywhere says why — so a switch offered
-/// unconditionally would be a control that reports success and does not act.
-/// The plugins page in this same window exists in its current form because that
-/// exact defect shipped here twice.
 /// "Session" — what Cordial does with the client, as opposed to how it runs.
-///
-/// **One row, and it is in its own group rather than under Performance
-/// because it is not one.** It was, briefly, and the correction is the reason
-/// this group exists: Performance is GameMode, the background throttle and
-/// MangoHUD -- how hard the machine is driven. When to stop is a preference
-/// about behaviour, and filing it under Performance would have somebody
-/// looking for it in the wrong place and finding the wrong things while they
-/// looked.
-///
-/// A group of one is thin and is the honest shape today. What belongs beside
-/// it later is the rest of "what happens around a session" rather than
-/// anything about frames.
+/// Its own group, because when to stop is not a Performance setting.
 fn build_session_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::builder().title("Session").build();
 
     let close_on_leave = adw::SwitchRow::builder()
+        .name("close_on_leave")
         .title("Quit when you leave a game")
         // Says which moment it acts on, because the obvious worry is that it
         // fires on a network blip. It does not -- the engine's own "returned
@@ -224,6 +203,7 @@ fn build_session_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf
     // **In Session rather than anywhere else**, because it is about what
     // happens when a launch arrives rather than about graphics or plugins.
     let ticket = adw::SwitchRow::builder()
+        .name("carry_launch_ticket")
         .title("Forward browser sign-in tickets to the engine")
         // The row says what it does; the two reasons it is off by default are
         // behind the detail button, and both still have to be somewhere. It
@@ -263,11 +243,13 @@ fn build_session_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf
 fn build_launch_command_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::builder().title("Launch command").build();
     let wrapper = adw::EntryRow::builder()
+        .name("launch_wrapper")
         .title("Launch wrapper, for example prime-run or gamemoderun")
         .text(config.borrow().launch_wrapper.as_str())
         .show_apply_button(true)
         .build();
     let env = adw::EntryRow::builder()
+        .name("launch_env")
         .title("Environment variables, NAME=value separated by spaces")
         .text(config.borrow().launch_env.as_str())
         .show_apply_button(true)
@@ -332,6 +314,12 @@ fn build_launch_command_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<
     group
 }
 
+/// "Performance" — host-side switches, which are environment on the client
+/// process rather than engine flags in `flags.json`.
+///
+/// **The MangoHUD row is insensitive when MangoHUD is not installed, and says
+/// so**: `MANGOHUD=1` with no layer is not an error, so the switch would
+/// otherwise appear to work and do nothing.
 fn build_performance_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>) -> adw::PreferencesGroup {
     // No group description here: Graphics, the first group
     // on this same page, already says "takes effect the next time you press
@@ -342,6 +330,7 @@ fn build_performance_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<Pat
     let group = adw::PreferencesGroup::builder().title("Performance").build();
 
     let gamemode = adw::SwitchRow::builder()
+        .name("gamemode")
         .title("Feral GameMode")
         // The caveat stays and the inventory goes. Which four knobs gamemoded
         // turns is its business; that the switch silently does nothing without
@@ -365,6 +354,7 @@ fn build_performance_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<Pat
     let throttle_model =
         gtk::StringList::new(&["When the window is not visible", "When the window is not focused", "Never"]);
     let throttle = adw::ComboRow::builder()
+        .name("throttle")
         .title("Slow the game down in the background")
         // Six sentences became one, and the one that survived is the
         // misleading-if-omitted half: **Roblox is told the window lost focus
@@ -401,6 +391,7 @@ fn build_performance_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<Pat
     // says the true thing in the same space.
     let accel_model = gtk::StringList::new(&["Only the cursor", "Cursor and camera"]);
     let accel = adw::ComboRow::builder()
+        .name("pointer_acceleration")
         .title("Use system mouse acceleration settings")
         // The half that is misleading if omitted: this is not an "add
         // acceleration" switch. It decides whether the desktop's own pointer
@@ -431,6 +422,7 @@ fn build_performance_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<Pat
 
     let layer = crate::launch::mangohud_layer();
     let mangohud = adw::SwitchRow::builder()
+        .name("mangohud")
         .title("MangoHUD overlay")
         .subtitle(match &layer {
             Some(_) => "Frame rate, frame times and CPU/GPU load, drawn over the game.".to_string(),
@@ -459,7 +451,7 @@ fn build_performance_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<Pat
     // explanation of why it is dead, and "applies at next launch" to a switch
     // that cannot be pressed is noise.
     if layer.is_some() {
-        next_launch(&mangohud, "mangohud");
+        next_launch(&mangohud);
     }
     // Only when it is there to describe: see `detail`, and the comment above.
     if let Some(path) = &layer {
@@ -486,6 +478,7 @@ fn build_performance_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<Pat
     // `launch::vkbasalt_layer` and ADR-041.
     let vkbasalt_layer = crate::launch::vkbasalt_layer();
     let vkbasalt = adw::SwitchRow::builder()
+        .name("vkbasalt")
         .title("Shaders (vkBasalt)")
         .subtitle(match &vkbasalt_layer {
             Some(_) => "Sharpening and anti-aliasing, drawn over the game by vkBasalt's Vulkan layer.".to_string(),
@@ -504,7 +497,7 @@ fn build_performance_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<Pat
         .build();
     vkbasalt.set_subtitle_lines(3);
     if vkbasalt_layer.is_some() {
-        next_launch(&vkbasalt, "vkbasalt");
+        next_launch(&vkbasalt);
     }
     if let Some(path) = &vkbasalt_layer {
         let profile = config.borrow().profile.clone();
@@ -537,23 +530,12 @@ fn build_performance_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<Pat
     group
 }
 
-/// "General" — ordinary client settings.
+/// "Running now": what the open game says about how it takes these settings.
 ///
-/// Resolution and monitor placement are genuine `cordial-run` options and are
-/// still not offered here: `CORDIAL_MONITOR` and `CORDIAL_FULLSCREEN` are read
-/// only by the X11 backend and do nothing on the Wayland one the launcher asks
-/// for, so a row for either would be a control that changes nothing — which is
-/// exactly what the Renderer row turned out to be until this change.
-/// "Running now": what the game that is open says about how it takes these
-/// settings.
-///
-/// **The runtime's word, not this window's.** The rows below say "Applies at
-/// next launch" from a table the shell keeps; this group reads the declaration
-/// the running runtime sent in `settings.get` (ADR-044, ADR-055), so a runtime
-/// that takes a setting differently is described as it is. Hidden when nothing
-/// is running, which is every time the window is opened before a game is
-/// started, and refreshed while it is open because a game can start or exit
-/// under it.
+/// **The runtime's word, not this window's.** The rows say "Applies at next
+/// launch" from a table the shell keeps; this reads the declaration the running
+/// runtime sent in `settings.get` (ADR-044, ADR-055). Hidden when nothing is
+/// running, and refreshed while open because a game can start or exit.
 fn add_running_group(page: &adw::PreferencesPage) {
     let row = adw::ActionRow::builder().build();
     let group = adw::PreferencesGroup::builder().title("Running now").visible(false).build();
@@ -578,6 +560,10 @@ fn add_running_group(page: &adw::PreferencesPage) {
     glib::timeout_add_seconds_local(2, refresh);
 }
 
+/// "General" — ordinary client settings.
+///
+/// No resolution or monitor rows: `CORDIAL_MONITOR` and `CORDIAL_FULLSCREEN` are
+/// read only by the X11 backend and do nothing on Wayland.
 pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::builder()
         .title("General")
@@ -615,6 +601,7 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
         _ => 0,
     };
     let row = adw::ComboRow::builder()
+        .name("graphics")
         .title("Renderer")
         // The per-option mechanics (Vulkan keeps the engine's own GLES3
         // fallback; OpenGL ES withholds the Vulkan loader and has no fallback
@@ -646,22 +633,9 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
 
     // Order has to match GraphicsOptimization::index/from_index.
     //
-    // Five entries rather than a device dropdown beside a CPU dropdown. The
-    // reasoning is in `GraphicsOptimization`'s own doc: they are two
-    // parameters and one question, and a cross product of them would be six
-    // rows for combinations nobody has measured. Each label here names what it
-    // actually sets.
-    // **Short enough that the row can show which one is selected.** These read
-    // "Windows PC, more CPU cores" and the row rendered "Windows PC, more..."
-    // -- the ellipsis landing exactly on the word that distinguishes the three
-    // Windows PC entries from each other, so the control could not be read at
-    // a glance and the two core-count variants were indistinguishable.
-    // Reported alongside the same fault on Frame pacing.
-    //
-    // The device and the core count are two facts, so they are separated by a
-    // dash rather than run together into a sentence: the eye can find "more
-    // cores" at the end of a short label in a way it cannot find "more CPU
-    // cores" at the end of a long one.
+    // Keep the labels short enough for the row to show the selected one, with
+    // the core count after a dash: an ellipsis lands on the word that
+    // distinguishes the Windows PC entries.
     let optimisation_model = gtk::StringList::new(&[
         "Windows PC",
         "Roblox app",
@@ -670,22 +644,11 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
         "Windows PC - fewer cores",
     ]);
     let optimisation = adw::ComboRow::builder()
+        .name("graphics_optimization_mode")
         .title("Graphics optimisation")
-        // **The honest half, and the half that would be misleading if left
-        // out.** It would be easy to write this row as though picking a
-        // different device made Roblox draw less, and nothing has shown that.
-        // What is established is what each identity makes roblox.com serve
-        // (`native/init_params.cpp`'s `device_identity`) and that `isTablet` is
-        // a field the engine reads; the step from there to a frame rate is an
-        // inference, and a settings page is the last place it should be stated
-        // as fact.
-        // Trimmed to three lines from five, for the same reason as the labels:
-        // a subtitle long enough to squeeze the value out of the row is not
-        // helping anybody read the row. The parts kept are the two that change
-        // what somebody picks -- that Android tablet has been reported to
-        // break things, and that none of this has been measured to change the
-        // frame rate. The rest, including which identity roblox.com serves
-        // what to, is in `GraphicsOptimization`'s own doc beside the code.
+        // Must not suggest that a different identity makes Roblox draw less:
+        // nothing has shown that (`native/init_params.cpp`'s `device_identity`).
+        // The subtitle stays short so it does not squeeze the value out.
         .subtitle("What Cordial tells Roblox it is, and how many cores the engine may use.")
         .model(&optimisation_model)
         .selected(config.borrow().graphics_optimization_mode.index())
@@ -710,29 +673,13 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
 
     // Order has to match PresentMode::index/from_index.
     //
-    // **Automatic is last, not first, and that is the opposite of the Renderer
-    // row above.** There it is first because it is the recommended value; here
-    // the recommended value is FIFO, and putting the one that means "no
-    // opinion" at the top of a list whose whole point is a power default would
-    // invite people to leave it there. It stays on the list because an absent
-    // `CORDIAL_PRESENT_MODE` is the only state in which a plugin's
-    // `CordialPresentMode` counts, and removing the row's only route to that
-    // state would silently retire a capability ADR-020 documents.
-    // **Short enough to read in the row, which the first draft was not.**
-    // An `AdwComboRow` puts the selected value in whatever space the title and
-    // subtitle leave and ellipsises it: "Uncapped, no tearing (Mailbox)" came
-    // out as "Uncapped, no tearing (..." with the one word that distinguishes
-    // it cut off. Reported with a screenshot. These are the names the request
-    // used, they fit, and what each means is one line below instead of five
-    // squeezed into the row.
-    //
-    // Mailbox first, because it is the default and the recommended value, and
-    // the Renderer row above puts its own default first for that reason. FIFO
-    // was briefly the default and briefly first; it is neither now, and the
-    // subtitle names the cost rather than leaving somebody to find it the way
-    // the first reporter did.
+    // Mailbox first because it is the default. Automatic stays on the list: an
+    // absent `CORDIAL_PRESENT_MODE` is the only state in which a plugin's
+    // `CordialPresentMode` counts (ADR-020). Keep the labels short, or the
+    // `AdwComboRow` ellipsises the word that distinguishes them.
     let present_model = gtk::StringList::new(&["Mailbox", "FIFO", "Immediate", "Automatic"]);
     let present = adw::ComboRow::builder()
+        .name("present_mode")
         .title("Frame pacing")
         // What a user can act on, in the order they need it: what the default
         // does, what changing it costs, and the one caveat that would
@@ -765,6 +712,7 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
     // the same kind of thing as the Renderer row -- and not how hard the
     // machine is driven.
     let gamepad = adw::SwitchRow::builder()
+        .name("gamepad")
         .title("Controllers")
         // **The caveat is on the row because it is the reason somebody would
         // turn this off.** The buttons work; the glyphs Roblox draws may name
@@ -799,11 +747,12 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
     // an `AdwToggleGroup`: that one needs libadwaita 1.7 and Cordial builds
     // against 1.5.
     let touchscreen = adw::ActionRow::builder()
+        .name("touchscreen")
         .title("Report touchscreen")
         .subtitle("Automatic: not beside a keyboard and mouse.")
         .build();
     touchscreen.set_subtitle_lines(2);
-    next_launch(&touchscreen, "touchscreen");
+    next_launch(&touchscreen);
     let positions = gtk::Box::builder().css_classes(["linked"]).valign(gtk::Align::Center).build();
     let mut first: Option<gtk::ToggleButton> = None;
     for (choice, label) in crate::shell_config::Touchscreen::ALL {

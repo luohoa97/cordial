@@ -1,81 +1,24 @@
-//! What state a window was left in, kept per profile.
+//! What state a window was left in, kept per profile:
+//! `<profile_dir>/window.json` for the launcher and `game-window.json` for the
+//! one Roblox runs in. Two files because a maximised launcher does not mean a
+//! maximised game.
 //!
-//! Two windows, two files, one shape: `<profile_dir>/window.json` for the
-//! launcher and `<profile_dir>/game-window.json` for the one Roblox runs in.
+//! Width, height, maximised, fullscreen, the set the GNOME HIG names. The size
+//! is the *unmaximised* one (`gtk_window_get_default_size`), and the save sites
+//! in `window.rs` write nothing while maximised or fullscreen, because a
+//! transition in flight reports their extent through the same properties.
 //!
-//! ## Why two files and not one
+//! Per profile, not `shell.json`, by ADR-013: a fullscreen choice made on a
+//! throwaway profile must not follow the user to the one they play on. A missing
+//! file means [`WindowState::default`].
 //!
-//! A maximised launcher does not mean a maximised game window and never did.
-//! They are different sizes for different jobs -- the launcher is a 540x340
-//! chooser, the game window is whatever fills a monitor -- and one record would
-//! make the last window closed decide how the next one opens. GNOME does not
-//! share geometry between an application's windows either.
+//! No position: Wayland has no request that places a toplevel (ADR-011), so
+//! saving one would be a setting nothing could restore.
 //!
-//! ## What is remembered, and what GNOME says to remember
-//!
-//! Width, height, maximised, fullscreen. That is the whole of the set the HIG
-//! names, and the *unmaximised* width and height at that: restoring a
-//! maximised window means restoring the size it should return to when it is
-//! unmaximised, not the size of the screen it was covering. GTK does that part
-//! -- `gtk_window_get_default_size` reports the unmaximised size -- and the
-//! save sites in `window.rs` decline to write at all while the window is
-//! maximised or fullscreen, because both states report their own extent through
-//! those same properties while a transition is in flight.
-//!
-//! ## Why per profile, not `shell.json`
-//!
-//! ADR-013 draws the line between the two config surfaces by what a setting
-//! *is*, not by which directory it started in: appearance stays global because
-//! it is application chrome, and everything that answers a question about one
-//! account moves into the profile. A window preference argues for the profile
-//! side of that line for the same reason the task that added this file was
-//! given in the first place -- a fullscreen choice made while poking at a
-//! throwaway profile must not silently follow the user onto the profile they
-//! actually play on. That is exactly the grants-file argument ADR-013 makes at
-//! length, applied to one more setting: an approval, or here a preference,
-//! given in one profile answering a question about a different one.
-//!
-//! ## Placement, per ADR-013
-//!
-//! Same shape as `network.rs`'s own placement note: `window.json` lives beside
-//! `flags.json`, `plugin-grants.json` and `network.json` inside the profile
-//! directory rather than in `$XDG_CONFIG_HOME/cordial/shell.json`. There is no
-//! legacy file to migrate -- this setting did not exist anywhere before this
-//! change -- so absence simply means [`WindowState::default`], windowed at
-//! whatever size `window.rs` already asked for before this file existed.
-//!
-//! ## Why there is no saved position
-//!
-//! `host_window.rs`'s own `smallest_monitor` doc already says it: "Wayland
-//! does not let a client choose, or even learn in advance, which output its
-//! toplevel will be mapped on -- that is the compositor's decision". The
-//! corollary is the same for *placing* a mapped toplevel: there is no
-//! `xdg_toplevel` request that moves a window to a coordinate, on any
-//! compositor, by design -- ADR-011 is the decision that put Cordial on
-//! Wayland at all, and ADR-011 is explicit that the X11-only capabilities it
-//! gave up are not coming back. A `WindowState` with an `(x, y)` in it would be
-//! two fields this file could write and nothing could ever read back, which is
-//! worse than not having them: a settings file that appears to remember
-//! something it cannot is the "stub that returns success" AGENTS.md rules out,
-//! wearing a config file instead of a function. So this remembers size only.
-//!
-//! ## The escape hatch
-//!
-//! The risk named in this feature's task is real and specific: a launch that
-//! comes up fullscreen with a broken renderer, or a display that no longer
-//! exists, traps the user behind chrome they cannot get to. That risk is about
-//! the *engine's* window -- black canvas, no frame, nothing to click -- and
-//! the game window now has its own physical F11 handler before engine key
-//! delivery. It does not depend on the launcher's accelerator group, so it is
-//! available even when the engine canvas has focus or has failed to draw.
-//!
-//! So both windows restore this state before they are shown. The launcher's
-//! `win.fullscreen` action and the game's direct F11 handler are installed
-//! before their first frame, leaving no gap in which a restored fullscreen
-//! window has no keyboard way out.
-//!
-//! The game and launcher remain separate records. Restoring either is now safe:
-//! the launcher owns `win.fullscreen`, and the game owns the direct F11 path.
+//! A restored fullscreen window with a broken renderer must still have a way
+//! out, so both windows restore before they are shown and their handlers
+//! (`win.fullscreen` in the launcher, direct F11 before engine key delivery in
+//! the game) are installed before the first frame.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -83,7 +26,7 @@ use std::path::{Path, PathBuf};
 /// One profile's remembered window state. `#[serde(default)]` on the struct
 /// and `Option` on the size fields mean a file written before a field existed,
 /// or one with only `fullscreen` in it, still loads -- same shape as
-/// `ShellConfig` and `NetworkConfig` in this crate.
+/// the launcher's `ShellConfig` and `cordial-host-core`'s `NetworkConfig`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct WindowState {

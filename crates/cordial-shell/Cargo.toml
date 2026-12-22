@@ -17,41 +17,16 @@ path = "src/lib.rs"
 name = "cordial-shell"
 path = "src/main.rs"
 
-# The in-experience web window. Off by default because it needs
-# `webkitgtk6.0-devel`, which an immutable host does not have and cannot get
-# without layering a package and rebooting -- the same reason `just build
-# distrobox` exists. The container has the headers; the host has only the
-# runtime library, and a container-built binary runs on the host perfectly well
-# because the runtime library is what execution needs.
-#
-# So: `just build distrobox` gets a client that can open account settings and
-# buy Robux, and `just build host` gets one that cannot. That is a worse default
-# than it sounds only until somebody tries to build on a stock Silverblue.
 [features]
 default = []
-webview = ["dep:webkit6"]
+# The in-experience web window; `cordial-window`'s manifest says what it needs.
+webview = ["cordial-window/webview"]
 # Whether the client built beside this launcher can play in VR. Nothing is
-# compiled differently: `cordial-runtime/vr` turns this on, and the launcher
-# reads it as `vr::COMPILED_IN` so it never offers a mode `cordial-run` would
-# refuse. Why a feature rather than asking `cordial-run`: ADR-053, decision 8.
-vr = []
-
-# Asks a live page what it got, which is the only way to answer "does this
-# machine's WebKitGTK do WebAuthn" — see the file. Not built by `cargo test
-# --workspace`, which runs without `webview`: an example whose
-# `required-features` are absent is skipped rather than failed.
-# The frame-scope question webview.rs's TopFrame choice turns on: does a user
-# script reach a nested frame, and can that frame see the message handler at
-# all. Needs a real WebKitGTK and a display, so it is an example rather than a
-# test -- and `required-features` keeps `cargo test --workspace` skipping it
-# rather than failing on a missing dependency.
-[[example]]
-name = "frame_scope_probe"
-required-features = ["webview"]
-
-[[example]]
-name = "webauthn_probe"
-required-features = ["webview"]
+# compiled differently: the launcher reads `cordial-host-core/vr` as
+# `vr::COMPILED_IN` so it never offers a mode `cordial-run` would refuse.
+# `cordial-runtime/vr` turns that one on, and this name forwards to it. Why a
+# feature rather than asking `cordial-run`: ADR-053, decision 8.
+vr = ["cordial-host-core/vr"]
 
 [dependencies]
 libc = "0.2"
@@ -64,12 +39,14 @@ cordial-plugins = { path = "../cordial-plugins" }
 # What the runtime needs too and has no GTK: profiles, secrets, the network
 # gate, the version stamp. Re-exported by `lib.rs` under the old paths.
 cordial-host-core = { path = "../cordial-host-core" }
+# The GTK half of the same: the window, the editors, the web view and the theme
+# helper. Re-exported by `lib.rs` under the old paths.
+cordial-window = { path = "../cordial-window" }
 # The live-settings wire: the message types, the codec and the bounded line
 # reader the launcher uses to talk to a running client (ADR-044, ADR-055). This
 # crate is the one under MIT OR Apache-2.0; it depends on serde and serde_json
 # only, so it adds no native code to the launcher.
 cordial-protocol = { path = "../cordial-protocol" }
-cordial-window-policy = { path = "../cordial-window-policy" }
 cordial-runtime-link = { path = "../cordial-runtime-link" }
 # The engine cache's stamp (ADR-015). `install.rs` used to test presence alone,
 # so a new Roblox build left the old engine in place and Cordial ran it against
@@ -94,7 +71,6 @@ percent-encoding = "2"
 # Fedora 44 and nothing older. At 4.12 the base can be Ubuntu 24.04, whose
 # glibc 2.39 is exactly the floor `packaging/check-glibc-floor.sh` declares.
 # See ADR-032.
-cordial-webview-core = { path = "../cordial-webview-core" }
 gtk4 = { version = "0.11", features = ["v4_12"] }
 # Getting `libroblox.so` out of the APK. On a split build it is inside
 # `split_config.x86_64.apk` rather than `base.apk`, so the shell has to open a
@@ -122,15 +98,6 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 # project's most expensive mistake; a floor that only one of them meets is the
 # same mistake at configure time.
 libadwaita = { version = "0.9", features = ["v1_5"] }
-# Optional: see [features] above.
-webkit6 = { version = "0.6", optional = true }
-# `gdk_wayland_surface_get_wl_surface`/`gdk_wayland_display_get_wl_display`,
-# which is all `host_window` wants from it — the raw pointers the runtime's
-# hand-marshalled Wayland code needs to parent the engine's surface to this
-# window. Deliberately without the `wayland_crate` feature: that would pull in
-# a second, typed Wayland binding alongside the one `cordial-runtime` already
-# hand-rolls, and the two would then disagree about who owns a proxy.
-gdk4-wayland = "0.11"
 
 [dev-dependencies]
 tempfile = "3"

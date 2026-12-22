@@ -1,36 +1,14 @@
 //! The bar and the line of status shown while Cordial fetches the Roblox build.
 //!
-//! Same primitives as `window::starting_dialog` -- a bar and a line under it --
-//! because they are the same kind of moment and two different-looking "please
-//! wait" treatments in one program is one too many.
+//! The same primitives as `window::starting_dialog`. It is a widget, not a
+//! window: it replaces the button that was pressed, so the screen the download
+//! was started from reports it.
 //!
-//! **It is a widget and not a window.** It began as a second modal dialog, and
-//! that was one window too many in both places it appeared: the first-run
-//! screen already has a button somebody just pressed and a line under it, and
-//! the changelog window already has a status line above its button. Opening a
-//! separate box in front of either says nothing the space already there could
-//! not, and leaves the user with two windows to dismiss for one action. So the
-//! button is replaced in place by the bar, and the screen the download was
-//! started from is the screen that reports it.
-//!
-//! **The bar is determinate, and that is the difference that matters.** The
-//! starting dialog pulses, and its comment is emphatic about why: the shell
-//! holds a pid and not a progress channel, so a bar that filled at a made-up
-//! rate would be inventing a measurement. Here the number is real. The provider
-//! reports bytes as they arrive and the server's `Content-Length` when it gave
-//! one, so this fills against something measured and says so in units somebody
-//! can check against their own network.
-//!
-//! When the server did not declare a length the bar goes back to pulsing rather
-//! than guessing a denominator. That case is rare on this path and it is the
-//! same rule from the other side: show what is known, never a plausible number
-//! that is not.
-//!
-//! The estimate is deliberately crude -- bytes so far over seconds so far, which
-//! is an average and not a forecast. It is honest about being one by only
-//! appearing once there is enough of a sample to be worth anything, and by
-//! rounding to whole minutes past sixty seconds. A countdown that ticks
-//! backwards precisely is a promise; this is an indication.
+//! The bar is determinate because the number is measured: bytes as they arrive
+//! against the server's `Content-Length`. Without a declared length it pulses
+//! rather than guess a denominator. The time estimate is a plain average, shown
+//! only once there is enough of a sample and rounded to whole minutes past
+//! sixty seconds.
 
 use libadwaita::gtk;
 use libadwaita::gtk::glib;

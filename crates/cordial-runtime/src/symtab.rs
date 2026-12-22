@@ -248,16 +248,12 @@ fn resolve(
 /// `host_libc` resolves libc symbols from the host as well. It is ABI-unsafe and
 /// exists to see how far execution gets, not to be correct.
 ///
-/// `imports` is what the engine's own ELF says it needs, read by `crate::elf`.
-/// **It is the answer to issue #15.** The generated stub table is only as
-/// current as `docs/analysis/undefined-symbols.tsv`, and twice a Roblox update
-/// has added an ordinary libc import the host had all along -- `hypotf`, then
-/// `getpwuid_r` -- and stopped the client loading until somebody hand-edited
-/// that file. Anything in `imports` and not in `SYMBOLS` is resolved here from
-/// the host on the same rules as everything else. What the host cannot answer
-/// is *not* given a stub: there is no generated one to give it, and inventing a
-/// silent zero is how the next `hypotf` becomes a mystery rather than an error.
-/// It goes in `unprovidable`, the load fails on it, and the log names it.
+/// `imports` is what the engine's own ELF says it needs, read by `crate::elf`, so
+/// that a new import the host has does not stop the client until somebody edits
+/// `docs/analysis/undefined-symbols.tsv` (issue #15). Anything in `imports` and
+/// not in `SYMBOLS` is resolved from the host on the same rules. What the host
+/// cannot answer is *not* given a stub: it goes in `unprovidable`, the load fails
+/// on it, and the log names it.
 pub fn build(host_libc: bool, imports: &crate::elf::Imports) -> SymbolTable {
     // (host soname, Android soname it stands in for)
     //

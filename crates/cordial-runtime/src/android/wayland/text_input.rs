@@ -137,9 +137,9 @@ impl WaylandWindow {
     /// `text` -- this only decides which GTK primitive to use.
     ///
     /// **Now three-way, not two.** Added alongside the multi-line editor:
-    /// [`cordial_shell::host_window::HostWindow::editor_multiline_active`]
+    /// [`cordial_window::host_window::HostWindow::editor_multiline_active`]
     /// reports which of `editor`/`editor_multiline`
-    /// [`cordial_shell::host_window::HostWindow::set_text_overlay`] most
+    /// [`cordial_window::host_window::HostWindow::set_text_overlay`] most
     /// recently placed, which is the same widget GDK is currently handing
     /// keystrokes to -- so a `paste`/`settext` into a multi-line box lands in
     /// the widget that owns it and keeps its newlines, rather than in the

@@ -145,3 +145,15 @@ reasoning about what the field ought to mean.
 **The keyboard took a week and the answer was one number.** `nativePassKeyEvent` wants Linux evdev codes; it was being handed Android keycodes. Exactly one key worked, `D`, because `AKEYCODE_D` and `KEY_D` are both 32, and Alt made the character jump, because `AKEYCODE_ALT_LEFT` is 57 and so is `KEY_SPACE`. Four theories were measured and disproved first, every one of them assuming a number was wrong somewhere. The numbers were fine; the vocabulary was.
 
 The camera uses the compositor's *unaccelerated* motion pair: using the accelerated one made sensitivity depend on the desktop's mouse settings and made the camera speed up through a fast sweep.
+
+## A quiet X socket does not mean an empty queue (#167)
+
+The pump once checked only `poll` on the connection descriptor. Issue #167
+measured 915 to 3253 pumps a session where `XPending` still found events after
+`poll` had reported nothing: median per-second maximum mouse delay 145 ms, keys
+up to 2.7 s, against 6 to 16 ms with the queue checked too. libX11 batch-reads,
+and Mesa's Vulkan WSI shares the `Display` and reads through xcb underneath.
+Per X(3) on libX11 1.8.14, `XPending` returns a non-empty queue's count without
+I/O. On a private Xvnc its empty path never hung across 3-second runs of idle
+ticks, and it saw all 200 stranded events where `XQLength` saw none.
+`CORDIAL_X11_DRAIN=0` restores the socket-only check.

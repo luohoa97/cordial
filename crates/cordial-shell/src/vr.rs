@@ -27,8 +27,9 @@ use std::process::Command;
 pub const HOST_SUPPORTED: bool = cfg!(target_arch = "x86_64") && COMPILED_IN;
 
 /// Whether the VR mode was compiled in: `cordial-runtime/vr`, which every
-/// package turns on and a checkout's plain `cargo build` does not.
-pub const COMPILED_IN: bool = cfg!(feature = "vr");
+/// package turns on and a checkout's plain `cargo build` does not. It reaches
+/// the launcher through `cordial-host-core`'s feature of the same name.
+pub const COMPILED_IN: bool = cordial_host_core::VR_COMPILED_IN;
 
 /// The WiVRn Flatpak's application id.
 pub const WIVRN_FLATPAK: &str = "io.github.wivrn.wivrn";

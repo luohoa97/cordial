@@ -1,22 +1,12 @@
 //! What version this is, and which build of it.
 //!
-//! **Two facts, not one, and the mistake was treating them as alternatives.**
-//! The version is what the manifest says and is the thing anything ordering two
-//! releases compares. The commit is provenance: it answers "which exact build
-//! is this" in a bug report and nothing else.
+//! **Two facts, not one.** The version is the manifest's and is what releases
+//! are compared by. The commit is provenance, for a bug report and nothing
+//! else.
 //!
-//! Before this split, `build.rs` stamped `git describe --tags --always --dirty`
-//! as the version, which meant a tree whose `Cargo.toml` said 0.11.0 displayed
-//! `0.10.0-26-g571e69b-dirty` -- the *previous* release. Meanwhile
-//! `cordial-update`'s User-Agent has always been built from
-//! `CARGO_PKG_VERSION`, so the same binary told a mirror it was 0.11.0 while
-//! its title bar said 0.10.0. Two numbers that can disagree eventually do.
-//!
-//! [`GIT_SHA`] is `option_env!` rather than `env!` deliberately: an AUR source
-//! package, a `cargo publish`, a vendored build and the Flatpak's `type: dir`
-//! source all arrive without a usable `.git`, and none of them should fail to
-//! compile over it. They get a clean [`VERSION`] and no commit, which is the
-//! correct answer rather than a degraded one.
+//! [`GIT_SHA`] is `option_env!` on purpose: an AUR source package, a vendored
+//! build and the Flatpak's `type: dir` source have no usable `.git` and must
+//! still compile.
 
 /// The version. `Cargo.toml`'s, always, and the only thing that may be compared.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -31,23 +21,13 @@ pub const GIT_SHA: Option<&str> = option_env!("CORDIAL_GIT_SHA");
 
 /// What this is, under what licence, and where it came from.
 ///
-/// Compiled into every binary that links this crate -- `cordial-run` included,
-/// since `cordial-runtime` depends on this one -- so that `strings` answers the
-/// question for a build that arrived without its repository. An AUR source
-/// package, a vendored tarball and a fork's own release all reach somebody that
-/// way, and the licence Cordial is under is not a thing they should have to go
-/// looking for.
+/// Compiled into every binary that links this crate, so `strings` answers it
+/// for a build that arrived without its repository, and so the GPL notice is
+/// likely to survive a fork.
 ///
-/// GPL-3.0-or-later asks a modified version to carry its notices forward. A
-/// notice that is already in the binary is more likely to survive that than one
-/// somebody has to remember to copy across.
-///
-/// **This is a notice and deliberately not a watermark.** Nothing reads it
-/// back, nothing checks whether it is still there, and stripping it breaks
-/// nothing -- AGENTS.md rules out client-side integrity marks, and anything
-/// that behaved differently when this string was missing would be one. It is
-/// here to be read, including by somebody who has forked this and is deciding
-/// what they owe.
+/// **A notice and deliberately not a watermark.** Nothing reads it back or
+/// checks for it, and stripping it breaks nothing (AGENTS.md rules out
+/// integrity marks).
 pub const NOTICE: &str =
     concat!("Cordial ", env!("CARGO_PKG_VERSION"), " — GPL-3.0-or-later — https://github.com/luohoa97/cordial");
 

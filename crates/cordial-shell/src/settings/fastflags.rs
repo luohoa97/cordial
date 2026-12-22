@@ -9,30 +9,8 @@ use libadwaita::prelude::*;
 
 use crate::shell_config::ShellConfig;
 
-/// "FastFlags" — the user's own `flags.json`, edited as text.
-///
-/// **A sixth page, in a window that was cut from seven to five.** That
-/// reduction was reported as "why are there so many tabs" and the rule it
-/// established is the one applied here: Appearance and Get Plugins went
-/// because neither was a *destination* -- nobody opens Settings to change a
-/// theme. FastFlags is the opposite. Somebody who has a flag list from a video
-/// or a Discord message came here for exactly this and nothing else, and
-/// burying a JSON editor inside another page would put it behind a scroll.
-///
-/// **Text rather than a row per flag.** The flags people actually use arrive as
-/// a block of JSON copied from somewhere, so the paste is the interaction. A
-/// typed editor would mean transcribing forty lines by hand, and would have to
-/// know every flag's type -- which nothing here does, and which Roblox does not
-/// publish.
-///
-/// The format is Bloxstrap's because it is already Cordial's:
-/// `flags::read_layer` has always taken a flat object of name to value. That is
-/// asserted in `flags::tests::a_bloxstrap_style_document_parses` rather than
-/// claimed here.
-/// The colour tags the FastFlags editor paints with, in scanner order.
-///
-/// Kept as a list rather than five named fields because every user of them
-/// walks the whole set; there is no code that wants only the string colour.
+/// The colour tags the FastFlags editor paints with, in scanner order. A list
+/// because every user walks the whole set.
 type HighlightTags = std::rc::Rc<Vec<(cordial_shell::json_highlight::Token, gtk::TextTag)>>;
 
 fn highlight_tags(buffer: &gtk::TextBuffer) -> HighlightTags {
@@ -98,6 +76,13 @@ fn apply_highlight(buffer: &gtk::TextBuffer, tags: &HighlightTags) {
     }
 }
 
+/// "FastFlags" — the user's own `flags.json`, edited as text.
+///
+/// A page of its own because somebody with a flag list to paste came for exactly
+/// this. Text rather than a row per flag: flags arrive as a block of JSON, and a
+/// typed editor would need every flag's type, which Roblox does not publish. The
+/// format is Bloxstrap's, which `flags::read_layer` takes
+/// (`flags::tests::a_bloxstrap_style_document_parses`).
 pub(super) fn build_fastflags_page(
     config: Rc<RefCell<ShellConfig>>,
     dialog: &adw::PreferencesDialog,
@@ -115,32 +100,10 @@ pub(super) fn build_fastflags_page(
     let profile_dir = cordial_shell::profile::dir(&profile).ok();
     let path = profile_dir.as_ref().map(|d| cordial_plugins::flag_document::path_in(d));
 
-    // **The actions sit under the editor, in a row with the path, and this is
-    // the third arrangement.** They started as a floating button box below the
-    // editor with a bare status label beside them, which had no structure --
-    // three things loose at the bottom of a page. That was read as "the bottom
-    // is wrong" and they moved into the group's header suffix, which was the
-    // wrong lesson: the problem was that nothing was grouped, not where the
-    // group was.
-    //
-    // The header made it worse in a way only a screenshot shows. A suffix
-    // shares its row with the title *and* the description, so a two-line
-    // description squeezes into a narrow column while the buttons take a third
-    // of the width, and a suffix box with no `valign` stretches to the height
-    // of all of it -- two slabs the height of a paragraph. libadwaita means a
-    // suffix for one small control, a switch or a single button, not a
-    // destructive action and a suggested one side by side.
-    //
-    // So: back to the bottom, but as one row rather than three loose widgets.
-    // The path and the actions share it, which is the structure that was
-    // missing the first time. It also puts them in reading order -- what this
-    // is, then the thing you edit, then where it goes and what to press --
-    // where the header put "Apply" above the box it applies.
-    //
-    // Not a pinned `GtkActionBar`: an `AdwPreferencesPage` scrolls its own
-    // content and the dialog's view switcher already owns the real bottom of
-    // the window, so a second pinned bar would stack two bars for one page.
-    // This page fits without scrolling anyway.
+    // The path and the actions share one row under the editor. Do not move the
+    // buttons into the group's header suffix: a suffix shares its row with the
+    // title and description, which are squeezed while the buttons stretch to
+    // their height. libadwaita means a suffix for one small control.
     let group = adw::PreferencesGroup::builder()
         .title("Engine flag overrides")
         .description(

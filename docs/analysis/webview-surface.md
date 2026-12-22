@@ -424,7 +424,7 @@ the flow needs is absent from the browser engine, not merely disabled in it.
 
 ### What was measured
 
-`crates/cordial-shell/examples/webauthn_probe.rs` drives the same
+`crates/cordial-window/examples/webauthn_probe.rs` drives the same
 `webview::open` the engine's `openWindow` request takes — same ephemeral
 `NetworkSession`, same `UserContentManager`, same policy — and `open` asks the
 loaded page three questions. Against `https://www.roblox.com/login`, six
@@ -599,6 +599,16 @@ both give their web views the Android shape whatever they tell the engine
   the windows that need the bridge get it. See
   [ADR-063](../adr/ADR-063-sign-in-challenge-windows-get-the-native-bridge.md).
 
+## 13. `closeWindow` is not published for a join (2026-09-24)
+
+With `WebView.closeWindow` subscribed (`arm`'s log showed it), a signed-in join
+of a public Brookhaven server from the Servers list delivered the
+`RequestGameJob` payload, published `Game.launch` and ran the game behind the
+still-open dialog, and the callback never fired. Sober closing its window there
+is therefore not a message Cordial fails to answer, and `route_as_hybrid_launch`
+closes the window itself once the join is published. The engine does publish it
+in other cases; section 10 shows one.
+
 ## The transport, found in mocktail's bridge rather than by tracing
 
 `crates/cordial-runtime/src/webview.rs` said the receiving half could not be
@@ -687,3 +697,32 @@ callback and a `Connection` per message id rather than one of each. It is
 ordinary C++ and it is not large; it is simply not something to bolt onto
 clipboard's globals in passing, because the failure mode is the clipboard
 quietly ceasing to work with nothing in the log to say why.
+
+## 11. User scripts and nested frames
+
+Measured with `cargo run -p cordial-window --features webview --example
+frame_scope_probe`, against a page with one same-origin `srcdoc` child:
+
+    TopFrame   -> ["top"]
+    AllFrames  -> ["top", "nested"]
+
+A nested frame does receive the script under `AllFrames`, and can reach
+`window.webkit.messageHandlers`: handlers are registered per script world, not
+per frame. `AllFrames` is WebKitGTK's documented default. Cordial narrows to
+`TopFrame` because `script-message-received` does not say which frame sent a
+message.
+
+## 12. `about:` frames and the sign-in security check (2026-12-13)
+
+Signing in on Roblox 2.749.0.1427 reached the security check at
+`/challenge/cdn/hybrid`, which rejected every answer and asked for another.
+The log showed `[webview] blocked navigation to scheme about host none` eleven
+times across two openings. Only the exact string `about:blank` was allowed
+then, so every refusal was another `about:` form; `about:srcdoc` and
+`about:blank` with a fragment or query are the forms a page produces by itself.
+
+Roblox's player log records the check's `challengeDisplayed` and
+`challengeCompleted` bridge messages. Before allowing those forms, 2 of 2
+openings were displayed and never completed; after, the check completed
+(`captchav2`) on two accounts, one opening each. Not repeated with the change
+reverted. The refusal line now prints the path.

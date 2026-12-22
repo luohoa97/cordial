@@ -1,134 +1,21 @@
 //! Per-profile network egress: whether an instance may start at all without a
 //! VPN already up underneath it.
 //!
-//! ## The problem this answers
+//! A profile marked [`Mode::VpnRequired`] refuses to start unless the check
+//! command in its own `network.json` exits zero, from both entry points (the
+//! launcher and `cordial-run` by hand). Cordial names no tool and ships no
+//! default. It does not bring a tunnel up, and does not isolate a running
+//! profile's traffic from another profile's.
 //!
-//! AGENTS.md already states the constraint this file exists to satisfy: "Do
-//! not test with an account anyone cares about, and keep test accounts on a
-//! separate IP. The risk is collateral rather than causal: enforcement is
-//! automated, runs in waves, and associates accounts sharing an address." That
-//! sentence assumes a mechanism for giving a profile a separate address, and
-//! until this file there was none — every profile, however many are signed in
-//! at once (ADR-012 demonstrates two, side by side), shares this machine's one
-//! route to the internet.
+//! It is deliberately not an `http_proxy` setting: the engine's real-time game
+//! transport (`RtcIoRna`) is not HTTP and would still leave by the ordinary
+//! route, so the setting would be believed and not work. A network namespace
+//! would be airtight but needs `CAP_NET_ADMIN` and cannot hold a
+//! NetworkManager tunnel. Both are argued in
+//! [ADR-016](../../../docs/adr/ADR-016-per-profile-network-egress.md).
 //!
-//! ## Why this is not an `http_proxy` setting
-//!
-//! The obvious shape for "this profile's traffic goes through a proxy" is an
-//! environment variable, and it was considered and rejected, on two
-//! independent grounds — either one would be enough on its own.
-//!
-//! **Cordial's own requests would follow it, but not for a per-profile
-//! reason.** *Correction, 2026-10-02:* this paragraph said `ureq` does not
-//! consult `http_proxy`/`HTTPS_PROXY` on its own. It does: ureq 3's default
-//! `Config` takes `Proxy::try_from_env()`, which reads `ALL_PROXY`,
-//! `HTTPS_PROXY`, `HTTP_PROXY`, their lowercase forms and `NO_PROXY`, and
-//! nothing in Cordial overrides that (read from ureq 3.3.0's source, not run).
-//! So the client-settings fetch through `cordial_update::http::get_text`, the
-//! update check and the downloads all go through a proxy set in the
-//! environment, and check its certificate against ureq's bundled roots rather
-//! than the host's. That makes a process-wide variable, not a per-profile
-//! setting, which is why the first ground still holds in substance.
-//!
-//! **Even where the engine's own traffic would see it, it is not the traffic
-//! that matters most.** `client_settings.rs` and `android/asset.rs` both
-//! record, from the engine's own behaviour, that its HTTP stack is curl —
-//! `CURLOPT_CAINFO` wants a real filesystem path, which is what sent the CA
-//! bundle extraction to a real directory in the first place. curl does honour
-//! `http_proxy`/`HTTPS_PROXY`/`ALL_PROXY` by default, and because Cordial's
-//! bionic shim (`bionic/mod.rs`) does not override `getenv`, `connect` or
-//! `socket` — they are ABI-compatible between bionic and glibc, so they
-//! resolve straight to the host's real libc, in the same process, sharing the
-//! same real `environ` — a proxy variable set on this process would in
-//! principle be visible all the way down to curl's own `getenv` calls. That
-//! much is a real, structural fact about how the loader resolves symbols, not
-//! a guess.
-//!
-//! It still would not be enough, because curl is not the whole of the
-//! engine's networking. The Waydroid trace and this project's own sign-in
-//! notes (`docs/design/sign-in.md` §7.2, and the working control in
-//! `client_settings.rs`) both name `DFLog::RbxTransportIoLibContext` and
-//! `RtcIoRna` — Roblox's real-time game transport, which every account's
-//! actual join to a game server goes over, and which the "Rtc" in its own name
-//! already says is not an HTTP request curl is making. `http_proxy` and
-//! `HTTPS_PROXY` are conventions specific to HTTP(S) libraries that choose to
-//! read them; they do nothing at all for an arbitrary UDP socket a transport
-//! layer opens for itself. So even a proxy that genuinely worked for curl
-//! would leave exactly the connection that puts an account on a game server —
-//! the one enforcement actually watches — going out this machine's ordinary
-//! route regardless. Shipping an `http_proxy`-shaped setting here would be
-//! precisely the failure AGENTS.md calls out by name: a setting that looks
-//! like it does the job and does not, which is worse than no setting, because
-//! it would be believed.
-//!
-//! ## Why this is not a network namespace, yet
-//!
-//! A namespace is the mechanism that would actually be airtight — it routes
-//! by process, not by which library asks nicely, so it covers curl and
-//! `RtcIoRna` and anything else alike. It needed ruling in analytically rather
-//! than tried, and having ruled it in, two further things had to be
-//! established before it could be shipped.
-//!
-//! **It needs a privilege this session measured itself not to have.**
-//! `unshare --net -- ip link` was run directly, in the environment this was
-//! written in, and failed immediately with "Operation not permitted" —
-//! `CLONE_NEWNET` wants `CAP_NET_ADMIN`, ordinarily meaning root, on an
-//! unprivileged process. That is a real deployment constraint for whoever
-//! packages Cordial, not a detail to gloss over: a Flatpak, in particular,
-//! does not hand out `CAP_NET_ADMIN` by default, and ADR-007's whole argument
-//! against broad sandbox permissions applies here just as much as it does to
-//! `--filesystem=host`.
-//!
-//! **And a VPN client would not scope into one even if the privilege
-//! existed.** The common shape on this desktop is a client that manages its
-//! tunnel as a NetworkManager connection. NetworkManager is a system service
-//! running in the host's own network namespace, so the interface it brings up
-//! is created there regardless of which namespace the command that asked for
-//! it was run inside. Bringing such a tunnel up under `ip netns exec
-//! cordial-<profile>` would not produce a tunnel scoped to that namespace --
-//! it would produce the same machine-wide tunnel, asked for from a process
-//! that happened to be in a namespace at the time. A namespace that could
-//! hold a tunnel of its own would have to bypass NetworkManager entirely,
-//! bringing up a second namespace-local interface with `wg-quick` from
-//! parameters an established connection had already negotiated. That is a
-//! different piece of work and this pass did not build it.
-//!
-//! So a namespace remains the right long-term answer and the wrong thing to
-//! ship half-verified -- see ADR-016 for what would need to be true first, and
-//! HANDOVER.md for the concrete next step.
-//!
-//! ## What this ships instead
-//!
-//! A coarser, honest guarantee: a profile marked [`Mode::VpnRequired`] refuses
-//! to start at all unless the check command in its own `network.json` exits
-//! zero. Cordial names no tool and ships no default: what a separate address
-//! means is the operator's to define, and hard-coding one project's status
-//! verb into a client is a coupling this module used to have and no longer
-//! does (ADR-016's amendment says why). It does not isolate a running profile's traffic from any
-//! other profile that happens to be running alongside it on the same
-//! machine — that stronger property needs the namespace above — and it does
-//! not itself bring the tunnel up or down. What it does guarantee, and does so
-//! for both of Cordial's two entry points (the shell's own launcher and
-//! `cordial-run` invoked directly, which AGENTS.md documents as a fully
-//! supported way to start a client): this profile will never launch, and
-//! therefore never make Cordial's own client-settings request, on this
-//! machine's ordinary route while believing itself protected. A profile with
-//! no `network.json` at all — every profile that exists today — behaves
-//! exactly as it always has.
-//!
-//! ## Placement, per ADR-013
-//!
-//! Network egress is identity-scoped in exactly the sense ADR-013 draws the
-//! line by: the whole point is that two accounts need not share an address,
-//! which is a statement about an account, not about the machine. So
-//! `network.json` lives beside `flags.json` and `plugin-grants.json` inside
-//! the profile, not in `$XDG_CONFIG_HOME/cordial/shell.json`, which that ADR
-//! reserves for chrome. There is no legacy file to migrate — this setting did
-//! not exist anywhere before this change, unlike `flags.json` and
-//! `plugin-grants.json`, which both moved out of a real prior global file —
-//! so there is no `migrate_legacy_*` guard here to write; absence simply means
-//! [`Mode::Default`], the same as it will for every profile that never sets
-//! this.
+//! `network.json` lives in the profile because egress is identity-scoped
+//! (ADR-013). A profile without one is [`Mode::Default`].
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -151,20 +38,12 @@ pub struct NetworkConfig {
     pub mode: Mode,
     /// The command that decides whether this profile's egress is what it
     /// requires. Argv, not a shell line: no quoting rules to get wrong and no
-    /// shell to inject into.
-    ///
-    /// **Cordial names no tool and ships no default.** This used to shell out
-    /// to one specific VPN wrapper, which made a client hard-code a dependency
-    /// on one project -- see ADR-016's amendment. What a separate address means
-    /// is the operator's to define: a VPN client's own status verb, a `curl`
-    /// against something that echoes the source address, a script that checks a
-    /// WireGuard handshake age. Cordial only runs it and reads the exit status.
+    /// shell to inject into. Cordial only runs it and reads the exit status
+    /// (ADR-016).
     ///
     /// Exit zero means the requirement is met. Anything else, including the
-    /// command not existing, means it is not, and the profile refuses to
-    /// launch. That direction is deliberate: a check that cannot run has not
-    /// established anything, and treating "I could not tell" as "yes" would be
-    /// a stub that lies about the one thing this mode exists to guarantee.
+    /// command not existing, means it is not, and the profile refuses to launch:
+    /// a check that cannot run has not established anything.
     pub check: Vec<String>,
 }
 

@@ -1,43 +1,28 @@
 //! Copy and paste between the host and Roblox.
 //!
-//! **The engine does not ask for `android.content.ClipboardManager`.** That
-//! class, `ClipData`, `ClipData$Item` and `ClipDescription` are all in
-//! `docs/analysis/framework-classes.txt`, which is what made this look like a
-//! framework class to write. It is not one. That file is the dex's
-//! referenced-type table, so it records what Roblox's *Java* code uses, and
-//! Cordial does not run Roblox's Java code — it stands in for it. The same
-//! distinction is already written down for `WebView` in
-//! `docs/analysis/webview-surface.md` §1 and for `Intent` in
-//! `docs/analysis/deep-links.md` §1, and it applies unchanged here.
+//! **The engine does not ask for `android.content.ClipboardManager`.** It is in
+//! `docs/analysis/framework-classes.txt` because that is the dex's
+//! referenced-type table, which records what Roblox's *Java* code uses, and
+//! Cordial stands in for that code rather than running it
+//! (`docs/analysis/webview-surface.md` §1, `docs/analysis/deep-links.md` §1).
 //!
-//! So there are two directions and they are not symmetrical.
+//! So the two directions are not symmetrical.
 //!
-//! **Out of Roblox.** The engine publishes `ExternalContentSharing.setClipboardText`
-//! on its own message bus and expects the Java side to put the text on the
-//! system clipboard. `native/clipboard.cpp` holds the evidence for that and the
-//! subscription itself; this module is the half that owns the host clipboard
-//! and the payload.
+//! **Out of Roblox.** The engine publishes
+//! `ExternalContentSharing.setClipboardText` on its own message bus
+//! (`native/clipboard.cpp`); this module owns the host clipboard and the payload.
 //!
-//! **Into Roblox.** Nothing is published, requested or exported for this, and
-//! that is not a gap. On Android a focused TextBox is edited by a real
-//! `android.widget.EditText` laid over the GL surface — see `CordialTextBoxInfo`
-//! in `native/android_classes.cpp` — so Android's own editor handles Ctrl+V and
-//! the engine only ever sees the resulting text arrive through `gametextinput`.
-//! Cordial *is* that editor, in [`super::input`], so a paste is an insert into
-//! the focused field followed by the same `syncTextbox`/`text_input` calls a
-//! keystroke makes. [`paste_into_engine`] is that, and it touches no JNI the
-//! typing path does not already touch.
+//! **Into Roblox.** Nothing is published or requested. On Android a real
+//! `EditText` over the surface handles Ctrl+V, and Cordial *is* that editor
+//! ([`super::input`]), so a paste is an insert followed by the same
+//! `syncTextbox`/`text_input` calls a keystroke makes: [`paste_into_engine`].
 //!
-//! **Nothing here logs a clipboard value.** What is in the host clipboard when
-//! Roblox asks may be a password from somebody's manager or a message meant for
-//! somebody else, and what leaves Roblox may be a private server link. Byte
-//! counts and JSON member *names* are printed; values are not, at any
-//! verbosity, behind any flag. `crate::deeplink` sets the same rule for URLs and
-//! for the same reason.
+//! **Nothing here logs a clipboard value**, at any verbosity or behind any flag:
+//! it may be a password or a private server link. Byte counts and JSON member
+//! *names* are printed.
 //!
-//! `CORDIAL_SKIP_CLIPBOARD=1` is the control: the Java classes are still
-//! registered and the subscription is still made, so a run with it set differs
-//! from one without in exactly whether anything acts on a message.
+//! `CORDIAL_SKIP_CLIPBOARD=1` is the control: classes and subscription are still
+//! set up, so only acting on a message differs.
 //! `CORDIAL_LOG=clipboard=trace` reports transfers by size and direction.
 
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
@@ -389,30 +374,17 @@ pub fn paste_into_engine(handle: i64) -> Result<usize, String> {
 }
 
 /// Insert `text` at the focused box's caret, for the development control
-/// surface's `paste` verb -- a harness's equivalent of Ctrl+V, from a file
-/// instead of the host clipboard, for a payload too big to type one keystroke
-/// per character (`text` goes through `script_type`) and without touching the
-/// clipboard the developer sitting at this machine is using.
+/// surface's `paste` verb: a harness's Ctrl+V for a payload too big to type, and
+/// without touching the developer's clipboard.
 ///
-/// **On Wayland this does not touch [`paste_into_engine`] or `TEXT_BUFFER` at
-/// all.** Since `fd0f0c6` a real `gtk::Text` owns the field whenever one has
-/// focus -- see `wayland::WaylandWindow::editor_owns_text` -- and a real
-/// Ctrl+V is delivered to *that widget's own* clipboard handling; the guard
-/// right above the `is_paste_shortcut` check in `wayland/keyboard.rs` returns before
-/// `paste_into_engine` is ever reached while a box is focused, which is
-/// **always**, given a paste is only meaningful with one. So the widget is
-/// where a real paste's insert-at-caret happens, and this verb goes there too
-/// -- writing `TEXT_BUFFER` directly instead (as an earlier, uncommitted
-/// version of this function did) leaves the widget showing stale text until
-/// the next pump tick's `sync_text_overlay` catches up, and a real keystroke
-/// landing in that window reverts the paste: GDK delivers it straight to the
-/// widget, which still holds the old text, and the resulting `changed` signal
-/// overwrites `TEXT_BUFFER` with the widget's stale content plus one
-/// keystroke. Going through the widget makes that window not exist, because
-/// GTK's `changed`/`notify::cursor-position` signals are emitted synchronously
-/// inside `insert_text`/`set_position`, so `connect_editor_changed` has
-/// already run -- mirroring the buffer, pushing to the engine, redrawing --
-/// by the time this function returns.
+/// **On Wayland this goes through the `gtk::Text` widget, not
+/// [`paste_into_engine`] or `TEXT_BUFFER`.** The widget owns a focused field
+/// (`wayland::WaylandWindow::editor_owns_text`) and handles a real Ctrl+V itself.
+/// Writing `TEXT_BUFFER` directly leaves the widget stale until the next pump
+/// tick, and a keystroke in that window overwrites the buffer with the stale
+/// content, reverting the paste. GTK's `changed` signals are emitted
+/// synchronously inside `insert_text`, so the buffer, the engine and the screen
+/// are updated by the time this returns.
 ///
 /// Returns the field's new character count. `Ok(0)` means no box had focus,
 /// which is a result and not a failure.
@@ -684,8 +656,8 @@ mod tests {
         if std::env::var_os("CORDIAL_CLIPBOARD_LIVE_TEST").is_none() {
             panic!("refusing to take a clipboard without CORDIAL_CLIPBOARD_LIVE_TEST=1");
         }
-        cordial_shell::host_window::init_wayland().expect("a Wayland compositor to talk to");
-        let window = cordial_shell::host_window::HostWindow::with_canvas("clipboard probe", 320, 200);
+        cordial_window::host_window::init_wayland().expect("a Wayland compositor to talk to");
+        let window = cordial_window::host_window::HostWindow::with_canvas("clipboard probe", 320, 200);
         window.present();
         window.wait_until_mapped(std::time::Duration::from_secs(5)).expect("a mapped window");
 

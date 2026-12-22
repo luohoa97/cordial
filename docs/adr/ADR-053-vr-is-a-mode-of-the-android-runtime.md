@@ -144,8 +144,12 @@ hands-on session is noted under "Not established" below.
    Without the feature `crates/cordial-guest` compiles to nothing, the
    `guest_*` modules, the XR mirror and its Vulkan hooks are absent, and
    `cordial-run --guest-arm64` refuses by name. The feature also turns on
-   `cordial-shell/vr`, which the launcher reads as `vr::COMPILED_IN` and folds
-   into `HOST_SUPPORTED`, so it does not offer a mode its client would refuse.
+   `cordial-host-core/vr`, which the launcher reads as `vr::COMPILED_IN` and
+   folds into `HOST_SUPPORTED`, so it does not offer a mode its client would
+   refuse. It goes through the crate both programs depend on because a runtime
+   feature cannot reach the launcher's crate without depending on it
+   (ADR-055), and naming a dev-dependency's feature is accepted and does
+   nothing.
    A compile-time fact rather than asking `cordial-run` at startup, because
    both binaries come from one `cargo build` in every package, and a process
    spawn before the window opens would cost every launch for an answer fixed

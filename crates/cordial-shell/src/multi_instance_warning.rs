@@ -1,52 +1,22 @@
 //! Two Cordial clients, on two different profiles, running at once.
 //!
-//! ADR-012 already stops two clients writing *one* profile's storage —
-//! that is a corruption risk and `profile::acquire`'s `flock` refuses it
-//! outright, unconditionally, every time. Multi-instancing is the other
-//! shape: two clients on two *different* profiles, which the lock has no
-//! opinion about and which Roblox's own enforcement does. Two sessions from
-//! one machine is a pattern their systems watch for, and getting it wrong
-//! is not a Cordial bug to fix — it is the user's account.
+//! ADR-012's `flock` refuses two clients on *one* profile, which would corrupt
+//! storage. Two different profiles are allowed, but Roblox's own enforcement
+//! watches for two sessions from one machine and the account is what is at
+//! risk. So this warns rather than refuses: Cordial cannot tell a legitimate
+//! second profile from one Roblox would flag.
 //!
-//! So this warns rather than refuses, on the same footing as `root_warning`:
-//! naming a consequence before it is paid is honest, and Cordial has no way
-//! to tell a deliberate second profile from one Roblox would flag either, so
-//! refusing outright would refuse a use nobody here can rule out as legitimate.
+//! Unlike `root_warning`, it is shown once and remembered. It is a plain
+//! sentence that stays understood, people who multi-instance do so every
+//! session, and a dialog on each launch would be clicked past. Root's hazards
+//! are silent and technical and cost a fresh hour each time.
 //!
-//! **This one is remembered, and `root_warning` is not, and that is a real
-//! difference rather than an inconsistency to fix.** `root_warning::confirm`
-//! says so plainly: "a warning about losing your account to a readable file
-//! is not one to make dismissible forever on a machine where it stays true."
-//! Root's hazards are also silent and technical — no PipeWire, no keyring —
-//! and they cost a fresh hour of confused debugging each time somebody meets
-//! them anew, because the failure they cause (an `abort()` at experience
-//! start) does not look like the cause. This warning's hazard is neither: it
-//! is a plain sentence about what Roblox might do, and once read and
-//! accepted it does not become less true or less understood on the tenth
-//! launch. Multi-instancing is also, for some of the people who want it, an
-//! ordinary and repeated way of using this client — a second profile run
-//! alongside the first most sessions — and a dialog that reappeared on every
-//! one of those launches would not keep being read; it would be reflex-
-//! clicked past, which is a warning working worse than one shown once and
-//! actually taken in. That trade does not hold for root, where every launch
-//! is a fresh chance to have forgotten what running as root costs.
+//! The flag is `ShellConfig::multi_instance_warning_seen` in `shell.json`, above
+//! every profile: kept per profile like `plugin-consent-seen.json`, it would
+//! fire again exactly when somebody creates a second one.
 //!
-//! Stored in `shell_config::ShellConfig::multi_instance_warning_seen` —
-//! `$XDG_CONFIG_HOME/cordial/shell.json` — rather than beside a profile the
-//! way `plugin-consent-seen.json` is. That file's per-profile home is right
-//! for plugin consent, which is a decision about *that* account, and wrong
-//! here: this is a decision about running several profiles at once, so a
-//! flag that reset for every new profile would fire again at exactly the
-//! moment the user is doing the thing it is meant to catch — creating a
-//! second one. `shell.json` is the piece of state this shell already keeps
-//! above every profile, which is where a decision about profiles-in-plural
-//! belongs.
-//!
-//! Detection lives in `profile::other_profile_is_running`, not here: knowing
-//! whether a lock is actually held, as opposed to merely having a `.lock`
-//! file left over from a process that exited months ago, is a fact about the
-//! lock, and `profile.rs` is the one place that already knows how to ask the
-//! kernel that question rather than the filesystem.
+//! Detection is `profile::other_profile_is_running`, which asks the kernel
+//! whether a lock is held rather than whether a `.lock` file was left behind.
 
 use crate::shell_config::ShellConfig;
 use libadwaita as adw;

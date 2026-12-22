@@ -1,77 +1,22 @@
-//! Turning GDK's view of the monitors into a list shaped exactly like
-//! `cordial_runtime::refresh::Output`, and keeping that list current as the
-//! desktop changes underneath it.
+//! GDK's view of the monitors as a list shaped like
+//! `cordial_runtime::refresh::Output`, kept current as the desktop changes.
 //!
-//! **This module cannot import `cordial_runtime::refresh`, and that is not a
-//! style choice.** `cordial-runtime` already depends on `cordial-shell` for
-//! `host_window` (see `lib.rs` and ADR-011), so the reverse edge this task's
-//! brief describes -- `use cordial_runtime::refresh::{Output, ...}` from
-//! here -- is a Cargo dependency cycle, not merely an unwanted one:
+//! [`Output`] is a second, identically-shaped type, because `cordial-runtime`
+//! depends on this crate and the reverse edge is a Cargo cycle. For the same
+//! reason nothing here decides what `refresh.rs` decides (`supported_from`,
+//! `current_for`, `worth_announcing`): [`watch`] takes a callback and calls no
+//! engine function.
 //!
-//! ```text
-//! error: cyclic package dependency: package `cordial-runtime` depends on itself.
-//! ```
+//! ## Why two listeners
 //!
-//! Measured by actually adding the dependency line and running `cargo check
-//! -p cordial-shell`, which is what printed the above, rather than assumed
-//! from reading `Cargo.toml`. `profile.rs`'s header already says the same
-//! thing about why *that* module cannot depend on `cordial-runtime` either --
-//! this is the same wall, hit from a different room.
+//! A monitor appearing or disappearing is `items-changed` on
+//! [`gdk::Display::monitors`]. The window moving to another monitor changes
+//! nothing in that list, and there is no `notify::monitor`, so every `notify::`
+//! on the surface is rechecked; the check is cheap and idempotent, and a caller
+//! should filter with `refresh::worth_announcing`.
 //!
-//! So [`Output`] here is a second, identically-shaped type, not the one
-//! `refresh.rs` defines, and this file does not call `supported_from`,
-//! `current_for`, `hz_from_millihertz` or `worth_announcing` -- there is no
-//! path from this crate to the functions that decide those questions, and
-//! AGENTS.md's rule against reimplementing already-decided logic is the
-//! reason this file does not attempt a second copy of what they compute,
-//! rather than papering over the wall with one. What crosses the wall is
-//! data: a `Vec<Output>` whose fields are named and typed to match, so that
-//! whoever wires [`watch`]'s callback into `cordial-runtime` -- which *can*
-//! reach `refresh.rs`, being on the correct side of the edge -- can turn each
-//! one into the real type with a field-for-field copy and then hand the list
-//! straight to `supported_from`/`current_for`, no translation logic in
-//! between beyond that copy.
-//!
-//! ## Why two listeners and not one
-//!
-//! A rate the engine should be told about can change for two different
-//! reasons, and GDK reports them through two different objects.
-//!
-//! **A monitor appears or disappears.** That is the `GListModel` behind
-//! [`gdk::Display::monitors`] and its `items-changed` signal -- plugging in a
-//! second screen, or unplugging one, changes what the list contains even if
-//! the window never moves.
-//!
-//! **The window ends up on a different monitor.** Nothing about the monitor
-//! list changes when that happens; what changes is which one
-//! `gdk::Display::monitor_at_surface` names for this window's surface. GDK
-//! does not hand that out as its own signal -- there is no `notify::monitor`
-//! -- so this listens broadly, to every `notify::` the surface fires, and
-//! relies on the recheck being cheap and idempotent rather than trying to
-//! guess in advance which property name means "you moved". A caller with
-//! access to `refresh::worth_announcing` is where the resulting noise
-//! (scale-factor and geometry notifications that leave the rate untouched)
-//! should be filtered -- see the note on [`watch`].
-//!
-//! ## What this does not do
-//!
-//! It does not call the engine. `pass_current_refresh_rate` and
-//! `pass_supported_refresh_rates` live behind a library handle this crate
-//! does not hold, in `crates/cordial-runtime/src/bin/load/`. [`watch`]
-//! takes a callback instead, so wiring those calls in -- and running the
-//! result through `refresh.rs`'s real decision functions, which `bin/load/` can
-//! reach and this file cannot -- is meant to be the one thing left to do.
-//!
-//! ## What is and is not exercised
-//!
-//! This developer's machine has one monitor. The hotplug branch and the
-//! window-crosses-a-boundary branch are therefore **INFERRED**: they are
-//! wired up the way GDK's own API says to wire them, and every line of Rust
-//! in this file compiles and runs against a real `gdk::Display`, but nothing
-//! here has been watched fire from an actual hotplug or an actual drag across
-//! two outputs. The single-monitor path -- enumerate, compute `current`, log,
-//! react to the list changing size at all -- has been, and the log line this
-//! file's task report quotes is what that looked like.
+//! **INFERRED:** the hotplug and window-crosses-outputs branches have never been
+//! seen to fire; only the single-monitor path has been exercised.
 
 use libadwaita::gtk;
 use libadwaita::gtk::gdk;
@@ -168,23 +113,17 @@ fn log(outputs: &[Output]) {
 
 /// Start watching this window's monitors.
 ///
-/// `on_change` is called with the fresh `Output` list whenever it differs
-/// from what was last computed -- a hotplug that changes the monitor count, a
-/// rate change, or the window landing on a different monitor. It also fires
-/// once immediately with whatever is known right away (typically an empty
-/// list, before the window is mapped), so a caller does not have to separately
-/// seed itself with the starting state.
+/// `on_change` gets the fresh `Output` list whenever it differs from the last
+/// one, and once immediately (typically an empty list, before the window is
+/// mapped), so a caller need not seed itself.
 ///
-/// **This is not the point at which to decide whether the engine should be
-/// told.** That needs `refresh::supported_from`, `refresh::current_for` and
-/// `refresh::worth_announcing`, none of which this crate can reach -- see
-/// this file's header. The intended shape, once wired into
-/// `crates/cordial-runtime/src/bin/load/`, which sits on the correct side
-/// of that edge:
+/// This is not the point at which to decide whether the engine should be told;
+/// this crate cannot reach the functions that decide it. From
+/// `cordial-runtime`'s side it would look like:
 ///
 /// ```ignore
 /// let previous_current = Rc::new(Cell::new(None));
-/// cordial_shell::refresh_watch::watch(&window, move |outs| {
+/// cordial_window::refresh_watch::watch(&window, move |outs| {
 ///     let real: Vec<cordial_runtime::refresh::Output> = outs
 ///         .iter()
 ///         .map(|o| cordial_runtime::refresh::Output { hz: o.hz, current: o.current })
@@ -199,14 +138,6 @@ fn log(outputs: &[Output]) {
 ///     previous_current.set(now);
 /// });
 /// ```
-///
-/// (That example calls this as `cordial_shell::refresh_watch::watch`, which
-/// is where it would need to live for `cordial-runtime` to reach it; today
-/// this module is registered only in the `cordial-shell` *binary*, via
-/// `main.rs`, and is not part of the library half `cordial-runtime` already
-/// depends on. Moving it there is a one-file change and is called out in this
-/// task's report rather than done here, since `lib.rs` is not among the files
-/// this task was scoped to edit.)
 pub fn watch(window: &impl IsA<gtk::Window>, on_change: impl Fn(&[Output]) + 'static) {
     let window = window.as_ref().clone();
     let state =

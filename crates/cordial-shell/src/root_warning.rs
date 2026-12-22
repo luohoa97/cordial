@@ -1,27 +1,14 @@
 //! What running as root costs, said once before it costs it.
 //!
-//! A FreeBSD user reached the Roblox home page, signed in, entered an
-//! experience, and then the engine called `abort()`. The cause was three lines
-//! above it in their log: no PipeWire session, so `opensles.cpp` reported
-//! failure honestly, and the engine's answer to an honest audio failure is to
-//! stop. They were running as root, which is why there was no session bus to
-//! find a PipeWire daemon through.
-//!
-//! Root is not itself the fault, and this does not refuse it — on FreeBSD's
-//! linuxulator there is no other user, so refusing would refuse the platform.
-//! What it does is name the consequences before an hour is spent on them,
-//! because each one presents as a different unrelated bug:
+//! Root is not refused: on FreeBSD's linuxulator there is no other user. But
+//! each consequence looks like an unrelated bug, so they are named up front:
 //!
 //! - **No session bus**, so no keyring. Cookies fall back to a 0600 file, which
 //!   `secrets.rs` already warns about, and anything able to read that file has
 //!   the account.
-//! - **No PipeWire**, so no audio — and the engine aborts at experience start
-//!   rather than playing silence. That is the one that looks like a crash.
+//! - **No PipeWire**, so no audio, and the engine calls `abort()` at experience
+//!   start rather than playing silence. This one looks like a crash.
 //! - No Feral GameMode, no accessibility bus.
-//!
-//! The dialog says what will happen and lets the user go ahead, because
-//! sometimes root is the only option available and Cordial's job is to be
-//! honest rather than obstructive.
 
 use libadwaita as adw;
 use libadwaita::gtk;

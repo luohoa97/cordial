@@ -1,25 +1,17 @@
 //! When the engine's canvas may be lowered under the GTK window.
 //!
-//! Lowering the canvas is how a text editor or a web-view dialog gets drawn
-//! over the game, and it is only correct if the compositor already holds a GTK
-//! buffer whose canvas rectangle is transparent and which contains the thing
-//! to be seen. Lowering it any earlier shows the compositor's *last* GTK
-//! buffer, which was painted while the canvas was above and is opaque all the
-//! way across: a flat grey screen, for as long as GTK goes on not presenting.
+//! Lowering it is how a text editor or web-view dialog is drawn over the game,
+//! and it is only correct once the compositor holds a GTK buffer whose canvas
+//! rectangle is transparent. Any earlier shows the last GTK buffer, painted
+//! with the canvas above and opaque throughout: a grey screen for as long as
+//! GTK does not present (issue #53).
 //!
-//! **That is issue #53, and the old ordering could not tell it was happening.**
-//! `repaint_now` waited up to 40 ms for a frame, logged that none had come, and
-//! the restack went out anyway. On the reporter's KWin session GTK started a
-//! frame after every one of those timeouts and never attached a buffer to the
-//! window surface for the whole of the 2 seconds the box was focused, while the
-//! canvas attached 84 to 139. The rule here is the one the log asks for: no
-//! committed GTK frame, no lowering. If none arrives the canvas stays above --
-//! the editor is then invisible, which is a smaller failure than a grey screen
-//! -- and the attempt is repeated rather than given up on.
+//! So: **no committed GTK frame, no lowering.** If none arrives the canvas
+//! stays above, the editor is invisible (a smaller failure than grey) and the
+//! attempt is repeated. ADR-047.
 //!
-//! This module is only the decision, so that "never lower without a frame" is
-//! a test and not a comment. What counts as a committed frame, and how to ask
-//! for one, is `HostWindow`'s business.
+//! This module is only the decision, so the rule is a test. What counts as a
+//! committed frame is `HostWindow`'s business.
 
 use std::time::{Duration, Instant};
 

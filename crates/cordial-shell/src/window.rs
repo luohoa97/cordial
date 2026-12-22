@@ -119,21 +119,11 @@ const FREEZE_KILL_AFTER: Duration = Duration::from_secs(5);
 
 /// The dialog shown while the client starts.
 ///
-/// Roblox takes a while to get from a launch to a window of its own, and until
-/// now that gap was a toast and then nothing -- the launcher looked idle while
-/// the most failure-prone part of the whole program was happening. This says
-/// "working" for as long as that lasts.
+/// **The progress bar is indeterminate on purpose**: the shell holds a pid, not
+/// a progress channel.
 ///
-/// **The progress bar is indeterminate on purpose.** Nothing here knows how far
-/// along the client is: the shell holds a pid, not a progress channel, and a
-/// bar that filled at a made-up rate would be inventing a measurement, which is
-/// the one thing this project is strict about. A pulsing bar claims only that
-/// something is still happening, which is true and is all that is known.
-///
-/// The icon is Cordial's own. It is deliberately the only customisable part and
-/// it is customised by pointing at a file, never by shipping alternatives:
-/// Roblox's own icons are their assets, and AGENTS.md rules out vendoring any
-/// of them however small.
+/// The icon is Cordial's own, customised only by pointing at a file. Roblox's
+/// icons are their assets and AGENTS.md rules out vendoring any of them.
 #[cfg(test)]
 fn starting_dialog(parent: &gtk::Window, profile: &str, joining: bool) -> Option<gtk::Window> {
     starting_dialog_with(parent, profile, joining, None)
@@ -321,20 +311,13 @@ pub fn build(
     toasts.set_child(Some(&body));
 
     // --- seam for the engine's surface -----------------------------------
-    // This window is the same definition `cordial-runtime` builds to host the
-    // engine's Wayland surface — see `host_window`, and ADR-011 on why there
-    // must not be two. What differs between the two callers is only what goes
-    // in the content slot: the chooser here, the engine's `wl_subsurface`
-    // there. The two processes are still separate, so nothing is handed over
-    // between them yet; what is shared today is the window, its header bar
-    // and its theming.
+    // This is the same window definition `cordial-runtime` builds to host the
+    // engine's Wayland surface (`host_window`; ADR-011 on why there must not be
+    // two). The two processes are separate, so nothing is handed over yet.
     //
-    // When the T3 handoff does exist, the shape is still a second child under
-    // the toolbar view — a `gtk::Stack` page swapped in — rather than tearing
-    // this window down and building another. ADR-002's open question about a
-    // UI-plugin crash is why: the shell has to stay retained and hidden rather
-    // than destroyed, so the window, header bar and theme survive the handoff
-    // instead of flickering through a second window creation.
+    // For the T3 handoff, swap a second child in under the toolbar view (a
+    // `gtk::Stack` page) rather than building another window: ADR-002 wants the
+    // shell retained and hidden, not destroyed, in case the UI plugin crashes.
     // -----------------------------------------------------------------------
 
     // Whatever was last saved for the profile this shell is about to launch,
@@ -357,28 +340,10 @@ pub fn build(
     let (initial_width, initial_height) = initial_size(&initial_window);
     let host = HostWindow::new(&cordial_shell::host_window::title(), initial_width, initial_height, &toasts);
 
-    // **The primary menu, rightmost, because that is where GNOME users look.**
-    //
-    // Packed first at the end, so it ends up nearest the window controls. The
-    // HIG puts app-level actions here -- the ones that are about Cordial rather
-    // than about the thing on screen -- and until this menu existed Cordial had
-    // none of them anywhere, including an About dialog, which is the
-    // conventional home for the version and the licence.
-    //
-    // **Settings is in this menu rather than in a gear button beside it, and
-    // that is a reversal of the commit that added the menu.** That commit kept
-    // the gear, reasoning that a frequently used action earns a button and that
-    // Settings is where the Roblox build, the profiles and the plugins live.
-    // The HIG is unambiguous the other way: Preferences is a primary-menu item,
-    // and a GNOME application with a gear next to its hamburger is close to
-    // unheard of. Three unlabelled icons in a row -- update, gear, hamburger --
-    // is also the shape that leaves nothing on the header bar saying what any
-    // of it does until it is hovered.
-    //
-    // The onboarding half of the old reasoning does not survive checking
-    // either: a machine with no Roblox build gets the chooser's own status page
-    // with a Download button in the *content*, so the first run never went
-    // through the header bar to reach the installer.
+    // The primary menu, rightmost. **Settings is in this menu, not a gear
+    // button beside it**: the GNOME HIG makes Preferences a primary-menu item,
+    // and a first run does not need the header bar, since the chooser has its
+    // own Download button.
     let primary_menu = gtk::gio::Menu::new();
     // The bare trailing `::` is not a typo and not a bare action name: this
     // action takes a string, and everything after `::` is its target, so an
@@ -465,21 +430,10 @@ pub fn build(
         });
     }
 
-    // An action rather than only a button handler, because the header bar is no
-    // longer the only way in: a launch refused for a busy profile offers to
-    // open settings, and that offer must land on the same window this button
-    // opens. `AdwWindow` is not a `GtkApplicationWindow` and so carries no
-    // action map of its own, hence the explicit group.
-    //
-    // It takes a string, which is the name of the page to open on and is empty
-    // for "whichever libadwaita shows first". That parameter exists for the
-    // photograph seam below: Settings has five tabs now and only the first one
-    // can be seen without pressing something, which under ADR-011's Wayland is
-    // not a thing an agent may do — see `open_on_start`. It goes through the
-    // same action the button does rather than a second way in.
-    // Read before `config` is moved into the closure below. The value is a
-    // string in a config file, so it is copied out once here rather than
-    // borrowed later from something that has gone.
+    // An action rather than only a button handler: a launch refused for a busy
+    // profile also offers Settings. `AdwWindow` has no action map, hence the
+    // explicit group. The string is the page to open on, empty for the first,
+    // and is what `open_on_start` uses.
     let fullscreen_accel = config.borrow().fullscreen_accel.trim().to_string();
     // Likewise: everything below that saves window state needs the `Rc`
     // itself, not merely a value read out of it once, and `config` stops being
@@ -505,23 +459,13 @@ pub fn build(
         // The Version page can pin the profile the launcher row describes.
         let refresh = refresh_profile_row.clone();
         settings.connect_closed(move |_| refresh());
-        // **Make room for it first, if this window has not got any.**
-        //
-        // Raising [`DEFAULT_WIDTH`] fixes the cramped dialog for a profile that
-        // has never been opened, and for nobody else: `window_state` remembers
-        // a size per profile, so every existing profile carries the old 540x340
-        // and would go on crushing Settings into it for ever, with no clue that
-        // the launcher's size was the cause.
-        //
-        // So the window grows at the moment the space is needed, and only when
-        // it is short of it. Not a floor applied at startup: that would undo a
-        // small launcher somebody had deliberately chosen, every single launch.
-        // Doing it here happens once, in response to opening the thing that
-        // needs the room, and the new size is then remembered like any other.
-        //
+        // **Make room for it first, if this window has not got any.** An
+        // `AdwDialog` cannot be larger than its parent, and `window_state`
+        // remembers a size per profile, so a small saved size would crush
+        // Settings for ever. Grown here rather than floored at startup, so a
+        // deliberately small launcher stays small until Settings is opened.
         // Skipped while maximised or fullscreen, where the size is the
-        // compositor's to choose and there is already more room than this asks
-        // for.
+        // compositor's.
         if !window_for_settings.is_maximized() && !window_for_settings.is_fullscreen() {
             let (w, h) = (window_for_settings.default_width(), window_for_settings.default_height());
             if w < settings::CONTENT_WIDTH || h < settings::CONTENT_HEIGHT {
@@ -741,24 +685,12 @@ pub fn build(
     actions.add_action(&fullscreen_action);
     window.insert_action_group("win", Some(&actions));
 
-    // Start playing without a human pressing anything, for `just dev --play`.
-    //
-    // Deliberately the `win.launch` action rather than a second launch path or
-    // a synthesised click: AGENTS.md rules out synthesising the press, ADR-011's
-    // Wayland leaves nothing to send one to, and a separate path would prove
-    // nothing about the button people actually use. This is why that action was
-    // made reachable by name in the first place.
-    //
-    // A short delay rather than zero because the launch reads configuration and
-    // may put a dialog up, and doing that before the window has been presented
-    // gives a modal with nothing behind it. 400ms matches the deep-link path
-    // just below, which had the same problem first.
-    //
-    // `cordial --play` is the same action without the environment variable, and
-    // the same reasoning: it goes through `win.launch` so that what a program
-    // starts is what the button starts (ADR-058). The window is never
-    // presented in that case -- see `cli::playing` -- so the launch has no
-    // starting dialog to show and a failure leaves through the exit status.
+    // Start playing without a press, for `just dev --play` and
+    // `cordial --play` (ADR-058). It goes through the `win.launch` action, so
+    // that what a program starts is what the button starts. The delay lets the
+    // window be presented first, or a dialog from the launch would have nothing
+    // behind it. Under `--play` the window is never presented (`cli::playing`)
+    // and a failure leaves through the exit status.
     if std::env::var_os("CORDIAL_AUTOSTART").is_some() || crate::cli::playing() {
         let window = window.clone();
         glib::timeout_add_local_once(Duration::from_millis(400), move || {
@@ -905,31 +837,15 @@ const ABOUT_REPORT_LINK: &str = "cordial-internal:report";
 /// flush at all.
 const SIZE_SAVE_DEBOUNCE: Duration = Duration::from_millis(400);
 
-/// This shell's built-in window size, used whenever a profile has nothing
-/// saved yet.
+/// The window size used when a profile has nothing saved.
 ///
-/// **It is set by Settings, not by the launcher's own content, and that is not
-/// a preference.** Settings is an `AdwPreferencesDialog`, and an `AdwDialog` is
-/// presented *inside* its parent window: it can never be larger than the window
-/// it floats over, whatever `content-width` and `content-height` ask for. The
-/// dialog asks for 640x720 -- 720 because the Updates page's warning row is the
-/// last thing on it and a warning below the fold is a warning nobody is shown.
-/// Against a 540x340 launcher it got 540x340 instead, and every page of it was
-/// reported as unusably cramped.
+/// **Set by Settings, not by the launcher's content.** Settings is an
+/// `AdwDialog`, presented inside its parent and never larger than it, and it
+/// asks for 640x720. This is that plus the sheet's margins and shadow. The
+/// launcher's centred column only gains padding.
 ///
-/// So this is 640x720 plus room for the sheet's own margins and shadow, which
-/// is what the previous 540x340 had traded away. That size came from the other
-/// direction -- 720x480 had left the lower two thirds of the launcher empty
-/// once the content became one centred column -- and the emptiness argument is
-/// real but it is cosmetic, while the one it was traded against is a settings
-/// window that cannot be read. The centred column is an `AdwClamp` over an
-/// `AdwStatusPage`, both of which centre themselves in whatever they are given,
-/// so the cost is padding rather than a control adrift in a corner.
-///
-/// Still only a *default*: the size is remembered per profile from here on, and
-/// `host_window::fit_within` clamps it to the smallest attached monitor before
-/// the window exists, so a laptop screen that cannot hold 800 rows gets what it
-/// can hold rather than a window running off the bottom.
+/// `host_window::fit_within` clamps it to the smallest monitor, and after the
+/// first run the size is remembered per profile.
 const DEFAULT_WIDTH: i32 = 760;
 const DEFAULT_HEIGHT: i32 = 800;
 
@@ -1004,25 +920,14 @@ fn persist_window_size(config: &Rc<RefCell<ShellConfig>>, window: &adw::Window) 
 /// `CORDIAL_SHELL_PRESENT=settings,settings=updates,update,report,about,launch,launch-vr,join=<text>,maximise,fullscreen`
 /// opens those windows at startup and puts the launcher into those states.
 ///
-/// A test seam, and it exists because there is no other way to photograph these
-/// windows. AGENTS.md forbids synthesising input at the compositor — it lands on
-/// whatever has focus, which is the developer's session, and it has hijacked a
-/// cursor here once — and Wayland has no window-targeted injection to fall back
-/// on, so "click Settings and take a screenshot" is not an available sentence.
-/// Asking the shell to open its own window is, and it goes through exactly the
-/// same action and the same button handler a click does rather than a second
-/// construction path that could differ from the real one.
+/// A test seam, for photographing windows without synthesising input at the
+/// compositor, which AGENTS.md forbids. It goes through the same actions and
+/// button handlers a click does.
 ///
-/// **`settings=<page>` opens Settings on a named page**, which is the same
-/// problem one level down: the window has five tabs and a photograph of it shows
-/// one. The names are the `name` each `AdwPreferencesPage` is built with —
-/// `roblox`, `updates`, `version`, `vr`, `general`, `plugins`, `fastflags` — and an unknown one
-/// is libadwaita's warning to answer, not this function's, because a name that
-/// silently fell back to the first page would produce a screenshot captioned as
-/// something it is not.
-///
-/// Same shape as `CORDIAL_SHELL_RUN_SECONDS` above: an environment variable that
-/// nothing sets in normal use, doing something a person could do by hand.
+/// `settings=<page>` takes the `name` of an `AdwPreferencesPage`: `roblox`,
+/// `updates`, `version`, `vr`, `general`, `plugins`, `fastflags`. An unknown one
+/// is left to libadwaita's warning, since falling back to the first page would
+/// caption a screenshot as something it is not.
 fn open_on_start(window: &adw::Window, update_button: &gtk::Button) {
     let Some(want) = std::env::var("CORDIAL_SHELL_PRESENT").ok().filter(|s| !s.is_empty()) else {
         return;
@@ -1434,30 +1339,16 @@ fn start_attempt(
         .then(|| freeze_recovery::status_line(attempt.restarts + 1, freeze_recovery::MAX_RESTARTS + 1));
     let starting = starting_dialog_with(window, profile_name, url.is_some(), notice.as_deref());
 
-    // **`SIGCHLD`, not a clock.** This was `timeout_add_local` at 500 ms for
-    // the whole session -- two wakeups a second, forever, to ask a question
-    // whose answer is no for hours at a time. `child_watch_add_local` is GLib's
-    // own `SIGCHLD` handling and fires once, when the process actually dies.
+    // `SIGCHLD` through `child_watch_add_local`, not a polling timer.
     //
-    // **GLib owns the reap now, and it has to be the only one.** The child
-    // watch calls `waitpid` itself; the `Instance::exited` this replaced called
-    // `try_wait`, which is also a `waitpid`. Two of those and one loses with
-    // `ECHILD` -- either the status the crash page exists to report is gone, or
-    // nobody reaps and a zombie stays. So `Instance` no longer offers a wait at
-    // all (see `launch::Instance::pid`), and the closure below holds the
-    // `Instance` only for its command line and its captured output. Dropping a
-    // `Child` does not reap, so GLib stays the sole waiter either way.
+    // **GLib must be the only reaper.** The watch calls `waitpid`; a second
+    // `try_wait` would make one of them lose with `ECHILD`, losing the status
+    // the crash page reports or leaving a zombie. So `Instance` offers no wait
+    // (`launch::Instance::pid`), and dropping a `Child` does not reap.
     //
-    // **The ordering the single timer used to enforce is now enforced by
-    // program order.** The old comment was right that two sources racing over
-    // "does the dialog close before or after the crash page opens" would be
-    // whatever GLib felt like -- so the crash page is not a second source. The
-    // one-shot below can *only* close the dialog; the child watch closes the
-    // dialog and then, in the same callback, decides about the crash page. The
-    // two are therefore ordered by the statements in one function rather than
-    // by source priority, and the shared `Cell` only has to make the close
-    // idempotent. A `Cell` suffices for that because both callbacks run on the
-    // GTK main context, on this thread, one at a time.
+    // The one-shot below only closes the dialog. The child watch closes it and
+    // *then* decides about the crash page in the same callback, so the order is
+    // program order and the `Cell` only makes the close idempotent.
     let dialog_closed = Rc::new(Cell::new(starting.is_none()));
     if let Some(starting) = starting.clone() {
         let dialog_closed = dialog_closed.clone();
@@ -1471,33 +1362,10 @@ fn start_attempt(
         });
     }
 
-    // **The launcher outlives its own window for as long as a client is
-    // running, and without this the client dies when the launcher does.**
-    //
-    // `launch::spawn` gives the child piped stdout and stderr so the crash page
-    // can quote what it printed. That pipe's read end belongs to this process.
-    // Close the launcher window and, with no other window left, the
-    // `GtkApplication` quits, this process exits, both read ends close -- and
-    // the very next `println!` in `cordial-run` panics with
-    // `failed printing to stdout: Broken pipe (os error 32)`. The client is
-    // narrating constantly, so the window between the two is milliseconds.
-    //
-    // Measured on 2026-09-13 with a two-binary reproduction of exactly this
-    // shape -- a Rust parent that pipes and pumps, a Rust child that prints on
-    // a timer -- and with the control that decides it: an otherwise identical
-    // child that never prints survives the same parent exiting. The panic
-    // message above is quoted from the child's captured stderr, not inferred.
-    //
-    // The comment further down about quitting the launcher being "the ordinary
-    // case" under ADR-012 described an intention, not a behaviour. It is now
-    // true: the hold keeps this process alive with no windows, so the pipes
-    // stay open, and the guard is dropped by the child watch below when the
-    // client actually exits, at which point the application quits by itself.
-    //
-    // This is not a Flatpak bug, though that is where it was reported. Nothing
-    // in the mechanism is sandbox-specific -- a `flatpak run` sandbox keeps
-    // orphaned children alive perfectly well, measured the same day with a
-    // marker process that outlived the sandbox's own main process.
+    // **Hold the application while a client runs, or closing the launcher kills
+    // the game.** The child's stdout and stderr are pipes read by this process;
+    // if it exits, the client's next `println!` panics on a broken pipe
+    // (ADR-031). The child watch below drops the guard when the client exits.
     let hold = window.application().map(|app| app.hold());
 
     let freeze = FreezeState::default();
@@ -1859,30 +1727,12 @@ fn run_seconds_override() -> Option<u64> {
     std::env::var("CORDIAL_SHELL_RUN_SECONDS").ok().and_then(|v| v.parse().ok())
 }
 
-/// The profile is already running, and here is what to do about it.
-///
-/// Deliberately not phrased as an error. ADR-012's lock refusing a second
-/// instance is the design working, and the ordinary way to reach it is
-/// double-clicking the launcher — so the dialog names the profile, says what is
-/// true, and offers the only action that helps: choosing a different one.
-///
-/// It used to point at a text field in Settings. It now opens the profile
-/// menu in the header bar, which marks the profile this dialog is about as
-/// opened in another window.
 /// The refusal a held profile earns, written so somebody can act on it.
 ///
-/// **The old wording said "close the window that already has it" and that was
-/// the actively misleading part.** The holder very often has no window: closing
-/// the engine's window does not end `cordial-run` yet, and the launcher's
-/// `--run` default is a day, so a client outlives the window that started it,
-/// is reparented to `systemd --user`, and keeps the profile for the rest of its
-/// timer. This developer met exactly that — a client 31 minutes into a 24-hour
-/// timer holding `default` with nothing on screen to close — and the interface
-/// told them to close a window that did not exist.
-///
-/// So the dialog names the process and offers to stop it. Someone who cannot
-/// find a window is not confused; they are looking at a correct description of
-/// a situation the previous text could not express.
+/// Not phrased as an error: ADR-012's lock refusing a second instance is the
+/// design working. Do not tell the user to close the other window, because the
+/// holder may have none (a client can outlive its window and be reparented). The
+/// dialog names the process and offers to stop it, or to choose another profile.
 fn profile_busy(
     parent: &gtk::Window,
     toasts: &adw::ToastOverlay,
@@ -1978,20 +1828,10 @@ fn busy_body(holder: Option<&profile::Holder>) -> String {
 
 /// Stop the client holding a profile, then launch once it is actually gone.
 ///
-/// Waiting on [`profile::Holder::has_exited`] rather than sleeping a fixed
-/// interval, because the thing being waited for is a Roblox client flushing
-/// storage and there is no interval that is both short enough to feel like a
-/// button and long enough to be true.
-///
-/// **Escalates instead of giving up.** The previous version sent one
-/// `SIGTERM`, waited ten seconds, and if that was not enough it told the user
-/// to press Roblox again — which is the bug this replaces: a real shutdown
-/// here has been observed to take longer than that ten seconds, so the first
-/// press signalled the client and gave up, and the second press only worked
-/// because the shutdown the first press started had, by then, finished. See
-/// [`escalation_for`] for the thresholds this now waits through and why each
-/// one is what it is, and [`profile::Holder::force_stop`] for what happens if
-/// even those run out.
+/// Waits on [`profile::Holder::has_exited`], not a fixed sleep, since a client
+/// flushing storage takes as long as it takes. It escalates rather than giving
+/// up: a real shutdown can outlast ten seconds. See [`escalation_for`] for the
+/// thresholds and [`profile::Holder::force_stop`] for the last step.
 fn close_then_launch(
     window: gtk::Window,
     toasts: adw::ToastOverlay,
@@ -2161,22 +2001,12 @@ fn escalation_for(elapsed: Duration) -> Escalation {
     }
 }
 
-/// What to say about a client that is still running past [`STOP_WARN`],
-/// given two samples of [`profile::Holder::cpu_ticks`] taken across the wait
-/// and the kernel function its main thread is blocked in when that can be
-/// read at all.
+/// What to say about a client still running past [`STOP_WARN`], from two samples
+/// of [`profile::Holder::cpu_ticks`] and the kernel function its main thread is
+/// blocked in, when readable.
 ///
-/// This is the highest-value part of the whole change and the part worth
-/// being honest about the limits of. It cannot name a source line the way a
-/// debugger attached to the process could — AGENTS.md's own account of the
-/// AB-BA deadlock in `AudioDevice::close` found that with `lldb`, not with
-/// this. What it *can* do without asking a user to install a debugger is the
-/// distinction AGENTS.md says a backtrace alone cannot make either: "a
-/// spinning pump and a blocked one produce identical backtraces... always
-/// quote the process's CPU beside the stack." Two free reads of `/proc` are
-/// enough for that half of the diagnosis, which is real information a user
-/// can act on — "it's still doing something, wait" against "it's not doing
-/// anything, this is probably stuck" — even without the other half.
+/// It cannot name a source line, but CPU use separates "still doing something,
+/// wait" from "probably stuck", which a backtrace alone does not.
 fn stuck_diagnosis(before: Option<u64>, after: Option<u64>, wchan: Option<&str>) -> String {
     let activity = match (before, after) {
         (Some(b), Some(a)) if a > b => {

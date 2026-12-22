@@ -120,3 +120,15 @@ optimisation row. Established by reading callers, not by running a client.
 flags dynamically: a plugin loaded part-way through a session cannot change a
 startup flag, whatever it writes. Overrides are merged into the settings document
 the engine is given at startup, and the launch log reports how many were applied.
+
+## The Renderer flag is inert (2026-08-03)
+
+On 2.730.0.790, one launch each, reading the engine's
+`Loaded N shaders from pack <name>` line: no `FStringDebugGraphicsPreferredBackend`, `"Vulkan"`,
+`"OpenGL"`, `"GLES"`, `"GLES3"`, `"OpenGLES"`, `"glsles3"` and a deliberate
+nonsense value all loaded `vulkan_mobile`, and the nonsense was accepted in
+silence. What does select the backend is withholding the virtual `libvulkan.so`:
+`CORDIAL_GRAPHICS=gles`, or `CordialGraphicsBackend=gles` in a flag layer with no
+environment variable, loaded `glsles3`; `vulkan` and unset loaded
+`vulkan_mobile`. The APK ships exactly those two shader packs, so the log line
+names the backend.

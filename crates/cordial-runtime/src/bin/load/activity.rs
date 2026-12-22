@@ -85,7 +85,7 @@ pub(crate) fn bring_up(opt: &Options, lib: linker::Library, signed_in_at_start: 
 fn drive_bridge_alone(opt: &Options, lib: linker::Library) {
     // The bridge sequence, without a handle and without AGDK.
     let (rw, rh) = requested_resolution();
-    match cordial_runtime::android::open_window(rw, rh, &cordial_shell::host_window::title()) {
+    match cordial_runtime::android::open_window(rw, rh, &cordial_window::host_window::title()) {
         Err(e) => {
             tracing::error!(target: "window", "no window: {e}");
             note_no_window();
@@ -152,7 +152,7 @@ fn start_activity(
     // Before `initializeNativeCode`, which builds the engine's Configuration and is
     // the only reader. Roblox also asks `SystemThemeProtocol` once the app is up
     // (#128); this line in the log tells the two apart.
-    let dark = cordial_shell::prefers_dark();
+    let dark = cordial_window::prefers_dark();
     tracing::debug!(target: "startup", "uiMode: night={}", if dark { "yes" } else { "no" });
     linker::game_activity::set_ui_mode_night(if dark { 1 } else { 0 });
 
@@ -160,7 +160,7 @@ fn start_activity(
     // density once: only a window already on screen knows which output it is on, and
     // so which scale. The engine sees nothing of the window until `start` below.
     let (rw, rh) = requested_resolution();
-    let opened = cordial_runtime::android::open_window(rw, rh, &cordial_shell::host_window::title());
+    let opened = cordial_runtime::android::open_window(rw, rh, &cordial_window::host_window::title());
     if let Ok(w) = &opened {
         cordial_runtime::android::describe_display(w);
     }

@@ -4,9 +4,9 @@ use std::ffi::{c_char, c_void, CStr, CString};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::Mutex;
 
-use super::drag_hold::FRAME_WATCH_ACTIVE;
 use super::keyboard::KEYBOARD_LISTENER;
 use super::libs::{WlClient, WlEgl};
+use super::lock_state::LOCK;
 use super::pointer::{canvas_scale, pack_pointer_position, to_pixels, POINTER_LISTENER, WATCH_POINTER_LISTENER};
 use super::pointer_lock::{drag_lock_allowed, no_drag_lock, no_pointer_lock, on_hyprland};
 use super::protocol::{
@@ -207,7 +207,7 @@ static REGISTRY_LISTENER: RegistryListener =
 /// through to the window behind.
 fn attach_touch_stand_in(
     wl: &WlClient,
-    host: &cordial_shell::host_window::HostWindow,
+    host: &cordial_window::host_window::HostWindow,
     canvas: *mut c_void,
 ) -> TouchStandIn {
     use gtk4::glib::prelude::ObjectType;
@@ -239,16 +239,16 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
     // GTK reads GSK_RENDERER when the toplevel is realised, so the choice has
     // to be made before `HostWindow` exists. It costs nothing to ask here: the
     // probe has been running since startup.
-    cordial_shell::gtk_renderer::settle();
-    cordial_shell::host_window::init_wayland()?;
-    let host = cordial_shell::host_window::HostWindow::with_canvas(title, width as i32, height as i32);
+    cordial_window::gtk_renderer::settle();
+    cordial_window::host_window::init_wayland()?;
+    let host = cordial_window::host_window::HostWindow::with_canvas(title, width as i32, height as i32);
 
     // Size and maximised state from the last session on this profile, applied
     // before the window is presented so it maps at the remembered geometry
     // rather than snapping to it a frame later. Everything about the file --
     // where it lives, why the launcher's record is a separate one, and why the
     // saved fullscreen is written but not restored here -- is in
-    // `cordial_shell::window_state`, which is also where the handlers that keep
+    // `cordial_window::window_state`, which is also where the handlers that keep
     // it current are wired.
     //
     // **This is the only thing in this module that decides the surface's initial
@@ -258,10 +258,10 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
     // resize -- the same sequence a fullscreen toggle mid-session goes through.
     // A restored size that bypassed that would be the letterboxing bug this
     // module's own history is full of.
-    cordial_shell::window_state::remember(
+    cordial_window::window_state::remember(
         host.window(),
         crate::profile::active(),
-        cordial_shell::window_state::Which::Game,
+        cordial_window::window_state::Which::Game,
     );
 
     host.present();
@@ -837,7 +837,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
                 &WATCH_POINTER_LISTENER as *const PointerListener as *const c_void,
                 std::ptr::null_mut(),
             );
-            FRAME_WATCH_ACTIVE.store(true, Ordering::Release);
+            LOCK.watch_frames();
             tracing::info!(
                 target: "wayland",
                 "Hyprland takes the camera button away when the pointer lock \

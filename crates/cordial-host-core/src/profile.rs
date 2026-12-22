@@ -1,37 +1,21 @@
 //! Profiles, and the claim an instance takes on one.
 //!
-//! [ADR-012](../../../docs/adr/ADR-012-profiles-and-instances.md) draws the
-//! distinction this module exists to enforce: an *instance* is a running
-//! process — a window — and a *profile* is the directory holding one account's
-//! Roblox storage. An instance runs a profile, and a profile may be held by at
-//! most one instance at a time. Two instances on one profile are two processes
-//! writing one `appData` and one cookie store; the corruption that follows
-//! presents as a Cordial bug rather than as unsupported use, which is why the
-//! lock is not left to convention.
+//! [ADR-012](../../../docs/adr/ADR-012-profiles-and-instances.md): an
+//! *instance* is a running process and a *profile* is the directory holding
+//! one account's Roblox storage. A profile is held by at most one instance at
+//! a time. Two processes writing one `appData` and one cookie store corrupt
+//! them, and it presents as a Cordial bug, so the lock is not left to
+//! convention.
 //!
-//! **This is now the only implementation of that lock, and it is reached from
-//! both processes.** It used to be written twice — once here and once in
-//! `cordial_runtime::profile` — with a note saying the runtime could adopt this
-//! copy and delete its own. That is what happened, on 2026-08-22, and for a
-//! sharper reason than tidiness: the runtime's copy was never called, so
-//! `cordial-run --profile X` took no lock at all and four of them ran at once
-//! against one profile without a single refusal. `cordial-runtime` depends on
-//! this crate, so the client reaches
-//! [`claim_for_instance`] here rather than reimplementing it. The duplicate is
-//! gone rather than merely deprecated, because the pair that drifted was two
-//! locks guarding a credential and the drift was total.
+//! **This is the only implementation of that lock**, used by both the launcher
+//! and the client. Do not write a second copy: the one `cordial-runtime` used
+//! to have was never called, and `cordial-run` ran unlocked.
 //!
-//! Two doors into that lock, and which one a process uses is decided by who
-//! started it. A launcher calls [`acquire`] and then [`Claim::hand_to`], so the
-//! *instance* holds the claim rather than the shell that spawned it. A client
-//! calls [`claim_for_instance`], which adopts the handed-down descriptor when
-//! there is one and takes its own lock when there is not. The distinction is
-//! not cosmetic — see [`claim_for_instance`] for why a client that
-//! unconditionally re-locked would refuse itself.
-//!
-//! The precedent for reimplementing rather than linking is `flags_file.rs`,
-//! which does the same for the flags path and says why in its own header;
-//! profiles no longer need it in either direction.
+//! Which door a process uses depends on who started it. A launcher calls
+//! [`acquire`] then [`Claim::hand_to`], so the *instance* holds the claim. A
+//! client calls [`claim_for_instance`], which adopts the handed-down
+//! descriptor if there is one and takes its own lock if not. A client that
+//! re-locked unconditionally would refuse itself.
 
 use std::ffi::c_int;
 use std::fs::File;
@@ -140,36 +124,18 @@ impl Claim {
     }
 
     /// Give this claim to a process about to be spawned, so that the *instance*
-    /// holds it rather than the launcher.
-    ///
-    /// ADR-012 says the lock is held "for the lifetime of the instance", and an
-    /// instance is the `cordial-run` process, not the shell that started it.
-    /// If the shell held the lock instead, quitting the launcher while the
-    /// client is still up would release a profile that is still being written
-    /// to — and the shell quitting is the ordinary case, not an edge one.
+    /// holds it rather than the launcher: the launcher quitting while the client
+    /// is still writing is the ordinary case.
     ///
     /// A `flock` belongs to the open file description, which `fork` shares and
-    /// `exec` preserves, so the child inherits the lock itself rather than a
-    /// copy of it. The only thing in the way is `FD_CLOEXEC`, which Rust sets
-    /// on every `File` it opens; clearing it in the child, after the fork and
-    /// before the exec, is the whole of the mechanism. The launcher then drops
-    /// its own handle and the lock survives in the child, released when that
-    /// process exits however it exits — which a lock file holding a PID would
-    /// not manage.
+    /// `exec` preserves. Rust sets `FD_CLOEXEC` on every `File`, so clearing it in
+    /// the child, between fork and exec, is the whole mechanism. The lock is then
+    /// released when that process exits, however it exits.
     ///
-    /// Failing here aborts the spawn rather than launching unprotected. An
-    /// instance running without the claim it is supposed to hold is precisely
-    /// the "stub that returns success" AGENTS.md rules out: the second launch
-    /// would then be allowed, and the corruption would surface later with
-    /// nothing pointing back here.
+    /// Failing here aborts the spawn rather than launching unprotected.
     ///
-    /// [`HANDED_LOCK`] is set on the same `Command`, and set *here* rather than
-    /// at the call site so that the marker and the descriptor cannot come
-    /// apart. The child needs it because it has to take its own lock when it
-    /// was started by hand and must not when it was started this way — a
-    /// second `flock` on a second open file description conflicts with this
-    /// one even inside the same process, so a client that always re-locked
-    /// would refuse itself. [`claim_for_instance`] is the far end.
+    /// [`HANDED_LOCK`] is set here, not at the call site, so the marker and the
+    /// descriptor cannot come apart. [`claim_for_instance`] is the far end.
     pub fn hand_to(&self, command: &mut std::process::Command) {
         let fd = self.file.as_raw_fd();
         command.env(HANDED_LOCK, fd.to_string());
@@ -213,25 +179,12 @@ pub fn acquire(name: &str) -> Result<Claim, Error> {
 /// Whether `name`'s profile is currently held by a live process, without
 /// taking or disturbing the lock.
 ///
-/// **A `.lock` file's existence proves nothing.** `flock` is released when the
-/// last descriptor onto it closes, but nothing ever deletes the file itself,
-/// so every profile that has ever been launched keeps one for good — checked
-/// on this machine with `fuser` before writing this function, and every
-/// profile directory had a `.lock` with no holder. A caller that treated the
-/// file's presence as "running" would warn on every single launch, including
-/// the very first one against a profile nobody else is touching.
+/// **A `.lock` file's existence proves nothing**: nothing deletes it, so every
+/// profile ever launched keeps one. This asks the kernel with the same
+/// `LOCK_EX_NB` as [`acquire`]; if it succeeds the lock is released again when
+/// `file` drops, and a failed non-blocking `flock` does not touch the holder.
 ///
-/// So this asks the kernel the same question [`acquire`] does: take the same
-/// non-blocking `LOCK_EX_NB`, and see whether it succeeds. It costs nothing
-/// and disturbs nothing either way. If it succeeds, nobody held the lock —
-/// `file` drops at the end of this function, which releases it the instant
-/// the answer is known, the same way a holder's own exit would. If it fails,
-/// something really does hold it; a non-blocking `flock` never blocks or
-/// otherwise touches whatever already has the lock, so probing a live holder
-/// this way is exactly as inert as not probing it.
-///
-/// `false` for a profile that has never been launched at all — there is no
-/// `.lock` file to open, and nothing to be running.
+/// `false` for a profile that has never been launched.
 pub fn is_held(name: &str) -> bool {
     let Ok(dir) = dir(name) else { return false };
     let Ok(file) = File::open(dir.join(".lock")) else { return false };
@@ -254,38 +207,24 @@ pub fn other_profile_is_running(exclude: &str) -> bool {
     list().iter().filter(|name| name.as_str() != exclude).any(|name| is_held(name))
 }
 
-/// The claim a *client* holds on the profile it runs — inherited if a launcher
-/// handed one down, taken here if nobody did.
+/// The claim a *client* holds on the profile it runs: inherited if a launcher
+/// handed one down, taken here if nobody did (`cordial-run` by hand).
 ///
-/// **[`acquire`] alone is the wrong call for a client, and the way it is wrong
-/// is silent.** `flock` belongs to the open file description, not to the file
-/// and not to the process, so a second `open` of the same lock file conflicts
-/// with a lock already held on the first one *even in the process that holds
-/// it* — `flock(2)` says so, and `a_second_instance_cannot_take_a_held_profile`
-/// below demonstrates it inside one process. A shell-launched client that
-/// called `acquire` would therefore be refused the profile it is already
-/// holding, by itself, on every launch.
+/// **[`acquire`] alone is the wrong call for a client.** A second `open` of the
+/// lock file conflicts with a `flock` already held on the first *even in the
+/// process that holds it*, so a shell-launched client would be refused its own
+/// profile.
 ///
-/// So [`Claim::hand_to`] leaves [`HANDED_LOCK`] in the environment and this
-/// adopts the descriptor it names. Adopting means three things, and the third
-/// is the one that is easy to leave out:
+/// So this adopts the descriptor [`HANDED_LOCK`] names:
 ///
-/// * the descriptor is checked against `/proc/self/fd` before it is believed.
-///   An exported-by-accident `CORDIAL_PROFILE_LOCK_FD` would otherwise make a
-///   client announce a lock it does not hold, which is worse than no lock;
-/// * the `flock` is re-asserted on it. On the description that already owns the
-///   lock this is a no-op that succeeds, so it costs nothing and turns "the
-///   shell said so" into "the kernel says so";
-/// * `FD_CLOEXEC` goes back on. `hand_to` cleared it to get the lock across one
-///   `exec`, and left clear it would cross every later one too — the plugin
-///   sandbox execs `bwrap` and `deno`, and a sandbox that outlived the client
-///   would keep the profile locked with nothing running against it.
-///
-/// A client that was handed nothing takes its own lock, which is the whole
-/// point: `cordial-run --profile X` is a documented way to start this client
-/// and until 2026-08-22 it took no lock at all, so four of them ran at once
-/// against one profile — exactly the two-writers corruption ADR-012 exists to
-/// prevent, in the invocation AGENTS.md tells every contributor to type.
+/// * it is checked against `/proc/self/fd` before it is believed, so a stray
+///   `CORDIAL_PROFILE_LOCK_FD` cannot make a client claim a lock it does not
+///   hold;
+/// * the `flock` is re-asserted on it, a no-op on the description that already
+///   owns the lock;
+/// * `FD_CLOEXEC` goes back on. Left clear, the lock would cross into `bwrap`
+///   and `deno`, and a sandbox that outlived the client would keep the profile
+///   locked.
 pub fn claim_for_instance(name: &str) -> Result<Claim, Error> {
     let dir = dir(name).map_err(Error::Unusable)?;
     match adopt_handed_lock(&dir) {
@@ -478,23 +417,14 @@ impl Holder {
         Ok(())
     }
 
-    /// Stop asking and end this holder outright, releasing the profile
-    /// whatever state its teardown was in.
+    /// Stop asking and end this holder outright, releasing the profile.
     ///
-    /// Reached only once `ask_to_stop`'s `SIGTERM` has been given a real
-    /// chance and missed it — see `window.rs`'s escalation thresholds for how
-    /// long that chance is and why. `SIGKILL` cannot be caught, so unlike
-    /// `ask_to_stop` this does not give the engine any opportunity to finish
-    /// writing `rbx-storage.db` or a cookie to the secret service; it is the
-    /// trade this function's callers accept once a shutdown has run far
-    /// longer than any observed here, in exchange for the thing the user
-    /// actually asked for: the profile back. `_exit` drops every file
-    /// descriptor including the `flock`, whatever the process was doing.
+    /// Only after `ask_to_stop`'s `SIGTERM` has had its chance (see `window.rs`'s
+    /// escalation thresholds). `SIGKILL` gives the engine no opportunity to finish
+    /// writing `rbx-storage.db` or a cookie to the secret service.
     ///
-    /// Guarded by `is_cordial` for the same reason `ask_to_stop` is, and the
-    /// reason is worth restating here specifically: this is the sharper of
-    /// the two signals, so a caller that skipped the check upstream would do
-    /// more damage here, not less.
+    /// Guarded by `is_cordial` like `ask_to_stop`: this is the sharper signal, so
+    /// killing the wrong process here does more damage.
     pub fn force_stop(&self) -> Result<(), String> {
         if !self.is_cordial() {
             return Err(format!(
@@ -514,22 +444,12 @@ impl Holder {
         Ok(())
     }
 
-    /// Total CPU time this process has been scheduled for, in kernel jiffies
-    /// — `/proc/<pid>/stat`'s `utime` plus `stime` fields.
+    /// Total CPU time of this process in kernel jiffies (`utime` plus `stime` from
+    /// `/proc/<pid>/stat`). Two samples tell a busy process from a blocked one
+    /// without a debugger.
     ///
-    /// Two samples of this taken a few seconds apart are the cheap, no-debugger
-    /// way to tell a process still doing something from one that is truly
-    /// blocked, which is the exact distinction AGENTS.md's note on reading a
-    /// backtrace warns is otherwise invisible: "a spinning pump and a blocked
-    /// one produce identical backtraces... always quote the process's CPU
-    /// beside the stack." A backtrace needs a debugger Cordial cannot assume
-    /// is installed on a user's machine; `/proc` needs nothing.
-    ///
-    /// `comm` (`/proc/<pid>/stat`'s second field) is parenthesised and may
-    /// itself contain spaces, digits or parentheses — a process can name
-    /// itself anything via `PR_SET_NAME` — so the split point is the *last*
-    /// `)` on the line rather than a fixed field index, which is what
-    /// `proc(5)` itself recommends.
+    /// `comm`, the second field, is parenthesised and may itself contain spaces or
+    /// parentheses, so split at the *last* `)` (`proc(5)`).
     pub fn cpu_ticks(&self) -> Option<u64> {
         let raw = std::fs::read_to_string(format!("/proc/{}/stat", self.pid)).ok()?;
         let after_comm = raw.rsplit_once(')')?.1;
@@ -565,27 +485,16 @@ impl Holder {
 
 /// Which process has `path` open, if it can be told.
 ///
-/// **`/proc/locks` is the obvious instrument and it is the wrong one.** Its PID
-/// column names the process that *acquired* the lock, and [`Claim::hand_to`]
-/// makes that the launcher — which then drops its handle and usually exits. On
-/// this developer's machine `/proc/locks` named PID 649439 as holding the
-/// default profile while the descriptor was held by 649889, and 649439 no
-/// longer existed. An implementation built on it would confidently report a
-/// dead process. Scanning `/proc/*/fd` finds whatever actually has the file
-/// open, which is the thing `flock` is tied to.
+/// **Not `/proc/locks`**: it names the process that *acquired* the lock, which
+/// after [`Claim::hand_to`] is a launcher that has usually exited. Scanning
+/// `/proc/*/fd` finds whatever has the file open, which is what `flock` is tied
+/// to.
 ///
-/// How a holder with no window arises, since that is the confusing case:
-/// `cordial-run` has no run-until-the-window-closes path yet, so `--run` is a
-/// hard timer and the launcher's default is a day. The launcher quitting is the
-/// *ordinary* case under ADR-012 — the instance holds the claim, not the shell
-/// — so a client routinely outlives the window that started it, gets reparented
-/// to `systemd --user`, and keeps the profile for the rest of its timer.
+/// A holder with no window is normal: the client outlives the launcher
+/// (ADR-012) and `cordial-run`'s `--run` is a hard timer.
 ///
-/// Best-effort by construction: another user's `/proc/<pid>/fd` is not
-/// readable, and a holder in a different mount namespace will not match.
-/// **`None` means "could not tell", never "nobody holds it"** — the `flock` has
-/// already established that somebody does, and a caller that reads `None` as
-/// "free" would be inventing an answer.
+/// Best-effort: other users' and other mount namespaces' processes do not
+/// match. **`None` means "could not tell", never "nobody holds it"**.
 fn holder_of(path: &Path) -> Option<Holder> {
     let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     for entry in std::fs::read_dir("/proc").ok()?.flatten() {
@@ -684,28 +593,16 @@ impl std::fmt::Display for Error {
     }
 }
 
-/// Everything the Roblox engine keeps in `<profile>/data`, and what removing it
-/// costs.
+/// The engine's own directory, `<profile>/data`, and what removing it costs.
 ///
-/// **Not "the cache", though that is most of it by size.** `data/` holds the
-/// engine's downloaded assets and flag caches, and also its `LocalStorage`,
-/// `rbx-storage.db` and `ClientSettings` -- state the engine wrote and expects
-/// to find. Calling the control "clear cached data" and quietly deleting local
-/// storage would be the kind of label this project treats as a lie, so the
-/// caller says what it is.
+/// **Not "the cache", though that is most of it.** It also holds the engine's
+/// `LocalStorage`, `rbx-storage.db` and `ClientSettings`, so a control that
+/// deletes it must say so. It does not hold the sign-in (the secret service
+/// does) or Cordial's own per-profile files, which sit beside it.
 ///
-/// What it does **not** touch: the sign-in, which lives in the desktop secret
-/// service rather than here, and Cordial's own per-profile files -- window
-/// geometry, plugin grants, enablement -- which sit beside `data/` rather than
-/// inside it. Somebody who clears this stays signed in and keeps what they
-/// allowed their plugins to do.
-///
-/// This exists because it is the only thing known to clear the freeze reported
-/// on 2026-08-24, where a signed-in client reached Home and then presented
-/// nothing. Moving `data/` aside fixed it twice running; **why** is still
-/// unknown, and an attempt to narrow it to the 2.0 GB cache alone was invalid.
-/// So the control removes the whole directory, which is the thing that was
-/// actually measured to work, rather than a subset that was not.
+/// Removing the whole directory is what was measured to clear the signed-in
+/// startup freeze; which part matters is unknown
+/// (`docs/analysis/startup-freeze-capture.md`).
 pub fn engine_data_dir(profile_dir: &Path) -> PathBuf {
     profile_dir.join("data")
 }
@@ -795,22 +692,16 @@ pub fn engine_root(profile_dir: &Path, build: Build) -> PathBuf {
     }
 }
 
-/// Move Quest storage written before [`Build`] existed into `quest/`, once.
+/// Move Quest storage written before [`Build`] existed into `quest/`, once
+/// (ADR-053).
 ///
-/// Before ADR-053 a VR run wrote its engine storage to `data/` and `run/`
-/// exactly as the phone build does, so a profile used only for VR has the
-/// Quest build's settings where the phone build would now read them. This
-/// moves them, and only on evidence: `data/files/appData/GlobalBasicSettings_13.xml`
-/// recording `HasEverUsedVR` as true, which the Quest build writes and the
-/// phone build was measured not to (Sober's phone 2.737 profile reads false;
-/// every Quest profile on the machine this was written on reads true, or has
-/// no settings file at all because it never signed in, and those hold nothing
-/// worth moving). **INFERRED:** that no phone build ever writes it true.
+/// Only on evidence: `GlobalBasicSettings_13.xml` recording `HasEverUsedVR` as
+/// true, which the Quest build writes. **INFERRED:** that no phone build ever
+/// writes it true.
 ///
 /// Leaves a profile alone when `quest/` already exists, so it cannot clobber
-/// Quest storage somebody has used since, and when there is no evidence, so a
-/// phone profile is never touched. Called by the client with the profile lock
-/// held, before anything opens engine storage.
+/// Quest storage used since. Called by the client with the profile lock held,
+/// before anything opens engine storage.
 pub fn migrate_quest_storage(profile_dir: &Path) -> std::io::Result<bool> {
     let quest = engine_root(profile_dir, Build::Quest);
     if quest.exists() || !written_by_quest_build(profile_dir) {
@@ -978,21 +869,17 @@ impl std::fmt::Display for RemoveError {
 /// Delete a profile: its saved sign-in, settings, FastFlags, plugin grants,
 /// window state and Roblox's own data for it.
 ///
-/// **The saved sign-in is erased first, from the keyring as well as the
-/// profile.** Keyring entries are keyed by the profile's directory
-/// (`secrets::attributes`), so deleting the directory alone would leave a live
-/// session token in the keyring with nothing that would ever read or remove it,
-/// and a later profile in the same place would inherit it. If either erase
-/// fails, nothing is deleted.
+/// **The saved sign-in is erased first, from the keyring as well.** Keyring
+/// entries are keyed by the profile's directory (`secrets::attributes`), so
+/// deleting the directory alone would leave a live token that a later profile
+/// in the same place would inherit. If either erase fails, nothing is deleted.
 ///
-/// The profile's lock is taken the way a launch takes it, so a profile open in
-/// a running client is refused rather than pulled out from under it. The
-/// directory is renamed aside before it is removed, so an interrupted deletion
-/// leaves no half-profile under the old name; the leftover has a name `list`
-/// does not offer and the next attempt clears it.
+/// The profile's lock is taken as a launch takes it, so a running profile is
+/// refused. The directory is renamed aside before removal, so an interrupted
+/// deletion leaves no half-profile under the old name; `list` does not offer
+/// the leftover and the next attempt clears it.
 ///
-/// It does not decide which profile is "current": that is a launcher setting,
-/// and the caller has to pick another.
+/// It does not choose the new "current" profile: the caller must.
 ///
 /// Adapted from DamnShabu/stacked's `remove_profile` (GPL-3.0-or-later).
 pub fn remove(name: &str) -> Result<Removed, RemoveError> {
@@ -1038,26 +925,16 @@ pub fn human_bytes(bytes: u64) -> String {
     format!("{bytes} bytes")
 }
 
-/// Move a pre-ADR-012 layout into place, once.
-///
-/// Storage used to live at `cordial/instances/default`, which named a window
-/// and contained a login, and `cordial-run` still writes there when nobody
-/// tells it otherwise. The launcher does tell it otherwise — it points
-/// `CORDIAL_FILES_DIR` at the profile — so without this the first launch from
-/// the shell starts against an empty directory and presents as being logged out
-/// for no reason. That is precisely the class of failure ADR-012 says the
-/// migration exists to prevent, so the directory is moved rather than
-/// abandoned.
+/// Move a pre-ADR-012 layout (`cordial/instances/default`) into place, once.
+/// The launcher points `CORDIAL_FILES_DIR` at the profile, so without this the
+/// first launch starts empty and presents as signed out.
 ///
 /// Runs only when the old path exists and the new one does not, so it cannot
-/// clobber a profile someone has already used.
+/// clobber a profile already used.
 ///
-/// **Deferred while a client is running.** The legacy layout was never locked
-/// by anything, so a rename can land underneath a live engine that is holding
-/// paths inside it — and on this developer's machine that has meant a client
-/// signed in at the time. There is nothing to ask, so the only available check
-/// is whether such a process exists at all; deferring costs one launch against
-/// an empty profile, and getting it wrong costs a session.
+/// **Deferred while a client is running.** The legacy layout was never locked,
+/// so a rename could land under a live, signed-in engine. Deferring costs one
+/// launch against an empty profile; getting it wrong costs a session.
 pub fn migrate_legacy_layout() -> Option<PathBuf> {
     let legacy = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)

@@ -1,35 +1,27 @@
 //! The first launch after ADR-054: moving what the old layout held into the
 //! store, once.
 //!
-//! Before this, a launch followed the slot `lib/<abi>`, which followed whichever
-//! archive `effective_apk` had found: the environment, a file chosen in
-//! Settings, Cordial's own download, or Sober's package directory. A machine
-//! that had only ever used Sober therefore had *no entry in the store at all*
-//! (measured on the maintainer's Flatpak: `lib/x86_64` a real directory naming
-//! Sober's `base.apk`, `builds/` empty), and one that had chosen a file had that
-//! file as its only launch source. Both must keep launching the same build, so
-//! this runs before the window exists and files them.
+//! Before it, a launch followed the slot `lib/<abi>`, so a Sober-only machine
+//! had no entry in the store and one with a chosen file had that file as its
+//! only source. Both must keep launching the same build, so this runs before the
+//! window exists and files them.
 //!
-//! What it does, in order:
+//! In order:
 //!
 //! 1. Moves a store left in `~/.cache/cordial/builds` to `$XDG_DATA_HOME/cordial/builds`
 //!    (`cordial_update::store::relocate`), because a cache is what cleaners
 //!    delete and a pinned build may not be obtainable again.
-//! 2. Asks `cordial_update::store::migration_plan` what else is owed, from what
-//!    is on disk, and does it: a slot or Sober build with nothing in the store is
-//!    verified, **copied** (never linked: a Flatpak sees Sober's directory
-//!    through a read-only grant) and filed with its provenance; a file chosen in
-//!    Settings is filed, every profile with no pin is pinned to it, and the
-//!    setting is cleared.
+//! 2. Does what `cordial_update::store::migration_plan` says is owed: a slot or
+//!    Sober build with nothing in the store is verified, **copied** (never
+//!    linked: a Flatpak sees Sober's directory through a read-only grant) and
+//!    filed with its provenance; a file chosen in Settings is filed, every
+//!    profile with no pin is pinned to it, and the setting is cleared.
 //! 3. Re-points the old slot at the newest entry, for `just client` and
 //!    hand-typed `--lib-dir`.
 //!
-//! **Once, by construction.** After it the store holds a complete entry and the
-//! Settings APK is cleared, so every condition that triggered it is gone; a wiped
-//! cache with Sober still installed finds an empty store and gets the first-run
-//! screen with both buttons, not a silent re-import. A failure (an archive that
-//! does not verify) leaves the conditions in place and is tried again next time,
-//! and is said, here and on the first-run screen's own Copy button.
+//! **Once, by construction**: success removes every condition that triggered it.
+//! A failure (an archive that does not verify) leaves them, is reported here and
+//! on the first-run screen, and is tried again next time.
 //!
 //! **Nothing of Sober's is deleted, moved or written to, in any path.**
 

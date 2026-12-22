@@ -4,8 +4,8 @@ use std::ffi::{c_int, c_void, CStr};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::drag_hold::CAMERA_BUTTONS;
+use super::lock_state::LOCK;
 use super::placement::{take_pending_title_bar, INSTR_QUEUE_COMMITS, INSTR_SET_POSITIONS};
-use super::pointer_lock::{POINTER_LOCK_ACTIVE, POINTER_LOCK_REQUESTED};
 use super::protocol::WlInterface;
 use super::{current, WaylandWindow};
 
@@ -162,12 +162,9 @@ impl WaylandWindow {
         // a minute. `sync_pointer_lock_inner` reuses an answer under 16 ms old.
         self.sync_pointer_lock();
         self.read_display();
-        if !POINTER_LOCK_ACTIVE.load(Ordering::Acquire)
-            && (POINTER_LOCK_REQUESTED.load(Ordering::Acquire)
-                || self.pointer_buttons.load(Ordering::Relaxed) & CAMERA_BUTTONS != 0)
-        {
+        if !LOCK.active() && (LOCK.requested() || self.pointer_buttons.load(Ordering::Relaxed) & CAMERA_BUTTONS != 0) {
             let (x, y) = self.pointer_position();
-            super::input::flush_stale_unlocked_delta(x, y, 8);
+            super::input::MOUSE_MOTION.flush_stale(x, y, 8);
         }
         self.reconcile_pointer_buttons();
     }
@@ -228,7 +225,7 @@ impl WaylandWindow {
     /// this client sent.
     ///
     /// The description of *what* it rejected is recovered elsewhere, by
-    /// [`cordial_shell::host_window`]'s GDK-domain log handler; read that
+    /// [`cordial_window::host_window`]'s GDK-domain log handler; read that
     /// function's comment first, because it is the one that actually works.
     /// This is the second net, and a poor one: whichever side pulls the error
     /// off the socket dispatches it, and when GDK does, it exits before this

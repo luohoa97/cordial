@@ -4,16 +4,9 @@
 //! Linux the equivalent is a window-system surface, so this creates one and
 //! implements the ten `ANativeWindow_*` entry points Roblox imports against it.
 //!
-//! X11 is loaded with `dlopen` rather than linked. Cordial has to run its loader
-//! and asset tests on machines with no display at all — CI, containers, a remote
-//! shell — and a link-time dependency would make the whole binary refuse to
-//! start there. Loading late means "no window" is a runtime condition the caller
-//! can handle, which is what it actually is.
-//!
-//! Wayland is the better long-term target and Roblox's Android build has no
-//! opinion either way. X11 first because `eglCreateWindowSurface` takes an
-//! `xcb_window_t`/`Window` directly, whereas Wayland needs an `wl_egl_window`
-//! and a surface role — more moving parts for the same first frame.
+//! X11 is loaded with `dlopen` rather than linked, so that the loader and asset
+//! tests still start on machines with no display libraries (CI, containers, a
+//! remote shell) and "no window" is a runtime condition the caller can handle.
 
 use std::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void, CString};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,19 +18,14 @@ pub const WINDOW_FORMAT_RGBA_8888: i32 = 1;
 /// KeyPressMask | KeyReleaseMask | ButtonPressMask | ButtonReleaseMask |
 /// PointerMotionMask | ExposureMask | StructureNotifyMask | FocusChangeMask,
 /// from X.h.
-/// ExposureMask is what makes a damaged window (uncovered, restored,
-/// redirected through a compositor) generate `Expose`, which
-/// `pump_input_events` turns into `onSurfaceRedrawNeededNative` — without it
-/// the window never asked to be told, and a damaged window just stayed
-/// damaged until the engine's own next frame.
+/// ExposureMask is what makes a damaged window generate `Expose`, which
+/// `pump_input_events` turns into `onSurfaceRedrawNeededNative`.
+/// StructureNotifyMask (0x20000) is what delivers `ConfigureNotify` on resize;
+/// without it the engine keeps rendering at its startup size while X clears the
+/// window to its background colour, a black flash on every resize.
 ///
 /// Module-level rather than local to `open()` so the redraw wiring can be
 /// checked (`EXPOSURE_MASK` bit present) without a live X server.
-/// StructureNotifyMask (0x20000) is included so `ConfigureNotify` arrives when
-/// the window is resized. Without it Cordial never learned its own window had
-/// changed size: the engine kept rendering at the size it was told at startup
-/// while X cleared the window to its background colour, which is the black
-/// flash on every resize.
 const INPUT_EVENT_MASK: c_long = 0x1 | 0x2 | 0x4 | 0x8 | 0x40 | 0x8000 | 0x20000 | 0x200000;
 
 /// `PointerMotionMask`, from X.h.
@@ -310,15 +298,12 @@ impl PointerLockState {
     ///
     /// **Deltas are taken from the previous event's position, not from the
     /// centre.** The recentring warp is a request, not an event: everything the
-    /// server had already queued for this client when it was issued carries the
-    /// pre-warp path, and the pump drains such a backlog in one go after any
-    /// hitch. Measuring each of those against the centre counted the first
-    /// event again inside every later one, so a 60-event, 180 px flick came
-    /// out as 1026 px (reproduced on Xvfb by stopping the client, queueing 60
-    /// XTest motions and resuming it) -- the camera snap in #41. Against the
-    /// previous position the backlog sums to exactly what the mouse moved, and
-    /// the warp's own echo, which lands on the centre, is the one event that is
-    /// not motion.
+    /// server had already queued carries the pre-warp path, and measuring each of
+    /// those against the centre counts the first event again inside every later one
+    /// (a 180 px flick came out as 1026 px on Xvfb, the camera snap in #41).
+    /// Against the previous position the backlog sums to exactly what the mouse
+    /// moved, and the warp's own echo, which lands on the centre, is the one event
+    /// that is not motion.
     ///
     /// The motion that predates the lock is not handled here; `lock_pointer`
     /// removes it from the queue, which is the only way to tell it from the
@@ -870,37 +855,18 @@ impl HostWindow {
 
     /// Take or release the pointer to match what the engine and the mouse are
     /// currently asking for. Called at both ends of `pump_input_events`, so a
-    /// button released mid-drain still ungrabs before the next frame rather
-    /// than a whole pump late.
+    /// button released mid-drain still ungrabs before the next frame.
     ///
-    /// This duplicates Wayland's own `sync_pointer_lock` (`wayland/pointer_lock.rs`)
-    /// rather than sharing it with it, which is exactly the thing ADR-024
-    /// asks not to happen to logic common to both backends. Not shared here
-    /// on purpose, for now: the two currently compute genuinely different
-    /// things from different primitives. Wayland reasons about a
-    /// pre-/post-acceleration delta pair handed to it by
-    /// `zwp_relative_pointer_v1`; this backend reasons about warping the
-    /// pointer back to a fixed centre and filtering out the synthetic
-    /// `MotionNotify` that warp itself produces. A shared function today
-    /// would be a wrapper over two unlike mechanisms, not one mechanism
-    /// written once.
+    /// This duplicates Wayland's `sync_pointer_lock` (`wayland/pointer_lock.rs`),
+    /// which is what ADR-024 asks not to happen. Not shared for now, because the two
+    /// compute different things: Wayland has the pre- and post-acceleration pair
+    /// from `zwp_relative_pointer_v1`, this backend warps the pointer back to a
+    /// fixed centre and filters out the warp's own `MotionNotify`.
     ///
-    /// ADR-028 records the actual plan and should be read rather than
-    /// inferred from this comment: X11 input moves to XInput2, taking its
-    /// motion from `XI_RawMotion` instead of core `MotionNotify`. That
-    /// event's `raw_values` (pre-acceleration) and `valuators`
-    /// (post-acceleration) are exactly the pair Wayland already has, and once
-    /// both backends compute the same pair from the same kind of source, the
-    /// module ADR-024 asks for is a real refactor rather than a wrapper.
-    /// **This warp path does not go away once that lands.** ADR-028 keeps it
-    /// as the fallback for a server that refuses `XIQueryVersion` (older than
-    /// X.Org 1.7): core X11's `MotionNotify` has already been through the
-    /// server's own acceleration curve by the time it is reported, and no
-    /// core request recovers what the device actually sent, so the warp
-    /// cannot be the default but stays as the only thing that works when XI2
-    /// is not there to ask. Landing XI2 is sequenced after this change, not
-    /// inside it — see ADR-028's "Sequencing" — so `pointer_lock_decision`
-    /// and `PointerLockState::locked_motion` are not where that work belongs.
+    /// ADR-028 is the plan: take motion from `XI_RawMotion`, which gives the same
+    /// pair, and share the logic then. **The warp path stays** as the fallback for a
+    /// server that refuses `XIQueryVersion`, so `pointer_lock_decision` and
+    /// `PointerLockState::locked_motion` are not where that work belongs.
     fn sync_pointer_lock(&self) {
         let engine_wants = super::input::engine_wants_pointer_lock() == Some(true);
 
@@ -998,19 +964,12 @@ impl HostWindow {
             (self.xlib.flush)(self.display);
             // **Throw away every motion event that was queued before the warp
             // took effect.** `XSync` returns once the server has processed the
-            // grab and the warp, and everything it generated before that --
-            // the free cursor's last positions, then the warp's own echo -- is
-            // by then in this client's queue, ahead of anything the camera
-            // produces. None of it is camera movement, and it cannot be told
-            // apart from movement by position: it is a handful of absolute
-            // coordinates wherever the cursor happened to be, which read as a
-            // delta from the centre is the 180 degree snap in #41. This used to
-            // discard the first few events and trust the fifth, so a backlog of
-            // five or more (a high-rate mouse after a hitch) leaked one
-            // window-sized delta. Nothing is left to guess at here: after this
-            // the next motion event is genuinely post-warp, and a warp that
-            // landed on the pixel the cursor already occupied, which echoes
-            // nothing, needs no special case.
+            // grab and the warp, and everything it generated before that is by
+            // then in this client's queue. None of it is camera movement, and
+            // it cannot be told apart from movement by position: read as a
+            // delta from the centre it is the 180 degree snap in #41.
+            // Discarding a fixed number of events leaked whenever the backlog
+            // was longer.
             (self.xlib.sync)(self.display, 0);
             let mut scratch = XEventBuf::new();
             let mut purged = 0u32;
@@ -1025,17 +984,7 @@ impl HostWindow {
             }
         }
 
-        super::input::reset_mouse_delta();
-        // `forget_pending_unlocked_delta`'s own doc says it is called "at
-        // every site that also calls `reset_mouse_delta`" -- nothing on the
-        // X11 path currently writes `PENDING_UNLOCKED_DELTA` (only
-        // `wayland/relative.rs`'s `relative_pointer_motion` does), so there is never
-        // anything here to forget. Called anyway so the doc's claim stays
-        // true rather than true of Wayland only, and so a lock taken right
-        // as the pointer crosses into the canvas does not carry a stray
-        // sample forward if this backend ever grows a relative-motion source
-        // of its own.
-        super::input::forget_pending_unlocked_delta();
+        super::input::MOUSE_MOTION.reset();
 
         if super::input::trace_mouse() {
             tracing::trace!(target: "input::mouse",
@@ -1077,9 +1026,8 @@ impl HostWindow {
             (self.xlib.flush)(self.display);
         }
 
-        super::input::reset_mouse_delta();
+        super::input::MOUSE_MOTION.reset();
         // See the matching call in `lock_pointer` for why this is here too.
-        super::input::forget_pending_unlocked_delta();
 
         if super::input::trace_mouse() {
             tracing::trace!(target: "input::mouse", "X11 pointer lock released");
@@ -1146,20 +1094,14 @@ unsafe fn set_compositor_bypass(xlib: &Xlib, display: Display, window: Window, o
 // ------------------------------------------------------------- input pump
 //
 // Mouse and keyboard, delivered to the engine through the same AGDK
-// `GameActivity` natives real Android input goes through — `onTouchEventNative`
-// and `onKeyDownNative`/`onKeyUpNative` — via `cordial-linker-sys`'s
-// `game_activity` module and the synthesised `MotionEvent`/`KeyEvent` objects in
-// `native/game_activity.cpp`.
+// `GameActivity` natives real Android input goes through, via
+// `cordial-linker-sys`'s `game_activity` module and `native/game_activity.cpp`.
 //
-// The design constraint is that this must never block: it runs inside
-// `looper::pump`'s own ~50ms-timeout loop, on the thread that also owns the
-// engine's message pump, so any call here that waits is a frame the engine
-// never gets to render. `XNextEvent` blocks when nothing is queued, so the
-// drain pops only after `XPending` has counted an event. A zero-timeout
-// `poll(2)` on Xlib's connection fd (`XConnectionNumber`) is still the wake
-// check, but an idle socket does not mean an empty queue -- see
-// [`x11_pump_wakes`] for why the pump counts the client-side queue too
-// before returning (#167).
+// This must never block: it runs inside `looper::pump`'s loop, on the thread
+// that also owns the engine's message pump. `XNextEvent` blocks when nothing is
+// queued, so the drain pops only after `XPending` has counted an event. A
+// zero-timeout `poll(2)` on Xlib's connection fd is still the wake check, but an
+// idle socket does not mean an empty queue; see [`x11_pump_wakes`].
 
 /// The common prefix shared by `XKeyEvent`, `XButtonEvent` and `XMotionEvent`.
 ///
@@ -1200,22 +1142,13 @@ const CLIENT_MESSAGE: c_int = 33;
 
 /// Whether the X11 pump should drain the queue this tick instead of returning.
 ///
-/// A `poll` that reports nothing does not prove the queue is empty: issue
-/// #167 measured 915-3253 pumps a session where `XPending` still found events
-/// after `poll` had reported the connection empty -- median per-second maximum
-/// mouse delay 145 ms, keys up to 2.7 s, and 6-16 ms with the queue checked
-/// too. Events leave the socket without waking it two ways: libX11 batch-reads
-/// it, so a read that pulled one event can leave the rest queued client-side;
-/// and another user of the same `Display` -- Mesa's Vulkan WSI, which shares
-/// the connection for the Vulkan surface -- reads through the xcb connection
-/// underneath, leaving the events there. Per X(3) on libX11 1.8.14, `XPending`
-/// is `XEventsQueued(display, QueuedAfterFlush)`: a non-empty queue returns
-/// its count without I/O, and only an empty one triggers a flush and a read
-/// attempt. Measured on a private Xvnc: that empty path never hung across
-/// 3-second runs of idle ticks, and `XPending` saw all 200 stranded events
-/// where `QueuedAlready` -- the old XQLength check -- saw none, the split the
-/// issue's reporter also hit. `CORDIAL_X11_DRAIN=0` restores the socket-only
-/// check.
+/// A `poll` that reports nothing does not prove the queue is empty (#167; input
+/// was delayed by hundreds of milliseconds, see
+/// `docs/adr/ADR-028-x11-input-comes-from-xinput2.md`). libX11 batch-reads the
+/// socket, and another user of the same `Display` (Mesa's Vulkan WSI) reads
+/// through the xcb connection underneath, so events sit client-side. `XPending`
+/// counts them; `XQLength` did not. `CORDIAL_X11_DRAIN=0` restores the
+/// socket-only check.
 fn x11_pump_wakes(ready: c_int, queued: c_int, queue_drain: bool) -> bool {
     ready > 0 || (queue_drain && queued > 0)
 }
@@ -1853,19 +1786,11 @@ impl HostWindow {
                     // **Let go of every key the engine still thinks is down.**
                     // X only sends key events to the focused client, so a key
                     // released while another window has focus never produces a
-                    // KeyRelease here, and the engine goes on walking in the
-                    // direction it was last told. Issue #41 describes exactly
-                    // that on X11: movement continuing in the previous
-                    // direction for about five seconds after the camera's
-                    // warp/grab cycle, which releases the grab through this
-                    // arm. The Wayland backend has done this on
-                    // `wl_keyboard.leave` for some time; this backend kept no
-                    // held-key set to do it with. Measured on a private Xvfb: a key held
-                    // by XTest, then `XSetInputFocus` onto another window, produces
-                    // the release here. `INFERRED` that this is the whole of #41's
-                    // second symptom, which was reported on XFCE with a window
-                    // manager this was not run under; a release for a key that is
-                    // up is harmless, and a missing one is the reported bug's shape.
+                    // KeyRelease here, and the engine goes on walking (issue
+                    // #41). This arm is also where the camera's grab is released.
+                    // `INFERRED` that this is the whole of #41's second symptom,
+                    // which was reported on XFCE with a window manager this was
+                    // not run under; a release for a key that is up is harmless.
                     if !stranded.is_empty() {
                         let now = self.now_ms();
                         for (keycode, x_keycode) in stranded {
@@ -1911,45 +1836,21 @@ impl HostWindow {
     ///
     /// X sends `ConfigureNotify` for moves as well as resizes, and a resize
     /// drag produces a stream of them, so this returns early unless the size
-    /// actually changed — re-driving `onSurfaceChangedNative` for every pixel
-    /// of a drag would rebuild the engine's framebuffers dozens of times a
-    /// second.
+    /// actually changed; re-driving `onSurfaceChangedNative` for every pixel
+    /// would rebuild the engine's framebuffers dozens of times a second.
     ///
-    /// **This used to update only the render surface.** `bin/load/` calls
-    /// `config::set_screen` once, right after the window first opens, so
-    /// `AConfiguration_getScreenWidthDp`/`getScreenHeightDp` agree with the
-    /// window at launch — but nothing on this path ever called it again. A
-    /// resize (and fullscreen is a resize) kept the true render surface
-    /// current while `AConfiguration` went on answering whatever size the
-    /// window had when it first opened, which is a screen-size contradiction
-    /// of exactly the shape `docs/analysis/platform-identity.md` warns about,
-    /// just discovered on the resize path rather than the launch one. Calling
-    /// it here as well closes that gap for `AConfiguration` specifically.
+    /// `config::set_screen` is called here as well as at launch, so that
+    /// `AConfiguration_getScreenWidthDp`/`getScreenHeightDp` keep agreeing with
+    /// the render surface (`docs/analysis/platform-identity.md`).
     ///
-    /// **What this does not close.** `native/init_params.cpp`'s own
-    /// `DisplayMetrics`/`Configuration`/`InitParams` objects are a separate
-    /// path, and `DisplayMetrics` still reports a compiled 1280x720 at
-    /// density 1.0 whatever the window is doing.
-    ///
-    /// **This used to say `set_display_size` "has no caller anywhere in this
-    /// tree", and that was wrong.** It has one: `bin/load/configure.rs` calls
-    /// `linker::game_activity::set_display_size`, through
-    /// `cordial_set_display_size` into `init_params.cpp`. The path is real and
-    /// it runs. Corrected on 2026-08-30 after the false claim was repeated into
-    /// a bug report as though it were established.
-    ///
-    /// The right reason is timing rather than absence, and it is worse: that
-    /// call fires only once `initializeNativeCode` has returned, and the engine
-    /// reads `DisplayMetrics` exactly once, from inside it, before the host
-    /// window exists at all. Measured over a 46-second run in `docs/analysis/log-platform.md`:
-    /// one construction, `1280x720 density=1.000 densityDpi=160`, and never
-    /// again — not on resize, not on anything. So the call is a no-op for
-    /// density not because it is missing but because it is too late, and adding
-    /// callers will not help.
-    ///
-    /// This closes only the `AConfiguration` half of the contradiction, not the
-    /// `DisplayMetrics` or `User-Agent` half. `INFERRED` that either half
-    /// affects the camera — nothing here was run against the engine to check.
+    /// **What this does not close.** `native/init_params.cpp`'s
+    /// `DisplayMetrics` still reports 1280x720 at density 1.0 whatever the
+    /// window does. `set_display_size` does reach it (`bin/load/configure.rs`),
+    /// but only once `initializeNativeCode` has returned, and the engine reads
+    /// `DisplayMetrics` exactly once, from inside that call, so adding callers
+    /// will not help (`docs/analysis/log-platform.md`). `INFERRED` that either
+    /// contradiction affects the camera; nothing was run against the engine to
+    /// check.
     fn dispatch_configure(&self, handle: i64, width: i32, height: i32) {
         if width <= 0 || height <= 0 {
             return;
@@ -2071,24 +1972,13 @@ extern "C" fn native_window_unlock_and_post(_window: *mut c_void) -> i32 {
 
 /// `eglCreateWindowSurface`, with the native window translated.
 ///
-/// Android's EGL takes an `ANativeWindow*`. The host's EGL, on X11, takes a
-/// `Window` — an XID. Roblox naturally passes the `ANativeWindow*` Cordial
-/// handed it through `ANativeWindow_fromSurface`, and Mesa read that pointer as
-/// an XID and answered:
+/// Android's EGL takes an `ANativeWindow*`; the host's, on X11, takes a `Window`
+/// XID. Passed the pointer unchanged, Mesa answers `EGL_BAD_ALLOC` (3003) and
+/// the engine logs `RenderView is NULL`. The substitution belongs here rather
+/// than in `glcount` because it is not diagnostic.
 ///
-/// ```text
-/// [FLog::SurfaceController] Mode 4 failed: Error creating context: eglCreateWindowSurface 3003
-/// [FLog::SurfaceController] RenderView is NULL
-/// ```
-///
-/// 3003 is `EGL_BAD_ALLOC`. Substituting the real window is the whole fix, and
-/// it belongs here rather than in `glcount` because the translation is not
-/// diagnostic — without it there is no surface at all, whether or not anyone
-/// asked for call counts.
-///
-/// There is exactly one window in this runtime, so any pointer arriving here is
-/// that window; the argument is replaced unconditionally rather than compared
-/// against a handle that could only ever have one value.
+/// There is exactly one window in this runtime, so the argument is replaced
+/// unconditionally.
 extern "C" fn egl_create_window_surface(
     dpy: *mut c_void,
     config: *mut c_void,
@@ -2109,39 +1999,12 @@ extern "C" fn egl_create_window_surface(
 
 /// `eglSwapInterval`, with the requested interval clamped to 0.
 ///
-/// The engine asks for `eglSwapInterval(1)` — see the `[FLog::Graphics]` log
-/// line of that exact text right after `EGL_MIN_SWAP_INTERVAL: 0`. Honouring
-/// that request is what produces the ~1 fps GLES fallback: measured directly
-/// (wrapping `eglSwapBuffers` with a timer around the real call), every swap
-/// blocks for 0.97-1.00s, not the ~16ms a 60Hz vblank wait should take. That
-/// number is too round to be a real refresh interval and stayed exactly 1.00s
-/// whether or not the window had input focus (`_NET_ACTIVE_WINDOW` sent by
-/// hand made no difference — focus was already ruled out at the Android level
-/// separately). Setting the Mesa debug knob `vblank_mode=0` in the process
-/// environment makes the block disappear entirely (swaps return in under a
-/// millisecond), which isolates the cause to Mesa's DRI3/Present vblank wait,
-/// not to Cordial's window, the compositor, or the engine's own pacing.
-///
-/// The reachable explanation: this host's X server is Xwayland (rootless,
-/// under Mutter), which does not own a CRTC and cannot answer DRI3's
-/// `GetMSC`/`Present` vblank queries the way a real Xorg/DRM master would.
-/// When Mesa's `loader_dri3` can't get real MSC/vblank data it falls back to
-/// pacing swaps against a synthetic interval rather than failing outright —
-/// on this host that fallback lands on exactly 1 Hz. Vulkan's presentation
-/// engine does not go through this code path at all (its own WSI, not GLX/
-/// EGL's DRI3 loader), which is why the same host presents at a steady ~27
-/// fps over `vkQueuePresentKHR` while GLES stalls on `eglSwapBuffers`.
-///
-/// Rather than exporting the Mesa env var — which would blanket-disable vsync
-/// for every GL/EGL user in the process, including the diagnostic probes in
-/// `gl.rs` — the fix is scoped to exactly the call the engine makes: force
-/// the interval Mesa actually receives to 0. `eglSwapBuffers` then returns as
-/// soon as the frame is submitted instead of waiting on a vblank source this
-/// host cannot supply. The engine still paces itself (its own `RenderJob`
-/// timing, the same mechanism that limits the Vulkan path to ~27 fps rather
-/// than an unthrottled spin), so this does not hand the engine a runaway
-/// framerate — it removes an extra, broken 1-Hz throttle underneath that
-/// pacing, on top of it.
+/// The engine asks for 1, and honouring that on Xwayland made every
+/// `eglSwapBuffers` block for a whole second, the ~1 fps GLES fallback
+/// (`docs/analysis/log-window-graphics.md`). The fix is scoped to the engine's
+/// own call rather than exporting `vblank_mode=0`, which would disable vsync for
+/// every GL user in the process, including the probes in `gl.rs`. The engine
+/// still paces itself, so this does not hand it a runaway frame rate.
 extern "C" fn egl_swap_interval(dpy: *mut c_void, _interval: c_int) -> u32 {
     // libEGL is in the global scope by the time the engine reaches this call.
     let Some(f) = crate::bionic::host_symbol(c"eglSwapInterval") else {

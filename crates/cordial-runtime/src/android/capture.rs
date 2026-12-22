@@ -1,32 +1,15 @@
 //! Reading the frame the engine just presented, out of the swapchain itself.
 //!
-//! This exists because **nothing else on this host can photograph a Wayland
-//! window.** Five routes were tried on 2026-08-21 and every one was refused:
-//! `xprop`/`import` see nothing for a native Wayland client, GNOME's
-//! `org.gnome.Shell.Screenshot` answers `AccessDenied`, `ffmpeg -f kmsgrab`
-//! wants membership of the `video` group, the portal wants a human to click a
-//! dialog, and no nested compositor is installable on an immutable host. So
-//! every visual check ended with a person being asked to look at the window,
-//! and a whole session's worth of bisecting stalled on that.
-//!
-//! Reading the swapchain sidesteps all of it, and gets a *better* answer than
-//! any compositor route could: the image is whatever the engine drew, so it is
-//! unaffected by occlusion, by the window being off-screen, by another window
-//! covering it, or by the compositor's own colour management. A screenshot
-//! taken here is what Roblox rendered rather than what the screen happened to
-//! be showing.
+//! Nothing else here can photograph a native Wayland window (ADR-019), and the
+//! swapchain image is better than a screen grab anyway: it is what the engine
+//! drew, unaffected by occlusion, by the window being off-screen or by the
+//! compositor's colour management.
 //!
 //! The copy runs inside `vkQueuePresentKHR`, *before* the frame is handed on,
-//! because that is the one moment the image is complete and its layout is
-//! known: the engine has finished rendering and has just transitioned it to
-//! `VK_IMAGE_LAYOUT_PRESENT_SRC_KHR`. Everything allocated here is created and
-//! destroyed per capture. That is deliberately wasteful -- a capture costs a
-//! command pool, a buffer and a device-wide wait -- because a screenshot is
-//! taken by a human or an agent a handful of times a run, and holding a
-//! command pool and a mapped buffer alive for the whole session to save a
-//! millisecond on an occasional call would be a permanent cost paid for a
-//! rare benefit. It also keeps the failure mode clean: nothing here can leak
-//! into a run that never takes a screenshot.
+//! because that is the one moment the image is complete and its layout known
+//! (`VK_IMAGE_LAYOUT_PRESENT_SRC_KHR`). Everything is created and destroyed per
+//! capture. That is deliberately wasteful: a screenshot is rare, and nothing here
+//! can leak into a run that never takes one.
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};

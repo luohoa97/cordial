@@ -1,26 +1,17 @@
 //! The log archive a bug report attaches, and the redaction it rests on.
 //!
-//! Issue threads here keep asking for the same four things by hand -- terminal
-//! output, the engine's own log, whether it dumped core, a few health lines --
-//! and each ask is a round trip with someone who may not have a terminal. This
-//! gathers them into one `.zip` ([`export`]) from the Report a Problem screen.
+//! [`export`] gathers the terminal output, the engine's log, core-dump
+//! information and health lines into one `.zip` from the Report a Problem
+//! screen.
 //!
-//! ## Redaction is the requirement, and it is done at export
+//! These files are not safe to attach as they stand: they can carry user ids,
+//! `[identity]` and `[cookies]` narration, a deep link's live auth ticket and
+//! whatever was typed into chat. So everything is scrubbed on the way out, over
+//! all sources together: [`Redactor::learn`] over every source and then
+//! [`Redactor::redact`], so that one user id becomes the same `<user-id-1>`
+//! everywhere.
 //!
-//! These files are not safe to attach as they stand. The engine's log carries
-//! user ids on its join line, the client echoes `[identity]` and `[cookies]`
-//! narration, a deep link carries a live auth ticket, and a chat box is a text
-//! box like any other. The crash page already withholds the first two at
-//! capture (`launch::redact`); an archive is read by strangers on a public
-//! issue tracker, so everything here is scrubbed again, on the way out, over
-//! all of its sources together.
-//!
-//! **Together matters.** A user id seen on the engine's join line is replaced
-//! by the same `<user-id-1>` wherever else it appears in the archive, because
-//! "the same account did both things" is often the diagnosis. That takes two
-//! passes: [`Redactor::learn`] over every source, then [`Redactor::redact`].
-//!
-//! What is removed, and by what rule, in the order applied to each line:
+//! What is removed, in the order applied to each line:
 //!
 //! - lines about the saved session (`[cookies]`, `[identity]`) and the text of
 //!   chat channels (`[FLog::...Chat...]`) are replaced by a marker;
@@ -35,12 +26,11 @@
 //! - any `_|WARNING:` value, which is how Roblox starts a session cookie.
 //!
 //! This is **pattern matching over text and it will miss a secret nobody has
-//! thought of**; the archive's README says so, and the screen tells the user
-//! it is redacted rather than that it is safe. The rules are deliberately
-//! over-eager -- a harmless `token:` value is lost to keep a real one out.
+//! thought of**; the archive's README says so, and the screen tells the user it
+//! is redacted rather than that it is safe. The rules are over-eager on purpose.
 //!
-//! No core file is ever included: a core dump of the client contains its
-//! memory, session and all.
+//! No core file is ever included: it contains the client's memory, session and
+//! all.
 
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};

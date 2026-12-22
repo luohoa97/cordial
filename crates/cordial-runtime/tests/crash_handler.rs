@@ -25,7 +25,7 @@ fn crash(scenario: &str, signal: c_int) -> String {
     assert!(err.contains("*** end of crash report ***"), "{err}");
     // The session file is redacted, and a line it took for `key: value` would
     // lose the value.
-    let redactor = cordial_shell::log_export::Redactor::default();
+    let redactor = launcher::log_export::Redactor::default();
     assert_eq!(redactor.redact(&err), err);
     err
 }
