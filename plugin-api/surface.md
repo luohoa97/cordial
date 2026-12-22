@@ -248,8 +248,8 @@ Roots form a stack, lowest first: every plugin in registration order, then the u
 
 | | |
 |---|---|
-| **Can be replaced** | Anything under the APK's `assets/` tree that the engine reads through `AAssetManager`: textures, sounds, fonts, models. Lookup checks the process cache, then the overlay stack, then the archive. |
-| **Cannot, today** | Anything the engine opens by a real filesystem path. The resolver exists and is tested, but `native/system_paths.cpp` is not wired, and it must be wired for `stat`, `open`, `fopen` and `access` together. Assume the `AAssetManager` route only. |
+| **Can be replaced** | Anything under the APK's `assets/` tree that the engine reads, through `AAssetManager` or by file path: textures, sounds, fonts, models. Lookup checks the process cache, then the overlay stack, then the archive. |
+| **Partly** | By file path, a folder listing does not show a file only your overlay has, `realpath` never names your file, and a link to an asset from outside the asset folder (the run directory's `exe/cacert.pem`) still reads the original. |
 | **Cannot, ever** | Writes. Reads resolve to the overlay and writes go to the original. |
 | **Cannot** | Anything outside the asset tree. It is not a general filesystem redirect. |
 
