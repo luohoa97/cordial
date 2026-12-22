@@ -466,13 +466,15 @@ above), and never with your own client open on the same account.
    both runtimes read it and in `spawn` if only Android does.
 5. **`cordial-runtime`**: read the variable, and for a next-launch setting add
    the key to `NEXT_LAUNCH_KEYS` in `control.rs`.
-6. **Only if a running game takes it**: `Update` and `KEYS` in
+6. **Only if a running game takes it**: `KEYS`, `Update` and its `from_pair` in
    `cordial-protocol`'s `settings.rs`, `live_updates` in `live.rs`, and `apply`
    and `current` in the runtime's `live_settings.rs`.
 
-The compiler or a test stops you at each of these except the row of a setting
-both runtimes honour, step 4, and the runtime reading the variable. Add the key
-to ADR-044's table and say what it does in the user guide under `docs/`. A
+Nothing stops you if you forget `pass`, the runtime's read of the variable,
+`from_pair`, `current`, or the row of a setting both runtimes honour. The
+compiler or a test stops you at the rest; the missing row of an unsupported
+setting needs `tools/display-tests.sh`, which CI runs. Add the key to ADR-044's
+table and say what it does in the user guide under `docs/`. A
 setting that only the launcher reads needs steps 1 to 3.
 
 ## A note on how this was built
