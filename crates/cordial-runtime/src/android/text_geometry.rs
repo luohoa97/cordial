@@ -1,16 +1,16 @@
 //! Where the focused Roblox TextBox is, from the best source that will say.
 //!
-//! This is the resolution `wayland.rs` does in `resolve_textbox_geometry`,
+//! This is the resolution `wayland/textbox.rs` does in `resolve_textbox_geometry`,
 //! `polled_textbox_info`, `fallback_textbox_info` and `info_fits_canvas`, taken
 //! out of that file so the X11 backend's editor ([`super::x11_text`]) places
 //! itself by the same rules. ADR-024 committed to exactly that ("two backends
 //! may not mean two editors"), and listed these functions by name as the ones
-//! with no Wayland call in them. **`wayland.rs` still has its own copy**: it
+//! with no Wayland call in them. **`wayland/textbox.rs` still has its own copy**: it
 //! belongs to other work in flight and the move is a deletion there, not a
 //! change here -- see ADR-062. Until it is done a fix to one copy has to be
 //! made in the other. The history behind each rule (the search modal's
 //! zero-height first answer, its opening animation, the stale rectangle that
-//! survives a fullscreen change) is in `wayland.rs`'s comments on the originals
+//! survives a fullscreen change) is in `wayland/textbox.rs`'s comments on the originals
 //! and is not repeated at length here.
 
 use cordial_linker_sys::game_activity::RawTextBoxInfo;
@@ -131,7 +131,7 @@ impl Resolver {
     pub(crate) fn resolve(&self, generation: u32, canvas: (i32, i32)) -> (RawTextBoxInfo, Placed) {
         // The polled answer wins when it has one: the volunteered spec is a
         // snapshot from focus time and does not follow a box that moves. See
-        // `wayland.rs`'s copy of this for the longer reasoning.
+        // `wayland/textbox.rs`'s copy of this for the longer reasoning.
         let volunteered = match cordial_linker_sys::game_activity::focused_textbox_info() {
             Some(info) if info.width > 0.0 && info.height > 0.0 && info_fits_canvas(&info, canvas) => Some(info),
             _ => None,

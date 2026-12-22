@@ -222,7 +222,7 @@ std::atomic<unsigned> g_textbox_generation{0};
 /// make `android::input`'s reseed logic treat every property change as a new
 /// box to type into, discarding whatever the user had queued. This counter
 /// exists only so `WaylandWindow::polled_textbox_info`
-/// (crates/cordial-runtime/src/android/wayland.rs) can tell "the geometry
+/// (crates/cordial-runtime/src/android/wayland/textbox.rs) can tell "the geometry
 /// this box last reported may be stale" from "nothing has happened", and skip
 /// its own poll interval when it has.
 std::atomic<unsigned> g_textbox_property_generation{0};

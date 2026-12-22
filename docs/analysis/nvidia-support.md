@@ -279,7 +279,7 @@ says what this repository does about it now.
   says "in EGL"), the kernel needs drm-syncobj fixes present from 6.8, and a
   Vulkan client does nothing itself.
 - **Cordial:** does not use SDL, so the specific bug cannot recur. Whether
-  Cordial's own Wayland surface commits (`android/wayland.rs`, three sites) can
+  Cordial's own Wayland surface commits (`android/wayland/`, three sites) can
   trip the same protocol error is **not known**; it is a tester item on an
   NVIDIA 555+ system under KWin, checked by watching for a compositor
   disconnect, not by `WAYLAND_DEBUG`.

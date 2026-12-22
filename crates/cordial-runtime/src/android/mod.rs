@@ -190,7 +190,7 @@ pub fn open_window(width: u32, height: u32, title: &str) -> Result<WindowHandle,
 ///
 /// `nativePassInput` takes the surface size as two of its six arguments, and a
 /// scripted touch has no `wl_touch` event to read it off the way
-/// `wayland.rs`'s handlers do. Zero is what "there is no window" honestly looks
+/// `wayland/touch.rs`'s handlers do. Zero is what "there is no window" honestly looks
 /// like: it is also a handle of 0, so nothing reaches the engine on that path
 /// anyway and there is no wrong size to be believed.
 pub fn canvas_size() -> (i32, i32) {

@@ -1,7 +1,7 @@
 //! The X11 backend's text editor: the runtime half.
 //!
 //! [`cordial_shell::x11_editor::X11Editor`] is the widget and the window; this
-//! is what drives it, the counterpart of `wayland.rs`'s `sync_text_overlay`,
+//! is what drives it, the counterpart of `wayland/textbox.rs`'s `sync_text_overlay`,
 //! `update_text_overlay` and the two `connect_editor_*` closures. Before it,
 //! typed text on X11 reached the engine through the buffer path in `window.rs`
 //! and was never drawn, because the engine does not draw a focused TextBox's own
