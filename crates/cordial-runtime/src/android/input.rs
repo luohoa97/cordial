@@ -1807,7 +1807,7 @@ fn track_key_held(down: bool, evdev_code: i32) {
 /// own idle throttle does not mistake "walking in a straight line without
 /// touching the mouse" for nobody playing.
 ///
-/// **What this is answering.** `docs/NEXT.md` §1d established that presents
+/// **What this is answering.** `docs/analysis/log-window-graphics.md` §1d established that presents
 /// collapse from ~60/s to exactly 1.0/s about thirteen seconds into an idle
 /// app shell, and that driving `pass_mouse_move` continuously holds it at
 /// 50-60/s indefinitely — but that measurement drove mouse movement, camera
@@ -2367,7 +2367,7 @@ pub fn pass_text(which: i64, text: &str, cursor: i32) {
     // keystrokes the focused field still rendered **empty**, and only Cordial's
     // own editor overlay showed the text. Feeding the engine exactly what an
     // Android IME feeds does not make it draw a focused TextBox, which is
-    // `docs/NEXT.md` §1 confirmed rather than escaped. A default flipped for a
+    // `docs/analysis/log-text-entry.md` §1 confirmed rather than escaped. A default flipped for a
     // reason that turned out to be wrong, with no measured benefit, is a change
     // nobody could attribute later.
     //
@@ -2955,7 +2955,7 @@ fn no_pass_key() -> bool {
 /// in the call existing. The arguments have since been corrected against the
 /// real-Android capture — see `report_keyboard_state`, which now sends the
 /// baseline that capture actually shows. `CORDIAL_KEYBOARD_REPORT=1` turns it
-/// on, which is also the control for testing it. See `docs/NEXT.md` §1.
+/// on, which is also the control for testing it. See `docs/analysis/log-text-entry.md` §1.
 ///
 /// **The reason it is still off has changed.** It used to be that the corrected
 /// form had never been driven through a live typing session. It has now
@@ -3283,7 +3283,7 @@ pub enum Edit<'a> {
 /// into different reseed conditions.
 ///
 /// The *trigger* is still `textbox_generation()` — `showKeyboard`'s
-/// focus-change counter, proven in practice (see `docs/NEXT.md` §1's account
+/// focus-change counter, proven in practice (see `docs/analysis/log-text-entry.md` §1's account
 /// of the bouncing-focus bug this generation check exists to survive). What
 /// changed is the *content* reseeded: `InputConnection.setState` is the
 /// engine's own outbound report of what a field contains, and — once at least
@@ -3697,7 +3697,7 @@ pub fn apply_engine_text() -> bool {
 // A click and a keystroke Cordial delivers to itself, for the experiments the
 // text path cannot otherwise have.
 //
-// The rule against synthesising input (AGENTS.md, `docs/NEXT.md`'s "how to work
+// The rule against synthesising input (AGENTS.md, `docs/analysis/working-notes.md`'s "how to work
 // on this") is about the *compositor*: `XTestFake*`, `ydotool`,
 // `wlr-virtual-keyboard` and the RemoteDesktop portal all land on whatever has
 // focus, which is the developer's session. Nothing here goes near one. Cordial
@@ -4358,7 +4358,7 @@ mod tests {
     /// This does not establish that any real compositor delivers events in
     /// this order for consecutive samples — see this test's own name being
     /// cited from `relative_pointer_motion`'s comment in `wayland.rs`, and
-    /// `docs/NEXT.md`'s "Ordering was checked rather than assumed" section,
+    /// `docs/analysis/log-platform.md`'s "Ordering was checked rather than assumed" section,
     /// both of which mark that question `INFERRED` rather than observed. What
     /// this test does establish is that the code does not defend against it
     /// if it happens.

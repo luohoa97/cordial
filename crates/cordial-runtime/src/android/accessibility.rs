@@ -764,7 +764,7 @@ fn poll_loop(conn: Connection, children: ChildIds) {
         while let Some((event_type, class_name, text)) = ffi::next_event() {
             tracing::debug!(
                 target: "accessibility",
-                "event type={event_type} class={class_name:?} text={text:?} (not yet forwarded as an AT-SPI signal — see NEXT.md)"
+                "event type={event_type} class={class_name:?} text={text:?} (not yet forwarded as an AT-SPI signal — see docs/analysis/log-platform.md)"
             );
         }
 
@@ -829,7 +829,7 @@ mod tests {
     /// as an independent client would, over the connection this process
     /// itself just made — the same round trip `busctl`/`gdbus` performed
     /// externally while this bridge was being written (see
-    /// `docs/NEXT.md`'s accessibility section for that session's own
+    /// `docs/analysis/log-platform.md`'s accessibility section for that session's own
     /// evidence), kept here as regression coverage rather than a one-off.
     #[test]
     fn connecting_registers_a_root_object_a_real_at_spi_client_can_read() {

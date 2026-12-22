@@ -2098,7 +2098,7 @@ public:
     /// with the pump. The engine's audio worker is blocked, so the engine stops
     /// feeding frames, and the client looks wedged from outside. Anyone
     /// debugging a freeze here should read the *engine's* threads before the
-    /// looper's; see `docs/NEXT.md`.
+    /// looper's; see `docs/analysis/log-startup.md`.
     ///
     /// The race window is why it reproduced roughly one launch in twenty: the
     /// loop thread has to be inside `drained` at the moment `close` runs.

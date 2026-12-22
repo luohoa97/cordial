@@ -1,11 +1,9 @@
 //! Cordial's runtime layer.
 //!
-//! Today this is the symbol table and the load path: it registers the Android
-//! shared libraries Roblox links against as virtual libraries backed by Cordial's
-//! own implementations, then loads `libroblox.so` against them with the AOSP
-//! bionic linker.
-//!
-//! Nothing here runs Roblox yet. See docs/findings.md.
+//! It registers the Android shared libraries Roblox links against as virtual
+//! libraries backed by Cordial's own implementations, then loads `libroblox.so`
+//! against them with the AOSP bionic linker, and runs it: the window, input, audio and the Java surface the
+//! engine calls into all live here.
 
 // This crate is one of the two places Roblox's ABI actually touches Cordial:
 // the bionic linker calls in with raw pointers, and the loader hands them

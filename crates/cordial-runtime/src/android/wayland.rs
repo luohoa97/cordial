@@ -2391,7 +2391,7 @@ impl WaylandWindow {
             }
         }
         // `onSurfaceRedrawNeededNative` was tried here, on both halves of this
-        // function, and **did not help** — see docs/NEXT.md §1e. The reasoning
+        // function, and **did not help** — see docs/analysis/log-window-graphics.md §1e. The reasoning
         // was that `window.rs` drives that native from the final X11 `Expose`
         // and this backend drives it from nowhere, so an idle engine has nothing
         // telling it the canvas moved. The measurement says the engine already
@@ -2897,7 +2897,7 @@ impl WaylandWindow {
         // **A missing spec is not a reason to draw nothing.**
         //
         // The engine does not paint a focused TextBox's own text -- established
-        // in docs/NEXT.md §1 from the dex and confirmed by experiment -- so if
+        // in docs/analysis/log-text-entry.md §1 from the dex and confirmed by experiment -- so if
         // this returns early the characters are invisible while the box has
         // focus. Reported exactly that way: "characters are still invisible
         // till unfocus".
@@ -2908,7 +2908,7 @@ impl WaylandWindow {
         // graphics under Mutter.
         //
         // That is a regression, not the engine's ordinary behaviour. §"Why the
-        // text is invisible while you type" in docs/NEXT.md has the table, from
+        // text is invisible while you type" in docs/analysis/log-text-entry.md has the table, from
         // 2026-08-03: at t=44 the password field is clicked, the username box
         // blurs, and the window shows `abc`. Refocusing empties it again and
         // typing `d` gives `xyzd` on the next blur. The engine holds the text
@@ -4879,7 +4879,7 @@ unsafe extern "C" fn relative_pointer_motion(
     // establishes that a real compositor keeps that ordering consistent
     // rather than varying it per sample -- see `input.rs`'s
     // `a_relative_sample_delivered_after_its_own_absolute_report_corrupts_the_next_one`
-    // for the failure demonstrated in isolation, and `docs/NEXT.md`'s
+    // for the failure demonstrated in isolation, and `docs/analysis/log-platform.md`'s
     // "Ordering was checked rather than assumed" section, which carries the
     // same correction and the open question of whether this is ever hit in
     // practice. `INFERRED`, in both places, that it has not been.
@@ -6641,7 +6641,7 @@ impl WaylandWindow {
     ///
     /// The reverse `showKeyboard` contract `input.rs` answers hands over a
     /// box's handle and contents, not its on-screen bounds (see
-    /// `docs/NEXT.md` §1) — there is no engine API this backend can reach
+    /// `docs/analysis/log-text-entry.md` §1) — there is no engine API this backend can reach
     /// that reports where a text field is drawn. The last pointer position is
     /// used instead: it is where the user just clicked to focus the field,
     /// which is inside or very close to it in practice. That is a stand-in
@@ -6807,7 +6807,7 @@ unsafe extern "C" fn ti_done(_data: *mut c_void, _ti: *mut c_void, _serial: u32)
 /// because Cordial never sends `set_available_actions`, so the protocol says
 /// no action is available and this cannot legitimately arrive; the slot exists
 /// so that a compositor which sends it anyway is ignored rather than fatal.
-/// If Roblox's `returnKeyType` is ever wired through (docs/NEXT.md §1), this is
+/// If Roblox's `returnKeyType` is ever wired through (docs/analysis/log-text-entry.md §1), this is
 /// where Enter-from-the-IME belongs.
 unsafe extern "C" fn ti_action(_data: *mut c_void, _ti: *mut c_void, _action: u32, _serial: u32) {}
 /// `language` (version 2): a BCP 47 tag for whatever the input method is

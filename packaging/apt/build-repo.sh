@@ -33,8 +33,8 @@
 # present and produces byte-for-byte the same tool real Debian mirrors use;
 # where it is absent (this repository's own development host is Fedora
 # Silverblue, which carries no Debian packaging tools at all and cannot
-# gain them without an rpm-ostree rebuild and a reboot -- see AGENTS.md's
-# note on gdb for the same constraint) the script falls back to a short
+# gain them without an rpm-ostree rebuild and a reboot -- see
+# docs/agents/debugging.md for the same constraint) the script falls back to a short
 # hand-rolled equivalent using ar/tar/gzip/sha256sum, which is what this
 # script has actually been exercised against: see the report for this
 # change for the synthetic-.deb run that verified it end to end. Both

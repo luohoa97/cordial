@@ -10,7 +10,7 @@ established without it, and where the trail runs out.
 Neither Cordial's own issue tracker (`gh issue list --state all`, 51 issues,
 searched for `nvidia`/`texture`/`tm2`/`shader`/`astc`/`etc2` in title and body)
 nor `docs/NEXT.md` names an NVIDIA-plus-texture report. The only NVIDIA item on
-record is TASKS.md's **T2**, and it is not about textures:
+record is docs/analysis/mocktail-backlog.md's **T2**, and it is not about textures:
 
 > `FStringGraphicsVulkanShaderMTDenyPattern` ... mocktail sets this to
 > `"4318:.*"`. 4318 is `0x10DE`, the NVIDIA vendor ID, so this disables Vulkan
@@ -37,7 +37,7 @@ for low quality texture." It was removed because:
   anyone, on any hardware;
 - forcing TM1 broke lobby rendering and slowed loading, measured from real
   play;
-- a side-by-side (TASKS.md, "The untextured load is not the texture manager")
+- a side-by-side (docs/analysis/mocktail-backlog.md, "The untextured load is not the texture manager")
   found the *same* manager, TM2, behind both a textured run and an untextured
   one on the same account and place — so TM1-vs-TM2 was never actually
   correlated with the symptom it was blamed for.
@@ -88,7 +88,7 @@ at the Vulkan boundary for texture formats was, before this session, untested
 in both directions: nobody had shown the engine asks a format question Cordial
 would need to answer differently, and nobody had shown it doesn't.
 
-TASKS.md's own "detex: premise unproven" section named exactly this gap:
+docs/analysis/mocktail-backlog.md's own "detex: premise unproven" section named exactly this gap:
 
 > Vendoring detex before knowing that is the same mistake mimalloc nearly was.
 > **The measurement first:** one join with the graphics log turned up,
@@ -178,7 +178,7 @@ Engine log: `Using TM2 in MipPackStream mode`, no `Using TM1` anywhere, no
 Vulkan error.
 
 **The engine queries ASTC directly, at the signed-out landing screen, before
-any game is joined.** That settles TASKS.md's prerequisite: Cordial's build
+any game is joined.** That settles docs/analysis/mocktail-backlog.md's prerequisite: Cordial's build
 does exercise the compressed-format query path, not only a code path that
 assumes support. It never queried ETC2 in this window — worth keeping open
 rather than closing: the landing UI may simply have no ETC2-encoded asset in
@@ -259,13 +259,13 @@ some form of "shader translation" on NVIDIA to work correctly, implicitly
 tying together T2 (an unrelated Vulkan-threading workaround) and the
 already-reverted TM1-forcing flag — does not survive contact with either this
 project's own measured history or a direct experiment built to test it this
-session. Building an ASTC/ETC2 transcoder (TASKS.md's T3) on the strength of
+session. Building an ASTC/ETC2 transcoder (docs/analysis/mocktail-backlog.md's T3) on the strength of
 this request would have repeated the exact mistake `flags.rs`'s own comment
 already documents: shipping a remedy for a symptom nobody has actually
 reproduced on Cordial, on the strength of another project's flag title.
 
 What was kept: a small, off-by-default observability addition
 (`vkGetPhysicalDeviceFormatProperties`/`vkCreateShaderModule` counting) that
-answers a question TASKS.md explicitly left open, and a test-only masking
+answers a question docs/analysis/mocktail-backlog.md explicitly left open, and a test-only masking
 switch for whoever next has NVIDIA hardware to point at this. Both are
 documented in [ADR-042](../adr/ADR-042-texture-format-query-observability.md).

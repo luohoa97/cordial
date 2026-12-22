@@ -4,7 +4,7 @@
 
 Cordial's rule is that claims are worth what they were measured with. This
 project has a documented history of confident wrong conclusions drawn from
-reading the binary instead of running it — `docs/NEXT.md` keeps the list so
+reading the binary instead of running it — `docs/NEXT.md` links the record so
 nobody repeats them.
 
 So: what did you run, and what did it print? Paste it. "Should work" and "builds

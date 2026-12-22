@@ -7,7 +7,7 @@
 // The first is the same as the pointer's: a device that is created and
 // destroyed in the same breath is not a device. `wlrctl keyboard type` binds
 // zwp_virtual_keyboard_manager_v1, sends the key and exits, and whether the
-// compositor got there first is a race. `docs/NEXT.md` recorded four wlrctl
+// compositor got there first is a race. `docs/analysis/log-text-entry.md` recorded four wlrctl
 // calls that did land, which reads as proof that it works; it is proof that it
 // worked four times.
 //
@@ -17,7 +17,7 @@
 // a keyboard, Cordial never binds its own `wl_keyboard` -- and Cordial's key
 // path, including the guard that stops GDK and Cordial both inserting the same
 // character, never runs at all. Every text-entry result taken that way was
-// taken with half the code under test switched off, which is why `NEXT.md`
+// taken with half the code under test switched off, which is why `docs/analysis/log-text-entry.md`
 // labelled the double-insert guard `INFERRED` rather than measured.
 //
 // Holding the keyboard open from before the client starts until after it exits

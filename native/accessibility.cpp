@@ -15,7 +15,7 @@
 // compiled in. Whether it actually *reaches* for any of this once
 // `AccessibilityManager.isEnabled()` says yes has not been observed in this
 // change: no Roblox APK was available in the environment this was written in
-// (see the accompanying report / docs/NEXT.md). Every class below is a
+// (see the accompanying report / docs/analysis/log-platform.md). Every class below is a
 // faithful implementation of the *public, AOSP-documented* contract for its
 // class — verified against `/usr/include/at-spi-2.0/atspi/atspi-constants.h`
 // and a live AT-SPI bus on the AT-SPI side (see accessibility.rs), and
@@ -24,7 +24,7 @@
 // `isEnabled` gate is INFERRED, not observed, and is exactly what
 // `--dump-classes` / `CORDIAL_JNI_TRACE=1` against a real run would settle.
 //
-// One structural finding worth recording here rather than only in NEXT.md:
+// One structural finding worth recording here rather than only in docs/analysis/log-platform.md:
 // real Android's accessibility tree is *pull*, not *push* — TalkBack asks an
 // app's `AccessibilityNodeProvider` for nodes on demand; the platform never
 // receives a pre-built tree. A provider is Java/Kotlin code the *app*

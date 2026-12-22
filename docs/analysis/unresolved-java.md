@@ -228,7 +228,7 @@ missing, so the engine logs `Failed to find` or goes without: `OtaConfigHandler`
 
 **`setImeEditorInfoFields(III)V` and `setWindowFlags(II)V` are implemented** (as no-op
 `HookInstanceFunction`s on `GameActivity` in `native/game_activity.cpp`) and confirmed resolving
-cleanly in a later run — see `docs/NEXT.md` §1's "AGDK's `InputConnection`" subsection. The other
+cleanly in a later run — see `docs/analysis/log-text-entry.md` §1's "AGDK's `InputConnection`" subsection. The other
 three below were not touched and remain accurate as "not yet exercised":
 
 | Class | Members |
@@ -278,7 +278,7 @@ set after `initializeNativeCode`.
 **Correction: this was found to matter, and is now implemented**, not merely something that would
 matter "once exercised" — a later run's jnivm log showed the engine reaching for these on `Constructed
 Unresolved symbol` during ordinary bring-up, not only inside a hypothetical on-screen-keyboard path.
-See `docs/NEXT.md` §1's "AGDK's `InputConnection`" subsection for the full account: `InputConnection`
+See `docs/analysis/log-text-entry.md` §1's "AGDK's `InputConnection`" subsection for the full account: `InputConnection`
 is now a real class in `native/game_activity.cpp`, constructed once and registered with the engine via
 `GameActivity.setInputConnectionNative`, with `setState`/`setSoftKeyboardActive`/`restartInput`
 implemented as real instance-method hooks rather than left unresolved. `State` was already implemented
@@ -290,7 +290,7 @@ here as `TextInputState` (same file) before this was written.
 | `State` | `text, selectionStart, selectionEnd, composingRegionStart, composingRegionEnd` | `Ljava/lang/String;`, `I` x4 |
 
 Resolving cleanly is confirmed; whether `setState` actually changes what appears in a typed field is
-not yet — see `docs/NEXT.md` §1 for exactly what is and is not verified.
+not yet — see `docs/analysis/log-text-entry.md` §1 for exactly what is and is not verified.
 
 ## 3. Top 5 most likely to be blocking progress
 

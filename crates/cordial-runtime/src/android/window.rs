@@ -1941,7 +1941,7 @@ impl HostWindow {
     /// The right reason is timing rather than absence, and it is worse: that
     /// call fires only once `initializeNativeCode` has returned, and the engine
     /// reads `DisplayMetrics` exactly once, from inside it, before the host
-    /// window exists at all. Measured over a 46-second run in `docs/NEXT.md`:
+    /// window exists at all. Measured over a 46-second run in `docs/analysis/log-platform.md`:
     /// one construction, `1280x720 density=1.000 densityDpi=160`, and never
     /// again — not on resize, not on anything. So the call is a no-op for
     /// density not because it is missing but because it is too late, and adding

@@ -230,7 +230,7 @@ fn parse_scale(value: &str) -> Option<f32> {
 /// window opened on.
 ///
 /// Settled by the first caller and never again, because the engine reads it
-/// once too (docs/NEXT.md). Following the window to another output here would
+/// once too (docs/analysis/log-platform.md). Following the window to another output here would
 /// give `AConfiguration` a dp size the engine's own density contradicts.
 pub fn density_scale() -> f32 {
     static DENSITY: OnceLock<f32> = OnceLock::new();

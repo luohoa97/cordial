@@ -17,7 +17,7 @@ that could not see a failure:
     seat never gains a keyboard. Cordial reads seat capabilities once, at
     `open()`, so under cage it never binds its own `wl_keyboard` -- and the
     guard that stops GDK and Cordial both inserting the same character never
-    runs. `docs/NEXT.md` labelled that guard `INFERRED` for exactly this
+    runs. `docs/analysis/log-text-entry.md` labelled that guard `INFERRED` for exactly this
     reason.
 
   * **A virtual keyboard that is held open from before the client starts**, so
@@ -373,7 +373,7 @@ def main():
 
         # **Is this client actually running?** About a third of launches hit the
         # startup freeze -- the engine reaches Home, presents a frame or two and
-        # stops (docs/NEXT.md §0). Every assertion below would then fail, and
+        # stops (docs/analysis/log-startup.md §0). Every assertion below would then fail, and
         # they would fail describing the text editor, which is not what broke.
         # A test that blames the wrong thing is worse than one that refuses.
         def presents():
@@ -382,7 +382,7 @@ def main():
         time.sleep(6)
         if presents() == first and first < 10 and not args.gles:
             sys.exit(f"SKIPPED: this launch hit the startup freeze -- presents stuck at "
-                     f"{first}. That is docs/NEXT.md §0 and not a text-entry result. "
+                     f"{first}. That is docs/analysis/log-startup.md §0 and not a text-entry result. "
                      f"Run it again; it is about a third of launches.")
         if args.visibility:
             run_visibility(case, dev, kbd, client.pid, display, args)
@@ -922,7 +922,7 @@ def run_cases(case, dev, kbd, ptr, log_path, args, display):
         case.check("typing works after a refocus", s["text"], "second")
 
     print("\n-- 12c. the editor follows the window when it resizes")
-    # **The case docs/NEXT.md says was never tested.** `editor_rect` is in
+    # **The case docs/analysis/log-text-entry.md says was never tested.** `editor_rect` is in
     # surface coordinates and the input region is punched from it, and the
     # region is rebuilt on placement and stacking changes -- not on a
     # configure. So the question is whether anything re-places the editor after

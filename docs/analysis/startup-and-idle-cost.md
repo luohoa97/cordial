@@ -394,7 +394,7 @@ today's build that branch is not taken.
 
 ### The Choreographer is not it either
 
-`docs/NEXT.md` records "frame-callback starvation is not it — `AChoreographer_*`
+`docs/analysis/log-startup.md` records "frame-callback starvation is not it — `AChoreographer_*`
 is not imported at all", which is true of the NDK entry points and says nothing
 about `android.view.Choreographer` reached through JNI. Those are different
 paths and only the first had been checked. `Landroid/view/Choreographer;` and

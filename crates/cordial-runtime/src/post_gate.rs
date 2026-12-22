@@ -6,7 +6,7 @@
 //! that call landing *before* the render job's first step
 //! (`stepDataModelJob: No DM yet`) and the first app's teardown still being
 //! under way when the step arrives; a call that lands after the step has never
-//! frozen (docs/NEXT.md, ADR-065).
+//! frozen (docs/analysis/log-startup.md, ADR-065).
 //!
 //! Which side of the step the call falls on used to be an accident of the
 //! clock: Home arrives at a different time every launch and the call is made a
@@ -22,7 +22,7 @@
 //! the engine writes a file into a directory Cordial made and Cordial reads it.
 //!
 //! The gate runs on a thread of its own and never sleeps the pump: a pump held
-//! for 330 ms or more stalls the window for good (docs/NEXT.md).
+//! for 330 ms or more stalls the window for good (docs/analysis/log-startup.md).
 
 use std::io::Read;
 use std::path::{Path, PathBuf};

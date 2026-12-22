@@ -73,7 +73,7 @@ zxdg_exporter_v2
 Sober has the IME plumbing and nothing to paint with. An input method can
 compose into a Sober TextBox and the text reaches the engine -- and the engine
 does not paint a focused TextBox's own text, which is established separately in
-`docs/NEXT.md`. So nobody paints it.
+`docs/analysis/log-text-entry.md`. So nobody paints it.
 
 That is the structural reason Sober #987 (*"when typing in chat or any other
 textboxes i cant see text i typed"*) and #1026 are open and unfixed. It is not

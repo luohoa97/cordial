@@ -46,7 +46,7 @@ counters! {
     // Vulkan's counterpart to eglSwapBuffers. Without it the report reads all
     // zeros on a Vulkan session and looks exactly like "nothing rendered".
     QUEUE_PRESENT         => "vkQueuePresentKHR",
-    // The T3/NVIDIA-textures question from TASKS.md ("detex: premise
+    // The T3/NVIDIA-textures question from docs/analysis/mocktail-backlog.md ("detex: premise
     // unproven") and docs/adr/ADR-042: whether the engine ever asks the host
     // driver about a mobile compressed format at all, and whether any such
     // query comes back with zero support. Incremented from

@@ -73,7 +73,7 @@
 //! wrong type surfacing *inside a game*, not in Sober's shell, which points the
 //! actual readout in-experience rather than pre-login on that runtime too. A
 //! repeat of this sweep needs a signed-in profile that reaches `Home` and joins
-//! a place -- see `docs/NEXT.md`'s entry of the same date before spending a
+//! a place -- see `docs/analysis/log-platform.md`'s entry of the same date before spending a
 //! session re-confirming Landing draws nothing.
 //!
 //! **No rumble.** `android/os/Vibrator` is declared in the dex and implemented
@@ -103,9 +103,9 @@
 //! would want once the ordinals are known. When the udev dependency is accepted, this
 //! module's [`poll`] is the seam to swap underneath.
 //!
-//! TASKS.md recommends `libmanette` for this and should not: it has no Rust
+//! docs/analysis/mocktail-backlog.md recommends `libmanette` for this and should not: it has no Rust
 //! binding at all (`cargo search libmanette` returns nothing), so adopting it
-//! means hand-written GObject FFI. TASKS.md also points this work at the
+//! means hand-written GObject FFI. docs/analysis/mocktail-backlog.md also points this work at the
 //! GameActivity motion-event path, which is the pipe
 //! `native/game_activity.cpp` records as accepted-and-ignored -- every click
 //! delivered that way was taken and nothing on screen moved. Gamepad goes

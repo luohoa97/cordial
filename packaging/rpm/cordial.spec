@@ -148,7 +148,7 @@ Requires:       hicolor-icon-theme
 # so naming one would make this package uninstallable -- strictly worse than
 # the bug. The client says so itself when a plugin cannot start, and the README
 # tells users to install it. Bundling the runtime is the real fix and is not
-# done yet; see docs/NEXT.md.
+# done yet; see docs/analysis/log-platform.md.
 
 
 # Roblox's own build, unpacked by Sober, is the first place Cordial looks.

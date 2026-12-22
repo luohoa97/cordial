@@ -587,7 +587,7 @@ fn gtk_justification(x_alignment: i32) -> gtk::Justification {
 /// the height it is allocated -- which is exactly why `Center` needed no code
 /// at all: every box `cordial_textbox` has ever reported reads `yAlignment=1`
 /// (Centre), and the measured caret centre already lands within 0.5px of the
-/// box's own centre (`docs/NEXT.md`, 2026-08-30) by doing nothing. `Top` and
+/// box's own centre (`docs/analysis/log-text-entry.md`, 2026-08-30) by doing nothing. `Top` and
 /// `Bottom` are approximated by shrinking the widget to its own natural line
 /// height and anchoring that at the box's edge instead of letting it fill the
 /// box and centre itself.
@@ -1603,7 +1603,7 @@ impl HostWindow {
         // correction -- see `TextOverlay::font_size`'s own comment for why
         // those differ. `Center` (`y_alignment == 1`, the only value this
         // project has ever measured) leaves `y`/`h` exactly as they arrived,
-        // so this changes nothing for every box checked in docs/NEXT.md.
+        // so this changes nothing for every box checked in docs/analysis/log-text-entry.md.
         let (_, natural_h, _, _) = self.editor.measure(gtk::Orientation::Vertical, -1);
         let (y, h) = vertical_placement(overlay.y_alignment, y, h, natural_h);
 
@@ -1742,7 +1742,7 @@ impl HostWindow {
             // that setting is `GtkEntry`'s -- so a plain `grab_focus` here
             // does not select the field's contents the way it would on
             // `gtk::Text`. UNVERIFIED against a real multi-line box; see
-            // docs/NEXT.md.
+            // docs/analysis/log-text-entry.md.
             self.editor_multiline.grab_focus();
         }
         (x, y, w, h)
@@ -2877,7 +2877,7 @@ mod tests {
     /// `vertical_placement`'s `Center` arm is the load-bearing one: it is the
     /// only value ever measured, and it must return `y`/`h` byte-identical to
     /// what was passed in, because that is what made the 2026-08-30 caret
-    /// measurement in docs/NEXT.md come out within 0.5px with no code here at
+    /// measurement in docs/analysis/log-text-entry.md come out within 0.5px with no code here at
     /// all. `Top` and `Bottom` are asserted against the arithmetic only --
     /// UNVERIFIED against a real box, as the function's own doc says.
     /// **A window with no size must claim nothing opaque, not everything.**

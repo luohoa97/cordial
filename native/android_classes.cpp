@@ -1053,7 +1053,7 @@ public:
     //     Constructed Unresolved symbol ... `onLuaTextBoxChangedCallback`, `(Ljava/lang/String;)V`
     //     Constructed Unresolved symbol ... `onLuaTextBoxPropertyChangedCallback`, `()V`
     //
-    // docs/NEXT.md §"Why the text is invisible while you type" explains what
+    // docs/analysis/log-text-entry.md §"Why the text is invisible while you type" explains what
     // each is *for*: Android draws the box's own text with a real
     // `EditText`-equivalent widget rather than letting the engine paint it,
     // and both callbacks exist to keep that widget in sync — one with the

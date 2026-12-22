@@ -39,7 +39,7 @@ raises the rate is not separable at n=10; the intervals overlap.
 **The same descriptor has now been caught in two states.** One frozen client
 captured that day spun: the engine thread was in `looper_poll_once` with
 `timeout_millis=0`, at 9.8 M polls a second and 103% CPU, which matches the
-captures below. The three `0-gdb` captures in `docs/NEXT.md` (2026-09-01) found
+captures below. The three `0-gdb` captures in `docs/analysis/log-startup.md` (2026-09-01) found
 the same pipe parked instead: `timeout_millis=-1`, clamped by
 `BLOCK_CEILING_MS` to 20 polls a second, at 1.6% CPU. In both, Cordial's own
 pump was healthy and nothing wrote the pipe. Two engine call sites waiting on
@@ -136,7 +136,7 @@ probably differs is that the poll count stops growing once presents pass 120
 and the idle back-off engages, which a frozen client never reaches. `INFERRED`:
 the counts at 66-107 s (315-484 million) and at 406 s (445 million, one run) are
 in the same range, but no healthy client was sampled twice. The spin is a
-consequence of the stall, as the 2026-09-28 entry in `docs/NEXT.md` already said
+consequence of the stall, as the 2026-09-28 entry in `docs/analysis/log-startup.md` already said
 of the back-off gate, and the thread is not evidence of what the stall is
 waiting for.
 
@@ -223,7 +223,7 @@ both halves. A one-frame backtrace is not an answer.
 
 ## Recovery and prevention, both attempted and neither proven, 2026-09-18
 
-See `docs/NEXT.md`'s "Recovery and a settings-race prevention attempt" entry
+See `docs/analysis/log-startup.md`'s "Recovery and a settings-race prevention attempt" entry
 for the full account. In short: `CORDIAL_STARTUP_RETRY` is re-confirmed to
 make a frozen client worse (the retried call never returns, 5/5 this
 session); a settings/flags-ordering fix aimed at matching Sober's clean
@@ -295,7 +295,7 @@ the `AndroidApp` document blanks.
 Everything in "What a frozen client is doing" and "Three captures agree, and
 they name the descriptor" above still holds, byte for byte in shape, on
 current `main`: `polls` past a billion, `events=9`, `presents` fixed. See
-`docs/NEXT.md`'s "the missing-AGDK-command theory is refuted live" entry for
+`docs/analysis/log-startup.md`'s "the missing-AGDK-command theory is refuted live" entry for
 what changed this time: a live `devctl redraw` verb was added and used to
 feed the spinning thread's command pipe up to 95 more events on an
 already-wedged client (one `onSurfaceRedrawNeededNative`, ten more, then a
@@ -386,4 +386,4 @@ starts. With a valid cache the engine starts its Lua app on its own and ignores
 the call; that regime did not freeze in this session, but holding Cordial's
 thread in it left the client at four presents, the render thread in
 `vkAcquireNextImageKHR`. Evidence, counts and what was not measured:
-`docs/NEXT.md`, "#92: two startup regimes".
+`docs/analysis/log-startup.md`, "#92: two startup regimes".

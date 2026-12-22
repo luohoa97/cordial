@@ -17,7 +17,7 @@ its VR app-shell place, `Maquettes.rbxl`.
 
 **No, not through anything this experiment could exercise, and the flags
 produce no observable effect at all rather than hitting a nameable wall.**
-`TASKS.md`'s "Closed, not deferred" verdict (dex class-count of `Oculus`,
+`docs/analysis/mocktail-backlog.md`'s "Closed, not deferred" verdict (dex class-count of `Oculus`,
 `OpenXR`, `Cardboard`, `GvrLayout` = 0) survives, but for a different and
 stronger reason than the one it gave. That reason does not apply here — Cordial
 supplies the Java surface itself, so Roblox's dex having no VR classes was never
