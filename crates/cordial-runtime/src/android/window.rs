@@ -781,7 +781,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
     // false is therefore true of what the client can actually receive, which is
     // what `isTouchDevice` is for. A user on a touchscreen who wants the mobile
     // interface on X11 has `CORDIAL_INPUT_TOUCH=1`, which overrides this.
-    super::input::report_touchscreen(false);
+    super::input::report_touchscreen(false, true);
     let host = WINDOW.get_or_init(|| host);
     // The editor is a GTK window over the focused box, so GTK has to be up on
     // this display. A failure leaves the backend on the buffer path, which is

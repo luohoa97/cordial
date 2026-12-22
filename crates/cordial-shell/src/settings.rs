@@ -1449,6 +1449,41 @@ fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>
     }
     group.add(&gamepad);
 
+    // Three positions side by side rather than a menu, because the choices have
+    // an order and the middle one is the default. Linked toggle buttons and not
+    // an `AdwToggleGroup`: that one needs libadwaita 1.7 and Cordial builds
+    // against 1.5.
+    let touchscreen = adw::ActionRow::builder()
+        .title("Report touchscreen")
+        .subtitle("Automatic: not beside a keyboard and mouse.")
+        .build();
+    touchscreen.set_subtitle_lines(2);
+    next_launch(&touchscreen, "touchscreen");
+    let positions = gtk::Box::builder().css_classes(["linked"]).valign(gtk::Align::Center).build();
+    let mut first: Option<gtk::ToggleButton> = None;
+    for (choice, label) in crate::shell_config::Touchscreen::ALL {
+        let button = gtk::ToggleButton::builder().label(label).active(config.borrow().touchscreen == choice).build();
+        button.set_group(first.as_ref());
+        first.get_or_insert_with(|| button.clone());
+        let config = config.clone();
+        let config_path = config_path.clone();
+        button.connect_toggled(move |button| {
+            if button.is_active() {
+                config.borrow_mut().touchscreen = choice;
+                persist(&config, &config_path);
+            }
+        });
+        positions.append(&button);
+    }
+    touchscreen.add_suffix(&positions);
+    touchscreen.add_suffix(&detail(
+        "Some games show their phone layout when they know there is a touchscreen, even \
+         while you play with a keyboard and mouse. Others need to know, or they show no \
+         thumbstick when you play with your fingers.\n\nChoose Always to play by touch on a \
+         laptop. Taps reach the game with every choice.",
+    ));
+    group.add(&touchscreen);
+
     page.add(&group);
     page.add(&build_performance_group(config.clone(), config_path.clone()));
     page.add(&build_session_group(config.clone(), config_path.clone()));
@@ -3265,6 +3300,7 @@ const ROSEMARY_UNSUPPORTED: &[(&str, &str)] = &[
     ("Frame pacing", "Handled inside Rosemary."),
     ("Frame rate limit", "Not passed to the macOS client yet."),
     ("Controllers", "Rosemary passes every connected controller to Roblox itself; this switch is for the Android client's experimental support."),
+    ("Report touchscreen", "Only the Android client is told about one."),
     ("Forward browser sign-in tickets to the engine", "Rosemary takes the plain link."),
 ];
 

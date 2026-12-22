@@ -84,6 +84,7 @@ pub const CLASSIFICATION: &[(&str, Applies, &str)] = &[
     ("gamemode", Applies::Live, "registration with gamemoded is per pid and can be made or withdrawn at any time"),
     ("throttle", Applies::Live, "the pump reads the policy every tick"),
     ("pointer_acceleration", Applies::Live, "read on every locked-pointer motion event"),
+    ("touchscreen", Applies::NextLaunch, "the engine is told about the touchscreen once, while it starts"),
     ("automatic_updates", Applies::Shell, "read by the shell when a check runs"),
     ("download_on", Applies::Shell, "read by the shell when a download starts"),
     ("graphics", Applies::NextLaunch, "the backend is settled before the engine's first dlopen of libvulkan"),

@@ -135,9 +135,17 @@ pub fn declared_settings() -> BTreeMap<String, Applies> {
 /// a running game, from ADR-044's table: the graphics backend and device
 /// profile are settled before engine initialisation, the present mode is a
 /// swapchain field only the engine rebuilds, the Vulkan layers load at instance
-/// creation, and the unpacked-plugin list is built once (ADR-038).
-pub const NEXT_LAUNCH_KEYS: [&str; 6] =
-    ["graphics", "graphics_optimization_mode", "present_mode", "mangohud", "vkbasalt", "unpacked_plugins"];
+/// creation, the unpacked-plugin list is built once (ADR-038), and the engine
+/// is told about the touchscreen once (ADR-079).
+pub const NEXT_LAUNCH_KEYS: [&str; 7] = [
+    "graphics",
+    "graphics_optimization_mode",
+    "present_mode",
+    "mangohud",
+    "vkbasalt",
+    "unpacked_plugins",
+    "touchscreen",
+];
 
 static SERVER: OnceLock<Server> = OnceLock::new();
 

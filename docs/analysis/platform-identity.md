@@ -267,6 +267,8 @@ games, and not declaring it takes the thumbstick from a finger player in others.
 That games read this through `UserInputService.TouchEnabled` is `INFERRED`; no
 script printed it.
 
+What Cordial does about it is [ADR-079](../adr/ADR-079-games-are-told-about-a-touchscreen-by-a-setting.md).
+
 Not covered: a real touchscreen, a seat with a real pointer (this one had only a
 keyboard), and aarch64, which is what the reporter has.
 

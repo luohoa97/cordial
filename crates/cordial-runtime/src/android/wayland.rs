@@ -1841,9 +1841,10 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
     // What the engine will be told about this machine, decided here because
     // here is where the seat's answer exists and because `open()` runs before
     // `cordial_appbridge_init` builds the params. `report_touchscreen` owns
-    // what `CORDIAL_INPUT_TOUCH` and `CORDIAL_NO_TOUCH` do to the seat's
-    // answer; this only supplies the answer.
-    super::input::report_touchscreen(caps & WL_SEAT_CAPABILITY_TOUCH != 0);
+    // what the launcher's setting, `CORDIAL_INPUT_TOUCH` and `CORDIAL_NO_TOUCH`
+    // do to the seat's answer; this only supplies the answer.
+    let desk = WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD;
+    super::input::report_touchscreen(caps & WL_SEAT_CAPABILITY_TOUCH != 0, caps & desk == desk);
 
     // ---- pointer capture. Both halves are optional and independent of each
     // other only in principle: a lock with no relative pointer is a pointer
