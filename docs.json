@@ -193,7 +193,8 @@
           "adr/ADR-076-the-late-post-waits-for-the-home-page-on-a-slow-network",
           "adr/ADR-077-headless-harnesses-ask-for-capabilities-not-a-compositor",
           "adr/ADR-078-a-crash-describes-itself",
-          "adr/ADR-079-games-are-told-about-a-touchscreen-by-a-setting"
+          "adr/ADR-079-games-are-told-about-a-touchscreen-by-a-setting",
+          "adr/ADR-080-the-engine-asks-for-the-pointer-lock-and-the-compositor-grants-it"
         ]
       }
     ]
