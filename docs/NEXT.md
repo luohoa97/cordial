@@ -493,6 +493,10 @@ three dex files of 2.742.0.1059, and a gdb log of every `FindClass` and
 logs `Failed to find class 'DeviceUtils'` three times. It is not an unanswered
 Android expectation; see the comment on `DeviceUtils` in `native/init_params.cpp`.
 
+**Not true of 2.749.0.1427 (2026-12-21, #279).** Its dex declares the class, and
+a `CORDIAL_JNI_TRACE=1` build shows the engine calling the getter with a
+`Context`. It is answered now. 2.742 was not rechecked.
+
 ## #63: why the surface is lost, and what Cordial does about it, 2026-10-15
 
 Corrections to the section above, from reading Mesa's WSI and a bare Vulkan
