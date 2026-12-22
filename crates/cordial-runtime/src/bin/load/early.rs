@@ -19,11 +19,9 @@ pub(crate) fn enter_process() -> Result<(), ExitCode> {
     if cordial_shell::vulkan_probe::radv_gpu_etc2_wanted() {
         std::env::set_var("vk_require_etc2", "true");
     }
-    // What `cordial_shell::gtk_renderer` runs in a child of this binary to ask
-    // Vulkan for its devices without loading a driver into the client. First,
-    // before the profile is claimed or anything else is read: the child must
-    // not be refused the profile its parent holds, and it has no business
-    // anywhere near one.
+    // What `cordial_shell::gtk_renderer` runs in a child of this binary, to ask
+    // Vulkan for its devices without loading a driver into the client. Before the
+    // profile is claimed: the child must not be refused the one its parent holds.
     if std::env::args_os().nth(1).is_some_and(|a| a == "--vulkan-probe") {
         return Err(ExitCode::from(cordial_shell::vulkan_probe::run_probe_mode()));
     }
@@ -33,12 +31,9 @@ pub(crate) fn enter_process() -> Result<(), ExitCode> {
     // Before the engine has a thread; see the function's own doc.
     cordial_shell::host_window::adopt_user_locale_for_gtk();
 
-    // **Before `parse()`, and that is not stylistic.** `--profile` latches the
-    // active profile directory as a side effect of being parsed, and the whole
-    // point of `--headless` is that the compositor must already be this
-    // process's parent before anything touches a display or a profile. Handing
-    // over here means the child does all of it once, properly, inside the
-    // nested compositor.
+    // Before the arguments are parsed, because parsing `--profile` latches the
+    // profile, and the nested compositor has to be this process's parent before
+    // anything touches a display or a profile.
     if !cordial_runtime::headless::is_child()
         && cordial_runtime::headless::nested_argv(&std::env::args_os().collect::<Vec<_>>()).is_some()
     {
@@ -60,10 +55,8 @@ pub(crate) fn parse_args() -> Result<Options, ExitCode> {
             eprintln!("error: {msg}\n");
         }
         eprint!("{USAGE}");
-        // Printed here rather than folded into `USAGE`, which is a `const`
-        // and cannot call anything. The string itself is compiled into this
-        // binary either way -- that is the point of it, so `strings` can
-        // answer what a stray `cordial-run` is and what licence it carries.
+        // Not part of `USAGE`, which is a `const` and cannot call anything. Compiled in
+        // so `strings` can say what a stray `cordial-run` is and its licence.
         eprintln!("{}", cordial_shell::version::NOTICE);
         ExitCode::from(2)
     })

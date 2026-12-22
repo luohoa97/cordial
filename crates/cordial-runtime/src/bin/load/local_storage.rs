@@ -1,47 +1,17 @@
-//! The store behind `native/local_storage.cpp`'s `PlatformLocalStorageHandler`
-//! -- `ILocalStorageHandlerCore.setPlatformImpl`'s per-user, per-key secure
-//! values, which is a different thing from `RbxStorage` (the content cache)
-//! and from `LocalStorageManager`'s own `initStorageManagerNativeV3`. See that
-//! file's header for the full account of what the interface is and how it was
-//! confirmed; this module is the half of it the task that added it could not
-//! put in `secrets.rs`.
+//! The store behind native/local_storage.cpp's `PlatformLocalStorageHandler`: the
+//! per-user, per-key secure values of `ILocalStorageHandlerCore.setPlatformImpl`.
+//! Neither `RbxStorage`, the content cache, nor `LocalStorageManager`.
 //!
-//! **Why this is not a third `secrets::Kind`.** `secrets.rs` is this project's
-//! settled answer for where a per-profile secret goes -- the desktop Secret
-//! Service first, an announced `0600` file second, never a reason startup
-//! fails -- and the right move would have been to add a variant and call it.
-//! Two things stopped that. First, the task this module was written under
-//! left `secrets.rs` off limits to edit, on the reasoning that a file several
-//! agents have been relying on as a fixed reference should not move under
-//! them mid-session. Second, and the reason a variant would not have been
-//! enough even without that restriction: `Kind::load`/`save` hold exactly one
-//! document per profile, and what this interface asks for is an arbitrary
-//! number of small values keyed by an account id *and* a name the engine
-//! picks — `getSecureValue`, `setSecureValueForUser`, `deleteUserValues`, all
-//! of them shaped around a key that is not fixed at compile time the way
-//! `"cookies"` and `"identity"` are. So this reuses `secrets::active()` --
-//! the same environment variable, the same keyring-vs-file-vs-none decision,
-//! decided once and shared with the cookie jar and the identity mirror rather
-//! than asked a second time -- and carries its own small read/write/remove
-//! against the same `org.freedesktop.secrets` interface under its own schema,
-//! because that half of `secrets.rs` is `HashMap<String,String>`-shaped for
-//! one document and cannot be reused as-is for many.
+//! Not a `secrets::Kind`: those hold one document per profile, and this is any number of
+//! small values keyed by an account and a name the engine picks. It follows
+//! `secrets::active()`, the same keyring, file or none decision the cookies and the
+//! identity follow, and has its own reads and writes under its own schema.
 //!
-//! **The same restraint on printing.** Nothing below prints a stored value or
-//! a user id at any verbosity, matching `secrets.rs`'s own header and
-//! AGENTS.md's rule that this project's stubs answer honestly rather than
-//! pretending. Key *names* are printed, the same way `secrets.rs` prints
-//! `"cookies"`/`"identity"` -- they identify which field failed, not whose
-//! account or what the field held.
+//! Key names are logged, stored values and user ids never are.
 //!
-//! **Why a fresh connection per call rather than `secrets.rs`'s worker
-//! thread.** That thread exists because `secrets.rs` is called on a flush
-//! cadence and a stuck keyring daemon must not freeze whichever thread asks
-//! next. Local storage's calls are a handful of account-scoped values, not a
-//! periodic save, so the simpler shape here — connect, ask, time out, drop
-//! the connection — is enough: a wedged daemon leaks one thread for the one
-//! call that hit it rather than jamming every later call behind a single
-//! stuck worker the way a shared thread would.
+//! A fresh connection per call rather than secrets.rs's worker thread, because the calls
+//! are few: a keyring daemon that does not answer costs one leaked thread for the call
+//! that hit it, not every later call.
 
 use std::collections::HashMap;
 use std::ffi::CStr;
@@ -59,9 +29,8 @@ const SERVICE: &str = "org.freedesktop.secrets";
 const SERVICE_PATH: &str = "/org/freedesktop/secrets";
 const IFACE_SERVICE: &str = "org.freedesktop.Secret.Service";
 const IFACE_ITEM: &str = "org.freedesktop.Secret.Item";
-/// A schema of its own, distinct from `secrets.rs`'s `org.cordial.Session`
-/// -- so `secret-tool`/Seahorse show the two families separately, and so a
-/// search for one can never turn up an item that belongs to the other.
+/// A schema of its own, so that a search for a session in secrets.rs's
+/// `org.cordial.Session` can never turn up one of these.
 const SCHEMA: &str = "org.cordial.LocalStorageSecureValue";
 const CONTENT_TYPE: &str = "text/plain; charset=utf8";
 const CALL_TIMEOUT: Duration = Duration::from_secs(3);
@@ -71,11 +40,9 @@ fn profile_dir() -> PathBuf {
     cordial_runtime::profile::active()
 }
 
-/// Keyed by profile path (never by name — see `secrets.rs`'s own
-/// `attributes()` for why two profiles both called `default` must not
-/// share an item) plus the account id and, for a single value, the name
-/// the engine gave it. Omitting `key` widens a search to every value held
-/// for that account, which `delete_user` below relies on.
+/// Keyed by profile path, because two profiles can have the same name, plus the
+/// account and the engine's name for the value. Without `key` it matches every value
+/// held for that account, which `delete_user` relies on.
 fn attrs(user_id: i64, key: Option<&str>) -> HashMap<String, String> {
     let mut m = HashMap::from([
         ("xdg:schema".to_string(), SCHEMA.to_string()),
@@ -175,15 +142,8 @@ fn keyring_remove(request_attrs: HashMap<String, String>) -> Result<(), String> 
     })
 }
 
-// -----------------------------------------------------------------
-// The file backend: one JSON document per profile rather than one file
-// per value, for the same reason `secrets.rs`'s file store is one
-// document rather than one file per cookie — a directory full of
-// ad-hoc-named files in a profile is a worse audit surface than one
-// named store, and `write_file` below is the same temp-then-rename
-// shape `secrets.rs`'s `write_private` uses, for the same reason: a
-// reader must see the old body or the new one, never half of either.
-// -----------------------------------------------------------------
+// The file backend: one JSON document per profile, written to a temporary file and
+// renamed, so a reader sees the old body or the new one and never half of either.
 
 type FileMap = HashMap<String, HashMap<String, String>>;
 
@@ -208,11 +168,6 @@ fn file_save(map: &FileMap) -> std::io::Result<()> {
     std::fs::rename(&tmp, &final_path)
 }
 
-// -----------------------------------------------------------------
-// The three operations, dispatched on the same `Store` cookies and
-// identity already settled on this launch.
-// -----------------------------------------------------------------
-
 fn get(user_id: i64, key: &str) -> Option<String> {
     match secrets::active() {
         Store::None => None,
@@ -229,10 +184,8 @@ fn get(user_id: i64, key: &str) -> Option<String> {
 
 fn set(user_id: i64, key: &str, value: &str) -> bool {
     match secrets::active() {
-        // Matches secrets.rs's own `Store::None` save: accepted and
-        // discarded rather than refused, so a user who opted out of
-        // storage entirely is not additionally punished with a JNI
-        // `false` the engine has no way to explain to anyone.
+        // Accepted and discarded, as in secrets.rs: the engine could not explain a refusal
+        // to somebody who opted out of storage.
         Store::None => true,
         Store::File => {
             let mut map = file_load();
@@ -313,11 +266,8 @@ fn delete_user(user_id: i64) -> bool {
     }
 }
 
-// -----------------------------------------------------------------
-// The C boundary. `native/local_storage.cpp` declares these four
-// directly against these symbol names — see that file's header for why
-// there is no generated binding for them.
-// -----------------------------------------------------------------
+// The C boundary. native/local_storage.cpp declares these four by name; there is no
+// generated binding.
 
 unsafe fn borrow_str<'a>(p: *const c_char) -> Option<&'a str> {
     if p.is_null() {

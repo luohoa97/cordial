@@ -18,10 +18,10 @@ pub(crate) struct Engine {
 
 /// Load the engine and run its constructors.
 pub(crate) fn load_engine(opt: &Options) -> Result<Engine, ExitCode> {
-    // `--guest-arm64` links the Quest build for the translator and runs its
-    // constructors (M2, M3). With `--app-bridge` the bring-up below then
-    // carries on with that library exactly as it would with a native one,
-    // its `Java_*` exports reaching the guest through host entries (M4).
+    // The Quest build goes through the translator, constructors included. With
+    // `--app-bridge` the bring-up then carries on with that library as with a native
+    // one, its `Java_*` exports reaching the guest through host entries
+    // (docs/vr/dynarmic-design.md, M4).
     #[cfg(all(feature = "vr", target_arch = "x86_64"))]
     let guest_lib = if opt.guest_arm64 { Some(crate::guest::guest_arm64_link(opt)?) } else { None };
     #[cfg(not(all(feature = "vr", target_arch = "x86_64")))]
@@ -45,14 +45,8 @@ pub(crate) fn load_engine(opt: &Options) -> Result<Engine, ExitCode> {
         tracing::info!(target: "linker", "TIMING constructors: {:.3?}", ctors_started.elapsed());
     }
 
-    // **Here, and only here.** A build in the keyed store records which Cordial
-    // last got it as far as a successful `dlopen`, because Cordial's own shim
-    // is versioned too and an old Roblox build can import a symbol this one
-    // does not answer -- which fails right above this line, before any window
-    // appears. A version picker that offers a build nothing has ever loaded is
-    // offering that crash, so the record has to be written by the thing that
-    // did the loading and after it succeeded. Written anywhere earlier it would
-    // say the same thing about a build that crashes and one that does not.
+    // Here and nowhere earlier: the store offers a build as one this Cordial can
+    // load, and an old build can fail in the `dlopen` above.
     if let Some(entry) = cordial_update::store::entry_at(std::path::Path::new(&opt.lib_dir)) {
         let _ = cordial_update::store::record_loaded_by(&entry, env!("CARGO_PKG_VERSION"));
     }
@@ -77,11 +71,8 @@ fn link_native(opt: &Options) -> Result<(linker::Library, bool, Duration), ExitC
 
 /// Resolve every symbol the engine imports, on the host or in Cordial.
 fn build_table(opt: &Options) -> symtab::SymbolTable {
-    // Ask the engine what it imports rather than trusting the checked-in list.
-    // `docs/analysis/undefined-symbols.tsv` still generates the stubs, but it is
-    // no longer the gate: a Roblox update that adds an ordinary libc import used
-    // to stop the client loading until somebody regenerated that file, which
-    // happened for `hypotf` and again for `getpwuid_r`. Issue #15.
+    // Asks the engine what it imports. docs/analysis/undefined-symbols.tsv names the
+    // stubs and is not a gate (ADR-034, #15).
     let (imports, unreadable) = cordial_runtime::elf::undefined_symbols_in_dir(std::path::Path::new(&opt.lib_dir));
     for (path, why) in &unreadable {
         tracing::warn!(target: "linker", "could not read imports from {path}: {why}");
@@ -95,10 +86,9 @@ fn build_table(opt: &Options) -> symtab::SymbolTable {
 
     let mut table = symtab::build(opt.host_libc, &imports);
 
-    // An import another library in the same directory exports is the linker's
-    // to resolve against that library, and is not a gap. The Quest build's 73
-    // `xr*` and `ovr_*` imports are all of that kind, and counting them buried
-    // the three that were real. See `elf::defined_symbols_in_dir`.
+    // An import another library in the same directory exports is the linker's to
+    // resolve. The Quest build has 73 of them, `xr*` and `ovr_*`, which would bury a
+    // real gap.
     let siblings = cordial_runtime::elf::defined_symbols_in_dir(std::path::Path::new(&opt.lib_dir));
     let before = table.unprovidable.len();
     table.unprovidable.retain(|u| !siblings.contains(&u.symbol));
@@ -138,10 +128,8 @@ fn report_table(opt: &Options, table: &symtab::SymbolTable) {
         tracing::warn!(target: "linker", "host {missing} unavailable; its symbols are stubbed");
     }
 
-    // Both of these are empty on a build whose imports the checked-in list
-    // already covers, so anything printed here is news. One line each while the
-    // load can go on: a healthy build has twenty of the first and four of the
-    // second, and a warning on every launch is one nobody reads.
+    // Both lists are empty when the checked-in stub list covers the build. One line
+    // each while the load can go on: a warning on every launch is one nobody reads.
     if !table.beyond_stub_table.is_empty() {
         let names: Vec<&str> = table.beyond_stub_table.iter().map(|(symbol, _)| symbol.as_str()).collect();
         tracing::info!(
@@ -253,11 +241,9 @@ fn register_libraries(opt: &Options, table: &symtab::SymbolTable) -> Result<(), 
 fn open_library(opt: &Options) -> Result<(linker::Library, bool, Duration), ExitCode> {
     tracing::debug!(target: "linker", "loading {} ...", opt.library);
 
-    // `CORDIAL_TIME_CTORS=1`: hold the constructors back and run them right
-    // after, to put a clock around them on their own, since `dlopen` otherwise times
-    // linking and construction as one. It is the native half of the M3
-    // comparison in docs/vr/dynarmic-design.md §9.2 (the translator's half
-    // is `--guest-arm64`'s own timing line), and needs patches/0003.
+    // `CORDIAL_TIME_CTORS=1`: hold the constructors back and run them right after,
+    // since `dlopen` otherwise times linking and construction as one
+    // (docs/vr/dynarmic-design.md §9.2). Needs patches/0003.
     let time_ctors = std::env::var_os("CORDIAL_TIME_CTORS").is_some();
     if time_ctors && !linker::defer_available() {
         tracing::error!(target: "linker", "CORDIAL_TIME_CTORS needs patches/0003, which this loader was built without");

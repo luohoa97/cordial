@@ -8,16 +8,12 @@ use cordial_runtime::symtab;
 
 use crate::args::Options;
 
-/// `--guest-arm64`: link the Quest build's arm64 `libroblox.so` into this
-/// x86-64 process for the translator (docs/vr/dynarmic-design.md §2, M2),
-/// then run its constructors and, with `--jni-onload`, its `JNI_OnLoad`
-/// (M3; `guest_arm64_run`).
+/// Link the Quest build's arm64 `libroblox.so` into this x86-64 process for the
+/// translator, then run its constructors and, with `--jni-onload`, its `JNI_OnLoad`
+/// (docs/vr/dynarmic-design.md §2, M2 and M3).
 ///
-/// The linker leaves the engine's constructors for the translator
-/// (`patches/0006`), since they are guest code. The link itself establishes
-/// that every import has an answer the guest can safely jump to, and that
-/// every relocation was applied -- the linker logs the count per type, to be
-/// checked against `llvm-readelf -r`.
+/// The linker leaves the constructors for the translator (`patches/0006`), since they
+/// are guest code.
 pub(crate) fn guest_arm64_link(opt: &Options) -> Result<linker::Library, ExitCode> {
     use cordial_runtime::guest_link::{self, Answer};
     use std::collections::BTreeSet;
@@ -48,23 +44,19 @@ pub(crate) fn guest_arm64_link(opt: &Options) -> Result<linker::Library, ExitCod
     // Which implementation a dispatching stub calls is the native path's
     // choice, so the guest and the x86-64 engine get the same answer.
     let native = symtab::build(opt.host_libc, &imports);
-    // TLS slot 5 and the `__stack_chk_guard` import must hold the same
-    // canary, or the engine's first function that reads one and checks
-    // against the other aborts.
-    // LL/SC is inline compare-and-swap against the value LDXR loaded
-    // (`IgnoreGlobalMonitor`) unless `CORDIAL_GUEST_MONITOR=global` asks for
-    // dynarmic's exact exclusive monitor. Measured on the engine at M4
-    // (design §9.3): the monitor cost about a quarter of the process's CPU at
-    // Landing and a second of start-up. What is given up is exactness under
-    // ABA, which the outline-atomics helpers the engine's atomics go through
-    // do not rely on -- a value compare is C++'s own compare_exchange.
+    // TLS slot 5 and the `__stack_chk_guard` import must hold the same canary, or
+    // the engine aborts in the first function that reads one and checks the other.
+    //
+    // LL/SC is an inline compare-and-swap against the value LDXR loaded, unless
+    // `CORDIAL_GUEST_MONITOR=global` asks for dynarmic's exact exclusive monitor.
+    // That one cost about a quarter of the CPU at Landing; what is given up is
+    // exactness under ABA (docs/vr/dynarmic-design.md §9.3).
     let monitor = match std::env::var("CORDIAL_GUEST_MONITOR").as_deref() {
         Ok("global") => cordial_guest::MonitorMode::Global,
         _ => cordial_guest::MonitorMode::Ignore,
     };
-    // `CORDIAL_GUEST_CODE_CACHE_MIB`: each Jit's code cache, reserved and
-    // committed as it fills. The engine's start-up outgrew design §4's 64 MiB
-    // on the main thread's Jit (§9.3).
+    // Each Jit's code cache, reserved and committed as it fills. Start-up outgrew
+    // 64 MiB on the main thread's Jit (§9.3).
     let code_cache = std::env::var("CORDIAL_GUEST_CODE_CACHE_MIB")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())

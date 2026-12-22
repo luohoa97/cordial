@@ -4,10 +4,8 @@ pub(crate) struct Options {
     pub(crate) lib_dir: String,
     pub(crate) library: String,
     pub(crate) apk: Option<String>,
-    /// The `--profile` name, kept as well as resolved. `parse` hands the
-    /// directory to `profile::set_active` immediately, but `main` has to claim
-    /// the profile by name — see [`claim_profile`] — and re-deriving the name
-    /// from the path afterwards is one more place for the two to disagree.
+    /// The `--profile` name. `parse` latches the directory at once, and the lock is
+    /// taken by name (`Held::take`).
     pub(crate) profile: Option<String>,
     pub(crate) read_asset: Option<String>,
     pub(crate) check_overlays: bool,
@@ -264,12 +262,8 @@ pub(crate) fn parse() -> Result<Options, String> {
         verbose: false,
         guest_arm64: false,
     };
-    // Before anything can latch a profile. ADR-012's move used to be driven only
-    // from the shell's `main`, so a client started any other way — `just client`,
-    // or a hand-typed command — silently kept writing to the pre-ADR-012
-    // `instances/default` while a shell-started one used `profiles/default`.
-    // Signing in through one and restarting through the other then looked exactly
-    // like the session being dropped. This is a no-op once the move has happened.
+    // Before anything can latch a profile. A no-op once the move ADR-012 describes
+    // has been made.
     cordial_runtime::profile::migrate_legacy_layout();
 
     let mut args = std::env::args().skip(1);
@@ -278,17 +272,9 @@ pub(crate) fn parse() -> Result<Options, String> {
             "--lib-dir" => opt.lib_dir = args.next().ok_or("--lib-dir needs a value")?,
             "--library" => opt.library = args.next().ok_or("--library needs a value")?,
             "--apk" => opt.apk = Some(args.next().ok_or("--apk needs a path")?),
-            // Which profile's storage this instance runs against. The profile is
-            // an argument and the settings inside it are not, deliberately: one
-            // value decides where everything else lives, and a setting passed on
-            // a command line cannot change while the client runs — which the
-            // dynamic DFFlag families exist precisely to do (ADR-013).
-            //
-            // This has to be resolved before anything reads the profile, because
-            // `profile::active()` latches on first use. Without it the client
-            // wrote to `instances/default` while a shell-started one wrote to
-            // `profiles/<name>`, and signing in through one and restarting
-            // through the other looked exactly like the session being lost.
+            // Resolved here because `profile::active()` latches on first use. The profile
+            // is an argument and its settings are not: a setting on a command line cannot
+            // change while the client runs (ADR-013).
             "--profile" => {
                 let name = args.next().ok_or("--profile needs a name")?;
                 let dir = cordial_runtime::profile::dir(&name)?;
@@ -307,9 +293,8 @@ pub(crate) fn parse() -> Result<Options, String> {
                 let v = args.next().ok_or("--window needs a duration in seconds")?;
                 opt.window_seconds = Some(v.parse().map_err(|_| "--window wants a number")?);
             }
-            // Consumed by the re-exec in `main` long before this. Reaching
-            // here means the handover did not happen, and silently ignoring it
-            // would put a window on the screen of somebody who asked for none.
+            // Consumed by the re-exec in `early::enter_process`. Ignoring it here would put
+            // a window on the screen of somebody who asked for none.
             "--headless" => {
                 return Err("--headless should have been consumed before argument parsing; this \
                      is a bug in the re-exec, not in your command line"
@@ -330,18 +315,12 @@ pub(crate) fn parse() -> Result<Options, String> {
                 opt.game_activity = true;
                 opt.app_bridge = true;
             }
-            // The URL a browser click produced, forwarded by the shell. It is
-            // validated here, at the edge, rather than anywhere further in:
-            // this is the process boundary the value crosses, and a bad one
-            // should end the launch with a sentence rather than travel.
+            // Validated here because this is the process boundary the URL crosses.
             "--join-url" => {
                 let raw = args.next().ok_or("--join-url needs a URL")?;
                 opt.join_url = Some(cordial_runtime::deeplink::validate(&raw)?);
-                // Arms the join watchdog in `looper::pump`. Only a join Cordial
-                // itself asked for is watched; one the user starts from inside
-                // the app shell never reaches this parser, and a watchdog that
-                // claimed to cover it would be reporting on something it cannot
-                // see.
+                // Arms the join watchdog in `looper::pump`. A join started from inside the app
+                // shell never comes through here, and is not watched.
                 cordial_runtime::android::looper::note_join_requested();
             }
             "--dump-classes" => {
@@ -358,9 +337,8 @@ pub(crate) fn parse() -> Result<Options, String> {
         return Err("--lib-dir is required".into());
     }
     if opt.guest_arm64 {
-        // Refused before anything below changes the environment: the
-        // translator and the guest's bridges are behind the `vr` feature,
-        // which every package turns on and a checkout's `cargo build` does not.
+        // Refused before anything below changes the environment. Every package turns
+        // `vr` on; a checkout's `cargo build` does not.
         if !cfg!(feature = "vr") {
             return Err("--guest-arm64: this build has no VR support; built without the `vr` feature".into());
         }
@@ -372,8 +350,8 @@ pub(crate) fn parse() -> Result<Options, String> {
         if std::env::var_os("CORDIAL_VR_DEVICE").is_none() {
             std::env::set_var("CORDIAL_VR_DEVICE", "1");
         }
-        // And presented as one: the PC identity's "Windows" platform name
-        // beside `isVrDevice` left games' `UserInputService.VREnabled` false.
+        // Presented as a headset too: with the PC identity's platform name beside
+        // `isVrDevice`, games' `UserInputService.VREnabled` stayed false.
         // `CORDIAL_DEVICE_PROFILE=pc-windows-11` is the control.
         if std::env::var_os(cordial_runtime::flags::DEVICE_PROFILE_ENV).is_none() {
             std::env::set_var(cordial_runtime::flags::DEVICE_PROFILE_ENV, "meta-quest");
@@ -381,9 +359,8 @@ pub(crate) fn parse() -> Result<Options, String> {
         if !cfg!(target_arch = "x86_64") {
             return Err("--guest-arm64 needs the x86-64 build: dynarmic has no arm64 host backend".into());
         }
-        // Refused rather than ignored: the translator runs the constructors
-        // and JNI_OnLoad (M3), and nothing after them yet. A window or the
-        // GL probe would call engine natives the guest path cannot reach.
+        // Refused rather than ignored: the guest path has no GameActivity and no GL
+        // probe to give them.
         if opt.gl_probe || opt.window_seconds.is_some() || (opt.game_activity && !opt.app_bridge) {
             return Err("--guest-arm64 runs the constructors and JNI_OnLoad, or with --app-bridge the \
                         bring-up after them; GameActivity and the GL probes are not translated"

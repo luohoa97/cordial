@@ -2,9 +2,8 @@
 
 /// Free bytes on the filesystem holding `path`, or `None` if it cannot be asked.
 ///
-/// `df` rather than a `statvfs` binding, because this is a diagnostic and
-/// adding a crate for it would be the wrong trade. `None` is "unknown" and must
-/// never be reported as "full".
+/// `df` rather than a crate for `statvfs`, because this is a diagnostic. `None` is
+/// "unknown" and must never be reported as "full".
 fn free_bytes(path: &std::path::Path) -> Option<u64> {
     let mut probe = path.to_path_buf();
     while !probe.exists() {
@@ -14,18 +13,11 @@ fn free_bytes(path: &std::path::Path) -> Option<u64> {
     String::from_utf8(out.stdout).ok()?.lines().nth(1)?.trim().parse::<u64>().ok().map(|kb| kb * 1024)
 }
 
-/// Say so, loudly, when the disk is nearly full.
+/// Say so when the disk is nearly full.
 ///
-/// **A game that dies because it could not write is the least self-explanatory
-/// failure Cordial produces.** Roblox writes its own storage, its logs and its
-/// asset cache under the profile; when those writes fail the engine does not
-/// report a disk error, it crashes or wedges somewhere with no relationship to
-/// the cause, and Cordial said nothing about it either -- not on screen and not
-/// in the log. Reported by a maintainer who hit exactly that.
-///
-/// Two thresholds, because the two moments want different words. Before a
-/// launch there is still time to do something about it; afterwards the only
-/// useful thing to say is that this is probably why.
+/// When Roblox cannot write its storage, logs or asset cache it does not report a disk
+/// error, it crashes or wedges somewhere unrelated. Before a launch there is still time
+/// to act; afterwards the only useful thing to say is that this is probably why.
 pub(crate) fn report_disk(where_: &std::path::Path, when: DiskMoment) {
     let Some(free) = free_bytes(where_) else { return };
     if let Some(line) = disk_warning(free, when, where_) {
@@ -33,12 +25,8 @@ pub(crate) fn report_disk(where_: &std::path::Path, when: DiskMoment) {
     }
 }
 
-/// What to say about `free` bytes, or nothing.
-///
-/// Split out from [`report_disk`] because the interesting part is the decision
-/// and the decision is untestable through the filesystem: a test cannot fill a
-/// disk, and one that could would be filling the developer's. Same arrangement,
-/// and the same reason, as `updater::dressing`.
+/// What to say about `free` bytes, or nothing. Apart from [`report_disk`] because a
+/// test cannot fill a disk.
 fn disk_warning(free: u64, when: DiskMoment, where_: &std::path::Path) -> Option<String> {
     const LOW: u64 = 2 * 1024 * 1024 * 1024;
     const CRITICAL: u64 = 512 * 1024 * 1024;
@@ -73,8 +61,7 @@ mod tests {
     use super::*;
     use std::path::Path;
 
-    /// **A disk that is fine says nothing.** A warning on every launch is a
-    /// warning nobody reads, which is how the real one would be missed.
+    /// A warning on every launch is one nobody reads.
     #[test]
     fn a_healthy_disk_is_silent() {
         let p = Path::new("/tmp");
@@ -82,9 +69,8 @@ mod tests {
         assert!(disk_warning(50 * 1024 * 1024 * 1024, DiskMoment::AfterExit, p).is_none());
     }
 
-    /// Before a launch there is still time to act, so a merely low disk is
-    /// worth a line. Afterwards it is not: the run already happened and
-    /// "you were a bit low" explains nothing.
+    /// Before a launch there is time to act, so a merely low disk is worth a line.
+    /// Afterwards "you were a bit low" explains nothing.
     #[test]
     fn low_warns_only_before_a_launch() {
         let p = Path::new("/tmp");
@@ -93,9 +79,8 @@ mod tests {
         assert!(disk_warning(low, DiskMoment::AfterExit, p).is_none());
     }
 
-    /// **The case this exists for.** A client that stopped on a nearly-full
-    /// disk has to say so, because the engine will not: it does not report a
-    /// failed write, it fails somewhere with no relationship to the cause.
+    /// The engine does not report a failed write, so a client that stopped on a
+    /// nearly full disk has to.
     #[test]
     fn a_nearly_full_disk_is_named_at_both_moments() {
         let p = Path::new("/home/someone/.local/share/cordial/profiles/x/files");

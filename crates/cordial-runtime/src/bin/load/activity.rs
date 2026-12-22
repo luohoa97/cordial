@@ -25,21 +25,8 @@ pub(crate) struct EngineDirs {
 
 impl EngineDirs {
     fn create() -> EngineDirs {
-        // `initStorageManagerNativeV3` takes *two different*
-        // directories. The Waydroid capture shows the real
-        // client using `<app>/files` and `<app>/cache`, with the
-        // engine putting `cache/flag_cache.dat` and
-        // `cache/tombstone.dat` under the second one. Cordial was
-        // passing a single path twice — and one that had never
-        // been created, since nothing here calls `mkdir`. An
-        // Android app's `files` and `cache` dirs always exist by
-        // the time any app code runs, so the engine is entitled
-        // to assume it.
-        // `profile::active()` rather than a second hand-rolled
-        // path: this used to compute `instances/default` here
-        // while everything else in the process had moved to
-        // `profiles/<name>`, so the engine's own storage ended up
-        // in a directory nothing else looked at.
+        // `initStorageManagerNativeV3` takes two directories, `<app>/files` and
+        // `<app>/cache` on Android (docs/traces/), and expects both to exist.
         let root = cordial_runtime::profile::engine_data().display().to_string();
         let files = format!("{root}/files");
         let cache = format!("{root}/cache");
@@ -69,10 +56,9 @@ pub(crate) struct Bringup<'a> {
 pub(crate) fn bring_up(opt: &Options, lib: linker::Library, signed_in_at_start: bool) -> Result<(), ExitCode> {
     let skip_agdk = std::env::var_os("CORDIAL_SKIP_AGDK").is_some();
     let native = if skip_agdk {
-        // ActivityNativeMain, the manifest's real launch target, does
-        // not extend GameActivity. Driving both bring-ups at once
-        // creates AGDK's game thread, which then reads app-bridge
-        // state that only Cordial's calling thread ever touched.
+        // ActivityNativeMain, the manifest's real launch target, does not extend
+        // GameActivity. Driving both bring-ups at once creates AGDK's game thread,
+        // which reads app-bridge state only this thread has touched.
         tracing::info!(target: "startup", "skipping AGDK; driving the app bridge alone");
         None
     } else {
@@ -82,12 +68,9 @@ pub(crate) fn bring_up(opt: &Options, lib: linker::Library, signed_in_at_start: 
         drive_bridge_alone(opt, lib);
     }
 
-    // `--app-bridge` enters the same bring-up with no
-    // `initializeNativeCode` at all, because the Quest build exports
-    // none: its launcher is ActivitySplash -> ActivityNativeMain, the
-    // same chain Roblox's own phone build takes on Android (see
-    // `cordial_game_activity_start`'s comment), and no GameActivity
-    // native exists in that libroblox.so to register.
+    // `--app-bridge` goes on with no `initializeNativeCode`: the Quest build
+    // exports none, because its launcher is ActivityNativeMain and there is no
+    // GameActivity native in that libroblox.so to register.
     match (native, opt.app_bridge) {
         (None, false) if !skip_agdk => {
             tracing::error!(target: "startup", "initializeNativeCode is not exported")
@@ -111,34 +94,8 @@ fn drive_bridge_alone(opt: &Options, lib: linker::Library) {
             let (width, height, _) = w.geometry();
             cordial_runtime::android::describe_display(&w);
             let apk_path = asset_folder(&opt.apk);
-            // Order taken from a Waydroid capture of the real
-            // Android client (docs/traces/render-bringup-sequence.log),
-            // which logs:
-            //   nativeAppBridgeAppStart
-            //   nativeAppBridgeV2Init
-            //   nativeAppBridgeStartLuaAppDM
-            //   nativeAppBridgeV2StartApp
-            // StartLuaAppDM comes BEFORE StartApp. An earlier
-            // experiment here swapped them the other way on the
-            // strength of a crash appearing to move; the capture
-            // says that was backwards.
-            //
-            // Superseded note: the engine spawns its
-            // own 'Main' thread inside nativeGameGlobalInit,
-            // which independently races through the same
-            // StartLuaAppDM machinery our own explicit call
-            // drives. Calling StartAppWithParams — which
-            // delivers the surface — *before* StartLuaAppDM
-            // lets that background thread's own progress get
-            // substantially further (from dying during
-            // InitParams reflection to dying during
-            // StartAppParams/surface reflection) before it
-            // still crashes. Skipping our own StartLuaAppDM
-            // call entirely changes nothing, since the engine
-            // calls it on that background thread regardless
-            // — so it stays here, last, for parity with the
-            // engine's own onCreate order, but is provably
-            // redundant for this particular crash.
+            // The order of docs/traces/render-bringup-sequence.log: StartLuaAppDM comes
+            // before StartApp.
             for (name, run) in [
                 ("nativeGameGlobalInit", 0),
                 ("nativeUpdateAdapterInit", 0),
@@ -165,10 +122,7 @@ fn drive_bridge_alone(opt: &Options, lib: linker::Library) {
                 }
             }
             tracing::debug!(target: "startup", "pumping for {}s", opt.run_seconds);
-            // No AGDK handle on this path — it drives the app
-            // bridge directly and never calls
-            // initializeNativeCode, so onTouchEventNative etc.
-            // are never registered to deliver input to.
+            // No AGDK handle on this path, so there is nothing to deliver input to.
             cordial_runtime::android::looper::pump(std::time::Duration::from_secs(opt.run_seconds), None);
         }
     }
@@ -183,11 +137,9 @@ fn start_activity(
     signed_in_at_start: bool,
 ) -> Result<(), ExitCode> {
     let dirs = EngineDirs::create();
-    // Android's framework prepares the UI thread's looper
-    // before any app code runs, and AGDK's
-    // initializeNativeCode bails out with a zero handle if
-    // ALooper_forThread returns null. Nothing else prepares
-    // one here.
+    // `initializeNativeCode` returns a zero handle if this thread has no looper.
+    // Android's framework prepares one before any app code runs; nothing else does
+    // here.
     if !cordial_runtime::android::looper::prepare_for_current_thread() {
         tracing::error!(target: "startup", "could not prepare a looper for this thread");
         return Err(ExitCode::FAILURE);
@@ -197,36 +149,16 @@ fn start_activity(
     configure::set_directories_early(lib, &dirs);
     let bootstrap_installed = bootstrap::install(opt, lib, &dirs);
 
-    // **Before `initializeNativeCode`, not after it.**
-    //
-    // This sat beside `set_display_size` and ran 153 log
-    // lines too late: the engine builds its Configuration
-    // during `initializeNativeCode`, so it had already
-    // decided night mode was off. The value was correct
-    // and arrived after the only reader.
-    //
-    // Reported as "system preferences for dark is still
-    // not making roblox dark" after the value itself was
-    // fixed -- the third ordering bug of the day, after the
-    // cache directory and the early post, all three being
-    // the right answer at the wrong moment.
-    //
-    // Roblox also asks `SystemThemeProtocol` for it, once
-    // the app is up (#128). Logged because "dark mode does
-    // not work" is three different failures and this line
-    // separates them.
+    // Before `initializeNativeCode`, which builds the engine's Configuration and is
+    // the only reader. Roblox also asks `SystemThemeProtocol` once the app is up
+    // (#128); this line in the log tells the two apart.
     let dark = cordial_shell::prefers_dark();
     tracing::debug!(target: "startup", "uiMode: night={}", if dark { "yes" } else { "no" });
     linker::game_activity::set_ui_mode_night(if dark { 1 } else { 0 });
 
-    // **The window opens before `initializeNativeCode`.** The
-    // engine reads its density once, inside that call, and
-    // only a window that is already on screen knows which
-    // output it landed on. Asking GDK for a monitor instead
-    // gave the first one listed, so on a mixed-scale
-    // desktop the interface could start at half or double
-    // size. Nothing reaches the engine from the window
-    // until it is given a handle below.
+    // The window opens before `initializeNativeCode`, where the engine reads its
+    // density once: only a window already on screen knows which output it is on, and
+    // so which scale. The engine sees nothing of the window until `start` below.
     let (rw, rh) = requested_resolution();
     let opened = cordial_runtime::android::open_window(rw, rh, &cordial_shell::host_window::title());
     if let Ok(w) = &opened {
@@ -242,9 +174,8 @@ fn start_activity(
     };
     tracing::debug!(target: "startup", "native handle {handle:#x}");
 
-    // The engine renders into an ANativeWindow, so
-    // there has to be a real one before the surface
-    // callbacks arrive.
+    // The engine renders into an ANativeWindow, so there has to be a real one before
+    // the surface callbacks arrive.
     let window = match opened {
         Ok(w) => w,
         Err(e) => {
@@ -256,18 +187,9 @@ fn start_activity(
     let (width, height, format) = window.geometry();
     let up = Bringup { opt, lib, dirs: &dirs, handle, width, height, format };
 
-    // Everything from here on calls into
-    // the engine on the assumption it
-    // already has its flags -- Sober's own
-    // log has `nativeInitClientSettings`
-    // preceding all of it by about 100 ms.
-    // `bootstrapTheApp` runs on the
-    // engine's own thread, concurrently
-    // with this one, and nothing ordered
-    // the two before this line existed.
-    // See `wait_for_settings_delivery` for
-    // the race this closes: issues #44,
-    // #28 and the X11 arm of #38.
+    // Everything from here on calls into the engine on the assumption that it has
+    // its flags, and `bootstrapTheApp` runs on the engine's own thread. See
+    // `wait_for_settings_delivery` for the race.
     wait_for_settings_delivery(bootstrap_installed);
 
     // What the engine is told about its surroundings.
@@ -291,26 +213,9 @@ fn start_activity(
     if !delivered {
         bootstrap::deliver_settings_now(opt, lib);
     }
-    // `CORDIAL_GLOBAL_INIT_EARLY=1` moves the
-    // globals ahead of the settings
-    // handshake, which is where mocktail
-    // puts them.
-    //
-    // The order below -- globals *after*
-    // settings -- came from disassembling the
-    // ActivityNativeMain chain, and AGENTS.md
-    // records nine consecutive conclusions
-    // drawn that way being wrong. The reason
-    // to doubt this one specifically is §9's
-    // captured stack: the failure reporter is
-    // reached through `nativeGameGlobalInit`,
-    // so the call Cordial makes last is on the
-    // path that announces the verdict.
-    //
-    // Off by default until it is shown to
-    // change something. Shipping an inference
-    // as a default is a mistake this file has
-    // already made once.
+    // EXPERIMENTAL, off by default. `CORDIAL_GLOBAL_INIT_EARLY=1` runs the globals
+    // before the flags, where mocktail has them: the flags failure reporter is
+    // reached through `nativeGameGlobalInit` (docs/analysis/flag-init.md §9).
     let globals_early = std::env::var_os("CORDIAL_GLOBAL_INIT_EARLY").is_some();
     if globals_early {
         call_globals(&lib, "early");
@@ -327,11 +232,8 @@ fn start_activity(
     input_natives::resolve(lib);
     configure::probe_lua_login(lib);
     configure::fire_activity_lifecycle(lib);
-    // Globals before the app bridge:
-    // StartLuaAppDM without them crashes on a
-    // null JNIEnv the engine expects the
-    // globals init to have stored. Skipped
-    // when they were already run early.
+    // Before the app bridge: StartLuaAppDM without the globals crashes on a null
+    // JNIEnv the engine expects them to have stored.
     if !globals_early {
         call_globals(&lib, "late");
     }
@@ -359,19 +261,14 @@ fn initialize(
     bootstrap_installed: bool,
 ) -> Result<i64, String> {
     let files = &dirs.files;
-    // Without GameActivity nothing calls `bootstrapTheApp`
-    // back, so the settings are delivered here, on this
-    // thread, where `initializeNativeCode` would have
-    // triggered them. That is ActivityNativeMain's order in
-    // the Waydroid capture too: `nativeInitClientSettings`
-    // and the flags arrive from Java before
-    // `nativeAppBridgeAppStart`. The handle is 0, which every
-    // AGDK call below either refuses or is skipped for.
+    // Without GameActivity nothing calls `bootstrapTheApp` back, so the settings are
+    // delivered here, on this thread, before the bridge starts, as ActivityNativeMain
+    // does on Android. Every AGDK call refuses or is skipped for the handle 0.
     match initialize_native_code {
         Some(f) if !opt.app_bridge => {
             tracing::debug!(target: "startup", "calling GameActivity.initializeNativeCode");
             // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-            unsafe { linker::game_activity::initialize(f, &files, &files, &files) }
+            unsafe { linker::game_activity::initialize(f, files, files, files) }
         }
         _ => {
             tracing::debug!(target: "startup", "app bridge: no GameActivity; delivering settings from this thread");
@@ -384,11 +281,8 @@ fn initialize(
 }
 
 fn hand_over_surface(up: &Bringup) -> Result<(), String> {
-    // No AGDK lifecycle to drive without
-    // GameActivity: the surface has already
-    // gone through StartAppWithParams and
-    // UpdateSurfaceApp above, which is all
-    // ActivityNativeMain delivers on Android.
+    // Without GameActivity there is no AGDK lifecycle: StartAppWithParams and
+    // UpdateSurfaceApp have delivered the surface, as ActivityNativeMain does.
     if up.opt.app_bridge {
         tracing::debug!(target: "startup", "app bridge: no AGDK lifecycle; surface delivered through the bridge only");
         return Ok(());

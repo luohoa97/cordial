@@ -1,15 +1,8 @@
 //! Small helpers around calling the engine's exported JNI natives.
 
-// `native/local_storage.cpp`'s two exported callers. Declared directly here
-// rather than through `cordial_linker_sys::game_activity` -- that module is
-// the usual home for a wrapper like this, and it was off limits to the task
-// that added these two, on the reasoning that a crate several agents rely on
-// as a stable interface should not gain new surface mid-session. The symbols
-// still link in exactly the same way: `native/CMakeLists.txt` compiles
-// `local_storage.cpp` into the same `libcordial_jni_shim.a`
-// `cordial-linker-sys`'s `build.rs` already tells `cordial-run` to link, so a
-// bare `extern "C"` here resolves at the same final link step every other
-// wrapper in that crate does.
+// Two entry points of native/local_storage.cpp and its neighbours, declared here
+// because only this binary calls them. They are in the `libcordial_jni_shim.a` that
+// `cordial-linker-sys` links.
 extern "C" {
     fn cordial_local_storage_set_platform_impl(
         f: *mut std::ffi::c_void,
@@ -30,9 +23,8 @@ fn take_c_err(err: Vec<u8>) -> String {
     String::from_utf8_lossy(&err[..end]).into_owned()
 }
 
-/// `ILocalStorageHandlerCore.setPlatformImpl(IPlatformLocalStorageHandler)`.
-/// See `native/local_storage.cpp` for what the object handed over answers and
-/// why the call is believed to be static.
+/// `ILocalStorageHandlerCore.setPlatformImpl(IPlatformLocalStorageHandler)`. See
+/// native/local_storage.cpp for what the object answers.
 pub(crate) fn local_storage_set_platform_impl(f: *mut std::ffi::c_void) -> Result<(), String> {
     let mut err = vec![0u8; 512];
     // SAFETY: `f` is the exported JNI native the caller resolved by name;
@@ -46,9 +38,7 @@ pub(crate) fn local_storage_set_platform_impl(f: *mut std::ffi::c_void) -> Resul
     }
 }
 
-/// `NativeInputInterface.nativeUpdateScreenOrientation(I)V` -- the one call
-/// `docs/analysis/flag-init.md` §16 found mocktail makes between
-/// `initializeNativeCode` and the settings handshake that Cordial did not.
+/// `NativeInputInterface.nativeUpdateScreenOrientation(I)V`.
 pub(crate) fn update_screen_orientation(f: *mut std::ffi::c_void, width: i32, height: i32) -> Result<(), String> {
     let mut err = vec![0u8; 512];
     // SAFETY: as above.

@@ -1,13 +1,11 @@
-//! `cordial-load` — load `libroblox.so` with the bionic linker.
+//! `cordial-run`: load `libroblox.so` with the bionic linker, bring the Android activity
+//! up around it and run the client until it stops.
 //!
-//! This does not run Roblox. It proves the loader, the relocations and the TLS
-//! layout work against the real 116 MB object, and turns
-//! docs/framework-api-inventory.md into a prioritised list of what to implement.
+//! [`run`] is the list of phases. docs/analysis/startup-order.md has every step, what it
+//! needs and what breaks if it moves.
 
-// Same boundary as `cordial_runtime`'s own crate root: this binary calls the
-// bionic linker directly, and the lint's `[lints] workspace = true` applies
-// per compilation unit, so the bin target needs its own allow. See
-// ADR-036.
+// This binary calls the bionic linker directly, so it needs the same allowance as
+// `cordial_runtime`'s crate root (ADR-036).
 #![allow(unsafe_code)]
 
 mod activity;

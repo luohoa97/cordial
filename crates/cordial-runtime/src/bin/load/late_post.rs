@@ -11,59 +11,10 @@ const RETRY: &str = "Java_com_roblox_client_startup_MainGameActivity_nativeRetry
 
 /// Make the post-settings call, now that the engine has its surface.
 pub(crate) fn make(opt: &Options, lib: linker::Library, signed_in_at_start: bool) {
-    // `CORDIAL_LATE_POST_MS=2000`
-    // repeats the post-settings call
-    // here, seconds after the
-    // bootstrap already made it.
-    //
-    // On Android this native is what
-    // raises the block Cordial has
-    // never produced -- ClientRunInfo,
-    // the QoS handler, Mimalloc,
-    // IxpStorageManager, the tombstone
-    // read, and RbxStorage::init all
-    // follow it within 25 ms. Sober
-    // makes the call at 3.067s, about
-    // 1.7 seconds after its engine is
-    // alive. Cordial makes it inside
-    // `bootstrapTheApp`, before the
-    // engine has opened its own log,
-    // and the block never appears.
-    //
-    // Every ordering tried so far moved
-    // the settings call and this one
-    // together, so "the handshake is
-    // too early" and "this call is too
-    // early" have never been separated.
-    // Settings stay where they are, in
-    // the bootstrap, so the flags still
-    // load; only this moves.
-    // On by default now, because it
-    // is what finally produces
-    // `gameActivity_onFlagsLoaded`.
-    // `CORDIAL_LATE_POST_MS=off`
-    // restores the old behaviour as a
-    // control.
-    //
-    // 250 ms rather than none: at 0 the
-    // run reaches `Flags-Not-Received=0`,
-    // better than any delay tried, and
-    // then segfaults. Something here is
-    // still racing and the delay hides
-    // it rather than fixing it. Said
-    // plainly so the next person does not
-    // read 250 as a tuned value -- it is
-    // the smallest number tried that did
-    // not crash, and the race underneath
-    // is unfinished work.
-    //
-    // **2026-10-16: the sleep is the part that
-    // hurts, not the lateness.** A post made 20 ms
-    // after the handoff from a thread of its own
-    // (`CORDIAL_POST_ASYNC=1`) did not crash, and
-    // the same 1200 ms made from a thread of its
-    // own was healthy where it stalled the client
-    // when this thread slept (docs/analysis/log-startup.md).
+    // How long after the surface was handed over. `CORDIAL_LATE_POST_MS=off` leaves
+    // the call out, as a control. The engine crashes with 0 on this thread, so 250
+    // is the smallest number that did not, not a tuned one; the gate below is what
+    // puts the call on the right side of the engine's own start-up.
     let late_post = std::env::var("CORDIAL_LATE_POST_MS").ok().map_or(Some(250), |v| {
         if v == "off" {
             None
@@ -72,27 +23,15 @@ pub(crate) fn make(opt: &Options, lib: linker::Library, signed_in_at_start: bool
         }
     });
     let Some(ms) = late_post else { return };
-    // `CORDIAL_POST_GATE` (ADR-065, #92) holds the post, on a
-    // launch the engine is waiting for it on, until the engine's log
-    // shows its first render step. It needs the thread below, so it
-    // implies it.
+    // Holds the post until the engine's first render step, or its home page, when
+    // the engine is waiting for it: before that it freezes the client (ADR-065,
+    // ADR-076). It needs the thread below, so it implies it.
     let post_gate = match std::env::var("CORDIAL_POST_GATE") {
         Ok(v) => switch_on(Some(&v)),
         Err(_) => cordial_runtime::post_gate::DEFAULT_ON,
     };
-    // `CORDIAL_POST_ASYNC=1`: make the late post, and the retry that
-    // follows it, from a thread of their own so this one goes on to
-    // pump the looper at once (#92).
-    //
-    // Sleeping here keeps the pump -- and
-    // so the window's GTK main loop -- from running, and in launches
-    // where the engine had already started its Lua app on its own (a
-    // valid flag cache) every sleep of 330 ms or more was followed by
-    // a client stuck for good in `vkAcquireNextImageKHR` after four
-    // presents, waiting for the compositor to release a swapchain
-    // image (docs/analysis/log-startup.md). The post is made from this thread on
-    // Android's behalf anyway; that it may be made from another is
-    // `INFERRED` until a launch shows it.
+    // Sleeping on this thread keeps the pump, and so the window, from running: 330 ms
+    // or more of it has stalled the client for good (docs/analysis/log-startup.md).
     if post_async() || post_gate {
         post_from_own_thread(opt, lib, ms, post_gate, signed_in_at_start);
     } else {
@@ -119,9 +58,8 @@ fn post_from_own_thread(opt: &Options, lib: linker::Library, ms: u64, post_gate:
         if let Some(extra) = extra {
             hold_until_home(extra, Duration::from_micros(500));
         }
-        // The engine waits for this call only when its flag load
-        // failed; with a valid cache it ignores the call, so there is
-        // nothing to order it against.
+        // The engine waits for this call only when its flag load failed. With a valid
+        // cache it ignores it, so there is nothing to order it against.
         if post_gate {
             if linker::game_activity::flags_failed() == 0 {
                 tracing::debug!(target: "startup", "post gate: not needed, the engine loaded its flags itself");
@@ -138,43 +76,14 @@ fn post_from_own_thread(opt: &Options, lib: linker::Library, ms: u64, post_gate:
     });
 }
 
-/// `CORDIAL_POST_GATE=0`: wait and post here, holding the pump back meanwhile.
+/// With `CORDIAL_POST_GATE=0`: wait and post here, holding the pump back meanwhile.
 fn post_from_this_thread(opt: &Options, lib: linker::Library, ms: u64) {
     std::thread::sleep(Duration::from_millis(ms));
     if let Some(extra) = post_after_home_ms() {
         hold_until_home(extra, Duration::from_millis(2));
     }
-    // Deliver the settings again
-    // here, immediately before the
-    // post call, so the app-provided
-    // document is the freshest thing
-    // the engine has when the block
-    // runs.
-    //
-    // Sober's `flagLoaded` arrives
-    // from the app handing settings
-    // over; Cordial's now arrives
-    // from the engine fetching them
-    // itself inside
-    // `bootstrapTheApp_`. Both end
-    // with `continueAfterFlagsLoaded_`
-    // and only Sober's is followed by
-    // `RbxStorage::init [INIT] user:
-    // flagLoaded`, so the two routes
-    // may not be equivalent to
-    // whatever asks for storage.
-    // **Tested and it changes
-    // nothing**, so it is off by
-    // default and kept only as the
-    // record of a disproved theory:
-    // with the app delivering the
-    // document again here, against a
-    // control without it, storage is
-    // absent either way. The two
-    // routes to `flagLoaded` are not
-    // what distinguishes Sober.
-    // `CORDIAL_LATE_SETTINGS_TOO=1`
-    // turns it back on.
+    // EXPERIMENTAL: `CORDIAL_LATE_SETTINGS_TOO=1` delivers the settings again right
+    // before the post. It changed nothing (docs/analysis/startup-order.md).
     if std::env::var_os("CORDIAL_LATE_SETTINGS_TOO").is_some() {
         if let Some(sf) = lib.symbol("Java_com_roblox_engine_jni_NativeGLInterface_nativeInitClientSettings") {
             let doc = cordial_runtime::client_settings::load(opt.client_settings.as_deref()).unwrap_or_default();
@@ -187,45 +96,14 @@ fn post_from_this_thread(opt: &Options, lib: linker::Library, ms: u64) {
     }
     post(lib.symbol(POST).map(|p| p as usize), &format!("after {ms} ms"));
 
-    // `CORDIAL_LATE_RETRY=1` asks
-    // the engine to run its init
-    // again, here, once the block
-    // above has actually produced
-    // something.
-    //
-    // `RbxStorage::init` is logged
-    // on Android with
-    // `user: flagLoaded` -- the
-    // flags-loaded event is what
-    // asks for it, and by this
-    // point Cordial's verdict has
-    // already come back failed
-    // twice. Cordial does call
-    // `nativeRetryInit`, but early,
-    // before any of this ran. This
-    // is the same call at the only
-    // moment where the state it
-    // would retry against is
-    // different.
+    // Again, because `nativeRetryInit` was first called before any of this had run.
     if late_retry_wanted() {
         retry(lib.symbol(RETRY).map(|p| p as usize));
     }
 }
 
-// `CORDIAL_POST_AFTER_HOME_MS=<n>`: hold the post until the
-// engine has announced Home and <n> ms more (#92).
-//
-// EXPERIMENT, off by default. In the engine logs the
-// startup freeze goes with the post landing before the
-// render job's first step (which follows Home by about
-// 30 ms) and the healthy runs with it landing after;
-// `CORDIAL_LATE_POST_MS` cannot guarantee that because
-// Home arrives at a different time every launch. A plain
-// 1200 ms delay was tried once and changed the failure
-// rather than removing it (docs/analysis/log-startup.md), which is why this
-// waits on the engine instead of on the clock. Capped at
-// three seconds so a client that never reaches Home is not
-// held for ever.
+/// EXPERIMENTAL, `CORDIAL_POST_AFTER_HOME_MS=<n>`: hold the post until the engine has
+/// announced Home, then `<n>` ms more. Off by default; the gate replaced it (ADR-065).
 fn post_after_home_ms() -> Option<u64> {
     std::env::var("CORDIAL_POST_AFTER_HOME_MS").ok().and_then(|v| v.parse::<u64>().ok())
 }
@@ -237,9 +115,8 @@ fn late_retry_wanted() -> bool {
 
 /// Hold this thread until the engine has announced Home, then `extra` ms more.
 fn hold_until_home(extra: u64, poll: Duration) {
-    // Only when the engine is going to wait for this call: with a valid flag cache
-    // (`onFlagsLoaded`) it started its Lua app at `onStart` and ignores the post, and
-    // holding Cordial's thread then stalls it instead (measured, docs/analysis/log-startup.md).
+    // With a valid flag cache the engine started its Lua app at `onStart` and ignores
+    // the post; on the pump's thread, waiting for Home then stalls it.
     if linker::game_activity::flags_failed() == 0 {
         tracing::debug!(target: "startup", "post not held: the engine loaded its flags itself");
     } else {
@@ -254,7 +131,7 @@ fn hold_until_home(extra: u64, poll: Duration) {
             if seen { "announced" } else { "NOT announced" },
             t0.elapsed().as_millis()
         );
-        std::thread::sleep(std::time::Duration::from_millis(extra));
+        std::thread::sleep(Duration::from_millis(extra));
     }
 }
 
