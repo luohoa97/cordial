@@ -340,13 +340,21 @@ fn handler(_rt: &Arc<Runtime>, name: &'static str, host: usize) -> Handler {
                 if let Some(obs) = &logged {
                     obs(&vals, r);
                 }
-                if said.lock().unwrap().insert(r) && !after.quiet_success || r < 0 && said.lock().unwrap().len() < 8 {
+                if worth_saying(&mut said.lock().unwrap(), r, after.quiet_success) {
                     say(format!("{name} -> {}", result_name(r)));
                 }
                 Ok(())
             })
         }
     }
+}
+
+/// Whether a result is new enough to log. Once per code, errors included: a
+/// call that fails every frame wrote some 500 lines a second, and a saved log
+/// keeps only its end, so a headset report lost the eye placement it was asked
+/// for (issue 154).
+fn worth_saying(said: &mut BTreeSet<i32>, r: i32, quiet_success: bool) -> bool {
+    said.insert(r) && (r < 0 || !quiet_success)
 }
 
 type Observe = Box<dyn Fn(&[u64], i32) + Send + Sync>;
@@ -1776,6 +1784,15 @@ mod tests {
     /// host's does, with 0 differences. The control is i686, which must show
     /// differences, or the diff could be comparing nothing. The generated
     /// sizes and offsets the bridge reads are checked against these headers.
+    #[test]
+    fn a_failure_that_repeats_is_said_once() {
+        let mut said = BTreeSet::new();
+        assert!(worth_saying(&mut said, -2, false));
+        assert!(!worth_saying(&mut said, -2, false));
+        assert!(worth_saying(&mut said, -12, true));
+        assert!(!worth_saying(&mut said, 0, true));
+    }
+
     #[test]
     fn layout_gate() {
         // Skipped, not failed, without a clang that can target all three
