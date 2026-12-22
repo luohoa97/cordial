@@ -3,7 +3,7 @@ title: "ADR-025: Cordial may fetch the build from a third-party mirror, if it ca
 ---
 **Status:** accepted
 **Amended by:** [ADR-054](/adr/ADR-054-cordial-owns-its-roblox-builds) (launches resolve from the store; Sober is an import; 2026-10-04)
-**Extends:** [ADR-015](https://github.com/luohoa97/cordial/blob/main/docs/adr/ADR-015-cordial-may-fetch-the-roblox-build.md)
+**Extends:** [ADR-015](/adr/ADR-015-fetching-the-roblox-build)
 **Related:** [ADR-012](/adr/ADR-012-profiles-and-instances), [ADR-016](/adr/ADR-016-per-profile-network-egress)
 
 ## Decision
