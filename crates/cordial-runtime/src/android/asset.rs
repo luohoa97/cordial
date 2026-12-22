@@ -21,6 +21,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::fd::{FromRawFd, IntoRawFd, OwnedFd};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// One opened asset. The pointer handed back to Roblox is a `Box::into_raw` of
@@ -406,8 +407,13 @@ pub fn unregister_plugin_root(id: &str) {
 fn invalidate() {
     if let Ok(mut held) = INDEX.lock() {
         *held = None;
+        NO_OVERLAY.store(false, Ordering::Relaxed);
     }
 }
+
+/// Set once the built index is known to hold nothing, so that the libc route
+/// costs someone with no overlay one atomic load and no lock.
+static NO_OVERLAY: AtomicBool = AtomicBool::new(false);
 
 /// The layer stack in precedence order, **lowest first**: plugins in
 /// registration order, then the user, who therefore beats every plugin.
@@ -506,6 +512,19 @@ pub fn index() -> Arc<Index> {
         return Arc::clone(index);
     }
     let built = Arc::new(build_index(&layers()));
+    // Allowed on both routes, as the `AAssetManager` one always has, but never
+    // quietly: whatever reads it by this name believes the servers it lists. The
+    // engine's own HTTPS opens `exe/cacert.pem`, a link this does not redirect.
+    if let Some(ca) = built.get("ssl/cacert.pem") {
+        tracing::warn!(
+            target: "assets",
+            "overlay replaces the CA bundle ssl/cacert.pem, from {} ({}); \
+             the engine's exe/cacert.pem link still reads the original",
+            ca.source.describe(),
+            ca.path.display()
+        );
+    }
+    NO_OVERLAY.store(built.is_empty(), Ordering::Relaxed);
     *held = Some(Arc::clone(&built));
     built
 }
@@ -675,14 +694,17 @@ pub fn explain(name: &str) -> Option<String> {
 /// resolver that guesses wrong there produces a TLS failure three layers from
 /// anything mentioning certificates. This project has already paid for that
 /// once.
-static ASSET_ROOT: Mutex<Option<PathBuf>> = Mutex::new(None);
+static ASSET_ROOT: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 /// Record the directory `assetFolderPath` points at — the extraction root,
 /// **not** its `content` subdirectory, because overlay names are relative to
 /// `assets/` and `content/…` is part of the name.
 pub fn set_asset_root(dir: &Path) {
     if let Ok(mut held) = ASSET_ROOT.lock() {
-        *held = dir.canonicalize().ok().or_else(|| Some(dir.to_path_buf()));
+        // Both spellings: the engine is handed `dir` as written, and `realpath`
+        // gives it the canonical one.
+        *held = vec![dir.to_path_buf()];
+        held.extend(dir.canonicalize().ok().filter(|c| c != dir));
     }
 }
 
@@ -713,30 +735,31 @@ pub fn is_write_intent(flags: i32) -> bool {
 /// Anything outside the asset root is left alone: the overlay must never become a
 /// general filesystem redirect (ADR-007).
 pub fn resolve_asset_path(path: &str, write: bool) -> Option<PathBuf> {
-    if write {
+    // A trailing slash asks for a folder, which the index never holds, and `Path`
+    // would drop it and answer with a file.
+    if write || path.ends_with('/') {
         return None;
     }
-    let root = ASSET_ROOT.lock().ok()?.clone()?;
     let candidate = Path::new(path);
     // Not canonicalised first: the file being looked for frequently does not
     // exist yet under the extraction root, and `canonicalize` on a missing
     // path fails. Lexical containment is enough because the name is then put
     // through the index, which only ever holds names walked from inside a
     // root — an escaping name simply misses.
-    let rel = candidate.strip_prefix(&root).ok()?;
+    let rel = ASSET_ROOT.lock().ok()?.iter().find_map(|root| candidate.strip_prefix(root).ok())?;
     let name = rel.components().filter_map(|c| c.as_os_str().to_str()).collect::<Vec<_>>().join("/");
     if name.is_empty() || rel.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
         return None;
     }
-    index().get(&name).map(|r| r.path.clone())
+    let (source, file) = resolve_overlay(&name)?;
+    // Or `unrequested` reports a file as never asked for while the engine reads it.
+    record(&name, Served::Overlay(source));
+    Some(file)
 }
 
-/// The C ABI `native/system_paths.cpp` is to call from each of its path-taking
-/// functions.
-///
-/// **Not yet called.** Every path-taking entry in `cordial_system_symbols` must be
-/// routed through here together, because a size call answering about the original
-/// while `open` answers with the overlay is the mismatch that truncates a texture.
+/// The C ABI `native/system_paths.cpp` calls from each of its path-taking
+/// functions. All of them, because a size call answering about the original while
+/// `open` answers with the overlay is the mismatch that truncates a texture.
 ///
 /// Writes `out` as a NUL-terminated path and returns 1 when the caller should
 /// use it, 0 when it should use the path it was given. A buffer too small
@@ -761,6 +784,9 @@ pub unsafe extern "C" fn cordial_overlay_resolve(
     // SAFETY: the function's own contract requires `path` be NUL-terminated
     // when it is not null, and a null one is refused by the helper.
     let Some(name) = (unsafe { borrow_request(path) }) else { return 0 };
+    if NO_OVERLAY.load(Ordering::Relaxed) {
+        return 0;
+    }
     let Some(answer) = redirect_bytes(&name.to_string_lossy(), for_write != 0) else {
         return 0;
     };
@@ -1508,6 +1534,116 @@ mod overlay_tests {
             assert_eq!(cordial_overlay_resolve(target.as_ptr(), 0, buf.as_mut_ptr() as *mut c_char, 0), 0);
         }
         unregister_plugin_root("resolver");
+    }
+
+    /// The engine's own route: the entries of `cordial_system_symbols`, called the
+    /// way it calls them.
+    #[test]
+    fn the_libc_wrappers_agree_on_the_overlaid_file() {
+        type Stat = unsafe extern "C" fn(*const c_char, *mut libc::stat) -> c_int;
+        type Open = unsafe extern "C" fn(*const c_char, c_int, ...) -> c_int;
+        type Open2 = unsafe extern "C" fn(*const c_char, c_int) -> c_int;
+        type Fopen = unsafe extern "C" fn(*const c_char, *const c_char) -> *mut libc::FILE;
+        type Access = unsafe extern "C" fn(*const c_char, c_int) -> c_int;
+        type Realpath = unsafe extern "C" fn(*const c_char, *mut c_char) -> *mut c_char;
+
+        let _guard = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+        isolate("wrappers");
+        let root = scratch("wrappers-assets");
+        let overlay = scratch("wrappers-overlay");
+        write(&root, "content/a.bin", b"original");
+        write(&overlay, "content/a.bin", b"a longer overlay file");
+        write(&overlay, "content/added.bin", b"new");
+        register_plugin_root("wrappers", overlay.clone());
+        set_asset_root(&root);
+
+        let table: HashMap<_, _> = crate::bionic::system_path_overrides().into_iter().collect();
+        // SAFETY: each pointer is cast to the signature system_paths.cpp gives it.
+        let (stat, lstat, open, open_2, fopen, access, realpath) = unsafe {
+            (
+                std::mem::transmute::<*mut c_void, Stat>(table["stat"]),
+                std::mem::transmute::<*mut c_void, Stat>(table["lstat"]),
+                std::mem::transmute::<*mut c_void, Open>(table["open"]),
+                std::mem::transmute::<*mut c_void, Open2>(table["__open_2"]),
+                std::mem::transmute::<*mut c_void, Fopen>(table["fopen"]),
+                std::mem::transmute::<*mut c_void, Access>(table["access"]),
+                std::mem::transmute::<*mut c_void, Realpath>(table["realpath"]),
+            )
+        };
+        let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).unwrap();
+        let size = |f: Stat, p: &Path| {
+            // SAFETY: a NUL-terminated path and a zeroed out-struct.
+            unsafe {
+                let mut st: libc::stat = std::mem::zeroed();
+                (f(c(p).as_ptr(), &mut st) == 0).then_some(st.st_size)
+            }
+        };
+        let opened = |p: &Path, flags: c_int| {
+            // SAFETY: a NUL-terminated path; the fd is owned by the `File`.
+            let fd = unsafe { open(c(p).as_ptr(), flags) };
+            assert!(fd >= 0, "open {}", p.display());
+            unsafe { File::from_raw_fd(fd) }
+        };
+        let fopened = |p: &Path, mode: &CStr| {
+            // SAFETY: NUL-terminated arguments; the stream is closed here.
+            unsafe {
+                let f = fopen(c(p).as_ptr(), mode.as_ptr());
+                assert!(!f.is_null());
+                let mut buf = [0u8; 64];
+                let n = libc::fread(buf.as_mut_ptr().cast(), 1, buf.len(), f);
+                libc::fclose(f);
+                buf[..n].to_vec()
+            }
+        };
+
+        let target = root.join("content/a.bin");
+        let want = b"a longer overlay file".len() as i64;
+        assert_eq!(size(stat, &target), Some(want));
+        assert_eq!(size(lstat, &target), Some(want));
+        let mut file = opened(&target, libc::O_RDONLY);
+        assert_eq!(file.metadata().unwrap().len() as i64, want, "fstat of our own fd");
+        let mut got = Vec::new();
+        file.read_to_end(&mut got).unwrap();
+        assert_eq!(got, b"a longer overlay file");
+        assert_eq!(fopened(&target, c"rb"), b"a longer overlay file");
+        // The fortified spelling reads the overlay and leaves writes with the original.
+        for (flags, len) in [(libc::O_RDONLY, want), (libc::O_WRONLY, b"original".len() as i64)] {
+            // SAFETY: a NUL-terminated path; the fd is owned by the `File`.
+            let file = unsafe { File::from_raw_fd(open_2(c(&target).as_ptr(), flags)) };
+            assert_eq!(file.metadata().unwrap().len() as i64, len, "__open_2 with {flags:#o}");
+        }
+
+        // Writes reach the original, through both calls.
+        for mode in [c"r+", c"a+"] {
+            assert_eq!(fopened(&target, mode), b"original", "{mode:?}");
+        }
+        opened(&target, libc::O_WRONLY).write_all(b"O").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"Original");
+        assert_eq!(std::fs::read(overlay.join("content/a.bin")).unwrap(), b"a longer overlay file");
+        // SAFETY: NUL-terminated paths throughout.
+        unsafe {
+            let added = root.join("content/added.bin");
+            assert_eq!(access(c(&added).as_ptr(), libc::R_OK), 0);
+            assert_eq!(access(c(&added).as_ptr(), libc::W_OK), -1);
+
+            // `realpath` never names the overlay.
+            let mut buf = vec![0 as c_char; libc::PATH_MAX as usize];
+            for p in [&target, &added] {
+                assert!(!realpath(c(p).as_ptr(), buf.as_mut_ptr()).is_null());
+                let answer = CStr::from_ptr(buf.as_ptr()).to_str().unwrap();
+                assert!(!answer.contains("wrappers-overlay"), "{answer}");
+            }
+        }
+
+        // A file asked for as a folder stays the original's answer.
+        assert_eq!(size(stat, &root.join("content/added.bin/")), None);
+
+        // A missing name and a path outside the folder are untouched.
+        assert_eq!(size(stat, &root.join("content/none.bin")), None);
+        let outside = scratch("wrappers-outside");
+        write(&outside, "content/a.bin", b"outside");
+        assert_eq!(size(stat, &outside.join("content/a.bin")), Some(7));
+        unregister_plugin_root("wrappers");
     }
 
     #[test]
