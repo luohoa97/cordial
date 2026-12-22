@@ -233,6 +233,9 @@ const WHEEL_AXIS_STEP: f32 = 10.0;
 /// person holds the cursor, and a handler gated on it drops relative motion, clicks and
 /// scrolling. A confirmed lock is proof of ownership: the cursor has nowhere else to
 /// be.
+///
+/// The clicks are confirmed on Hyprland 0.56.2, in a game. The scrolling is `INFERRED`
+/// from sharing the gate.
 pub(super) fn pointer_event_is_the_engines(on_canvas: bool, lock_active: bool) -> bool {
     on_canvas || lock_active
 }
