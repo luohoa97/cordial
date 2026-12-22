@@ -28,6 +28,12 @@ and five consecutive theories about one input bug died — while the single
 subagent running that day produced the most valuable finding of the session by
 reading one file nobody had opened.
 
+### Start fresh agents, not forks
+
+A fork inherits the whole conversation and pays for it on every turn. Spawn a
+fresh agent with a self-contained brief instead, and fork only when the task
+really needs what was already said here. Say why when you do.
+
 ### Write the brief as though you will not be asked a follow-up
 
 An agent that has to guess what you meant will guess wrong in the direction
