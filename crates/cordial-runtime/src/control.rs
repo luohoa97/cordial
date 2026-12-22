@@ -116,7 +116,7 @@ impl Backend for Engine {
 
 /// ADR-044's classification, as this runtime declares it.
 ///
-/// The ten keys the wire carries are live. The rest are the launch-environment
+/// The keys the wire carries are live. The rest are the launch-environment
 /// settings this process reads once, which a running game cannot take: they are
 /// listed so the launcher can say "next launch" from the runtime's own word and
 /// not from its private copy of the table, and they are not in
@@ -132,7 +132,7 @@ pub fn declared_settings() -> BTreeMap<String, Applies> {
 }
 
 /// The keys this runtime reads from its launch environment and cannot change in
-/// a running game, from ADR-044's table: the graphics backend and device
+/// a running game. A test holds it to the launcher's `settings_table`: the graphics backend and device
 /// profile are settled before engine initialisation, the present mode is a
 /// swapchain field only the engine rebuilds, the Vulkan layers load at instance
 /// creation, the unpacked-plugin list is built once (ADR-038), and the engine

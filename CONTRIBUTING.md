@@ -451,8 +451,29 @@ names, because Cordial only installs releases whose names carry the tag's
 version.
 
 A change to a setting should work for both runtimes, or be greyed out for one
-with a reason (ADR-071). Do not test with an account you care about (see
+with a reason (ADR-071, and "Adding a setting" below). Do not test with an account you care about (see
 above), and never with your own client open on the same account.
+
+## Adding a setting
+
+1. **`shell_config.rs`**: the `ShellConfig` field, its default, and a changed
+   value in `every_setting_changed`.
+2. **`settings_table.rs`**: its entry. When it applies, the variable it is
+   passed in, and why Cordial (rosemary) cannot use it, if it cannot.
+3. **`settings/`**: its row, with `.name("your_key")`, and `next_launch(&row)`
+   if a running game does not take it.
+4. **`launch.rs`**: `pass(...)` with its value, in `apply_session_settings` if
+   both runtimes read it and in `spawn` if only Android does.
+5. **`cordial-runtime`**: read the variable, and for a next-launch setting add
+   the key to `NEXT_LAUNCH_KEYS` in `control.rs`.
+6. **Only if a running game takes it**: `Update` and `KEYS` in
+   `cordial-protocol`'s `settings.rs`, `live_updates` in `live.rs`, and `apply`
+   and `current` in the runtime's `live_settings.rs`.
+
+The compiler or a test stops you at each of these except the row of a setting
+both runtimes honour, step 4, and the runtime reading the variable. Add the key
+to ADR-044's table and say what it does in the user guide under `docs/`. A
+setting that only the launcher reads needs steps 1 to 3.
 
 ## A note on how this was built
 

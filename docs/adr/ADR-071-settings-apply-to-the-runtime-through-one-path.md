@@ -31,7 +31,7 @@ nothing. That is the stub that reports success.
      reach it by the launch-time route in the amendment below.
 2. **A runtime that cannot honour a setting says so in Settings.** The rows are
    greyed out with a one-line reason, driven by the selected runtime
-   (`ROSEMARY_UNSUPPORTED` in `settings.rs`). Choosing the runtime on the Version
+   (`rosemary_cannot` in `settings_table.rs`). Choosing the runtime on the Version
    page and in the Game runtime picker are the same switch, and the rest of
    Settings follows it. A setting is never silently ignored.
 3. **Third-party runtimes** get the launcher-level settings without doing
@@ -50,9 +50,9 @@ nothing. That is the stub that reports success.
   Cordial (rosemary). Not observed running; the layers are INFERRED to load in
   Rosemary's Vulkan instance, and quit-on-leave depends on the client's leave
   line reaching Rosemary's output (ADR-066 measurement 1).
-- The grey-out list is a table of titles in `settings.rs`, which is easy to
-  forget when a row is added. A row whose runtime support changes must be moved
-  in or out of it in the same change.
+- The grey-out reason is a field of the setting's entry in
+  `cordial_shell::settings_table`, so a new setting cannot be added without
+  answering it, and the row is found by its key (amendment 2026-12-22).
 - Still not done: GameMode registration from the session, FastFlags and the
   frame limit (a staged `ClientAppSettings.json`), asset overlays (a staged
   bundle), and anything that needs Rosemary's window (controllers, text entry).
@@ -89,7 +89,25 @@ headless bus, so a failed portal now falls back to gamemoded directly.
 
 Not applied: plugin overlays registered while a
 game runs are not applied (staging happens before launch). The frame rate limit
-row is left alone pending a decision on whether it should exist.
+row was removed the same day (ADR-051).
+
+## Amendment 2026-12-22: one entry per setting
+
+The grey-out list matched rows by their visible title, so rewording a label
+un-greyed its row in silence, and nothing tied it to ADR-044's classification or
+to the variable names in `launch.rs`. All three are now one entry per
+`shell.json` key in `cordial_shell::settings_table`: when it applies, the
+variable it is passed in, and why Cordial (rosemary) cannot honour it. A
+Settings row carries its key as its widget name.
+
+Tests fail when a `ShellConfig` field has no entry, an entry marked unsupported
+has no row (`tools/display-tests.sh`), a live entry is not a protocol key, two
+entries share a variable, or the Android runtime's own next-launch list
+disagrees. A setting that is not one variable is still written out in
+`launch.rs`, and its entry says why.
+
+The "Frame rate limit" reason went with the old list: that row was removed on
+2026-12-19 (ADR-051), so it had matched nothing since.
 
 ## Reopen when
 

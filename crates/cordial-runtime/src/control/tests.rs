@@ -137,7 +137,7 @@ fn the_launchers_own_client_opens_asks_and_sets() {
     // assets or diagnostics, so none is live whatever the launcher offered.
     let live: Vec<_> = est.caps.keys().map(String::as_str).collect();
     assert_eq!(live, vec!["events.core", "events.presence", "lifecycle", "settings", "state"]);
-    // The declaration travels with `settings.get`: ten live keys and the launch
+    // The declaration travels with `settings.get`: the live keys and the launch
     // environment's next-launch ones.
     assert_eq!(est.declared.get("throttle"), Some(&Applies::Live));
     assert_eq!(est.declared.get("present_mode"), Some(&Applies::NextLaunch));
@@ -396,6 +396,17 @@ fn the_declaration_covers_every_wire_key_and_names_only_launch_time_extras() {
         assert!(!cordial_protocol::settings::KEYS.contains(&key), "{key} cannot be both");
     }
     assert_eq!(d.len(), cordial_protocol::settings::KEYS.len() + NEXT_LAUNCH_KEYS.len());
+}
+
+#[test]
+fn the_next_launch_keys_are_the_ones_the_launcher_passes_for_the_next_launch() {
+    use launcher::settings_table::{setting, Applies, SETTINGS};
+    for key in NEXT_LAUNCH_KEYS {
+        assert_eq!(setting(key).map(|s| s.applies), Some(Applies::NextLaunch), "{key}");
+    }
+    for s in SETTINGS.iter().filter(|s| s.applies == Applies::NextLaunch && s.env.is_some()) {
+        assert!(NEXT_LAUNCH_KEYS.contains(&s.key), "{} is passed at launch and not declared", s.key);
+    }
 }
 
 #[test]

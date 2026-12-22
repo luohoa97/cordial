@@ -42,6 +42,7 @@ pub mod quest_adb;
 pub mod rosemary_login;
 pub mod runtime_session;
 pub mod session_log;
+pub mod settings_table;
 /// What "Play in VR" needs from the machine: the Quest build, an OpenXR
 /// runtime, WiVRn's server (ADR-053). In the library so `--doctor` and the
 /// launcher read the same answers.

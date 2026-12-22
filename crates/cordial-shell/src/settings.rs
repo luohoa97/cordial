@@ -29,6 +29,7 @@ use libadwaita::gtk;
 use libadwaita::prelude::*;
 
 use crate::shell_config::{self, ShellConfig};
+use cordial_shell::settings_table::{setting, Applies};
 
 mod fastflags;
 mod general;
@@ -45,15 +46,12 @@ use roblox::build_roblox_page;
 ///
 /// Live settings say nothing (ADR-044); a row that changes nothing until the
 /// client restarts has to say so, or it is a control that appears to do nothing.
-/// The key is checked against `live::CLASSIFICATION` so a row cannot claim to be
+/// The row's key is checked against the table so a row cannot claim to be
 /// next-launch while the table says it is live, or the reverse.
-fn next_launch(row: &impl IsA<adw::ActionRow>, key: &str) {
-    debug_assert_eq!(
-        crate::live::classify(key),
-        Some(crate::live::Applies::NextLaunch),
-        "{key} is not a next-launch setting"
-    );
+fn next_launch(row: &impl IsA<adw::ActionRow>) {
     let row = row.upcast_ref::<adw::ActionRow>();
+    let key = row.widget_name();
+    debug_assert_eq!(setting(&key).map(|s| s.applies), Some(Applies::NextLaunch), "{key} is not a next-launch setting");
     let base = row.subtitle().map(|s| s.to_string()).unwrap_or_default();
     row.set_subtitle(&if base.is_empty() { NEXT_LAUNCH.to_string() } else { format!("{base} {NEXT_LAUNCH}") });
     // A row limited to N lines is limited to N+1 now; without this the note is
@@ -166,31 +164,16 @@ pub(crate) fn choose_file(parent: &gtk::Window, title: &str, directory: bool, on
 pub(crate) const CONTENT_WIDTH: i32 = 640;
 pub(crate) const CONTENT_HEIGHT: i32 = 720;
 
-/// Settings Cordial (rosemary) cannot honour yet, by the row's title, with the
-/// reason shown under it. A row is listed only when it is read at the point it
-/// would have to act: a setting the launcher applies for every runtime
-/// (MangoHUD, shaders, quit when you leave, plugins) is not here. Why: ADR-071.
-const ROSEMARY_UNSUPPORTED: &[(&str, &str)] = &[
-    ("Title bar", "Cordial (rosemary) draws its own window."),
-    ("Renderer", "Cordial (rosemary) translates Metal itself, so there is no backend to choose."),
-    ("Graphics optimisation", "Tunes the Android phone build."),
-    ("Frame pacing", "Handled inside Rosemary."),
-    ("Frame rate limit", "Not passed to the macOS client yet."),
-    ("Controllers", "Rosemary passes every connected controller to Roblox itself; this switch is for the Android client's experimental support."),
-    ("Report touchscreen", "Only the Android client is told about one."),
-    ("Forward browser sign-in tickets to the engine", "Rosemary takes the plain link."),
-];
-
-/// Grey out, or restore, the rows in `ROSEMARY_UNSUPPORTED` under `root`,
-/// according to the runtime stored in `game_runtime`.
+/// Grey out, or restore, the rows under `root` whose setting Cordial (rosemary)
+/// cannot honour, according to the runtime stored in `game_runtime`. A row says
+/// which setting it is by its widget name.
 fn apply_runtime_support(root: &gtk::Widget, runtime: Option<&str>) {
     let rosemary = runtime == Some("rosemary");
     let mut next = root.first_child();
     while let Some(widget) = next {
         apply_runtime_support(&widget, runtime);
         if let Some(row) = widget.downcast_ref::<adw::ActionRow>() {
-            let title = row.title();
-            if let Some((_, reason)) = ROSEMARY_UNSUPPORTED.iter().find(|(t, _)| *t == title.as_str()) {
+            if let Some(reason) = setting(&row.widget_name()).and_then(|s| s.rosemary_cannot) {
                 // The original subtitle is kept on the row so switching back
                 // restores it exactly.
                 const KEY: &str = "cordial-original-subtitle";
@@ -282,4 +265,49 @@ pub fn build_preferences_window(
     apply_runtime_support(window.upcast_ref::<gtk::Widget>(), runtime_at_open.as_deref());
 
     window
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cordial_shell::settings_table::SETTINGS;
+
+    fn rows(under: &gtk::Widget, found: &mut Vec<adw::PreferencesRow>) {
+        let mut next = under.first_child();
+        while let Some(widget) = next {
+            found.extend(widget.downcast_ref::<adw::PreferencesRow>().cloned());
+            rows(&widget, found);
+            next = widget.next_sibling();
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run alone"]
+    fn a_setting_rosemary_cannot_honour_has_a_row_that_greys_out_and_comes_back() {
+        adw::init().unwrap();
+        let parent = gtk::Window::new();
+        let config = Rc::new(RefCell::new(ShellConfig::default()));
+        let dialog = build_preferences_window(&parent, config, Rc::new("/nonexistent/shell.json".into()));
+        // A dialog has no children to find until it is shown.
+        parent.present();
+        dialog.present(Some(&parent));
+        let mut all = Vec::new();
+        rows(dialog.upcast_ref(), &mut all);
+
+        // A row with no name of its own answers with its type's, `AdwSwitchRow`.
+        for name in all.iter().map(|r| r.widget_name()).filter(|n| !n.starts_with("Adw")) {
+            assert!(setting(&name).is_some(), "a row is named {name}, which is not a setting");
+        }
+        for s in SETTINGS {
+            let Some(reason) = s.rosemary_cannot else { continue };
+            let row = all.iter().find(|r| r.widget_name() == s.key);
+            let row = row.unwrap_or_else(|| panic!("{} has no row to grey out", s.key));
+            let row = row.downcast_ref::<adw::ActionRow>().expect("only an ActionRow has a subtitle for the reason");
+            let before = row.subtitle();
+            apply_runtime_support(dialog.upcast_ref(), Some("rosemary"));
+            assert!(!row.get_sensitive() && row.subtitle().unwrap().starts_with(reason), "{}", s.key);
+            apply_runtime_support(dialog.upcast_ref(), None);
+            assert!(row.get_sensitive() && row.subtitle() == before, "{}", s.key);
+        }
+    }
 }

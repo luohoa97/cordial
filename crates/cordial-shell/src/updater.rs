@@ -1427,6 +1427,7 @@ fn build_update_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>
     let model =
         gtk::StringList::new(&[Automatic::Background.label(), Automatic::Ask.label(), Automatic::Manual.label()]);
     let automatic = adw::ComboRow::builder()
+        .name("automatic_updates")
         .title("Auto update")
         .subtitle(AUTO_UPDATE_SUBTITLE)
         .model(&model)
@@ -1452,6 +1453,7 @@ fn build_update_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>
     // metered on, so the question is asked once, in the direction people have an
     // opinion about.
     let metered_row = adw::SwitchRow::builder()
+        .name("download_on")
         .title("Download on metered connection")
         .subtitle(
             "A connection NetworkManager only guesses is unmetered counts as metered, which an \
