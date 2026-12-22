@@ -154,8 +154,7 @@ pub unsafe fn invoke(name: &str, f: *const std::ffi::c_void, args: &[Ty], vals: 
     // register and stack assignment. That correspondence is the whole of the
     // contract and is what the M1 tests check against native calls.
     let rc = unsafe {
-        cg_host_call_guarded(f, &gpr, &xmm, buf.as_ptr(), nstack as u64, &mut out,
-                             err.as_mut_ptr().cast(), err.len())
+        cg_host_call_guarded(f, &gpr, &xmm, buf.as_ptr(), nstack as u64, &mut out, err.as_mut_ptr().cast(), err.len())
     };
     if rc != 0 {
         let end = err.iter().position(|&b| b == 0).unwrap_or(err.len());
@@ -321,7 +320,11 @@ pub fn printf_types(fmt: &[u8]) -> Result<Vec<Ty>, String> {
         i += 1;
         let ty = match conv {
             b'd' | b'i' | b'u' | b'o' | b'x' | b'X' | b'c' | b'C' => {
-                if wide { Ty::I64 } else { Ty::I32 }
+                if wide {
+                    Ty::I64
+                } else {
+                    Ty::I32
+                }
             }
             b's' | b'S' | b'p' | b'n' => Ty::Ptr,
             b'e' | b'E' | b'f' | b'F' | b'g' | b'G' | b'a' | b'A' => {
@@ -345,8 +348,7 @@ mod tests {
     #[test]
     fn printf_types_classifies_star_and_length() {
         use Ty::*;
-        assert_eq!(printf_types(b"%*.*f %ld %s %%%c %hhd").unwrap(),
-                   vec![I32, I32, F64, I64, Ptr, I32, I32]);
+        assert_eq!(printf_types(b"%*.*f %ld %s %%%c %hhd").unwrap(), vec![I32, I32, F64, I64, Ptr, I32, I32]);
     }
 
     #[test]

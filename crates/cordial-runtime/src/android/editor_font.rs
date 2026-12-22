@@ -169,11 +169,8 @@ const ITALIC_IDS: [i32; 1] = [6];
 /// fontconfig, and the weight here is only what the result is checked
 /// against. A file that reads as anything else is not used, and the id keeps
 /// drawing in the default face rather than in a face nobody checked.
-const SOURCE_SANS_FALLBACKS: [(i32, &str, i32); 3] = [
-    (3, "SourceSansPro-Regular.ttf", 400),
-    (4, "SourceSansPro-Bold.ttf", 700),
-    (5, "SourceSansPro-Light.ttf", 300),
-];
+const SOURCE_SANS_FALLBACKS: [(i32, &str, i32); 3] =
+    [(3, "SourceSansPro-Regular.ttf", 400), (4, "SourceSansPro-Bold.ttf", 700), (5, "SourceSansPro-Light.ttf", 300)];
 
 /// The id whose manifest row names the Source Sans family, borrowed for its
 /// size ratio by the ids in [`SOURCE_SANS_FALLBACKS`]. `INFERRED`: the
@@ -243,8 +240,7 @@ pub fn install() -> Option<&'static str> {
 /// silently -- so a face built on the constant when the constant was never
 /// registered is a value that looks resolved and is not, which is the same
 /// class of mistake as a stub returning success.
-static DEFAULT_REGISTERED: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+static DEFAULT_REGISTERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The face for a font id the engine named, or `None` when the id has no row in
 /// the APK's own table.
@@ -282,12 +278,7 @@ fn log_resolved(id: i32, face: &Face) {
 /// The words for [`log_resolved`], split out so the wording is testable
 /// without a process-wide set that only ever answers once.
 fn describe_resolved(id: i32, face: &Face) -> String {
-    format!(
-        "id {id} is drawn in {} weight {}{}",
-        face.family,
-        face.weight,
-        if face.italic { " italic" } else { "" }
-    )
+    format!("id {id} is drawn in {} weight {}{}", face.family, face.weight, if face.italic { " italic" } else { "" })
 }
 
 /// The face to use for an id that resolved to nothing, or `None` when there is
@@ -376,10 +367,7 @@ fn parse_font_slot(raw: Option<&str>) -> Result<Option<u8>, String> {
 /// id in them under any reading, and a numeric index would happily hand back
 /// slot 3 reinterpreted as an integer. Slots that cannot carry an id return
 /// `None` rather than a plausible number.
-pub fn slot_value(
-    info: &cordial_linker_sys::game_activity::RawTextBoxInfo,
-    slot: u8,
-) -> Option<i32> {
+pub fn slot_value(info: &cordial_linker_sys::game_activity::RawTextBoxInfo, slot: u8) -> Option<i32> {
     match slot {
         6 => Some(info.x_alignment),
         7 => Some(info.y_alignment),
@@ -449,9 +437,7 @@ fn empty_table() -> Table {
 
 /// The constant face, but only if it is really in fontconfig.
 fn registered_default() -> Option<Face> {
-    DEFAULT_REGISTERED
-        .load(std::sync::atomic::Ordering::Acquire)
-        .then(Face::default_face)
+    DEFAULT_REGISTERED.load(std::sync::atomic::Ordering::Acquire).then(Face::default_face)
 }
 
 /// Build the id-to-face table once, on first use.
@@ -496,9 +482,7 @@ fn build_table() -> Table {
     // summary line below then reports more unusable files than there are.
     let mut faces: BTreeMap<String, Option<Face>> = BTreeMap::new();
     let load = |file: &str| -> Option<Face> {
-        stage(&format!("{FONT_ASSET_DIR}{file}"))
-            .filter(|path| register(path))
-            .and_then(|path| query_face(&path))
+        stage(&format!("{FONT_ASSET_DIR}{file}")).filter(|path| register(path)).and_then(|path| query_face(&path))
     };
     for (_, file, _) in &entries {
         if !faces.contains_key(file) {
@@ -543,10 +527,7 @@ fn build_table() -> Table {
 /// dropped with a line saying so: `Face::italic` is read from the file, and a
 /// family with a single italic member is exactly where a wrong id-to-file
 /// pairing would draw slanted text with nothing in the log to explain it.
-fn rows_to_faces(
-    entries: &[(i32, String, f32)],
-    faces: &BTreeMap<String, Option<Face>>,
-) -> BTreeMap<i32, Face> {
+fn rows_to_faces(entries: &[(i32, String, f32)], faces: &BTreeMap<String, Option<Face>>) -> BTreeMap<i32, Face> {
     let mut by_id = BTreeMap::new();
     for (id, file, ratio) in entries {
         // The file cache is keyed on filename, because staging and registering
@@ -582,10 +563,7 @@ fn admit(id: i32, face: &Face) -> bool {
 /// these ids is followed rather than overridden. `load` stages, registers and
 /// reads one file, and is a parameter so the choice of face can be tested
 /// without fontconfig.
-fn add_missing_source_sans(
-    by_id: &mut BTreeMap<i32, Face>,
-    mut load: impl FnMut(&str) -> Option<Face>,
-) {
+fn add_missing_source_sans(by_id: &mut BTreeMap<i32, Face>, mut load: impl FnMut(&str) -> Option<Face>) {
     let ratio = by_id.get(&SOURCE_SANS_RATIO_ID).map_or(1.0, |f| f.from_rbx_font_ratio);
     for (id, file, weight) in SOURCE_SANS_FALLBACKS {
         if by_id.contains_key(&id) {
@@ -615,11 +593,7 @@ fn add_missing_source_sans(
 /// may pick a file, but not for an id it was not asked about, which is how a
 /// slanted face could reach an upright request.
 fn pick_default(by_id: &BTreeMap<i32, Face>) -> Option<Face> {
-    by_id
-        .values()
-        .find(|f| f.family == FAMILY && f.weight == 400 && !f.italic)
-        .cloned()
-        .or_else(registered_default)
+    by_id.values().find(|f| f.family == FAMILY && f.weight == 400 && !f.italic).cloned().or_else(registered_default)
 }
 
 /// Read `assets/android/fonts/font-mappings.json` into id-to-filename pairs.
@@ -644,8 +618,7 @@ fn pick_default(by_id: &BTreeMap<i32, Face>) -> Option<Face> {
 /// wrong box. `host_window.rs` multiplies `font_size` by it before handing
 /// Pango an absolute size; see that file for why the size is absolute at all.
 fn parse_mappings(bytes: &[u8]) -> Result<Vec<(i32, String, f32)>, String> {
-    let value: serde_json::Value =
-        serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     let array = value.as_array().ok_or("top level is not an array")?;
     let mut out = Vec::with_capacity(array.len());
     for entry in array {
@@ -669,11 +642,7 @@ fn parse_mappings(bytes: &[u8]) -> Result<Vec<(i32, String, f32)>, String> {
         // number, still names a usable font -- the ratio only refines the
         // size, and 1.0 is "draw it the size the engine said" exactly as
         // every id behaved before this field existed.
-        let ratio = entry
-            .get("fromRbxFontRatio")
-            .and_then(serde_json::Value::as_f64)
-            .map(|r| r as f32)
-            .unwrap_or(1.0);
+        let ratio = entry.get("fromRbxFontRatio").and_then(serde_json::Value::as_f64).map(|r| r as f32).unwrap_or(1.0);
         out.push((id, file.to_owned(), ratio));
     }
     if out.is_empty() {
@@ -784,12 +753,9 @@ mod fc {
     use super::{c_char, c_int, c_uint, c_void};
 
     pub type AddFile = unsafe extern "C" fn(*mut c_void, *const c_char) -> c_int;
-    pub type Query =
-        unsafe extern "C" fn(*const c_char, c_uint, *mut c_void, *mut c_int) -> *mut c_void;
-    pub type GetString =
-        unsafe extern "C" fn(*mut c_void, *const c_char, c_int, *mut *mut c_char) -> c_int;
-    pub type GetInteger =
-        unsafe extern "C" fn(*mut c_void, *const c_char, c_int, *mut c_int) -> c_int;
+    pub type Query = unsafe extern "C" fn(*const c_char, c_uint, *mut c_void, *mut c_int) -> *mut c_void;
+    pub type GetString = unsafe extern "C" fn(*mut c_void, *const c_char, c_int, *mut *mut c_char) -> c_int;
+    pub type GetInteger = unsafe extern "C" fn(*mut c_void, *const c_char, c_int, *mut c_int) -> c_int;
     pub type Destroy = unsafe extern "C" fn(*mut c_void);
     pub type WeightToOpenType = unsafe extern "C" fn(c_int) -> c_int;
 }
@@ -1017,13 +983,7 @@ mod tests {
             font.display(),
             face.weight
         );
-        println!(
-            "{} -> family {:?} weight {} italic {}",
-            font.display(),
-            face.family,
-            face.weight,
-            face.italic
-        );
+        println!("{} -> family {:?} weight {} italic {}", font.display(), face.family, face.weight, face.italic);
     }
 
     /// The first font file under the host's font directory, at any depth.
@@ -1037,10 +997,7 @@ mod tests {
                 let path = entry.path();
                 if path.is_dir() {
                     dirs.push(path);
-                } else if matches!(
-                    path.extension().and_then(|e| e.to_str()),
-                    Some("ttf") | Some("otf")
-                ) {
+                } else if matches!(path.extension().and_then(|e| e.to_str()), Some("ttf") | Some("otf")) {
                     return Some(path);
                 }
             }
@@ -1084,10 +1041,7 @@ mod tests {
         ];
         let mut faces = BTreeMap::new();
         for (_, file, _) in &entries {
-            faces.insert(
-                file.clone(),
-                source_sans(file).or_else(|| Some(face(FAMILY, 400, false))),
-            );
+            faces.insert(file.clone(), source_sans(file).or_else(|| Some(face(FAMILY, 400, false))));
         }
         rows_to_faces(&entries, &faces)
     }
@@ -1175,10 +1129,8 @@ mod tests {
     #[test]
     fn a_slanted_file_is_refused_for_an_id_that_is_not_italic() {
         // A mispaired row: id 3 pointing at the italic file.
-        let entries = vec![
-            (3, "SourceSansPro-It.ttf".to_owned(), 0.895),
-            (6, "SourceSansPro-It.ttf".to_owned(), 0.895),
-        ];
+        let entries =
+            vec![(3, "SourceSansPro-It.ttf".to_owned(), 0.895), (6, "SourceSansPro-It.ttf".to_owned(), 0.895)];
         let mut faces = BTreeMap::new();
         faces.insert("SourceSansPro-It.ttf".to_owned(), source_sans("SourceSansPro-It.ttf"));
         let t = rows_to_faces(&entries, &faces);
@@ -1191,14 +1143,8 @@ mod tests {
     #[test]
     fn the_resolved_line_names_the_id_the_family_the_weight_and_the_slant() {
         let t = shipped_shape();
-        assert_eq!(
-            describe_resolved(6, &t[&6]),
-            "id 6 is drawn in Source Sans Pro weight 400 italic"
-        );
-        assert_eq!(
-            describe_resolved(46, &t[&46]),
-            "id 46 is drawn in Builder Sans weight 400"
-        );
+        assert_eq!(describe_resolved(6, &t[&6]), "id 6 is drawn in Source Sans Pro weight 400 italic");
+        assert_eq!(describe_resolved(46, &t[&46]), "id 46 is drawn in Builder Sans weight 400");
     }
 
     /// The Login-screen capture the default rests on, kept as a regression: if

@@ -111,8 +111,7 @@ fn open_from_request(raw: &str) -> bool {
 /// fatal: a client that cannot open links is worth having, and this is exactly
 /// the shape of thing that should not stop a launch.
 pub fn arm(symbol: impl Fn(&str) -> Option<*mut c_void>) {
-    let Some(set) = symbol("Java_com_roblox_universalapp_messagebus_MessageBus_setRequestHandlerRaw")
-    else {
+    let Some(set) = symbol("Java_com_roblox_universalapp_messagebus_MessageBus_setRequestHandlerRaw") else {
         tracing::warn!(target: "linking", "setRequestHandlerRaw is not exported; external links will not open");
         return;
     };

@@ -192,16 +192,14 @@ fn pick(entries: &[Entry], choice: Choice<'_>, trusted: &[String]) -> Result<Bui
             }
         }
     }
-    let usable: Vec<Entry> =
-        entries.iter().filter(|e| e.signer.as_deref().is_none_or(&trusts)).cloned().collect();
+    let usable: Vec<Entry> = entries.iter().filter(|e| e.signer.as_deref().is_none_or(&trusts)).cloned().collect();
     let skipped = entries.len() - usable.len();
     let entries = &usable[..];
     match store::resolve(choice, entries) {
         Resolved::Entry(version) => {
             let entry = entries.iter().find(|e| e.version == version).expect("resolved from this list");
-            let apk = entry
-                .base_apk()
-                .ok_or_else(|| NotFound::Unusable(Refusal::Incomplete(version.clone()).to_string()))?;
+            let apk =
+                entry.base_apk().ok_or_else(|| NotFound::Unusable(Refusal::Incomplete(version.clone()).to_string()))?;
             Ok(Build { apk, lib_dir: entry.dir.clone() })
         }
         // Nothing left only because everything was passed over: say so, rather
@@ -299,10 +297,7 @@ fn locate_with(
     verify: impl FnOnce(&Path, &Path) -> Result<Option<(String, String)>, NotFound>,
 ) -> Result<Build, NotFound> {
     if !apk.is_file() {
-        return Err(NotFound::Unusable(format!(
-            "CORDIAL_APK names {}, and there is no file there.",
-            apk.display()
-        )));
+        return Err(NotFound::Unusable(format!("CORDIAL_APK names {}, and there is no file there.", apk.display())));
     }
     let fresh_signer = verify(apk, &engine_cache())?;
     let build = locate_verified(apk.to_path_buf())?;
@@ -444,7 +439,6 @@ fn extract_engine(apk: &Path, into: &Path) -> Result<PathBuf, String> {
     ))
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -516,7 +510,9 @@ mod tests {
         assert_eq!(pinned.lib_dir, root.join("2.736.0.1408"));
 
         // A pin refuses and names itself; it never becomes Latest.
-        for (pin, needle) in [("2.700.0.1", "not in Cordial's store"), ("2.739.0.1", "without the APK"), ("2.740.0.5", "who signed")] {
+        for (pin, needle) in
+            [("2.700.0.1", "not in Cordial's store"), ("2.739.0.1", "without the APK"), ("2.740.0.5", "who signed")]
+        {
             match pick(&entries, Choice::Pinned(pin), &trusted()) {
                 Err(NotFound::Unusable(msg)) => assert!(msg.contains(needle), "{pin}: {msg}"),
                 other => panic!("{pin}: expected a refusal, got {other:?}"),

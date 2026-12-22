@@ -269,9 +269,7 @@ impl Capability {
                 "Send messages to other plugins, under its own name only — it cannot speak as \
                  another plugin."
             }
-            Capability::EventsSubscribe => {
-                "Receive messages other plugins send, including ones it did not declare."
-            }
+            Capability::EventsSubscribe => "Receive messages other plugins send, including ones it did not declare.",
         }
     }
 

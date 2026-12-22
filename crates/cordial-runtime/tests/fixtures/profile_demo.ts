@@ -25,7 +25,9 @@ const handshake = new Promise<unknown>((r) => (handshakeArrived = r));
       if (!line.trim()) continue;
       const msg = JSON.parse(line);
       if (msg.id === undefined) {
-        if (msg.event === "cordial/init") handshakeArrived(msg.payload.settings);
+        if (msg.event === "cordial/init") {
+          handshakeArrived(msg.payload.settings);
+        }
       } else {
         pending.get(msg.id)?.(msg);
         pending.delete(msg.id);
@@ -49,5 +51,7 @@ const handshakeSaw = await Promise.race([
 ]);
 
 const previous = (handshakeSaw as { launches?: number })?.launches ?? 0;
-await call("settings.set", { settings: { handshakeSaw, launches: previous + 1 } });
+await call("settings.set", {
+  settings: { handshakeSaw, launches: previous + 1 },
+});
 Deno.exit(0);

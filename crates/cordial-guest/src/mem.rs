@@ -40,8 +40,7 @@ impl Mapping {
         let len = (len + 0xfff) & !0xfff;
         // SAFETY: a fresh anonymous mapping aliases nothing.
         let ptr = unsafe {
-            mmap(std::ptr::null_mut(), len, PROT_READ | PROT_WRITE,
-                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0)
+            mmap(std::ptr::null_mut(), len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0)
         };
         assert!(ptr as isize != -1, "mmap of {len} bytes failed");
         Mapping { ptr: ptr.cast(), len, guard: 0 }

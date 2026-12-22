@@ -148,7 +148,10 @@ impl Watch {
 pub enum Next {
     /// Start it again. `attempt` is the number of the launch about to happen,
     /// counting the first as 1, and `of` is how many there can be in all.
-    Restart { attempt: u32, of: u32 },
+    Restart {
+        attempt: u32,
+        of: u32,
+    },
     GiveUp,
 }
 

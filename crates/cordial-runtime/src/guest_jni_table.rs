@@ -246,4 +246,3 @@ pub(crate) const JNI_VM: [Entry; 5] = [
     ("GetEnv", &[Ptr, Ptr, I32], Ret::Int(I32), Form::Plain),
     ("AttachCurrentThreadAsDaemon", &[Ptr, Ptr, Ptr], Ret::Int(I32), Form::Plain),
 ];
-

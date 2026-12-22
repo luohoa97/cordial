@@ -321,9 +321,19 @@ pub enum Refusal {
     NoSource(String),
     NotHttps(String),
     Unreachable(Unreachable),
-    TooLarge { url: String, limit: u64 },
-    HashMismatch { url: String, expected: String, actual: String },
-    Io { path: String, why: String },
+    TooLarge {
+        url: String,
+        limit: u64,
+    },
+    HashMismatch {
+        url: String,
+        expected: String,
+        actual: String,
+    },
+    Io {
+        path: String,
+        why: String,
+    },
 }
 
 impl fmt::Display for Refusal {
@@ -371,12 +381,7 @@ pub fn fetch(source: &Source, into: &Path, progress: Progress<'_>) -> Result<Pat
 /// the caller has no opinion. [`crate::install`] does: the directory has to end
 /// up holding `base.apk` and `split_config.x86_64.apk` whatever the distribution
 /// URLs look like, or nothing that goes looking for a split build will find one.
-pub fn fetch_named(
-    source: &Source,
-    into: &Path,
-    name: &str,
-    progress: Progress<'_>,
-) -> Result<PathBuf, Refusal> {
+pub fn fetch_named(source: &Source, into: &Path, name: &str, progress: Progress<'_>) -> Result<PathBuf, Refusal> {
     fetch_named_with(source, into, name, Limits::default(), progress)
 }
 
@@ -387,8 +392,7 @@ pub fn fetch_named_with(
     limits: Limits,
     progress: Progress<'_>,
 ) -> Result<PathBuf, Refusal> {
-    std::fs::create_dir_all(into)
-        .map_err(|e| Refusal::Io { path: into.display().to_string(), why: e.to_string() })?;
+    std::fs::create_dir_all(into).map_err(|e| Refusal::Io { path: into.display().to_string(), why: e.to_string() })?;
     let partial = into.join(format!("{name}.partial"));
     let final_path = into.join(name);
     match stream_to(source, &partial, limits, progress) {
@@ -415,21 +419,11 @@ pub fn fetch_named_with(
 /// the URL has nothing usable — never after anything the *server* said, because
 /// a `Content-Disposition` naming `../../.bashrc` is a filename this would
 /// otherwise be choosing on a remote host's say-so.
-pub fn fetch_with(
-    source: &Source,
-    into: &Path,
-    limits: Limits,
-    progress: Progress<'_>,
-) -> Result<PathBuf, Refusal> {
+pub fn fetch_with(source: &Source, into: &Path, limits: Limits, progress: Progress<'_>) -> Result<PathBuf, Refusal> {
     fetch_named_with(source, into, &file_name_for(&source.url), limits, progress)
 }
 
-fn stream_to(
-    source: &Source,
-    partial: &Path,
-    limits: Limits,
-    progress: Progress<'_>,
-) -> Result<(), Refusal> {
+fn stream_to(source: &Source, partial: &Path, limits: Limits, progress: Progress<'_>) -> Result<(), Refusal> {
     let mut response = agent()
         .get(&source.url)
         .call()
@@ -450,9 +444,8 @@ fn stream_to(
     let mut buf = vec![0u8; 256 * 1024];
     let mut total = 0u64;
     loop {
-        let n = body
-            .read(&mut buf)
-            .map_err(|e| Unreachable::Transport { url: source.url.clone(), why: e.to_string() })?;
+        let n =
+            body.read(&mut buf).map_err(|e| Unreachable::Transport { url: source.url.clone(), why: e.to_string() })?;
         if n == 0 {
             break;
         }
@@ -467,8 +460,7 @@ fn stream_to(
             .map_err(|e| Refusal::Io { path: partial.display().to_string(), why: e.to_string() })?;
         progress(total, declared);
     }
-    file.flush()
-        .map_err(|e| Refusal::Io { path: partial.display().to_string(), why: e.to_string() })?;
+    file.flush().map_err(|e| Refusal::Io { path: partial.display().to_string(), why: e.to_string() })?;
     drop(file);
 
     let actual = hasher.finish();
@@ -585,9 +577,7 @@ mod tests {
         let source = Source::for_test(&url, Sha256Hash::of(&body));
         let dir = scratch("good");
         let mut seen = Vec::new();
-        let path =
-            fetch_with(&source, &dir, Limits::default(), &mut |n, total| seen.push((n, total)))
-                .unwrap();
+        let path = fetch_with(&source, &dir, Limits::default(), &mut |n, total| seen.push((n, total))).unwrap();
         assert_eq!(path, dir.join("base.apk"));
         assert_eq!(std::fs::read(&path).unwrap(), body);
         assert!(!seen.is_empty(), "progress has to be reported, or the UI has nothing to show");
@@ -605,11 +595,7 @@ mod tests {
         let dir = scratch("mismatch");
         let e = fetch_with(&source, &dir, Limits::default(), &mut no_progress()).unwrap_err();
         assert!(matches!(e, Refusal::HashMismatch { .. }), "{e}");
-        assert_eq!(
-            std::fs::read_dir(&dir).unwrap().count(),
-            0,
-            "not even the partial should survive"
-        );
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "not even the partial should survive");
     }
 
     #[test]
@@ -620,8 +606,7 @@ mod tests {
         let url = serve("200 OK", vec![0u8; 64 * 1024]);
         let source = Source::for_test(&url, Sha256Hash::of(&[0u8; 64 * 1024]));
         let dir = scratch("toolarge");
-        let e = fetch_with(&source, &dir, Limits { max_bytes: 4096 }, &mut no_progress())
-            .unwrap_err();
+        let e = fetch_with(&source, &dir, Limits { max_bytes: 4096 }, &mut no_progress()).unwrap_err();
         assert!(matches!(e, Refusal::TooLarge { .. }), "{e}");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
     }
@@ -641,10 +626,7 @@ mod tests {
     #[test]
     fn nothing_but_https_is_downloaded_from() {
         let h = Sha256Hash::of(b"");
-        assert!(matches!(
-            Source::new("http://example.invalid/base.apk", h),
-            Err(Refusal::NotHttps(_))
-        ));
+        assert!(matches!(Source::new("http://example.invalid/base.apk", h), Err(Refusal::NotHttps(_))));
         assert!(matches!(Source::new("file:///etc/passwd", h), Err(Refusal::NotHttps(_))));
         assert!(Source::new("https://example.invalid/base.apk", h).is_ok());
     }
@@ -749,10 +731,7 @@ mod tests {
         // claim and the desktop path is what makes a 403 on it legible, so
         // losing either quietly is losing the measurement.
         assert!(DEPLOY_HISTORY.starts_with("https://setup.rbxcdn.com/"), "{DEPLOY_HISTORY}");
-        assert!(
-            ANDROID_DEPLOY_HISTORY.starts_with("https://setup.rbxcdn.com/"),
-            "{ANDROID_DEPLOY_HISTORY}"
-        );
+        assert!(ANDROID_DEPLOY_HISTORY.starts_with("https://setup.rbxcdn.com/"), "{ANDROID_DEPLOY_HISTORY}");
         assert_ne!(DEPLOY_HISTORY, ANDROID_DEPLOY_HISTORY);
     }
 

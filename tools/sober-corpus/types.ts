@@ -20,7 +20,12 @@ export type AuthorAssociation =
   | "NONE";
 
 /** GitHub's `IssueStateReason` enum, verified live against the GraphQL schema. */
-export type IssueStateReason = "COMPLETED" | "NOT_PLANNED" | "DUPLICATE" | "REOPENED" | null;
+export type IssueStateReason =
+  | "COMPLETED"
+  | "NOT_PLANNED"
+  | "DUPLICATE"
+  | "REOPENED"
+  | null;
 
 export const MAINTAINER_ASSOCIATIONS: ReadonlySet<AuthorAssociation> = new Set([
   "OWNER",
@@ -28,7 +33,9 @@ export const MAINTAINER_ASSOCIATIONS: ReadonlySet<AuthorAssociation> = new Set([
   "COLLABORATOR",
 ]);
 
-export function isMaintainerAssociation(association: AuthorAssociation): boolean {
+export function isMaintainerAssociation(
+  association: AuthorAssociation,
+): boolean {
   return MAINTAINER_ASSOCIATIONS.has(association);
 }
 

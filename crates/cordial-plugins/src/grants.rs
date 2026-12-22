@@ -106,8 +106,7 @@ pub fn migrate_legacy_into(profile_dir: &Path) -> Option<PathBuf> {
 /// ignored: silently dropping one would grant less than the user believes they
 /// granted, and they would have no way to tell.
 pub fn parse(text: &str) -> Result<BTreeMap<String, BTreeSet<Capability>>, String> {
-    let raw: BTreeMap<String, Vec<String>> =
-        serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let raw: BTreeMap<String, Vec<String>> = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let mut out = BTreeMap::new();
     for (plugin, names) in raw {
         let mut caps = BTreeSet::new();
@@ -147,10 +146,8 @@ pub fn load(path: &Path) -> BTreeMap<String, BTreeSet<Capability>> {
 /// and capability names in sorted order so writing the same grants twice
 /// produces the same bytes rather than a spurious diff.
 fn render(grants: &BTreeMap<String, BTreeSet<Capability>>) -> String {
-    let raw: BTreeMap<&str, Vec<&str>> = grants
-        .iter()
-        .map(|(id, caps)| (id.as_str(), caps.iter().map(|c| c.name()).collect()))
-        .collect();
+    let raw: BTreeMap<&str, Vec<&str>> =
+        grants.iter().map(|(id, caps)| (id.as_str(), caps.iter().map(|c| c.name()).collect())).collect();
     serde_json::to_string_pretty(&raw).expect("a set of capability names always serialises")
 }
 
@@ -263,17 +260,10 @@ mod tests {
         let main = root.join("main");
         std::fs::create_dir_all(&throwaway).unwrap();
         std::fs::create_dir_all(&main).unwrap();
-        std::fs::write(
-            path_in(&throwaway),
-            r#"{"sketchy-plugin":["presence.set","url.open"]}"#,
-        )
-        .unwrap();
+        std::fs::write(path_in(&throwaway), r#"{"sketchy-plugin":["presence.set","url.open"]}"#).unwrap();
 
         assert!(load(&path_in(&throwaway)).contains_key("sketchy-plugin"));
-        assert!(
-            load(&path_in(&main)).is_empty(),
-            "a grant made in another profile must not follow the plugin here"
-        );
+        assert!(load(&path_in(&main)).is_empty(), "a grant made in another profile must not follow the plugin here");
     }
 
     #[test]
@@ -306,8 +296,7 @@ mod tests {
 
         let legacy = legacy_path();
         std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
-        std::fs::write(&legacy, r#"{"flag-inspector":["flags.read","flags.write","log"]}"#)
-            .unwrap();
+        std::fs::write(&legacy, r#"{"flag-inspector":["flags.read","flags.write","log"]}"#).unwrap();
 
         assert!(migrate_legacy_into(&profile).is_none());
         let held = load(&path_in(&profile));
@@ -411,10 +400,7 @@ mod tests {
         set(&path_in(&throwaway), "sketchy-plugin", Capability::PresenceSet, true).unwrap();
 
         assert!(load(&path_in(&throwaway))["sketchy-plugin"].contains(&Capability::PresenceSet));
-        assert!(
-            load(&path_in(&main)).is_empty(),
-            "a grant written in one profile must not be readable from another"
-        );
+        assert!(load(&path_in(&main)).is_empty(), "a grant written in one profile must not be readable from another");
     }
 
     #[test]

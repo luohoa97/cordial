@@ -10,9 +10,9 @@
 //! parsing). `http` and `https` only, per the doc comment on
 //! `Capability::UrlOpen`.
 
+use std::collections::HashMap;
 use zbus::blocking::Connection;
 use zbus::zvariant::Value;
-use std::collections::HashMap;
 
 /// Check the scheme without pulling in a full URL-parsing dependency for one
 /// prefix check. Deliberately case-insensitive and deliberately strict about

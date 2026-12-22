@@ -32,8 +32,8 @@
 use cordial_protocol::msg::{self, caps, names, ClientIdent, Hello, HelloReply, Kind, RuntimeIdent};
 use cordial_protocol::settings::{Applies, Update};
 use cordial_protocol::{
-    decode_line, encode_line, negotiate, socket, Capabilities, DecodeError, Event, Frame, LineReader, Next, Protocol, Reply,
-    Request,
+    decode_line, encode_line, negotiate, socket, Capabilities, DecodeError, Event, Frame, LineReader, Next, Protocol,
+    Reply, Request,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -263,7 +263,9 @@ impl Link {
                     Ok(_) | Err(DecodeError::Limit(_)) => continue,
                     Err(e) => return Err(failed(format!("the runtime's first line was not a frame: {e}"))),
                 },
-                Ok(Next::Eof | Next::Truncated) => return Err(failed("the runtime closed without answering hello".into())),
+                Ok(Next::Eof | Next::Truncated) => {
+                    return Err(failed("the runtime closed without answering hello".into()))
+                }
                 Ok(Next::TooLong) => return Err(failed("the runtime sent a line over 64 KiB".into())),
                 Ok(Next::NotUtf8) => return Err(failed("the runtime sent a line that is not UTF-8".into())),
                 Err(e) if matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock) => {
@@ -384,7 +386,8 @@ impl Link {
 
     /// Ask for the snapshot afresh, which is what to do after a gap.
     pub fn refresh_snapshot(&self) -> Result<msg::StateSnapshot, String> {
-        let snap: msg::StateSnapshot = msg::payload(&self.call(names::STATE_GET, msg::empty())?).map_err(|e| e.to_string())?;
+        let snap: msg::StateSnapshot =
+            msg::payload(&self.call(names::STATE_GET, msg::empty())?).map_err(|e| e.to_string())?;
         *self.inner.snapshot.lock().unwrap_or_else(|e| e.into_inner()) = snap.clone();
         Ok(snap)
     }
@@ -441,7 +444,8 @@ impl Link {
     pub fn settings_set(&self, updates: &[Update]) -> Result<msg::SettingsReply, String> {
         let p = self.call(names::SETTINGS_SET, msg::SettingsSet::new(updates.to_vec()).to_payload())?;
         let reply: msg::SettingsReply = msg::payload(&p).map_err(|e| format!("settings.set reply: {e}"))?;
-        let missing: Vec<_> = updates.iter().map(|u| u.key()).filter(|k| !reply.applied.iter().any(|a| a == k)).collect();
+        let missing: Vec<_> =
+            updates.iter().map(|u| u.key()).filter(|k| !reply.applied.iter().any(|a| a == k)).collect();
         if missing.is_empty() {
             Ok(reply)
         } else {
@@ -553,9 +557,15 @@ fn event_in(inner: &Inner, ev: &Event) -> bool {
                 snap.game_presence = None;
             }
         }
-        names::SESSION_STATE => snap.session_state = ev.payload::<msg::SessionState>().ok().or(snap.session_state.take()),
-        names::ENGINE_VERSION => snap.engine_version = ev.payload::<msg::EngineVersion>().ok().or(snap.engine_version.take()),
-        names::GAME_PRESENCE => snap.game_presence = ev.payload::<msg::GamePresence>().ok().or(snap.game_presence.take()),
+        names::SESSION_STATE => {
+            snap.session_state = ev.payload::<msg::SessionState>().ok().or(snap.session_state.take())
+        }
+        names::ENGINE_VERSION => {
+            snap.engine_version = ev.payload::<msg::EngineVersion>().ok().or(snap.engine_version.take())
+        }
+        names::GAME_PRESENCE => {
+            snap.game_presence = ev.payload::<msg::GamePresence>().ok().or(snap.game_presence.take())
+        }
         names::EVENTS_DROPPED => {
             if let Ok(d) = ev.payload::<msg::EventsDropped>() {
                 inner.reported_dropped.fetch_add(d.count, Ordering::SeqCst);
@@ -619,7 +629,11 @@ mod tests {
     }
 
     /// As [`answering`], holding the connection open for `hold` afterwards.
-    fn answering_for(dir: &Path, hold: Duration, reply: impl FnOnce(u64) -> String + Send + 'static) -> std::thread::JoinHandle<()> {
+    fn answering_for(
+        dir: &Path,
+        hold: Duration,
+        reply: impl FnOnce(u64) -> String + Send + 'static,
+    ) -> std::thread::JoinHandle<()> {
         let listener: UnixListener = socket::bind(dir).unwrap();
         std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();

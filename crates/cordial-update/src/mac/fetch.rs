@@ -17,7 +17,7 @@
 //! rule for single-part uploads), which would catch a damaged transfer and
 //! nothing more, and no manifest is served for it (`-rbxManifest.txt` is 403).
 
-use super::{ARCHIVE_HOST, ClientVersion};
+use super::{ClientVersion, ARCHIVE_HOST};
 use crate::provider::Cancel;
 use crate::url_policy::{self, Allowed};
 use crate::Unreachable;
@@ -44,7 +44,12 @@ fn agent() -> ureq::Agent {
     url_policy::agent(Duration::from_secs(15), Duration::from_secs(30 * 60))
 }
 
-fn stream(url: &str, partial: &Path, cancel: &Cancel, progress: &mut dyn FnMut(u64, Option<u64>)) -> Result<(), Unreachable> {
+fn stream(
+    url: &str,
+    partial: &Path,
+    cancel: &Cancel,
+    progress: &mut dyn FnMut(u64, Option<u64>),
+) -> Result<(), Unreachable> {
     let allowed = Allowed { hosts: ARCHIVE_HOSTS.iter().map(|h| h.to_string()).collect(), subdomains: false };
     // Resume from what an earlier attempt left, if it left anything.
     let have = std::fs::metadata(partial).map(|m| m.len()).unwrap_or(0);
@@ -100,15 +105,18 @@ pub fn fetch_archive(
     cancel: &Cancel,
     progress: &mut dyn FnMut(u64, Option<u64>),
 ) -> Result<PathBuf, Unreachable> {
-    std::fs::create_dir_all(into).map_err(|e| Unreachable::Transport { url: into.display().to_string(), why: e.to_string() })?;
+    std::fs::create_dir_all(into)
+        .map_err(|e| Unreachable::Transport { url: into.display().to_string(), why: e.to_string() })?;
     let final_path = into.join(format!("{}.zip", version.upload));
     let partial = into.join(format!("{}.zip.partial", version.upload));
     let mut last = None;
     for url in archive_urls(version) {
         match stream(&url, &partial, cancel, progress) {
             Ok(()) => {
-                std::fs::rename(&partial, &final_path)
-                    .map_err(|e| Unreachable::Transport { url: final_path.display().to_string(), why: e.to_string() })?;
+                std::fs::rename(&partial, &final_path).map_err(|e| Unreachable::Transport {
+                    url: final_path.display().to_string(),
+                    why: e.to_string(),
+                })?;
                 return Ok(final_path);
             }
             // A cancel or a dropped connection keeps what arrived, so the next

@@ -76,32 +76,19 @@ impl Places {
     pub fn of_this_machine() -> Self {
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let dirs = |var: &str, default: &str| -> Vec<PathBuf> {
-            let v = std::env::var(var)
-                .ok()
-                .filter(|v| !v.is_empty())
-                .unwrap_or_else(|| default.to_string());
-            v.split(':')
-                .filter(|s| !s.is_empty())
-                .map(PathBuf::from)
-                .collect()
+            let v = std::env::var(var).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| default.to_string());
+            v.split(':').filter(|s| !s.is_empty()).map(PathBuf::from).collect()
         };
         let under_home = |var: &str, rel: &str| {
-            std::env::var_os(var)
-                .map(PathBuf::from)
-                .or_else(|| home.as_ref().map(|h| h.join(rel)))
+            std::env::var_os(var).map(PathBuf::from).or_else(|| home.as_ref().map(|h| h.join(rel)))
         };
         Places {
             config_home: under_home("XDG_CONFIG_HOME", ".config"),
             config_dirs: dirs("XDG_CONFIG_DIRS", "/etc/xdg"),
             data_home: under_home("XDG_DATA_HOME", ".local/share"),
             data_dirs: dirs("XDG_DATA_DIRS", "/usr/local/share:/usr/share"),
-            wivrn_flatpak: wivrn_flatpak_location().or_else(|| {
-                flatpak_install_on_disk(
-                    home.as_deref(),
-                    Path::new("/var/lib/flatpak"),
-                    WIVRN_FLATPAK,
-                )
-            }),
+            wivrn_flatpak: wivrn_flatpak_location()
+                .or_else(|| flatpak_install_on_disk(home.as_deref(), Path::new("/var/lib/flatpak"), WIVRN_FLATPAK)),
             sandboxed: Path::new("/.flatpak-info").exists(),
             runtime_dir: std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from),
             home,
@@ -114,19 +101,14 @@ impl Places {
 /// change is not worth catching an install made while it was open.
 fn wivrn_flatpak_location() -> Option<PathBuf> {
     static ASKED: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
-    ASKED
-        .get_or_init(|| flatpak_location(WIVRN_FLATPAK))
-        .clone()
+    ASKED.get_or_init(|| flatpak_location(WIVRN_FLATPAK)).clone()
 }
 
 /// `flatpak info --show-location <app>`, or `None` if Flatpak or the app is
 /// absent. Asked rather than guessed, because a user installation and a
 /// system one live in different trees.
 pub fn flatpak_location(app: &str) -> Option<PathBuf> {
-    let out = Command::new("flatpak")
-        .args(["info", "--show-location", app])
-        .output()
-        .ok()?;
+    let out = Command::new("flatpak").args(["info", "--show-location", app]).output().ok()?;
     if !out.status.success() {
         return None;
     }
@@ -165,11 +147,7 @@ pub fn system_active(places: &Places) -> Option<Runtime> {
         .into_iter()
         .map(|d| d.join("openxr/1/active_runtime.json"))
         .find(|p| p.is_file())
-        .map(|manifest| Runtime {
-            id: SYSTEM.into(),
-            name: manifest_name(&manifest),
-            manifest,
-        })
+        .map(|manifest| Runtime { id: SYSTEM.into(), name: manifest_name(&manifest), manifest })
 }
 
 /// The setting's value for "whatever the system's active runtime is".
@@ -181,18 +159,11 @@ pub fn detect(places: &Places) -> Vec<Runtime> {
     let mut found: Vec<Runtime> = Vec::new();
     let mut push = |id: String, manifest: PathBuf| {
         if manifest.is_file() && !found.iter().any(|r| r.manifest == manifest) {
-            found.push(Runtime {
-                id,
-                name: manifest_name(&manifest),
-                manifest,
-            });
+            found.push(Runtime { id, name: manifest_name(&manifest), manifest });
         }
     };
     if let Some(location) = &places.wivrn_flatpak {
-        push(
-            WIVRN_FLATPAK.into(),
-            location.join("files/share/openxr/1/openxr_wivrn.json"),
-        );
+        push(WIVRN_FLATPAK.into(), location.join("files/share/openxr/1/openxr_wivrn.json"));
     }
     if let Some(home) = &places.home {
         for steam in [".local/share/Steam", ".steam/steam"] {
@@ -217,11 +188,7 @@ pub fn detect(places: &Places) -> Vec<Runtime> {
             .collect();
         manifests.sort();
         for m in manifests {
-            let id = m
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("runtime")
-                .to_string();
+            let id = m.file_stem().and_then(|s| s.to_str()).unwrap_or("runtime").to_string();
             push(id, m);
         }
     }
@@ -239,16 +206,8 @@ fn read_manifest(path: &Path) -> Option<serde_json::Value> {
 /// The manifest's own `runtime.name`, or its file name when it has none.
 pub fn manifest_name(path: &Path) -> String {
     read_manifest(path)
-        .and_then(|v| {
-            v.pointer("/runtime/name")
-                .and_then(|n| n.as_str())
-                .map(str::to_string)
-        })
-        .unwrap_or_else(|| {
-            path.file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default()
-        })
+        .and_then(|v| v.pointer("/runtime/name").and_then(|n| n.as_str()).map(str::to_string))
+        .unwrap_or_else(|| path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
 }
 
 /// The library a manifest names, resolved as the loader resolves it: an
@@ -289,15 +248,10 @@ pub fn resolve(setting: Option<&str>, places: &Places) -> Chosen {
                     Chosen::Manifest(r)
                 }
             }
-            Some(lib) => Chosen::Missing(format!(
-                "The OpenXR runtime {} names {}, which does not exist.",
-                r.name,
-                lib.display()
-            )),
-            None => Chosen::Missing(format!(
-                "{} is not an OpenXR runtime manifest.",
-                r.manifest.display()
-            )),
+            Some(lib) => {
+                Chosen::Missing(format!("The OpenXR runtime {} names {}, which does not exist.", r.name, lib.display()))
+            }
+            None => Chosen::Missing(format!("{} is not an OpenXR runtime manifest.", r.manifest.display())),
         }
     };
     match setting {
@@ -348,9 +302,7 @@ fn process_running_in(proc_root: &Path, name: &str) -> bool {
         return false;
     };
     entries.flatten().any(|e| {
-        e.file_name()
-            .to_str()
-            .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
+        e.file_name().to_str().is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
             && std::fs::read_to_string(e.path().join("comm")).is_ok_and(|c| c.trim_end() == name)
     })
 }
@@ -358,9 +310,7 @@ fn process_running_in(proc_root: &Path, name: &str) -> bool {
 /// Whether a resolved runtime is WiVRn, whose server has to be running before
 /// a session can start.
 pub fn is_wivrn(r: &Runtime) -> bool {
-    r.name.eq_ignore_ascii_case("wivrn")
-        || r.id == WIVRN_FLATPAK
-        || r.manifest.ends_with("openxr_wivrn.json")
+    r.name.eq_ignore_ascii_case("wivrn") || r.id == WIVRN_FLATPAK || r.manifest.ends_with("openxr_wivrn.json")
 }
 
 /// How to start WiVRn's server without it taking over the machine's active
@@ -378,8 +328,7 @@ pub fn wivrn_start_command(places: &Places) -> String {
 
 /// What Settings → VR's Play in VR row says when no Quest build has been imported, which is the
 /// first thing missing on every machine that has never been set up for VR.
-pub const NO_QUEST_BUILD: &str =
-    "Import the Quest build of Roblox from your headset in Settings → VR.";
+pub const NO_QUEST_BUILD: &str = "Import the Quest build of Roblox from your headset in Settings → VR.";
 
 /// Everything Play in VR needs, gathered once.
 #[derive(Debug, Clone)]
@@ -396,18 +345,13 @@ impl Readiness {
     pub fn gather(setting: Option<&str>) -> Self {
         let places = Places::of_this_machine();
         let (sandboxed, runtime_dir) = (places.sandboxed, places.runtime_dir.clone());
-        Self::gather_in(
-            setting,
-            &places,
-            cordial_update::quest::current(),
-            move || {
-                if sandboxed {
-                    wivrn_socket_present(runtime_dir.as_deref())
-                } else {
-                    wivrn_server_running()
-                }
-            },
-        )
+        Self::gather_in(setting, &places, cordial_update::quest::current(), move || {
+            if sandboxed {
+                wivrn_socket_present(runtime_dir.as_deref())
+            } else {
+                wivrn_server_running()
+            }
+        })
     }
 
     pub fn gather_in(
@@ -421,12 +365,7 @@ impl Readiness {
             Chosen::Manifest(r) | Chosen::System(r) if is_wivrn(r) => Some(wivrn_running()),
             _ => None,
         };
-        Readiness {
-            quest_build,
-            runtime,
-            wivrn_server,
-            sandboxed: places.sandboxed,
-        }
+        Readiness { quest_build, runtime, wivrn_server, sandboxed: places.sandboxed }
     }
 
     /// What stops a launch, one sentence each, in the order to fix them.
@@ -439,9 +378,7 @@ impl Readiness {
             out.push(why.clone());
         }
         if self.wivrn_server == Some(false) {
-            out.push(
-                "The WiVRn server is not running. Start WiVRn and connect your headset.".into(),
-            );
+            out.push("The WiVRn server is not running. Start WiVRn and connect your headset.".into());
         }
         out
     }
@@ -503,10 +440,7 @@ mod tests {
     use super::*;
 
     fn scratch(tag: &str) -> PathBuf {
-        let p = std::env::temp_dir().join(format!(
-            "cordial-shell-vr-test-{tag}-{}",
-            std::process::id()
-        ));
+        let p = std::env::temp_dir().join(format!("cordial-shell-vr-test-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();
         p
@@ -545,19 +479,14 @@ mod tests {
         let p = places(&root);
         // The real manifest lives under /usr/share, like a distro-packaged
         // runtime, and names its library with a relative path.
-        manifest(
-            &root.join("usr/share/openxr/1/openxr_wivrn.json"),
-            "WiVRn",
-            "../../../lib/wivrn/libopenxr_wivrn.so",
-        );
+        manifest(&root.join("usr/share/openxr/1/openxr_wivrn.json"), "WiVRn", "../../../lib/wivrn/libopenxr_wivrn.so");
         library(&root.join("usr/lib/wivrn/libopenxr_wivrn.so"));
         // The user's active runtime is a symlink to that manifest, which is how
         // WiVRn and others register themselves in ~/.config/openxr/1.
         let link = root.join("home/.config/openxr/1/active_runtime.json");
         std::fs::create_dir_all(link.parent().unwrap()).unwrap();
         #[cfg(unix)]
-        std::os::unix::fs::symlink(root.join("usr/share/openxr/1/openxr_wivrn.json"), &link)
-            .unwrap();
+        std::os::unix::fs::symlink(root.join("usr/share/openxr/1/openxr_wivrn.json"), &link).unwrap();
 
         match resolve(None, &p) {
             Chosen::System(r) => {
@@ -605,22 +534,10 @@ mod tests {
         );
         library(&flatpak.join("files/lib/wivrn/libopenxr_wivrn.so"));
         p.wivrn_flatpak = Some(flatpak.clone());
-        manifest(
-            &root.join("home/.local/share/Steam").join(STEAMVR_MANIFEST),
-            "SteamVR",
-            "/nonexistent/vrclient.so",
-        );
-        manifest(
-            &root.join("usr/share/openxr/1/openxr_monado.json"),
-            "Monado",
-            "/x/libopenxr_monado.so",
-        );
+        manifest(&root.join("home/.local/share/Steam").join(STEAMVR_MANIFEST), "SteamVR", "/nonexistent/vrclient.so");
+        manifest(&root.join("usr/share/openxr/1/openxr_monado.json"), "Monado", "/x/libopenxr_monado.so");
         // Not a runtime manifest: an API layer's. Must not be offered.
-        std::fs::write(
-            root.join("usr/share/openxr/1/layer.json"),
-            r#"{"api_layer":{}}"#,
-        )
-        .unwrap();
+        std::fs::write(root.join("usr/share/openxr/1/layer.json"), r#"{"api_layer":{}}"#).unwrap();
 
         let ids: Vec<_> = detect(&p).into_iter().map(|r| r.id).collect();
         assert_eq!(ids, [WIVRN_FLATPAK, "steamvr", "openxr_monado"]);
@@ -631,9 +548,7 @@ mod tests {
             other => panic!("{other:?}"),
         }
         // A runtime whose library is gone is reported, not offered as ready.
-        assert!(
-            matches!(resolve(Some("steamvr"), &p), Chosen::Missing(m) if m.contains("does not exist"))
-        );
+        assert!(matches!(resolve(Some("steamvr"), &p), Chosen::Missing(m) if m.contains("does not exist")));
         assert!(matches!(resolve(Some("gone"), &p), Chosen::Missing(_)));
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -695,15 +610,8 @@ mod tests {
         assert!(stopped.missing()[0].contains("WiVRn server"));
         let up = Readiness::gather_in(Some(WIVRN_FLATPAK), &p, Some(entry), || true);
         assert!(up.ready());
-        assert!(up
-            .manifest_for_launch()
-            .unwrap()
-            .ends_with("openxr_wivrn.json"));
-        assert!(
-            up.summary().contains("WiVRn server running"),
-            "{}",
-            up.summary()
-        );
+        assert!(up.manifest_for_launch().unwrap().ends_with("openxr_wivrn.json"));
+        assert!(up.summary().contains("WiVRn server running"), "{}", up.summary());
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -760,57 +668,37 @@ mod tests {
         let root = scratch("fpdisk");
         let home = root.join("home");
         let system = root.join("var/lib/flatpak");
-        assert_eq!(
-            flatpak_install_on_disk(Some(&home), &system, WIVRN_FLATPAK),
-            None
-        );
-        let sys = system
-            .join("app")
-            .join(WIVRN_FLATPAK)
-            .join("current/active");
+        assert_eq!(flatpak_install_on_disk(Some(&home), &system, WIVRN_FLATPAK), None);
+        let sys = system.join("app").join(WIVRN_FLATPAK).join("current/active");
         std::fs::create_dir_all(sys.join("files")).unwrap();
-        assert_eq!(
-            flatpak_install_on_disk(Some(&home), &system, WIVRN_FLATPAK),
-            Some(sys)
-        );
-        let user = home
-            .join(".local/share/flatpak/app")
-            .join(WIVRN_FLATPAK)
-            .join("current/active");
+        assert_eq!(flatpak_install_on_disk(Some(&home), &system, WIVRN_FLATPAK), Some(sys));
+        let user = home.join(".local/share/flatpak/app").join(WIVRN_FLATPAK).join("current/active");
         std::fs::create_dir_all(user.join("files")).unwrap();
-        assert_eq!(
-            flatpak_install_on_disk(Some(&home), &system, WIVRN_FLATPAK),
-            Some(user)
-        );
+        assert_eq!(flatpak_install_on_disk(Some(&home), &system, WIVRN_FLATPAK), Some(user));
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn a_process_is_found_by_its_comm_and_nothing_else() {
         let root = scratch("proc");
-        for (pid, comm) in [
-            ("12", "bash\n"),
-            ("40", "wivrn-server\n"),
-            ("self", "wivrn-server\n"),
-        ] {
+        for (pid, comm) in [("12", "bash\n"), ("40", "wivrn-server\n"), ("self", "wivrn-server\n")] {
             std::fs::create_dir_all(root.join(pid)).unwrap();
             std::fs::write(root.join(pid).join("comm"), comm).unwrap();
         }
         assert!(process_running_in(&root, "wivrn-server"));
         std::fs::remove_dir_all(root.join("40")).unwrap();
-        assert!(
-            !process_running_in(&root, "wivrn-server"),
-            "a non-numeric entry is not a process"
-        );
+        assert!(!process_running_in(&root, "wivrn-server"), "a non-numeric entry is not a process");
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn only_a_vr_run_gets_the_update_hint() {
-        assert!(crash_hint("/x/cordial-run --lib-dir /b --apk /b/base.apk --host-libc --guest-arm64 --app-bridge --run 0").is_some());
         assert!(crash_hint(
-            "/x/cordial-run --lib-dir /b --apk /b/base.apk --host-libc --game-activity --run 0"
+            "/x/cordial-run --lib-dir /b --apk /b/base.apk --host-libc --guest-arm64 --app-bridge --run 0"
         )
-        .is_none());
+        .is_some());
+        assert!(
+            crash_hint("/x/cordial-run --lib-dir /b --apk /b/base.apk --host-libc --game-activity --run 0").is_none()
+        );
     }
 }

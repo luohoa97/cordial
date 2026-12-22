@@ -171,16 +171,9 @@ mod tests {
         // Order matters more than it looks: `--profile` latches the active
         // profile directory on first use, and an argument list quietly
         // reordered here would be a session written to the wrong place.
-        let out = nested_argv(&argv(&[
-            "cordial-run",
-            "--headless",
-            "--profile",
-            "agent",
-            "--run",
-            "30",
-            "--game-activity",
-        ]))
-        .expect("the flag was present");
+        let out =
+            nested_argv(&argv(&["cordial-run", "--headless", "--profile", "agent", "--run", "30", "--game-activity"]))
+                .expect("the flag was present");
         let tail: Vec<_> = out.iter().skip(3).map(|s| s.to_string_lossy().into_owned()).collect();
         assert_eq!(tail, ["--profile", "agent", "--run", "30", "--game-activity"]);
         assert_eq!(out[0], OsString::from(COMPOSITOR));

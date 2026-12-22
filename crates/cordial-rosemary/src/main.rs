@@ -2,9 +2,12 @@
 //! process playing Roblox's macOS client. See the library for what is and is
 //! not implemented.
 
-use cordial_rosemary::{acceptable_join_url, appimage_environment, find_rosemary, launch_target, managed_appimage, managed_root, run_arguments, run_environment, sweep, Rosemary, ROSEMARY_ENV};
-use std::path::PathBuf;
+use cordial_rosemary::{
+    acceptable_join_url, appimage_environment, find_rosemary, launch_target, managed_appimage, managed_root,
+    run_arguments, run_environment, sweep, Rosemary, ROSEMARY_ENV,
+};
 use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,7 +26,8 @@ fn main() {
     let mut join_url: Option<String> = None;
     let mut args = std::env::args_os().skip(1);
     while let Some(a) = args.next() {
-        let mut value = |name: &str| args.next().map(PathBuf::from).unwrap_or_else(|| fail(2, &format!("{name} needs a value")));
+        let mut value =
+            |name: &str| args.next().map(PathBuf::from).unwrap_or_else(|| fail(2, &format!("{name} needs a value")));
         match a.to_str() {
             Some("--app") => app = Some(value("--app")),
             Some("--prefix") => prefix = Some(value("--prefix")),
@@ -49,7 +53,8 @@ fn main() {
     };
     let explicit = std::env::var_os(ROSEMARY_ENV).map(PathBuf::from);
     let managed = managed_appimage(&managed_root());
-    let Some(rosemary) = find_rosemary(explicit.as_deref(), managed.as_deref(), std::env::var_os("PATH").as_ref()) else {
+    let Some(rosemary) = find_rosemary(explicit.as_deref(), managed.as_deref(), std::env::var_os("PATH").as_ref())
+    else {
         fail(
             3,
             &format!("rosemary was not found: Cordial downloads it when you choose Cordial (rosemary) and press Play, or set {ROSEMARY_ENV} (ADR-068)"),
@@ -163,7 +168,12 @@ fn main() {
 /// Copy `source` line by line to this process's stdout or stderr, and publish
 /// what the lines amount to. A line that is not valid UTF-8 is copied lossily
 /// and not parsed.
-fn tee(source: impl std::io::Read + Send + 'static, to_stderr: bool, server: Arc<cordial_runtime_core::Server>, parser: Arc<std::sync::Mutex<cordial_rosemary::events::LineParser>>) -> std::thread::JoinHandle<()> {
+fn tee(
+    source: impl std::io::Read + Send + 'static,
+    to_stderr: bool,
+    server: Arc<cordial_runtime_core::Server>,
+    parser: Arc<std::sync::Mutex<cordial_rosemary::events::LineParser>>,
+) -> std::thread::JoinHandle<()> {
     use cordial_rosemary::events::Observed;
     std::thread::spawn(move || {
         let mut reader = BufReader::new(source);
@@ -175,7 +185,8 @@ fn tee(source: impl std::io::Read + Send + 'static, to_stderr: bool, server: Arc
             } else {
                 let _ = std::io::stdout().write_all(line.as_bytes());
             }
-            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+            let now =
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
             let seen = parser.lock().ok().and_then(|mut p| p.feed(line.trim_end(), now));
             match seen {
                 Some(Observed::Joined(joined, session)) => server.publish_game_joined(joined, session),
@@ -183,8 +194,13 @@ fn tee(source: impl std::io::Read + Send + 'static, to_stderr: bool, server: Arc
                 // The shared autostart plumbing starts Cordial, not Rosemary,
                 // so the user's settings and plugins apply at the next login.
                 Some(Observed::LoginItem(enabled)) => match cordial_autostart::set(enabled) {
-                    Ok(done) => eprintln!("cordial-rosemary: launch on login {}: {done}", if enabled { "on" } else { "off" }),
-                    Err(why) => eprintln!("cordial-rosemary: launch on login could not be turned {}: {why}", if enabled { "on" } else { "off" }),
+                    Ok(done) => {
+                        eprintln!("cordial-rosemary: launch on login {}: {done}", if enabled { "on" } else { "off" })
+                    }
+                    Err(why) => eprintln!(
+                        "cordial-rosemary: launch on login could not be turned {}: {why}",
+                        if enabled { "on" } else { "off" }
+                    ),
                 },
                 None => {}
             }
@@ -223,7 +239,8 @@ fn serve_devctl(path: &std::path::Path, pid: u32) {
             .and_then(|dir| {
                 use std::os::fd::AsRawFd;
                 let name = path.file_name().unwrap_or_default();
-                let listener = UnixListener::bind(PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd())).join(name));
+                let listener =
+                    UnixListener::bind(PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd())).join(name));
                 drop(dir);
                 listener
             })
@@ -243,7 +260,9 @@ fn serve_devctl(path: &std::path::Path, pid: u32) {
             let verb = line.split_whitespace().next().unwrap_or("");
             let reply = match verb {
                 "info" => format!("ok pid={pid} runtime=rosemary state=running\n"),
-                other => format!("err {other:?} is not available in Cordial (rosemary): it has no Cordial frame or input path\n"),
+                other => format!(
+                    "err {other:?} is not available in Cordial (rosemary): it has no Cordial frame or input path\n"
+                ),
             };
             let mut out = &stream;
             let _ = out.write_all(reply.as_bytes());

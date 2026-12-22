@@ -101,7 +101,10 @@ impl Default for Limits {
 /// Why an archive was refused. Each of these is a name, not a skipped entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
-    NotAZip { path: String, why: String },
+    NotAZip {
+        path: String,
+        why: String,
+    },
     AbsolutePath(String),
     ParentTraversal(String),
     EscapesRoot(String),
@@ -110,13 +113,30 @@ pub enum Refusal {
     DeviceNode(String),
     Fifo(String),
     Socket(String),
-    UnsupportedEntry { path: String, mode: u32 },
-    SetuidBit { path: String, mode: u32 },
-    TooManyEntries { limit: usize },
-    TooLarge { limit: u64 },
+    UnsupportedEntry {
+        path: String,
+        mode: u32,
+    },
+    SetuidBit {
+        path: String,
+        mode: u32,
+    },
+    TooManyEntries {
+        limit: usize,
+    },
+    TooLarge {
+        limit: u64,
+    },
     /// The archive is well-formed and does not hold what was wanted.
-    NoSuchEntry { path: String, wanted: String, entries: usize },
-    Io { path: String, why: String },
+    NoSuchEntry {
+        path: String,
+        wanted: String,
+        entries: usize,
+    },
+    Io {
+        path: String,
+        why: String,
+    },
 }
 
 impl fmt::Display for Refusal {
@@ -165,11 +185,10 @@ pub struct Summary {
 /// it is extracted, and every rule below is then reachable from a test with a
 /// handmade zip and no network.
 pub fn inspect(path: &Path, limits: Limits) -> Result<Summary, Refusal> {
-    let file = std::fs::File::open(path)
-        .map_err(|e| Refusal::Io { path: path.display().to_string(), why: e.to_string() })?;
-    let mut archive = zip::ZipArchive::new(std::io::BufReader::new(file)).map_err(|e| {
-        Refusal::NotAZip { path: path.display().to_string(), why: e.to_string() }
-    })?;
+    let file =
+        std::fs::File::open(path).map_err(|e| Refusal::Io { path: path.display().to_string(), why: e.to_string() })?;
+    let mut archive = zip::ZipArchive::new(std::io::BufReader::new(file))
+        .map_err(|e| Refusal::NotAZip { path: path.display().to_string(), why: e.to_string() })?;
 
     if archive.len() > limits.max_entries {
         return Err(Refusal::TooManyEntries { limit: limits.max_entries });
@@ -177,10 +196,9 @@ pub fn inspect(path: &Path, limits: Limits) -> Result<Summary, Refusal> {
 
     let mut declared = 0u64;
     for i in 0..archive.len() {
-        let entry = archive.by_index(i).map_err(|e| Refusal::NotAZip {
-            path: path.display().to_string(),
-            why: format!("entry {i}: {e}"),
-        })?;
+        let entry = archive
+            .by_index(i)
+            .map_err(|e| Refusal::NotAZip { path: path.display().to_string(), why: format!("entry {i}: {e}") })?;
         let name = entry.name().to_string();
         check_path(&name)?;
         check_mode(&name, entry.unix_mode())?;
@@ -209,11 +227,10 @@ pub fn holds(apk: &Path, wanted: &str) -> Result<bool, Refusal> {
 
 pub fn holds_with(apk: &Path, wanted: &str, limits: Limits) -> Result<bool, Refusal> {
     inspect(apk, limits)?;
-    let file = std::fs::File::open(apk)
-        .map_err(|e| Refusal::Io { path: apk.display().to_string(), why: e.to_string() })?;
-    let mut archive = zip::ZipArchive::new(std::io::BufReader::new(file)).map_err(|e| {
-        Refusal::NotAZip { path: apk.display().to_string(), why: e.to_string() }
-    })?;
+    let file =
+        std::fs::File::open(apk).map_err(|e| Refusal::Io { path: apk.display().to_string(), why: e.to_string() })?;
+    let mut archive = zip::ZipArchive::new(std::io::BufReader::new(file))
+        .map_err(|e| Refusal::NotAZip { path: apk.display().to_string(), why: e.to_string() })?;
     let held = archive.by_name(wanted).is_ok();
     Ok(held)
 }
@@ -232,19 +249,13 @@ pub fn extract(apk: &Path, wanted: &str, into: &Path) -> Result<PathBuf, Refusal
     extract_with(apk, wanted, into, Limits::default())
 }
 
-pub fn extract_with(
-    apk: &Path,
-    wanted: &str,
-    into: &Path,
-    limits: Limits,
-) -> Result<PathBuf, Refusal> {
+pub fn extract_with(apk: &Path, wanted: &str, into: &Path, limits: Limits) -> Result<PathBuf, Refusal> {
     let summary = inspect(apk, limits)?;
 
-    let file = std::fs::File::open(apk)
-        .map_err(|e| Refusal::Io { path: apk.display().to_string(), why: e.to_string() })?;
-    let mut archive = zip::ZipArchive::new(std::io::BufReader::new(file)).map_err(|e| {
-        Refusal::NotAZip { path: apk.display().to_string(), why: e.to_string() }
-    })?;
+    let file =
+        std::fs::File::open(apk).map_err(|e| Refusal::Io { path: apk.display().to_string(), why: e.to_string() })?;
+    let mut archive = zip::ZipArchive::new(std::io::BufReader::new(file))
+        .map_err(|e| Refusal::NotAZip { path: apk.display().to_string(), why: e.to_string() })?;
     let mut entry = archive.by_name(wanted).map_err(|_| Refusal::NoSuchEntry {
         path: apk.display().to_string(),
         wanted: wanted.to_string(),
@@ -258,13 +269,8 @@ pub fn extract_with(
     check_path(entry.name())?;
     check_mode(entry.name(), entry.unix_mode())?;
 
-    let leaf = Path::new(wanted)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or(Refusal::EmptyPath)?
-        .to_string();
-    std::fs::create_dir_all(into)
-        .map_err(|e| Refusal::Io { path: into.display().to_string(), why: e.to_string() })?;
+    let leaf = Path::new(wanted).file_name().and_then(|n| n.to_str()).ok_or(Refusal::EmptyPath)?.to_string();
+    std::fs::create_dir_all(into).map_err(|e| Refusal::Io { path: into.display().to_string(), why: e.to_string() })?;
     let partial = into.join(format!("{leaf}.partial"));
     let target = into.join(&leaf);
 
@@ -314,9 +320,7 @@ fn check_path(name: &str) -> Result<(), Refusal> {
             Component::Normal(part) => out.push(part),
             Component::CurDir => {}
             Component::ParentDir => return Err(Refusal::ParentTraversal(name.to_string())),
-            Component::RootDir | Component::Prefix(_) => {
-                return Err(Refusal::AbsolutePath(name.to_string()))
-            }
+            Component::RootDir | Component::Prefix(_) => return Err(Refusal::AbsolutePath(name.to_string())),
         }
     }
     if out.as_os_str().is_empty() {
@@ -396,9 +400,8 @@ fn copy_capped(from: &mut impl Read, to: &mut impl Write, budget: u64) -> Result
     let mut buf = vec![0u8; 256 * 1024];
     let mut total = 0u64;
     loop {
-        let n = from
-            .read(&mut buf)
-            .map_err(|e| Refusal::Io { path: "the archive entry".into(), why: e.to_string() })?;
+        let n =
+            from.read(&mut buf).map_err(|e| Refusal::Io { path: "the archive entry".into(), why: e.to_string() })?;
         if n == 0 {
             return Ok(total);
         }
@@ -406,8 +409,7 @@ fn copy_capped(from: &mut impl Read, to: &mut impl Write, budget: u64) -> Result
         if total > budget {
             return Err(Refusal::TooLarge { limit: budget });
         }
-        to.write_all(&buf[..n])
-            .map_err(|e| Refusal::Io { path: "the extracted file".into(), why: e.to_string() })?;
+        to.write_all(&buf[..n]).map_err(|e| Refusal::Io { path: "the extracted file".into(), why: e.to_string() })?;
     }
 }
 
@@ -427,11 +429,9 @@ mod tests {
     /// An ordinary, honest APK-shaped archive.
     fn good_apk() -> Vec<u8> {
         build(|w| {
-            w.start_file("AndroidManifest.xml", SimpleFileOptions::default().unix_permissions(0o644))
-                .unwrap();
+            w.start_file("AndroidManifest.xml", SimpleFileOptions::default().unix_permissions(0o644)).unwrap();
             w.write_all(b"not really a manifest").unwrap();
-            w.start_file(LIBRARY_IN_APK, SimpleFileOptions::default().unix_permissions(0o644))
-                .unwrap();
+            w.start_file(LIBRARY_IN_APK, SimpleFileOptions::default().unix_permissions(0o644)).unwrap();
             w.write_all(b"\x7fELF pretend this is the engine").unwrap();
         })
     }
@@ -457,10 +457,8 @@ mod tests {
     /// attributes field, and a Unix producer puts the mode in its high half.
     fn set_first_mode(zip: &mut [u8], mode: u32) {
         const CENTRAL: [u8; 4] = [0x50, 0x4b, 0x01, 0x02];
-        let at = zip
-            .windows(CENTRAL.len())
-            .position(|w| w == CENTRAL)
-            .expect("the fixture has no central directory record");
+        let at =
+            zip.windows(CENTRAL.len()).position(|w| w == CENTRAL).expect("the fixture has no central directory record");
         zip[at + 38..at + 42].copy_from_slice(&(mode << 16).to_le_bytes());
     }
 
@@ -511,14 +509,10 @@ mod tests {
         let apk = written(
             "symlink",
             &build(|w| {
-                w.add_symlink("lib/x86_64/libroblox.so", "AndroidManifest.xml", SimpleFileOptions::default())
-                    .unwrap();
+                w.add_symlink("lib/x86_64/libroblox.so", "AndroidManifest.xml", SimpleFileOptions::default()).unwrap();
             }),
         );
-        assert!(matches!(
-            inspect(&apk, Limits::default()),
-            Err(Refusal::Symlink(_))
-        ));
+        assert!(matches!(inspect(&apk, Limits::default()), Err(Refusal::Symlink(_))));
     }
 
     #[test]
@@ -576,10 +570,7 @@ mod tests {
         // setuid is saying something about itself worth stopping for.
         for bits in [0o4755u32, 0o2755] {
             let apk = written("setuid", &archive_with_mode("helper", S_IFREG | bits));
-            assert!(
-                matches!(inspect(&apk, Limits::default()), Err(Refusal::SetuidBit { .. })),
-                "{bits:o}"
-            );
+            assert!(matches!(inspect(&apk, Limits::default()), Err(Refusal::SetuidBit { .. })), "{bits:o}");
         }
     }
 
@@ -660,11 +651,9 @@ mod tests {
         let apk = written(
             "mixed",
             &build(|w| {
-                w.start_file(LIBRARY_IN_APK, SimpleFileOptions::default().unix_permissions(0o644))
-                    .unwrap();
+                w.start_file(LIBRARY_IN_APK, SimpleFileOptions::default().unix_permissions(0o644)).unwrap();
                 w.write_all(b"\x7fELF").unwrap();
-                w.add_symlink("shortcut", "AndroidManifest.xml", SimpleFileOptions::default())
-                    .unwrap();
+                w.add_symlink("shortcut", "AndroidManifest.xml", SimpleFileOptions::default()).unwrap();
             }),
         );
         let into = apk.parent().unwrap().join("out");

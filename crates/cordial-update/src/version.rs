@@ -168,15 +168,11 @@ pub fn check_binary_type(binary_type: &str) -> Result<ClientVersion, Unreachable
 /// the table above without a network, which is the only way this parser stays
 /// pinned to something observed rather than to something remembered.
 pub fn parse(body: &str) -> Result<ClientVersion, String> {
-    let value: serde_json::Value =
-        serde_json::from_str(body).map_err(|e| format!("not JSON: {e}"))?;
+    let value: serde_json::Value = serde_json::from_str(body).map_err(|e| format!("not JSON: {e}"))?;
     // Roblox's error bodies are also valid JSON with a 200-shaped content type,
     // so an absent `version` is named as such rather than reported as a parse
     // failure.
-    let version = value
-        .get("version")
-        .and_then(|v| v.as_str())
-        .ok_or("no \"version\" string in the reply")?;
+    let version = value.get("version").and_then(|v| v.as_str()).ok_or("no \"version\" string in the reply")?;
     let upload = value
         .get("clientVersionUpload")
         .and_then(|v| v.as_str())
@@ -208,9 +204,9 @@ mod tests {
     use super::*;
 
     /// Copied from the wire on 2026-08-02, byte for byte.
-    const WINDOWS_PLAYER: &str = r#"{"version":"0.732.23.7321040","clientVersionUpload":"version-145f189a6a974303","bootstrapperVersion":""}"#;
-    const ANDROID_APP_500: &str =
-        r#"{"errors":[{"code":3,"message":"Error while fetching version information."}]}"#;
+    const WINDOWS_PLAYER: &str =
+        r#"{"version":"0.732.23.7321040","clientVersionUpload":"version-145f189a6a974303","bootstrapperVersion":""}"#;
+    const ANDROID_APP_500: &str = r#"{"errors":[{"code":3,"message":"Error while fetching version information."}]}"#;
 
     #[test]
     fn the_success_shape_is_the_one_that_was_observed() {
@@ -240,11 +236,7 @@ mod tests {
         // ADR-015 requires this in as many words. The assertion is on the
         // rendered message rather than the variant, because the message is what
         // reaches whoever has to fix the endpoint.
-        let e = Unreachable::Status {
-            url: format!("{ENDPOINT}{ANDROID}"),
-            status: 500,
-            body: ANDROID_APP_500.into(),
-        };
+        let e = Unreachable::Status { url: format!("{ENDPOINT}{ANDROID}"), status: 500, body: ANDROID_APP_500.into() };
         let shown = e.to_string();
         assert!(shown.contains("clientsettingscdn.roblox.com"), "{shown}");
         assert!(shown.contains("AndroidApp"), "{shown}");

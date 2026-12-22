@@ -183,10 +183,7 @@ pub fn record_signer(cache_dir: &Path, fingerprint: &str, apk: &Path) -> std::io
 /// stamp stale and the next launch verifies again.
 pub fn record_signer_stamped(cache_dir: &Path, fingerprint: &str, stamp: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(cache_dir)?;
-    std::fs::write(
-        cache_dir.join(SIGNER),
-        format!("{}\n{stamp}\n", fingerprint.trim().to_ascii_lowercase()),
-    )
+    std::fs::write(cache_dir.join(SIGNER), format!("{}\n{stamp}\n", fingerprint.trim().to_ascii_lowercase()))
 }
 
 #[cfg(test)]

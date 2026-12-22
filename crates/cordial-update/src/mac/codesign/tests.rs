@@ -178,7 +178,12 @@ fn live_real_executable_hashes_as_its_directory_records() {
 #[test]
 fn trusted_needs_a_verified_chain_and_agreement_with_the_directory_s_own_claim() {
     let signer = Signer { common_name: "x".into(), team_id: "TEAM000001".into(), signed_at: 20260101000000 };
-    let mut report = Report { identifier: "a".into(), team_id: Some("TEAM000001".into()), pages_checked: 1, chain: Chain::Verified(signer.clone()) };
+    let mut report = Report {
+        identifier: "a".into(),
+        team_id: Some("TEAM000001".into()),
+        pages_checked: 1,
+        chain: Chain::Verified(signer.clone()),
+    };
     assert!(report.trusted());
     report.team_id = Some("TEAM000002".into());
     assert!(!report.trusted(), "a directory naming another team than the signer is not trusted");

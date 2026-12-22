@@ -75,13 +75,7 @@ fn resolving_the_example_refuses_an_install_the_user_has_not_approved() {
     let mut granted: BTreeMap<String, BTreeSet<_>> = BTreeMap::new();
     granted.insert(
         "flag-profiles".into(),
-        index
-            .entries
-            .iter()
-            .find(|e| e.id == "flag-profiles")
-            .unwrap()
-            .capabilities
-            .clone(),
+        index.entries.iter().find(|e| e.id == "flag-profiles").unwrap().capabilities.clone(),
     );
 
     let e = resolve::plan(&index, &wanted, &granted).unwrap_err();

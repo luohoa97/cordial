@@ -24,10 +24,7 @@ fn browser_account_launches_matching_profile_through_window_action() {
         let main_loop = main_loop.clone();
         launch.connect_activate(move |_, _| {
             assert_eq!(config.borrow().profile, "browser-account");
-            assert_eq!(
-                join.peek().as_deref(),
-                Some("roblox-player:1+launchmode:play+placelauncherurl:x")
-            );
+            assert_eq!(join.peek().as_deref(), Some("roblox-player:1+launchmode:play+placelauncherurl:x"));
             launches.set(launches.get() + 1);
             join.clear();
             main_loop.quit();
@@ -55,10 +52,10 @@ fn browser_account_launches_matching_profile_through_window_action() {
         })
     };
     // When a browser ticket resolves on the worker thread.
-    let _task = shell.queue_with_lookup(
-        "roblox-player:1+launchmode:play+gameinfo:FAKE+placelauncherurl:x".into(),
-        |_| Some("browser-account".into()),
-    );
+    let _task = shell
+        .queue_with_lookup("roblox-player:1+launchmode:play+gameinfo:FAKE+placelauncherurl:x".into(), |_| {
+            Some("browser-account".into())
+        });
     main_loop.run();
     // Then the regular action runs exactly once with the consumed ticket absent.
     assert!(!timed_out.get());
@@ -81,9 +78,7 @@ fn shown_profile(button: &adw::gtk::MenuButton) -> Option<String> {
 fn matched_profile_is_shown_when_automatic_launch_waits_for_retry() {
     // Given two real profiles and the actual launcher profile button showing the last-used one.
     adw::init().unwrap();
-    let _guard = crate::PROFILE_ROOT_ENV
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let _guard = crate::PROFILE_ROOT_ENV.lock().unwrap_or_else(|e| e.into_inner());
     let root = tempfile::tempdir().unwrap();
     std::env::set_var("CORDIAL_PROFILE_ROOT", root.path());
     std::fs::create_dir(root.path().join("last-used")).unwrap();
@@ -120,37 +115,22 @@ fn matched_profile_is_shown_when_automatic_launch_waits_for_retry() {
     }
     actions.add_action(&launch);
     window.insert_action_group("win", Some(&actions));
-    let shell = Shell {
-        window,
-        join,
-        config,
-        config_path,
-        refresh_profiles: chooser.refresh,
-    };
+    let shell = Shell { window, join, config, config_path, refresh_profiles: chooser.refresh };
 
     // When the account match selects a profile but the automatic launch leaves the join queued.
-    let _task = shell.queue_with_lookup(
-        "roblox-player:1+launchmode:play+gameinfo:FAKE+placelauncherurl:x".into(),
-        |_| Some("browser-account".into()),
-    );
+    let _task = shell
+        .queue_with_lookup("roblox-player:1+launchmode:play+gameinfo:FAKE+placelauncherurl:x".into(), |_| {
+            Some("browser-account".into())
+        });
     main_loop.run();
 
     // Then the button shows what a manual retry will launch, and that retry consumes the same join.
     assert_eq!(launches.get(), 1);
-    assert_eq!(
-        shown_profiles.borrow().as_slice(),
-        &[Some("browser-account".into())]
-    );
+    assert_eq!(shown_profiles.borrow().as_slice(), &[Some("browser-account".into())]);
     assert!(shell.join.peek().is_some());
     shell.window.activate_action("win.launch", None).unwrap();
     assert_eq!(launches.get(), 2);
-    assert_eq!(
-        shown_profiles.borrow().as_slice(),
-        &[
-            Some("browser-account".into()),
-            Some("browser-account".into())
-        ]
-    );
+    assert_eq!(shown_profiles.borrow().as_slice(), &[Some("browser-account".into()), Some("browser-account".into())]);
     assert!(shell.join.peek().is_none());
     shell.window.close();
 }
@@ -162,19 +142,13 @@ fn unmatched_account_keeps_ticketless_join_for_manual_launch() {
     let (shell, launches, _root) = fallback_shell();
     // When account resolution finishes.
     let task = shell
-        .queue_with_lookup(
-            "roblox-player:1+launchmode:play+gameinfo:FAKE+placelauncherurl:x".into(),
-            |_| None,
-        )
+        .queue_with_lookup("roblox-player:1+launchmode:play+gameinfo:FAKE+placelauncherurl:x".into(), |_| None)
         .unwrap();
     glib::MainContext::default().block_on(task).unwrap();
     // Then the original choice remains, and the join waits without its ticket.
     assert_eq!(launches.get(), 0);
     assert_eq!(shell.config.borrow().profile, "last-used");
-    assert_eq!(
-        shell.join.peek().as_deref(),
-        Some("roblox-player:1+launchmode:play+placelauncherurl:x")
-    );
+    assert_eq!(shell.join.peek().as_deref(), Some("roblox-player:1+launchmode:play+placelauncherurl:x"));
     assert!(shell.join.banner.is_revealed());
     shell.window.close();
 }
@@ -185,10 +159,9 @@ fn discarded_request_cannot_launch_after_account_lookup_finishes() {
     // Given a queued lookup that would find a matching account.
     let (shell, launches, _root) = fallback_shell();
     let task = shell
-        .queue_with_lookup(
-            "roblox-player:1+launchmode:play+gameinfo:FAKE+placelauncherurl:x".into(),
-            |_| Some("browser-account".into()),
-        )
+        .queue_with_lookup("roblox-player:1+launchmode:play+gameinfo:FAKE+placelauncherurl:x".into(), |_| {
+            Some("browser-account".into())
+        })
         .unwrap();
     // When the user discards it before the main loop receives the result.
     shell.join.banner.emit_by_name::<()>("button-clicked", &[]);
@@ -206,15 +179,12 @@ fn newer_identical_join_invalidates_previous_account_lookup() {
     // Given an older lookup for the same place as the next request.
     let (shell, launches, _root) = fallback_shell();
     let task = shell
-        .queue_with_lookup(
-            "roblox-player:1+launchmode:play+gameinfo:FAKE+placelauncherurl:x".into(),
-            |_| Some("browser-account".into()),
-        )
+        .queue_with_lookup("roblox-player:1+launchmode:play+gameinfo:FAKE+placelauncherurl:x".into(), |_| {
+            Some("browser-account".into())
+        })
         .unwrap();
     // When another click queues identical join parameters with a distinct identity.
-    shell
-        .join
-        .queue("roblox-player:1+launchmode:play+placelauncherurl:x".into());
+    shell.join.queue("roblox-player:1+launchmode:play+placelauncherurl:x".into());
     glib::MainContext::default().block_on(task).unwrap();
     // Then the older result cannot select an account or launch the newer join.
     assert_eq!(launches.get(), 0);

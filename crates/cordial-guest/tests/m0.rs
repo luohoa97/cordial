@@ -20,8 +20,7 @@ fn m0_add_returns_through_the_ret_stub() {
     let rt = Runtime::new(Options::default());
     let code = words(&[0x8b01_0000, RET]); // add x0, x0, x1; ret
     let r = guest_call(&rt, code.addr(), &[2, 3], &[]).expect("guest returned");
-    println!("M0 pass: add(2,3) = {} ; stopped at pc {:#x}, svc #RET stub at {:#x}",
-             r.x0, r.pc, rt.ret_stub());
+    println!("M0 pass: add(2,3) = {} ; stopped at pc {:#x}, svc #RET stub at {:#x}", r.x0, r.pc, rt.ret_stub());
     assert_eq!(r.x0, 5);
     assert_eq!(r.pc, rt.ret_stub() + 4, "halted somewhere other than just past svc #RET");
 }
@@ -48,8 +47,7 @@ fn m0_control_fp16_is_unallocated_encoding() {
     let code = words(&[0x9ee2_0000, RET]); // scvtf h0, x0
     let r = guest_call(&rt, code.addr(), &[2], &[]);
     println!("M0 control: scvtf h0, x0 at {:#x} -> {r:?}", code.addr());
-    assert_eq!(r.unwrap_err(),
-               Fault::Exception { pc: code.addr(), kind: Exception::UnallocatedEncoding });
+    assert_eq!(r.unwrap_err(), Fault::Exception { pc: code.addr(), kind: Exception::UnallocatedEncoding });
 }
 
 /// Design §1.3/§8 (M3's control) expect an LSE atomic to raise

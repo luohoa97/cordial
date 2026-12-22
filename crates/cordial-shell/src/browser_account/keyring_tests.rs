@@ -29,13 +29,7 @@ fn keyring_match_rejects_claim_time_secret_changes() {
     let dir = root.path().join("browser");
     std::fs::create_dir(&dir).unwrap();
     let _cleanup = KeyringProfileCleanup { dir: dir.clone() };
-    secrets::save(
-        Store::Keyring,
-        &dir,
-        Kind::Identity,
-        r#"{"schema":1,"userId":34}"#,
-    )
-    .unwrap();
+    secrets::save(Store::Keyring, &dir, Kind::Identity, r#"{"schema":1,"userId":34}"#).unwrap();
     secrets::save(
         Store::Keyring,
         &dir,
@@ -44,24 +38,14 @@ fn keyring_match_rejects_claim_time_secret_changes() {
     )
     .unwrap();
     let matched = profile::matching_profile_with(
-        profile::ProfileQuery {
-            root: root.path(),
-            account: account(34),
-            store: Store::Keyring,
-        },
+        profile::ProfileQuery { root: root.path(), account: account(34), store: Store::Keyring },
         |_| Some(account(34)),
     )
     .unwrap();
     assert_eq!(matched.store(), Store::Keyring);
 
     // When identity changes after HTTP validation but before launch owns the lock.
-    secrets::save(
-        Store::Keyring,
-        &dir,
-        Kind::Identity,
-        r#"{"schema":1,"userId":35}"#,
-    )
-    .unwrap();
+    secrets::save(Store::Keyring, &dir, Kind::Identity, r#"{"schema":1,"userId":35}"#).unwrap();
 
     // Then exact keyring evidence cannot authorise the changed profile.
     assert!(!matched.still_matches("browser", &dir));

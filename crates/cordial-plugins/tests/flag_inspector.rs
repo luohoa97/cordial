@@ -8,8 +8,8 @@
 use cordial_plugins::broker::Broker;
 use cordial_plugins::capability::Capability;
 use cordial_plugins::host::{authorise, Plugin};
-use cordial_plugins::{grants, manifest};
 use cordial_plugins::protocol::Response;
+use cordial_plugins::{grants, manifest};
 use std::path::PathBuf;
 
 #[test]

@@ -100,11 +100,7 @@ pub fn gear_for(
 /// It is also the honest shape: this page belongs to Cordial's settings, and a
 /// free-floating window would suggest the plugin owns something it does not.
 pub fn push(window: &adw::PreferencesDialog, plugin: &Plugin, profile_dir: Option<&Path>) {
-    let title = if plugin.manifest.name.is_empty() {
-        plugin.manifest.id.clone()
-    } else {
-        plugin.manifest.name.clone()
-    };
+    let title = if plugin.manifest.name.is_empty() { plugin.manifest.id.clone() } else { plugin.manifest.name.clone() };
 
     let content = adw::ToolbarView::new();
     content.add_top_bar(&adw::HeaderBar::new());
@@ -118,11 +114,7 @@ pub fn push(window: &adw::PreferencesDialog, plugin: &Plugin, profile_dir: Optio
 ///
 /// Split from [`push`] so a reset can rebuild the rows without a second copy of
 /// how they are built.
-fn build_page(
-    window: &adw::PreferencesDialog,
-    plugin: &Plugin,
-    profile_dir: Option<&Path>,
-) -> adw::PreferencesPage {
+fn build_page(window: &adw::PreferencesDialog, plugin: &Plugin, profile_dir: Option<&Path>) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::new();
     let fields = &plugin.manifest.preferences;
     let id = plugin.manifest.id.clone();
@@ -260,10 +252,7 @@ fn build_row(
 
     match &field.field {
         Field::Bool { .. } => {
-            let row = adw::SwitchRow::builder()
-                .title(&field.title)
-                .active(value.as_bool().unwrap_or(false))
-                .build();
+            let row = adw::SwitchRow::builder().title(&field.title).active(value.as_bool().unwrap_or(false)).build();
             decorate(&row, field);
             row.connect_active_notify(move |row| {
                 let on = row.is_active();
@@ -301,15 +290,8 @@ fn build_row(
         Field::Choice { options, .. } => {
             let labels: Vec<&str> = options.iter().map(|o| o.label.as_str()).collect();
             let model = gtk::StringList::new(&labels);
-            let selected = value
-                .as_str()
-                .and_then(|v| options.iter().position(|o| o.value == v))
-                .unwrap_or(0) as u32;
-            let row = adw::ComboRow::builder()
-                .title(&field.title)
-                .model(&model)
-                .selected(selected)
-                .build();
+            let selected = value.as_str().and_then(|v| options.iter().position(|o| o.value == v)).unwrap_or(0) as u32;
+            let row = adw::ComboRow::builder().title(&field.title).model(&model).selected(selected).build();
             decorate(&row, field);
             let options = options.clone();
             row.connect_selected_notify(move |row| {

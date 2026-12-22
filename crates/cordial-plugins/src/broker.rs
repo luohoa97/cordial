@@ -77,10 +77,7 @@ mod tests {
         let mut b = Broker::new();
         b.grant("themer", [Capability::Log]);
         assert!(!b.allows("themer", Capability::FlagsWrite));
-        assert_eq!(
-            b.denials(),
-            &[Denial { plugin: "themer".into(), capability: Capability::FlagsWrite }]
-        );
+        assert_eq!(b.denials(), &[Denial { plugin: "themer".into(), capability: Capability::FlagsWrite }]);
     }
 
     #[test]

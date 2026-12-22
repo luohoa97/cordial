@@ -27,17 +27,15 @@ impl Sha256Hash {
     /// reason ADR-014's parser does: the day a second algorithm exists, every
     /// unprefixed hash already written down becomes ambiguous.
     pub fn parse(text: &str) -> Result<Self, String> {
-        let hex = text.strip_prefix("sha256:").ok_or_else(|| {
-            format!("{text:?} does not name its algorithm; write \"sha256:<64 hex digits>\"")
-        })?;
-        if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        {
+        let hex = text
+            .strip_prefix("sha256:")
+            .ok_or_else(|| format!("{text:?} does not name its algorithm; write \"sha256:<64 hex digits>\""))?;
+        if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
             return Err(format!("{text:?} is not 64 lower-case hex digits after \"sha256:\""));
         }
         let mut digest = [0u8; 32];
         for (i, byte) in digest.iter_mut().enumerate() {
-            *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16)
-                .map_err(|e| format!("{text:?}: {e}"))?;
+            *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).map_err(|e| format!("{text:?}: {e}"))?;
         }
         Ok(Sha256Hash(digest))
     }

@@ -13,12 +13,12 @@
 //! launcher's X11 notice has to land on exactly this screen. The About dialog
 //! links here instead of carrying a second copy.
 
+use crate::shell_config::ShellConfig;
 use cordial_shell::doctor::{Check, Level};
 use libadwaita as adw;
 use libadwaita::glib;
 use libadwaita::gtk;
 use libadwaita::prelude::*;
-use crate::shell_config::ShellConfig;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -46,10 +46,9 @@ pub fn issues_target(origin: &cordial_shell::version::Origin) -> (String, Option
             format!("https://github.com/{slug}/issues/new/choose"),
             Some("Unofficial build: this goes to the repository it was built from."),
         ),
-        _ => (
-            ISSUES_URL.to_string(),
-            Some("Unofficial build: mention that when you report it. The diagnostics say so."),
-        ),
+        _ => {
+            (ISSUES_URL.to_string(), Some("Unofficial build: mention that when you report it. The diagnostics say so."))
+        }
     }
 }
 
@@ -191,11 +190,10 @@ pub fn build(config: Rc<RefCell<ShellConfig>>) -> adw::Dialog {
     save.connect_clicked(move |b| {
         let parent = b.root().and_downcast::<gtk::Window>();
         let text = saved.borrow().clone();
-        gtk::FileDialog::builder()
-            .title("Save diagnostics")
-            .initial_name(SAVE_NAME)
-            .build()
-            .save(parent.as_ref(), gtk::gio::Cancellable::NONE, move |result| {
+        gtk::FileDialog::builder().title("Save diagnostics").initial_name(SAVE_NAME).build().save(
+            parent.as_ref(),
+            gtk::gio::Cancellable::NONE,
+            move |result| {
                 // A dismissed picker is an error result too; only a real
                 // failure to write is worth saying anything about.
                 let Ok(file) = result else { return };
@@ -208,7 +206,8 @@ pub fn build(config: Rc<RefCell<ShellConfig>>) -> adw::Dialog {
                 ) {
                     tracing::warn!(target: "cordial", "could not save the diagnostics: {e}");
                 }
-            });
+            },
+        );
     });
     let save_row = adw::ActionRow::builder().title("Save to a file").build();
     save_row.add_suffix(&save);
@@ -241,10 +240,7 @@ pub fn build(config: Rc<RefCell<ShellConfig>>) -> adw::Dialog {
     // The doctor's checks. Filled in when they finish: the Vulkan question
     // runs a child process and the D-Bus ones can wait on a session bus, so
     // they are asked on a worker and the screen opens at once.
-    let checks_group = adw::PreferencesGroup::builder()
-        .title("This machine")
-        .description("Checking…")
-        .build();
+    let checks_group = adw::PreferencesGroup::builder().title("This machine").description("Checking…").build();
     page.add(&checks_group);
     {
         let checks_group = checks_group.clone();
@@ -315,9 +311,7 @@ pub fn build(config: Rc<RefCell<ShellConfig>>) -> adw::Dialog {
                     // Opens the form whether or not a file was written: a
                     // picker dismissed or a full disk is no reason to strand
                     // someone who pressed the button to report a problem.
-                    save_logs(window, toasts, profile, diagnostics, move |_| {
-                        open_issue_form(opener.as_ref(), &url)
-                    });
+                    save_logs(window, toasts, profile, diagnostics, move |_| open_issue_form(opener.as_ref(), &url));
                 }
                 _ => {}
             });
@@ -332,12 +326,7 @@ pub fn build(config: Rc<RefCell<ShellConfig>>) -> adw::Dialog {
 
     toasts.set_child(Some(&toolbar));
 
-    adw::Dialog::builder()
-        .title("Report a Problem")
-        .content_width(520)
-        .content_height(680)
-        .child(&toasts)
-        .build()
+    adw::Dialog::builder().title("Report a Problem").content_width(520).content_height(680).child(&toasts).build()
 }
 
 /// **`GtkUriLauncher`, not `cordial_plugins::urlopen`, and the difference is
@@ -367,9 +356,8 @@ fn check_row(check: &Check) -> adw::ActionRow {
         Level::Warn => ("dialog-warning-symbolic", "warning"),
         Level::Fail => ("dialog-error-symbolic", "error"),
     };
-    let row = adw::ActionRow::builder()
-        .title(glib::markup_escape_text(&cordial_shell::doctor::private(&check.what)))
-        .build();
+    let row =
+        adw::ActionRow::builder().title(glib::markup_escape_text(&cordial_shell::doctor::private(&check.what))).build();
     if !check.fix.trim().is_empty() {
         row.set_subtitle(&glib::markup_escape_text(&cordial_shell::doctor::private(check.fix.trim())));
     }

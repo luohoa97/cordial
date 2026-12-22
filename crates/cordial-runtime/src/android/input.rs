@@ -97,39 +97,39 @@ pub fn keysym_to_android(keysym: c_ulong) -> Option<i32> {
         // -- see `dispatch_key`, where the evdev call used to sit inside the
         // `if let` this returns `None` to.
         0xffbe..=0xffc9 => 131 + (k - 0xffbe) as i32,
-        0x0020 => 62,                          // space
-        0xff0d | 0xff8d => 66,                 // Return, KP_Enter
-        0xff08 => 67,                          // BackSpace
-        0xff09 => 61,                          // Tab
-        0xff1b => 111,                         // Escape
-        0xff51 => 21,                          // Left
-        0xff52 => 19,                          // Up
-        0xff53 => 22,                          // Right
-        0xff54 => 20,                          // Down
-        0xffe1 => 59,                          // Shift_L
-        0xffe2 => 60,                          // Shift_R
-        0xffe3 => 113,                         // Control_L
-        0xffe4 => 114,                         // Control_R
-        0xffe9 => 57,                          // Alt_L
-        0xffea => 58,                          // Alt_R
-        0xffe5 => 115,                         // Caps_Lock
-        0xffff => 112,                         // Delete (forward delete)
-        0xff50 => 122,                         // Home
-        0xff57 => 123,                         // End
-        0xff55 => 92,                          // Page_Up
-        0xff56 => 93,                          // Page_Down
-        0xff63 => 124,                         // Insert
-        0x002c => 55,                          // comma
-        0x002e => 56,                          // period
-        0x002f => 76,                          // slash
-        0x003b => 74,                          // semicolon
-        0x0027 => 75,                          // apostrophe
-        0x0060 => 68,                          // grave
-        0x002d => 69,                          // minus
-        0x003d => 70,                          // equal
-        0x005b => 71,                          // bracketleft
-        0x005d => 72,                          // bracketright
-        0x005c => 73,                          // backslash
+        0x0020 => 62,          // space
+        0xff0d | 0xff8d => 66, // Return, KP_Enter
+        0xff08 => 67,          // BackSpace
+        0xff09 => 61,          // Tab
+        0xff1b => 111,         // Escape
+        0xff51 => 21,          // Left
+        0xff52 => 19,          // Up
+        0xff53 => 22,          // Right
+        0xff54 => 20,          // Down
+        0xffe1 => 59,          // Shift_L
+        0xffe2 => 60,          // Shift_R
+        0xffe3 => 113,         // Control_L
+        0xffe4 => 114,         // Control_R
+        0xffe9 => 57,          // Alt_L
+        0xffea => 58,          // Alt_R
+        0xffe5 => 115,         // Caps_Lock
+        0xffff => 112,         // Delete (forward delete)
+        0xff50 => 122,         // Home
+        0xff57 => 123,         // End
+        0xff55 => 92,          // Page_Up
+        0xff56 => 93,          // Page_Down
+        0xff63 => 124,         // Insert
+        0x002c => 55,          // comma
+        0x002e => 56,          // period
+        0x002f => 76,          // slash
+        0x003b => 74,          // semicolon
+        0x0027 => 75,          // apostrophe
+        0x0060 => 68,          // grave
+        0x002d => 69,          // minus
+        0x003d => 70,          // equal
+        0x005b => 71,          // bracketleft
+        0x005d => 72,          // bracketright
+        0x005c => 73,          // backslash
         _ => return None,
     })
 }
@@ -296,9 +296,7 @@ pub fn deliver_mouse(
         event_time_ms,
         down_time_ms,
     ) {
-        Ok(Some(consumed)) => {
-            super::trace(format_args!("onTouchEventNative(action={action}) -> {consumed}"))
-        }
+        Ok(Some(consumed)) => super::trace(format_args!("onTouchEventNative(action={action}) -> {consumed}")),
         Ok(None) => report_unregistered("onTouchEventNative"),
         Err(e) => super::trace(format_args!("onTouchEventNative(action={action}) failed: {e}")),
     }
@@ -363,9 +361,9 @@ fn deliver_scroll(handle: i64, x: f32, y: f32, hscroll: f32, vscroll: f32, event
         return;
     }
     match cordial_linker_sys::game_activity::scroll(handle, x, y, hscroll, vscroll, event_time_ms) {
-        Ok(Some(consumed)) => super::trace(format_args!(
-            "onTouchEventNative(ACTION_SCROLL h={hscroll} v={vscroll}) -> {consumed}"
-        )),
+        Ok(Some(consumed)) => {
+            super::trace(format_args!("onTouchEventNative(ACTION_SCROLL h={hscroll} v={vscroll}) -> {consumed}"))
+        }
         Ok(None) => report_unregistered("onTouchEventNative"),
         Err(e) => super::trace(format_args!("onTouchEventNative(ACTION_SCROLL) failed: {e}")),
     }
@@ -604,13 +602,21 @@ fn pack_pointer_action(action: i32, index: usize) -> i32 {
 /// a down, and an engine that switches on the masked action would see a second
 /// finger where there was a first.
 fn contact_down_action(index: usize) -> i32 {
-    if index == 0 { ACTION_DOWN } else { pack_pointer_action(ACTION_POINTER_DOWN, index) }
+    if index == 0 {
+        ACTION_DOWN
+    } else {
+        pack_pointer_action(ACTION_POINTER_DOWN, index)
+    }
 }
 
 /// The action for a contact leaving from pointer `index`, given how many are
 /// down *including this one*.
 fn contact_up_action(index: usize, contacts: usize) -> i32 {
-    if contacts <= 1 { ACTION_UP } else { pack_pointer_action(ACTION_POINTER_UP, index) }
+    if contacts <= 1 {
+        ACTION_UP
+    } else {
+        pack_pointer_action(ACTION_POINTER_UP, index)
+    }
 }
 
 /// One touch event, resolved into everything both natives need.
@@ -756,8 +762,7 @@ static TOUCH: Mutex<Option<TouchContacts>> = Mutex::new(None);
 /// the reason [`GET_MOUSE_LOCKED_CENTER`] has one: it arrived later, and
 /// threading it through every position would make the existing call site harder
 /// to read than a second setter is.
-static PASS_INPUT: std::sync::atomic::AtomicPtr<c_void> =
-    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static PASS_INPUT: std::sync::atomic::AtomicPtr<c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
 pub fn set_pass_input_native(native: *mut c_void) {
     PASS_INPUT.store(native, std::sync::atomic::Ordering::Relaxed);
@@ -782,14 +787,7 @@ pub fn touch_down(handle: i64, platform_id: i64, x: f32, y: f32, surface: (i32, 
 }
 
 /// One contact moved.
-pub fn touch_motion(
-    handle: i64,
-    platform_id: i64,
-    x: f32,
-    y: f32,
-    surface: (i32, i32),
-    time_ms: i64,
-) {
+pub fn touch_motion(handle: i64, platform_id: i64, x: f32, y: f32, surface: (i32, i32), time_ms: i64) {
     if no_touch() {
         return;
     }
@@ -840,13 +838,7 @@ pub fn touch_cancel(handle: i64, surface: (i32, i32), time_ms: i64) {
 /// on this build has not been measured** -- nobody here has a touchscreen -- so
 /// both are driven and `CORDIAL_LOG=input::touch=trace` prints what each was told and
 /// what it answered, which is the reading that settles it in one session.
-fn dispatch_touch(
-    handle: i64,
-    dispatch: Option<TouchDispatch>,
-    surface: (i32, i32),
-    time_ms: i64,
-    what: &str,
-) {
+fn dispatch_touch(handle: i64, dispatch: Option<TouchDispatch>, surface: (i32, i32), time_ms: i64, what: &str) {
     let Some(d) = dispatch else {
         // A move for a contact that never went down, a second down for one that
         // already has, or a cancel with nothing on the glass. All three are the
@@ -861,13 +853,7 @@ fn dispatch_touch(
         if trace_touch() {
             tracing::trace!(target: "input::touch", "onTouchEventNative(action={:#x}) ...", d.action);
         }
-        match cordial_linker_sys::game_activity::touch_multi(
-            handle,
-            d.action,
-            &d.contacts,
-            time_ms,
-            d.down_time_ms,
-        ) {
+        match cordial_linker_sys::game_activity::touch_multi(handle, d.action, &d.contacts, time_ms, d.down_time_ms) {
             Ok(Some(consumed)) => {
                 if trace_touch() {
                     tracing::trace!(target: "input::touch",
@@ -902,15 +888,8 @@ fn dispatch_touch(
             tracing::trace!(target: "input::touch", "nativePassInput(id={}, action={action}) ...", contact.id);
         }
         // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-        let r = unsafe { cordial_linker_sys::game_activity::pass_input(
-            f,
-            contact.id,
-            contact.x,
-            contact.y,
-            action,
-            w,
-            h,
-        ) };
+        let r =
+            unsafe { cordial_linker_sys::game_activity::pass_input(f, contact.id, contact.x, contact.y, action, w, h) };
         if trace_touch() {
             tracing::trace!(target: "input::touch",
                 "nativePassInput(id={}, x={}, y={}, action={action}, w={w}, h={h}) \
@@ -988,14 +967,12 @@ pub fn deliver_key(
     }
     match r {
         Ok(Some(consumed)) => {
-            super::trace(format_args!("onKey{}Native(code={key_code}) -> {consumed}",
-                if down { "Down" } else { "Up" }))
+            super::trace(format_args!("onKey{}Native(code={key_code}) -> {consumed}", if down { "Down" } else { "Up" }))
         }
         Ok(None) => report_unregistered(if down { "onKeyDownNative" } else { "onKeyUpNative" }),
-        Err(e) => super::trace(format_args!(
-            "onKey{}Native(code={key_code}) failed: {e}",
-            if down { "Down" } else { "Up" }
-        )),
+        Err(e) => {
+            super::trace(format_args!("onKey{}Native(code={key_code}) failed: {e}", if down { "Down" } else { "Up" }))
+        }
     }
 }
 
@@ -1015,27 +992,21 @@ pub fn deliver_surface_redraw(handle: i64) {
 // the looper thread and has no access to the loaded library. Null until set, in
 // which case only the AGDK path is driven — which is what shipped before, and
 // which the interface ignores.
-static PASS_MOUSE_MOVE: std::sync::atomic::AtomicPtr<c_void> =
-    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static PASS_MOUSE_MOVE: std::sync::atomic::AtomicPtr<c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 static PASS_MOUSE_BUTTON: std::sync::atomic::AtomicPtr<c_void> =
     std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
-static PASS_MOUSE_WHEEL: std::sync::atomic::AtomicPtr<c_void> =
-    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
-static PASS_KEY_EVENT: std::sync::atomic::AtomicPtr<c_void> =
-    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
-static PASS_TEXT: std::sync::atomic::AtomicPtr<c_void> =
-    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static PASS_MOUSE_WHEEL: std::sync::atomic::AtomicPtr<c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static PASS_KEY_EVENT: std::sync::atomic::AtomicPtr<c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static PASS_TEXT: std::sync::atomic::AtomicPtr<c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 /// `syncTextboxTextAndCursorPosition2`. Separate from `PASS_TEXT` because it is
 /// a different call at a different moment, not an alternative spelling of one.
-static SYNC_TEXTBOX: std::sync::atomic::AtomicPtr<c_void> =
-    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static SYNC_TEXTBOX: std::sync::atomic::AtomicPtr<c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 /// `nativeReturnPressedFromOnScreenKeyboard`. Stored on its own, like
 /// [`GET_TEXTBOX_INFO`], because a build that does not export it must still
 /// type: [`editor_consumes_enter`] then leaves a single-line box's Enter as the
 /// raw key it has always been, rather than withholding it for a call that
 /// cannot be made.
-static RETURN_PRESSED: std::sync::atomic::AtomicPtr<c_void> =
-    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static RETURN_PRESSED: std::sync::atomic::AtomicPtr<c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 /// How many times [`return_pressed`] has been asked to speak for a box,
 /// synthetic ones included. devctl's `textbox` reports it, because "Enter did
 /// not also reach the engine as a key" and "Enter reached it once as an editor
@@ -1063,8 +1034,7 @@ static KEYBOARD_REPORTED: Mutex<Option<u32>> = Mutex::new(None);
 /// the focused box is. Read rather than written, like
 /// [`GET_MOUSE_LOCKED_CENTER`] and unlike everything above it, and resolved
 /// separately for the same reason.
-static GET_TEXTBOX_INFO: std::sync::atomic::AtomicPtr<c_void> =
-    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static GET_TEXTBOX_INFO: std::sync::atomic::AtomicPtr<c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
 pub fn set_textbox_info_native(native: *mut c_void) {
     GET_TEXTBOX_INFO.store(native, std::sync::atomic::Ordering::Relaxed);
@@ -1113,14 +1083,11 @@ pub fn set_input_natives(
 // (`src/runtime/roblox_capability_resolver.cc`, Apache-2.0). The idea, not the
 // code.
 
-static GAMEPAD_CONNECT: std::sync::atomic::AtomicPtr<c_void> =
-    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static GAMEPAD_CONNECT: std::sync::atomic::AtomicPtr<c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 static GAMEPAD_DISCONNECT: std::sync::atomic::AtomicPtr<c_void> =
     std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
-static GAMEPAD_BUTTON: std::sync::atomic::AtomicPtr<c_void> =
-    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
-static GAMEPAD_AXIS: std::sync::atomic::AtomicPtr<c_void> =
-    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static GAMEPAD_BUTTON: std::sync::atomic::AtomicPtr<c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static GAMEPAD_AXIS: std::sync::atomic::AtomicPtr<c_void> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 static GAMEPAD_SUPPORTED_KEY: std::sync::atomic::AtomicPtr<c_void> =
     std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 static GAMEPAD_SUPPORTED_MOTION: std::sync::atomic::AtomicPtr<c_void> =
@@ -1151,8 +1118,7 @@ pub fn set_gamepad_natives(
         ("nativeSetGamepadSupportedKeyWithGamepadType", supported_key),
         ("nativeSetGamepadSupportedMotionWithGamepadType", supported_motion),
     ];
-    let missing: Vec<&'static str> =
-        all.iter().filter(|(_, p)| p.is_null()).map(|(n, _)| *n).collect();
+    let missing: Vec<&'static str> = all.iter().filter(|(_, p)| p.is_null()).map(|(n, _)| *n).collect();
     if !missing.is_empty() {
         // Deliberately not a partial store. See the comment above.
         return missing;
@@ -1270,9 +1236,8 @@ pub fn deliver_gamepad_supported_key(id: i32, key_code: i32, supported: bool, ga
         return;
     }
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-    let r = unsafe { cordial_linker_sys::game_activity::gamepad_supported_key(
-        f, id, key_code, supported, gamepad_type,
-    ) };
+    let r =
+        unsafe { cordial_linker_sys::game_activity::gamepad_supported_key(f, id, key_code, supported, gamepad_type) };
     if trace_gamepad() {
         tracing::trace!(target: "input::gamepad",
             "nativeSetGamepadSupportedKey(id={id}, key={key_code}, \
@@ -1281,22 +1246,16 @@ pub fn deliver_gamepad_supported_key(id: i32, key_code: i32, supported: bool, ga
     }
 }
 
-pub fn deliver_gamepad_supported_motion(
-    id: i32,
-    axis: i32,
-    source: i32,
-    supported: bool,
-    gamepad_type: i32,
-) {
+pub fn deliver_gamepad_supported_motion(id: i32, axis: i32, source: i32, supported: bool, gamepad_type: i32) {
     let f = GAMEPAD_SUPPORTED_MOTION.load(std::sync::atomic::Ordering::Relaxed);
     if f.is_null() {
         report_unregistered("nativeSetGamepadSupportedMotionWithGamepadType");
         return;
     }
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-    let r = unsafe { cordial_linker_sys::game_activity::gamepad_supported_motion(
-        f, id, axis, source, supported, gamepad_type,
-    ) };
+    let r = unsafe {
+        cordial_linker_sys::game_activity::gamepad_supported_motion(f, id, axis, source, supported, gamepad_type)
+    };
     if trace_gamepad() {
         tracing::trace!(target: "input::gamepad",
             "nativeSetGamepadSupportedMotion(id={id}, axis={axis}, source={source}, \
@@ -1414,10 +1373,9 @@ pub fn engine_wants_pointer_lock() -> Option<bool> {
         return None;
     }
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-    match unsafe { cordial_linker_sys::game_activity::call_static_bare_bool(
-        f,
-        "com/roblox/engine/jni/NativeInputInterface",
-    ) } {
+    match unsafe {
+        cordial_linker_sys::game_activity::call_static_bare_bool(f, "com/roblox/engine/jni/NativeInputInterface")
+    } {
         Ok(v) => {
             if trace_mouse() {
                 static LAST: Mutex<Option<bool>> = Mutex::new(None);
@@ -1616,11 +1574,7 @@ pub fn note_pump_phases(gtk_ms: u64, total_ms: u64) {
 /// The previous pump is the one a gap is measured from, so a stall inside GTK's
 /// loop shows up here and one outside the pump shows up as a small total.
 fn pump_phase_note(gap_ms: u64) -> String {
-    pump_phase_sentence(
-        gap_ms,
-        LAST_PUMP_GTK_MS.load(Ordering::Relaxed),
-        LAST_PUMP_TOTAL_MS.load(Ordering::Relaxed),
-    )
+    pump_phase_sentence(gap_ms, LAST_PUMP_GTK_MS.load(Ordering::Relaxed), LAST_PUMP_TOTAL_MS.load(Ordering::Relaxed))
 }
 
 fn pump_phase_sentence(gap_ms: u64, gtk_ms: u64, total_ms: u64) -> String {
@@ -2089,7 +2043,11 @@ impl NewGameSeed {
         }
         let first = self.sent == 0;
         self.sent = owed as u32;
-        if first { SeedDue::First } else { SeedDue::Again }
+        if first {
+            SeedDue::First
+        } else {
+            SeedDue::Again
+        }
     }
 }
 
@@ -2105,8 +2063,7 @@ pub fn set_game_seed(on: bool) {
 
 fn game_seed_enabled() -> bool {
     static ENV_OFF: OnceLock<bool> = OnceLock::new();
-    !*ENV_OFF.get_or_init(|| std::env::var_os("CORDIAL_NO_GAME_SEED").is_some())
-        && GAME_SEED_ON.load(Ordering::Acquire)
+    !*ENV_OFF.get_or_init(|| std::env::var_os("CORDIAL_NO_GAME_SEED").is_some()) && GAME_SEED_ON.load(Ordering::Acquire)
 }
 
 /// Deliver the hover [`NewGameSeed`] has decided is due. Returns whether a
@@ -2389,9 +2346,7 @@ pub fn pass_text(which: i64, text: &str, cursor: i32) {
     // `CORDIAL_PASS_TEXT_ON_KEY=1` restores the old behaviour for anyone
     // testing this claim rather than taking it on trust.
     static PASS_TEXT_ON_KEY: OnceLock<bool> = OnceLock::new();
-    let f = if *PASS_TEXT_ON_KEY
-        .get_or_init(|| std::env::var_os("CORDIAL_PASS_TEXT_ON_KEY").is_some())
-    {
+    let f = if *PASS_TEXT_ON_KEY.get_or_init(|| std::env::var_os("CORDIAL_PASS_TEXT_ON_KEY").is_some()) {
         PASS_TEXT.load(std::sync::atomic::Ordering::Relaxed)
     } else {
         std::ptr::null_mut()
@@ -2401,8 +2356,7 @@ pub fn pass_text(which: i64, text: &str, cursor: i32) {
         // not declared anywhere Cordial can read, so it stays a knob until a run
         // settles it: `CORDIAL_PASSTEXT_FLAG=1` sends true.
         static PASS_TEXT_FLAG: OnceLock<bool> = OnceLock::new();
-        let flag = *PASS_TEXT_FLAG
-            .get_or_init(|| std::env::var_os("CORDIAL_PASSTEXT_FLAG").is_some());
+        let flag = *PASS_TEXT_FLAG.get_or_init(|| std::env::var_os("CORDIAL_PASSTEXT_FLAG").is_some());
         // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
         if let Err(e) = unsafe { cordial_linker_sys::game_activity::pass_text(f, which, text, flag, cursor) } {
             if trace_text() {
@@ -2550,8 +2504,7 @@ fn mouse_delta(x: f32, y: f32) -> (f32, f32) {
 /// drop all but the last.
 pub fn accumulate_unlocked_delta(dx: f32, dy: f32) {
     let previous = PENDING_UNLOCKED_DELTA.load(Ordering::Acquire);
-    let (px, py) =
-        if previous == NO_MOUSE_POSITION { (0.0, 0.0) } else { unpack_mouse_position(previous) };
+    let (px, py) = if previous == NO_MOUSE_POSITION { (0.0, 0.0) } else { unpack_mouse_position(previous) };
     PENDING_UNLOCKED_DELTA.store(pack_mouse_position(px + dx, py + dy), Ordering::Release);
     // Start the staleness clock unless this sample is the trailing half of an
     // absolute report that has already gone out. A compositor that writes
@@ -2697,8 +2650,7 @@ static LAST_MOUSE_MOVE_MS: AtomicU64 = AtomicU64::new(0);
 
 /// Whether the player has moved the mouse within `window`, or is holding a key.
 pub fn recently_active(window: std::time::Duration) -> bool {
-    KEYS_HELD_COUNT.load(Ordering::Acquire) > 0
-        || since_last_mouse_move().is_some_and(|since| since < window)
+    KEYS_HELD_COUNT.load(Ordering::Acquire) > 0 || since_last_mouse_move().is_some_and(|since| since < window)
 }
 
 /// How long since the engine was last sent a mouse move, or `None` if it never
@@ -3134,11 +3086,7 @@ impl TextField {
 
     /// Byte offset of the caret, for slicing.
     fn byte_offset(&self) -> usize {
-        self.text
-            .char_indices()
-            .nth(self.caret)
-            .map(|(i, _)| i)
-            .unwrap_or(self.text.len())
+        self.text.char_indices().nth(self.caret).map(|(i, _)| i).unwrap_or(self.text.len())
     }
 
     fn len_chars(&self) -> usize {
@@ -3229,18 +3177,13 @@ impl TextField {
             // backward from `caret_byte`, so a `want` that already landed
             // exactly on a boundary is left alone rather than over-deleting
             // one extra character.
-            (want..=caret_byte)
-                .find(|&i| self.text.is_char_boundary(i))
-                .unwrap_or(caret_byte)
+            (want..=caret_byte).find(|&i| self.text.is_char_boundary(i)).unwrap_or(caret_byte)
         };
         let end = if after == 0 {
             caret_byte
         } else {
             let want = (caret_byte + after).min(self.text.len());
-            (caret_byte..=want)
-                .rev()
-                .find(|&i| self.text.is_char_boundary(i))
-                .unwrap_or(caret_byte)
+            (caret_byte..=want).rev().find(|&i| self.text.is_char_boundary(i)).unwrap_or(caret_byte)
         };
         if start == end {
             return false;
@@ -3288,7 +3231,10 @@ pub enum Edit<'a> {
     /// `zwp_text_input_v3.delete_surrounding_text` — byte counts, not chars.
     /// See [`TextField::delete_surrounding`] for why that distinction is
     /// handled inside the buffer rather than by the caller pre-converting.
-    DeleteSurrounding { before_bytes: usize, after_bytes: usize },
+    DeleteSurrounding {
+        before_bytes: usize,
+        after_bytes: usize,
+    },
 }
 
 /// Reseed the buffer when focus has moved since it was last filled, shared by
@@ -3384,9 +3330,7 @@ pub fn edit_text_buffer(edit: Edit<'_>) -> Option<(String, i32)> {
         Edit::Backspace => buf.backspace(),
         Edit::Delete => buf.delete(),
         Edit::Move(to) => buf.move_caret(to),
-        Edit::DeleteSurrounding { before_bytes, after_bytes } => {
-            buf.delete_surrounding(before_bytes, after_bytes)
-        }
+        Edit::DeleteSurrounding { before_bytes, after_bytes } => buf.delete_surrounding(before_bytes, after_bytes),
     };
 
     changed.then(|| {
@@ -3407,10 +3351,7 @@ pub fn edit_text_buffer(edit: Edit<'_>) -> Option<(String, i32)> {
 /// payload is flattened identically whichever backend ends up holding the
 /// field.
 pub fn flatten_for_field(text: &str) -> String {
-    text.replace("\r\n", "\n")
-        .chars()
-        .map(|c| if c.is_control() && c != '\n' { ' ' } else { c })
-        .collect()
+    text.replace("\r\n", "\n").chars().map(|c| if c.is_control() && c != '\n' { ' ' } else { c }).collect()
 }
 
 /// `paste`/`settext`'s shared arithmetic: flatten, reject a payload over
@@ -3419,12 +3360,7 @@ pub fn flatten_for_field(text: &str) -> String {
 /// independent of `TEXT_BUFFER` and the engine, so it can be driven against a
 /// throwaway [`TextField`] in a test instead of a running client -- see
 /// `mod tests` below.
-fn compose_replacement(
-    field: &mut TextField,
-    text: &str,
-    replace_all: bool,
-    max_bytes: usize,
-) -> Result<(), String> {
+fn compose_replacement(field: &mut TextField, text: &str, replace_all: bool, max_bytes: usize) -> Result<(), String> {
     if text.len() > max_bytes {
         return Err(format!("{} bytes; the limit is {max_bytes}", text.len()));
     }
@@ -3618,11 +3554,7 @@ impl EchoGuard {
     }
 
     fn prune(&mut self, now: std::time::Instant) {
-        while self
-            .sent
-            .front()
-            .is_some_and(|(at, _)| now.saturating_duration_since(*at) > ECHO_WINDOW)
-        {
+        while self.sent.front().is_some_and(|(at, _)| now.saturating_duration_since(*at) > ECHO_WINDOW) {
             self.sent.pop_front();
         }
     }
@@ -3748,10 +3680,8 @@ pub fn apply_engine_text() -> bool {
 /// digits, and a character with no entry is dropped rather than guessed at, so
 /// a missing one shows up as a missing character rather than as some other key.
 fn ascii_to_evdev(c: char) -> Option<i32> {
-    const LETTERS: [i32; 26] = [
-        30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17,
-        45, 21, 44,
-    ];
+    const LETTERS: [i32; 26] =
+        [30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44];
     Some(match c {
         'a'..='z' => LETTERS[c as usize - 'a' as usize],
         '1'..='9' => 2 + (c as i32 - '1' as i32),
@@ -3813,9 +3743,7 @@ pub fn script_click(handle: i64, x: f32, y: f32, now_ms: i64) {
 pub fn script_move(handle: i64, x: f32, y: f32, now_ms: i64) {
     match synthetic_device() {
         SyntheticDevice::Mouse => pass_mouse_move(x, y),
-        SyntheticDevice::Finger => {
-            touch_motion(handle, SYNTHETIC_CONTACT, x, y, super::canvas_size(), now_ms)
-        }
+        SyntheticDevice::Finger => touch_motion(handle, SYNTHETIC_CONTACT, x, y, super::canvas_size(), now_ms),
     }
 }
 
@@ -4291,11 +4219,11 @@ mod tests {
         // the boundary-walk to be exercised incidentally.
         let mut f = TextField::new();
         f.seed("café".into()); // caret at 4 chars = byte 5 (é is 2 bytes)
-        // Asking for 1 byte lands between é's two bytes, mid-codepoint. The
-        // buffer clamps down to the nearest boundary at or after that point
-        // — which is the caret itself here — rather than either panicking or
-        // deleting more than the 1 byte actually requested. Nothing to
-        // delete is therefore the correct, safe answer, not a bug.
+                               // Asking for 1 byte lands between é's two bytes, mid-codepoint. The
+                               // buffer clamps down to the nearest boundary at or after that point
+                               // — which is the caret itself here — rather than either panicking or
+                               // deleting more than the 1 byte actually requested. Nothing to
+                               // delete is therefore the correct, safe answer, not a bug.
         assert!(!f.delete_surrounding(1, 0));
         assert_eq!(f.text, "café");
     }
@@ -4461,7 +4389,10 @@ mod tests {
         assert!(touchscreen_reported(true, false, None));
         assert!(!touchscreen_reported(false, false, None));
         // The override contradicts the seat in both directions.
-        assert!(touchscreen_reported(false, false, Some(true)), "a host with no touchscreen can still ask for the mobile interface");
+        assert!(
+            touchscreen_reported(false, false, Some(true)),
+            "a host with no touchscreen can still ask for the mobile interface"
+        );
         assert!(!touchscreen_reported(true, false, Some(false)), "a hybrid laptop can ask for the desktop one");
         // `CORDIAL_NO_TOUCH` wins over both, and has to: with it set nothing
         // reaches either touch native, so claiming a touchscreen would be a
@@ -4614,7 +4545,7 @@ mod tests {
 
     /// Keys are tracked independently, so releasing one does not free another.
     #[test]
-    fn one_keys_release_does_not_answer_for_another(){
+    fn one_keys_release_does_not_answer_for_another() {
         let (a, b) = (9004, 9005);
         remember_forwarded_press(a);
         assert!(!take_forwarded_press(b), "b was never pressed");
@@ -4790,7 +4721,11 @@ mod tests {
     #[test]
     fn where_the_seed_hovers() {
         let canvas = (1920, 1080);
-        assert_eq!(seed_position(Some((10.0, 20.0)), true, canvas), Some((10.0, 20.0)), "a seen pointer wins, touch or not");
+        assert_eq!(
+            seed_position(Some((10.0, 20.0)), true, canvas),
+            Some((10.0, 20.0)),
+            "a seen pointer wins, touch or not"
+        );
         assert_eq!(seed_position(Some((10.0, 20.0)), false, canvas), Some((10.0, 20.0)));
         assert_eq!(seed_position(None, true, canvas), None, "touch-only: no invented mouse");
         assert_eq!(seed_position(None, false, canvas), Some((960.0, 540.0)));

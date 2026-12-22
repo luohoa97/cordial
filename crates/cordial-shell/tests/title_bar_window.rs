@@ -131,7 +131,10 @@ fn the_window_keeps_one_row_the_engine_does_not_cover_when_no_bar_shows() {
     spin(800);
     let (_, _, _, h_back) = game.content_rect().unwrap();
     assert_eq!(h_back + bar, game.window().height(), "bar back: the strip is gone");
-    println!("visibility anchor: bar {bar}, content {h_bar} / {h_hidden} / {h_back}, window {}", game.window().height());
+    println!(
+        "visibility anchor: bar {bar}, content {h_bar} / {h_hidden} / {h_back}, window {}",
+        game.window().height()
+    );
     game.window().close();
 }
 
@@ -149,7 +152,8 @@ fn the_window_keeps_one_row_the_engine_does_not_cover_when_no_bar_shows() {
 fn the_compositor_draws_the_game_windows_bar_where_it_can() {
     libadwaita::init().unwrap();
     assert_eq!(TitleBar::from_env(), TitleBar::Default, "launch this test without CORDIAL_TITLE_BAR");
-    let launcher = HostWindow::new("Cordial launcher fixture", 640, 480, &gtk4::Box::new(gtk4::Orientation::Vertical, 0));
+    let launcher =
+        HostWindow::new("Cordial launcher fixture", 640, 480, &gtk4::Box::new(gtk4::Orientation::Vertical, 0));
     let game = HostWindow::with_canvas("Cordial server-side bar fixture", 640, 480);
     launcher.present();
     game.present();

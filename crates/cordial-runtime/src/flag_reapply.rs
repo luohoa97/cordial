@@ -85,9 +85,7 @@ pub const FALLBACK_AFTER: Duration = Duration::from_secs(150);
 /// may not need; that was chosen over teaching this function which names the
 /// reloader touches, a list that would have to be right on every Roblox build.
 pub fn needs_reapply(resolved: &BTreeMap<String, Resolved>) -> bool {
-    resolved
-        .iter()
-        .any(|(key, r)| crate::client_settings::is_roblox_flag(key) && r.source != Source::Builtin)
+    resolved.iter().any(|(key, r)| crate::client_settings::is_roblox_flag(key) && r.source != Source::Builtin)
 }
 
 /// Why a re-apply is happening, for the log line and the tests.
@@ -291,11 +289,12 @@ fn worker(s: &'static Shared, hooks: Hooks) {
                     break reason;
                 }
                 t = match t.next_deadline() {
-                    Some(at) => s
-                        .wake
-                        .wait_timeout(t, at.saturating_duration_since(now).max(Duration::from_millis(1)))
-                        .unwrap_or_else(|e| e.into_inner())
-                        .0,
+                    Some(at) => {
+                        s.wake
+                            .wait_timeout(t, at.saturating_duration_since(now).max(Duration::from_millis(1)))
+                            .unwrap_or_else(|e| e.into_inner())
+                            .0
+                    }
                     None => s.wake.wait(t).unwrap_or_else(|e| e.into_inner()),
                 };
             }
@@ -343,10 +342,7 @@ mod tests {
     use crate::flags::{resolve, Layer};
 
     fn layer(source: Source, pairs: &[(&str, &str)]) -> Layer {
-        Layer {
-            source,
-            values: pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
-        }
+        Layer { source, values: pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() }
     }
 
     // ---- the decision: is there anything to keep? ----------------------------
@@ -381,11 +377,7 @@ mod tests {
 
     #[test]
     fn a_plugin_or_a_chosen_mode_counts_the_same_as_the_users_file() {
-        for source in [
-            Source::Plugin("hide-gui".into()),
-            Source::Performance,
-            Source::DisplayRefresh,
-        ] {
+        for source in [Source::Plugin("hide-gui".into()), Source::Performance, Source::DisplayRefresh] {
             let r = resolve(vec![layer(source.clone(), &[("DFIntTaskSchedulerTargetFps", "144")])]);
             assert!(needs_reapply(&r), "{source:?}");
         }
@@ -516,7 +508,11 @@ mod tests {
         t.request();
         assert_eq!(t.due(at(t0, 5_000)), Some(Reason::Requested));
         t.begin(at(t0, 5_000));
-        assert_eq!(t.due(at(t0, 60_000)), Some(Reason::Confirm), "the request also consumed the refresh, which still gets its confirmation");
+        assert_eq!(
+            t.due(at(t0, 60_000)),
+            Some(Reason::Confirm),
+            "the request also consumed the refresh, which still gets its confirmation"
+        );
     }
 
     #[test]

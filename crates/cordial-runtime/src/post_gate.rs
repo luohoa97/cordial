@@ -250,12 +250,7 @@ pub fn waits_for_home(signed_in_at_start: bool, has_link: bool) -> bool {
 pub fn hold_for_home(logs_dir: &Path) {
     use cordial_linker_sys::game_activity::{home_interactive, home_ready};
     let until = |count: fn() -> u32, limit: Duration| {
-        wait(
-            || if count() == 0 { Probe::NotYet } else { Probe::Seen },
-            limit,
-            limit,
-            || std::thread::sleep(TICK),
-        )
+        wait(|| if count() == 0 { Probe::NotYet } else { Probe::Seen }, limit, limit, || std::thread::sleep(TICK))
     };
     if matches!(until(home_ready, HOME_WITHIN), Outcome::TimedOut { .. }) {
         hold(logs_dir);
@@ -314,7 +309,8 @@ mod tests {
 
     #[test]
     fn a_marker_cut_across_two_chunks_is_still_found() {
-        let line = b"... [FLog::SurfaceController] SurfaceController::RenderJob::stepDataModelJob: No DM yet. Continue...";
+        let line =
+            b"... [FLog::SurfaceController] SurfaceController::RenderJob::stepDataModelJob: No DM yet. Continue...";
         for cut in 1..line.len() {
             let mut s = MarkerScan::default();
             let a = s.feed(&line[..cut]);
@@ -344,7 +340,11 @@ mod tests {
         let out = wait(
             || {
                 n.set(n.get() + 1);
-                if n.get() >= 4 { Probe::Seen } else { Probe::NotYet }
+                if n.get() >= 4 {
+                    Probe::Seen
+                } else {
+                    Probe::NotYet
+                }
             },
             Duration::from_secs(3),
             Duration::from_secs(1),
@@ -356,9 +356,12 @@ mod tests {
 
     #[test]
     fn no_step_posts_anyway_after_the_timeout() {
-        let out = wait(|| Probe::NotYet, Duration::from_millis(30), Duration::from_secs(1), || {
-            std::thread::sleep(Duration::from_millis(2))
-        });
+        let out = wait(
+            || Probe::NotYet,
+            Duration::from_millis(30),
+            Duration::from_secs(1),
+            || std::thread::sleep(Duration::from_millis(2)),
+        );
         match out {
             Outcome::TimedOut { waited } => assert!(waited >= Duration::from_millis(30), "{waited:?}"),
             other => panic!("{other:?}"),
@@ -367,9 +370,12 @@ mod tests {
 
     #[test]
     fn no_log_gives_up_early_rather_than_waiting_out_the_timeout() {
-        let out = wait(|| Probe::NoLog, Duration::from_secs(60), Duration::from_millis(20), || {
-            std::thread::sleep(Duration::from_millis(2))
-        });
+        let out = wait(
+            || Probe::NoLog,
+            Duration::from_secs(60),
+            Duration::from_millis(20),
+            || std::thread::sleep(Duration::from_millis(2)),
+        );
         assert!(matches!(out, Outcome::NoLog { .. }), "{out:?}");
     }
 
@@ -394,8 +400,10 @@ mod tests {
 
         use std::io::Write;
         let mut f = std::fs::OpenOptions::new().append(true).open(&new).unwrap();
-        f.write_all(b"[FLog::SurfaceController] SurfaceController::RenderJob::stepDataModelJob: No DM yet. Continue...\n")
-            .unwrap();
+        f.write_all(
+            b"[FLog::SurfaceController] SurfaceController::RenderJob::stepDataModelJob: No DM yet. Continue...\n",
+        )
+        .unwrap();
         assert_eq!(p.probe(), Probe::Seen);
         let _ = std::fs::remove_dir_all(&dir);
     }

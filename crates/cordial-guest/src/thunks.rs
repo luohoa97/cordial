@@ -43,8 +43,7 @@ pub fn printf_like(name: &'static str, f: *const c_void, named: &'static [Ty], f
         // SAFETY: the guest passed a C string; identity mapping makes its
         // address a host address.
         let fmt = unsafe { CStr::from_ptr(c.x(fmt_index as u32) as *const i8) };
-        let rest = printf_types(fmt.to_bytes())
-            .map_err(|why| Fault::Unsupported { thunk: name.into(), why })?;
+        let rest = printf_types(fmt.to_bytes()).map_err(|why| Fault::Unsupported { thunk: name.into(), why })?;
         let mut all = named.to_vec();
         all.extend(rest);
         c.host(f as *const c_void, &all, Ret::Int(Ty::I32))
@@ -84,8 +83,13 @@ pub fn qsort() -> Handler {
         // SAFETY: base/n/size are the guest's, and describe guest memory the
         // host can address directly; the comparator is ours.
         unsafe {
-            qsort_r(c.x(0) as *mut c_void, c.x(1) as usize, c.x(2) as usize, host_cmp,
-                    &mut ctx as *mut Ctx as *mut c_void)
+            qsort_r(
+                c.x(0) as *mut c_void,
+                c.x(1) as usize,
+                c.x(2) as usize,
+                host_cmp,
+                &mut ctx as *mut Ctx as *mut c_void,
+            )
         };
         match ctx.fault {
             Some(f) => Err(f),

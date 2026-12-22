@@ -29,9 +29,9 @@
 //! for the Vulkan question, which a broken driver can hang and so is never
 //! asked in this process. Nothing here touches the network.
 
+use crate::gtk_renderer;
 use crate::nvidia::{self, FlatpakGl};
 use crate::profile;
-use crate::gtk_renderer;
 use crate::vulkan_probe::{self, Device, Failure, Kind};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -478,7 +478,9 @@ pub fn vulkan_devices(
                 );
                 let kernel = kernel_gpu_names(kernel_gpus);
                 if kernel.is_empty() {
-                    fix.push_str("No GPU was found in /sys/class/drm either; if this machine has one, its driver is not loaded.");
+                    fix.push_str(
+                        "No GPU was found in /sys/class/drm either; if this machine has one, its driver is not loaded.",
+                    );
                 } else {
                     fix.push_str(&format!(
                         "The kernel reports {kernel}, so the GPU is there and its Vulkan driver is not being used. {hint}"
@@ -514,16 +516,10 @@ pub fn vulkan_devices(
             "the Vulkan loader found no working driver (VK_ERROR_INCOMPATIBLE_DRIVER)",
             driver_fix,
         )],
-        Err(Failure::Instance(code)) => vec![check(
-            Level::Warn,
-            format!("Vulkan could not start (vkCreateInstance returned {code})"),
-            driver_fix,
-        )],
-        Err(Failure::NoDevices) => vec![check(
-            Level::Warn,
-            "Vulkan starts and lists no GPU",
-            driver_fix,
-        )],
+        Err(Failure::Instance(code)) => {
+            vec![check(Level::Warn, format!("Vulkan could not start (vkCreateInstance returned {code})"), driver_fix)]
+        }
+        Err(Failure::NoDevices) => vec![check(Level::Warn, "Vulkan starts and lists no GPU", driver_fix)],
         Err(Failure::TimedOut) => vec![check(
             Level::Warn,
             "asking Vulkan for its devices did not finish, so a driver is hanging",
@@ -610,11 +606,7 @@ pub fn nvidia_checks(devices: &[Device], host: &NvidiaHost) -> Vec<Check> {
     else {
         return Vec::new();
     };
-    let forced = if gate.overridden {
-        format!(" ({}, test only)", nvidia::FORCE_VENDOR_ENV)
-    } else {
-        String::new()
-    };
+    let forced = if gate.overridden { format!(" ({}, test only)", nvidia::FORCE_VENDOR_ENV) } else { String::new() };
     vec![driver_series(device, &gate, host, &forced), flatpak_extension(host), modeset(host)]
 }
 
@@ -682,10 +674,7 @@ fn flatpak_extension(host: &NvidiaHost) -> Check {
         ),
         FlatpakGl::Different { host, found } => check(
             Level::Warn,
-            format!(
-                "the host's NVIDIA driver is {host} and the Flatpak's GL extension is {}",
-                found.join(", ")
-            ),
+            format!("the host's NVIDIA driver is {host} and the Flatpak's GL extension is {}", found.join(", ")),
             gl.advice().unwrap_or_default(),
         ),
     }
@@ -697,10 +686,7 @@ fn modeset(host: &NvidiaHost) -> Check {
     let Some(text) = &host.modeset else {
         return check(
             Level::Info,
-            format!(
-                "nvidia-drm modeset is not visible from here ({} could not be read)",
-                nvidia::MODESET_PATH
-            ),
+            format!("nvidia-drm modeset is not visible from here ({} could not be read)", nvidia::MODESET_PATH),
             "That is usual inside a Flatpak, and is also what it looks like when nvidia_drm is not loaded. On the \
              machine itself, `cat /sys/module/nvidia_drm/parameters/modeset` should print Y if you use Wayland.",
         );
@@ -758,8 +744,13 @@ fn vulkan_icd_dirs(data_home: Option<PathBuf>, data_dirs: &str) -> Vec<PathBuf> 
     }
     dirs.extend(data_dirs.split(':').filter(|d| !d.is_empty()).map(|d| Path::new(d).join("vulkan/icd.d")));
     dirs.extend(
-        ["/etc/vulkan/icd.d", "/etc/xdg/vulkan/icd.d", "/usr/share/vulkan/icd.d", "/run/opengl-driver/share/vulkan/icd.d"]
-            .map(PathBuf::from),
+        [
+            "/etc/vulkan/icd.d",
+            "/etc/xdg/vulkan/icd.d",
+            "/usr/share/vulkan/icd.d",
+            "/run/opengl-driver/share/vulkan/icd.d",
+        ]
+        .map(PathBuf::from),
     );
     dirs
 }
@@ -883,10 +874,9 @@ pub fn keyring(bus: Option<&zbus::blocking::Connection>) -> Check {
             "Your sign-in will be kept in a plain file, and notifications and GameMode will not work. \
              Run Cordial from inside your desktop session.",
         ),
-        Some(bus) if bus_has(bus, "org.freedesktop.secrets") => keyring_check(
-            &std::env::var(crate::secrets::SETTING).unwrap_or_default(),
-            crate::secrets::usable,
-        ),
+        Some(bus) if bus_has(bus, "org.freedesktop.secrets") => {
+            keyring_check(&std::env::var(crate::secrets::SETTING).unwrap_or_default(), crate::secrets::usable)
+        }
         Some(_) => check(
             Level::Warn,
             "no keyring (Secret Service) in this session",
@@ -1118,20 +1108,14 @@ pub fn vr(readiness: &crate::vr::Readiness, runtime_chosen: bool) -> Vec<Check> 
     }
     let mut out = vec![match &readiness.quest_build {
         Some(e) => check(Level::Ok, format!("VR: Quest build {} is imported", e.version), ""),
-        None => check(
-            Level::Info,
-            "VR: no Quest build imported",
-            "Import it from your headset in Settings → VR.",
-        ),
+        None => check(Level::Info, "VR: no Quest build imported", "Import it from your headset in Settings → VR."),
     }];
     out.push(match &readiness.runtime {
         Chosen::System(r) => check(Level::Ok, format!("VR: OpenXR runtime {} (the system's active one)", r.name), ""),
         Chosen::Manifest(r) => check(Level::Ok, format!("VR: OpenXR runtime {} (chosen in Settings)", r.name), ""),
-        Chosen::Missing(why) => check(
-            if runtime_chosen { Level::Warn } else { Level::Info },
-            "VR: no usable OpenXR runtime",
-            why.clone(),
-        ),
+        Chosen::Missing(why) => {
+            check(if runtime_chosen { Level::Warn } else { Level::Info }, "VR: no usable OpenXR runtime", why.clone())
+        }
     });
     match readiness.wivrn_server {
         Some(true) => out.push(check(Level::Ok, "VR: the WiVRn server is running", "")),
@@ -1206,7 +1190,11 @@ mod tests {
     fn nixos_driver_directory_is_searched() {
         let dirs = vulkan_icd_dirs(Some(PathBuf::from("/home/a/.local/share")), "/usr/local/share:/usr/share");
         assert!(dirs.contains(&PathBuf::from("/run/opengl-driver/share/vulkan/icd.d")));
-        assert_eq!(dirs[0], PathBuf::from("/home/a/.local/share/vulkan/icd.d"), "the user's own directory is read first");
+        assert_eq!(
+            dirs[0],
+            PathBuf::from("/home/a/.local/share/vulkan/icd.d"),
+            "the user's own directory is read first"
+        );
     }
 
     #[test]
@@ -1299,11 +1287,7 @@ mod tests {
     fn a_launcher_on_xwayland_does_not_make_the_game_x11() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("wayland-1"), "").unwrap();
-        let env = Env {
-            runtime_dir: Some(dir.path().to_path_buf()),
-            gdk_backend: Some("x11".into()),
-            ..wayland_env()
-        };
+        let env = Env { runtime_dir: Some(dir.path().to_path_buf()), gdk_backend: Some("x11".into()), ..wayland_env() };
         let c = session(&env);
         assert_eq!(c.level, Level::Ok, "{c:?}");
         assert!(c.what.contains("GDK_BACKEND=x11"), "{c:?}");
@@ -1339,10 +1323,18 @@ mod tests {
         assert_eq!(with_gpu.len(), 1);
         assert_eq!(with_gpu[0].level, Level::Warn);
         assert!(with_gpu[0].what.contains("llvmpipe"), "{:?}", with_gpu[0]);
-        assert!(with_gpu[0].fix.contains("NVIDIA GPU") && with_gpu[0].fix.contains("not being used"), "{:?}", with_gpu[0]);
+        assert!(
+            with_gpu[0].fix.contains("NVIDIA GPU") && with_gpu[0].fix.contains("not being used"),
+            "{:?}",
+            with_gpu[0]
+        );
         // Roblox does not render on the CPU Vulkan device (it logs "is emulated,
         // skipping" and takes OpenGL ES), so the line must not say it does.
-        assert!(with_gpu[0].fix.contains("OpenGL ES") && !with_gpu[0].fix.contains("render in software"), "{:?}", with_gpu[0]);
+        assert!(
+            with_gpu[0].fix.contains("OpenGL ES") && !with_gpu[0].fix.contains("render in software"),
+            "{:?}",
+            with_gpu[0]
+        );
 
         // With no GPU seen by the kernel, it does not claim one.
         let without = vulkan_devices(Some(&devices), &[], false, &FlatpakGl::NotFlatpak);
@@ -1351,10 +1343,8 @@ mod tests {
 
     #[test]
     fn a_cpu_renderer_beside_a_real_gpu_is_only_a_note() {
-        let devices = Ok(vec![
-            device(Kind::Integrated, 0x8086, "Intel(R) Graphics"),
-            device(Kind::Cpu, 0x10005, "llvmpipe"),
-        ]);
+        let devices =
+            Ok(vec![device(Kind::Integrated, 0x8086, "Intel(R) Graphics"), device(Kind::Cpu, 0x10005, "llvmpipe")]);
         let checks = vulkan_devices(Some(&devices), &[0x8086], false, &FlatpakGl::NotFlatpak);
         assert!(checks.iter().all(|c| c.level != Level::Warn), "{checks:?}");
         assert!(checks.iter().any(|c| c.what.contains("Intel")));
@@ -1655,10 +1645,7 @@ mod tests {
 
     #[test]
     fn the_verdict_counts_and_the_render_indents_the_fix() {
-        let checks = [
-            check(Level::Ok, "fine", ""),
-            check(Level::Warn, "odd", "do this\nthen that"),
-        ];
+        let checks = [check(Level::Ok, "fine", ""), check(Level::Warn, "odd", "do this\nthen that")];
         let text = render(&checks);
         assert!(text.contains("ok    fine\n"), "{text}");
         assert!(text.contains("      do this\n      then that\n"), "{text}");
@@ -1682,7 +1669,12 @@ mod tests {
     #[test]
     fn vr_is_one_info_line_until_somebody_sets_it_up() {
         use crate::vr::{Chosen, Readiness, Runtime};
-        let never = Readiness { quest_build: None, runtime: Chosen::Missing("none".into()), wivrn_server: None, sandboxed: false };
+        let never = Readiness {
+            quest_build: None,
+            runtime: Chosen::Missing("none".into()),
+            wivrn_server: None,
+            sandboxed: false,
+        };
         let lines = vr(&never, false);
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].level, Level::Info);
@@ -1699,13 +1691,22 @@ mod tests {
             provenance: None,
             version_code: None,
         };
-        let set_up = Readiness { quest_build: Some(entry), runtime: Chosen::Manifest(wivrn), wivrn_server: Some(false), sandboxed: false };
+        let set_up = Readiness {
+            quest_build: Some(entry),
+            runtime: Chosen::Manifest(wivrn),
+            wivrn_server: Some(false),
+            sandboxed: false,
+        };
         let lines = vr(&set_up, true);
         assert_eq!(lines.len(), 3, "{lines:?}");
         assert!(lines.iter().all(|c| c.level <= Level::Info), "VR is optional and must not fail the doctor");
 
-        let gone = Readiness { quest_build: None, runtime: Chosen::Missing("gone".into()), wivrn_server: None, sandboxed: false };
+        let gone = Readiness {
+            quest_build: None,
+            runtime: Chosen::Missing("gone".into()),
+            wivrn_server: None,
+            sandboxed: false,
+        };
         assert!(vr(&gone, true).iter().any(|c| c.level == Level::Warn));
     }
-
 }

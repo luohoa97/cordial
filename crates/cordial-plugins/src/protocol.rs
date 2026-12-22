@@ -25,20 +25,27 @@ pub struct Request {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "status", rename_all = "kebab-case")]
 pub enum Response {
-    Ok { id: u64, result: serde_json::Value },
+    Ok {
+        id: u64,
+        result: serde_json::Value,
+    },
     /// The call was refused. `denied` is distinct from `error` on purpose: a
     /// plugin author needs to tell "I was not allowed" from "it went wrong",
     /// and collapsing them produces bug reports about the wrong thing.
-    Denied { id: u64, capability: String },
-    Error { id: u64, message: String },
+    Denied {
+        id: u64,
+        capability: String,
+    },
+    Error {
+        id: u64,
+        message: String,
+    },
 }
 
 impl Response {
     pub fn id(&self) -> u64 {
         match self {
-            Response::Ok { id, .. } | Response::Denied { id, .. } | Response::Error { id, .. } => {
-                *id
-            }
+            Response::Ok { id, .. } | Response::Denied { id, .. } | Response::Error { id, .. } => *id,
         }
     }
 }
@@ -171,10 +178,7 @@ mod tests {
     #[test]
     fn setting_a_live_flag_needs_its_own_capability() {
         assert_eq!(required_capability("flags.set"), Some(Capability::FlagsWrite));
-        assert_eq!(
-            required_capability("flags.setDynamic"),
-            Some(Capability::FlagsWriteDynamic)
-        );
+        assert_eq!(required_capability("flags.setDynamic"), Some(Capability::FlagsWriteDynamic));
     }
 
     #[test]

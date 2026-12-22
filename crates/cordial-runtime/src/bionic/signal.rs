@@ -152,11 +152,7 @@ fn mask_call(
         to_glibc(unsafe { *set }, &mut new_buf);
         new_buf.as_ptr() as *const c_void
     };
-    let old_ptr = if old.is_null() {
-        std::ptr::null_mut()
-    } else {
-        old_buf.as_mut_ptr() as *mut c_void
-    };
+    let old_ptr = if old.is_null() { std::ptr::null_mut() } else { old_buf.as_mut_ptr() as *mut c_void };
 
     // SAFETY: both buffers are large enough for glibc's sigset_t.
     let rc = unsafe { f(how, new_ptr, old_ptr) };
@@ -168,19 +164,11 @@ fn mask_call(
     rc
 }
 
-extern "C" fn b_sigprocmask(
-    how: c_int,
-    set: *const BionicSigset,
-    old: *mut BionicSigset,
-) -> c_int {
+extern "C" fn b_sigprocmask(how: c_int, set: *const BionicSigset, old: *mut BionicSigset) -> c_int {
     mask_call(how, set, old, sigprocmask)
 }
 
-extern "C" fn b_pthread_sigmask(
-    how: c_int,
-    set: *const BionicSigset,
-    old: *mut BionicSigset,
-) -> c_int {
+extern "C" fn b_pthread_sigmask(how: c_int, set: *const BionicSigset, old: *mut BionicSigset) -> c_int {
     mask_call(how, set, old, pthread_sigmask)
 }
 
@@ -258,11 +246,7 @@ pub fn hand_back_sigill() {
     unsafe { sigaction(SIGILL, wanted.as_ptr() as *const c_void, std::ptr::null_mut()) };
 }
 
-extern "C" fn b_sigaction(
-    sig: c_int,
-    act: *const BionicSigaction,
-    old: *mut BionicSigaction,
-) -> c_int {
+extern "C" fn b_sigaction(sig: c_int, act: *const BionicSigaction, old: *mut BionicSigaction) -> c_int {
     // SAFETY: bionic's contract is null or a pointer to its 32-byte struct
     // sigaction, valid for the call.
     let act = unsafe { act.as_ref() };
@@ -439,7 +423,13 @@ mod tests {
         assert_eq!(old.sa_handler as usize, original.sa_sigaction, "the previous handler must come back");
 
         // And what was installed reads back as what was asked for.
-        let mut now = BionicSigaction { sa_flags: 0, _pad: 0, sa_handler: std::ptr::null_mut(), sa_mask: 0, sa_restorer: std::ptr::null_mut() };
+        let mut now = BionicSigaction {
+            sa_flags: 0,
+            _pad: 0,
+            sa_handler: std::ptr::null_mut(),
+            sa_mask: 0,
+            sa_restorer: std::ptr::null_mut(),
+        };
         assert_eq!(b_sigaction(SIG, std::ptr::null(), &mut now), 0);
         assert_eq!(now.sa_handler, new.sa_handler);
         assert_ne!(now.sa_flags & libc::SA_RESTART, 0);

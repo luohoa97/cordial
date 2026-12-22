@@ -60,9 +60,7 @@ fn main() {
     // build, and that claim is worth one request rather than an afternoon. The
     // desktop path is the control in the same run: if both fail, the network is
     // the story, and if only the Android one fails, the absence is real.
-    for (what, url) in
-        [("desktop", download::DEPLOY_HISTORY), ("android", download::ANDROID_DEPLOY_HISTORY)]
-    {
+    for (what, url) in [("desktop", download::DEPLOY_HISTORY), ("android", download::ANDROID_DEPLOY_HISTORY)] {
         match http::get_text(url) {
             // The body is hundreds of kilobytes of deployment lines, so this
             // prints what it looked for rather than what it got. `android` and
@@ -85,10 +83,13 @@ fn main() {
     println!("== the build on this machine");
     let build = install::build_dir();
     let lib = install::engine_dir();
-    println!("  managed build: {}", match install::managed_base() {
-        Some(base) => base.display().to_string(),
-        None => format!("none yet in {}", build.display()),
-    });
+    println!(
+        "  managed build: {}",
+        match install::managed_base() {
+            Some(base) => base.display().to_string(),
+            None => format!("none yet in {}", build.display()),
+        }
+    );
     match engine::installed_version(&lib) {
         Some(version) => println!(
             "  engine {version} (major {:?}), read out of {}",

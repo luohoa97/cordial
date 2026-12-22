@@ -23,7 +23,8 @@ fn a_session_links_forwards_and_writes_an_exit_record() {
     let serving = std::thread::spawn(move || {
         let deadline = Instant::now() + Duration::from_secs(10);
         let dir = loop {
-            let found = std::fs::read_dir(&runtime_dir).ok().and_then(|mut d| d.next()).and_then(|e| e.ok()).map(|e| e.path());
+            let found =
+                std::fs::read_dir(&runtime_dir).ok().and_then(|mut d| d.next()).and_then(|e| e.ok()).map(|e| e.path());
             if let Some(d) = found {
                 break d;
             }
@@ -64,7 +65,8 @@ fn a_session_links_forwards_and_writes_an_exit_record() {
     // engine.version and game.presence become core events; game.joined only
     // updates the state.
     assert_eq!(summary.forwarded, 2, "{summary:?}");
-    let record: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&summary.exit_record).unwrap()).unwrap();
+    let record: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&summary.exit_record).unwrap()).unwrap();
     assert_eq!(record["code"], 0);
     assert_eq!(record["linked"], true);
     let _ = std::fs::remove_dir_all(&root);
@@ -87,7 +89,8 @@ fn a_launcher_hears_the_runtime_through_the_session_and_can_stop_it() {
     let runtime = std::thread::spawn(move || {
         let deadline = Instant::now() + Duration::from_secs(10);
         let dir = loop {
-            let found = std::fs::read_dir(&inner_root).ok().and_then(|mut d| d.next()).and_then(|e| e.ok()).map(|e| e.path());
+            let found =
+                std::fs::read_dir(&inner_root).ok().and_then(|mut d| d.next()).and_then(|e| e.ok()).map(|e| e.path());
             if let Some(d) = found {
                 break d;
             }
@@ -166,7 +169,11 @@ fn a_runtime_that_ends_before_it_listens_ends_the_session_promptly() {
         outer_dir: None,
     })
     .unwrap();
-    assert!(started.elapsed() < Duration::from_secs(10), "the session waited {:?} for a link to a runtime that had already exited", started.elapsed());
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "the session waited {:?} for a link to a runtime that had already exited",
+        started.elapsed()
+    );
     assert!(!summary.linked);
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -40,14 +40,16 @@ const BEARER_OR_BASIC_PATTERN = /\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi;
 // Provider-prefixed API keys: Stripe/OpenAI `sk_`/`pk_`, GitHub
 // `ghp_`/`gho_`/`ghu_`/`ghs_`/`ghr_`, and their kin. Keeps the prefix so the
 // redacted text still says which kind of credential was there.
-const PROVIDER_KEY_PATTERN = /\b(sk|pk|rk|re|ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_-]{12,}/g;
+const PROVIDER_KEY_PATTERN =
+  /\b(sk|pk|rk|re|ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_-]{12,}/g;
 
 // Slack `xoxb-`/`xoxp-`/...
 const SLACK_TOKEN_PATTERN = /\bxox[bpsoae]-[A-Za-z0-9-]{10,}/g;
 
 // JWTs (three base64url segments) — replaced whole; no part of a JWT is safe
 // to keep, the header and payload are only base64, not encrypted.
-const JWT_PATTERN = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g;
+const JWT_PATTERN =
+  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g;
 
 // Credentials in a URL userinfo component, e.g. `postgres://user:pw@host`.
 // The host is deliberately kept — that is the diagnostic half.
@@ -72,7 +74,8 @@ const HOME_PATH_PATTERN = /\/home\/[^/\s"'`]+/g;
 // IPv4 only (0-255 per octet) to cut down on false positives against version
 // strings, though some ambiguity with e.g. "1.2.3.4"-shaped build numbers is
 // an accepted, documented limitation — see module docstring.
-const IPV4_PATTERN = /\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b/g;
+const IPV4_PATTERN =
+  /\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b/g;
 
 // Shell-prompt style `user@host:` (e.g. pasted terminal output like
 // `neil@fedora-box:~/Downloads$`). Redacts both the user and host segments,

@@ -98,9 +98,7 @@ pub fn root() -> PathBuf {
 /// absolute paths are refused rather than sanitised — quietly rewriting a name
 /// would mean the profile someone selected is not the one they get.
 pub fn is_valid_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 64
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    !name.is_empty() && name.len() <= 64 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 pub fn dir(name: &str) -> Result<PathBuf, String> {
@@ -203,8 +201,7 @@ pub fn acquire(name: &str) -> Result<Claim, Error> {
     restrict_to_owner(&dir);
 
     let lock_path = dir.join(".lock");
-    let file =
-        File::create(&lock_path).map_err(|e| Error::Unusable(format!("{}: {e}", lock_path.display())))?;
+    let file = File::create(&lock_path).map_err(|e| Error::Unusable(format!("{}: {e}", lock_path.display())))?;
 
     // SAFETY: `file` is open for the duration of the call and outlives it.
     if unsafe { flock(file.as_raw_fd(), LOCK_EX_NB) } != 0 {
@@ -609,14 +606,10 @@ fn holder_of(path: &Path) -> Option<Holder> {
                 continue;
             }
             let command = std::fs::read(entry.path().join("cmdline"))
-                .map(|raw| {
-                    String::from_utf8_lossy(&raw).replace('\0', " ").trim().to_string()
-                })
+                .map(|raw| String::from_utf8_lossy(&raw).replace('\0', " ").trim().to_string())
                 .unwrap_or_default();
-            let running_for = std::fs::metadata(entry.path())
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|start| start.elapsed().ok());
+            let running_for =
+                std::fs::metadata(entry.path()).and_then(|m| m.modified()).ok().and_then(|start| start.elapsed().ok());
             let mut holder = Holder { pid, command, running_for, prefix: None };
             holder.prefix = holder.rosemary_prefix();
             return Some(holder);
@@ -941,11 +934,8 @@ pub fn downgrade_warning(last: Option<&str>, target: &str) -> Option<String> {
 /// the symptom -- a launch that fails on a missing directory, in a profile
 /// nobody had touched -- gives no hint of the cause.
 pub fn all_pinned_versions() -> Vec<String> {
-    let mut pinned: Vec<String> = list()
-        .iter()
-        .filter_map(|name| dir(name).ok())
-        .filter_map(|d| pinned_version(&d))
-        .collect();
+    let mut pinned: Vec<String> =
+        list().iter().filter_map(|name| dir(name).ok()).filter_map(|d| pinned_version(&d)).collect();
     pinned.sort();
     pinned.dedup();
     pinned
@@ -1123,9 +1113,9 @@ fn a_client_is_running() -> bool {
     let Ok(entries) = std::fs::read_dir("/proc") else {
         return false;
     };
-    entries.flatten().any(|e| {
-        std::fs::read_to_string(e.path().join("comm")).is_ok_and(|comm| comm.trim() == "cordial-run")
-    })
+    entries
+        .flatten()
+        .any(|e| std::fs::read_to_string(e.path().join("comm")).is_ok_and(|comm| comm.trim() == "cordial-run"))
 }
 
 /// Make a profile directory readable only by its owner.
@@ -1334,10 +1324,7 @@ mod tests {
         // nor do so if asked. A button that signals whatever holds a file open
         // is one that eventually signals something else.
         assert!(!holder.is_cordial());
-        assert!(
-            holder.ask_to_stop().is_err(),
-            "Cordial must refuse to signal a process it did not start"
-        );
+        assert!(holder.ask_to_stop().is_err(), "Cordial must refuse to signal a process it did not start");
 
         let _ = child.kill();
         let _ = child.wait();
@@ -1387,8 +1374,7 @@ mod tests {
                 // grandchild's inherited descriptor before it exists.
                 let grandchild = std::env::var_os("CORDIAL_TEST_GRANDCHILD")
                     .map(|_| std::process::Command::new("sleep").arg("10").spawn().unwrap());
-                std::fs::write(&report, format!("claimed {}", claim.profile_dir().display()))
-                    .unwrap();
+                std::fs::write(&report, format!("claimed {}", claim.profile_dir().display())).unwrap();
                 if grandchild.is_some() {
                     // Exit while it lives: whether the lock goes with this
                     // process is the question.
@@ -1418,9 +1404,8 @@ mod tests {
         let report = std::env::temp_dir().join(format!("cordial-shell-claim-report-{tag}"));
         let _ = std::fs::remove_file(&report);
 
-        let mut command = std::process::Command::new(
-            std::env::current_exe().expect("a test binary knows its own path"),
-        );
+        let mut command =
+            std::process::Command::new(std::env::current_exe().expect("a test binary knows its own path"));
         command
             .args(["--exact", "profile::tests::instance_helper", "--ignored", "--test-threads=1"])
             .env("CORDIAL_TEST_CLAIM", name)
@@ -1674,7 +1659,8 @@ mod tests {
         // Same guard as `ask_to_stop`, and worth its own test here rather than
         // trusting that the check was only copied correctly: `force_stop` is
         // the sharper signal, so a slip in this one does more damage.
-        let holder = Holder { pid: 649889, command: "/usr/bin/grep -r something".into(), running_for: None, prefix: None };
+        let holder =
+            Holder { pid: 649889, command: "/usr/bin/grep -r something".into(), running_for: None, prefix: None };
         let err = holder.force_stop().expect_err("a stranger's process must be refused");
         assert!(err.contains("not a Cordial client"), "{err}");
     }
@@ -1779,7 +1765,6 @@ mod tests {
         assert!(profile.join("data").is_dir());
         let _ = std::fs::remove_dir_all(&root);
     }
-
 
     /// The warning is for an older build only: the same one and a newer one
     /// are ordinary, and a profile that has recorded nothing has nothing to

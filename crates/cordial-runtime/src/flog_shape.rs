@@ -61,11 +61,7 @@ pub fn warnings(base: &Map<String, Value>, overrides: &Map<String, Value>) -> Ve
         if !is_bare_number(&given) {
             continue;
         }
-        let settings_names_a_severity = base
-            .get(key)
-            .and_then(Value::as_str)
-            .map(is_severity)
-            .unwrap_or(false);
+        let settings_names_a_severity = base.get(key).and_then(Value::as_str).map(is_severity).unwrap_or(false);
         if settings_names_a_severity || measured_to_need_a_name(key) {
             out.push(format!(
                 "{key}={given:?} is a bare number, and a channel like this one logs nothing for a number; \
@@ -108,7 +104,10 @@ mod tests {
     #[test]
     fn a_severity_name_is_never_warned_about() {
         let base = map(json!({"FLogNetwork": "7", "FLogAudio": "Info"}));
-        let w = warnings(&base, &map(json!({"FLogNetwork": "Verbose", "FLogNativeDM": "Verbose", "FLogAudio": "Warning,6"})));
+        let w = warnings(
+            &base,
+            &map(json!({"FLogNetwork": "Verbose", "FLogNativeDM": "Verbose", "FLogAudio": "Warning,6"})),
+        );
         assert!(w.is_empty(), "{w:?}");
     }
 

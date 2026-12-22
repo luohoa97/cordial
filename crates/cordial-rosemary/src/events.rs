@@ -114,7 +114,10 @@ mod tests {
         assert_eq!(p.feed(off, 0), Some(Observed::LoginItem(false)));
         // "Launch at login" drives the app itself.
         assert_eq!(p.feed("rosemary-login-item: enabled com.roblox.RobloxPlayer", 0), Some(Observed::LoginItem(true)));
-        assert_eq!(p.feed("rosemary-login-item: disabled com.roblox.RobloxPlayer", 0), Some(Observed::LoginItem(false)));
+        assert_eq!(
+            p.feed("rosemary-login-item: disabled com.roblox.RobloxPlayer", 0),
+            Some(Observed::LoginItem(false))
+        );
     }
 
     #[test]
@@ -151,7 +154,10 @@ mod tests {
     #[test]
     fn only_the_leave_marker_is_a_leave() {
         let mut p = LineParser::default();
-        assert_eq!(p.feed("[FLog::SingleSurfaceApp] leaveUGCGameInternal", 9), Some(Observed::Left(GameLeft { at: 9 })));
+        assert_eq!(
+            p.feed("[FLog::SingleSurfaceApp] leaveUGCGameInternal", 9),
+            Some(Observed::Left(GameLeft { at: 9 }))
+        );
         assert_eq!(p.feed("[FLog::Network] Disconnect: peer went away", 9), None);
         // A job id that is not a UUID is dropped rather than carried.
         p.feed("! Joining game 'x --evil' place 1818 at y", 1);

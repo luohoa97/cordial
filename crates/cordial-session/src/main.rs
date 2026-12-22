@@ -39,7 +39,14 @@ fn main() {
     if command.is_empty() {
         fail(2, "no runtime command: put it after `--`");
     }
-    let cfg = cordial_session::Config { profile, command, expect_id, exit_record, connect_within: Duration::from_secs(60), outer_dir };
+    let cfg = cordial_session::Config {
+        profile,
+        command,
+        expect_id,
+        exit_record,
+        connect_within: Duration::from_secs(60),
+        outer_dir,
+    };
     match cordial_session::run(cfg) {
         // A game the launcher asked to stop ends cleanly even when it had to be
         // killed, or the launcher would show its crash page for a Quit.

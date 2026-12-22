@@ -96,8 +96,7 @@ pub fn arm(symbol: impl Fn(&str) -> Option<*mut c_void>, assets: &str, width: i3
         tracing::info!(target: "launch", "not subscribing to {GAME_LAUNCH} (CORDIAL_NO_GAME_LAUNCH)");
         return;
     }
-    let Some(start_game) =
-        symbol("Java_com_roblox_engine_jni_NativeGLInterface_nativeAppBridgeV2StartGameWithParam")
+    let Some(start_game) = symbol("Java_com_roblox_engine_jni_NativeGLInterface_nativeAppBridgeV2StartGameWithParam")
     else {
         tracing::warn!(target: "launch", "nativeAppBridgeV2StartGameWithParam is not exported; Play will do nothing");
         return;
@@ -106,11 +105,22 @@ pub fn arm(symbol: impl Fn(&str) -> Option<*mut c_void>, assets: &str, width: i3
         tracing::warn!(target: "launch", "MessageBus.doSubscribeRaw is not exported; Play will do nothing");
         return;
     };
-    let leave_game = symbol("Java_com_roblox_engine_jni_NativeGLInterface_nativeAppBridgeV2LeaveGame").map(|p| p as usize);
-    let session = SESSION_NATIVES.map(|n| symbol(&format!("Java_com_roblox_engine_jni_NativeGLInterface_{n}")).map(|p| p as usize));
-    let start_app = symbol("Java_com_roblox_engine_jni_NativeGLInterface_nativeAppBridgeV2StartAppWithParams").map(|p| p as usize);
+    let leave_game =
+        symbol("Java_com_roblox_engine_jni_NativeGLInterface_nativeAppBridgeV2LeaveGame").map(|p| p as usize);
+    let session = SESSION_NATIVES
+        .map(|n| symbol(&format!("Java_com_roblox_engine_jni_NativeGLInterface_{n}")).map(|p| p as usize));
+    let start_app =
+        symbol("Java_com_roblox_engine_jni_NativeGLInterface_nativeAppBridgeV2StartAppWithParams").map(|p| p as usize);
     if ARMED
-        .set(Armed { start_game: start_game as usize, leave_game, session, start_app, assets: assets.to_owned(), width, height })
+        .set(Armed {
+            start_game: start_game as usize,
+            leave_game,
+            session,
+            start_app,
+            assets: assets.to_owned(),
+            width,
+            height,
+        })
         .is_err()
     {
         tracing::warn!(target: "launch", "arm() called twice; keeping the first");
@@ -120,7 +130,13 @@ pub fn arm(symbol: impl Fn(&str) -> Option<*mut c_void>, assets: &str, width: i3
     let mut err = vec![0u8; 512];
     // SAFETY: `subscribe` is the export named above; every buffer outlives the call.
     let rc = unsafe {
-        cordial_messagebus_subscribe(subscribe, id.as_ptr(), Some(on_launch), err.as_mut_ptr() as *mut c_char, err.len())
+        cordial_messagebus_subscribe(
+            subscribe,
+            id.as_ptr(),
+            Some(on_launch),
+            err.as_mut_ptr() as *mut c_char,
+            err.len(),
+        )
     };
     if rc == 0 {
         tracing::debug!(target: "launch", "subscribed to {GAME_LAUNCH}; a launch will call nativeAppBridgeV2StartGameWithParam");
@@ -131,8 +147,12 @@ pub fn arm(symbol: impl Fn(&str) -> Option<*mut c_void>, assets: &str, width: i3
 }
 
 /// `ExperienceSession`'s lifecycle natives, in [`Armed::session`]'s order.
-const SESSION_NATIVES: [&str; 4] =
-    ["nativeOnExperienceSessionResume", "nativeOnFragmentStart", "nativeOnExperienceSessionPause", "nativeOnFragmentStop"];
+const SESSION_NATIVES: [&str; 4] = [
+    "nativeOnExperienceSessionResume",
+    "nativeOnFragmentStart",
+    "nativeOnExperienceSessionPause",
+    "nativeOnFragmentStop",
+];
 
 /// Whether the session lifecycle is played at all; `CORDIAL_NO_GAME_LIFECYCLE=1`
 /// is the control, leaving launch and leave as they were before it.
@@ -307,7 +327,14 @@ fn restart_app(armed: &Armed) {
     };
     // SAFETY: resolved under its own name in `arm`, against the loaded
     // engine, which is never unloaded; the same call `load.rs` makes at start.
-    match unsafe { cordial_linker_sys::game_activity::appbridge_start_app(native as *mut c_void, &armed.assets, armed.width, armed.height) } {
+    match unsafe {
+        cordial_linker_sys::game_activity::appbridge_start_app(
+            native as *mut c_void,
+            &armed.assets,
+            armed.width,
+            armed.height,
+        )
+    } {
         Ok(()) => tracing::debug!(target: "launch", "nativeAppBridgeV2StartAppWithParams returned"),
         Err(e) => tracing::warn!(target: "launch", "nativeAppBridgeV2StartAppWithParams failed: {e}"),
     }
@@ -453,9 +480,10 @@ mod tests {
     /// with the join attempt id replaced.
     #[test]
     fn the_deep_link_payload_is_carried_whole() {
-        let (f, carried, dropped) =
-            parse(r#"{"placeId":1818,"referralPage":"DeepLink","joinAttemptId":"00000000-0000-0000-0000-000000000000"}"#)
-                .unwrap();
+        let (f, carried, dropped) = parse(
+            r#"{"placeId":1818,"referralPage":"DeepLink","joinAttemptId":"00000000-0000-0000-0000-000000000000"}"#,
+        )
+        .unwrap();
         assert_eq!(f.place_id, 1818);
         assert_eq!(f.referral_page, "DeepLink");
         assert_eq!(f.join_attempt_id, "00000000-0000-0000-0000-000000000000");

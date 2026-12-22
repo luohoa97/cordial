@@ -126,9 +126,8 @@ fn import_into(path: &Path, text: &str, replace: bool) -> Result<Report, String>
         BTreeMap::new()
     } else {
         match std::fs::read_to_string(path) {
-            Ok(existing) => fd::parse(&existing).map_err(|e| {
-                format!("{} is not a usable flags file ({e}); it was not changed", path.display())
-            })?,
+            Ok(existing) => fd::parse(&existing)
+                .map_err(|e| format!("{} is not a usable flags file ({e}); it was not changed", path.display()))?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
             Err(e) => return Err(format!("{}: {e}", path.display())),
         }
@@ -191,7 +190,8 @@ mod tests {
     #[test]
     fn valid_log_values_and_one_bad_line_import_the_rest_and_name_the_bad_one() {
         let (_dir, path) = scratch();
-        let text = r#"{"FLogAudio": "Info", "DFLogWebSocketTraceError": "Warning,6", "FFlagBad": "maybe", "DFIntOk": 3}"#;
+        let text =
+            r#"{"FLogAudio": "Info", "DFLogWebSocketTraceError": "Warning,6", "FFlagBad": "maybe", "DFIntOk": 3}"#;
         let report = import_into(&path, text, false).unwrap();
         assert!(!report.nothing_taken);
         assert!(report.notes.iter().any(|n| n.starts_with("skipped FFlagBad: ")), "{:?}", report.notes);

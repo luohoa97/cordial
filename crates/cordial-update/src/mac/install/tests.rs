@@ -16,11 +16,7 @@ fn tmp(tag: &str) -> PathBuf {
 fn zip_with(path: &Path, files: &[(&str, &[u8])]) {
     let mut w = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
     for (name, body) in files {
-        w.start_file(
-            *name,
-            zip::write::SimpleFileOptions::default().unix_permissions(0o755),
-        )
-        .unwrap();
+        w.start_file(*name, zip::write::SimpleFileOptions::default().unix_permissions(0o755)).unwrap();
         w.write_all(body).unwrap();
     }
     w.finish().unwrap();
@@ -48,21 +44,12 @@ fn a_key_that_is_not_a_cdn_build_name_is_never_joined_to_a_path() {
 fn an_unsigned_executable_is_refused_and_nothing_is_left_installed() {
     let root = tmp("unsigned");
     let zip = root.join("p.zip");
-    zip_with(
-        &zip,
-        &[(
-            "RobloxPlayer.app/Contents/MacOS/RobloxPlayer",
-            b"not a mach-o at all",
-        )],
-    );
+    zip_with(&zip, &[("RobloxPlayer.app/Contents/MacOS/RobloxPlayer", b"not a mach-o at all")]);
     let err = install_archive(&root, UPLOAD, &zip, &Trust::ROBLOX).unwrap_err();
     assert!(matches!(err, InstallError::Verify(_)), "{err}");
     assert!(installed_app(&root, UPLOAD).is_none());
     assert!(kept(&root).is_empty());
-    assert!(
-        !root.join(format!(".staging-{UPLOAD}")).exists(),
-        "staging is cleaned up"
-    );
+    assert!(!root.join(format!(".staging-{UPLOAD}")).exists(), "staging is cleaned up");
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -70,14 +57,8 @@ fn an_unsigned_executable_is_refused_and_nothing_is_left_installed() {
 fn a_bundle_without_the_executable_is_refused_by_name() {
     let root = tmp("noexe");
     let zip = root.join("p.zip");
-    zip_with(
-        &zip,
-        &[("RobloxPlayer.app/Contents/Info.plist", b"<plist/>")],
-    );
-    assert!(matches!(
-        install_archive(&root, UPLOAD, &zip, &Trust::ROBLOX),
-        Err(InstallError::NoExecutable)
-    ));
+    zip_with(&zip, &[("RobloxPlayer.app/Contents/Info.plist", b"<plist/>")]);
+    assert!(matches!(install_archive(&root, UPLOAD, &zip, &Trust::ROBLOX), Err(InstallError::NoExecutable)));
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -90,15 +71,9 @@ fn a_failed_install_does_not_leave_an_earlier_marker_standing() {
     std::fs::write(dir.join(MARKER), b"old").unwrap();
     assert!(installed_app(&root, UPLOAD).is_some());
     let zip = root.join("p.zip");
-    zip_with(
-        &zip,
-        &[("RobloxPlayer.app/Contents/MacOS/RobloxPlayer", b"bad")],
-    );
+    zip_with(&zip, &[("RobloxPlayer.app/Contents/MacOS/RobloxPlayer", b"bad")]);
     assert!(install_archive(&root, UPLOAD, &zip, &Trust::ROBLOX).is_err());
-    assert!(
-        installed_app(&root, UPLOAD).is_none(),
-        "a build that failed re-verification is not still listed"
-    );
+    assert!(installed_app(&root, UPLOAD).is_none(), "a build that failed re-verification is not still listed");
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -124,11 +99,7 @@ fn live_install_keeps_a_verified_build_and_reuses_it() {
     assert_eq!(again, 0, "an installed build is not fetched again");
     assert_eq!(second.app, got.app);
     assert!(
-        !root
-            .join(".downloads")
-            .read_dir()
-            .map(|mut d| d.next().is_some())
-            .unwrap_or(false),
+        !root.join(".downloads").read_dir().map(|mut d| d.next().is_some()).unwrap_or(false),
         "the archive is not kept"
     );
 }
@@ -150,6 +121,10 @@ fn playable_follows_the_pin_and_falls_back_to_the_newest_kept() {
     fake_kept(&root, new);
     assert_eq!(playable(&root, None).as_deref(), Some(new));
     assert_eq!(playable(&root, Some(old)).as_deref(), Some(old), "a kept pin wins over the newer build");
-    assert_eq!(playable(&root, Some("version-cccccccccccccccc")).as_deref(), Some(new), "a pin that is gone follows Latest");
+    assert_eq!(
+        playable(&root, Some("version-cccccccccccccccc")).as_deref(),
+        Some(new),
+        "a pin that is gone follows Latest"
+    );
     assert_eq!(playable(&tmp("empty"), Some(old)), None);
 }

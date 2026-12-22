@@ -198,15 +198,11 @@ pub fn resolve(layers: Vec<Layer>) -> BTreeMap<String, Resolved> {
             match out.get_mut(&key) {
                 Some(existing) => {
                     let previous = std::mem::replace(&mut existing.value, value);
-                    let previous_source =
-                        std::mem::replace(&mut existing.source, layer.source.clone());
+                    let previous_source = std::mem::replace(&mut existing.source, layer.source.clone());
                     existing.overridden.push((previous_source, previous));
                 }
                 None => {
-                    out.insert(
-                        key,
-                        Resolved { value, source: layer.source.clone(), overridden: Vec::new() },
-                    );
+                    out.insert(key, Resolved { value, source: layer.source.clone(), overridden: Vec::new() });
                 }
             }
         }
@@ -286,9 +282,7 @@ pub fn migrate_legacy_user_file(profile_dir: &Path) -> Option<PathBuf> {
 /// directly rather than searching — [`plugin_dirs`] is for *discovery*, and its
 /// first entry is read-only.
 pub fn plugin_dir() -> PathBuf {
-    std::env::var_os("CORDIAL_PLUGIN_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| data_dir().join("cordial/plugins"))
+    std::env::var_os("CORDIAL_PLUGIN_DIR").map(PathBuf::from).unwrap_or_else(|| data_dir().join("cordial/plugins"))
 }
 
 /// Where first-party plugins ship, read-only, installed alongside the binary.
@@ -358,10 +352,7 @@ pub fn write_plugin_layer(id: &str, values: &BTreeMap<String, String>) -> Result
     }
     let text = serde_json::to_string_pretty(values).map_err(|e| e.to_string())?;
     if text.len() > MAX_PLUGIN_FLAGS_BYTES {
-        return Err(format!(
-            "{} bytes of flags is more than the {MAX_PLUGIN_FLAGS_BYTES} byte limit",
-            text.len()
-        ));
+        return Err(format!("{} bytes of flags is more than the {MAX_PLUGIN_FLAGS_BYTES} byte limit", text.len()));
     }
     let dir = plugin_dir().join(id);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -630,8 +621,7 @@ pub fn performance() -> Performance {
 /// this codebase keeps finding in its own settings pages, one layer down.
 fn performance_layer() -> Layer {
     let mode = performance();
-    let values: BTreeMap<String, String> =
-        performance_flags(mode, physical_cores()).into_iter().collect();
+    let values: BTreeMap<String, String> = performance_flags(mode, physical_cores()).into_iter().collect();
     if !values.is_empty() {
         tracing::info!(
             target: "flags",
@@ -666,8 +656,7 @@ pub fn display_refresh_flags(display_hz: Option<f32>) -> Vec<(String, String)> {
 /// The layer [`display_refresh_flags`] contributes. See [`collect`] for where it
 /// sits: above Cordial's defaults, below plugins and the user's file.
 fn display_refresh_layer() -> Layer {
-    let values: BTreeMap<String, String> =
-        display_refresh_flags(crate::refresh::announced()).into_iter().collect();
+    let values: BTreeMap<String, String> = display_refresh_flags(crate::refresh::announced()).into_iter().collect();
     Layer { source: Source::DisplayRefresh, values }
 }
 
@@ -683,9 +672,7 @@ pub fn physical_cores() -> usize {
         for entry in dir.flatten() {
             let base = entry.path().join("topology");
             let read = |name: &str| std::fs::read_to_string(base.join(name)).ok();
-            if let (Some(pkg), Some(core)) =
-                (read("physical_package_id"), read("core_id"))
-            {
+            if let (Some(pkg), Some(core)) = (read("physical_package_id"), read("core_id")) {
                 seen.insert((pkg.trim().to_string(), core.trim().to_string()));
             }
         }
@@ -702,10 +689,7 @@ pub fn physical_cores() -> usize {
 }
 
 fn builtin_layer() -> Layer {
-    Layer {
-        source: Source::Builtin,
-        values: BUILTIN.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
-    }
+    Layer { source: Source::Builtin, values: BUILTIN.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() }
 }
 
 /// Every layer, in precedence order: Cordial's own defaults first so anything
@@ -865,9 +849,7 @@ pub enum DeviceProfile {
 impl DeviceProfile {
     pub fn parse(text: &str) -> Option<DeviceProfile> {
         match text.trim().to_ascii_lowercase().as_str() {
-            "" | "pc" | "pc-windows-11" | "windows" | "windows-11" => {
-                Some(DeviceProfile::PcWindows11)
-            }
+            "" | "pc" | "pc-windows-11" | "windows" | "windows-11" => Some(DeviceProfile::PcWindows11),
             "roblox-app" | "app" | "roblox" => Some(DeviceProfile::RobloxApp),
             "android" | "android-tablet" | "tablet" => Some(DeviceProfile::AndroidTablet),
             "meta-quest" | "quest" | "metaos" => Some(DeviceProfile::MetaQuest),
@@ -962,12 +944,7 @@ pub fn report(resolved: &BTreeMap<String, Resolved>) {
     let conflicts: Vec<_> = resolved.iter().filter(|(_, r)| !r.overridden.is_empty()).collect();
     tracing::info!(target: "flags", "{} override(s) applied", resolved.len());
     for (key, r) in conflicts {
-        let losers = r
-            .overridden
-            .iter()
-            .map(|(s, v)| format!("{}={v}", s.describe()))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let losers = r.overridden.iter().map(|(s, v)| format!("{}={v}", s.describe())).collect::<Vec<_>>().join(", ");
         tracing::info!(
             target: "flags",
             "{key} = {} from {} (overrides {losers})",
@@ -975,7 +952,6 @@ pub fn report(resolved: &BTreeMap<String, Resolved>) {
             r.source.describe()
         );
     }
-
 }
 
 #[cfg(test)]
@@ -999,10 +975,7 @@ pub(crate) mod tests {
 
         let mut mine = std::collections::BTreeMap::new();
         mine.insert("FFlagUserLaunchedWithBloxstrap".to_string(), "False".to_string());
-        let resolved = super::resolve(vec![
-            builtin,
-            super::Layer { source: super::Source::User, values: mine },
-        ]);
+        let resolved = super::resolve(vec![builtin, super::Layer { source: super::Source::User, values: mine }]);
         assert_eq!(
             resolved["FFlagUserLaunchedWithBloxstrap"].value, "False",
             "the user layer must win, or the default is not opt-out"
@@ -1045,11 +1018,7 @@ pub(crate) mod tests {
         let dir = std::env::temp_dir().join("cordial-flags-test-flog-shape");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("flags.json");
-        std::fs::write(
-            &path,
-            r#"{"FLogNativeDM":"Verbose","FLogAppShellReporter":9,"FLogNetwork":"7"}"#,
-        )
-        .unwrap();
+        std::fs::write(&path, r#"{"FLogNativeDM":"Verbose","FLogAppShellReporter":9,"FLogNetwork":"7"}"#).unwrap();
 
         let layer = read_layer(&path, Source::User).expect("valid JSON should read");
         assert_eq!(layer.values["FLogNativeDM"], "Verbose");
@@ -1058,10 +1027,7 @@ pub(crate) mod tests {
     }
 
     fn layer(source: Source, pairs: &[(&str, &str)]) -> Layer {
-        Layer {
-            source,
-            values: pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
-        }
+        Layer { source, values: pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() }
     }
 
     #[test]
@@ -1080,10 +1046,7 @@ pub(crate) mod tests {
             layer(Source::Plugin("fps".into()), &[("DFFlagX", "false")]),
             layer(Source::User, &[("DFFlagX", "true")]),
         ]);
-        assert_eq!(
-            r["DFFlagX"].overridden,
-            vec![(Source::Plugin("fps".into()), "false".to_string())]
-        );
+        assert_eq!(r["DFFlagX"].overridden, vec![(Source::Plugin("fps".into()), "false".to_string())]);
     }
 
     #[test]
@@ -1151,8 +1114,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_pc_identity_is_reachable_through_the_flag_layer_by_its_cordial_key() {
-        let resolved =
-            resolve(vec![layer(Source::User, &[(DEVICE_PROFILE_KEY, "pc-windows-11")])]);
+        let resolved = resolve(vec![layer(Source::User, &[(DEVICE_PROFILE_KEY, "pc-windows-11")])]);
         assert_eq!(device_profile_from_resolved(&resolved), Some(DeviceProfile::PcWindows11));
     }
 
@@ -1283,8 +1245,7 @@ pub(crate) mod tests {
     #[test]
     fn a_plugin_can_write_its_own_flags_layer_and_read_it_back() {
         let (root, _g) = scratch_plugin_dir("roundtrip");
-        let values: BTreeMap<String, String> =
-            [("FFlagFoo".to_string(), "true".to_string())].into_iter().collect();
+        let values: BTreeMap<String, String> = [("FFlagFoo".to_string(), "true".to_string())].into_iter().collect();
         write_plugin_layer("tuner", &values).unwrap();
 
         let layer = read_layer(&root.join("tuner/flags.json"), Source::Plugin("tuner".into()))
@@ -1357,10 +1318,8 @@ pub(crate) mod tests {
         std::fs::create_dir_all(sys.join("studio-links")).unwrap();
         std::fs::create_dir_all(usr.join("studio-links")).unwrap();
         std::fs::create_dir_all(usr.join("mine")).unwrap();
-        std::fs::write(sys.join("studio-links/flags.json"), r#"{"FFlagFirstParty":"true"}"#)
-            .unwrap();
-        std::fs::write(usr.join("studio-links/flags.json"), r#"{"FFlagImposter":"true"}"#)
-            .unwrap();
+        std::fs::write(sys.join("studio-links/flags.json"), r#"{"FFlagFirstParty":"true"}"#).unwrap();
+        std::fs::write(usr.join("studio-links/flags.json"), r#"{"FFlagImposter":"true"}"#).unwrap();
         std::fs::write(usr.join("mine/flags.json"), r#"{"FFlagMine":"true"}"#).unwrap();
         // SAFETY: `scratch` holds the lock these tests share for process env.
         unsafe {
@@ -1375,13 +1334,9 @@ pub(crate) mod tests {
             std::env::remove_var("CORDIAL_PLUGIN_DIR");
         }
         assert!(resolved.contains_key("FFlagFirstParty"), "the system plugin should load");
-        assert!(
-            !resolved.contains_key("FFlagImposter"),
-            "a user plugin must not take a first-party id"
-        );
+        assert!(!resolved.contains_key("FFlagImposter"), "a user plugin must not take a first-party id");
         assert!(resolved.contains_key("FFlagMine"), "a user plugin with its own id still loads");
     }
-
 }
 
 #[cfg(test)]
@@ -1400,9 +1355,7 @@ mod performance_tests {
     fn throughput_scales_with_cores_and_caps_the_async_floor() {
         let small = performance_flags(Performance::Throughput, 2);
         let big = performance_flags(Performance::Throughput, 16);
-        let get = |v: &[(String, String)], k: &str| {
-            v.iter().find(|(a, _)| a == k).map(|(_, b)| b.clone()).unwrap()
-        };
+        let get = |v: &[(String, String)], k: &str| v.iter().find(|(a, _)| a == k).map(|(_, b)| b.clone()).unwrap();
         assert_eq!(get(&small, "FIntTaskSchedulerAutoThreadLimit"), "2");
         assert_eq!(get(&big, "FIntTaskSchedulerAutoThreadLimit"), "16");
         // Capped at three however many cores there are.

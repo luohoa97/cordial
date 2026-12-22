@@ -66,7 +66,11 @@ pub fn action(config: &ShellConfig, metered: metered::Metered) -> Action {
 }
 
 /// The check at launch, for every runtime that has one.
-pub fn on_launch(parent: &gtk::Window, config: Rc<RefCell<ShellConfig>>, runtimes: Vec<crate::runtime_versions::UpdatableRuntime>) {
+pub fn on_launch(
+    parent: &gtk::Window,
+    config: Rc<RefCell<ShellConfig>>,
+    runtimes: Vec<crate::runtime_versions::UpdatableRuntime>,
+) {
     if config.borrow().automatic_updates == Automatic::Manual {
         return;
     }
@@ -74,37 +78,34 @@ pub fn on_launch(parent: &gtk::Window, config: Rc<RefCell<ShellConfig>>, runtime
         let (parent, config) = (parent.clone(), config.clone());
         let title = runtime.title.clone();
         let check = runtime.check;
-        on_worker(
-            move || (check(), metered::current()),
-            {
-                let cell = RefCell::new(Some((runtime.install, runtime.label)));
-                move |(found, metered): (Result<Option<String>, String>, metered::Metered)| {
-                    let Some((install, label)) = cell.borrow_mut().take() else { return };
-                    let version = match found {
-                        Ok(v) => v,
-                        Err(why) => {
-                            tracing::warn!(target: "update", "{title}: the update check failed, keeping the installed copy: {why}");
-                            return;
-                        }
-                    };
-                    set_pending(&title, version.clone());
-                    let Some(version) = version else { return };
-                    match action(&config.borrow(), metered) {
-                        Action::NoCheck => {}
-                        Action::Install => {
-                            tracing::info!(target: "update", "installing {title} {version} in the background");
-                            run_install(&title, install, None);
-                        }
-                        Action::Wait { dialog } => {
-                            tracing::info!(target: "update", "{title} {version} is available; not installing until asked");
-                            if dialog {
-                                ask(&parent, &title, &label, &version, install);
-                            }
+        on_worker(move || (check(), metered::current()), {
+            let cell = RefCell::new(Some((runtime.install, runtime.label)));
+            move |(found, metered): (Result<Option<String>, String>, metered::Metered)| {
+                let Some((install, label)) = cell.borrow_mut().take() else { return };
+                let version = match found {
+                    Ok(v) => v,
+                    Err(why) => {
+                        tracing::warn!(target: "update", "{title}: the update check failed, keeping the installed copy: {why}");
+                        return;
+                    }
+                };
+                set_pending(&title, version.clone());
+                let Some(version) = version else { return };
+                match action(&config.borrow(), metered) {
+                    Action::NoCheck => {}
+                    Action::Install => {
+                        tracing::info!(target: "update", "installing {title} {version} in the background");
+                        run_install(&title, install, None);
+                    }
+                    Action::Wait { dialog } => {
+                        tracing::info!(target: "update", "{title} {version} is available; not installing until asked");
+                        if dialog {
+                            ask(&parent, &title, &label, &version, install);
                         }
                     }
                 }
-            },
-        );
+            }
+        });
     }
 }
 
@@ -146,12 +147,16 @@ fn run_install(title: &str, install: crate::runtime_versions::DownloadJob, repor
                     set_pending(&title, None);
                     tracing::info!(target: "update", "{done}");
                 }
-                Err(why) => tracing::warn!(target: "update", "{title} did not update, keeping the installed copy: {why}"),
+                Err(why) => {
+                    tracing::warn!(target: "update", "{title} did not update, keeping the installed copy: {why}")
+                }
             }
             if let Some(window) = report_to {
                 let (heading, body) = match outcome {
                     Ok(done) => (format!("{title} updated"), done),
-                    Err(why) => (format!("{title} was not updated"), format!("{why}\n\nThe installed copy is untouched.")),
+                    Err(why) => {
+                        (format!("{title} was not updated"), format!("{why}\n\nThe installed copy is untouched."))
+                    }
                 };
                 let dialog = adw::AlertDialog::builder().heading(heading).body(body).build();
                 dialog.add_response("ok", "OK");
@@ -167,7 +172,11 @@ mod tests {
     use cordial_update::settings::DownloadOn;
 
     fn config(automatic: Automatic, metered_ok: bool) -> ShellConfig {
-        ShellConfig { automatic_updates: automatic, download_on: DownloadOn { metered: metered_ok }, ..ShellConfig::default() }
+        ShellConfig {
+            automatic_updates: automatic,
+            download_on: DownloadOn { metered: metered_ok },
+            ..ShellConfig::default()
+        }
     }
 
     #[test]
@@ -181,7 +190,10 @@ mod tests {
     #[test]
     fn background_installs_only_when_the_connection_allows_and_otherwise_waits_quietly() {
         assert_eq!(action(&config(Automatic::Background, false), metered::Metered::No), Action::Install);
-        assert_eq!(action(&config(Automatic::Background, false), metered::Metered::Yes), Action::Wait { dialog: false });
+        assert_eq!(
+            action(&config(Automatic::Background, false), metered::Metered::Yes),
+            Action::Wait { dialog: false }
+        );
         assert_eq!(action(&config(Automatic::Background, true), metered::Metered::Yes), Action::Install);
     }
 

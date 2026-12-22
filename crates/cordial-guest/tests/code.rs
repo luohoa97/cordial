@@ -46,19 +46,25 @@ impl World {
         let rt = Runtime::new(Options::default());
         let img = Mapping::with_contents(IMAGE, 0x1000);
         let api = Box::new([
-            rt.register("mmap", Box::new(|c| ret(c, code::mmap(c.x(0), c.x(1), c.x(2), c.x(3), c.x(4), c.x(5), c.x(30))))),
+            rt.register(
+                "mmap",
+                Box::new(|c| ret(c, code::mmap(c.x(0), c.x(1), c.x(2), c.x(3), c.x(4), c.x(5), c.x(30)))),
+            ),
             rt.register("munmap", Box::new(|c| ret(c, code::munmap(c.x(0), c.x(1), c.x(30))))),
             rt.register("mprotect", Box::new(|c| ret(c, code::mprotect(c.x(0), c.x(1), c.x(2), c.x(30))))),
         ]);
         // Blocks in the host until flags[1] is set.
-        let wait = rt.register("wait", Box::new(|c| {
-            // SAFETY: the guest's flags array, two words.
-            let flag = unsafe { &*((c.x(0) + 8) as *const AtomicI64) };
-            while flag.load(Ordering::Acquire) == 0 {
-                std::thread::sleep(Duration::from_millis(1));
-            }
-            Ok(())
-        }));
+        let wait = rt.register(
+            "wait",
+            Box::new(|c| {
+                // SAFETY: the guest's flags array, two words.
+                let flag = unsafe { &*((c.x(0) + 8) as *const AtomicI64) };
+                while flag.load(Ordering::Acquire) == 0 {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Ok(())
+            }),
+        );
         World { _serial: serial, rt, img, api, wait }
     }
 

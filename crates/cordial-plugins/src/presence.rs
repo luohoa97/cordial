@@ -112,8 +112,7 @@ impl PresencePayload {
         // program, so it is checked here rather than trusted. Same rule
         // `game_log` applies where it is read: a UUID and nothing else.
         if let Some(job) = &payload.job_id {
-            let shaped = job.len() == 36
-                && job.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
+            let shaped = job.len() == 36 && job.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
             if !shaped {
                 return Err("job_id must be a server instance UUID".into());
             }
@@ -153,7 +152,11 @@ impl PresencePayload {
             }
             activity.insert("timestamps".into(), Value::Object(ts));
         }
-        if self.large_image_key.is_some() || self.large_text.is_some() || self.small_image_key.is_some() || self.small_text.is_some() {
+        if self.large_image_key.is_some()
+            || self.large_text.is_some()
+            || self.small_image_key.is_some()
+            || self.small_text.is_some()
+        {
             let mut assets = serde_json::Map::new();
             if let Some(url) = resolved_image(self.large_image_key.as_deref()) {
                 assets.insert("large_image".into(), json!(url));
@@ -218,9 +221,7 @@ static RESOLVED_IMAGES: std::sync::Mutex<Option<std::collections::HashMap<String
 /// calls this; nothing reachable from a plugin does.
 pub fn remember_image(key: &str, url: &str) {
     let mut guard = RESOLVED_IMAGES.lock().unwrap_or_else(|e| e.into_inner());
-    guard
-        .get_or_insert_with(Default::default)
-        .insert(key.to_string(), url.to_string());
+    guard.get_or_insert_with(Default::default).insert(key.to_string(), url.to_string());
 }
 
 /// The picture for one of Cordial's keys, if it resolved.
@@ -306,11 +307,7 @@ fn candidate_sockets() -> Vec<PathBuf> {
         candidates.push(runtime_dir.join(format!("discord-ipc-{slot}")));
     }
     for slot in 0..10 {
-        candidates.push(
-            runtime_dir
-                .join("app/com.discordapp.Discord")
-                .join(format!("discord-ipc-{slot}")),
-        );
+        candidates.push(runtime_dir.join("app/com.discordapp.Discord").join(format!("discord-ipc-{slot}")));
     }
     candidates
 }
@@ -396,7 +393,9 @@ impl DiscordPresence {
         }
         let candidates = candidate_sockets();
         if candidates.is_empty() {
-            self.log_unavailable_once("XDG_RUNTIME_DIR is not set, so there is nowhere to look for Discord's IPC socket");
+            self.log_unavailable_once(
+                "XDG_RUNTIME_DIR is not set, so there is nowhere to look for Discord's IPC socket",
+            );
             return Err("Discord is not running".into());
         }
         for path in &candidates {
@@ -498,9 +497,7 @@ mod tests {
     /// is the one thing here a caller cannot remove.
     #[test]
     fn cordials_button_is_always_last_and_always_present() {
-        for (place, job) in
-            [(None, None), (Some(1u64), None), (Some(1u64), Some("a"))]
-        {
+        for (place, job) in [(None, None), (Some(1u64), None), (Some(1u64), Some("a"))] {
             let b = super::buttons_for(place, job);
             assert_eq!(b.last().unwrap()["label"], "Cordial on GitHub", "{place:?}/{job:?}");
             assert!(b.len() <= 2, "Discord allows two buttons, got {}", b.len());
@@ -638,8 +635,7 @@ mod tests {
     #[test]
     fn a_key_that_is_not_key_shaped_is_refused() {
         for bad in ["../../evil", "1&x=2", "http://example.com/x.png", "a13913198647 ", &"a".repeat(41)] {
-            let e = PresencePayload::parse(&json!({"client_id": snowflake(), "large_image_key": bad}))
-                .unwrap_err();
+            let e = PresencePayload::parse(&json!({"client_id": snowflake(), "large_image_key": bad})).unwrap_err();
             assert!(e.contains("key"), "{bad:?} gave: {e}");
         }
     }
@@ -648,14 +644,9 @@ mod tests {
     /// must get no picture, not Cordial's icon back.
     #[test]
     fn a_cleared_image_writes_no_key() {
-        let payload =
-            PresencePayload::parse(&json!({"client_id": snowflake(), "large_image_key": ""}))
-                .unwrap();
+        let payload = PresencePayload::parse(&json!({"client_id": snowflake(), "large_image_key": ""})).unwrap();
         let activity = payload.to_activity();
-        assert!(
-            activity["assets"]["large_image"].is_null(),
-            "a cleared image must not become a URL: {activity}"
-        );
+        assert!(activity["assets"]["large_image"].is_null(), "a cleared image must not become a URL: {activity}");
     }
 
     /// Stands in for Discord: accepts one connection, reads a handshake
@@ -771,9 +762,7 @@ mod tests {
 
         let mut presence = DiscordPresence::new();
         let payload = PresencePayload::parse(&json!({"client_id": snowflake()})).unwrap();
-        let err = presence
-            .set(&payload)
-            .expect_err("Discord said ERROR, so this must not report success");
+        let err = presence.set(&payload).expect_err("Discord said ERROR, so this must not report success");
 
         // The message carries Discord's own words, because "it failed" without
         // them sends the reader back to a packet capture.

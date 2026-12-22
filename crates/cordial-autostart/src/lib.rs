@@ -65,7 +65,8 @@ impl Where {
             return Some(Install::Command(quote(&image.to_string_lossy())));
         }
         let beside = self.program_dir.as_ref().map(|d| d.join("cordial-shell")).filter(|p| p.is_file());
-        let on_path = || std::env::split_paths(self.path.as_deref()?).map(|d| d.join("cordial-shell")).find(|p| p.is_file());
+        let on_path =
+            || std::env::split_paths(self.path.as_deref()?).map(|d| d.join("cordial-shell")).find(|p| p.is_file());
         beside.or_else(on_path).map(|p| Install::Command(quote(&p.to_string_lossy())))
     }
 
@@ -175,7 +176,10 @@ pub fn set_in(at: &Where, enabled: bool, portal: impl Fn(bool) -> Result<(), Str
     match install {
         Some(Install::Flatpak) => {
             portal(enabled)?;
-            Ok(format!("asked the Background portal to {} Cordial at login", if enabled { "start" } else { "stop starting" }))
+            Ok(format!(
+                "asked the Background portal to {} Cordial at login",
+                if enabled { "start" } else { "stop starting" }
+            ))
         }
         Some(Install::Command(exec)) => {
             let dir = at.autostart_dir().ok_or("no XDG_CONFIG_HOME or HOME to put an autostart entry under")?;
@@ -193,7 +197,6 @@ pub fn set_in(at: &Where, enabled: bool, portal: impl Fn(bool) -> Result<(), Str
         None => Err("could not find cordial-shell, beside this program or on PATH, to start at login".into()),
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -245,8 +248,16 @@ mod tests {
         let d = scratch("flatpak");
         let at = Where { in_flatpak: true, ..native(&d) };
         let asked = std::cell::RefCell::new(Vec::new());
-        set_in(&at, true, |on| { asked.borrow_mut().push(on); Ok(()) }).unwrap();
-        set_in(&at, false, |on| { asked.borrow_mut().push(on); Ok(()) }).unwrap();
+        set_in(&at, true, |on| {
+            asked.borrow_mut().push(on);
+            Ok(())
+        })
+        .unwrap();
+        set_in(&at, false, |on| {
+            asked.borrow_mut().push(on);
+            Ok(())
+        })
+        .unwrap();
         assert_eq!(*asked.borrow(), vec![true, false]);
         assert!(!d.join("config").exists());
         let _ = std::fs::remove_dir_all(&d);

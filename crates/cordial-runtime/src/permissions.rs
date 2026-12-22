@@ -70,12 +70,7 @@ extern "C" fn on_upsell(request: *const c_char, out: *mut c_char, out_len: usize
 }
 
 extern "C" fn on_rationale(request: *const c_char, out: *mut c_char, out_len: usize) -> c_int {
-    reply(
-        "ShouldShowRequestPermissionRationale",
-        request,
-        out,
-        out_len,
-    )
+    reply("ShouldShowRequestPermissionRationale", request, out, out_len)
 }
 
 fn reply(method: &str, request: *const c_char, out: *mut c_char, out_len: usize) -> c_int {
@@ -102,11 +97,7 @@ fn answer(method: &str, raw: &str) -> String {
         .and_then(|value| serde_json::from_value::<Vec<String>>(value.clone()).ok());
     let response = match method {
         "SupportsPermissions" => {
-            let permissions = if object.is_some() {
-                SUPPORTED.as_slice()
-            } else {
-                &[]
-            };
+            let permissions = if object.is_some() { SUPPORTED.as_slice() } else { &[] };
             serde_json::json!({ "permissions": permissions })
         }
         "ShouldShowPermissionUpsell" | "ShouldShowRequestPermissionRationale" => {
@@ -117,16 +108,9 @@ fn answer(method: &str, raw: &str) -> String {
         "HasPermissions" | "PermissionsRequest" => {
             let valid = asked.is_some();
             let names = asked.unwrap_or_else(|| vec![MICROPHONE.to_owned()]);
-            let missing: Vec<&str> = names
-                .iter()
-                .map(String::as_str)
-                .filter(|name| !valid || !SUPPORTED.contains(name))
-                .collect();
-            let status = if valid && missing.is_empty() {
-                "AUTHORIZED"
-            } else {
-                "DENIED"
-            };
+            let missing: Vec<&str> =
+                names.iter().map(String::as_str).filter(|name| !valid || !SUPPORTED.contains(name)).collect();
+            let status = if valid && missing.is_empty() { "AUTHORIZED" } else { "DENIED" };
             serde_json::json!({ "status": status, "missingPermissions": missing })
         }
         _ => serde_json::json!({ "status": "DENIED", "missingPermissions": [MICROPHONE] }),
@@ -145,21 +129,15 @@ fn dual_response_enabled(value: Option<&OsStr>) -> bool {
 /// Not fatal on failure, like `linking::arm`: a client without voice is still
 /// worth launching.
 pub fn arm(symbol: impl Fn(&str) -> Option<*mut c_void>) {
-    let set =
-        symbol("Java_com_roblox_universalapp_messagebus_MessageBus_setRequestHandlerAsyncRaw");
-    let respond =
-        symbol("Java_com_roblox_universalapp_messagebus_MessageBus_callResponseHandlerRaw");
+    let set = symbol("Java_com_roblox_universalapp_messagebus_MessageBus_setRequestHandlerAsyncRaw");
+    let respond = symbol("Java_com_roblox_universalapp_messagebus_MessageBus_callResponseHandlerRaw");
     let (Some(set), Some(respond)) = (set, respond) else {
         tracing::warn!(target: "permissions", "async request natives are not exported; the microphone cannot be granted");
         return;
     };
     let configured = std::env::var_os(DUAL_RESPONSE_ENV);
     let dual_response = dual_response_enabled(configured.as_deref());
-    let publish = if dual_response {
-        symbol(PUBLISH_RESPONSE_NATIVE)
-    } else {
-        None
-    };
+    let publish = if dual_response { symbol(PUBLISH_RESPONSE_NATIVE) } else { None };
     if dual_response && publish.is_none() {
         tracing::warn!(
             target: "permissions",
@@ -178,10 +156,7 @@ pub fn arm(symbol: impl Fn(&str) -> Option<*mut c_void>) {
         }
     );
     let protocol = CString::new(PROTOCOL).expect("literal");
-    let methods: [(
-        &str,
-        extern "C" fn(*const c_char, *mut c_char, usize) -> c_int,
-    ); 5] = [
+    let methods: [(&str, extern "C" fn(*const c_char, *mut c_char, usize) -> c_int); 5] = [
         ("PermissionsRequest", on_request),
         ("HasPermissions", on_has),
         ("SupportsPermissions", on_supports),
@@ -225,31 +200,22 @@ mod tests {
 
     fn status(json: &str) -> (String, Vec<String>) {
         let v: serde_json::Value = serde_json::from_str(json).unwrap();
-        let missing = v["missingPermissions"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|s| s.as_str().unwrap().to_owned())
-            .collect();
+        let missing =
+            v["missingPermissions"].as_array().unwrap().iter().map(|s| s.as_str().unwrap().to_owned()).collect();
         (v["status"].as_str().unwrap().to_owned(), missing)
     }
 
     #[test]
     fn the_microphone_is_granted() {
-        let (s, missing) = status(&answer(
-            "PermissionsRequest",
-            r#"{"permissions":["MICROPHONE_ACCESS"]}"#,
-        ));
+        let (s, missing) = status(&answer("PermissionsRequest", r#"{"permissions":["MICROPHONE_ACCESS"]}"#));
         assert_eq!(s, "AUTHORIZED");
         assert!(missing.is_empty());
     }
 
     #[test]
     fn a_permission_with_nothing_behind_it_is_not_granted() {
-        let (s, missing) = status(&answer(
-            "PermissionsRequest",
-            r#"{"permissions":["MICROPHONE_ACCESS","CAMERA_ACCESS"]}"#,
-        ));
+        let (s, missing) =
+            status(&answer("PermissionsRequest", r#"{"permissions":["MICROPHONE_ACCESS","CAMERA_ACCESS"]}"#));
         assert_eq!(s, "DENIED");
         assert_eq!(missing, vec!["CAMERA_ACCESS"]);
     }
@@ -265,13 +231,9 @@ mod tests {
         // Given a support query with no permissions array.
         let request = "{}";
         // When the engine asks what the host supports.
-        let response: serde_json::Value =
-            serde_json::from_str(&answer("SupportsPermissions", request)).unwrap();
+        let response: serde_json::Value = serde_json::from_str(&answer("SupportsPermissions", request)).unwrap();
         // Then it receives the discovery schema, not an authorisation result.
-        assert_eq!(
-            response,
-            serde_json::json!({"permissions": ["MICROPHONE_ACCESS", "LOCAL_NETWORK"]})
-        );
+        assert_eq!(response, serde_json::json!({"permissions": ["MICROPHONE_ACCESS", "LOCAL_NETWORK"]}));
     }
 
     #[test]
@@ -286,15 +248,11 @@ mod tests {
 
     #[test]
     fn android_dialogs_are_hidden_when_upsell_or_rationale_is_requested() {
-        for method in [
-            "ShouldShowPermissionUpsell",
-            "ShouldShowRequestPermissionRationale",
-        ] {
+        for method in ["ShouldShowPermissionUpsell", "ShouldShowRequestPermissionRationale"] {
             // Given a permission for which this desktop has no Android dialog.
             let request = r#"{"permissions":["CAMERA_ACCESS"]}"#;
             // When the engine asks whether to show one.
-            let response: serde_json::Value =
-                serde_json::from_str(&answer(method, request)).unwrap();
+            let response: serde_json::Value = serde_json::from_str(&answer(method, request)).unwrap();
             // Then hiding the dialog does not claim to grant the permission.
             assert_eq!(
                 response,

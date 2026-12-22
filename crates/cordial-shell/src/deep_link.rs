@@ -170,8 +170,7 @@ pub fn from_pasted(text: &str) -> Result<Pasted, Rejected> {
 
     let lowered = text.to_ascii_lowercase();
     if SCHEMES.iter().any(|s| lowered.starts_with(&format!("{s}:"))) {
-        let url = crate::browser_account::LaunchTicket::parse(text)
-            .map_or_else(|| text.to_string(), |t| t.join_url);
+        let url = crate::browser_account::LaunchTicket::parse(text).map_or_else(|| text.to_string(), |t| t.join_url);
         return Ok(Pasted { url: accept(&url)?, place_id: None, private_server: false });
     }
 
@@ -181,9 +180,7 @@ pub fn from_pasted(text: &str) -> Result<Pasted, Rejected> {
         Some(_) => return Err(Rejected::NotAGameLink(NOT_A_GAME)),
         None => text,
     };
-    let (authority, path_and_query) = rest
-        .find(['/', '?', '#'])
-        .map_or((rest, ""), |i| rest.split_at(i));
+    let (authority, path_and_query) = rest.find(['/', '?', '#']).map_or((rest, ""), |i| rest.split_at(i));
     if !roblox_host(authority) {
         return Err(Rejected::NotAGameLink(NOT_A_GAME));
     }
@@ -208,15 +205,20 @@ pub fn from_pasted(text: &str) -> Result<Pasted, Rejected> {
         .map(|(_, value)| value);
     let code = match code {
         None => None,
-        Some(c) if (1..=MAX_LINK_CODE).contains(&c.len())
-            && c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') => Some(c),
-        Some(_) => return Err(Rejected::NotAGameLink("the private server code in that link is not one Cordial can pass on")),
+        Some(c)
+            if (1..=MAX_LINK_CODE).contains(&c.len())
+                && c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') =>
+        {
+            Some(c)
+        }
+        Some(_) => {
+            return Err(Rejected::NotAGameLink("the private server code in that link is not one Cordial can pass on"))
+        }
     };
     finish(place, code)
 }
 
-const NOT_A_GAME: &str =
-    "that is not a roblox.com game link, a roblox-player: link or a place ID";
+const NOT_A_GAME: &str = "that is not a roblox.com game link, a roblox-player: link or a place ID";
 
 /// Private server link codes are a long run of digits in practice; the cap is a
 /// bound on what is willing to be put in an argument, not Roblox's format.
@@ -245,10 +247,8 @@ fn finish(place: u64, code: Option<&str>) -> Result<Pasted, Rejected> {
 /// is never fetched and a great deal for what a user is told they are joining.
 fn roblox_host(authority: &str) -> bool {
     let host = authority.to_ascii_lowercase();
-    let labels_ok = |h: &str| {
-        h.split('.')
-            .all(|l| !l.is_empty() && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
-    };
+    let labels_ok =
+        |h: &str| h.split('.').all(|l| !l.is_empty() && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'));
     labels_ok(&host) && (host == "roblox.com" || host.ends_with(".roblox.com"))
 }
 
@@ -307,15 +307,10 @@ mod tests {
         // output format: a later change may well want a richer banner, and this
         // must fail if that change reintroduces any of the secret.
         let ticket = "SUPERSECRETTICKETVALUE0123456789ABCDEFGHIJKLMNOP";
-        let url = format!(
-            "roblox-player:1+launchmode:play+gameinfo:{ticket}+placelauncherurl:https%3A%2F%2Fx"
-        );
+        let url = format!("roblox-player:1+launchmode:play+gameinfo:{ticket}+placelauncherurl:https%3A%2F%2Fx");
         let shown = summarise(&url);
         for n in [4, 8, 16] {
-            assert!(
-                !shown.contains(&ticket[..n]),
-                "summarise leaked {n} characters of the ticket: {shown}"
-            );
+            assert!(!shown.contains(&ticket[..n]), "summarise leaked {n} characters of the ticket: {shown}");
         }
         assert!(!shown.contains("placelauncherurl"), "{shown}");
     }
@@ -482,10 +477,9 @@ mod tests {
 
     #[test]
     fn a_private_server_link_carries_its_code_under_the_engines_name() {
-        let got = from_pasted(
-            "https://www.roblox.com/games/1818/Crossroads?privateServerLinkCode=12345678901234567890",
-        )
-        .unwrap();
+        let got =
+            from_pasted("https://www.roblox.com/games/1818/Crossroads?privateServerLinkCode=12345678901234567890")
+                .unwrap();
         assert_eq!(got.url, "roblox://experiences/start?placeId=1818&linkCode=12345678901234567890");
         assert!(got.private_server);
         // Among other parameters, in any position, and the other parameters are

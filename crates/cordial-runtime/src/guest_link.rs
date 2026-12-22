@@ -122,7 +122,7 @@ impl GuestTable {
     }
 }
 
-use Ty::{F32, F64, I32, I64, Ptr, U32, U64};
+use Ty::{Ptr, F32, F64, I32, I64, U32, U64};
 
 /// Functions the generic call builder can reach, with their C signatures.
 ///
@@ -402,16 +402,20 @@ fn stop_reason(name: &str) -> String {
 /// The gaps named one function at a time.
 fn named_gap(name: &str) -> Option<&'static str> {
     let groups: &[(&[&str], &str)] = &[
-        (&["fmal", "powl"],
-         "long double is a 128-bit quad on arm64 and 80-bit x87 on x86-64 (design §3.1)"),
-        (&["__register_atfork"],
-         "takes or runs a guest callback, which needs a host-to-guest trampoline (design §3.1)"),
-        (&["raise"],
-         "signals are held virtually for the guest, and delivering one to a guest handler is not built (design §4)"),
-        (&["ptrace", "mremap"],
-         "variadic, and the numbers or requests are arm64's (design §3.1)"),
-        (&["fork", "execv", "execve", "waitpid", "exit", "_exit", "_Exit"],
-         "process lifecycle: guest atexit handlers, and an arm64 execve must fail with ENOEXEC (design §4)"),
+        (&["fmal", "powl"], "long double is a 128-bit quad on arm64 and 80-bit x87 on x86-64 (design §3.1)"),
+        (
+            &["__register_atfork"],
+            "takes or runs a guest callback, which needs a host-to-guest trampoline (design §3.1)",
+        ),
+        (
+            &["raise"],
+            "signals are held virtually for the guest, and delivering one to a guest handler is not built (design §4)",
+        ),
+        (&["ptrace", "mremap"], "variadic, and the numbers or requests are arm64's (design §3.1)"),
+        (
+            &["fork", "execv", "execve", "waitpid", "exit", "_exit", "_Exit"],
+            "process lifecycle: guest atexit handlers, and an arm64 execve must fail with ENOEXEC (design §4)",
+        ),
         (&["tcgetattr", "tcsetattr"], "struct termios differs between bionic and glibc"),
     ];
     groups.iter().find(|(names, _)| names.contains(&name)).map(|(_, why)| *why)
@@ -453,8 +457,10 @@ fn egl_get_proc_address(native: usize) -> Handler {
                 st
             }
             (_, None) => {
-                eprintln!("[guest] eglGetProcAddress({name}): the host has it but its signature is not in the \
-                           generated table; answered null");
+                eprintln!(
+                    "[guest] eglGetProcAddress({name}): the host has it but its signature is not in the \
+                           generated table; answered null"
+                );
                 0
             }
         };
@@ -542,7 +548,9 @@ pub fn build(
     // The generated EGL/GLES signatures (§9.3) dispatch exactly like the
     // hand-written ones: to whatever the native table resolves, which for
     // these is the host's libEGL/libGLESv2 or Cordial's EGL overrides.
-    let funcs: BTreeMap<&str, (&'static [Ty], Ret)> = FUNCS.iter().map(|(n, a, r)| (*n, (*a, *r)))
+    let funcs: BTreeMap<&str, (&'static [Ty], Ret)> = FUNCS
+        .iter()
+        .map(|(n, a, r)| (*n, (*a, *r)))
         .chain(gl_table::GL.iter().map(|(n, a, r)| (*n, (*a, *r))))
         .collect();
 
@@ -633,7 +641,9 @@ pub fn build(
     // library exports what the native virtual one does, `vkGetInstanceProcAddr`
     // alone, over the same Cordial implementation, so `VK_KHR_android_surface`,
     // the swapchain's present mode and the capture keep working behind it.
-    let native_gipa = native.libraries.iter()
+    let native_gipa = native
+        .libraries
+        .iter()
         .filter(|(lib, _)| crate::android::vulkan::LIBRARY_NAMES.contains(lib))
         .flat_map(|(_, entries)| entries.iter())
         .find(|e| e.symbol == "vkGetInstanceProcAddr" && e.source == Source::Cordial)
@@ -641,7 +651,11 @@ pub fn build(
     if let Some(gipa) = native_gipa {
         let stub = rt.register("vkGetInstanceProcAddr", crate::guest_vk::get_instance_proc_addr(gipa));
         for lib in crate::android::vulkan::LIBRARY_NAMES {
-            table.libraries.entry(lib.to_string()).or_default().push(("vkGetInstanceProcAddr".into(), stub as *mut c_void));
+            table
+                .libraries
+                .entry(lib.to_string())
+                .or_default()
+                .push(("vkGetInstanceProcAddr".into(), stub as *mut c_void));
         }
     }
     // AAudio is not imported either; FMOD `dlopen`s it once
@@ -650,7 +664,10 @@ pub fn build(
     if let Some(syms) = crate::guest_audio::library(rt, native) {
         table.libraries.insert(symtab::AAUDIO_LIBRARY_NAME.to_string(), syms);
     }
-    let data_addrs = table.rows.iter().filter(|r| r.answer == Answer::Data)
+    let data_addrs = table
+        .rows
+        .iter()
+        .filter(|r| r.answer == Answer::Data)
         .filter_map(|r| table.libraries.get(&r.library)?.iter().find(|(n, _)| n == &r.symbol))
         .map(|(_, a)| *a as u64)
         .collect();
@@ -667,8 +684,11 @@ fn function_handler(
     funcs: &BTreeMap<&str, (&'static [Ty], Ret)>,
 ) -> (Handler, Answer, String) {
     if name.starts_with("xr") {
-        return (crate::guest_xr::import(name), Answer::OpenXr,
-                "bridged to the host's OpenXR loader (guest_xr)".into());
+        return (
+            crate::guest_xr::import(name),
+            Answer::OpenXr,
+            "bridged to the host's OpenXR loader (guest_xr)".into(),
+        );
     }
     if name.starts_with("ovr_") {
         if let Some(h) = crate::guest_ovr::handler(name) {
@@ -703,19 +723,29 @@ fn function_handler(
         return match implemented {
             Some((addr, src)) => {
                 let label: &'static str = Box::leak(name.to_owned().into_boxed_str());
-                (thunks::printf_like(label, addr, named, fmt), Answer::Thunk,
-                 format!("printf-family thunk over the {} implementation", answer_for(src).label()))
+                (
+                    thunks::printf_like(label, addr, named, fmt),
+                    Answer::Thunk,
+                    format!("printf-family thunk over the {} implementation", answer_for(src).label()),
+                )
             }
-            None => (stop(name, "no implementation on the native path either".into()), Answer::Stop,
-                     "no implementation on the native path either".into()),
+            None => (
+                stop(name, "no implementation on the native path either".into()),
+                Answer::Stop,
+                "no implementation on the native path either".into(),
+            ),
         };
     }
     if name == "eglGetProcAddress" {
         return match native_of("eglGetProcAddress") {
-            Some(f) => (egl_get_proc_address(f), Answer::Thunk,
-                        "the native answer, each function behind a stub made from its generated signature".into()),
-            None => (stop(name, "no native eglGetProcAddress".into()), Answer::Stop,
-                     "no native eglGetProcAddress".into()),
+            Some(f) => (
+                egl_get_proc_address(f),
+                Answer::Thunk,
+                "the native answer, each function behind a stub made from its generated signature".into(),
+            ),
+            None => {
+                (stop(name, "no native eglGetProcAddress".into()), Answer::Stop, "no native eglGetProcAddress".into())
+            }
         };
     }
     if name == "qsort" {
@@ -778,9 +808,15 @@ mod tests {
     #[test]
     fn stubs_dispatch_fail_honestly_or_stop_by_name() {
         let (rt, t) = table_for(
-            &[("strlen", Binding::Strong), ("xrCreateInstance", Binding::Strong),
-              ("fork", Binding::Strong), ("ovr_PopMessage", Binding::Strong)],
-            &[], &[]);
+            &[
+                ("strlen", Binding::Strong),
+                ("xrCreateInstance", Binding::Strong),
+                ("fork", Binding::Strong),
+                ("ovr_PopMessage", Binding::Strong),
+            ],
+            &[],
+            &[],
+        );
         let (page, end) = rt.stub_page();
         for name in ["strlen", "xrCreateInstance", "fork", "ovr_PopMessage"] {
             let a = address(&t, name).unwrap_or_else(|| panic!("{name} not registered"));
@@ -827,7 +863,8 @@ mod tests {
         let (rt, t) = table_for(&imports, &["stdout"], &[]);
         let (page, end) = rt.stub_page();
 
-        let data: BTreeSet<&str> = t.rows.iter().filter(|r| r.answer == Answer::Data).map(|r| r.symbol.as_str()).collect();
+        let data: BTreeSet<&str> =
+            t.rows.iter().filter(|r| r.answer == Answer::Data).map(|r| r.symbol.as_str()).collect();
         let mut checked = BTreeMap::<Answer, usize>::new();
         for (lib, entries) in &t.libraries {
             for (name, addr) in entries {
@@ -853,9 +890,15 @@ mod tests {
     #[test]
     fn what_is_not_answered_is_not_registered() {
         let (_rt, t) = table_for(
-            &[("__gcov_dump", Binding::Weak), ("strlen", Binding::Strong),
-              ("some_mystery_variable", Binding::Strong), ("stdout", Binding::Strong)],
-            &["some_mystery_variable", "stdout"], &["strlen"]);
+            &[
+                ("__gcov_dump", Binding::Weak),
+                ("strlen", Binding::Strong),
+                ("some_mystery_variable", Binding::Strong),
+                ("stdout", Binding::Strong),
+            ],
+            &["some_mystery_variable", "stdout"],
+            &["strlen"],
+        );
         assert_eq!(address(&t, "__gcov_dump"), None);
         assert_eq!(address(&t, "strlen"), None);
         assert_eq!(address(&t, "some_mystery_variable"), None);
@@ -872,9 +915,29 @@ mod tests {
     fn no_thunk_is_also_a_named_gap() {
         let rt = Runtime::new(cordial_guest::Options::default());
         let mut names: Vec<&str> = Vec::new();
-        for n in ["getauxval", "fopen", "uname", "dlopen", "dlsym", "dl_iterate_phdr", "open", "fstat", "mmap",
-                  "vsnprintf", "sscanf", "syscall", "prctl", "newlocale", "uselocale", "strtold_l",
-                  "iswalpha_l", "mbrtowc", "pthread_once", "__cxa_atexit", "bsearch"] {
+        for n in [
+            "getauxval",
+            "fopen",
+            "uname",
+            "dlopen",
+            "dlsym",
+            "dl_iterate_phdr",
+            "open",
+            "fstat",
+            "mmap",
+            "vsnprintf",
+            "sscanf",
+            "syscall",
+            "prctl",
+            "newlocale",
+            "uselocale",
+            "strtold_l",
+            "iswalpha_l",
+            "mbrtowc",
+            "pthread_once",
+            "__cxa_atexit",
+            "bsearch",
+        ] {
             names.push(n);
         }
         for n in names {

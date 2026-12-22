@@ -232,12 +232,8 @@ fn locate(file: &mut File, len: u64) -> Result<Layout, Refusal> {
         .find(|&i| tail[i..i + 4] == [0x50, 0x4b, 0x05, 0x06])
         .ok_or(Refusal::NoEndOfCentralDirectory)?;
     let eocd = start + eocd_rel as u64;
-    let cd_offset = u32::from_le_bytes([
-        tail[eocd_rel + 16],
-        tail[eocd_rel + 17],
-        tail[eocd_rel + 18],
-        tail[eocd_rel + 19],
-    ]) as u64;
+    let cd_offset =
+        u32::from_le_bytes([tail[eocd_rel + 16], tail[eocd_rel + 17], tail[eocd_rel + 18], tail[eocd_rel + 19]]) as u64;
     if cd_offset >= eocd {
         return Err(Refusal::NotAnArchive);
     }
@@ -358,8 +354,7 @@ fn spki(der: &[u8]) -> Option<(Vec<u8>, bool)> {
 
 fn verify_signature(alg: u32, key_der: &[u8], signed: &[u8], sig: &[u8]) -> Result<(), Refusal> {
     use ring::signature;
-    let (key, is_rsa) = spki(key_der)
-        .ok_or(Refusal::SignatureInvalid("the signer's public key does not parse"))?;
+    let (key, is_rsa) = spki(key_der).ok_or(Refusal::SignatureInvalid("the signer's public key does not parse"))?;
     let result = match (alg, is_rsa) {
         // **Roblox signs with a 1104-bit RSA key, and that is a measurement
         // rather than an assumption.** The signature in the shipping APK is 140
@@ -379,29 +374,20 @@ fn verify_signature(alg: u32, key_der: &[u8], signed: &[u8], sig: &[u8]) -> Resu
         // the two together are still enormously better than the status quo,
         // which is a human downloading an archive from a mirror and Cordial
         // trusting it because they chose it.
-        (SIG_RSA_PKCS1_SHA256, true) => signature::UnparsedPublicKey::new(
-            &signature::RSA_PKCS1_1024_8192_SHA256_FOR_LEGACY_USE_ONLY,
-            &key,
-        )
-        .verify(signed, sig),
-        (SIG_RSA_PSS_SHA256, true) => signature::UnparsedPublicKey::new(
-            &signature::RSA_PSS_2048_8192_SHA256,
-            &key,
-        )
-        .verify(signed, sig),
-        (SIG_ECDSA_SHA256, false) => signature::UnparsedPublicKey::new(
-            &signature::ECDSA_P256_SHA256_ASN1,
-            &key,
-        )
-        .verify(signed, sig),
+        (SIG_RSA_PKCS1_SHA256, true) => {
+            signature::UnparsedPublicKey::new(&signature::RSA_PKCS1_1024_8192_SHA256_FOR_LEGACY_USE_ONLY, &key)
+                .verify(signed, sig)
+        }
+        (SIG_RSA_PSS_SHA256, true) => {
+            signature::UnparsedPublicKey::new(&signature::RSA_PSS_2048_8192_SHA256, &key).verify(signed, sig)
+        }
+        (SIG_ECDSA_SHA256, false) => {
+            signature::UnparsedPublicKey::new(&signature::ECDSA_P256_SHA256_ASN1, &key).verify(signed, sig)
+        }
         // Deliberately not a catch-all "try them all". An algorithm this does
         // not know is one nobody has checked it against, and guessing would
         // turn an unsupported archive into a silently unverified one.
-        _ => {
-            return Err(Refusal::SignatureInvalid(
-                "the archive is signed with an algorithm Cordial does not verify",
-            ))
-        }
+        _ => return Err(Refusal::SignatureInvalid("the archive is signed with an algorithm Cordial does not verify")),
     };
     result.map_err(|_| Refusal::SignatureInvalid("the signature does not match the signed data"))
 }
@@ -465,9 +451,7 @@ pub fn verify(path: &Path) -> Result<Signer, Refusal> {
             return Err(Refusal::MalformedSigningBlock("a pair shorter than its own id"));
         }
         let id = r.u32().ok_or(Refusal::MalformedSigningBlock("a pair with no id"))?;
-        let value = r
-            .take(pair_len - 4)
-            .ok_or(Refusal::MalformedSigningBlock("a pair longer than the block"))?;
+        let value = r.take(pair_len - 4).ok_or(Refusal::MalformedSigningBlock("a pair longer than the block"))?;
         match id {
             BLOCK_ID_V2 => v2 = Some(value),
             BLOCK_ID_V3 => v3 = Some(value),
@@ -476,15 +460,9 @@ pub fn verify(path: &Path) -> Result<Signer, Refusal> {
     }
     let scheme = v3.or(v2).ok_or(Refusal::NoSigningBlock)?;
 
-    let mut signers = Reader::new(
-        Reader::new(scheme)
-            .sized()
-            .ok_or(Refusal::MalformedSigningBlock("no signer sequence"))?
-            .buf,
-    );
-    let signer = signers
-        .sized()
-        .ok_or(Refusal::MalformedSigningBlock("no signers in the block"))?;
+    let mut signers =
+        Reader::new(Reader::new(scheme).sized().ok_or(Refusal::MalformedSigningBlock("no signer sequence"))?.buf);
+    let signer = signers.sized().ok_or(Refusal::MalformedSigningBlock("no signers in the block"))?;
 
     let mut s = signer;
     let signed_data = s.sized().ok_or(Refusal::MalformedSigningBlock("no signed data"))?;
@@ -497,12 +475,8 @@ pub fn verify(path: &Path) -> Result<Signer, Refusal> {
         after.u32().ok_or(Refusal::MalformedSigningBlock("no minSdk"))?;
         after.u32().ok_or(Refusal::MalformedSigningBlock("no maxSdk"))?;
     }
-    let mut signatures =
-        after.sized().ok_or(Refusal::MalformedSigningBlock("no signatures"))?;
-    let public_key = after
-        .sized()
-        .ok_or(Refusal::MalformedSigningBlock("no public key"))?
-        .buf;
+    let mut signatures = after.sized().ok_or(Refusal::MalformedSigningBlock("no signatures"))?;
+    let public_key = after.sized().ok_or(Refusal::MalformedSigningBlock("no public key"))?.buf;
 
     // The first signature whose algorithm is one this verifies. The scheme
     // permits several; one that checks out is proof, and an algorithm this does
@@ -547,8 +521,7 @@ pub fn verify(path: &Path) -> Result<Signer, Refusal> {
     // The signed data holds the digests, the certificates and the attributes.
     let mut sd = Reader::new(signed_bytes);
     let mut digests = sd.sized().ok_or(Refusal::MalformedSigningBlock("no digests"))?;
-    let mut certificates =
-        sd.sized().ok_or(Refusal::MalformedSigningBlock("no certificates"))?;
+    let mut certificates = sd.sized().ok_or(Refusal::MalformedSigningBlock("no certificates"))?;
 
     let mut expected: Option<Vec<u8>> = None;
     while digests.remaining() > 0 {
@@ -573,16 +546,12 @@ pub fn verify(path: &Path) -> Result<Signer, Refusal> {
             break;
         }
     }
-    let expected = expected.ok_or(Refusal::SignatureInvalid(
-        "the signed data carries no SHA-256 content digest",
-    ))?;
+    let expected = expected.ok_or(Refusal::SignatureInvalid("the signed data carries no SHA-256 content digest"))?;
 
     let actual = content_digest(&mut file, &layout, len)?;
     if expected != actual {
         // **This is the one that means the file was changed after signing.**
-        return Err(Refusal::SignatureInvalid(
-            "the archive's contents do not match the digest that was signed",
-        ));
+        return Err(Refusal::SignatureInvalid("the archive's contents do not match the digest that was signed"));
     }
 
     // The additional attributes come after the certificates, and in v3 after
@@ -596,10 +565,7 @@ pub fn verify(path: &Path) -> Result<Signer, Refusal> {
         }
     }
 
-    let certificate = certificates
-        .sized()
-        .ok_or(Refusal::MalformedSigningBlock("no signing certificate"))?
-        .buf;
+    let certificate = certificates.sized().ok_or(Refusal::MalformedSigningBlock("no signing certificate"))?.buf;
     let fingerprint: [u8; 32] = Sha256::digest(certificate).into();
     Ok(Signer { certificate_sha256: hex(&fingerprint) })
 }
@@ -643,8 +609,7 @@ pub fn pinned_quest() -> Vec<String> {
 }
 
 fn pinned_under(key: &str) -> Vec<String> {
-    const BUILT_IN: &str =
-        include_str!("../../../packaging/trust/roblox-signing-certificates.json");
+    const BUILT_IN: &str = include_str!("../../../packaging/trust/roblox-signing-certificates.json");
 
     let owned;
     let text = match std::env::var_os("CORDIAL_TRUSTED_CERTIFICATES") {
@@ -700,7 +665,6 @@ pub fn verify_signed_by(path: &Path, trusted: &[String]) -> Result<Signer, Refus
     Err(Refusal::UntrustedCertificate { fingerprint: signer.certificate_sha256 })
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -716,9 +680,9 @@ mod tests {
     /// this module had on its first run, when it rejected the shipping APK
     /// because `ring` refuses sub-2048-bit RSA and Roblox's key is 1104 bits.
     pub(super) fn shipping_apk() -> Option<std::path::PathBuf> {
-        let p = std::env::var_os("HOME").map(std::path::PathBuf::from)?.join(
-            ".var/app/org.vinegarhq.Sober/data/sober/packages/x86_64/com.roblox.client/base.apk",
-        );
+        let p = std::env::var_os("HOME")
+            .map(std::path::PathBuf::from)?
+            .join(".var/app/org.vinegarhq.Sober/data/sober/packages/x86_64/com.roblox.client/base.apk");
         p.is_file().then_some(p)
     }
 
@@ -751,10 +715,7 @@ mod tests {
         let mut eocd = vec![0x50, 0x4b, 0x05, 0x06];
         eocd.extend_from_slice(&[0u8; 18]);
         std::fs::write(&p, &eocd).expect("write");
-        assert!(matches!(
-            verify(&p),
-            Err(Refusal::NotAnArchive) | Err(Refusal::NoSigningBlock)
-        ));
+        assert!(matches!(verify(&p), Err(Refusal::NotAnArchive) | Err(Refusal::NoSigningBlock)));
     }
 
     #[test]
@@ -798,8 +759,7 @@ mod tests {
         // Locate the block the same way the verifier does.
         let eocd = d.windows(4).rposition(|w| w == b"PK\x05\x06").expect("EOCD");
         let cd = u32::from_le_bytes(d[eocd + 16..eocd + 20].try_into().unwrap()) as usize;
-        let magic =
-            d[..cd].windows(16).rposition(|w| w == BLOCK_MAGIC).expect("signing block magic");
+        let magic = d[..cd].windows(16).rposition(|w| w == BLOCK_MAGIC).expect("signing block magic");
         let trailing = u64::from_le_bytes(d[magic - 8..magic].try_into().unwrap()) as usize;
         let start = magic + 16 - trailing - 8;
 
@@ -868,9 +828,7 @@ mod tests {
         drop(f);
         assert_eq!(
             verify(&p),
-            Err(Refusal::SignatureInvalid(
-                "the archive's contents do not match the digest that was signed"
-            ))
+            Err(Refusal::SignatureInvalid("the archive's contents do not match the digest that was signed"))
         );
     }
 
@@ -934,10 +892,7 @@ mod pin_tests {
             eprintln!("skipped: no Roblox APK on this machine");
             return;
         };
-        assert!(matches!(
-            verify_signed_by(&apk, &[]),
-            Err(Refusal::UntrustedCertificate { .. })
-        ));
+        assert!(matches!(verify_signed_by(&apk, &[]), Err(Refusal::UntrustedCertificate { .. })));
     }
 
     /// The build on this machine must be accepted by the list Cordial ships,

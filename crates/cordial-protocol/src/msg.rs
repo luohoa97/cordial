@@ -515,7 +515,10 @@ impl Validate for FlagsLive {
             // `DF*` only: a live flag is a dynamic one. The static `F*` flags are
             // read once at startup, and applying one to a running engine would
             // be a claim the engine cannot keep.
-            if !name.starts_with("DF") || name.len() < 3 || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            if !name.starts_with("DF")
+                || name.len() < 3
+                || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            {
                 return Err(Violation::new(format!("p.flags.{name}"), "flags.live takes DF* names only"));
             }
         }
@@ -546,10 +549,16 @@ impl Validate for AssetsOverlaySet {
 impl Validate for DiagnosticsReply {
     fn validate(&self) -> Result<(), Violation> {
         if self.lines.len() > MAX_DIAGNOSTIC_LINES {
-            return Err(Violation::new("p.lines", format!("{} lines is over {MAX_DIAGNOSTIC_LINES}", self.lines.len())));
+            return Err(Violation::new(
+                "p.lines",
+                format!("{} lines is over {MAX_DIAGNOSTIC_LINES}", self.lines.len()),
+            ));
         }
         if let Some((i, l)) = self.lines.iter().enumerate().find(|(_, l)| l.len() > MAX_DIAGNOSTIC_LINE) {
-            return Err(Violation::new(format!("p.lines[{i}]"), format!("{} bytes is over {MAX_DIAGNOSTIC_LINE}", l.len())));
+            return Err(Violation::new(
+                format!("p.lines[{i}]"),
+                format!("{} bytes is over {MAX_DIAGNOSTIC_LINE}", l.len()),
+            ));
         }
         Ok(())
     }
@@ -696,7 +705,9 @@ mod tests {
 
     #[test]
     fn flags_live_takes_dynamic_names_only() {
-        let ok: FlagsLive = payload(&json!({"flags": {"DFIntTaskSchedulerTargetFps": 144, "DFFlagX": true, "DFStringY": "v"}})).unwrap();
+        let ok: FlagsLive =
+            payload(&json!({"flags": {"DFIntTaskSchedulerTargetFps": 144, "DFFlagX": true, "DFStringY": "v"}}))
+                .unwrap();
         assert_eq!(ok.flags["DFIntTaskSchedulerTargetFps"], FlagValue::Int(144));
         assert_eq!(ok.flags["DFFlagX"], FlagValue::Bool(true));
         for bad in ["FIntX", "DF", "dfFlagX", "DFFlag X", "../DFFlag"] {
@@ -729,9 +740,25 @@ mod tests {
     fn every_defined_name_has_a_gate_and_unknown_names_have_none() {
         use names::*;
         for n in [
-            HELLO, LIFECYCLE_STOP, STATE_GET, SETTINGS_SET, SETTINGS_GET, FLAGS_APPLY, FLAGS_LIVE, ASSETS_OVERLAY_SET,
-            ASSETS_OVERLAY_CLEAR, DIAGNOSTICS_GET, BYE, LIFECYCLE_READY, HEALTH, EVENTS_DROPPED, GAME_JOINED, GAME_LEFT,
-            SESSION_STATE, ENGINE_VERSION, GAME_PRESENCE,
+            HELLO,
+            LIFECYCLE_STOP,
+            STATE_GET,
+            SETTINGS_SET,
+            SETTINGS_GET,
+            FLAGS_APPLY,
+            FLAGS_LIVE,
+            ASSETS_OVERLAY_SET,
+            ASSETS_OVERLAY_CLEAR,
+            DIAGNOSTICS_GET,
+            BYE,
+            LIFECYCLE_READY,
+            HEALTH,
+            EVENTS_DROPPED,
+            GAME_JOINED,
+            GAME_LEFT,
+            SESSION_STATE,
+            ENGINE_VERSION,
+            GAME_PRESENCE,
         ] {
             assert!(gate(n).is_some(), "{n}");
         }

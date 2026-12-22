@@ -171,25 +171,14 @@ fn from_fields(v: &serde_json::Value) -> Option<Identity> {
     Some(Identity {
         user_id,
         username,
-        display_name: v
-            .get("displayName")
-            .and_then(|d| d.as_str())
-            .unwrap_or_default()
-            .to_string(),
+        display_name: v.get("displayName").and_then(|d| d.as_str()).unwrap_or_default().to_string(),
         // Absent rather than zero if the engine ever stops sending it: these
         // three are what a signed-out client already claims, so defaulting to
         // them cannot invent a membership or a subscription.
         membership_type: v.get("membershipType").and_then(|m| m.as_i64()).unwrap_or(0),
         is_under13: v.get("isUnder13").and_then(|u| u.as_bool()).unwrap_or(false),
-        has_subscription: v
-            .get("hasRobloxSubscription")
-            .and_then(|s| s.as_bool())
-            .unwrap_or(false),
-        country_code: v
-            .get("countryCode")
-            .and_then(|c| c.as_str())
-            .unwrap_or_default()
-            .to_string(),
+        has_subscription: v.get("hasRobloxSubscription").and_then(|s| s.as_bool()).unwrap_or(false),
+        country_code: v.get("countryCode").and_then(|c| c.as_str()).unwrap_or_default().to_string(),
     })
 }
 
@@ -421,11 +410,13 @@ pub unsafe fn push_user_id(set_native: *mut std::ffi::c_void) -> bool {
         return false;
     };
     // SAFETY: `set_native` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-    match unsafe { cordial_linker_sys::game_activity::call_static_strings(
-        set_native,
-        "com/roblox/engine/jni/NativeSettingsInterface",
-        &[&id.user_id.to_string()],
-    ) } {
+    match unsafe {
+        cordial_linker_sys::game_activity::call_static_strings(
+            set_native,
+            "com/roblox/engine/jni/NativeSettingsInterface",
+            &[&id.user_id.to_string()],
+        )
+    } {
         Ok(()) => true,
         Err(e) => {
             tracing::warn!(target: "identity", "[identity] nativeSetUserId failed: {e}");

@@ -2,9 +2,9 @@
 
 use crate::env::SessionEnv;
 use crate::events::{core_event_for, Tracker};
+use crate::relay::Relay;
 use cordial_plugin_host as host;
 use cordial_plugins::core_events as core;
-use crate::relay::Relay;
 use cordial_runtime_link::{self as link, OpenOptions};
 use serde_json::json;
 use std::collections::VecDeque;
@@ -50,7 +50,11 @@ pub struct Summary {
 }
 
 /// Copy a child's stream to our own stdout, prefixed, keeping a tail.
-fn capture(name: &'static str, stream: impl std::io::Read + Send + 'static, tail: Arc<Mutex<VecDeque<String>>>) -> std::thread::JoinHandle<()> {
+fn capture(
+    name: &'static str,
+    stream: impl std::io::Read + Send + 'static,
+    tail: Arc<Mutex<VecDeque<String>>>,
+) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         for line in BufReader::new(stream).lines().map_while(Result::ok) {
             println!("[{name}] {line}");
@@ -137,7 +141,8 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = command.spawn().map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", Path::new(program).display())))?;
+    let mut child =
+        command.spawn().map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", Path::new(program).display())))?;
     tracing::info!(target: "session", "runtime started, pid {}", child.id());
 
     let tail = Arc::new(Mutex::new(VecDeque::new()));
@@ -149,7 +154,10 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
         readers.push(capture("runtime:err", e, tail.clone()));
     }
 
-    host::publish_core(core::CLIENT_LAUNCH, json!({ "profile": cfg.profile.file_name().map(|n| n.to_string_lossy().into_owned()) }));
+    host::publish_core(
+        core::CLIENT_LAUNCH,
+        json!({ "profile": cfg.profile.file_name().map(|n| n.to_string_lossy().into_owned()) }),
+    );
 
     // Connect on a thread: the runtime may take a long while to load and the
     // wait below must notice it exiting meanwhile.
@@ -163,7 +171,8 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
         let within = cfg.connect_within;
         std::thread::spawn(move || {
             let forward = {
-                let (tracker, forwarded, relay, server) = (tracker.clone(), forwarded.clone(), relay.clone(), server.clone());
+                let (tracker, forwarded, relay, server) =
+                    (tracker.clone(), forwarded.clone(), relay.clone(), server.clone());
                 Arc::new(move |ev: &cordial_protocol::Event| {
                     if let Some(server) = &server {
                         relay.republish(server, ev);
@@ -185,7 +194,9 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
             // so the session and the profile lock it holds, alive for the whole
             // `connect_within`: the launcher saw a game that would not finish
             // ending and no crash page until the minute was up.
-            let opened = link::open_with_retry(&dir.dir, make, within, Duration::from_millis(200), || ended.load(std::sync::atomic::Ordering::SeqCst));
+            let opened = link::open_with_retry(&dir.dir, make, within, Duration::from_millis(200), || {
+                ended.load(std::sync::atomic::Ordering::SeqCst)
+            });
             match opened {
                 Ok(l) => {
                     let l = Arc::new(l);
@@ -210,7 +221,9 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
                         std::thread::sleep(Duration::from_millis(250));
                     }
                 }
-                Err(e) => tracing::warn!(target: "session", "no link to the runtime ({e}); plugins get client.launch and client.shutdown only"),
+                Err(e) => {
+                    tracing::warn!(target: "session", "no link to the runtime ({e}); plugins get client.launch and client.shutdown only")
+                }
             }
         })
     };
@@ -265,7 +278,8 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
     if let Some(parent) = exit_record.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let write = std::fs::File::create(&exit_record).and_then(|mut f| f.write_all(serde_json::to_string_pretty(&record)?.as_bytes()));
+    let write = std::fs::File::create(&exit_record)
+        .and_then(|mut f| f.write_all(serde_json::to_string_pretty(&record)?.as_bytes()));
     if let Err(e) = write {
         tracing::warn!(target: "session", "could not write {}: {e}", exit_record.display());
     }

@@ -74,9 +74,7 @@ impl Store {
     /// quietly rewritten.
     pub fn path_for(&self, plugin_id: &str) -> Result<PathBuf, String> {
         if !manifest::is_valid_id(plugin_id) {
-            return Err(format!(
-                "{plugin_id:?} is not a usable plugin id, so it has no settings"
-            ));
+            return Err(format!("{plugin_id:?} is not a usable plugin id, so it has no settings"));
         }
         Ok(self.profile_dir.join("plugins").join(plugin_id).join("settings.json"))
     }
@@ -89,9 +87,7 @@ impl Store {
             // Nothing saved yet is the ordinary state of a first launch rather
             // than a failure, and an empty object says so in the same shape as
             // having settings, so a plugin needs no second code path for it.
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(serde_json::json!({}))
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(serde_json::json!({})),
             Err(e) => return Err(format!("{}: {e}", path.display())),
         };
         match serde_json::from_str::<serde_json::Value>(&text) {
@@ -121,10 +117,7 @@ impl Store {
         }
         let text = serde_json::to_string_pretty(document).map_err(|e| e.to_string())?;
         if text.len() > MAX_BYTES {
-            return Err(format!(
-                "settings are {} bytes; the limit is {MAX_BYTES}",
-                text.len()
-            ));
+            return Err(format!("settings are {} bytes; the limit is {MAX_BYTES}", text.len()));
         }
 
         let path = self.path_for(plugin_id)?;
@@ -158,10 +151,7 @@ pub fn serve(store: Option<&Store>, plugin_id: &str, req: &Request) -> Response 
         // list of afternoons lost to a stub that reported success.
         return Response::Error {
             id: req.id,
-            message: format!(
-                "{} needs an open profile; this Cordial has no settings store",
-                req.method
-            ),
+            message: format!("{} needs an open profile; this Cordial has no settings store", req.method),
         };
     };
     match req.method.as_str() {
@@ -174,15 +164,9 @@ pub fn serve(store: Option<&Store>, plugin_id: &str, req: &Request) -> Response 
                 Ok(()) => Response::Ok { id: req.id, result: serde_json::Value::Null },
                 Err(message) => Response::Error { id: req.id, message },
             },
-            None => Response::Error {
-                id: req.id,
-                message: "settings.set needs a settings object".into(),
-            },
+            None => Response::Error { id: req.id, message: "settings.set needs a settings object".into() },
         },
-        other => Response::Error {
-            id: req.id,
-            message: format!("{other:?} is not a settings method"),
-        },
+        other => Response::Error { id: req.id, message: format!("{other:?} is not a settings method") },
     }
 }
 
@@ -283,9 +267,7 @@ mod tests {
     #[test]
     fn a_document_survives_being_written_and_read_back() {
         let store = scratch("roundtrip");
-        store
-            .write("themer", &serde_json::json!({"accent": "teal", "panels": [1, 2]}))
-            .unwrap();
+        store.write("themer", &serde_json::json!({"accent": "teal", "panels": [1, 2]})).unwrap();
         let back = store.read("themer").unwrap();
         assert_eq!(back["accent"], "teal");
         assert_eq!(back["panels"], serde_json::json!([1, 2]));
@@ -352,10 +334,7 @@ mod tests {
         let res = serve(
             Some(&store),
             "thief",
-            &call(
-                "settings.get",
-                serde_json::json!({"plugin": "victim", "id": "victim", "plugin_id": "victim"}),
-            ),
+            &call("settings.get", serde_json::json!({"plugin": "victim", "id": "victim", "plugin_id": "victim"})),
         );
         match res {
             Response::Ok { result, .. } => {
@@ -377,17 +356,10 @@ mod tests {
         let res = serve(
             Some(&store),
             "thief",
-            &call(
-                "settings.set",
-                serde_json::json!({"plugin": "victim", "settings": {"secret": "stolen"}}),
-            ),
+            &call("settings.set", serde_json::json!({"plugin": "victim", "settings": {"secret": "stolen"}})),
         );
         assert!(matches!(res, Response::Ok { .. }), "{res:?}");
-        assert_eq!(
-            store.read("victim").unwrap()["secret"],
-            "cookie",
-            "the victim's document must be untouched"
-        );
+        assert_eq!(store.read("victim").unwrap()["secret"], "cookie", "the victim's document must be untouched");
         assert_eq!(store.read("thief").unwrap()["secret"], "stolen");
     }
 

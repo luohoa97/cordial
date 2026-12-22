@@ -35,9 +35,7 @@ fn a_plugin_round_trips_and_is_held_to_its_grant() {
                     summary = Some(req.params.clone());
                     break;
                 }
-                plugin
-                    .reply(&Response::Ok { id: req.id, result: serde_json::json!([]) })
-                    .unwrap();
+                plugin.reply(&Response::Ok { id: req.id, result: serde_json::json!([]) }).unwrap();
             }
         }
     }
@@ -46,13 +44,7 @@ fn a_plugin_round_trips_and_is_held_to_its_grant() {
     let s = summary.expect("the plugin should have reported a summary");
     assert_eq!(s["granted"], "ok", "a granted call should succeed");
     assert_eq!(s["refused"], "denied", "an ungranted call should be denied");
-    assert_eq!(
-        s["refusedCapability"], "flags.write",
-        "the denial should name the capability that was missing"
-    );
+    assert_eq!(s["refusedCapability"], "flags.write", "the denial should name the capability that was missing");
     assert_eq!(s["bogus"], "error", "an unknown method is an error, not a denial");
-    assert_eq!(
-        s["sandboxed"], true,
-        "a plugin started with no permissions must not be able to read the filesystem"
-    );
+    assert_eq!(s["sandboxed"], true, "a plugin started with no permissions must not be able to read the filesystem");
 }

@@ -464,11 +464,9 @@ pub fn flush(reason: &str) {
     let mut records: Vec<(String, Jar)> = Vec::new();
     for host in hosts {
         // SAFETY: `native as *mut std::ffi::c_void` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-        match unsafe { cordial_linker_sys::game_activity::cookies_for_domain(
-            native as *mut std::ffi::c_void,
-            SETTINGS,
-            &host,
-        ) } {
+        match unsafe {
+            cordial_linker_sys::game_activity::cookies_for_domain(native as *mut std::ffi::c_void, SETTINGS, &host)
+        } {
             // Converted on the way out, not on the way in. The store holds the
             // form the engine will accept back, so a restore is a straight
             // hand-over and the one place that has to understand the engine's
@@ -567,23 +565,12 @@ fn shape(jar: &Jar) -> String {
 pub unsafe fn probe(set_native: *mut std::ffi::c_void, get_native: *mut std::ffi::c_void, when: &str) {
     const MARKER: &str = "CORDIALPROBE=1";
     tracing::info!(target: "cookies", "[cookies] probe at {when}: set the marker, then read it back");
-    for domain in [
-        "roblox.com",
-        ".roblox.com",
-        "www.roblox.com",
-        "https://roblox.com",
-        "https://www.roblox.com/",
-    ] {
+    for domain in ["roblox.com", ".roblox.com", "www.roblox.com", "https://roblox.com", "https://www.roblox.com/"] {
         // SAFETY: `set_native` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-        let set = unsafe { cordial_linker_sys::game_activity::call_static_strings(
-            set_native,
-            SETTINGS,
-            &[domain, MARKER],
-        ) };
+        let set =
+            unsafe { cordial_linker_sys::game_activity::call_static_strings(set_native, SETTINGS, &[domain, MARKER]) };
         // SAFETY: `get_native` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-        let got = unsafe { cordial_linker_sys::game_activity::cookies_for_domain(
-            get_native, SETTINGS, domain,
-        ) };
+        let got = unsafe { cordial_linker_sys::game_activity::cookies_for_domain(get_native, SETTINGS, domain) };
         match (set, got) {
             (Ok(()), Ok(jar)) => tracing::info!(
                 target: "cookies",
@@ -634,11 +621,9 @@ pub unsafe fn restore(set_native: *mut std::ffi::c_void) -> usize {
     let mut restored = 0;
     for (host, jar) in &records {
         // SAFETY: `set_native` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-        match unsafe { cordial_linker_sys::game_activity::call_static_strings(
-            set_native,
-            SETTINGS,
-            &[host.as_str(), jar.expose()],
-        ) } {
+        match unsafe {
+            cordial_linker_sys::game_activity::call_static_strings(set_native, SETTINGS, &[host.as_str(), jar.expose()])
+        } {
             Ok(()) => restored += 1,
             Err(e) => tracing::warn!(target: "cookies", "[cookies] {host}: nativeSetMultipleCookies failed: {e}"),
         }
@@ -659,11 +644,9 @@ pub unsafe fn restore(set_native: *mut std::ffi::c_void) -> usize {
             // fine" for a jar that had actually thrown the session away.
             let wanted = jar.expose().split("; ").filter(|p| !p.is_empty()).count();
             // SAFETY: `pull as *mut std::ffi::c_void` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-            match unsafe { cordial_linker_sys::game_activity::cookies_for_domain(
-                pull as *mut std::ffi::c_void,
-                SETTINGS,
-                host,
-            ) } {
+            match unsafe {
+                cordial_linker_sys::game_activity::cookies_for_domain(pull as *mut std::ffi::c_void, SETTINGS, host)
+            } {
                 Ok(back) => {
                     let got = to_settable(&back).split("; ").filter(|p| !p.is_empty()).count();
                     if got >= wanted {
@@ -789,14 +772,7 @@ mod tests {
     fn escaping_round_trips_every_separator_it_has_to() {
         // Including a literal backslash, which is what makes the escape
         // reversible rather than merely usually reversible.
-        for original in [
-            "a\tb",
-            "a\nb",
-            "a\\b",
-            "a\\tb",
-            "trailing\\",
-            ".roblox.com\tTRUE\t/\tTRUE\t0\tname\tvalue",
-        ] {
+        for original in ["a\tb", "a\nb", "a\\b", "a\\tb", "trailing\\", ".roblox.com\tTRUE\t/\tTRUE\t0\tname\tvalue"] {
             assert_eq!(unescape(&escape(original)), original, "on {original:?}");
         }
     }
@@ -877,8 +853,8 @@ mod tests {
 
     #[test]
     fn a_record_that_is_not_netscape_shaped_is_skipped_and_the_rest_kept() {
-        let jar = ["a=b".to_string(), "too\tfew\tfields".into(), record("", "nameless"), record("kept", "yes")]
-            .join("; ");
+        let jar =
+            ["a=b".to_string(), "too\tfew\tfields".into(), record("", "nameless"), record("kept", "yes")].join("; ");
         assert_eq!(to_settable(&Jar::from_stored(jar)), "kept=yes");
         assert_eq!(to_settable(&Jar::from_stored(String::new())), "");
     }

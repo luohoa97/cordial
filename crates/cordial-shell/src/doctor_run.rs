@@ -12,8 +12,8 @@
 //! `diagnostics::roblox` does.
 
 use crate::install;
-use cordial_update::store::{self, Entry};
 use cordial_shell::doctor::{self, check, Check, Inputs, Level};
+use cordial_update::store::{self, Entry};
 use std::time::Duration;
 
 /// Every check, in the order a reader wants them: can it run at all, then the
@@ -107,11 +107,9 @@ fn roblox(offline: bool) -> Vec<Check> {
         return out;
     }
     match newest_online(Duration::from_secs(5)) {
-        Some(newest) if cordial_update::version::is_newer(&newest, &installed) => out.push(check(
-            Level::Info,
-            format!("Roblox {newest} is available"),
-            "Settings, Updates installs it.",
-        )),
+        Some(newest) if cordial_update::version::is_newer(&newest, &installed) => {
+            out.push(check(Level::Info, format!("Roblox {newest} is available"), "Settings, Updates installs it."))
+        }
         Some(_) => out.push(check(Level::Ok, "Roblox is the newest build on offer", "")),
         None => out.push(check(
             Level::Warn,
@@ -166,10 +164,7 @@ fn store_checks(entries: &[Entry], overridden: Option<&std::path::Path>) -> (Vec
         );
     };
     let how = latest.provenance.map(|p| p.label()).unwrap_or_else(|| "source not recorded".into());
-    (
-        vec![check(Level::Ok, format!("Roblox {} ({how})", latest.version), "")],
-        Some(latest.version.clone()),
-    )
+    (vec![check(Level::Ok, format!("Roblox {} ({how})", latest.version), "")], Some(latest.version.clone()))
 }
 
 /// The newest build any source can supply, or `None` if nothing answered in
@@ -224,7 +219,11 @@ mod tests {
 
         let (out, installed) = store_checks(&[entry("2.736.0.1408", true), entry("2.738.0.1397", true)], None);
         assert_eq!(out[0].level, Level::Ok);
-        assert!(out[0].what.contains("2.738.0.1397") && out[0].what.contains("Downloaded on 4 Oct 2026"), "{:?}", out[0]);
+        assert!(
+            out[0].what.contains("2.738.0.1397") && out[0].what.contains("Downloaded on 4 Oct 2026"),
+            "{:?}",
+            out[0]
+        );
         assert_eq!(installed.as_deref(), Some("2.738.0.1397"));
     }
 

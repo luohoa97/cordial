@@ -32,9 +32,15 @@ import { isMaintainerAssociation } from "./types.ts";
 import type { CommentRecord, EvalCase, IssueRecord } from "./types.ts";
 
 function buildEvalCase(issue: IssueRecord): EvalCase | null {
-  const sortedComments = [...issue.comments].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  const maintainerComments = sortedComments.filter((c) => isMaintainerAssociation(c.authorAssociation));
-  const substantive = maintainerComments.filter((c) => !isTriageComment(c.body));
+  const sortedComments = [...issue.comments].sort((a, b) =>
+    a.createdAt.localeCompare(b.createdAt)
+  );
+  const maintainerComments = sortedComments.filter((c) =>
+    isMaintainerAssociation(c.authorAssociation)
+  );
+  const substantive = maintainerComments.filter((c) =>
+    !isTriageComment(c.body)
+  );
 
   if (substantive.length === 0) {
     return null;
@@ -42,10 +48,15 @@ function buildEvalCase(issue: IssueRecord): EvalCase | null {
 
   const cutoff = substantive[0]!.createdAt;
   const clarifying: CommentRecord[] = sortedComments.filter(
-    (c) => !isMaintainerAssociation(c.authorAssociation) && c.createdAt < cutoff,
+    (c) =>
+      !isMaintainerAssociation(c.authorAssociation) && c.createdAt < cutoff,
   );
 
-  const problemParts = [issue.title, issue.body, ...clarifying.map((c) => c.body)].filter(
+  const problemParts = [
+    issue.title,
+    issue.body,
+    ...clarifying.map((c) => c.body),
+  ].filter(
     (part) => part && part.trim().length > 0,
   );
 
@@ -78,7 +89,9 @@ function main(): void {
   let excludedOnlyTriageReplies = 0;
 
   for (const issue of issues) {
-    const hasAnyMaintainerComment = issue.comments.some((c) => isMaintainerAssociation(c.authorAssociation));
+    const hasAnyMaintainerComment = issue.comments.some((c) =>
+      isMaintainerAssociation(c.authorAssociation)
+    );
     if (!hasAnyMaintainerComment) {
       excludedNoMaintainerReply++;
       continue;
@@ -94,10 +107,18 @@ function main(): void {
   evalCases.sort((a, b) => a.issueNumber - b.issueNumber);
   saveEvalSet(evalCases);
 
-  console.log(`\nDerived triage set from ${issues.length} issues in the raw corpus`);
-  console.log(`  Excluded — no maintainer reply at all:        ${excludedNoMaintainerReply}`);
-  console.log(`  Excluded — maintainer replied, all triage:    ${excludedOnlyTriageReplies}`);
-  console.log(`  Survived filter (cases written):              ${evalCases.length}`);
+  console.log(
+    `\nDerived triage set from ${issues.length} issues in the raw corpus`,
+  );
+  console.log(
+    `  Excluded — no maintainer reply at all:        ${excludedNoMaintainerReply}`,
+  );
+  console.log(
+    `  Excluded — maintainer replied, all triage:    ${excludedOnlyTriageReplies}`,
+  );
+  console.log(
+    `  Survived filter (cases written):              ${evalCases.length}`,
+  );
   console.log(`  -> tools/sober-corpus/data/eval-set.jsonl`);
 }
 

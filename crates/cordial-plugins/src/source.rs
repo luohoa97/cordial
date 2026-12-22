@@ -132,10 +132,7 @@ impl LocalFileSource {
     fn archive_path(&self, entry: &Entry) -> Result<PathBuf, Refusal> {
         let name = entry.url.rsplit('/').next().unwrap_or("");
         if name.is_empty() || name == "." || name == ".." || name.contains('/') {
-            return Err(Refusal::Invalid(format!(
-                "{:?} has no file name a local mirror could look up",
-                entry.url
-            )));
+            return Err(Refusal::Invalid(format!("{:?} has no file name a local mirror could look up", entry.url)));
         }
         Ok(self.root.join("archives").join(name))
     }

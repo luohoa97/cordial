@@ -67,13 +67,17 @@ New Client version-hidden at 12/14/2026 1:44:18 PM, file version: 0,751,0,751158
     fn keyed_and_hidden_lines_parse_and_old_formats_are_skipped() {
         let e = parse(SAMPLE);
         assert_eq!(e.len(), 3);
-        assert_eq!(e[0], Entry { studio: true, upload: Some("version-116de7d78f0a4c77".into()), version: "0.712.0.7120913".into() });
+        assert_eq!(
+            e[0],
+            Entry { studio: true, upload: Some("version-116de7d78f0a4c77".into()), version: "0.712.0.7120913".into() }
+        );
         assert_eq!(e[1].upload.as_deref(), Some("version-32eefca77f3c4d1f"));
         assert_eq!(e[2], Entry { studio: false, upload: None, version: "0.751.0.7511587".into() });
     }
 
     #[test]
     fn a_hostile_line_yields_nothing() {
-        assert!(parse("New Client version-../../x at 1, git hash: 1.2 ...\nNew Evil version-ab at 1, git hash: 1.2\n").is_empty());
+        assert!(parse("New Client version-../../x at 1, git hash: 1.2 ...\nNew Evil version-ab at 1, git hash: 1.2\n")
+            .is_empty());
     }
 }

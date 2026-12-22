@@ -75,22 +75,26 @@ pub fn stalled_report(
     stack: Option<&[String]>,
 ) -> String {
     let busy = match busy_percent {
-        Some(p) if p >= 50 => format!("The main thread was {p}% busy over the last second, so it is spinning rather than waiting."),
-        Some(p) => format!("The main thread was {p}% busy over the last second, so it is waiting on something rather than spinning."),
+        Some(p) if p >= 50 => {
+            format!("The main thread was {p}% busy over the last second, so it is spinning rather than waiting.")
+        }
+        Some(p) => format!(
+            "The main thread was {p}% busy over the last second, so it is waiting on something rather than spinning."
+        ),
         None => "The main thread's CPU use could not be read.".to_string(),
     };
-    let vars = env
-        .iter()
-        .map(|(k, v)| format!("{k}={}", v.as_deref().unwrap_or("(unset)")))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let vars =
+        env.iter().map(|(k, v)| format!("{k}={}", v.as_deref().unwrap_or("(unset)"))).collect::<Vec<_>>().join(", ");
     // The step names where `start()` was, and the stack names where inside
     // GTK or the driver the main thread actually is. A spin at 99% looks the
     // same from every other angle, and a Flatpak user has no gdb inside the
     // sandbox to ask.
     let stack = match stack {
         Some(frames) if !frames.is_empty() => {
-            format!("\nMain thread stack, innermost first:\n{}", frames.iter().map(|f| format!("  {f}")).collect::<Vec<_>>().join("\n"))
+            format!(
+                "\nMain thread stack, innermost first:\n{}",
+                frames.iter().map(|f| format!("  {f}")).collect::<Vec<_>>().join("\n")
+            )
         }
         _ => "\nThe main thread's stack could not be read.".to_string(),
     };
@@ -161,7 +165,8 @@ fn describe_frame(addr: usize) -> String {
             Some(unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy().into_owned())
         }
     };
-    let module = cstr(info.dli_fname).map(|f| f.rsplit('/').next().unwrap_or(&f).to_string()).unwrap_or_else(|| "?".into());
+    let module =
+        cstr(info.dli_fname).map(|f| f.rsplit('/').next().unwrap_or(&f).to_string()).unwrap_or_else(|| "?".into());
     let base = info.dli_fbase as usize;
     let mut out = format!("{module}+{:#x}", addr.wrapping_sub(base));
     if let Some(sym) = cstr(info.dli_sname) {
@@ -257,10 +262,11 @@ fn watch(main_tid: i64) {
         _ => None,
     };
     let stage = *STAGE.lock().unwrap_or_else(|p| p.into_inner());
-    let env: Vec<(&str, Option<String>)> = ["GDK_BACKEND", "GSK_RENDERER", "WAYLAND_DISPLAY", "DISPLAY", "XDG_SESSION_TYPE"]
-        .into_iter()
-        .map(|k| (k, std::env::var(k).ok()))
-        .collect();
+    let env: Vec<(&str, Option<String>)> =
+        ["GDK_BACKEND", "GSK_RENDERER", "WAYLAND_DISPLAY", "DISPLAY", "XDG_SESSION_TYPE"]
+            .into_iter()
+            .map(|k| (k, std::env::var(k).ok()))
+            .collect();
     let stack = thread_stack(main_tid);
     for line in stalled_report(stage, waited + Duration::from_secs(1), busy, &env, stack.as_deref()).lines() {
         tracing::warn!(target: "startup", "{line}");
@@ -288,7 +294,8 @@ mod tests {
 
     #[test]
     fn the_report_names_the_stage_and_says_spinning_when_busy() {
-        let r = stalled_report("building the window", Duration::from_secs(21), Some(99), &[("GDK_BACKEND", None)], None);
+        let r =
+            stalled_report("building the window", Duration::from_secs(21), Some(99), &[("GDK_BACKEND", None)], None);
         assert!(r.contains("building the window"), "{r}");
         assert!(r.contains("99% busy") && r.contains("spinning"), "{r}");
         assert!(r.contains("GDK_BACKEND=(unset)"), "{r}");
@@ -304,7 +311,10 @@ mod tests {
 
     #[test]
     fn the_report_lists_the_stack_innermost_first_or_says_it_has_none() {
-        let frames = vec!["#0 libvulkan_intel.so+0x1234".to_string(), "#1 libgtk-4.so.1+0x99 (gtk_window_realize+0x4)".to_string()];
+        let frames = vec![
+            "#0 libvulkan_intel.so+0x1234".to_string(),
+            "#1 libgtk-4.so.1+0x99 (gtk_window_realize+0x4)".to_string(),
+        ];
         let r = stalled_report("x", Duration::from_secs(21), Some(99), &[], Some(&frames));
         assert!(r.contains("innermost first"), "{r}");
         assert!(r.find("libvulkan_intel").unwrap() < r.find("gtk_window_realize").unwrap(), "{r}");

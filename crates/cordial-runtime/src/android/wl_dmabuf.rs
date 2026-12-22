@@ -134,14 +134,8 @@ fn compositor_offers_dmabuf() -> Option<bool> {
     // SAFETY: `display` is a live connection; the registry proxy dies with it,
     // so the listener's pointer to `found` is never used after `disconnect`.
     let ok = unsafe {
-        let registry = marshal_flags(
-            display,
-            WL_DISPLAY_GET_REGISTRY,
-            registry_interface,
-            1,
-            0,
-            std::ptr::null_mut::<c_void>(),
-        );
+        let registry =
+            marshal_flags(display, WL_DISPLAY_GET_REGISTRY, registry_interface, 1, 0, std::ptr::null_mut::<c_void>());
         !registry.is_null()
             && add_listener(
                 registry,
