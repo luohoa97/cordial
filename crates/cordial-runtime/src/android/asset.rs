@@ -1,22 +1,17 @@
-//! `AAssetManager` — Roblox's assets, read out of the APK.
+//! `AAssetManager`: Roblox's assets, read out of the APK.
 //!
 //! This is the gate on rendering: the engine loads every shader, font and
 //! texture through it, so nothing appears on screen until it works.
 //!
 //! Roblox uses the whole-buffer half of the API (`AAsset_getBuffer` and
-//! `AAsset_getLength`) rather than streaming `AAsset_read`, which makes the
-//! implementation much simpler than the general case — an asset is just its
-//! decompressed bytes, held until closed.
+//! `AAsset_getLength`) rather than streaming `AAsset_read`, so an asset is just
+//! its decompressed bytes, held until closed. They live under `assets/` in the
+//! APK, a plain zip.
 //!
-//! Android serves assets from `assets/` inside the APK. That is a plain zip, and
-//! the paths Roblox passes are relative to it.
-//!
-//! Before the zip is ever consulted, every lookup is checked against the
-//! overlay stack — see the `overlay` section below. That is
-//! [ADR-010](../../../../docs/adr/ADR-010-plugin-asset-overlays.md): plugins
-//! and the user may provide files that resolve in place of the APK's own,
-//! without Cordial ever writing into the APK or into anything extracted from
-//! it.
+//! Every lookup is checked against the overlay stack first (the `overlay` section
+//! below, [ADR-010](../../../../docs/adr/ADR-010-plugin-asset-overlays.md)):
+//! plugins and the user may provide files that resolve in place of the APK's
+//! own, without Cordial ever writing into the APK or anything extracted from it.
 
 use crate::ffi_util::{borrow_request, drop_handle, handle_mut, handle_ref, into_handle, store_out, write_response};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -40,32 +35,14 @@ struct Asset {
 /// A reader over the APK that can be cloned cheaply and used from any thread
 /// at the same time as its clones.
 ///
-/// **This exists to stop the zip's central directory being parsed once per
-/// asset**, which is what `Manager::read` used to do — `File::open` plus
-/// `ZipArchive::new` on every uncached name, and `ZipArchive::new` walks all
-/// 1,835 central-directory entries before it can answer anything. A menu that
-/// opens a thousand small UI textures paid for a thousand full re-indexes of
-/// the archive, plus a thousand `open(2)`s.
+/// It exists so that the zip's central directory is parsed once, not once per
+/// asset. `ZipArchive<R>` keeps the parsed directory behind an `Arc`, so cloning
+/// an archive is a refcount bump, provided `R` is `Clone`, which `File` is not.
 ///
-/// The shape of the fix comes from the crate's own type:
-/// `ZipArchive<R> { reader: R, shared: Arc<Shared> }`, deriving `Clone`. The
-/// parsed directory is *already* behind an `Arc`, so cloning an archive costs
-/// a refcount bump and copies nothing — provided `R` is `Clone`, which
-/// `std::fs::File` is not. This is the `R` that is.
-///
-/// **Positioned reads, not a shared seek offset.** Every read goes through
-/// `pread(2)` via [`FileExt::read_at`] with this handle's own `pos`, so two
-/// clones reading different entries at the same time cannot move each other's
-/// cursor. Sharing one `File` and calling `Seek` on it would be a data race
-/// that shows up as an asset served the bytes of a different asset — the worst
-/// possible failure mode here, because the engine would render it rather than
-/// report it.
-///
-/// One file descriptor for the process, rather than one per read. The
-/// alternative considered was a pool of `ZipArchive<File>`: it also parses the
-/// directory once per pooled archive, but it needs a lock to hand one out, a
-/// cap to bound memory, and a policy for what happens when the pool is empty.
-/// This needs none of the three, because there is nothing to hand out.
+/// **Positioned reads, not a shared seek offset.** Every read is a `pread` at this
+/// handle's own `pos`, so clones cannot move each other's cursor. `Seek` on a
+/// shared `File` would serve one asset the bytes of another, which the engine
+/// would render rather than report.
 #[derive(Clone)]
 struct ApkReader {
     file: Arc<File>,
@@ -112,20 +89,13 @@ struct Manager {
     apk: PathBuf,
     /// The archive with its central directory already parsed, cloned per read.
     ///
-    /// Built once, lazily, so that a `set_apk` on a file that later becomes
-    /// unreadable still fails at the read rather than at startup — the
-    /// behaviour before this existed. `None` means the archive could not be
-    /// opened or parsed at all, which is reported by the caller as a miss, as
-    /// it always was.
+    /// Built lazily, so that a `set_apk` on a file that later becomes unreadable
+    /// still fails at the read rather than at startup. `None` means it could not be
+    /// opened or parsed, which the caller reports as a miss.
     ///
-    /// **Deliberately not a `Mutex<ZipArchive<_>>`.** `by_name` needs `&mut`,
-    /// so one shared archive would mean holding a lock across the read and the
-    /// inflate — serialising every asset the engine asks for, on the twenty-odd
-    /// threads it asks from. The previous code was slow but at least concurrent
-    /// (the cache lock is released before the zip work, which is why it never
-    /// showed up as contention), and a fix that made the fast path serial would
-    /// have traded one bug for a worse one. A `OnceLock` of a *template* that
-    /// each read clones keeps the concurrency and removes the re-parse.
+    /// **Deliberately not a `Mutex<ZipArchive<_>>`.** `by_name` needs `&mut`, so one
+    /// shared archive would mean holding a lock across the read and the inflate, and
+    /// serialising the twenty-odd threads the engine asks from.
     archive: OnceLock<Option<zip::ZipArchive<ApkReader>>>,
     /// Decompressed contents, keyed by path inside `assets/`.
     ///
@@ -271,36 +241,17 @@ impl Manager {
 
 // ---------------------------------------------------------------- the overlay
 //
-// ADR-010 decided that a plugin, or the user directly, may provide a file that
-// resolves in place of the APK's own for the same name.
-// [ADR-021](../../../../docs/adr/ADR-021-everything-is-a-plugin.md) settles how,
-// and extends it to the second route the engine uses. The whole mechanism is a
-// lookup interposed ahead of the zip read above — nothing is ever copied into
-// the APK, nothing is ever copied into `extract_to`'s output, and removing a
-// root is exactly as simple as no longer consulting it. There is no cleanup
-// step because there was never a write to undo.
+// A plugin, or the user directly, may provide a file that resolves in place of
+// the APK's own for the same name (ADR-010, and
+// [ADR-021](../../../../docs/adr/ADR-021-everything-is-a-plugin.md) for how, and
+// for why this is an interception rather than a mount and is not defeated by
+// `mmap`). The whole mechanism is a lookup ahead of the zip read: nothing is
+// ever copied into the APK or into `extract_to`'s output, so removing a root is
+// just no longer consulting it.
 //
-// **Why interception rather than a mount.** The assets are zip entries inside
-// `base.apk`, so overlayfs has nothing to overlay without extracting the whole
-// archive first, and Flatpak cannot mount overlayfs unprivileged in any case.
-// Interception also yields the request trace, the two orphan signals and the
-// shadow report below, none of which a mount can provide.
-//
-// **Why an open-intercept is not defeated by mmap.** The hazard in general is
-// a client that maps the archive once and reads each asset at an offset inside
-// that mapping, so no asset ever gets an fd. Sampled every 400 ms across two
-// complete cold launches — 136 samples, `libroblox.so` mapped in every one —
-// `/proc/<pid>/maps` and `/proc/<pid>/fd` held zero references to `base.apk`
-// and zero to the extracted asset tree. There was never a whole-archive
-// mapping to find. ADR-021 records the reading.
-//
-// One thing this does *not* attempt: if an asset is already cached (served
-// once, from either the overlay or the APK), it stays cached for the rest of
-// the process — the same "cached forever" contract `Manager::read` already
-// gives the APK path, because Roblox is handed a pointer that has to remain
-// valid. Reloading the overlay after an asset has already been served does not
-// retroactively change what a held pointer points at, and `reload` reports how
-// many names it could not affect for exactly that reason.
+// An asset already served, from either source, stays cached for the rest of the
+// process, because Roblox holds a pointer that has to remain valid. `reload`
+// reports how many names it therefore could not affect.
 
 /// Where an overlaid file came from. Mirrors [`crate::flags::Source`] — naming
 /// the origin is what makes "why did this asset change" answerable after the
@@ -698,30 +649,22 @@ pub fn explain(name: &str) -> Option<String> {
 // ------------------------------------------------------- the filesystem route
 //
 // The engine does not reach every asset through `AAssetManager`. It is also
-// handed `setAssetFolder <cache>/assets/content` and reads through libc, which
-// is the route ADR-010 explicitly left out of scope and ADR-021 brings in.
+// handed `setAssetFolder <cache>/assets/content` and reads through libc
+// (ADR-021).
 //
 // The two routes share this one resolver and one index. They must, or an
-// overlay applies to a texture reached one way and not to the same texture
-// reached the other, which is a bug nobody would guess from the symptom.
+// overlay applies to a texture reached one way and not the other, which nobody
+// would guess from the symptom.
 //
-// Ground truth on what has to be covered, from the engine's own dynamic symbol
-// table rather than from reasoning about it: `libroblox.so` imports `access`,
-// `fdopen`, `fopen`, `fstat`, `ftruncate`, `lstat`, `mmap`, `open`, `opendir`,
-// `readlink`, `realpath` and `stat`. **There is no `openat`**, no `fstatat`,
-// no `statx` and no `open64`, so the classic dirfd-relative bypass has nothing
-// to bypass through on this build — a fact to re-check whenever the build
-// moves, which `docs/analysis/undefined-symbols.tsv` makes a one-line diff.
+// `libroblox.so` imports no `openat`, `fstatat`, `statx` or `open64`, so there is
+// no dirfd-relative bypass; re-check when the build moves
+// (`docs/analysis/undefined-symbols.tsv`).
 //
-// `fstat` needs no resolver and that is a result rather than an omission: it
-// takes an fd, which is the fd our `open` already returned, pointing at the
-// overlay file itself, so it reports the overlay's size because it is looking
-// at the overlay. The size-versus-bytes mismatch everyone warns about needs
-// the two to come from different files, and it can only arise through the
-// *path-taking* size and existence calls — `stat`, `lstat` and `access` —
-// every one of which is already in `native/system_paths.cpp`'s table beside
-// `open`. Hence the invariant that table enforces: every path-taking function
-// in it consults this resolver, or none of them do.
+// `fstat` needs no resolver: it takes the fd our `open` returned, so it already
+// reports the overlay file's size. A size-versus-bytes mismatch can only arise
+// through the *path-taking* calls (`stat`, `lstat`, `access`), which are in
+// `native/system_paths.cpp`'s table beside `open`. Hence the invariant: every
+// path-taking function in that table consults this resolver, or none of them do.
 
 /// The extracted asset root the engine was given, if it was given one.
 ///
@@ -761,19 +704,14 @@ pub fn is_write_intent(flags: i32) -> bool {
 /// Where a real filesystem path under the extracted asset tree should actually
 /// be read from, or `None` to use the path unchanged.
 ///
-/// **Writes are never redirected**, and this is decided here rather than left
-/// to be discovered from a corrupted cache. ADR-010's entire claim is that
-/// nothing is written into the APK or into anything extracted from it, so
-/// handing a writable fd to a plugin's file would make an overlay a place the
-/// engine can scribble — neither non-destructive nor anything the plugin's
-/// author agreed to. Refusing the open outright would break an engine write to
-/// a path that merely collides with an overlay name, and copy-on-write needs
-/// the manifest of what was copied that ADR-010 declined to build. So reads
+/// **Writes are never redirected.** A writable fd to a plugin's file would make
+/// an overlay a place the engine can scribble, which is neither non-destructive
+/// nor anything the plugin's author agreed to; refusing the open would break an
+/// engine write to a path that merely collides with an overlay name. So reads
 /// resolve to the overlay and writes go to the original.
 ///
-/// Anything outside the asset root is not an asset and is left alone. The
-/// overlay must never become a general filesystem redirect; that is the same
-/// line ADR-007 draws between an effect and a channel.
+/// Anything outside the asset root is left alone: the overlay must never become a
+/// general filesystem redirect (ADR-007).
 pub fn resolve_asset_path(path: &str, write: bool) -> Option<PathBuf> {
     if write {
         return None;
@@ -793,22 +731,16 @@ pub fn resolve_asset_path(path: &str, write: bool) -> Option<PathBuf> {
     index().get(&name).map(|r| r.path.clone())
 }
 
-/// The C ABI `native/system_paths.cpp` calls from each of its path-taking
+/// The C ABI `native/system_paths.cpp` is to call from each of its path-taking
 /// functions.
 ///
-/// **Not yet called.** The table in `cordial_system_symbols` holds `stat`,
-/// `lstat`, `access`, `opendir`, `realpath`, `readlink`, `fopen`, `statvfs`
-/// and `open`, and every one of them must route through here together — the
-/// invariant is that they all consult one resolver or none of them do, because
-/// a size call answering about the original while `open` answers with the
-/// overlay is the mismatch that truncates a texture. Wiring it is a change to
-/// that file, which was held by another agent when this was written; the Rust
-/// half is complete and tested so the C++ half is one call per function.
+/// **Not yet called.** Every path-taking entry in `cordial_system_symbols` must be
+/// routed through here together, because a size call answering about the original
+/// while `open` answers with the overlay is the mismatch that truncates a texture.
 ///
 /// Writes `out` as a NUL-terminated path and returns 1 when the caller should
 /// use it, 0 when it should use the path it was given. A buffer too small
-/// returns 0 rather than a truncated path, because a truncated path names a
-/// different file and would be worse than no redirect at all.
+/// returns 0 rather than a truncated path, which would name a different file.
 ///
 /// # Safety
 ///
@@ -929,18 +861,15 @@ pub fn write_trace(path: &Path) -> std::io::Result<usize> {
 // Two signals that mean different things and must never be reported as one.
 //
 // *Stale* is an overlay file with no counterpart anywhere in the APK: the name
-// is wrong, or the build removed it. It can never apply. This is the signal
-// that catches a Bloxstrap mod shipping `content/sounds/ouch.ogg` when this
-// build reads `content/sounds/oof.ogg` — checked against the real archive, the
-// most famous mod there is misses by one word and says nothing.
+// is wrong, or the build removed it, and it can never apply. (A mod shipping
+// `content/sounds/ouch.ogg` where this build reads `oof.ogg` says nothing.)
 //
 // *Unrequested* is an overlay file that does exist in the APK but that the
-// engine never asked for in this session. It did not apply *today*, possibly
-// because the feature it decorates was never opened, possibly because the run
-// was sixty seconds long.
+// engine did not ask for in this session, perhaps only because the feature was
+// never opened.
 //
-// Stale is a defect. Unrequested is an observation. A report that gives a
-// single count of "orphans" has merged a certainty with a maybe.
+// Stale is a defect. Unrequested is an observation. A single count of "orphans"
+// would merge a certainty with a maybe.
 
 /// An overlay file that matches nothing in the APK's asset tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1076,59 +1005,23 @@ pub fn shadow_report() -> Vec<String> {
 
 /// Extract `assets/` to a real directory and return its path.
 ///
-/// Not everything in the engine reads assets through `AAssetManager`. Its HTTP
-/// stack is curl, and curl's `CURLOPT_CAINFO` takes a **filesystem path** — it
-/// cannot be handed a zip entry or a pointer. Roblox ships its CA bundle as
-/// `assets/ssl/cacert.pem` precisely because the Android app extracts assets to
-/// a real directory and gives the engine that directory.
+/// Not everything in the engine reads assets through `AAssetManager`. curl's
+/// `CURLOPT_CAINFO` takes a **filesystem path**, so given the `.apk` as
+/// `assetFolderPath` it cannot open `ssl/cacert.pem`, TLS has no roots, and the
+/// client-settings fetch and flag set fail far from anything mentioning
+/// certificates.
 ///
-/// Cordial was passing the `.apk` file itself as `assetFolderPath`, so every
-/// path the engine built from it (`<assetFolder>/ssl/cacert.pem`) named a file
-/// inside a file and could not be opened. TLS verification then has no roots,
-/// which fails the client-settings fetch, which fails the flag set — three
-/// layers away from anything that mentions certificates.
+/// Extraction is skipped when the destination is **stamped with this exact APK**
+/// (`cordial_update::cache`, deliberately the one notion of "current"). The stamp
+/// is written after the last file and nowhere else, so an interrupted extraction
+/// is not current and runs again. Each file is written through a temporary and
+/// renamed into place, because the engine `mmap`s some of these.
 ///
-/// Extraction is skipped when the destination is **stamped with this exact
-/// APK**, so repeat launches pay for it once and a new Roblox build pays for
-/// it again.
+/// The tree is overwritten in place rather than deleted first, as `install.rs`
+/// does: a failed extraction must not leave the user with nothing.
 ///
-/// **Two defects fixed here on 2026-08-22, both of the kind this project calls
-/// its most expensive.**
-///
-/// *It had no staleness check at all.* The test was `out.exists()`, per file,
-/// so a new APK left every previously-extracted asset exactly as it was and
-/// the engine ran the new build against the old build's content. That is the
-/// same silent version mismatch `cordial_update::cache`'s own module doc was
-/// written for, one directory across — the shell had it fixed for
-/// `libroblox.so` and this had not. The fix is that module, not a second
-/// notion of "is this current": two independent answers to that question is
-/// how one of them quietly stops being true, and `install.rs` already has the
-/// tests pinning both directions.
-///
-/// *It had no completion marker.* An extraction interrupted half way left a
-/// partial tree that the per-file existence check then read as finished, and
-/// nothing anywhere would ever have said so. The stamp is now the completion
-/// marker: it is written after the last file and nowhere else, so a partial
-/// tree is unstamped, and unstamped is not current.
-///
-/// Each file is also written through a temporary and renamed into place, so no
-/// individual asset can be observed half-written — the engine `mmap`s some of
-/// these and a truncated read is a texture rendered as garbage rather than an
-/// error anybody sees.
-///
-/// **The tree is overwritten in place rather than swapped in.** Same choice
-/// `install.rs` makes and for the same reason it records: deleting first would
-/// leave a user with nothing at all if the extraction then failed, and an
-/// unstamped tree simply re-extracts next launch, which is slow rather than
-/// wrong.
-///
-/// **A gap that remains, named rather than left to be discovered.** A file
-/// present in the old APK and absent from the new one is not removed, because
-/// nothing here walks the destination to diff it. The filesystem route would
-/// still serve that orphan. It has not been seen and removing a cache
-/// directory's contents is a change that wants its own test rather than a
-/// clause in this one, but it is the honest remaining hole in "the extracted
-/// tree matches this APK".
+/// **Known gap:** a file present in the old APK and absent from the new one is not
+/// removed, and the filesystem route would still serve it.
 pub fn extract_to(dir: &Path) -> Result<PathBuf, String> {
     let manager = MANAGER.get().ok_or("no APK is set")?;
     if cordial_update::cache::is_current(dir, &manager.apk) {
