@@ -10,7 +10,7 @@ title: "ADR-046: NVIDIA behaviour is gated on the device's vendor id, and says w
 Anything Cordial does only because a GPU is NVIDIA's is gated on the physical
 device's `VkPhysicalDeviceProperties.vendorID` being `0x10DE`, read in
 `crates/cordial-runtime/src/android/vulkan.rs` and decided by
-`crates/cordial-shell/src/nvidia.rs`. It is never gated on "an NVIDIA kernel
+`crates/cordial-host-core/src/nvidia.rs`. It is never gated on "an NVIDIA kernel
 module is loaded": a hybrid laptop has the module loaded and often renders on
 the other GPU, and a workaround applied there is applied to the wrong hardware.
 The one place the module is read is where the question is about the module, the

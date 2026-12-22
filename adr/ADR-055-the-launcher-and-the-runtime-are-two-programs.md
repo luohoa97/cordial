@@ -293,10 +293,26 @@ redirected to scratch, release build `1e774ac89-dirty` plus the commit after it:
   `game.presence` were exercised by unit tests and not by a real join.
 
 
+## Update: the GTK-free modules have their own crate
+
+`cordial-host-core` holds what both programs need from the host and has no GTK:
+`profile`, `secrets`, `network`, `version` (with the build script that stamps
+it), `branding`, `nvidia`, `vulkan_probe`, `stacking_gate`, `title_bar`,
+`gamescope` and `startup_watch`. `cordial-runtime` imports it directly, and takes
+logging and the protocol's client half from `cordial-log` and
+`cordial-runtime-link`. `cordial-shell` re-exports the moved modules under their
+old paths.
+
+`cordial-runtime` still depends on `cordial-shell`, for the code that needs GTK:
+`host_window`, `x11_editor`, `webview`, `webview_policy` (`glib::Uri`),
+`gtk_renderer`, `window_state` and `prefers_dark`. One test also uses its log
+redactor. Until that dependency goes, a fork of the runtime still pulls in the
+launcher.
+
 ## What is not decided
 
 - Where the session cookie lives for a third-party runtime. The built-in
-  runtime reads the secret store itself through `cordial_shell::secrets`
+  runtime reads the secret store itself through `cordial_host_core::secrets`
   (re-exported in `cordial-runtime/src/secrets.rs`); `session.vault` is deferred
   until a runtime needs it.
 - Whether `mangohud` and `vkbasalt`, which are Vulkan loader environment
