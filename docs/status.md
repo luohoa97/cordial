@@ -91,7 +91,16 @@ From the [0.23.2 release notes](releases/v0.23.2.md), the newest list:
   0.26.0, so it ships in the next release; checked with a touch injected into a
   nested compositor, not yet on a real touchscreen.
 - **A Roblox version released only for ARM64 is not shown on x86_64 machines.**
-- **Some games show the mobile (touch) interface.**
+- **Some games show the mobile (touch) interface**, also when a keyboard and
+  mouse are in use ([#152](https://github.com/luohoa97/cordial/issues/152)). It
+  happens on a machine with a touchscreen, because Roblox is told about the
+  screen. If you play with a keyboard and mouse, start Cordial with
+  `flatpak run --env=CORDIAL_INPUT_TOUCH=0 io.github.luohoa97.Cordial`, or
+  `CORDIAL_INPUT_TOUCH=0 cordial`. Doomspire Brickbattle and Innovation Arctic
+  Base then showed the desktop interface. Do not set it if you play with your
+  fingers: taps still work, but the thumbstick and jump button did not appear in
+  Bee Swarm Simulator. Checked with a simulated touchscreen; details in
+  [platform-identity](analysis/platform-identity.md#2g-what-istouchdevice-does-inside-a-game).
 
 The rest of the list in the
 [0.23.0 notes](releases/v0.23.0.md) still applies.

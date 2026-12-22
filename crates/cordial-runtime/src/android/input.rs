@@ -383,8 +383,10 @@ fn deliver_scroll(handle: i64, x: f32, y: f32, hscroll: f32, vscroll: f32, event
 // `LastInputType` follow the last device used and change back the moment the
 // other one is touched, which is the behaviour a phone with a keyboard cover
 // has. (`TouchEnabled`/`KeyboardEnabled`/`MouseEnabled` are a different signal
-// -- a capability latch that goes true on first use and is never revoked. Sober
-// #1577, a hybrid laptop stuck in mobile controls, is a game reading the latch.
+// -- a capability latch that is never revoked. Declaring a touchscreen seems to
+// be enough to set the touch one, INFERRED from how games look; see
+// `report_touchscreen`. Sober #1577, a hybrid laptop stuck in mobile controls,
+// is a game reading the latch.
 // Nothing on this side can un-latch it, and nothing here tries to.)
 //
 // So there is no mode. Every entry point below names the device it is for, and
@@ -506,12 +508,12 @@ const SYNTHETIC_CONTACT: i64 = i64::MIN;
 /// by which a platform amends it afterwards. So a screen that appears late
 /// works as an input device and is invisible as a *declared* one.
 ///
-/// That matters less than it sounds, and the reason is worth stating rather
-/// than leaving to be rediscovered: `UserInputService.TouchEnabled` latches on
-/// the first touch that actually arrives, not on this field, and
-/// `PreferredInput`/`LastInputType` follow whichever native was called last. A
-/// late touchscreen still flips both. `isTouchDevice` is what the engine builds
-/// its first interface from, not what it follows.
+/// That matters, and this comment used to say it did not. `LastInputType`
+/// follows whichever native was called last, but some games choose their layout
+/// from the declared screen and keep it: with `true`, two games kept their phone
+/// interface under a mouse (#152), and with `false`, Bee Swarm Simulator showed
+/// no thumbstick after a tap that did arrive. Measured in
+/// `docs/analysis/platform-identity.md`, section 2g.
 pub fn report_touchscreen(seat_has_touch: bool) {
     let present = touchscreen_reported(seat_has_touch, no_touch(), input_touch_override());
     let why = match (no_touch(), input_touch_override()) {
