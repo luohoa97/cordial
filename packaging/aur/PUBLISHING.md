@@ -28,8 +28,8 @@ makepkg --printsrcinfo > .SRCINFO
 ```
 
 `aur-checksums.yml` opens a pull request that does the second commit for you
-after "Native packages" succeeds on a tag (`INFERRED`: not yet run on a real
-tag). The commands below are what it does, for when it fails.
+after "Native packages" succeeds on a tag. It first did so for v0.36.2 (#312).
+The commands below are what it does, for when it fails.
 
 The `SKIP` is temporary: the checksum covers the tagged commit, and this file
 is in it. Once the release page has the Arch package, a second commit fills in
