@@ -64,7 +64,10 @@ mod tests {
     #[test]
     fn an_https_remote_is_kept_and_a_token_in_it_is_not() {
         assert_eq!(clean("https://github.com/luohoa97/cordial"), Some("https://github.com/luohoa97/cordial".into()));
-        assert_eq!(clean("https://github.com/luohoa97/cordial.git\n"), Some("https://github.com/luohoa97/cordial".into()));
+        assert_eq!(
+            clean("https://github.com/luohoa97/cordial.git\n"),
+            Some("https://github.com/luohoa97/cordial".into())
+        );
         assert_eq!(
             clean("https://x-access-token:ghp_secret@github.com/a/b.git"),
             Some("https://github.com/a/b".into())

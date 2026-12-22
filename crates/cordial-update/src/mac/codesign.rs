@@ -45,7 +45,9 @@ pub enum Error {
     UnsupportedHash(u8),
     BadLayout(&'static str),
     /// Page `index` does not hash as the directory records.
-    PageMismatch { index: u32 },
+    PageMismatch {
+        index: u32,
+    },
 }
 
 impl fmt::Display for Error {
@@ -110,7 +112,9 @@ pub fn slice_for(file: &[u8], cpu_type: u32) -> Result<&[u8], Error> {
             let entry = 8 + i * 20;
             if be32(file, entry)? == cpu_type {
                 let (off, size) = (be32(file, entry + 8)? as usize, be32(file, entry + 12)? as usize);
-                return file.get(off..off.checked_add(size).ok_or(Error::BadLayout("fat slice overflows"))?).ok_or(Error::Truncated("a fat slice"));
+                return file
+                    .get(off..off.checked_add(size).ok_or(Error::BadLayout("fat slice overflows"))?)
+                    .ok_or(Error::Truncated("a fat slice"));
             }
         }
         return Err(Error::NoSuchSlice(cpu_type));
@@ -151,7 +155,9 @@ fn signature_blob(slice: &[u8]) -> Result<&[u8], Error> {
         at += size;
     }
     let (off, len) = sig.ok_or(Error::Unsigned)?;
-    let blob = slice.get(off..off.checked_add(len).ok_or(Error::BadLayout("signature overflows"))?).ok_or(Error::Truncated("the signature"))?;
+    let blob = slice
+        .get(off..off.checked_add(len).ok_or(Error::BadLayout("signature overflows"))?)
+        .ok_or(Error::Truncated("the signature"))?;
     if be32(blob, 0)? != CSMAGIC_EMBEDDED_SIGNATURE {
         return Err(Error::BadLayout("not an embedded signature"));
     }
@@ -210,7 +216,11 @@ pub fn check_slice(slice: &[u8]) -> Result<Report, Error> {
     let version = be32(dir, 8)?;
     let (hash_off, ident_off) = (be32(dir, 16)? as usize, be32(dir, 20)? as usize);
     let (n_code, code_limit) = (be32(dir, 28)?, be32(dir, 32)? as usize);
-    let (hash_size, hash_type, page_log) = (*dir.get(36).ok_or(Error::Truncated("hash size"))?, *dir.get(37).ok_or(Error::Truncated("hash type"))?, *dir.get(39).ok_or(Error::Truncated("page size"))?);
+    let (hash_size, hash_type, page_log) = (
+        *dir.get(36).ok_or(Error::Truncated("hash size"))?,
+        *dir.get(37).ok_or(Error::Truncated("hash type"))?,
+        *dir.get(39).ok_or(Error::Truncated("page size"))?,
+    );
     if hash_type != HASH_SHA256 || hash_size != 32 {
         return Err(Error::UnsupportedHash(hash_type));
     }
@@ -235,7 +245,9 @@ pub fn check_slice(slice: &[u8]) -> Result<Report, Error> {
     for i in 0..n_code {
         let from = i as usize * page;
         let to = (from + page).min(code_limit);
-        let want = dir.get(hash_off + i as usize * 32..hash_off + i as usize * 32 + 32).ok_or(Error::Truncated("a page hash"))?;
+        let want = dir
+            .get(hash_off + i as usize * 32..hash_off + i as usize * 32 + 32)
+            .ok_or(Error::Truncated("a page hash"))?;
         if Sha256::digest(&slice[from..to]).as_slice() != want {
             return Err(Error::PageMismatch { index: i });
         }

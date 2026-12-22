@@ -342,6 +342,50 @@ public:
     }
 };
 
+/// `android.os.Debug`. False is true: there is no Java debugger to connect
+/// without ART, whatever ptrace is doing.
+class AndroidDebug : public Object {
+public:
+    static jboolean isDebuggerConnected(ENV*, Class*) { return JNI_FALSE; }
+
+    static void Register(ENV* env) {
+        env->GetClass<AndroidDebug>("android/os/Debug");
+        env->GetClass("android/os/Debug")
+            ->Hook(env, "isDebuggerConnected", &AndroidDebug::isDebuggerConnected);
+    }
+};
+
+/// `android.os.Build`, only the fields the engine has been seen reading
+/// (issue #279). Cordial's own name throughout, not a phone's: where
+/// `device_profile()` has an answer it is used, so these agree with WebRTC's
+/// `BuildInfo`, and the rest say `Cordial`.
+class AndroidBuild : public Object {
+public:
+#define BUILD_FIELD(name, value)                                               \
+    static std::shared_ptr<String> name(ENV*, Class*) { return S(value); }
+    BUILD_FIELD(BRAND, device_profile().brand)
+    BUILD_FIELD(MANUFACTURER, device_profile().manufacturer)
+    BUILD_FIELD(MODEL, device_profile().model)
+    BUILD_FIELD(DEVICE, device_profile().device)
+    BUILD_FIELD(PRODUCT, device_profile().product)
+    BUILD_FIELD(BOARD, "Cordial")
+    BUILD_FIELD(BOOTLOADER, "Cordial")
+    BUILD_FIELD(FINGERPRINT, "Cordial")
+    BUILD_FIELD(HARDWARE, "Cordial")
+    BUILD_FIELD(TAGS, "Cordial")
+    BUILD_FIELD(USER, "Cordial")
+#undef BUILD_FIELD
+
+    static void Register(ENV* env) {
+        env->GetClass<AndroidBuild>("android/os/Build");
+        auto c = env->GetClass("android/os/Build");
+#define F(name) c->HookGetterFunction(env, #name, &AndroidBuild::name)
+        F(BRAND); F(MANUFACTURER); F(MODEL); F(DEVICE); F(PRODUCT); F(BOARD);
+        F(BOOTLOADER); F(FINGERPRINT); F(HARDWARE); F(TAGS); F(USER);
+#undef F
+    }
+};
+
 } // namespace
 
 /// Registered from `register_platform_classes`, which already runs at the
@@ -361,6 +405,8 @@ void register_unanswered_classes(ENV* env) {
     MemStorageConnection::Register(env);
     WebRtcBuildInfo::Register(env);
     WebRtcAudioTrack::Register(env);
+    AndroidDebug::Register(env);
+    AndroidBuild::Register(env);
 }
 
 } // namespace cordial

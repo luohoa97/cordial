@@ -3,10 +3,7 @@ use std::path::PathBuf;
 include!("../../patches/apply.rs");
 
 fn main() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .expect("workspace root");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().expect("workspace root");
     let native = root.join("native");
 
     if !root.join("third_party/mcpelauncher-linker/bionic/linker/linker.cpp").exists() {
@@ -32,6 +29,17 @@ fn main() {
         &["0005-parse-relr-dynamic-tags", "0006-link-guest-arch-objects"],
     );
 
+    // 0009 lets libjnivm say which Java member it did not have without its
+    // trace, which is too slow for a build anybody plays.
+    let jnivm = linker.with_file_name("libjnivm");
+    patched_overlay(
+        &root.join("third_party/libjnivm"),
+        "",
+        &jnivm,
+        &root.join("patches"),
+        &["0009-libjnivm-say-what-was-not-found"],
+    );
+
     // Fedora 44's kernel headers use `__u128` in asm/sigcontext.h on aarch64,
     // and bionic's older `linux/types.h` shadows the host's and does not
     // define it, so linker.cpp stopped on "unknown type name '__u128'" and the
@@ -40,7 +48,7 @@ fn main() {
     let host_wants_u128 = cfg!(target_arch = "aarch64")
         && ["/usr/include/asm/sigcontext.h", "/usr/include/aarch64-linux-gnu/asm/sigcontext.h"]
             .iter()
-            .any(|f| std::fs::read_to_string(f).map_or(false, |t| t.contains("__u128")));
+            .any(|f| std::fs::read_to_string(f).is_ok_and(|t| t.contains("__u128")));
 
     // AOSP bionic does not build with GCC; see docs/base-evaluation.md §2.1.
     let mut config = cmake::Config::new(&native);
@@ -52,22 +60,17 @@ fn main() {
         .define("CMAKE_CXX_COMPILER", "clang++")
         .define("CMAKE_BUILD_TYPE", "Release")
         .define("CORDIAL_LINKER_DIR", &linker)
+        .define("CORDIAL_JNIVM_DIR", &jnivm)
         // `CORDIAL_JNI_TRACE=1 cargo build` turns on libjnivm's trace.
         //
-        // Not a convenience. libjnivm only emits `Constructed Unresolved
-        // symbol` -- the one notice that the engine asked for a Java class or
-        // method nobody wrote -- from inside `#ifdef JNI_TRACE`, so without
-        // this the JNI section of `unimplemented::report` is empty for the
-        // wrong reason and reads as "nothing was missing". It produced exactly
-        // that false negative on its first real run.
+        // Not needed to learn which Java members Cordial lacks: patches/0009
+        // reports those in every build. This adds every call that was
+        // answered, which is how to see what happened around one.
         //
         // It is ruinously slow: the engine polls `MotionEvent.getRawX`/`getRawY`
         // per pointer per frame and this writes a line for each, unbuffered. Use
         // it to take an inventory, not to play.
-        .define(
-            "CORDIAL_JNI_TRACE",
-            if std::env::var_os("CORDIAL_JNI_TRACE").is_some() { "ON" } else { "OFF" },
-        )
+        .define("CORDIAL_JNI_TRACE", if std::env::var_os("CORDIAL_JNI_TRACE").is_some() { "ON" } else { "OFF" })
         .build();
 
     println!("cargo:rustc-link-search=native={}/lib", dst.display());
@@ -105,12 +108,16 @@ fn main() {
     // writable appeared to have no effect until `cargo clean -p
     // cordial-linker-sys` forced the rebuild by hand.
     //
-    // Cargo watches a directory recursively, so these are two lines rather than
+    // Cargo watches a directory recursively, so these are a few lines rather than
     // a hand-maintained file list -- which is the same argument the comment
     // above makes about `native/`, and it should have been applied here at the
     // same time.
-    for dir in ["third_party/mcpelauncher-linker/bionic/linker",
-                "third_party/mcpelauncher-linker/bionic/libdl"] {
+    for dir in [
+        "third_party/mcpelauncher-linker/bionic/linker",
+        "third_party/mcpelauncher-linker/bionic/libdl",
+        "third_party/libjnivm/src",
+        "third_party/libjnivm/include",
+    ] {
         let path = root.join(dir);
         if path.exists() {
             println!("cargo:rerun-if-changed={}", path.display());

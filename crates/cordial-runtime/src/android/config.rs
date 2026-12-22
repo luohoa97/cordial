@@ -65,10 +65,7 @@ pub fn set_screen(width_dp: i32, height_dp: i32) {
 }
 
 fn current() -> Config {
-    CURRENT
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .unwrap_or_default()
+    CURRENT.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or_default()
 }
 
 /// An `AConfiguration*`. The engine allocates one, fills it from the asset
@@ -214,11 +211,7 @@ mod tests {
         let config = config_new();
         assert_eq!(config_get_screen_width_dp(config), 1280);
         assert_eq!(config_get_screen_height_dp(config), 720);
-        assert_eq!(
-            config_get_screen_size(config),
-            SCREENSIZE_XLARGE,
-            "a desktop window must not lay out as a phone"
-        );
+        assert_eq!(config_get_screen_size(config), SCREENSIZE_XLARGE, "a desktop window must not lay out as a phone");
         config_delete(config);
     }
 }

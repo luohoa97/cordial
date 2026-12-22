@@ -64,7 +64,13 @@ fn session_value(body: &str) -> Option<String> {
 fn usable(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= MAX_VALUE
-        && value.bytes().all(|b| b == 0x21 || (0x23..=0x2b).contains(&b) || (0x2d..=0x3a).contains(&b) || (0x3c..=0x5b).contains(&b) || (0x5d..=0x7e).contains(&b))
+        && value.bytes().all(|b| {
+            b == 0x21
+                || (0x23..=0x2b).contains(&b)
+                || (0x2d..=0x3a).contains(&b)
+                || (0x3c..=0x5b).contains(&b)
+                || (0x5d..=0x7e).contains(&b)
+        })
 }
 
 /// The file's new text: every row but ours, then ours.

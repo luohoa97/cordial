@@ -151,7 +151,7 @@ mod tests {
         let small = smallest_monitor(&[(3440, 1440), (1920, 1200)]).unwrap();
         assert_eq!(fit_within((2560, 1440), small), (1824, 1104));
         assert_eq!(fit_within((800, 600), small), (800, 600));
-        assert_eq!(fit_within((800, 600), (100, 100)), (320.min(800), 240.min(600)));
+        assert_eq!(fit_within((800, 600), (100, 100)), (320, 240));
         assert_eq!(smallest_monitor(&[]), None);
     }
 
@@ -222,7 +222,11 @@ pub fn camera_is_accelerated(word: Option<&str>) -> bool {
 /// Which of a `zwp_relative_pointer_v1` event's two pairs moves a locked
 /// camera: the compositor's accelerated one, or the raw one.
 pub fn camera_motion<T>(accelerated: bool, accel: (T, T), raw: (T, T)) -> (T, T) {
-    if accelerated { accel } else { raw }
+    if accelerated {
+        accel
+    } else {
+        raw
+    }
 }
 
 #[cfg(test)]

@@ -41,10 +41,7 @@ pub fn uses_x11(cordial_x11_set: bool, wayland_display_set: bool) -> bool {
 pub fn running_on_x11() -> bool {
     // "Is there a compositor" is the library's rule, not "is the variable set":
     // gamescope exports an empty one (ADR-058).
-    uses_x11(
-        std::env::var_os("CORDIAL_X11").is_some(),
-        cordial_shell::gamescope::wayland_usable_here(),
-    )
+    uses_x11(std::env::var_os("CORDIAL_X11").is_some(), cordial_shell::gamescope::wayland_usable_here())
 }
 
 /// What the banner says, or nothing at all.

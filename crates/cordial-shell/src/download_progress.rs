@@ -98,13 +98,7 @@ impl Meter {
         status.set_justify(gtk::Justification::Center);
         root.append(&status);
 
-        Rc::new(Meter {
-            root,
-            bar,
-            status,
-            transfer_began: RefCell::new(None),
-            pulse: RefCell::new(None),
-        })
+        Rc::new(Meter { root, bar, status, transfer_began: RefCell::new(None), pulse: RefCell::new(None) })
     }
 
     pub fn widget(&self) -> &gtk::Box {
@@ -150,11 +144,7 @@ impl Meter {
                 if self.transfer_began.borrow().is_none() {
                     *self.transfer_began.borrow_mut() = Some(Instant::now());
                 }
-                let elapsed = self
-                    .transfer_began
-                    .borrow()
-                    .map(|t| t.elapsed().as_secs_f64())
-                    .unwrap_or_default();
+                let elapsed = self.transfer_began.borrow().map(|t| t.elapsed().as_secs_f64()).unwrap_or_default();
 
                 match total {
                     Some(total) if *total > 0 => {
@@ -315,36 +305,6 @@ fn button_tooltip(done: u64, total: Option<u64>) -> String {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_button_gives_a_percentage_only_against_a_declared_length() {
-        assert_eq!(button_tooltip(114_500_000, Some(229_000_000)), "Downloading Roblox: 50% of 229 MB");
-        assert_eq!(button_tooltip(12_000_000, None), "Downloading Roblox: 12 MB so far");
-        assert_eq!(button_tooltip(12_000_000, Some(0)), "Downloading Roblox: 12 MB so far");
-    }
-
-    #[test]
-    fn sizes_read_the_way_a_download_is_usually_quoted() {
-        assert_eq!(bytes(229_140_095), "229 MB");
-        assert_eq!(bytes(1_500_000_000), "1.5 GB");
-        assert_eq!(bytes(812_000), "812 kB");
-    }
-
-    /// **No false precision.** An estimate that says "3 minutes 47 seconds"
-    /// is claiming a forecast from an average, and it will be wrong in a way
-    /// the user can watch happen.
-    #[test]
-    fn the_estimate_gets_vaguer_as_it_gets_longer() {
-        assert_eq!(remaining(4.0), "a moment");
-        assert_eq!(remaining(32.0), "30 seconds");
-        assert_eq!(remaining(70.0), "about a minute");
-        assert_eq!(remaining(400.0), "about 7 minutes");
-    }
-}
-
 /// The meter in a row of its own, hidden until a download starts.
 ///
 /// One home for what the Android list and every other runtime's list share. A
@@ -389,4 +349,34 @@ pub fn download_button(tooltip: &str, running: Option<Arc<provider::Cancel>>, ot
         None => button.set_sensitive(!others_busy),
     }
     button
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_button_gives_a_percentage_only_against_a_declared_length() {
+        assert_eq!(button_tooltip(114_500_000, Some(229_000_000)), "Downloading Roblox: 50% of 229 MB");
+        assert_eq!(button_tooltip(12_000_000, None), "Downloading Roblox: 12 MB so far");
+        assert_eq!(button_tooltip(12_000_000, Some(0)), "Downloading Roblox: 12 MB so far");
+    }
+
+    #[test]
+    fn sizes_read_the_way_a_download_is_usually_quoted() {
+        assert_eq!(bytes(229_140_095), "229 MB");
+        assert_eq!(bytes(1_500_000_000), "1.5 GB");
+        assert_eq!(bytes(812_000), "812 kB");
+    }
+
+    /// **No false precision.** An estimate that says "3 minutes 47 seconds"
+    /// is claiming a forecast from an average, and it will be wrong in a way
+    /// the user can watch happen.
+    #[test]
+    fn the_estimate_gets_vaguer_as_it_gets_longer() {
+        assert_eq!(remaining(4.0), "a moment");
+        assert_eq!(remaining(32.0), "30 seconds");
+        assert_eq!(remaining(70.0), "about a minute");
+        assert_eq!(remaining(400.0), "about 7 minutes");
+    }
 }

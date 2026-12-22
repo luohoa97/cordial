@@ -133,8 +133,7 @@ pub struct Mirror {
 }
 
 /// The endpoint measured on 2026-08-26; see the module header for the reading.
-const DEFAULT_METADATA: &str =
-    "https://api.pureapk.com/m/v3/cms/app_version?hl=en-US&package_name=com.roblox.client";
+const DEFAULT_METADATA: &str = "https://api.pureapk.com/m/v3/cms/app_version?hl=en-US&package_name=com.roblox.client";
 
 /// APKPure's own names, plus the CDN it actually serves bytes from.
 ///
@@ -171,11 +170,7 @@ impl Default for Mirror {
         Mirror {
             metadata_url: DEFAULT_METADATA.to_string(),
             download_hosts: DEFAULT_DOWNLOAD_HOSTS.iter().map(|s| s.to_string()).collect(),
-            headers: vec![
-                ("x-cv".into(), X_CV.into()),
-                ("x-sv".into(), X_SV.into()),
-                ("x-gp".into(), X_GP.into()),
-            ],
+            headers: vec![("x-cv".into(), X_CV.into()), ("x-sv".into(), X_SV.into()), ("x-gp".into(), X_GP.into())],
         }
     }
 }
@@ -189,8 +184,7 @@ impl Mirror {
     /// APKPure's three CDN names against a URL that has nothing to do with
     /// APKPure would leave three hosts trusted for a reason nobody asked for.
     pub fn configured() -> Result<Self, Unreachable> {
-        let Some(url) = std::env::var(MIRROR_URL_ENV).ok().filter(|s| !s.trim().is_empty())
-        else {
+        let Some(url) = std::env::var(MIRROR_URL_ENV).ok().filter(|s| !s.trim().is_empty()) else {
             return Ok(Mirror::default());
         };
         let url = url.trim().to_string();
@@ -200,19 +194,13 @@ impl Mirror {
         // later. The host is taken from the URL itself, so this cannot refuse
         // the very endpoint it was just given.
         let host = url_policy::host_of(&url)?;
-        url_policy::check(&url, &url_policy::Allowed::exactly(host.clone())).map_err(|e| {
-            Unreachable::Malformed {
-                url: url.clone(),
-                why: format!("{MIRROR_URL_ENV} is not a URL Cordial can fetch from: {e}"),
-            }
+        url_policy::check(&url, &url_policy::Allowed::exactly(host.clone())).map_err(|e| Unreachable::Malformed {
+            url: url.clone(),
+            why: format!("{MIRROR_URL_ENV} is not a URL Cordial can fetch from: {e}"),
         })?;
 
         let hosts = match std::env::var(MIRROR_HOSTS_ENV).ok().filter(|s| !s.trim().is_empty()) {
-            Some(list) => list
-                .split(',')
-                .map(|h| h.trim().to_ascii_lowercase())
-                .filter(|h| !h.is_empty())
-                .collect(),
+            Some(list) => list.split(',').map(|h| h.trim().to_ascii_lowercase()).filter(|h| !h.is_empty()).collect(),
             None => vec![host],
         };
 
@@ -424,19 +412,12 @@ fn urls_in(record: &[u8]) -> Vec<String> {
 fn metadata(mirror: &Mirror, abi: &str) -> Result<Vec<u8>, Unreachable> {
     let agent = url_policy::agent(CONNECT, METADATA_TRANSFER);
     let owned = mirror.headers_with(abi);
-    let headers: Vec<(&str, &str)> =
-        owned.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    let (url, mut response) =
-        url_policy::walk(&agent, &mirror.metadata_url, &mirror.metadata_allowed()?, &headers)?;
+    let headers: Vec<(&str, &str)> = owned.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let (url, mut response) = url_policy::walk(&agent, &mirror.metadata_url, &mirror.metadata_allowed()?, &headers)?;
 
     let status = response.status().as_u16();
     if !(200..300).contains(&status) {
-        let body = response
-            .body_mut()
-            .with_config()
-            .limit(64 * 1024)
-            .read_to_string()
-            .unwrap_or_default();
+        let body = response.body_mut().with_config().limit(64 * 1024).read_to_string().unwrap_or_default();
         return Err(Unreachable::Status { url, status, body });
     }
 
@@ -491,7 +472,7 @@ fn versions_in(d: &[u8]) -> Vec<Available> {
             out.push(Available { name: m.name.clone(), code });
         }
     }
-    out.sort_by(|a, b| b.code.cmp(&a.code));
+    out.sort_by_key(|b| std::cmp::Reverse(b.code));
     out
 }
 
@@ -528,19 +509,15 @@ fn download(
     progress: &mut dyn FnMut(Progress),
 ) -> Result<(), Unreachable> {
     let agent = url_policy::agent(CONNECT, ARCHIVE_TRANSFER);
-    let (final_url, mut response) =
-        url_policy::walk(&agent, url, &mirror.download_allowed(), &[])?;
+    let (final_url, mut response) = url_policy::walk(&agent, url, &mirror.download_allowed(), &[])?;
 
     let status = response.status().as_u16();
     if !(200..300).contains(&status) {
         return Err(Unreachable::Status { url: final_url, status, body: String::new() });
     }
 
-    let total = response
-        .headers()
-        .get("content-length")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<u64>().ok());
+    let total =
+        response.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
     if let Some(t) = total {
         if t > MAX_ARCHIVE {
             return Err(Unreachable::Malformed {
@@ -585,8 +562,7 @@ fn download(
                     why: "the archive exceeds its size limit".into(),
                 });
             }
-            file.write_all(&buf[..n])
-                .map_err(|e| Unreachable::NoSource { why: e.to_string() })?;
+            file.write_all(&buf[..n]).map_err(|e| Unreachable::NoSource { why: e.to_string() })?;
             // Every megabyte, not every 64. The coarse interval was chosen
             // when the only consumer was a log line; a progress bar that moves
             // four times during a 229 MB download is not a progress bar. The
@@ -598,10 +574,7 @@ fn download(
             }
         }
         if done == 0 {
-            return Err(Unreachable::Malformed {
-                url: final_url.clone(),
-                why: "the download is empty".into(),
-            });
+            return Err(Unreachable::Malformed { url: final_url.clone(), why: "the download is empty".into() });
         }
         file.sync_all().map_err(|e| Unreachable::NoSource { why: e.to_string() })?;
         drop(file);
@@ -610,8 +583,7 @@ fn download(
         // HTML error page served with a 200 is caught here rather than three
         // steps later inside a zip reader, where it reads as a corrupt archive.
         let mut head = [0u8; 4];
-        let mut f = std::fs::File::open(&temporary)
-            .map_err(|e| Unreachable::NoSource { why: e.to_string() })?;
+        let mut f = std::fs::File::open(&temporary).map_err(|e| Unreachable::NoSource { why: e.to_string() })?;
         f.read_exact(&mut head).map_err(|e| Unreachable::NoSource { why: e.to_string() })?;
         if head[0] != b'P'
             || head[1] != b'K'
@@ -624,8 +596,7 @@ fn download(
             });
         }
 
-        std::fs::rename(&temporary, dest)
-            .map_err(|e| Unreachable::NoSource { why: e.to_string() })?;
+        std::fs::rename(&temporary, dest).map_err(|e| Unreachable::NoSource { why: e.to_string() })?;
         progress(Progress::Fetching { file: name.clone(), done, total });
         Ok(())
     })();
@@ -795,9 +766,9 @@ fn held(files: &[PathBuf]) -> (Option<PathBuf>, Option<PathBuf>) {
         if engine.is_none() && zip.by_name(crate::apk::LIBRARY_IN_APK).is_ok() {
             engine = Some(f.clone());
         }
-        if assets.is_none() && (0..zip.len()).any(|i| {
-            zip.by_index(i).map(|e| e.name().starts_with("assets/")).unwrap_or(false)
-        }) {
+        if assets.is_none()
+            && (0..zip.len()).any(|i| zip.by_index(i).map(|e| e.name().starts_with("assets/")).unwrap_or(false))
+        {
             assets = Some(f.clone());
         }
     }
@@ -958,11 +929,8 @@ mod tests {
     fn held_finds_both_halves_in_one_monolithic_archive() {
         let dir = scratch("monolithic");
         let one = dir.join("one.apk");
-        std::fs::write(
-            &one,
-            zip_of(&[("assets/x.json", b"{}" as &[u8]), (crate::apk::LIBRARY_IN_APK, b"\x7fELF")]),
-        )
-        .unwrap();
+        std::fs::write(&one, zip_of(&[("assets/x.json", b"{}" as &[u8]), (crate::apk::LIBRARY_IN_APK, b"\x7fELF")]))
+            .unwrap();
         let (engine, assets) = held(std::slice::from_ref(&one));
         assert_eq!(engine.as_deref(), Some(one.as_path()));
         assert_eq!(assets.as_deref(), Some(one.as_path()));

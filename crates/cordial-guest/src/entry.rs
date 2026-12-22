@@ -86,9 +86,14 @@ fn page() -> &'static Page {
 /// A host function pointer that calls the guest function at `pc`, whose
 /// arguments are typed by `args` in SysV terms on the host side and AAPCS64
 /// on the guest's. `map` rewrites an argument on the way in.
-pub fn host_entry(rt: &Arc<Runtime>, name: &str, pc: u64, args: Vec<Ty>, ret: Ret, map: Option<ArgMap>)
-    -> Result<*const c_void, String>
-{
+pub fn host_entry(
+    rt: &Arc<Runtime>,
+    name: &str,
+    pc: u64,
+    args: Vec<Ty>,
+    ret: Ret,
+    map: Option<ArgMap>,
+) -> Result<*const c_void, String> {
     let p = page();
     let mut e = p.entries.write().unwrap();
     if e.len() >= SLOTS {

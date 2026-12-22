@@ -98,16 +98,15 @@ impl ContentHash {
     }
 
     pub fn parse(text: &str) -> Result<Self, String> {
-        let hex = text.strip_prefix("sha256:").ok_or_else(|| {
-            format!("{text:?} does not name its algorithm; write \"sha256:<64 hex digits>\"")
-        })?;
+        let hex = text
+            .strip_prefix("sha256:")
+            .ok_or_else(|| format!("{text:?} does not name its algorithm; write \"sha256:<64 hex digits>\""))?;
         if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
             return Err(format!("{text:?} is not 64 lower-case hex digits after \"sha256:\""));
         }
         let mut digest = [0u8; 32];
         for (i, byte) in digest.iter_mut().enumerate() {
-            *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16)
-                .map_err(|e| format!("{text:?}: {e}"))?;
+            *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).map_err(|e| format!("{text:?}: {e}"))?;
         }
         Ok(ContentHash(digest))
     }
@@ -220,9 +219,7 @@ impl Index {
 
     /// The newest version of `id` satisfying every requirement placed on it.
     pub fn best_match<'a>(&'a self, id: &str, reqs: &[&Requirement]) -> Option<&'a Entry> {
-        self.offers(id)
-            .filter(|e| reqs.iter().all(|r| r.matches(&e.version)))
-            .max_by(|a, b| a.version.cmp(&b.version))
+        self.offers(id).filter(|e| reqs.iter().all(|r| r.matches(&e.version))).max_by(|a, b| a.version.cmp(&b.version))
     }
 
     /// One catalogue out of several indexes.
@@ -259,10 +256,7 @@ impl Index {
 
 fn entry_from(r: RawEntry) -> Result<Entry, String> {
     if !crate::manifest::is_valid_id(&r.id) {
-        return Err(format!(
-            "index entry id {:?} may only contain letters, digits, dashes and underscores",
-            r.id
-        ));
+        return Err(format!("index entry id {:?} may only contain letters, digits, dashes and underscores", r.id));
     }
     let version = Version::parse(&r.version)
         .map_err(|e| format!("{}: version {:?} is not a semantic version ({e})", r.id, r.version))?;
@@ -330,16 +324,10 @@ mod tests {
 
     #[test]
     fn a_hash_must_name_its_algorithm() {
-        assert!(ContentHash::parse(
-            "0e5751c026e543b2e8ab2eb06099daa1d1e5df47778f7787faab45cdf12fe3a8"
-        )
-        .is_err());
+        assert!(ContentHash::parse("0e5751c026e543b2e8ab2eb06099daa1d1e5df47778f7787faab45cdf12fe3a8").is_err());
         assert!(ContentHash::parse("sha256:nothex").is_err());
         assert!(ContentHash::parse("sha256:0E5751C026E543B2E8AB2EB06099DAA1D1E5DF47778F7787FAAB45CDF12FE3A8").is_err());
-        assert!(ContentHash::parse(
-            "sha256:0e5751c026e543b2e8ab2eb06099daa1d1e5df47778f7787faab45cdf12fe3a8"
-        )
-        .is_ok());
+        assert!(ContentHash::parse("sha256:0e5751c026e543b2e8ab2eb06099daa1d1e5df47778f7787faab45cdf12fe3a8").is_ok());
     }
 
     #[test]

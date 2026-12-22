@@ -36,26 +36,16 @@ pub struct SystemAdb {
 impl SystemAdb {
     pub fn find() -> Option<Self> {
         let paths = std::env::var_os("PATH")?;
-        std::env::split_paths(&paths)
-            .map(|d| d.join("adb"))
-            .find(|p| p.is_file())
-            .map(|path| SystemAdb { path })
+        std::env::split_paths(&paths).map(|d| d.join("adb")).find(|p| p.is_file()).map(|path| SystemAdb { path })
     }
 }
 
 impl Adb for SystemAdb {
     fn run(&self, args: &[&str]) -> Result<String, String> {
-        let out = Command::new(&self.path)
-            .args(args)
-            .output()
-            .map_err(|e| format!("could not run adb: {e}"))?;
+        let out = Command::new(&self.path).args(args).output().map_err(|e| format!("could not run adb: {e}"))?;
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-            return Err(if err.is_empty() {
-                format!("adb {} failed", args.join(" "))
-            } else {
-                err
-            });
+            return Err(if err.is_empty() { format!("adb {} failed", args.join(" ")) } else { err });
         }
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     }
@@ -81,23 +71,12 @@ pub fn parse_devices(out: &str) -> Vec<Device> {
             let serial = words.next()?.to_string();
             let rest: Vec<&str> = words.collect();
             // "no permissions (...)" is two words before the key:value pairs.
-            let state: Vec<&str> = rest
-                .iter()
-                .take_while(|w| !w.contains(':'))
-                .copied()
-                .collect();
+            let state: Vec<&str> = rest.iter().take_while(|w| !w.contains(':')).copied().collect();
             if state.is_empty() {
                 return None;
             }
-            let model = rest
-                .iter()
-                .find_map(|w| w.strip_prefix("model:"))
-                .map(|m| m.replace('_', " "));
-            Some(Device {
-                serial,
-                state: state.join(" "),
-                model,
-            })
+            let model = rest.iter().find_map(|w| w.strip_prefix("model:")).map(|m| m.replace('_', " "));
+            Some(Device { serial, state: state.join(" "), model })
         })
         .collect()
 }
@@ -129,10 +108,8 @@ pub fn headset_from(devices: Vec<Device>) -> Headset {
         several => {
             // A phone and a Quest both plugged in is ordinary; pick the Quest
             // when there is exactly one, rather than making somebody unplug.
-            let quests: Vec<&&Device> = several
-                .iter()
-                .filter(|d| d.model.as_deref().is_some_and(|m| m.contains("Quest")))
-                .collect();
+            let quests: Vec<&&Device> =
+                several.iter().filter(|d| d.model.as_deref().is_some_and(|m| m.contains("Quest"))).collect();
             if let [one] = quests.as_slice() {
                 return Headset::Ready((**one).clone());
             }
@@ -165,16 +142,11 @@ pub fn roblox(adb: &dyn Adb, serial: &str) -> Result<Roblox, String> {
     let listed = adb.run(&["-s", serial, "shell", "pm", "list", "packages", PACKAGE])?;
     // `pm list packages X` is a substring filter, so `com.roblox.client.vr`
     // would match too; only the exact name counts.
-    if !listed
-        .lines()
-        .any(|l| l.trim() == format!("package:{PACKAGE}"))
-    {
+    if !listed.lines().any(|l| l.trim() == format!("package:{PACKAGE}")) {
         return Ok(Roblox::NotInstalled);
     }
-    let version = adb
-        .run(&["-s", serial, "shell", "dumpsys", "package", PACKAGE])
-        .ok()
-        .and_then(|d| parse_version_name(&d));
+    let version =
+        adb.run(&["-s", serial, "shell", "dumpsys", "package", PACKAGE]).ok().and_then(|d| parse_version_name(&d));
     let paths = parse_package_paths(&adb.run(&["-s", serial, "shell", "pm", "path", PACKAGE])?);
     if paths.is_empty() {
         return Ok(Roblox::NotInstalled);
@@ -183,17 +155,11 @@ pub fn roblox(adb: &dyn Adb, serial: &str) -> Result<Roblox, String> {
 }
 
 pub fn parse_version_name(dumpsys: &str) -> Option<String> {
-    dumpsys
-        .lines()
-        .find_map(|l| l.trim().strip_prefix("versionName="))
-        .map(|v| v.trim().to_string())
+    dumpsys.lines().find_map(|l| l.trim().strip_prefix("versionName=")).map(|v| v.trim().to_string())
 }
 
 pub fn parse_package_paths(out: &str) -> Vec<String> {
-    out.lines()
-        .filter_map(|l| l.trim().strip_prefix("package:"))
-        .map(str::to_string)
-        .collect()
+    out.lines().filter_map(|l| l.trim().strip_prefix("package:")).map(str::to_string).collect()
 }
 
 /// Copy every APK in `paths` into `staging`, under each one's own file name
@@ -297,10 +263,7 @@ mod tests {
                 std::fs::write(args[4], b"apk").unwrap();
                 return Ok(String::new());
             }
-            self.answers
-                .get(&line)
-                .cloned()
-                .unwrap_or_else(|| Err(format!("unexpected: adb {line}")))
+            self.answers.get(&line).cloned().unwrap_or_else(|| Err(format!("unexpected: adb {line}")))
         }
     }
 
@@ -308,21 +271,14 @@ mod tests {
 
     #[test]
     fn no_headset_is_not_found() {
-        let adb = Fake::new(&[(
-            "devices -l",
-            Ok("* daemon started successfully\nList of devices attached\n\n"),
-        )]);
+        let adb = Fake::new(&[("devices -l", Ok("* daemon started successfully\nList of devices attached\n\n"))]);
         assert_eq!(probe(&adb).unwrap(), Headset::NotFound);
     }
 
     #[test]
     fn an_unaccepted_prompt_is_unauthorized() {
-        let adb = Fake::new(&[(
-            "devices -l",
-            Ok(&format!(
-                "{HEAD}2G0YC000000000  unauthorized usb:1-4 transport_id:3\n"
-            )),
-        )]);
+        let adb =
+            Fake::new(&[("devices -l", Ok(&format!("{HEAD}2G0YC000000000  unauthorized usb:1-4 transport_id:3\n")))]);
         match probe(&adb).unwrap() {
             Headset::Unauthorized(d) => assert_eq!(d.serial, "2G0YC000000000"),
             other => panic!("{other:?}"),
@@ -333,7 +289,9 @@ mod tests {
     fn a_ready_quest_is_found_with_its_model() {
         let adb = Fake::new(&[(
             "devices -l",
-            Ok(&format!("{HEAD}2G0YC000000000  device usb:1-4 product:eureka model:Quest_3 device:eureka transport_id:3\n")),
+            Ok(&format!(
+                "{HEAD}2G0YC000000000  device usb:1-4 product:eureka model:Quest_3 device:eureka transport_id:3\n"
+            )),
         )]);
         match probe(&adb).unwrap() {
             Headset::Ready(d) => assert_eq!(d.model.as_deref(), Some("Quest 3")),
@@ -344,8 +302,7 @@ mod tests {
     #[test]
     fn several_devices_pick_the_one_quest_or_ask() {
         let phone = "R58M123 device usb:1-1 product:a52 model:SM_A525F device:a52 transport_id:1\n";
-        let quest =
-            "2G0YC1 device usb:1-4 product:eureka model:Quest_3 device:eureka transport_id:3\n";
+        let quest = "2G0YC1 device usb:1-4 product:eureka model:Quest_3 device:eureka transport_id:3\n";
         let other_phone = "ZY22 device usb:1-2 product:x model:Pixel_7 device:p transport_id:2\n";
         match headset_from(parse_devices(&format!("{HEAD}{phone}{quest}"))) {
             Headset::Ready(d) => assert_eq!(d.serial, "2G0YC1"),
@@ -367,10 +324,8 @@ mod tests {
 
     #[test]
     fn roblox_missing_is_said_and_a_lookalike_package_does_not_count() {
-        let adb = Fake::new(&[(
-            "-s Q shell pm list packages com.roblox.client",
-            Ok("package:com.roblox.client.beta\n"),
-        )]);
+        let adb =
+            Fake::new(&[("-s Q shell pm list packages com.roblox.client", Ok("package:com.roblox.client.beta\n"))]);
         assert_eq!(roblox(&adb, "Q").unwrap(), Roblox::NotInstalled);
     }
 
@@ -384,38 +339,23 @@ mod tests {
                 Ok("package:/data/app/~~a==/com.roblox.client-b==/base.apk\npackage:/data/app/~~a==/com.roblox.client-b==/split_config.arm64_v8a.apk\n"),
             ),
         ]);
-        let Roblox::Installed { version, paths } = roblox(&adb, "Q").unwrap() else {
-            panic!()
-        };
+        let Roblox::Installed { version, paths } = roblox(&adb, "Q").unwrap() else { panic!() };
         assert_eq!(version.as_deref(), Some("2.740.927"));
         assert_eq!(paths.len(), 2);
 
-        let staging =
-            std::env::temp_dir().join(format!("cordial-quest-adb-pull-{}", std::process::id()));
+        let staging = std::env::temp_dir().join(format!("cordial-quest-adb-pull-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&staging);
         let seen = Mutex::new(Vec::new());
-        let local = pull(&adb, "Q", &paths, &staging, &|d, n| {
-            seen.lock().unwrap().push((d, n))
-        })
-        .unwrap();
-        let names: Vec<_> = local
-            .iter()
-            .map(|p| p.file_name().unwrap().to_str().unwrap().to_string())
-            .collect();
+        let local = pull(&adb, "Q", &paths, &staging, &|d, n| seen.lock().unwrap().push((d, n))).unwrap();
+        let names: Vec<_> = local.iter().map(|p| p.file_name().unwrap().to_str().unwrap().to_string()).collect();
         assert_eq!(names, ["base.apk", "split_config.arm64_v8a.apk"]);
         assert_eq!(seen.into_inner().unwrap(), [(0, 2), (1, 2), (2, 2)]);
         // Read-only on the headset: nothing but queries and pulls was asked.
         for call in adb.calls.lock().unwrap().iter() {
             assert!(
-                [
-                    "devices",
-                    "shell pm list",
-                    "shell dumpsys",
-                    "shell pm path",
-                    "pull"
-                ]
-                .iter()
-                .any(|ok| call.contains(ok)),
+                ["devices", "shell pm list", "shell dumpsys", "shell pm path", "pull"]
+                    .iter()
+                    .any(|ok| call.contains(ok)),
                 "{call}"
             );
         }
@@ -425,34 +365,17 @@ mod tests {
     #[test]
     fn a_path_that_is_not_an_apk_is_refused_before_it_lands_anywhere() {
         let adb = Fake::new(&[]);
-        let staging =
-            std::env::temp_dir().join(format!("cordial-quest-adb-odd-{}", std::process::id()));
-        let err = pull(
-            &adb,
-            "Q",
-            &["/data/app/x/../../.bashrc".into()],
-            &staging,
-            &|_, _| {},
-        )
-        .unwrap_err();
+        let staging = std::env::temp_dir().join(format!("cordial-quest-adb-odd-{}", std::process::id()));
+        let err = pull(&adb, "Q", &["/data/app/x/../../.bashrc".into()], &staging, &|_, _| {}).unwrap_err();
         assert!(err.contains("not an APK"), "{err}");
         let _ = std::fs::remove_dir_all(&staging);
     }
 
     #[test]
     fn the_headset_and_the_store_spell_one_build_two_ways() {
-        assert_eq!(
-            freshness(Some("2.740.0.927"), Some("2.740.927")),
-            Freshness::Same
-        );
-        assert_eq!(
-            freshness(Some("2.740.0.927"), Some("2.742.611")),
-            Freshness::HeadsetNewer
-        );
-        assert_eq!(
-            freshness(Some("2.740.0.927"), Some("2.739.900")),
-            Freshness::HeadsetOlder
-        );
+        assert_eq!(freshness(Some("2.740.0.927"), Some("2.740.927")), Freshness::Same);
+        assert_eq!(freshness(Some("2.740.0.927"), Some("2.742.611")), Freshness::HeadsetNewer);
+        assert_eq!(freshness(Some("2.740.0.927"), Some("2.739.900")), Freshness::HeadsetOlder);
         assert_eq!(freshness(None, Some("2.740.927")), Freshness::NothingKept);
         assert_eq!(freshness(Some("2.740.0.927"), None), Freshness::Unknown);
     }

@@ -63,12 +63,7 @@ impl UriPolicy {
     /// A single constructor so that adding a field cannot leave one early return
     /// quietly defaulting it to permissive.
     fn refused() -> Self {
-        UriPolicy {
-            allowed: false,
-            privileged_bridge_allowed: false,
-            scheme: "invalid".into(),
-            host: "none".into(),
-        }
+        UriPolicy { allowed: false, privileged_bridge_allowed: false, scheme: "invalid".into(), host: "none".into() }
     }
 }
 
@@ -123,10 +118,9 @@ fn is_roblox_host(host: &str) -> bool {
 /// compiles this module a second time without calling it, and every item in
 /// it is reported there as never used.
 pub fn evaluate(uri: &str) -> UriPolicy {
-    let inert_about = ["about:blank", "about:srcdoc"].iter().any(|base| {
-        uri.strip_prefix(base)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['#', '?']))
-    });
+    let inert_about = ["about:blank", "about:srcdoc"]
+        .iter()
+        .any(|base| uri.strip_prefix(base).is_some_and(|rest| rest.is_empty() || rest.starts_with(['#', '?'])));
     if inert_about {
         return UriPolicy {
             allowed: true,
@@ -232,10 +226,7 @@ pub fn describe_command(command: &str) -> Option<String> {
     };
     let module = name(object.get("moduleID"))?;
     let function = name(object.get("functionName"))?;
-    let feature = object
-        .get("params")
-        .and_then(|p| p.get("params"))
-        .and_then(|p| name(p.get("feature")));
+    let feature = object.get("params").and_then(|p| p.get("params")).and_then(|p| name(p.get("feature")));
     Some(match feature {
         Some(feature) => format!("{module}.{function}({feature})"),
         None => format!("{module}.{function}"),
@@ -252,10 +243,7 @@ mod tests {
             loggable_path("https://www.roblox.com/captcha/app/login?credentialsValue=somebody&x=1#frag"),
             "/captcha/app/login"
         );
-        assert_eq!(
-            loggable_path("https://www.roblox.com/users/123456/profile"),
-            "/users/<id>/profile"
-        );
+        assert_eq!(loggable_path("https://www.roblox.com/users/123456/profile"), "/users/<id>/profile");
         assert_eq!(
             loggable_path("https://www.roblox.com/challenge/0f8fad5b-d9cb-469f-a165-70867728950e"),
             "/challenge/<id>"
@@ -279,7 +267,8 @@ mod tests {
             assert_eq!(describe_command(not_a_command), None, "{not_a_command}");
         }
         // A feature that is not a plain identifier is left out rather than printed.
-        let odd = r#"{"moduleID":"Navigation","functionName":"navigateToFeature","params":{"params":{"feature":"a b"}}}"#;
+        let odd =
+            r#"{"moduleID":"Navigation","functionName":"navigateToFeature","params":{"params":{"feature":"a b"}}}"#;
         assert_eq!(describe_command(odd).as_deref(), Some("Navigation.navigateToFeature"));
     }
 
@@ -403,9 +392,6 @@ mod tests {
             Err("the command is larger than the bridge accepts")
         );
         let bad = evaluate("https://notroblox.com/");
-        assert_eq!(
-            bridge_message_acceptable(&bad, 32),
-            Err("the page's origin may not use the bridge")
-        );
+        assert_eq!(bridge_message_acceptable(&bad, 32), Err("the page's origin may not use the bridge"));
     }
 }

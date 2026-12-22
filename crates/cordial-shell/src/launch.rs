@@ -337,11 +337,7 @@ fn pump(reader: impl std::io::Read + Send + 'static, tail: Tail, to_stderr: bool
 ///
 /// `join_url` is a `roblox-player://` link the desktop handed the launcher,
 /// already checked by [`crate::deep_link::accept`].
-pub fn spawn(
-    build: &Build,
-    claim: Claim,
-    request: LaunchRequest<'_>,
-) -> Result<Instance, String> {
+pub fn spawn(build: &Build, claim: Claim, request: LaunchRequest<'_>) -> Result<Instance, String> {
     // Before anything is spawned at all, not merely before the join happens.
     // `cordial-run` gates this too — see `network::ensure_launchable`'s own
     // doc for why the check has to live at both entry points — but refusing
@@ -591,11 +587,10 @@ pub fn spawn(
     claim.hand_to(&mut command);
     in_own_group(&mut command);
 
-    let command_line = extras.prefix()
-        + &describe(&loader, &build.lib_dir, &build.apk, &run, request.join_url, request.vr.is_some());
-    let mut child = command
-        .spawn()
-        .map_err(|e| format!("Could not start {}: {e}\n\n{command_line}", loader.display()))?;
+    let command_line =
+        extras.prefix() + &describe(&loader, &build.lib_dir, &build.apk, &run, request.join_url, request.vr.is_some());
+    let mut child =
+        command.spawn().map_err(|e| format!("Could not start {}: {e}\n\n{command_line}", loader.display()))?;
     remember_client(&child, true);
 
     let tail: Tail = Arc::new(Mutex::new(VecDeque::with_capacity(KEPT_LINES)));
@@ -619,13 +614,7 @@ pub fn spawn(
     // quitting the shell would be the thing that released it.
     drop(claim);
 
-    Ok(Instance {
-        child,
-        command_line,
-        tail,
-        session,
-        launched_with: crate::live::live_updates(&config),
-    })
+    Ok(Instance { child, command_line, tail, session, launched_with: crate::live::live_updates(&config) })
 }
 
 /// The runtime for Roblox's macOS client, a sibling of the shell like
@@ -757,8 +746,12 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
     // The profile's saved sign-in, so the macOS client starts signed in as the
     // Android one does. Only the outcome is printed, never the value.
     match cordial_shell::rosemary_login::seed(&profile_dir, &cordial_shell::rosemary_login::prefix_for(&profile_dir)) {
-        cordial_shell::rosemary_login::Seeded::Written => tracing::debug!(target: "launch", "handed the profile's saved sign-in to the macOS client"),
-        cordial_shell::rosemary_login::Seeded::Skipped(why) => tracing::info!(target: "launch", "saved sign-in not handed to the macOS client: {why}"),
+        cordial_shell::rosemary_login::Seeded::Written => {
+            tracing::debug!(target: "launch", "handed the profile's saved sign-in to the macOS client")
+        }
+        cordial_shell::rosemary_login::Seeded::Skipped(why) => {
+            tracing::info!(target: "launch", "saved sign-in not handed to the macOS client: {why}")
+        }
         _ => {}
     }
 
@@ -779,7 +772,13 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
             // already starts whatever follows `--` as the game. The wrapper
             // must `exec` the runtime (they all do) so the session's stop and
             // the profile lock reach it.
-            c.arg("--").args(&extras.wrapper).arg(&runtime).arg("--app").arg(app).arg("--profile-dir").arg(&profile_dir);
+            c.arg("--")
+                .args(&extras.wrapper)
+                .arg(&runtime)
+                .arg("--app")
+                .arg(app)
+                .arg("--profile-dir")
+                .arg(&profile_dir);
             if let Some(url) = join_url {
                 c.arg("--join-url").arg(url);
             }
@@ -850,10 +849,15 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
     }
 
     let join = join_url.map(|u| format!(" --join-url {u}")).unwrap_or_default();
-    let command_line = format!("{}{} --app {} --profile-dir {}{join}", extras.prefix(), runtime.display(), app.display(), profile_dir.display());
-    let mut child = command
-        .spawn()
-        .map_err(|e| format!("Could not start {}: {e}\n\n{command_line}", runtime.display()))?;
+    let command_line = format!(
+        "{}{} --app {} --profile-dir {}{join}",
+        extras.prefix(),
+        runtime.display(),
+        app.display(),
+        profile_dir.display()
+    );
+    let mut child =
+        command.spawn().map_err(|e| format!("Could not start {}: {e}\n\n{command_line}", runtime.display()))?;
     remember_client(&child, !detached);
 
     let tail: Tail = Arc::new(Mutex::new(VecDeque::with_capacity(KEPT_LINES)));
@@ -964,7 +968,9 @@ fn apply_layers(command: &mut Command, config: &shell_config::ShellConfig, profi
                         config_path.display()
                     ),
                 },
-                Err(e) => tracing::warn!(target: "launch", "vkBasalt is switched on but {e}; leaving it off for this launch"),
+                Err(e) => {
+                    tracing::warn!(target: "launch", "vkBasalt is switched on but {e}; leaving it off for this launch")
+                }
             },
             None => tracing::warn!(
                 target: "launch",
@@ -1091,8 +1097,7 @@ impl Distro {
     /// and friends), where `dnf install` does not work on the host and packages
     /// are layered with rpm-ostree instead.
     fn is_atomic_fedora(&self) -> bool {
-        const ATOMIC: [&str; 8] =
-            ["silverblue", "kinoite", "sericea", "onyx", "bluefin", "bazzite", "aurora", "ublue"];
+        const ATOMIC: [&str; 8] = ["silverblue", "kinoite", "sericea", "onyx", "bluefin", "bazzite", "aurora", "ublue"];
         ATOMIC.iter().any(|a| self.id.contains(a) || self.variant.contains(a))
             || std::path::Path::new("/run/ostree-booted").exists() && self.is("fedora")
     }
@@ -1203,9 +1208,7 @@ pub fn mangohud_layer() -> Option<PathBuf> {
     let mut dirs = vulkan_implicit_layer_dirs();
     // The Flatpak runtime extension, which mounts here rather than anywhere
     // XDG_DATA_DIRS points at.
-    dirs.push(PathBuf::from(
-        "/usr/lib/extensions/vulkan/MangoHud/share/vulkan/implicit_layer.d",
-    ));
+    dirs.push(PathBuf::from("/usr/lib/extensions/vulkan/MangoHud/share/vulkan/implicit_layer.d"));
 
     find_mangohud_layer_in(&dirs)
 }
@@ -1290,8 +1293,7 @@ fn vulkan_implicit_layer_dirs() -> Vec<PathBuf> {
     } else if let Some(h) = &home {
         dirs.push(h.join(".config/vulkan/implicit_layer.d"));
     }
-    let data_dirs = std::env::var("XDG_DATA_DIRS")
-        .unwrap_or_else(|_| "/usr/local/share:/usr/share".to_string());
+    let data_dirs = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".to_string());
     for d in data_dirs.split(':').filter(|d| !d.is_empty()) {
         dirs.push(PathBuf::from(d).join("vulkan/implicit_layer.d"));
     }
@@ -1481,7 +1483,6 @@ mod tests {
         assert!(!live_child_of("42 (x) S 8 42 42 0", 7));
     }
 
-
     /// The layer branch in the install hints has to follow the Flatpak runtime.
     /// GNOME 50 loads VulkanLayer 25.08; a runtime bump must revisit both.
     #[test]
@@ -1555,11 +1556,8 @@ mod tests {
         .unwrap();
 
         let build = Build { apk: PathBuf::from("/nonexistent.apk"), lib_dir: PathBuf::from("/nonexistent") };
-        let result = spawn(
-            &build,
-            claim,
-            LaunchRequest { run_seconds: Some(1), join_url: None, secret_store: None, vr: None },
-        );
+        let result =
+            spawn(&build, claim, LaunchRequest { run_seconds: Some(1), join_url: None, secret_store: None, vr: None });
 
         std::env::remove_var("CORDIAL_PROFILE_ROOT");
         let _ = std::fs::remove_dir_all(&root);
@@ -1610,16 +1608,8 @@ mod tests {
         let bin_dir = root.join("bin");
         std::fs::create_dir_all(&bin_dir).unwrap();
         let capture = root.join("captured-env");
-        std::fs::write(
-            bin_dir.join(LOADER),
-            format!("#!/bin/sh\nenv > {}\n", capture.display()),
-        )
-        .unwrap();
-        std::fs::set_permissions(
-            bin_dir.join(LOADER),
-            std::os::unix::fs::PermissionsExt::from_mode(0o755),
-        )
-        .unwrap();
+        std::fs::write(bin_dir.join(LOADER), format!("#!/bin/sh\nenv > {}\n", capture.display())).unwrap();
+        std::fs::set_permissions(bin_dir.join(LOADER), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
 
         let profile_root = root.join("profiles");
         std::fs::create_dir_all(&profile_root).unwrap();
@@ -1640,11 +1630,8 @@ mod tests {
 
         let claim = cordial_shell::profile::acquire("vkbasalt-env-test").expect("a fresh profile is free");
         let build = Build { apk: PathBuf::from("/nonexistent.apk"), lib_dir: PathBuf::from("/nonexistent") };
-        let result = spawn(
-            &build,
-            claim,
-            LaunchRequest { run_seconds: Some(1), join_url: None, secret_store: None, vr: None },
-        );
+        let result =
+            spawn(&build, claim, LaunchRequest { run_seconds: Some(1), join_url: None, secret_store: None, vr: None });
 
         let mut instance = result.expect("the stub loader must be found and spawned");
         let _ = instance.child.wait();
@@ -1804,12 +1791,12 @@ mod tests {
         std::fs::write(root.join("VkLayer_MESA_device_select.json"), "{}").unwrap();
 
         assert!(
-            find_mangohud_layer_in(&[root.clone()]).is_none(),
+            find_mangohud_layer_in(std::slice::from_ref(&root)).is_none(),
             "an unrelated implicit layer must not read as MangoHUD"
         );
 
         std::fs::write(root.join("MangoHud.x86_64.json"), "{}").unwrap();
-        let found = find_mangohud_layer_in(&[root.clone()]).expect("the layer is there now");
+        let found = find_mangohud_layer_in(std::slice::from_ref(&root)).expect("the layer is there now");
         assert!(found.ends_with("MangoHud.x86_64.json"), "{}", found.display());
 
         // A directory that does not exist is the ordinary case rather than an
@@ -1866,12 +1853,12 @@ mod tests {
         std::fs::write(root.join("VkLayer_MESA_device_select.json"), "{}").unwrap();
 
         assert!(
-            find_vkbasalt_layer_in(&[root.clone()]).is_none(),
+            find_vkbasalt_layer_in(std::slice::from_ref(&root)).is_none(),
             "an unrelated implicit layer must not read as vkBasalt"
         );
 
         std::fs::write(root.join("vkBasalt.json"), "{}").unwrap();
-        let found = find_vkbasalt_layer_in(&[root.clone()]).expect("the layer is there now");
+        let found = find_vkbasalt_layer_in(std::slice::from_ref(&root)).expect("the layer is there now");
         assert!(found.ends_with("vkBasalt.json"), "{}", found.display());
 
         let missing = root.join("nowhere");
@@ -1957,7 +1944,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::env::set_var("CORDIAL_PROFILE_ROOT", &root);
 
-        let build = match profile::dir("e2e").map_err(|e| install::NotFound::Unusable(e)).and_then(|d| install::resolve(&d)) {
+        let build = match profile::dir("e2e").map_err(install::NotFound::Unusable).and_then(|d| install::resolve(&d)) {
             Ok(build) => build,
             Err(e) => {
                 println!("no Roblox build on this machine, nothing to prove: {e:?}");
@@ -1968,20 +1955,14 @@ mod tests {
 
         let claim = profile::acquire("e2e").expect("a fresh profile is free");
         let profile_dir = claim.profile_dir().to_path_buf();
-        let mut instance = spawn(
-            &build,
-            claim,
-            LaunchRequest { run_seconds: Some(40), join_url: None, secret_store: None, vr: None },
-        )
-        .expect("the client starts");
+        let mut instance =
+            spawn(&build, claim, LaunchRequest { run_seconds: Some(40), join_url: None, secret_store: None, vr: None })
+                .expect("the client starts");
 
         // The lock has to have moved to the child. Checked while it is running,
         // because that is the only moment the answer can be wrong.
         std::thread::sleep(std::time::Duration::from_secs(2));
-        assert!(
-            profile::acquire("e2e").is_err(),
-            "the spawned instance must hold the profile the launcher claimed"
-        );
+        assert!(profile::acquire("e2e").is_err(), "the spawned instance must hold the profile the launcher claimed");
 
         // Long enough for the engine to get past loading and write something of
         // its own. Its log is the evidence that `CORDIAL_FILES_DIR` took —
@@ -2020,5 +2001,4 @@ mod tests {
             assert!(hint.contains(want), "{release:?}: {hint}");
         }
     }
-
 }

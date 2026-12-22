@@ -61,12 +61,8 @@ struct Queue {
     errors: BTreeSet<usize>,
 }
 
-static QUEUE: Mutex<Queue> = Mutex::new(Queue {
-    next_request: 1,
-    pending: VecDeque::new(),
-    live: BTreeSet::new(),
-    errors: BTreeSet::new(),
-});
+static QUEUE: Mutex<Queue> =
+    Mutex::new(Queue { next_request: 1, pending: VecDeque::new(), live: BTreeSet::new(), errors: BTreeSet::new() });
 
 /// The queue is process-wide, so tests that look at it take turns.
 #[cfg(test)]
@@ -164,13 +160,15 @@ pub fn handler(name: &str) -> Option<Handler> {
             c.set_x(0, fail_request(MSG_PLATFORM_INITIALIZE_ANDROID_ASYNCHRONOUS));
             Ok(())
         }),
-        "ovr_Entitlement_GetIsViewerEntitled" =>
-            request("ovr_Entitlement_GetIsViewerEntitled", MSG_ENTITLEMENT_GET_IS_VIEWER_ENTITLED),
+        "ovr_Entitlement_GetIsViewerEntitled" => {
+            request("ovr_Entitlement_GetIsViewerEntitled", MSG_ENTITLEMENT_GET_IS_VIEWER_ENTITLED)
+        }
         "ovr_User_GetUserProof" => request("ovr_User_GetUserProof", MSG_USER_GET_USER_PROOF),
         "ovr_IAP_GetViewerPurchases" => request("ovr_IAP_GetViewerPurchases", MSG_IAP_GET_VIEWER_PURCHASES),
         "ovr_IAP_LaunchCheckoutFlow" => request("ovr_IAP_LaunchCheckoutFlow", MSG_IAP_LAUNCH_CHECKOUT_FLOW),
-        "ovr_AbuseReport_ReportRequestHandled" =>
-            request("ovr_AbuseReport_ReportRequestHandled", MSG_ABUSE_REPORT_REPORT_REQUEST_HANDLED),
+        "ovr_AbuseReport_ReportRequestHandled" => {
+            request("ovr_AbuseReport_ReportRequestHandled", MSG_ABUSE_REPORT_REPORT_REQUEST_HANDLED)
+        }
         "ovr_UserAgeCategory_Report" => request("ovr_UserAgeCategory_Report", MSG_USER_AGE_CATEGORY_REPORT),
         "ovr_DeviceApplicationIntegrity_GetIntegrityToken" => request(
             "ovr_DeviceApplicationIntegrity_GetIntegrityToken",

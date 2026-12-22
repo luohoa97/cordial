@@ -9,8 +9,10 @@
 // `localtime_r`, the one call here with no safe wrapper (ADR-036).
 #![allow(unsafe_code)]
 
-use tracing_subscriber::fmt::{format::Writer, time::FormatTime};
+use std::io::Write;
+
 use tracing_subscriber::filter::LevelFilter;
+use tracing_subscriber::fmt::{format::Writer, time::FormatTime};
 use tracing_subscriber::EnvFilter;
 
 /// The filter when `CORDIAL_LOG` is unset. `engine=debug` keeps the engine's
@@ -138,6 +140,7 @@ pub fn init(warn_removed: bool) {
     if !installed {
         return;
     }
+    backtrace_on_panic();
     if let Some(e) = bad {
         tracing::warn!(target: "cordial", "CORDIAL_LOG is not a valid filter ({e}); using {DEFAULT_FILTER}");
     }
@@ -146,6 +149,23 @@ pub fn init(warn_removed: bool) {
             tracing::warn!(target: "cordial", "{old} no longer does anything; use CORDIAL_LOG={new} (ADR-075)");
         }
     }
+}
+
+/// Follow a panic's message with its backtrace, which otherwise takes a second
+/// run with `RUST_BACKTRACE=1` that a user reporting a crash never makes. With
+/// that variable set, to anything, Rust's own hook does what it asks.
+///
+/// Written directly, not through the subscriber: a panic inside a log call
+/// would be dropped by it, and `CORDIAL_LOG=off` would hide the rest.
+fn backtrace_on_panic() {
+    if std::env::var_os("RUST_BACKTRACE").is_some() {
+        return;
+    }
+    let message = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        message(info);
+        let _ = writeln!(std::io::stderr(), "{}", std::backtrace::Backtrace::force_capture());
+    }));
 }
 
 #[cfg(test)]

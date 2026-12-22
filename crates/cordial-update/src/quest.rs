@@ -156,19 +156,11 @@ pub fn import_files(files: &[PathBuf], root: &Path, trusted: &[String]) -> Resul
     }
     let base = match files {
         [one] => one.clone(),
-        _ => files
-            .iter()
-            .find(|f| f.file_name().is_some_and(|n| n == BASE_APK))
-            .cloned()
-            .ok_or_else(|| Failed::Io {
-                path: carrier.display().to_string(),
-                why: "no base.apk among the files".into(),
-            })?,
+        _ => files.iter().find(|f| f.file_name().is_some_and(|n| n == BASE_APK)).cloned().ok_or_else(|| {
+            Failed::Io { path: carrier.display().to_string(), why: "no base.apk among the files".into() }
+        })?,
     };
-    let io = |path: &Path, e: std::io::Error| Failed::Io {
-        path: path.display().to_string(),
-        why: e.to_string(),
-    };
+    let io = |path: &Path, e: std::io::Error| Failed::Io { path: path.display().to_string(), why: e.to_string() };
 
     std::fs::create_dir_all(root).map_err(|e| io(root, e))?;
     let gathering = root.join(format!(".filing.{}", std::process::id()));
@@ -180,14 +172,10 @@ pub fn import_files(files: &[PathBuf], root: &Path, trusted: &[String]) -> Resul
             apk::extract(&carrier, &name, &gathering)?;
         }
         let engine = gathering.join(engine::LIBRARY);
-        let version = engine::version_of(&engine)
-            .filter(|v| store::is_valid_version(v))
-            .ok_or_else(|| Failed::Io {
-                path: engine.display().to_string(),
-                why:
-                    "the engine carries no version Cordial can read, so it cannot be kept under one"
-                        .into(),
-            })?;
+        let version = engine::version_of(&engine).filter(|v| store::is_valid_version(v)).ok_or_else(|| Failed::Io {
+            path: engine.display().to_string(),
+            why: "the engine carries no version Cordial can read, so it cannot be kept under one".into(),
+        })?;
         let entry = store::entry_dir_in(root, &version).expect("checked by is_valid_version above");
 
         let _lock = store::lock(root).map_err(|e| io(root, e))?;
@@ -201,12 +189,8 @@ pub fn import_files(files: &[PathBuf], root: &Path, trusted: &[String]) -> Resul
             }
         }
         cache::record_version(&gathering, &version).map_err(|e| io(&gathering, e))?;
-        cache::record_signer(
-            &gathering,
-            &signer.certificate_sha256,
-            &gathering.join(BASE_APK),
-        )
-        .map_err(|e| io(&gathering, e))?;
+        cache::record_signer(&gathering, &signer.certificate_sha256, &gathering.join(BASE_APK))
+            .map_err(|e| io(&gathering, e))?;
         let _ = std::fs::remove_dir_all(&entry);
         std::fs::rename(&gathering, &entry).map_err(|e| io(&entry, e))?;
         store::ensure_content_hash(&entry);
@@ -222,22 +206,14 @@ pub fn import_files(files: &[PathBuf], root: &Path, trusted: &[String]) -> Resul
 
 /// Every shared library directly under `lib/arm64-v8a/`.
 fn libraries_in(apk_path: &Path) -> Result<Vec<String>, Refused> {
-    let file = std::fs::File::open(apk_path).map_err(|e| Failed::Io {
-        path: apk_path.display().to_string(),
-        why: e.to_string(),
-    })?;
-    let archive =
-        zip::ZipArchive::new(std::io::BufReader::new(file)).map_err(|e| apk::Refusal::NotAZip {
-            path: apk_path.display().to_string(),
-            why: e.to_string(),
-        })?;
+    let file = std::fs::File::open(apk_path)
+        .map_err(|e| Failed::Io { path: apk_path.display().to_string(), why: e.to_string() })?;
+    let archive = zip::ZipArchive::new(std::io::BufReader::new(file))
+        .map_err(|e| apk::Refusal::NotAZip { path: apk_path.display().to_string(), why: e.to_string() })?;
     let prefix = format!("lib/{ABI}/");
     Ok(archive
         .file_names()
-        .filter(|n| {
-            n.strip_prefix(&prefix)
-                .is_some_and(|leaf| leaf.ends_with(".so") && !leaf.contains('/'))
-        })
+        .filter(|n| n.strip_prefix(&prefix).is_some_and(|leaf| leaf.ends_with(".so") && !leaf.contains('/')))
         .map(str::to_string)
         .collect())
 }
@@ -248,8 +224,7 @@ mod tests {
     use std::io::Write;
 
     fn scratch(tag: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("cordial-update-quest-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cordial-update-quest-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -258,8 +233,7 @@ mod tests {
     fn zip_at(path: &Path, entries: &[(&str, &[u8])]) {
         let mut w = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
         for (name, body) in entries {
-            w.start_file(*name, zip::write::SimpleFileOptions::default())
-                .unwrap();
+            w.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
             w.write_all(body).unwrap();
         }
         w.finish().unwrap();
@@ -285,23 +259,13 @@ mod tests {
             std::fs::write(e.join(engine::LIBRARY), b"x").unwrap();
             std::fs::write(e.join(BASE_APK), b"x").unwrap();
         }
-        let phone: Vec<_> = store::list_in(&builds)
-            .into_iter()
-            .map(|e| e.version)
-            .collect();
-        assert_eq!(
-            phone,
-            ["2.737.0.1", "2.730.0.1"],
-            "the phone listing must not offer the Quest build"
-        );
+        let phone: Vec<_> = store::list_in(&builds).into_iter().map(|e| e.version).collect();
+        assert_eq!(phone, ["2.737.0.1", "2.730.0.1"], "the phone listing must not offer the Quest build");
         // And collecting the phone store down to its newest leaves the Quest
         // store alone.
         assert_eq!(store::gc_in(&builds, &[], 0), ["2.730.0.1"]);
         assert!(quest.join("2.740.0.927").join(engine::LIBRARY).is_file());
-        assert_eq!(
-            current_in(&quest).map(|e| e.version).as_deref(),
-            Some("2.740.0.927")
-        );
+        assert_eq!(current_in(&quest).map(|e| e.version).as_deref(), Some("2.740.0.927"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -319,13 +283,7 @@ mod tests {
     fn an_unsigned_archive_is_refused_before_anything_is_extracted() {
         let dir = scratch("unsigned");
         let apk_path = dir.join("fake.apk");
-        zip_at(
-            &apk_path,
-            &[
-                (LIBRARY_IN_APK, b"\0engine 2.740.0.927\0"),
-                (QUEST_MARKER, b"x"),
-            ],
-        );
+        zip_at(&apk_path, &[(LIBRARY_IN_APK, b"\0engine 2.740.0.927\0"), (QUEST_MARKER, b"x")]);
         let root = dir.join("store");
         match import(&apk_path, &root, &["00".repeat(32)]) {
             Err(Refused::Signature(_)) => {}
@@ -340,10 +298,7 @@ mod tests {
         let phone = apk_signature::pinned();
         let quest = apk_signature::pinned_quest();
         assert!(!quest.is_empty(), "the built-in list carries the Quest key");
-        assert!(
-            quest.iter().all(|q| !phone.contains(q)),
-            "a Quest digest leaked into the phone list"
-        );
+        assert!(quest.iter().all(|q| !phone.contains(q)), "a Quest digest leaked into the phone list");
     }
 
     #[test]
@@ -374,23 +329,16 @@ mod tests {
         };
         let dir = scratch("real");
         let root = dir.join("store");
-        let version = import(&apk_path, &root, &apk_signature::pinned_quest())
-            .expect("the Quest APK should file");
+        let version = import(&apk_path, &root, &apk_signature::pinned_quest()).expect("the Quest APK should file");
         let entry = root.join(&version);
         assert!(entry.join(engine::LIBRARY).is_file());
         assert!(entry.join("libovrplatformloader.so").is_file());
         assert!(entry.join(BASE_APK).is_file());
         assert!(store::content_hash(&entry).is_some());
-        assert!(
-            apk_path.is_file(),
-            "the user's APK must be copied, not moved"
-        );
+        assert!(apk_path.is_file(), "the user's APK must be copied, not moved");
         let current = current_in(&root).expect("a filed build is the current one");
         assert_eq!(current.version, version);
-        assert_eq!(
-            import(&apk_path, &root, &apk_signature::pinned_quest()).unwrap(),
-            version
-        );
+        assert_eq!(import(&apk_path, &root, &apk_signature::pinned_quest()).unwrap(), version);
         eprintln!("filed Quest build {version}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -406,10 +354,7 @@ mod tests {
         let broken = dir.join("half-pulled.apk");
         std::fs::write(&broken, b"PK\x03\x04 truncated").unwrap();
         assert!(import(&broken, &root, &apk_signature::pinned_quest()).is_err());
-        assert_eq!(
-            current_in(&root).map(|e| e.version).as_deref(),
-            Some("2.740.0.927")
-        );
+        assert_eq!(current_in(&root).map(|e| e.version).as_deref(), Some("2.740.0.927"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -93,10 +93,8 @@ fn claim_webkit_application_id() {
     if gio::Application::default().is_some() {
         return;
     }
-    let app = gio::Application::builder()
-        .application_id(WEBKIT_APP_ID)
-        .flags(gio::ApplicationFlags::NON_UNIQUE)
-        .build();
+    let app =
+        gio::Application::builder().application_id(WEBKIT_APP_ID).flags(gio::ApplicationFlags::NON_UNIQUE).build();
     app.set_default();
     std::mem::forget(app);
 }
@@ -292,17 +290,11 @@ pub fn adopt_user_locale_for_gtk() {
 /// third shape costs a diagnostic, not correctness — everything still goes to
 /// GDK's own handler as well.
 fn unmute_waylands_own_errors() {
-    glib::log_set_handler(
-        Some("Gdk"),
-        glib::LogLevels::LEVEL_DEBUG,
-        false,
-        false,
-        |_domain, _level, message| {
-            if message.contains(": error ") || message.contains("has no event") {
-                tracing::warn!(target: "wayland", "{message}");
-            }
-        },
-    );
+    glib::log_set_handler(Some("Gdk"), glib::LogLevels::LEVEL_DEBUG, false, false, |_domain, _level, message| {
+        if message.contains(": error ") || message.contains("has no event") {
+            tracing::warn!(target: "wayland", "{message}");
+        }
+    });
 }
 
 /// A built, not-yet-presented shell window.
@@ -679,10 +671,7 @@ fn corner_safe_rects(x: i32, y: i32, w: i32, h: i32, radius: i32) -> Vec<(i32, i
     if w <= radius * 2 || h <= radius * 2 {
         return Vec::new();
     }
-    vec![
-        (x + radius, y, w - radius * 2, h),
-        (x, y + radius, w, h - radius * 2),
-    ]
+    vec![(x + radius, y, w - radius * 2, h), (x, y + radius, w, h - radius * 2)]
 }
 
 /// Where to place the single-line `gtk::Text` overlay vertically.
@@ -984,8 +973,11 @@ impl HostWindow {
         );
         // After the main sheet at the same priority, so where both name the same
         // property this one wins, as it did when it was appended to it.
-        host.compact_css
-            .load_from_string(if title_bar == crate::title_bar::TitleBar::Compact { COMPACT_SHEET } else { "" });
+        host.compact_css.load_from_string(if title_bar == crate::title_bar::TitleBar::Compact {
+            COMPACT_SHEET
+        } else {
+            ""
+        });
         gtk::style_context_add_provider_for_display(
             &WidgetExt::display(&host.window),
             &host.compact_css,
@@ -1065,9 +1057,8 @@ impl HostWindow {
 
         let editor_css = gtk::CssProvider::new();
         let editor_seeding = std::rc::Rc::new(std::cell::Cell::new(false));
-        let editor_changed: std::rc::Rc<
-            std::cell::RefCell<Option<Box<dyn Fn(&str, i32)>>>,
-        > = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let editor_changed: std::rc::Rc<std::cell::RefCell<Option<Box<dyn Fn(&str, i32)>>>> =
+            std::rc::Rc::new(std::cell::RefCell::new(None));
         let editor_activated: std::rc::Rc<std::cell::RefCell<Option<Box<dyn Fn()>>>> =
             std::rc::Rc::new(std::cell::RefCell::new(None));
         {
@@ -1184,13 +1175,7 @@ impl HostWindow {
         let window: gtk::Window = if server_side {
             gtk::Window::builder().title(title).default_width(w).default_height(h).child(&toolbar).build()
         } else {
-            adw::Window::builder()
-                .title(title)
-                .default_width(w)
-                .default_height(h)
-                .content(&toolbar)
-                .build()
-                .upcast()
+            adw::Window::builder().title(title).default_width(w).default_height(h).content(&toolbar).build().upcast()
         };
         disable_gtk_inspector(&window);
         // Tells the launcher's startup watchdog that there is nothing to
@@ -1403,10 +1388,7 @@ impl HostWindow {
         };
 
         let (x, y) = (overlay.x.round() as i32, overlay.y.round() as i32);
-        let (w, h) = (
-            overlay.width.max(1.0).round() as i32,
-            overlay.height.max(1.0).round() as i32,
-        );
+        let (w, h) = (overlay.width.max(1.0).round() as i32, overlay.height.max(1.0).round() as i32);
 
         // Colours and size, as CSS rather than Pango attributes, because the
         // caret is the reason. GTK paints it from the CSS `caret-color`, which
@@ -1642,14 +1624,7 @@ impl HostWindow {
     /// any case. Should a masked multi-line box ever turn up, drawing it
     /// unmasked is the same "smaller of two wrong answers" this project has
     /// taken before rather than the worse failure of drawing nothing.
-    fn set_multiline_overlay(
-        &self,
-        overlay: &TextOverlay<'_>,
-        x: i32,
-        y: i32,
-        w: i32,
-        h: i32,
-    ) -> (i32, i32, i32, i32) {
+    fn set_multiline_overlay(&self, overlay: &TextOverlay<'_>, x: i32, y: i32, w: i32, h: i32) -> (i32, i32, i32, i32) {
         let tag = &self.editor_multiline_tag;
         tag.set_size((overlay.font_size.max(1.0) * gtk::pango::SCALE as f32).round() as i32);
         let per_box = overlay.font_family;
@@ -1658,11 +1633,7 @@ impl HostWindow {
         drop(process_wide);
         if per_box.is_some() {
             tag.set_weight(overlay.font_weight);
-            tag.set_style(if overlay.font_italic {
-                gtk::pango::Style::Italic
-            } else {
-                gtk::pango::Style::Normal
-            });
+            tag.set_style(if overlay.font_italic { gtk::pango::Style::Italic } else { gtk::pango::Style::Normal });
         } else {
             // Put the weight/style back to the tag's own unset state, the
             // same reasoning as `gtk::Text`'s attribute list starting empty
@@ -1846,11 +1817,7 @@ impl HostWindow {
             (surface.width(), surface.height()),
             canvas,
             self.editor_rect.get(),
-            claims_whole_window(
-                self.dialog_up.get(),
-                self.canvas_in_input_region.get(),
-                self.canvas_see_through.get(),
-            ),
+            claims_whole_window(self.dialog_up.get(), self.canvas_in_input_region.get(), self.canvas_see_through.get()),
         );
         surface.set_input_region(Some(&region));
     }
@@ -2067,13 +2034,9 @@ impl HostWindow {
         let Some((fx, fy, fw, fh)) = rects.first().copied() else {
             return Some(None);
         };
-        let opaque =
-            gtk::cairo::Region::create_rectangle(&gtk::cairo::RectangleInt::new(fx, fy, fw, fh));
+        let opaque = gtk::cairo::Region::create_rectangle(&gtk::cairo::RectangleInt::new(fx, fy, fw, fh));
         for (rx, ry, rw, rh) in rects.iter().skip(1) {
-            if opaque
-                .union_rectangle(&gtk::cairo::RectangleInt::new(*rx, *ry, *rw, *rh))
-                .is_err()
-            {
+            if opaque.union_rectangle(&gtk::cairo::RectangleInt::new(*rx, *ry, *rw, *rh)).is_err() {
                 return None;
             }
         }
@@ -2412,8 +2375,7 @@ impl HostWindow {
         // The clock does not tick when nothing else is animating, and the
         // whole point of this call is that a tick be produced.
         clock.begin_updating();
-        *self.present_probe.borrow_mut() =
-            Some(PresentProbe { counter: clock.frame_counter(), painted, handler });
+        *self.present_probe.borrow_mut() = Some(PresentProbe { counter: clock.frame_counter(), painted, handler });
     }
 
     /// Whether GTK has committed a frame, laid out after
@@ -2450,11 +2412,8 @@ impl HostWindow {
         if !presentation_reported {
             return probe.painted.get();
         }
-        ((probe.counter + 1)..=clock.frame_counter()).any(|n| {
-            clock
-                .timings(n)
-                .is_some_and(|t| t.is_complete() && t.presentation_time() > 0)
-        })
+        ((probe.counter + 1)..=clock.frame_counter())
+            .any(|n| clock.timings(n).is_some_and(|t| t.is_complete() && t.presentation_time() > 0))
     }
 
     /// Whether [`Self::arm_present_probe`] has run and not been disarmed.
@@ -2557,9 +2516,11 @@ impl HostWindow {
         self.toolbar.set_reveal_top_bars(reveals_own_bar(self.server_side, choice, self.window.is_fullscreen()));
         // Not gated on fullscreen: the compositor drops its own bar there.
         self.window.set_decorated(!self.server_side || choice.revealed(false));
-        self.compact_css.load_from_string(
-            if choice == crate::title_bar::TitleBar::Compact { COMPACT_SHEET } else { "" },
-        );
+        self.compact_css.load_from_string(if choice == crate::title_bar::TitleBar::Compact {
+            COMPACT_SHEET
+        } else {
+            ""
+        });
         // See the fullscreen handler: a reveal alone need not reach the
         // compositor, so ask for a frame once this call has returned.
         let w = self.window.clone();
@@ -2644,9 +2605,7 @@ fn input_region(
         // Into surface coordinates. See the doc comment: this `+ cx, + cy` is
         // the entire fix for "you cant click on a specific part of it to move
         // the caret".
-        region
-            .union_rectangle(&gtk::cairo::RectangleInt::new(cx + ex, cy + ey, ew, eh))
-            .ok();
+        region.union_rectangle(&gtk::cairo::RectangleInt::new(cx + ex, cy + ey, ew, eh)).ok();
     }
     region
 }
@@ -2667,7 +2626,11 @@ fn input_region(
 /// window left uncovered is all the compositor needs to count it visible.
 /// ADR-056.
 pub const fn visibility_anchor_height(top_bars_revealed: bool) -> i32 {
-    if top_bars_revealed { 0 } else { 1 }
+    if top_bars_revealed {
+        0
+    } else {
+        1
+    }
 }
 
 /// [`visibility_anchor_height`], unless `CORDIAL_VISIBILITY_ANCHOR=off`.
@@ -2914,11 +2877,8 @@ mod tests {
 
         // Every corner pixel of the window falls outside both bands, and a
         // pixel just inside the radius on both axes falls within one.
-        let inside = |px: i32, py: i32| {
-            rects
-                .iter()
-                .any(|(x, y, w, h)| px >= *x && px < x + w && py >= *y && py < y + h)
-        };
+        let inside =
+            |px: i32, py: i32| rects.iter().any(|(x, y, w, h)| px >= *x && px < x + w && py >= *y && py < y + h);
         for (px, py) in [(20, 20), (1615, 20), (20, 890), (1615, 890)] {
             assert!(!inside(px, py), "corner ({px},{py}) must not be claimed opaque");
         }
@@ -2943,11 +2903,7 @@ mod tests {
             (10, 22),
             "Centre must pass y/h through unchanged -- this is the measured case"
         );
-        assert_eq!(
-            vertical_placement(0, 10, 22, 13),
-            (10, 13),
-            "Top anchors the natural height at the box's own top"
-        );
+        assert_eq!(vertical_placement(0, 10, 22, 13), (10, 13), "Top anchors the natural height at the box's own top");
         assert_eq!(
             vertical_placement(2, 10, 22, 13),
             (19, 13),

@@ -30,9 +30,9 @@ use cordial_plugins::capability::Capability;
 use cordial_plugins::core_events::{self, CoreEvent};
 use cordial_plugins::events::EventRegistry;
 use cordial_plugins::host::{authorise, kill_process_group, Delivered, Plugin as PluginProc, Pump, Writer};
+use cordial_plugins::preferences;
 use cordial_plugins::presence::{DiscordPresence, PresencePayload};
 use cordial_plugins::protocol::{Push, Request, Response};
-use cordial_plugins::preferences;
 use cordial_plugins::settings::{self, Store};
 use cordial_plugins::{denials, enablement, grants, manifest, notify, urlopen};
 use std::collections::{BTreeMap, BTreeSet};
@@ -91,9 +91,7 @@ pub fn install(env: Box<dyn HostEnv>) -> bool {
 }
 
 fn env() -> &'static dyn HostEnv {
-    ENV.get()
-        .map(|b| b.as_ref())
-        .expect("cordial_plugin_host::install must be called before the plugin host is used")
+    ENV.get().map(|b| b.as_ref()).expect("cordial_plugin_host::install must be called before the plugin host is used")
 }
 
 /// One running plugin's end of the core bus: where an event is queued for it,
@@ -230,7 +228,10 @@ enum Spawn {
     Started,
     /// Did not start. `detail` is the one-line reason, already recorded in the
     /// plugin's health file for Settings; `kind` decides when to try again.
-    Failed { kind: cordial_plugins::reconcile::BlockKind, detail: String },
+    Failed {
+        kind: cordial_plugins::reconcile::BlockKind,
+        detail: String,
+    },
 }
 
 impl Shared {
@@ -392,8 +393,7 @@ pub fn start_all() -> usize {
 
         // Say what was withheld. A plugin silently doing less than it asked for
         // is otherwise indistinguishable from a plugin that is broken.
-        let withheld: Vec<_> =
-            plugin.requested.iter().filter(|c| !granted.contains(c)).copied().collect();
+        let withheld: Vec<_> = plugin.requested.iter().filter(|c| !granted.contains(c)).copied().collect();
         if !withheld.is_empty() {
             let names: Vec<_> = withheld.iter().map(|c| c.name()).collect();
             tracing::debug!(target: "plugins", "plugin {id}: not granted {}", names.join(", "));
@@ -412,7 +412,7 @@ pub fn start_all() -> usize {
         // `reconcile::desired_state` never returns one, so this flag is the
         // one thing `spawn_one` cannot recompute from `plugin` alone and has
         // to be told.
-        let unpacked = manifest::unpacked_dirs().iter().any(|d| *d == plugin.dir);
+        let unpacked = manifest::unpacked_dirs().contains(&plugin.dir);
         let want = cordial_plugins::reconcile::Desired {
             fingerprint: cordial_plugins::reconcile::fingerprint_of(&plugin),
             plugin: plugin.clone(),
@@ -468,9 +468,9 @@ fn settle(
             let blocked = Blocked::record(kind.clone(), map.get(&id).map(|e| &e.blocked), want, now);
             match kind {
                 BlockKind::RuntimeMissing => {}
-                BlockKind::Permanent => say(&format!(
-                    "plugin {id}: {detail}; not retrying until its files or grant change"
-                )),
+                BlockKind::Permanent => {
+                    say(&format!("plugin {id}: {detail}; not retrying until its files or grant change"))
+                }
                 BlockKind::Transient => {
                     say(&format!("plugin {id}: {detail}; retrying in {}s", blocked.wait().as_secs()))
                 }
@@ -586,12 +586,7 @@ fn spawn_one(
             // that reading its own configuration — the first thing most
             // plugins do — costs no round trip. Best effort: a plugin that
             // died on startup is reported by its stdout closing, not here.
-            let _ = proc.push(&settings::init_push(
-                Some(store),
-                &plugin.manifest.preferences,
-                &id,
-                &effective_granted,
-            ));
+            let _ = proc.push(&settings::init_push(Some(store), &plugin.manifest.preferences, &id, &effective_granted));
 
             // Registered before the process is handed to its own thread:
             // another plugin's `events.publish` has to be able to find
@@ -610,10 +605,7 @@ fn spawn_one(
             // the client thread that published never touches this pipe.
             shared.listeners.lock().unwrap_or_else(|e| e.into_inner()).insert(
                 id.clone(),
-                Listener {
-                    pump: Arc::new(Pump::start(proc.writer())),
-                    granted: effective_granted.clone(),
-                },
+                Listener { pump: Arc::new(Pump::start(proc.writer())), granted: effective_granted.clone() },
             );
 
             // The reconciler's own record. `fingerprint_of` reads the same
@@ -671,8 +663,7 @@ fn spawn_one(
             // install Deno is the misleading message this code produced
             // when the unconfined command ran a bare `deno` the check had
             // found elsewhere.
-            let missing = e.kind() == std::io::ErrorKind::NotFound
-                && !cordial_plugins::sandbox::interpreter_present();
+            let missing = e.kind() == std::io::ErrorKind::NotFound && !cordial_plugins::sandbox::interpreter_present();
             let (kind, detail) = if missing {
                 // Inside the Flatpak there is no route to a host package
                 // manager or to https://deno.com's installer -- the
@@ -791,10 +782,8 @@ pub fn start_reconciler() {
     // reusing anything millisecond-shaped that already existed, so a test
     // can run this loop hundreds of times a second without also speeding up
     // something unrelated.
-    let interval_ms: u64 = std::env::var("CORDIAL_PLUGIN_RECONCILE_INTERVAL_MS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(1000);
+    let interval_ms: u64 =
+        std::env::var("CORDIAL_PLUGIN_RECONCILE_INTERVAL_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(1000);
     let system_root = manifest::system_plugin_root();
     let user_root = manifest::plugin_root();
     let profile = env().profile();
@@ -878,8 +867,7 @@ struct Hooks<'a> {
 /// record is what stops that, and it lifts by itself when the grant or the
 /// files change.
 fn wait_for_approval(want: &cordial_plugins::reconcile::Desired, shared: &Shared, hooks: &Hooks) {
-    let detail =
-        cordial_plugins::reconcile::approval_message(&want.plugin.requested, &want.granted);
+    let detail = cordial_plugins::reconcile::approval_message(&want.plugin.requested, &want.granted);
     (hooks.health)(&want.plugin.manifest.id, Some(&detail));
     settle(
         shared,
@@ -935,8 +923,7 @@ fn reconcile_tick_with(system_root: &Path, user_root: &Path, profile: &Path, hoo
         let gone = blocked
             .iter()
             .filter(|(id, e)| {
-                !desired.contains_key(*id)
-                    && *e.blocked.kind() == cordial_plugins::reconcile::BlockKind::NeedsApproval
+                !desired.contains_key(*id) && *e.blocked.kind() == cordial_plugins::reconcile::BlockKind::NeedsApproval
             })
             .map(|(id, _)| id.clone())
             .collect();
@@ -981,10 +968,8 @@ fn reconcile_tick_with(system_root: &Path, user_root: &Path, profile: &Path, hoo
                 // a restart would have given it, not the raw entry -- see
                 // [`Shared::updating`].
                 let effective = if shared.updating.lock().unwrap_or_else(|e| e.into_inner()).contains(&id) {
-                    let narrowed = cordial_plugins::reconcile::intersect_for_restart(
-                        &want.granted,
-                        &want.plugin.requested,
-                    );
+                    let narrowed =
+                        cordial_plugins::reconcile::intersect_for_restart(&want.granted, &want.plugin.requested);
                     if narrowed.is_empty() {
                         wait_for_approval(want, shared, hooks);
                         continue;
@@ -1029,10 +1014,8 @@ fn reconcile_tick_with(system_root: &Path, user_root: &Path, profile: &Path, hoo
                 // read as approved. `want.granted` (used for `Start`, and for
                 // `tracked_granted` below) stays the raw grants-file entry on
                 // purpose -- see `intersect_for_restart`'s own doc.
-                let effective = cordial_plugins::reconcile::intersect_for_restart(
-                    &want.granted,
-                    &want.plugin.requested,
-                );
+                let effective =
+                    cordial_plugins::reconcile::intersect_for_restart(&want.granted, &want.plugin.requested);
                 if effective.is_empty() {
                     // Matches `start_all`'s own invariant, continuously: a
                     // plugin holding nothing does not run. It is left
@@ -1317,8 +1300,7 @@ fn dispatch(
         // Cheap enough to poll: one lock and a clone of six `Option`s.
         "state.get" => Response::Ok {
             id: req.id,
-            result: serde_json::to_value(env().session_state())
-                .unwrap_or(serde_json::Value::Null),
+            result: serde_json::to_value(env().session_state()).unwrap_or(serde_json::Value::Null),
         },
         "flags.list" => {
             let list: Vec<_> = env()
@@ -1474,10 +1456,7 @@ fn dispatch(
         // the engine process to do that — ADR-001 and ADR-003 rule out the
         // in-process access that would take, so this is not a gap waiting to
         // be filled, it is a capability whose effect has nowhere to live.
-        other => Response::Error {
-            id: req.id,
-            message: format!("{other} is not implemented yet"),
-        },
+        other => Response::Error { id: req.id, message: format!("{other} is not implemented yet") },
     }
 }
 
@@ -1500,8 +1479,7 @@ fn dispatch(
 /// log line above remains this file's real belt-and-braces.
 fn append_plugin_log(profile_dir: &Path, id: &str, message: &str) {
     use std::io::Write;
-    let Ok(mut file) =
-        std::fs::OpenOptions::new().create(true).append(true).open(profile_dir.join("plugin.log"))
+    let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(profile_dir.join("plugin.log"))
     else {
         return;
     };
@@ -1678,11 +1656,7 @@ pub fn undelivered_core_events() -> Vec<Undelivered> {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .iter()
-        .map(|(id, l)| Undelivered {
-            id: id.clone(),
-            events: l.pump.dropped(),
-            plugin_gone: l.pump.plugin_gone(),
-        })
+        .map(|(id, l)| Undelivered { id: id.clone(), events: l.pump.dropped(), plugin_gone: l.pump.plugin_gone() })
         .filter(|u| u.events > 0)
         .collect()
 }
@@ -1731,8 +1705,7 @@ mod tests {
         // "not implemented yet" catch-all in dispatch's `other` arm, and the
         // failure it must still report honestly now that it does.
         let _guard = ENV_LOCK.lock().unwrap();
-        let dir = std::env::temp_dir()
-            .join(format!("cordial-plugin-host-no-discord-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cordial-plugin-host-no-discord-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::env::set_var("XDG_RUNTIME_DIR", &dir);
 
@@ -1740,10 +1713,8 @@ mod tests {
         let mut presence = DiscordPresence::new();
         let shared = Shared::new();
         let plugin_dir = scratch_plugin_dir("presence-set");
-        let req = call(
-            "presence.set",
-            serde_json::json!({"client_id": "1234567890123456", "details": "Playing Baseplate"}),
-        );
+        let req =
+            call("presence.set", serde_json::json!({"client_id": "1234567890123456", "details": "Playing Baseplate"}));
         let res = dispatch("discord-presence", &req, &store, &mut presence, &shared, &plugin_dir, &[]);
         match res {
             Response::Error { message, .. } => assert!(message.contains("not running"), "{message}"),
@@ -1756,8 +1727,7 @@ mod tests {
     #[test]
     fn presence_clear_is_a_quiet_no_op_when_nothing_was_ever_set() {
         let _guard = ENV_LOCK.lock().unwrap();
-        let dir = std::env::temp_dir()
-            .join(format!("cordial-plugin-host-clear-noop-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cordial-plugin-host-clear-noop-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::env::set_var("XDG_RUNTIME_DIR", &dir);
 
@@ -1899,16 +1869,30 @@ mod tests {
         FAKE.get_or_init(|| {
             struct Forward(&'static Fake);
             impl HostEnv for Forward {
-                fn profile(&self) -> PathBuf { self.0.profile() }
-                fn plugin_dirs(&self) -> Vec<PathBuf> { self.0.plugin_dirs() }
-                fn resolved_flags(&self) -> Vec<FlagEntry> { self.0.resolved_flags() }
+                fn profile(&self) -> PathBuf {
+                    self.0.profile()
+                }
+                fn plugin_dirs(&self) -> Vec<PathBuf> {
+                    self.0.plugin_dirs()
+                }
+                fn resolved_flags(&self) -> Vec<FlagEntry> {
+                    self.0.resolved_flags()
+                }
                 fn write_plugin_flags(&self, id: &str, v: &BTreeMap<String, String>) -> Result<(), String> {
                     self.0.write_plugin_flags(id, v)
                 }
-                fn session_state(&self) -> cordial_plugins::state::SessionState { self.0.session_state() }
-                fn register_overlay(&self, id: &str, d: PathBuf) { self.0.register_overlay(id, d) }
-                fn unregister_overlay(&self, id: &str) { self.0.unregister_overlay(id) }
-                fn mirror_core_event(&self, n: &str, p: &serde_json::Value) { self.0.mirror_core_event(n, p) }
+                fn session_state(&self) -> cordial_plugins::state::SessionState {
+                    self.0.session_state()
+                }
+                fn register_overlay(&self, id: &str, d: PathBuf) {
+                    self.0.register_overlay(id, d)
+                }
+                fn unregister_overlay(&self, id: &str) {
+                    self.0.unregister_overlay(id)
+                }
+                fn mirror_core_event(&self, n: &str, p: &serde_json::Value) {
+                    self.0.mirror_core_event(n, p)
+                }
             }
             let f: &'static Fake = Box::leak(Box::new(Fake {
                 overlays: Mutex::new(BTreeMap::new()),
@@ -1999,7 +1983,8 @@ mod tests {
         assert!(matches!(res, Response::Ok { .. }), "{res:?}");
 
         let writes = fake().flag_writes.lock().unwrap();
-        let (id, values) = writes.iter().rev().find(|(id, _)| id == "tuner").expect("the write should reach the environment");
+        let (id, values) =
+            writes.iter().rev().find(|(id, _)| id == "tuner").expect("the write should reach the environment");
         assert_eq!(id, "tuner");
         assert_eq!(values["FFlagFoo"], "true");
         assert_eq!(values["FIntBar"], "3", "a non-string value is sent as its JSON text");
@@ -2014,10 +1999,7 @@ mod tests {
         let mut presence = DiscordPresence::new();
         let shared = Shared::new();
         let plugin_dir = scratch_plugin_dir("events-undeclared");
-        let req = call(
-            "events.publish",
-            serde_json::json!({"type": "flag-manager/profile-changed", "payload": {}}),
-        );
+        let req = call("events.publish", serde_json::json!({"type": "flag-manager/profile-changed", "payload": {}}));
         let res = dispatch("evil", &req, &store, &mut presence, &shared, &plugin_dir, &[]);
         match res {
             Response::Error { message, .. } => assert!(message.contains("may not publish"), "{message}"),
@@ -2110,8 +2092,8 @@ mod tests {
         // Reuses `cordial-plugins`' own fixture rather than a copy of it —
         // it declares nothing this crate does, only what a subscriber-only
         // plugin does.
-        let entry = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../cordial-plugins/tests/fixtures/events_subscriber.ts");
+        let entry =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../cordial-plugins/tests/fixtures/events_subscriber.ts");
         let mut launcher = PluginProc::spawn("launcher", &entry).expect("deno should start");
         shared.writers.lock().unwrap().insert("launcher".to_string(), launcher.writer());
 
@@ -2141,10 +2123,7 @@ mod tests {
                 // point of view than the one reading it here.
                 let pub_res = dispatch(
                     "flag-manager",
-                    &call(
-                        "events.publish",
-                        serde_json::json!({"type": event_type, "payload": {"slot": 3}}),
-                    ),
+                    &call("events.publish", serde_json::json!({"type": event_type, "payload": {"slot": 3}})),
                     &store,
                     &mut publisher_presence,
                     &shared,
@@ -2198,8 +2177,8 @@ mod tests {
         let _serialised = GLOBAL_MAP.lock().unwrap_or_else(|e| e.into_inner());
         let store = scratch_store("core-events");
         let plugin_dir = scratch_plugin_dir("core-events");
-        let entry = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../cordial-plugins/tests/fixtures/events_subscriber.ts");
+        let entry =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../cordial-plugins/tests/fixtures/events_subscriber.ts");
 
         let mut listener = PluginProc::spawn("core-listener", &entry).expect("deno should start");
         let mut deaf = PluginProc::spawn("core-deaf", &entry).expect("deno should start");
@@ -2209,20 +2188,15 @@ mod tests {
         // test. Granting it nothing at all would leave "it was ignored
         // because it holds nothing" as an alternative explanation.
         let hearing: BTreeSet<Capability> = [Capability::LifecycleRead, Capability::Log].into_iter().collect();
-        let deafened: BTreeSet<Capability> = Capability::all()
-            .iter()
-            .copied()
-            .filter(|c| *c != Capability::LifecycleRead)
-            .collect();
+        let deafened: BTreeSet<Capability> =
+            Capability::all().iter().copied().filter(|c| *c != Capability::LifecycleRead).collect();
 
         register_for_test("core-listener", &listener, hearing);
         register_for_test("core-deaf", &deaf, deafened);
 
         // The client's own call, by name, exactly as `load.rs` makes it.
-        let delivered = publish_core(
-            cordial_plugins::core_events::CLIENT_LAUNCH,
-            serde_json::json!({"profile": "default"}),
-        );
+        let delivered =
+            publish_core(cordial_plugins::core_events::CLIENT_LAUNCH, serde_json::json!({"profile": "default"}));
         assert_eq!(
             delivered,
             Delivered { sent: 1, dropped: 0 },
@@ -2278,10 +2252,7 @@ mod tests {
     #[test]
     fn a_core_event_missing_from_the_capability_table_reaches_nobody() {
         fake();
-        assert_eq!(
-            publish_core("network.connected", serde_json::json!({"host": "example"})),
-            Delivered::default()
-        );
+        assert_eq!(publish_core("network.connected", serde_json::json!({"host": "example"})), Delivered::default());
     }
 
     /// **The property this change calls its most important, measured on the
@@ -2312,14 +2283,9 @@ mod tests {
         }
         let _serialised = GLOBAL_MAP.lock().unwrap_or_else(|e| e.into_inner());
 
-        let entry = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../cordial-plugins/tests/fixtures/deaf_plugin.ts");
+        let entry = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../cordial-plugins/tests/fixtures/deaf_plugin.ts");
         let mut behind = PluginProc::spawn("core-behind", &entry).expect("deno should start");
-        register_for_test(
-            "core-behind",
-            &behind,
-            [Capability::LifecycleRead, Capability::Log].into_iter().collect(),
-        );
+        register_for_test("core-behind", &behind, [Capability::LifecycleRead, Capability::Log].into_iter().collect());
 
         // Comfortably more than QUEUE_DEPTH and more than a pipe will take,
         // with a payload big enough that it cannot all be buffered.
@@ -2327,11 +2293,7 @@ mod tests {
         let started = std::time::Instant::now();
         let mut dropped = 0usize;
         for _ in 0..4000 {
-            dropped += publish_core(
-                cordial_plugins::core_events::CLIENT_LAUNCH,
-                big.clone(),
-            )
-            .dropped;
+            dropped += publish_core(cordial_plugins::core_events::CLIENT_LAUNCH, big.clone()).dropped;
         }
         let took = started.elapsed();
 
@@ -2377,10 +2339,8 @@ mod tests {
         }
         let _serialised = GLOBAL_MAP.lock().unwrap_or_else(|e| e.into_inner());
 
-        let entry = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../cordial-plugins/tests/fixtures/deaf_plugin.ts");
-        let hearing: BTreeSet<Capability> =
-            [Capability::LifecycleRead, Capability::Log].into_iter().collect();
+        let entry = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../cordial-plugins/tests/fixtures/deaf_plugin.ts");
+        let hearing: BTreeSet<Capability> = [Capability::LifecycleRead, Capability::Log].into_iter().collect();
         let mut procs: Vec<PluginProc> = Vec::new();
         for id in ["core-stuck-a", "core-stuck-b"] {
             let proc = PluginProc::spawn(id, &entry).expect("deno should start");
@@ -2427,26 +2387,18 @@ mod tests {
     /// does, so the test exercises the real `publish_core` rather than a
     /// stand-in for it.
     fn register_for_test(id: &str, proc: &PluginProc, granted: BTreeSet<Capability>) {
+        shared().writers.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string(), proc.writer());
         shared()
-            .writers
+            .listeners
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(id.to_string(), proc.writer());
-        shared().listeners.lock().unwrap_or_else(|e| e.into_inner()).insert(
-            id.to_string(),
-            Listener { pump: Arc::new(Pump::start(proc.writer())), granted },
-        );
+            .insert(id.to_string(), Listener { pump: Arc::new(Pump::start(proc.writer())), granted });
     }
 
     /// Serve `proc` until it reports the sentinel push, returning every log
     /// line it produced. Terminates whether or not the core event arrived,
     /// which is what keeps a regression a failure rather than a hang.
-    fn drive_until_sentinel(
-        proc: &mut PluginProc,
-        id: &str,
-        store: &Store,
-        plugin_dir: &Path,
-    ) -> Vec<String> {
+    fn drive_until_sentinel(proc: &mut PluginProc, id: &str, store: &Store, plugin_dir: &Path) -> Vec<String> {
         let mut presence = DiscordPresence::new();
         let mut logs: Vec<String> = Vec::new();
         while let Some(Ok(req)) = proc.next_request() {
@@ -2498,10 +2450,7 @@ mod tests {
     fn a_plugin_explicitly_disabled_does_not_start() {
         let dir = scratch_profile("disabled");
         enablement::set_enabled(&dir, "flag-inspector", false).unwrap();
-        assert!(
-            !enabled_in_profile(&dir, "flag-inspector"),
-            "Settings turned this off; start_all must not spawn it"
-        );
+        assert!(!enabled_in_profile(&dir, "flag-inspector"), "Settings turned this off; start_all must not spawn it");
     }
 
     #[test]
@@ -2954,9 +2903,7 @@ mod tests {
                 },
                 say: &|line| self.log.borrow_mut().push(line.to_string()),
                 now: &std::time::Instant::now,
-                health: &|id, message| {
-                    self.health.borrow_mut().push((id.to_string(), message.map(str::to_string)))
-                },
+                health: &|id, message| self.health.borrow_mut().push((id.to_string(), message.map(str::to_string))),
             };
             for _ in 0..times {
                 reconcile_tick_with(&self.system, &self.user, &self.profile, &hooks, &self.shared);
@@ -2985,7 +2932,11 @@ mod tests {
     fn an_update_requesting_nothing_granted_does_not_start_on_a_later_tick() {
         let t = Update::new("update-bypass", &["log"], &["url.open"]);
         t.tick(8);
-        assert!(t.spawned.borrow().is_empty(), "an update the profile has not approved was started with {:?}", t.spawned.borrow());
+        assert!(
+            t.spawned.borrow().is_empty(),
+            "an update the profile has not approved was started with {:?}",
+            t.spawned.borrow()
+        );
         assert!(!t.running());
     }
 
@@ -3015,10 +2966,7 @@ mod tests {
         // never asked for again.
         grant(&t.profile, "alpha", &["log", "flags.read", "url.open"]);
         t.tick(1);
-        assert_eq!(
-            t.spawned.borrow().as_slice(),
-            [(caps(&["url.open"]), caps(&["log", "flags.read", "url.open"]))]
-        );
+        assert_eq!(t.spawned.borrow().as_slice(), [(caps(&["url.open"]), caps(&["log", "flags.read", "url.open"]))]);
         assert!(t.running());
         assert!(t.shared.blocked.lock().unwrap().is_empty());
         assert!(t.shared.updating.lock().unwrap().is_empty());
@@ -3053,10 +3001,7 @@ mod tests {
         t.tick(1);
         // Narrowed to the new manifest's request, tracked as the profile's
         // grant, exactly as before this change.
-        assert_eq!(
-            t.spawned.borrow().as_slice(),
-            [(caps(&["log"]), caps(&["log", "flags.read"]))]
-        );
+        assert_eq!(t.spawned.borrow().as_slice(), [(caps(&["log"]), caps(&["log", "flags.read"]))]);
         assert!(t.running());
         assert!(t.shared.blocked.lock().unwrap().is_empty());
         assert!(t.health.borrow().is_empty(), "nothing to warn about");
@@ -3135,10 +3080,7 @@ mod tests {
         settle(
             &shared,
             &want,
-            Spawn::Failed {
-                kind: cordial_plugins::reconcile::BlockKind::RuntimeMissing,
-                detail: "x".into(),
-            },
+            Spawn::Failed { kind: cordial_plugins::reconcile::BlockKind::RuntimeMissing, detail: "x".into() },
             false,
             std::time::Instant::now(),
             &|l| lines.borrow_mut().push(l.to_string()),

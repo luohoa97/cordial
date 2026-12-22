@@ -1,0 +1,4 @@
+# The width and the compact layout this code was already written in: rustfmt's
+# defaults would have rewritten more than twice as many lines.
+max_width = 120
+use_small_heuristics = "Max"

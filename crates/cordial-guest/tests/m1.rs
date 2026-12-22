@@ -24,8 +24,7 @@ static IMAGE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/guest.bin"));
 extern "C" {
     fn strlen(s: *const c_char) -> usize;
     fn snprintf(buf: *mut c_char, n: usize, fmt: *const c_char, ...) -> c_int;
-    fn qsort(base: *mut c_void, n: usize, size: usize,
-             cmp: extern "C" fn(*const c_void, *const c_void) -> c_int);
+    fn qsort(base: *mut c_void, n: usize, size: usize, cmp: extern "C" fn(*const c_void, *const c_void) -> c_int);
     fn pthread_join(t: u64, ret: *mut *mut c_void) -> c_int;
 }
 
@@ -47,8 +46,9 @@ impl Rng {
         match self.below(4) {
             0 => f64::from_bits(self.next()),
             1 => (self.next() as i64 as f64) / 1e6,
-            2 => [0.0, -0.0, f64::INFINITY, f64::NEG_INFINITY, f64::NAN, f64::MIN_POSITIVE / 3.0]
-                [self.below(6) as usize],
+            2 => {
+                [0.0, -0.0, f64::INFINITY, f64::NEG_INFINITY, f64::NAN, f64::MIN_POSITIVE / 3.0][self.below(6) as usize]
+            }
             _ => (self.below(2000) as f64 - 1000.0) / 7.0,
         }
     }
@@ -75,13 +75,13 @@ fn world(monitor: MonitorMode) -> World {
     let img = Mapping::with_contents(IMAGE, 0x1000);
     World {
         strlen: rt.register_host("strlen", strlen as *const c_void, &[Ty::Ptr], Ret::Int(Ty::U64)),
-        snprintf: rt.register("snprintf",
-                              thunks::printf_like("snprintf", snprintf as *const c_void,
-                                                  &[Ty::Ptr, Ty::U64, Ty::Ptr], 2)),
+        snprintf: rt.register(
+            "snprintf",
+            thunks::printf_like("snprintf", snprintf as *const c_void, &[Ty::Ptr, Ty::U64, Ty::Ptr], 2),
+        ),
         qsort: rt.register("qsort", thunks::qsort()),
         create: rt.register("pthread_create", thunks::pthread_create_thunk()),
-        join: rt.register_host("pthread_join", pthread_join as *const c_void,
-                               &[Ty::U64, Ty::Ptr], Ret::Int(Ty::I32)),
+        join: rt.register_host("pthread_join", pthread_join as *const c_void, &[Ty::U64, Ty::Ptr], Ret::Int(Ty::I32)),
         rt,
         img,
     }
@@ -144,11 +144,24 @@ fn m1_snprintf_matches_native() {
     for case in 0..1000 {
         let s = rng.cstring(20);
         let x = FmtArgs {
-            a: rng.next() as i64, b: rng.double(), c: rng.next() as i32, d: rng.double(),
-            s: s.as_ptr().cast(), e: rng.next() as u32, g: rng.double(), h: rng.next() as i64,
-            i: rng.double(), j: rng.next() as i32, k: rng.double(), l: rng.double(),
-            m: rng.double(), o: rng.double(), p: rng.double(),
-            q: (rng.below(40) as i32) - 20, r: (32 + rng.below(95)) as i8, t: rng.next() as i16,
+            a: rng.next() as i64,
+            b: rng.double(),
+            c: rng.next() as i32,
+            d: rng.double(),
+            s: s.as_ptr().cast(),
+            e: rng.next() as u32,
+            g: rng.double(),
+            h: rng.next() as i64,
+            i: rng.double(),
+            j: rng.next() as i32,
+            k: rng.double(),
+            l: rng.double(),
+            m: rng.double(),
+            o: rng.double(),
+            p: rng.double(),
+            q: (rng.below(40) as i32) - 20,
+            r: (32 + rng.below(95)) as i8,
+            t: rng.next() as i16,
         };
         let n = rng.below(700) as usize;
         let mut native = vec![0xa5u8; 800];
@@ -157,15 +170,44 @@ fn m1_snprintf_matches_native() {
         // SAFETY: the same format and arguments the guest passes, in the
         // same order (tests/guest/m1.c), with C's default promotions spelled.
         let nr = unsafe {
-            snprintf(native.as_mut_ptr().cast(), n, fmt_ptr, x.a, x.b, x.c, x.d, x.s, x.e, x.g,
-                     x.h, x.i, x.j, x.k, x.l, x.m, x.o, x.p, x.q, x.r as c_int, x.t as c_int,
-                     x.b, x.s, x.e, x.c % 1000, x.q)
+            snprintf(
+                native.as_mut_ptr().cast(),
+                n,
+                fmt_ptr,
+                x.a,
+                x.b,
+                x.c,
+                x.d,
+                x.s,
+                x.e,
+                x.g,
+                x.h,
+                x.i,
+                x.j,
+                x.k,
+                x.l,
+                x.m,
+                x.o,
+                x.p,
+                x.q,
+                x.r as c_int,
+                x.t as c_int,
+                x.b,
+                x.s,
+                x.e,
+                x.c % 1000,
+                x.q,
+            )
         };
         let t1 = Instant::now();
         native_time += t1 - t0;
-        let r = guest_call(&w.rt, w.at(guest::GUEST_SNPRINTF),
-                           &[w.snprintf, guest.as_mut_ptr() as u64, n as u64, &x as *const _ as u64], &[])
-            .unwrap_or_else(|f| panic!("case {case}: {f:?}"));
+        let r = guest_call(
+            &w.rt,
+            w.at(guest::GUEST_SNPRINTF),
+            &[w.snprintf, guest.as_mut_ptr() as u64, n as u64, &x as *const _ as u64],
+            &[],
+        )
+        .unwrap_or_else(|f| panic!("case {case}: {f:?}"));
         guest_time += t1.elapsed();
         assert_eq!(r.x0 as i32, nr, "case {case}: return value");
         assert_eq!(guest, native, "case {case}: buffer (n = {n})");
@@ -222,13 +264,16 @@ fn m1_qsort_nested_three_levels_matches_native() {
         let mut guest = native.clone();
         // SAFETY: an array of C strings with a matching comparator.
         unsafe { qsort(native.as_mut_ptr().cast(), native.len(), 8, native_cmp_len) };
-        guest_call(&w.rt, w.at(guest::GUEST_QSORT_NESTED),
-                   &[w.qsort, ctx.as_ptr() as u64, guest.as_mut_ptr() as u64, guest.len() as u64], &[])
-            .unwrap_or_else(|f| panic!("case {case}: {f:?}"));
+        guest_call(
+            &w.rt,
+            w.at(guest::GUEST_QSORT_NESTED),
+            &[w.qsort, ctx.as_ptr() as u64, guest.as_mut_ptr() as u64, guest.len() as u64],
+            &[],
+        )
+        .unwrap_or_else(|f| panic!("case {case}: {f:?}"));
         assert_eq!(guest, native, "case {case}");
     }
-    println!("M1 nested qsort/strlen: 1000/1000 identical to native; Jits on this thread: {}",
-             thread_jit_count());
+    println!("M1 nested qsort/strlen: 1000/1000 identical to native; Jits on this thread: {}", thread_jit_count());
 }
 
 /// Design §3.1's fixed mapping, spelled as a type list for the same builder:
@@ -252,9 +297,9 @@ const FIXED: [Ty; 17] = {
 #[cfg_attr(cordial_guest_no_image, ignore = "no arm64 test image here; cordial-guest's build warning says why")]
 fn m1_snprintf_fp_overflow_before_int_overflow() {
     let w = world(MonitorMode::Global);
-    let fixed = w.rt.register("snprintf/fixed-mapping", Box::new(|c| {
-        c.host(snprintf as *const c_void, &FIXED, Ret::Int(Ty::I32))
-    }));
+    let fixed = w
+        .rt
+        .register("snprintf/fixed-mapping", Box::new(|c| c.host(snprintf as *const c_void, &FIXED, Ret::Int(Ty::I32))));
     let fmt = guest_call(&w.rt, w.at(guest::GUEST_FMT9), &[], &[]).unwrap().x0 as *const c_char;
     let mut rng = Rng(0x5eed_0005);
     let mut fixed_wrong = 0;
@@ -265,14 +310,34 @@ fn m1_snprintf_fp_overflow_before_int_overflow() {
         let mut native = vec![0u8; 400];
         // SAFETY: FMT9's nine doubles and four ints, in its order.
         let nr = unsafe {
-            snprintf(native.as_mut_ptr().cast(), 400, fmt, d[0], d[1], d[2], d[3], d[4], d[5],
-                     d[6], d[7], d[8], i[0], i[1], i[2], i[3])
+            snprintf(
+                native.as_mut_ptr().cast(),
+                400,
+                fmt,
+                d[0],
+                d[1],
+                d[2],
+                d[3],
+                d[4],
+                d[5],
+                d[6],
+                d[7],
+                d[8],
+                i[0],
+                i[1],
+                i[2],
+                i[3],
+            )
         };
         let run = |stub: u64| {
             let mut buf = vec![0u8; 400];
-            let r = guest_call(&w.rt, w.at(guest::GUEST_SNPRINTF9),
-                               &[stub, buf.as_mut_ptr() as u64, 400, d.as_ptr() as u64, i.as_ptr() as u64], &[])
-                .unwrap();
+            let r = guest_call(
+                &w.rt,
+                w.at(guest::GUEST_SNPRINTF9),
+                &[stub, buf.as_mut_ptr() as u64, 400, d.as_ptr() as u64, i.as_ptr() as u64],
+                &[],
+            )
+            .unwrap();
             (r.x0 as i32, buf)
         };
         let (gr, gbuf) = run(w.snprintf);
@@ -287,7 +352,9 @@ fn m1_snprintf_fp_overflow_before_int_overflow() {
             }
         }
     }
-    println!("M1 9 doubles + 4 ints: classifier 1000/1000 identical; design's fixed mapping wrong in {fixed_wrong}/1000");
+    println!(
+        "M1 9 doubles + 4 ints: classifier 1000/1000 identical; design's fixed mapping wrong in {fixed_wrong}/1000"
+    );
     assert_eq!(fixed_wrong, 1000);
 }
 
@@ -305,8 +372,7 @@ fn m1_host_callee_runs_under_guest_rounding_mode() {
     let f = w.rt.register_host("read_mxcsr", read_mxcsr as *const c_void, &[], Ret::Int(Ty::U64));
     for (name, fpcr) in [("RN", 0u64), ("RZ", 3 << 22), ("FZ", 1 << 24)] {
         let m = guest_call(&w.rt, w.at(guest::GUEST_WITH_FPCR), &[f, fpcr], &[]).unwrap().x0;
-        println!("guest FPCR {name} ({fpcr:#x}) -> host callee sees MXCSR {m:#06x} (host's own {:#06x})",
-                 read_mxcsr());
+        println!("guest FPCR {name} ({fpcr:#x}) -> host callee sees MXCSR {m:#06x} (host's own {:#06x})", read_mxcsr());
     }
 }
 
@@ -319,7 +385,9 @@ fn m1_tpidr_is_the_threads_tls_block() {
         let rt = w.rt.clone();
         let pc = w.at(guest::GUEST_TPIDR);
         move || guest_call(&rt, pc, &[], &[]).unwrap().x0
-    }).join().unwrap();
+    })
+    .join()
+    .unwrap();
     println!("TPIDR_EL0: this thread {a:#x}, another {b:#x}");
     assert!(a != 0 && b != 0 && a != b);
 }
@@ -337,16 +405,19 @@ fn llsc(mode: MonitorMode) {
     let mut counter = 0i64;
     let args = IncArgs { counter: &mut counter, iterations: iters };
     let t0 = Instant::now();
-    let r = guest_call(&w.rt, w.at(guest::GUEST_SPAWN),
-                       &[w.create, w.join, &args as *const _ as u64, threads], &[])
+    let r = guest_call(&w.rt, w.at(guest::GUEST_SPAWN), &[w.create, w.join, &args as *const _ as u64, threads], &[])
         .unwrap_or_else(|f| panic!("{f:?}"));
     let dt = t0.elapsed();
     // SAFETY: every guest thread has been joined.
     let counter = unsafe { std::ptr::read_volatile(&counter) };
-    println!("M1 LL/SC {mode:?}: {threads} threads x {iters} = {} expected, counter {counter}, \
+    println!(
+        "M1 LL/SC {mode:?}: {threads} threads x {iters} = {} expected, counter {counter}, \
               sum of returns {}, {:.3} s ({:.1} ns per increment)",
-             threads as i64 * iters, r.x0 as i64, dt.as_secs_f64(),
-             dt.as_nanos() as f64 / (threads as f64 * iters as f64));
+        threads as i64 * iters,
+        r.x0 as i64,
+        dt.as_secs_f64(),
+        dt.as_nanos() as f64 / (threads as f64 * iters as f64)
+    );
     assert_eq!(r.x0 as i64, threads as i64 * iters, "guest_spawn result (negative is a create/join failure)");
     assert_eq!(counter, threads as i64 * iters);
 }
@@ -377,12 +448,19 @@ fn m1_llsc_ignore_global_monitor() {
 fn m1_llsc_control_racy_counter_loses_updates() {
     let mut counter = 0i64;
     let p = &mut counter as *mut i64 as usize;
-    let hs: Vec<_> = (0..64).map(|_| std::thread::spawn(move || {
-        for _ in 0..100_000 {
-            // SAFETY: deliberately racy volatile read-modify-write.
-            unsafe { let q = p as *mut i64; q.write_volatile(q.read_volatile() + 1) };
-        }
-    })).collect();
+    let hs: Vec<_> = (0..64)
+        .map(|_| {
+            std::thread::spawn(move || {
+                for _ in 0..100_000 {
+                    // SAFETY: deliberately racy volatile read-modify-write.
+                    unsafe {
+                        let q = p as *mut i64;
+                        q.write_volatile(q.read_volatile() + 1)
+                    };
+                }
+            })
+        })
+        .collect();
     hs.into_iter().for_each(|h| h.join().unwrap());
     println!("control: racy 64 x 100000 -> {counter} (expected < 6400000)");
     assert!(counter < 6_400_000);

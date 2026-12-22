@@ -89,12 +89,8 @@ pub fn current() -> BTreeMap<String, Value> {
     m.insert(
         "pointer_acceleration".into(),
         Value::from(
-            if crate::android::wayland::current_pointer_acceleration() {
-                Accel::Always
-            } else {
-                Accel::Unlocked
-            }
-            .as_str(),
+            if crate::android::wayland::current_pointer_acceleration() { Accel::Always } else { Accel::Unlocked }
+                .as_str(),
         ),
     );
     m.insert(
@@ -256,5 +252,4 @@ mod tests {
         let parsed = SettingsSet::from_payload(&body).expect("an older launcher's message must still apply");
         assert_eq!(parsed.ignored, vec!["frame_rate_limit".to_string()]);
     }
-
 }

@@ -23,8 +23,8 @@
 //! is per pid, so it can be made and withdrawn at any time; the only thing that
 //! ever made it launch-only was that nothing outside the binary could call it.
 
-use std::sync::Mutex;
 use std::sync::mpsc;
+use std::sync::Mutex;
 use std::time::Duration;
 
 const SERVICE: &str = "com.feralinteractive.GameMode";
@@ -42,8 +42,7 @@ const LIVE_WAIT: Duration = Duration::from_millis(1500);
 /// teardown, and opening a bus connection is the wrong thing to be doing at
 /// the point where the engine's own destructors are already known to be unsafe
 /// to run.
-static CONNECTION: std::sync::OnceLock<Option<zbus::blocking::Connection>> =
-    std::sync::OnceLock::new();
+static CONNECTION: std::sync::OnceLock<Option<zbus::blocking::Connection>> = std::sync::OnceLock::new();
 
 fn connection() -> Option<&'static zbus::blocking::Connection> {
     CONNECTION.get_or_init(|| zbus::blocking::Connection::session().ok()).as_ref()
@@ -57,9 +56,7 @@ fn connection() -> Option<&'static zbus::blocking::Connection> {
 fn call_daemon(method: &str) -> Result<i32, String> {
     let conn = connection().ok_or_else(|| "no session bus".to_string())?;
     let pid = std::process::id() as i32;
-    let reply = conn
-        .call_method(Some(SERVICE), OBJECT, Some(SERVICE), method, &(pid,))
-        .map_err(|e| e.to_string())?;
+    let reply = conn.call_method(Some(SERVICE), OBJECT, Some(SERVICE), method, &(pid,)).map_err(|e| e.to_string())?;
     reply.body().deserialize::<i32>().map_err(|e| e.to_string())
 }
 

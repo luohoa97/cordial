@@ -93,7 +93,8 @@ fn proc_addr(which: &'static str, host: usize) -> Handler {
         // SAFETY: the host function is Cordial's or the loader's
         // `PFN_vkVoidFunction (*)(handle, const char*)`, called with the
         // guest's own handle and C string; identity mapping.
-        let out = unsafe { cordial_guest::invoke(which, host as *const c_void, &[Ty::Ptr, Ty::Ptr], &[c.x(0), c.x(1)]) }?;
+        let out =
+            unsafe { cordial_guest::invoke(which, host as *const c_void, &[Ty::Ptr, Ty::Ptr], &[c.x(0), c.x(1)]) }?;
         // SAFETY: the guest's NUL-terminated command name.
         let name = unsafe { CStr::from_ptr(name_ptr) }.to_string_lossy();
         let stub = wrap(c.runtime(), &name, out.rax as usize)?;
@@ -242,7 +243,9 @@ fn note_xr_image_use(name: &'static str, c: &cordial_guest::Call, at: usize) {
     };
     if SAID.lock().unwrap().get_or_insert_with(Default::default).insert((name, made, viewed)) {
         if viewed >= 0 {
-            eprintln!("[guest] vulkan: {name} on an OpenXR swapchain image (made as VkFormat {made}): view format {viewed}");
+            eprintln!(
+                "[guest] vulkan: {name} on an OpenXR swapchain image (made as VkFormat {made}): view format {viewed}"
+            );
         } else {
             eprintln!("[guest] vulkan: {name} writes an OpenXR swapchain image (made as VkFormat {made})");
         }
@@ -262,8 +265,8 @@ fn callback_entry(rt: &Arc<Runtime>, pfn: &str, pc: u64) -> Result<u64, Fault> {
         return Ok(e);
     }
     let (args, ret) = callback_sig(pfn).ok_or_else(|| unsupported(pfn, "no generated signature".into()))?;
-    let e = cordial_guest::host_entry(rt, pfn, pc, args.to_vec(), ret, None)
-        .map_err(|why| unsupported(pfn, why))? as u64;
+    let e =
+        cordial_guest::host_entry(rt, pfn, pc, args.to_vec(), ret, None).map_err(|why| unsupported(pfn, why))? as u64;
     m.insert((pc, pfn.to_owned()), e);
     Ok(e)
 }
@@ -297,7 +300,10 @@ pub(crate) fn allocator(rt: &Arc<Runtime>, guest: u64) -> Result<u64, Fault> {
 }
 
 fn stype_size(stype: u32) -> Option<(&'static str, usize)> {
-    table::STYPE_SIZES.binary_search_by_key(&stype, |r| r.0).ok().map(|i| (table::STYPE_SIZES[i].1, table::STYPE_SIZES[i].2))
+    table::STYPE_SIZES
+        .binary_search_by_key(&stype, |r| r.0)
+        .ok()
+        .map(|i| (table::STYPE_SIZES[i].1, table::STYPE_SIZES[i].2))
 }
 
 /// Walks a create info's `pNext` chain and, if any link holds a callback,
@@ -307,7 +313,12 @@ fn stype_size(stype: u32) -> Option<(&'static str, usize)> {
 /// # Safety
 ///
 /// `top` is null or a guest `const T*` whose chain is well formed.
-pub(crate) unsafe fn translate_chain(rt: &Arc<Runtime>, cmd: &str, top: u64, keep: &mut Vec<Box<[u64]>>) -> Result<u64, Fault> {
+pub(crate) unsafe fn translate_chain(
+    rt: &Arc<Runtime>,
+    cmd: &str,
+    top: u64,
+    keep: &mut Vec<Box<[u64]>>,
+) -> Result<u64, Fault> {
     if top == 0 {
         return Ok(0);
     }
@@ -328,8 +339,13 @@ pub(crate) unsafe fn translate_chain(rt: &Arc<Runtime>, cmd: &str, top: u64, kee
     let pfn_of = |st: u32| table::PFN_MEMBERS.iter().filter(move |r| r.1 == Some(st));
     for &n in &nodes {
         if let Some((s, _)) = table::PFN_VIA_MEMBER.iter().find(|r| r.1 == Some(stype(n))) {
-            return Err(unsupported(cmd, format!("{s} in the pNext chain hands the loader a function to call, \
-                                                  and there is no guest driver to load")));
+            return Err(unsupported(
+                cmd,
+                format!(
+                    "{s} in the pNext chain hands the loader a function to call, \
+                                                  and there is no guest driver to load"
+                ),
+            ));
         }
     }
     let Some(last) = nodes.iter().rposition(|&n| pfn_of(stype(n)).next().is_some()) else {
@@ -367,7 +383,17 @@ pub(crate) unsafe fn translate_chain(rt: &Arc<Runtime>, cmd: &str, top: u64, kee
 pub(crate) fn layout_gate_cannot_compile() -> Option<String> {
     for target in ["aarch64-linux-android26", "x86_64-linux-gnu", "i686-linux-gnu"] {
         let out = match std::process::Command::new("clang")
-            .args([&format!("--target={target}"), "-ffreestanding", "-nostdlibinc", "-x", "c", "-c", "/dev/null", "-o", "/dev/null"])
+            .args([
+                &format!("--target={target}"),
+                "-ffreestanding",
+                "-nostdlibinc",
+                "-x",
+                "c",
+                "-c",
+                "/dev/null",
+                "-o",
+                "/dev/null",
+            ])
             .output()
         {
             Ok(out) => out,
@@ -396,11 +422,8 @@ mod tests {
         let u64_at = |o: usize| u64::from_le_bytes(d[o..o + 8].try_into().unwrap()) as usize;
         let wide = d[4] == 2;
         let word = |o: usize| if wide { u64_at(o) } else { u32_at(o) };
-        let (shoff, shentsize, shnum) = if wide {
-            (u64_at(0x28), u16_at(0x3a), u16_at(0x3c))
-        } else {
-            (u32_at(0x20), u16_at(0x2e), u16_at(0x30))
-        };
+        let (shoff, shentsize, shnum) =
+            if wide { (u64_at(0x28), u16_at(0x3a), u16_at(0x3c)) } else { (u32_at(0x20), u16_at(0x2e), u16_at(0x30)) };
         // (type, offset, size, link) of section i.
         let sec = |i: usize| {
             let b = shoff + i * shentsize;
@@ -458,11 +481,19 @@ mod tests {
         let obj = dir.join(format!("probe-{target}.o"));
         let out = Command::new("clang")
             .args([&format!("--target={target}"), "-ffreestanding", "-nostdlibinc", "-std=c11", "-w", "-c"])
-            .arg("-I").arg(&inc).arg(&src).arg("-o").arg(&obj)
+            .arg("-I")
+            .arg(&inc)
+            .arg(&src)
+            .arg("-o")
+            .arg(&obj)
             .output()
             .expect("clang, which building Cordial already requires");
-        assert!(out.status.success(), "the probe did not compile for {target} against {}: {}",
-                include_dir().display(), String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "the probe did not compile for {target} against {}: {}",
+            include_dir().display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
         elf_symbols(&obj)
     }
 
@@ -492,7 +523,9 @@ mod tests {
         let (lw, lb) = labels();
         let (wa, wb) = (words(a), words(b));
         assert_eq!(wa.len(), lw.len(), "probe words and labels disagree");
-        let mut d: Vec<String> = lw.iter().zip(wa.iter().zip(&wb))
+        let mut d: Vec<String> = lw
+            .iter()
+            .zip(wa.iter().zip(&wb))
             .filter(|(_, (x, y))| x != y)
             .map(|(l, (x, y))| format!("{l}: {x} against {y}"))
             .collect();
@@ -519,16 +552,18 @@ mod tests {
         // rolling vulkan-headers (357 on 2026-10-02, against 341 here) made
         // this a packaging failure rather than a finding; skipping says so
         // instead. Point CORDIAL_VK_INCLUDE at matching headers to run it.
-        let host = std::fs::read_to_string(include_dir().join("vulkan/vulkan_core.h"))
-            .ok()
-            .and_then(|h| {
-                h.lines()
-                    .find_map(|l| l.strip_prefix("#define VK_HEADER_VERSION "))
-                    .and_then(|v| v.trim().parse::<u32>().ok())
-            });
+        let host = std::fs::read_to_string(include_dir().join("vulkan/vulkan_core.h")).ok().and_then(|h| {
+            h.lines()
+                .find_map(|l| l.strip_prefix("#define VK_HEADER_VERSION "))
+                .and_then(|v| v.trim().parse::<u32>().ok())
+        });
         if host != Some(table::HEADER_VERSION) {
-            println!("layout gate skipped: headers at {} are VK_HEADER_VERSION {:?}, the table was generated from {}",
-                     include_dir().display(), host, table::HEADER_VERSION);
+            println!(
+                "layout gate skipped: headers at {} are VK_HEADER_VERSION {:?}, the table was generated from {}",
+                include_dir().display(),
+                host,
+                table::HEADER_VERSION
+            );
             return;
         }
         if let Some(why) = super::layout_gate_cannot_compile() {
@@ -544,15 +579,21 @@ mod tests {
         let types = lw.iter().filter(|l| l.starts_with("sizeof(")).count();
         let d = differences(&arm, &x86);
         let control = differences(&arm, &i686);
-        println!("layout gate: VK_HEADER_VERSION {}, vulkan_core.h, vulkan_android.h, vulkan_wayland.h at {}",
-                 table::HEADER_VERSION, include_dir().display());
+        println!(
+            "layout gate: VK_HEADER_VERSION {}, vulkan_core.h, vulkan_android.h, vulkan_wayland.h at {}",
+            table::HEADER_VERSION,
+            include_dir().display()
+        );
         println!("layout gate: {types} structs and unions, {} words, {} bitfield images", lw.len() - 1, lb.len());
         println!("layout gate: aarch64-linux-android26 against x86_64-linux-gnu: {} differences", d.len());
         for x in &d {
             println!("  {x}");
         }
-        println!("layout gate: control, aarch64-linux-android26 against i686-linux-gnu: {} differences, e.g. {}",
-                 control.len(), control.first().map_or("", String::as_str));
+        println!(
+            "layout gate: control, aarch64-linux-android26 against i686-linux-gnu: {} differences, e.g. {}",
+            control.len(),
+            control.first().map_or("", String::as_str)
+        );
         let _ = std::fs::remove_dir_all(&dir);
         assert!(d.is_empty(), "{} layout differences", d.len());
         assert!(control.len() > 100, "the control found only {} differences", control.len());
@@ -592,8 +633,14 @@ mod tests {
         for (n, _, _) in &table::VK {
             assert!(seen.insert(*n), "{n} twice");
         }
-        for n in ["vkGetInstanceProcAddr", "vkGetDeviceProcAddr", "vkCreateInstance", "vkCreateAndroidSurfaceKHR",
-                  "vkQueuePresentKHR", "vkCreateSwapchainKHR"] {
+        for n in [
+            "vkGetInstanceProcAddr",
+            "vkGetDeviceProcAddr",
+            "vkCreateInstance",
+            "vkCreateAndroidSurfaceKHR",
+            "vkQueuePresentKHR",
+            "vkCreateSwapchainKHR",
+        ] {
             assert!(signatures().contains_key(n), "{n} missing");
         }
         assert!(table::CHAIN_ARGS.iter().all(|r| !r.3), "a callback-carrying array argument appeared");
@@ -859,8 +906,10 @@ mod live {
                     let n = b.dropped;
                     drop(g);
                     if n <= 64 || n.is_power_of_two() {
-                        eprintln!("[guest] vulkan: {name} of {h:#x}, already destroyed; not passed to the driver \
-                                   ({n} so far)");
+                        eprintln!(
+                            "[guest] vulkan: {name} of {h:#x}, already destroyed; not passed to the driver \
+                                   ({n} so far)"
+                        );
                     }
                     return Ok(());
                 }

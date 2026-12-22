@@ -130,15 +130,22 @@ pub enum Failed {
     Archive(apk::Refusal),
     /// The download succeeded and the engine is not in any of it. The one that
     /// catches the two-APK trap.
-    NoEngine { fetched: Vec<String> },
-    Io { path: String, why: String },
+    NoEngine {
+        fetched: Vec<String>,
+    },
+    Io {
+        path: String,
+        why: String,
+    },
     /// The store already keeps this version and its engine is not these bytes.
     ///
     /// Two byte-different engines claiming one version is the one thing the
     /// store must not paper over (ADR-054): whichever was kept first would be
     /// silently replaced, or silently kept in preference to the one just
     /// verified.
-    Conflict { version: String },
+    Conflict {
+        version: String,
+    },
     /// The caller asked to stop, and was still owed an answer for it.
     ///
     /// Only reachable before the entry is renamed into place: once it is, the
@@ -230,11 +237,9 @@ pub fn file_into_store(
 
     let result = (|| -> Result<String, Failed> {
         let engine = apk::extract(&carrier, apk::LIBRARY_IN_APK, &gathering)?;
-        let version = engine::version_of(&engine).filter(|v| store::is_valid_version(v)).ok_or_else(|| {
-            Failed::Io {
-                path: engine.display().to_string(),
-                why: "the engine carries no version Cordial can read, so it cannot be kept under one".into(),
-            }
+        let version = engine::version_of(&engine).filter(|v| store::is_valid_version(v)).ok_or_else(|| Failed::Io {
+            path: engine.display().to_string(),
+            why: "the engine carries no version Cordial can read, so it cannot be kept under one".into(),
         })?;
         if cancel.stopped() {
             return Err(Failed::Cancelled);
@@ -302,7 +307,6 @@ pub fn file_into_store(
     let _ = std::fs::remove_dir_all(&gathering);
     result
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -376,11 +380,8 @@ mod tests {
 
         let base = staging.join("candidate-0.apk");
         let engine = engine_bytes("2.730.0.790");
-        std::fs::write(
-            &base,
-            zip_of(&[("assets/x.json", b"{}" as &[u8]), (apk::LIBRARY_IN_APK, engine.as_slice())]),
-        )
-        .unwrap();
+        std::fs::write(&base, zip_of(&[("assets/x.json", b"{}" as &[u8]), (apk::LIBRARY_IN_APK, engine.as_slice())]))
+            .unwrap();
 
         let version = file_into_store(&[(BASE_APK, base.clone())], &root, &filing(), &no_cancel()).expect("filed");
         assert_eq!(version, "2.730.0.790");
@@ -390,10 +391,8 @@ mod tests {
         assert!(entries[1].complete, "kept with its APK, so it can be chosen");
         assert_eq!(std::fs::read(in_use.join(engine::LIBRARY)).unwrap(), b"the build in use");
         assert!(!base.exists(), "moved out of staging rather than copied");
-        let stray = std::fs::read_dir(&root)
-            .unwrap()
-            .flatten()
-            .any(|e| e.file_name().to_string_lossy().starts_with(".filing"));
+        let stray =
+            std::fs::read_dir(&root).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(".filing"));
         assert!(!stray, "the gathering directory is not left behind");
     }
 
@@ -420,7 +419,7 @@ mod tests {
         let root = dir.join("builds");
         let first = stage(&root, "a.apk", &engine_bytes("2.730.0.790"), b"{}");
         file_into_store(&[(BASE_APK, first)], &root, &filing(), &no_cancel()).unwrap();
-        let before = store::list_in(&root)[0].content_hash.clone();
+        let before = store::list_in(&root)[0].content_hash;
 
         let other = stage(&root, "b.apk", &engine_with("2.730.0.790", b"tampered"), b"{}");
         let refused = file_into_store(&[(BASE_APK, other)], &root, &filing(), &no_cancel()).unwrap_err();
@@ -484,8 +483,7 @@ mod tests {
         std::fs::write(&base, zip_of(&[("assets/content/fonts/x.json", b"{}")])).unwrap();
         std::fs::write(&split, zip_of(&[(apk::LIBRARY_IN_APK, &engine_bytes("2.734.0.917"))])).unwrap();
 
-        let version =
-            file_into_store(&[(BASE_APK, base), (SPLIT_APK, split)], &root, &filing(), &no_cancel()).unwrap();
+        let version = file_into_store(&[(BASE_APK, base), (SPLIT_APK, split)], &root, &filing(), &no_cancel()).unwrap();
         assert_eq!(version, "2.734.0.917");
         let entry = root.join("2.734.0.917");
         assert!(entry.join(BASE_APK).is_file());

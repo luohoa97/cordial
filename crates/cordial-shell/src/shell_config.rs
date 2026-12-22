@@ -27,11 +27,12 @@ pub use cordial_shell::title_bar::TitleBar;
 /// relies on for the canvas background; it must never mean *write* that
 /// setting. Cordial has no business changing the desktop's theme to satisfy
 /// its own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum AppearanceScheme {
     Light,
     Dark,
+    #[default]
     System,
 }
 
@@ -66,12 +67,6 @@ impl AppearanceScheme {
             AppearanceScheme::System => system_scheme(cordial_shell::portal_colour_scheme()),
         };
         libadwaita::StyleManager::default().set_color_scheme(scheme);
-    }
-}
-
-impl Default for AppearanceScheme {
-    fn default() -> Self {
-        AppearanceScheme::System
     }
 }
 
@@ -120,7 +115,7 @@ fn system_scheme(portal: Option<u32>) -> libadwaita::ColorScheme {
 /// real transition whatever this is set to; answering a platform question
 /// honestly is not a setting. On [`ThrottleWhen::Off`] the engine still knows
 /// it is unfocused and Cordial simply carries on driving it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ThrottleWhen {
     /// Throttle only when the window is not visible — minimised, on another
@@ -134,6 +129,7 @@ pub enum ThrottleWhen {
     /// is the question actually being asked and Wayland answers it directly —
     /// `xdg_toplevel`'s `suspended` state, which reaches this process as
     /// `GdkToplevelState::SUSPENDED`.
+    #[default]
     Visible,
     /// Throttle whenever the window loses focus. The most saving, and wrong for
     /// anyone who watches Cordial while working in another window.
@@ -141,12 +137,6 @@ pub enum ThrottleWhen {
     /// Never throttle. Full rate in the background, which is what a recording
     /// or a long download inside the client wants.
     Off,
-}
-
-impl Default for ThrottleWhen {
-    fn default() -> Self {
-        ThrottleWhen::Visible
-    }
 }
 
 impl ThrottleWhen {
@@ -217,7 +207,7 @@ impl ThrottleWhen {
 /// accessibility tree, and reading it any other way is out of scope under
 /// ADR-001. The lock is Cordial's own, and Roblox takes it for exactly the
 /// three camera cases that want raw movement.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum PointerAcceleration {
     /// The desktop's setting moves the cursor, and camera movement is raw.
@@ -226,13 +216,8 @@ pub enum PointerAcceleration {
     /// 2026-09-30: players found accelerated camera movement better in
     /// shooters, and raw movement is still one choice away. A profile whose
     /// saved config already names "unlocked" keeps it.
+    #[default]
     Always,
-}
-
-impl Default for PointerAcceleration {
-    fn default() -> Self {
-        PointerAcceleration::Always
-    }
 }
 
 impl PointerAcceleration {
@@ -293,7 +278,7 @@ impl PointerAcceleration {
 /// unreachable for everybody, which is the kind of silent contradiction
 /// AGENTS.md asks to be argued in an ADR rather than introduced in a widget.
 /// Choosing Automatic still lands on FIFO when no plugin says otherwise.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum PresentMode {
     /// One image per refresh: no tearing, no wasted frames, and the latency of
@@ -301,17 +286,12 @@ pub enum PresentMode {
     Fifo,
     /// No queue, no tearing, where the driver advertises it. The default:
     /// responsive, and it costs power.
+    #[default]
     Mailbox,
     /// Uncapped, unsynchronised, tears. The lowest latency there is.
     Immediate,
     /// No opinion, so a plugin may have one. Falls back to FIFO.
     Automatic,
-}
-
-impl Default for PresentMode {
-    fn default() -> Self {
-        PresentMode::Mailbox
-    }
 }
 
 impl PresentMode {
@@ -455,9 +435,7 @@ impl GraphicsOptimization {
     /// outvoting every plugin while the row says the default.
     pub fn device_profile_env(self) -> Option<&'static str> {
         match self {
-            GraphicsOptimization::Balanced
-            | GraphicsOptimization::MoreCores
-            | GraphicsOptimization::FewerCores => None,
+            GraphicsOptimization::Balanced | GraphicsOptimization::MoreCores | GraphicsOptimization::FewerCores => None,
             GraphicsOptimization::RobloxApp => Some("roblox-app"),
             GraphicsOptimization::MobileTier => Some("android-tablet"),
         }
@@ -467,9 +445,7 @@ impl GraphicsOptimization {
     /// client's own default. Same reasoning as [`Self::device_profile_env`].
     pub fn performance_env(self) -> Option<&'static str> {
         match self {
-            GraphicsOptimization::Balanced
-            | GraphicsOptimization::RobloxApp
-            | GraphicsOptimization::MobileTier => None,
+            GraphicsOptimization::Balanced | GraphicsOptimization::RobloxApp | GraphicsOptimization::MobileTier => None,
             GraphicsOptimization::MoreCores => Some("throughput"),
             GraphicsOptimization::FewerCores => Some("latency"),
         }
@@ -884,10 +860,7 @@ pub fn with_override(config: &ShellConfig, key: &str, raw: &str) -> Result<Shell
         return Err("the profile is chosen with --profile NAME, not --set".into());
     }
     if !doc.contains_key(key) {
-        return Err(format!(
-            "{key:?} is not a setting; the settings are {}",
-            setting_keys().join(", ")
-        ));
+        return Err(format!("{key:?} is not a setting; the settings are {}", setting_keys().join(", ")));
     }
     let candidates = [serde_json::from_str::<Value>(raw).ok(), Some(Value::String(raw.to_string()))];
     let mut last = String::new();
@@ -1087,11 +1060,7 @@ mod tests {
         // reverse and a setting that only saves the value it already had would
         // pass a one-way test.
         let p = scratch("performance.json");
-        save(
-            &p,
-            &ShellConfig { gamemode: false, mangohud: true, vkbasalt: true, ..Default::default() },
-        )
-        .unwrap();
+        save(&p, &ShellConfig { gamemode: false, mangohud: true, vkbasalt: true, ..Default::default() }).unwrap();
         let back = load(&p);
         assert!(!back.gamemode);
         assert!(back.mangohud);
@@ -1207,12 +1176,7 @@ mod tests {
     /// notices when somebody inserts an entry in the middle of it.
     #[test]
     fn present_mode_survives_the_combo_row_round_trip() {
-        for mode in [
-            PresentMode::Fifo,
-            PresentMode::Mailbox,
-            PresentMode::Immediate,
-            PresentMode::Automatic,
-        ] {
+        for mode in [PresentMode::Fifo, PresentMode::Mailbox, PresentMode::Immediate, PresentMode::Automatic] {
             assert_eq!(PresentMode::from_index(mode.index()), mode);
         }
     }
@@ -1231,7 +1195,11 @@ mod tests {
     /// wrote, must load and have it ignored rather than fail to parse.
     #[test]
     fn a_config_that_still_has_the_removed_frame_rate_limit_key_loads() {
-        for old in [r#"{"frame_rate_limit":"cap240"}"#, r#"{"frame_rate_limit":"unlimited"}"#, r#"{"frame_rate_limit":"display"}"#] {
+        for old in [
+            r#"{"frame_rate_limit":"cap240"}"#,
+            r#"{"frame_rate_limit":"unlimited"}"#,
+            r#"{"frame_rate_limit":"display"}"#,
+        ] {
             serde_json::from_str::<ShellConfig>(old).unwrap_or_else(|e| panic!("{old}: {e}"));
         }
     }
@@ -1276,7 +1244,8 @@ mod tests {
         while filler.write_all(&[0u8; 4096]).is_ok() {}
         drop(filler);
 
-        let bigger = ShellConfig { profile: "mine".into(), unpacked_plugins: vec!["x".repeat(16 * 1024)], ..Default::default() };
+        let bigger =
+            ShellConfig { profile: "mine".into(), unpacked_plugins: vec!["x".repeat(16 * 1024)], ..Default::default() };
         assert!(save(&p, &bigger).is_err(), "the disk is full, so the save has to fail");
         let after = load_file(&p);
         assert_eq!(after.profile, "mine", "the settings that were on disk are gone");

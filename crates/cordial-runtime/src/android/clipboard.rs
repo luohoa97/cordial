@@ -157,8 +157,8 @@ impl std::fmt::Debug for Extracted {
 /// the shape AGENTS.md is about: the caller proceeds on an answer that is not
 /// true. The error names the members that *were* present, never their values.
 pub fn text_from_payload(json: &str) -> Result<Extracted, String> {
-    let value: serde_json::Value = serde_json::from_str(json)
-        .map_err(|e| format!("the payload is not JSON ({} bytes): {e}", json.len()))?;
+    let value: serde_json::Value =
+        serde_json::from_str(json).map_err(|e| format!("the payload is not JSON ({} bytes): {e}", json.len()))?;
 
     // A bare string is not what the bus is documented to carry, but it costs
     // nothing to accept and refusing it would be a failure with no cause
@@ -183,16 +183,10 @@ pub fn text_from_payload(json: &str) -> Result<Extracted, String> {
     // than from another guess.
     let mut strings = object.iter().filter(|(_, v)| v.is_string());
     if let (Some((key, v)), None) = (strings.next(), strings.next()) {
-        return Ok(Extracted {
-            key: key.clone(),
-            text: v.as_str().unwrap_or_default().to_string(),
-        });
+        return Ok(Extracted { key: key.clone(), text: v.as_str().unwrap_or_default().to_string() });
     }
 
-    Err(format!(
-        "no member of the payload looks like the text; it has {}",
-        member_names(object)
-    ))
+    Err(format!("no member of the payload looks like the text; it has {}", member_names(object)))
 }
 
 fn kind_of(v: &serde_json::Value) -> &'static str {
@@ -211,11 +205,7 @@ fn member_names(object: &serde_json::Map<String, serde_json::Value>) -> String {
     if object.is_empty() {
         return "no members".into();
     }
-    object
-        .iter()
-        .map(|(k, v)| format!("{k} ({})", kind_of(v)))
-        .collect::<Vec<_>>()
-        .join(", ")
+    object.iter().map(|(k, v)| format!("{k} ({})", kind_of(v))).collect::<Vec<_>>().join(", ")
 }
 
 // -------------------------------------------------------------- engine -> host
@@ -342,10 +332,7 @@ fn host_text(timeout: std::time::Duration) -> Result<String, String> {
     let deadline = std::time::Instant::now() + timeout;
     while answer.borrow().is_none() {
         if std::time::Instant::now() >= deadline {
-            return Err(format!(
-                "the host clipboard did not answer within {} ms",
-                timeout.as_millis()
-            ));
+            return Err(format!("the host clipboard did not answer within {} ms", timeout.as_millis()));
         }
         // Non-blocking, then a short sleep, rather than `iteration(true)`: a
         // blocking iteration here would sit in the main loop for as long as the
@@ -378,10 +365,7 @@ pub fn paste_into_engine(handle: i64) -> Result<usize, String> {
     }
     let text = host_text(std::time::Duration::from_millis(400))?;
     if text.len() > MAX_BYTES {
-        return Err(format!(
-            "the host clipboard holds {} bytes and the limit is {MAX_BYTES}",
-            text.len()
-        ));
+        return Err(format!("the host clipboard holds {} bytes and the limit is {MAX_BYTES}", text.len()));
     }
     let Some(which) = linker::game_activity::focused_textbox() else {
         tracing::trace!(target: "clipboard", "host -> engine: {} bytes, but no box has focus", text.len());
@@ -392,12 +376,8 @@ pub fn paste_into_engine(handle: i64) -> Result<usize, String> {
     // would otherwise paste nothing at all with no explanation. Flattening is
     // what a single-line Android field does with pasted newlines, and Roblox's
     // login and chat boxes are single-line.
-    let flattened: String = text
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    let Some((contents, caret)) = super::input::edit_text_buffer(super::input::Edit::Insert(&flattened))
-    else {
+    let flattened: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let Some((contents, caret)) = super::input::edit_text_buffer(super::input::Edit::Insert(&flattened)) else {
         return Err("the field refused the insert".into());
     };
     let _ = linker::game_activity::text_input(handle, &contents, caret, caret);
@@ -525,9 +505,7 @@ pub fn arm() {
             return;
         }
     };
-    let Some(subscribe) =
-        lib.symbol("Java_com_roblox_universalapp_messagebus_MessageBus_doSubscribeRaw")
-    else {
+    let Some(subscribe) = lib.symbol("Java_com_roblox_universalapp_messagebus_MessageBus_doSubscribeRaw") else {
         tracing::warn!(
             target: "clipboard",
             "doSubscribeRaw is not exported; copying out of Roblox will do nothing"
@@ -554,13 +532,7 @@ pub fn arm() {
     // SAFETY: `subscribe` resolved under its own name, so it is the native this
     // signature describes; every buffer outlives the call.
     let rc = unsafe {
-        cordial_messagebus_subscribe(
-            subscribe,
-            id.as_ptr(),
-            sink,
-            err.as_mut_ptr() as *mut c_char,
-            err.len(),
-        )
+        cordial_messagebus_subscribe(subscribe, id.as_ptr(), sink, err.as_mut_ptr() as *mut c_char, err.len())
     };
     if rc != 0 {
         tracing::warn!(target: "clipboard", "doSubscribeRaw failed: {}", take_err(err));
@@ -574,7 +546,9 @@ pub fn arm() {
         let _ = IS_CONNECTED_NATIVE.set(f as usize);
     }
     match connected() {
-        Some(true) => tracing::debug!(target: "clipboard", "subscribed to {SET_CLIPBOARD_TEXT}; the bus says it is live"),
+        Some(true) => {
+            tracing::debug!(target: "clipboard", "subscribed to {SET_CLIPBOARD_TEXT}; the bus says it is live")
+        }
         Some(false) => tracing::warn!(
             target: "clipboard",
             "subscribed to {SET_CLIPBOARD_TEXT}, but the bus says the connection is not live"
@@ -598,13 +572,7 @@ pub fn connected() -> Option<bool> {
     let mut err = vec![0u8; 256];
     // SAFETY: the native resolved under its own name; the buffers outlive the call.
     let rc = unsafe {
-        cordial_messagebus_is_connected(
-            f,
-            ptr,
-            &mut out as *mut c_int,
-            err.as_mut_ptr() as *mut c_char,
-            err.len(),
-        )
+        cordial_messagebus_is_connected(f, ptr, &mut out as *mut c_int, err.as_mut_ptr() as *mut c_char, err.len())
     };
     (rc == 0).then_some(out != 0)
 }
@@ -724,11 +692,7 @@ mod tests {
         let clipboard = host_clipboard().expect("a display");
         set_host_text("round-trip-probe").expect("set_text");
         let read = host_text(std::time::Duration::from_secs(2));
-        println!(
-            "is_local={} read={:?}",
-            clipboard.is_local(),
-            read.as_ref().map(|s| s.len())
-        );
+        println!("is_local={} read={:?}", clipboard.is_local(), read.as_ref().map(|s| s.len()));
         assert_eq!(read.expect("the clipboard to answer"), "round-trip-probe");
 
         // The rest of the chain, from where the engine's callback hands over.
@@ -740,10 +704,7 @@ mod tests {
         let payload = CString::new(r#"{"content":"published-probe"}"#).unwrap();
         on_payload(payload.as_ptr());
         pump_pending();
-        assert_eq!(
-            host_text(std::time::Duration::from_secs(2)).expect("the clipboard to answer"),
-            "published-probe"
-        );
+        assert_eq!(host_text(std::time::Duration::from_secs(2)).expect("the clipboard to answer"), "published-probe");
 
         // `is_local` above is the whole limitation of an in-process check, so
         // `CORDIAL_CLIPBOARD_LIVE_HOLD=<secs>` keeps the window and the
@@ -763,8 +724,7 @@ mod tests {
 
     #[test]
     fn member_names_never_carry_values() {
-        let v: serde_json::Value =
-            serde_json::from_str(r#"{"a":"hunter2","b":"s3cret"}"#).unwrap();
+        let v: serde_json::Value = serde_json::from_str(r#"{"a":"hunter2","b":"s3cret"}"#).unwrap();
         let names = member_names(v.as_object().unwrap());
         assert!(!names.contains("hunter2"), "{names}");
         assert!(!names.contains("s3cret"), "{names}");

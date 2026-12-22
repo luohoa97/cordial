@@ -60,9 +60,8 @@ const SESSION_MARKER: &str = "    (a line about the saved session was left out)"
 
 /// Names that are words rather than accounts. A user called `user` would be
 /// replaced everywhere the word occurs, and these would mangle ordinary lines.
-const NOT_A_NAME: &[&str] = &[
-    "roblox", "default", "guest", "user", "player", "true", "false", "null", "none", "unknown", "nil", "cordial",
-];
+const NOT_A_NAME: &[&str] =
+    &["roblox", "default", "guest", "user", "player", "true", "false", "null", "none", "unknown", "nil", "cordial"];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
@@ -267,9 +266,7 @@ fn strip_warning_tokens(line: &str) -> String {
         out.push_str(&rest[..p]);
         out.push_str("<redacted>");
         let tail = &rest[p..];
-        let end = tail
-            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ';' | ','))
-            .unwrap_or(tail.len());
+        let end = tail.find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ';' | ',')).unwrap_or(tail.len());
         rest = &tail[end..];
     }
     out.push_str(rest);
@@ -528,7 +525,7 @@ pub fn newest_engine_logs(dir: &Path) -> Vec<PathBuf> {
     if any_last {
         all.retain(|(_, _, last)| *last);
     }
-    all.sort_by(|a, b| b.0.cmp(&a.0));
+    all.sort_by_key(|l| std::cmp::Reverse(l.0));
     all.into_iter().take(ENGINE_LOGS).map(|(_, p, _)| p).collect()
 }
 
@@ -674,10 +671,7 @@ pub fn entries(inputs: &Inputs) -> Vec<Entry> {
     add("coredump.txt", redactor.redact(&inputs.coredump));
     listed.push(("coredump.txt", "whether a core dump exists, and the command to read it; no core file is included"));
 
-    let mut readme = format!(
-        "Cordial log archive, made by {}.\n\nFiles:\n",
-        crate::version::full()
-    );
+    let mut readme = format!("Cordial log archive, made by {}.\n\nFiles:\n", crate::version::full());
     for (name, what) in &listed {
         readme.push_str(&format!("  {name}  {what}\n"));
     }
@@ -711,8 +705,7 @@ pub fn entries(inputs: &Inputs) -> Vec<Entry> {
 /// The archive as `.zip` bytes.
 pub fn zip_bytes(entries: &[Entry]) -> Result<Vec<u8>, String> {
     let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    let options =
-        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     for entry in entries {
         writer.start_file(entry.name.as_str(), options).map_err(|e| e.to_string())?;
         writer.write_all(&entry.data).map_err(|e| e.to_string())?;
@@ -728,7 +721,9 @@ pub fn coredump_text(listing: Result<String, String>) -> String {
                        A core file holds the client's memory, session included, so this archive never \
                        carries one. Keep it, and say so in the issue; a maintainer will say how to share it.\n";
     match listing {
-        Err(why) => format!("Cordial could not check for a core dump: {why}.\nIf the client crashed, run this on the host:\n{HOW}"),
+        Err(why) => format!(
+            "Cordial could not check for a core dump: {why}.\nIf the client crashed, run this on the host:\n{HOW}"
+        ),
         Ok(text) => {
             let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
             match lines.last() {

@@ -209,11 +209,8 @@ fn log(outputs: &[Output]) {
 /// this task was scoped to edit.)
 pub fn watch(window: &impl IsA<gtk::Window>, on_change: impl Fn(&[Output]) + 'static) {
     let window = window.as_ref().clone();
-    let state = Rc::new(State {
-        window: window.clone(),
-        last: Rc::new(Cell::new(None)),
-        on_change: Rc::new(on_change),
-    });
+    let state =
+        Rc::new(State { window: window.clone(), last: Rc::new(Cell::new(None)), on_change: Rc::new(on_change) });
 
     // Fires once up front, on whatever the window already knows -- usually
     // "no surface yet", reported as an empty list rather than skipped. The

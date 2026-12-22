@@ -57,13 +57,16 @@ export function isTriageComment(rawBody: string | undefined | null): boolean {
   const words = wordCount(body);
 
   // "duplicate of #123" / "dup of #456" — a link, not a diagnosis.
-  const looksLikeDuplicateReference = /\bdup(?:e|licate)?\b/i.test(body) && /#\d+/.test(body);
+  const looksLikeDuplicateReference = /\bdup(?:e|licate)?\b/i.test(body) &&
+    /#\d+/.test(body);
   if (looksLikeDuplicateReference && words < 20) {
     return true;
   }
 
   // "please fill out the issue template" — a process nudge, not an answer.
-  const looksLikeTemplateRequest = /please\s+(fill|use|complete|follow)\b/i.test(body) && /\btemplate\b/i.test(body);
+  const looksLikeTemplateRequest =
+    /please\s+(fill|use|complete|follow)\b/i.test(body) &&
+    /\btemplate\b/i.test(body);
   if (looksLikeTemplateRequest && words < 40) {
     return true;
   }
@@ -71,7 +74,8 @@ export function isTriageComment(rawBody: string | undefined | null): boolean {
   // "please share your logs" — still gathering information, not resolving.
   const looksLikeInfoRequest =
     /please\s+(provide|share|post|attach|upload|paste)\b/i.test(body) &&
-    /\b(log|logs|screenshot|screenshots|steps|info|information|trace|output)\b/i.test(body);
+    /\b(log|logs|screenshot|screenshots|steps|info|information|trace|output)\b/i
+      .test(body);
   if (looksLikeInfoRequest && words < 30) {
     return true;
   }

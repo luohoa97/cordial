@@ -233,7 +233,6 @@ struct WlInterface {
 // SAFETY: as `WlMessage` below.
 unsafe impl Sync for WlInterface {}
 
-
 // ------------------------------------------------- hand-written wire layout
 //
 // `struct wl_message`/the null `types` array, from `wayland-util.h`. Needed
@@ -266,11 +265,7 @@ static NO_TYPES: NullTypes = NullTypes([std::ptr::null(); 8]);
 
 static TEXT_INPUT_MANAGER_METHODS: [WlMessage; 2] = [
     WlMessage { name: c"destroy".as_ptr(), signature: c"".as_ptr(), types: NO_TYPES.0.as_ptr() },
-    WlMessage {
-        name: c"get_text_input".as_ptr(),
-        signature: c"no".as_ptr(),
-        types: NO_TYPES.0.as_ptr(),
-    },
+    WlMessage { name: c"get_text_input".as_ptr(), signature: c"no".as_ptr(), types: NO_TYPES.0.as_ptr() },
 ];
 static TEXT_INPUT_MANAGER_INTERFACE: WlInterface = WlInterface {
     name: c"zwp_text_input_manager_v3".as_ptr(),
@@ -298,26 +293,10 @@ static TEXT_INPUT_METHODS: [WlMessage; 11] = [
     WlMessage { name: c"destroy".as_ptr(), signature: c"".as_ptr(), types: NO_TYPES.0.as_ptr() },
     WlMessage { name: c"enable".as_ptr(), signature: c"".as_ptr(), types: NO_TYPES.0.as_ptr() },
     WlMessage { name: c"disable".as_ptr(), signature: c"".as_ptr(), types: NO_TYPES.0.as_ptr() },
-    WlMessage {
-        name: c"set_surrounding_text".as_ptr(),
-        signature: c"sii".as_ptr(),
-        types: NO_TYPES.0.as_ptr(),
-    },
-    WlMessage {
-        name: c"set_text_change_cause".as_ptr(),
-        signature: c"u".as_ptr(),
-        types: NO_TYPES.0.as_ptr(),
-    },
-    WlMessage {
-        name: c"set_content_type".as_ptr(),
-        signature: c"uu".as_ptr(),
-        types: NO_TYPES.0.as_ptr(),
-    },
-    WlMessage {
-        name: c"set_cursor_rectangle".as_ptr(),
-        signature: c"iiii".as_ptr(),
-        types: NO_TYPES.0.as_ptr(),
-    },
+    WlMessage { name: c"set_surrounding_text".as_ptr(), signature: c"sii".as_ptr(), types: NO_TYPES.0.as_ptr() },
+    WlMessage { name: c"set_text_change_cause".as_ptr(), signature: c"u".as_ptr(), types: NO_TYPES.0.as_ptr() },
+    WlMessage { name: c"set_content_type".as_ptr(), signature: c"uu".as_ptr(), types: NO_TYPES.0.as_ptr() },
+    WlMessage { name: c"set_cursor_rectangle".as_ptr(), signature: c"iiii".as_ptr(), types: NO_TYPES.0.as_ptr() },
     WlMessage { name: c"commit".as_ptr(), signature: c"".as_ptr(), types: NO_TYPES.0.as_ptr() },
     // Version 2's three additions. None of them is sent by this file, and
     // `set_available_actions` in particular must not be sent casually — an
@@ -327,32 +306,16 @@ static TEXT_INPUT_METHODS: [WlMessage; 11] = [
     // spirit as the event table below: a table that describes a different
     // protocol version from the one on the wire is the bug this whole section
     // is about.
-    WlMessage {
-        name: c"set_available_actions".as_ptr(),
-        signature: c"2a".as_ptr(),
-        types: NO_TYPES.0.as_ptr(),
-    },
+    WlMessage { name: c"set_available_actions".as_ptr(), signature: c"2a".as_ptr(), types: NO_TYPES.0.as_ptr() },
     WlMessage { name: c"show_input_panel".as_ptr(), signature: c"2".as_ptr(), types: NO_TYPES.0.as_ptr() },
     WlMessage { name: c"hide_input_panel".as_ptr(), signature: c"2".as_ptr(), types: NO_TYPES.0.as_ptr() },
 ];
 static TEXT_INPUT_EVENTS: [WlMessage; 9] = [
     WlMessage { name: c"enter".as_ptr(), signature: c"o".as_ptr(), types: NO_TYPES.0.as_ptr() },
     WlMessage { name: c"leave".as_ptr(), signature: c"o".as_ptr(), types: NO_TYPES.0.as_ptr() },
-    WlMessage {
-        name: c"preedit_string".as_ptr(),
-        signature: c"?sii".as_ptr(),
-        types: NO_TYPES.0.as_ptr(),
-    },
-    WlMessage {
-        name: c"commit_string".as_ptr(),
-        signature: c"?s".as_ptr(),
-        types: NO_TYPES.0.as_ptr(),
-    },
-    WlMessage {
-        name: c"delete_surrounding_text".as_ptr(),
-        signature: c"uu".as_ptr(),
-        types: NO_TYPES.0.as_ptr(),
-    },
+    WlMessage { name: c"preedit_string".as_ptr(), signature: c"?sii".as_ptr(), types: NO_TYPES.0.as_ptr() },
+    WlMessage { name: c"commit_string".as_ptr(), signature: c"?s".as_ptr(), types: NO_TYPES.0.as_ptr() },
+    WlMessage { name: c"delete_surrounding_text".as_ptr(), signature: c"uu".as_ptr(), types: NO_TYPES.0.as_ptr() },
     WlMessage { name: c"done".as_ptr(), signature: c"u".as_ptr(), types: NO_TYPES.0.as_ptr() },
     // Version 2, and where the recorded `has no event 8` came from. The
     // leading `2` in each
@@ -381,7 +344,6 @@ const TEXT_INPUT_SET_CONTENT_TYPE: u32 = 5;
 const TEXT_INPUT_SET_CURSOR_RECTANGLE: u32 = 6;
 const TEXT_INPUT_COMMIT: u32 = 7;
 
-
 // ------------------------------------------- zwp_pointer_constraints_v1
 //
 // The locked pointer, which is what a first-person camera and a
@@ -398,16 +360,8 @@ const TEXT_INPUT_COMMIT: u32 = 7;
 
 static POINTER_CONSTRAINTS_METHODS: [WlMessage; 3] = [
     WlMessage { name: c"destroy".as_ptr(), signature: c"".as_ptr(), types: NO_TYPES.0.as_ptr() },
-    WlMessage {
-        name: c"lock_pointer".as_ptr(),
-        signature: c"noo?ou".as_ptr(),
-        types: NO_TYPES.0.as_ptr(),
-    },
-    WlMessage {
-        name: c"confine_pointer".as_ptr(),
-        signature: c"noo?ou".as_ptr(),
-        types: NO_TYPES.0.as_ptr(),
-    },
+    WlMessage { name: c"lock_pointer".as_ptr(), signature: c"noo?ou".as_ptr(), types: NO_TYPES.0.as_ptr() },
+    WlMessage { name: c"confine_pointer".as_ptr(), signature: c"noo?ou".as_ptr(), types: NO_TYPES.0.as_ptr() },
 ];
 static POINTER_CONSTRAINTS_INTERFACE: WlInterface = WlInterface {
     name: c"zwp_pointer_constraints_v1".as_ptr(),
@@ -424,16 +378,8 @@ const POINTER_CONSTRAINTS_LOCK_POINTER: u32 = 1;
 
 static LOCKED_POINTER_METHODS: [WlMessage; 3] = [
     WlMessage { name: c"destroy".as_ptr(), signature: c"".as_ptr(), types: NO_TYPES.0.as_ptr() },
-    WlMessage {
-        name: c"set_cursor_position_hint".as_ptr(),
-        signature: c"ff".as_ptr(),
-        types: NO_TYPES.0.as_ptr(),
-    },
-    WlMessage {
-        name: c"set_region".as_ptr(),
-        signature: c"?o".as_ptr(),
-        types: NO_TYPES.0.as_ptr(),
-    },
+    WlMessage { name: c"set_cursor_position_hint".as_ptr(), signature: c"ff".as_ptr(), types: NO_TYPES.0.as_ptr() },
+    WlMessage { name: c"set_region".as_ptr(), signature: c"?o".as_ptr(), types: NO_TYPES.0.as_ptr() },
 ];
 static LOCKED_POINTER_EVENTS: [WlMessage; 2] = [
     WlMessage { name: c"locked".as_ptr(), signature: c"".as_ptr(), types: NO_TYPES.0.as_ptr() },
@@ -475,11 +421,7 @@ const WL_MARSHAL_FLAG_DESTROY: u32 = 1;
 
 static RELATIVE_POINTER_MANAGER_METHODS: [WlMessage; 2] = [
     WlMessage { name: c"destroy".as_ptr(), signature: c"".as_ptr(), types: NO_TYPES.0.as_ptr() },
-    WlMessage {
-        name: c"get_relative_pointer".as_ptr(),
-        signature: c"no".as_ptr(),
-        types: NO_TYPES.0.as_ptr(),
-    },
+    WlMessage { name: c"get_relative_pointer".as_ptr(), signature: c"no".as_ptr(), types: NO_TYPES.0.as_ptr() },
 ];
 static RELATIVE_POINTER_MANAGER_INTERFACE: WlInterface = WlInterface {
     name: c"zwp_relative_pointer_manager_v1".as_ptr(),
@@ -494,11 +436,8 @@ const RELATIVE_POINTER_MANAGER_GET_RELATIVE_POINTER: u32 = 1;
 
 static RELATIVE_POINTER_METHODS: [WlMessage; 1] =
     [WlMessage { name: c"destroy".as_ptr(), signature: c"".as_ptr(), types: NO_TYPES.0.as_ptr() }];
-static RELATIVE_POINTER_EVENTS: [WlMessage; 1] = [WlMessage {
-    name: c"relative_motion".as_ptr(),
-    signature: c"uuffff".as_ptr(),
-    types: NO_TYPES.0.as_ptr(),
-}];
+static RELATIVE_POINTER_EVENTS: [WlMessage; 1] =
+    [WlMessage { name: c"relative_motion".as_ptr(), signature: c"uuffff".as_ptr(), types: NO_TYPES.0.as_ptr() }];
 static RELATIVE_POINTER_INTERFACE: WlInterface = WlInterface {
     name: c"zwp_relative_pointer_v1".as_ptr(),
     version: 1,
@@ -680,14 +619,7 @@ static SEAT_LISTENER: SeatListener = SeatListener { capabilities: seat_capabilit
 /// that message's signature actually needs. This is the same function
 /// `wayland-scanner`'s generated inline wrappers call; there is no separate
 /// "send a request" primitive underneath it.
-type ProxyMarshalFlags = unsafe extern "C" fn(
-    *mut c_void,
-    u32,
-    *const WlInterface,
-    u32,
-    u32,
-    ...
-) -> *mut c_void;
+type ProxyMarshalFlags = unsafe extern "C" fn(*mut c_void, u32, *const WlInterface, u32, u32, ...) -> *mut c_void;
 
 struct WlClient {
     get_fd: unsafe extern "C" fn(*mut c_void) -> c_int,
@@ -715,8 +647,7 @@ struct WlClient {
     /// process die with only GDK's `Error %d ... dispatching to Wayland
     /// display` to go on, which names neither the object nor the reason.
     get_error: unsafe extern "C" fn(*mut c_void) -> c_int,
-    get_protocol_error:
-        unsafe extern "C" fn(*mut c_void, *mut *const WlInterface, *mut u32) -> u32,
+    get_protocol_error: unsafe extern "C" fn(*mut c_void, *mut *const WlInterface, *mut u32) -> u32,
 
     registry_interface: *const WlInterface,
     compositor_interface: *const WlInterface,
@@ -1252,8 +1183,7 @@ pub struct WaylandWindow {
     /// Whether the compositor has `wp_presentation`, so GDK's frame timings can
     /// say a frame reached the screen.
     presentation_reported: bool,
-    text_overlay_cache:
-        Mutex<Option<(u32, u64, String, i32, cordial_linker_sys::game_activity::RawTextBoxInfo)>>,
+    text_overlay_cache: Mutex<Option<(u32, u64, String, i32, cordial_linker_sys::game_activity::RawTextBoxInfo)>>,
     /// What `nativeGetTextBoxInfo` last said, for the focus generation it said
     /// it about. See [`WaylandWindow::polled_textbox_info`] — this exists so
     /// the ticks between polls keep drawing the editor where the last poll put
@@ -1274,8 +1204,7 @@ pub struct WaylandWindow {
 /// editor sits correctly on the box from a polled answer. A test that read the
 /// spec would conclude the editor was nowhere, which is what happened on
 /// 2026-08-25 before this existed.
-pub(crate) static LAST_EDITOR_RECT: Mutex<Option<(f32, f32, f32, f32, &'static str)>> =
-    Mutex::new(None);
+pub(crate) static LAST_EDITOR_RECT: Mutex<Option<(f32, f32, f32, f32, &'static str)>> = Mutex::new(None);
 
 /// Which source put the editor where it is.
 ///
@@ -1557,11 +1486,9 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
     host.present();
     host.wait_until_mapped(std::time::Duration::from_secs(5))?;
 
-    let display = host.wl_display().ok_or_else(|| {
-        "GTK's display is not a Wayland display (GDK_BACKEND?)".to_string()
-    })?;
-    let parent_surface =
-        host.wl_surface().ok_or_else(|| "GTK's window has no wl_surface".to_string())?;
+    let display =
+        host.wl_display().ok_or_else(|| "GTK's display is not a Wayland display (GDK_BACKEND?)".to_string())?;
+    let parent_surface = host.wl_surface().ok_or_else(|| "GTK's window has no wl_surface".to_string())?;
     // This must be GDK's pointer, not another `wl_seat.get_pointer` object.
     // GDK owns the desktop cursor visible over this GTK window; a constraint
     // on Cordial's separate event pointer can be acknowledged as locked while
@@ -1581,8 +1508,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
              desktop cursor free"
         );
     }
-    let (cx, cy, cw, ch) =
-        host.content_rect().ok_or_else(|| "GTK's window has no content allocation".to_string())?;
+    let (cx, cy, cw, ch) = host.content_rect().ok_or_else(|| "GTK's window has no content allocation".to_string())?;
 
     // ---- registry: walk every global, remembering the ones this backend
     // needs, then roundtrip so the walk is known to be complete before
@@ -1685,13 +1611,8 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
     if compositor.is_null() {
         return Err("binding wl_compositor failed".into());
     }
-    let subcompositor = bind(
-        subcompositor_name,
-        1,
-        subcompositor_ver,
-        unsafe { &*wl.subcompositor_interface },
-        "wl_subcompositor",
-    );
+    let subcompositor =
+        bind(subcompositor_name, 1, subcompositor_ver, unsafe { &*wl.subcompositor_interface }, "wl_subcompositor");
     if subcompositor.is_null() {
         return Err("binding wl_subcompositor failed".into());
     }
@@ -1716,11 +1637,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
     // which is the whole reason headless runs were impossible. The roundtrip is
     // what makes the answer usable here rather than three frames later.
     unsafe {
-        (wl.add_listener)(
-            seat,
-            &SEAT_LISTENER as *const SeatListener as *const c_void,
-            std::ptr::null_mut(),
-        );
+        (wl.add_listener)(seat, &SEAT_LISTENER as *const SeatListener as *const c_void, std::ptr::null_mut());
         if (wl.roundtrip)(display) < 0 {
             return Err("wl_display_roundtrip failed while asking wl_seat for its capabilities".into());
         }
@@ -1854,7 +1771,14 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
             std::ptr::null_mut()
         } else {
             unsafe {
-                (wl.marshal_flags)(watch_seat, WL_SEAT_GET_POINTER, wl.pointer_interface, 5, 0, std::ptr::null_mut::<c_void>())
+                (wl.marshal_flags)(
+                    watch_seat,
+                    WL_SEAT_GET_POINTER,
+                    wl.pointer_interface,
+                    5,
+                    0,
+                    std::ptr::null_mut::<c_void>(),
+                )
             }
         }
     } else {
@@ -1869,9 +1793,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
     // listeners, because `bind_touch` -- which is what a hot-plugged screen
     // goes through -- needs the window to exist and this does not yet.
     let touch = if caps & WL_SEAT_CAPABILITY_TOUCH != 0 && !super::input::no_touch() {
-        unsafe {
-            (wl.marshal_flags)(seat, WL_SEAT_GET_TOUCH, wl.touch_interface, 1, 0, std::ptr::null_mut::<c_void>())
-        }
+        unsafe { (wl.marshal_flags)(seat, WL_SEAT_GET_TOUCH, wl.touch_interface, 1, 0, std::ptr::null_mut::<c_void>()) }
     } else {
         // Worth saying out loud in both directions. A machine with no
         // touchscreen is the ordinary case and this line is how a developer
@@ -2096,7 +2018,11 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
     // Listeners that dereference `current()` can only be installed now.
     unsafe {
         if !pointer.is_null() {
-            (host.wl.add_listener)(pointer, &POINTER_LISTENER as *const PointerListener as *const c_void, std::ptr::null_mut());
+            (host.wl.add_listener)(
+                pointer,
+                &POINTER_LISTENER as *const PointerListener as *const c_void,
+                std::ptr::null_mut(),
+            );
             // The cursor is hidden from `pointer_enter`, not here — see
             // `hide_pointer`. Sending it at setup was wrong twice over: there
             // is no valid serial to send yet, and the request has to be
@@ -2117,10 +2043,18 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
             );
         }
         if !keyboard.is_null() {
-            (host.wl.add_listener)(keyboard, &KEYBOARD_LISTENER as *const KeyboardListener as *const c_void, std::ptr::null_mut());
+            (host.wl.add_listener)(
+                keyboard,
+                &KEYBOARD_LISTENER as *const KeyboardListener as *const c_void,
+                std::ptr::null_mut(),
+            );
         }
         if !touch.is_null() {
-            (host.wl.add_listener)(touch, &TOUCH_LISTENER as *const TouchListener as *const c_void, std::ptr::null_mut());
+            (host.wl.add_listener)(
+                touch,
+                &TOUCH_LISTENER as *const TouchListener as *const c_void,
+                std::ptr::null_mut(),
+            );
             tracing::info!(target: "wayland", "the seat has a touchscreen; wl_touch bound");
         }
         if !host.relative_pointer.is_null() {
@@ -2376,15 +2310,7 @@ impl WaylandWindow {
             // SAFETY: `self.subsurface` is a live proxy for the process's
             // lifetime and `set_position`'s signature is "ii".
             unsafe {
-                (self.wl.marshal_flags)(
-                    self.subsurface,
-                    WL_SUBSURFACE_SET_POSITION,
-                    std::ptr::null(),
-                    1,
-                    0,
-                    x,
-                    y,
-                );
+                (self.wl.marshal_flags)(self.subsurface, WL_SUBSURFACE_SET_POSITION, std::ptr::null(), 1, 0, x, y);
             }
             // Latched on the parent's commit, not ours — see `HostWindow::
             // queue_commit`.
@@ -2418,13 +2344,7 @@ impl WaylandWindow {
             // SAFETY: `self.parent_surface` is GTK's toplevel `wl_surface`,
             // live for the process's lifetime, and `commit` takes no arguments.
             unsafe {
-                (self.wl.marshal_flags)(
-                    self.parent_surface,
-                    WL_SURFACE_COMMIT,
-                    std::ptr::null(),
-                    1,
-                    0,
-                );
+                (self.wl.marshal_flags)(self.parent_surface, WL_SURFACE_COMMIT, std::ptr::null(), 1, 0);
             }
         }
         // `onSurfaceRedrawNeededNative` was tried here, on both halves of this
@@ -2525,11 +2445,7 @@ impl WaylandWindow {
     ) {
         let mut cache = self.text_overlay_cache.lock().unwrap_or_else(|e| e.into_inner());
         let unchanged = cache.as_ref().is_some_and(|(g, r, old, old_caret, old_info)| {
-            *g == generation
-                && *r == revision
-                && old == text
-                && *old_caret == caret
-                && *old_info == info
+            *g == generation && *r == revision && old == text && *old_caret == caret && *old_info == info
         });
         if unchanged {
             return;
@@ -2588,9 +2504,7 @@ impl WaylandWindow {
                 (Some(slot), Some((id, face))) => {
                     (slot.to_string(), id.to_string(), face.family.clone(), face.from_rbx_font_ratio)
                 }
-                (Some(slot), None) => {
-                    (slot.to_string(), "n/a".to_owned(), "(process default)".to_owned(), 1.0)
-                }
+                (Some(slot), None) => (slot.to_string(), "n/a".to_owned(), "(process default)".to_owned(), 1.0),
                 (None, _) => ("off".to_owned(), "n/a".to_owned(), "(process default)".to_owned(), 1.0),
             };
             tracing::trace!(target: "input::text",
@@ -2719,10 +2633,7 @@ impl WaylandWindow {
     /// was text in it. Following that costs one overlay rebuild, not one per
     /// tick, because `sync_text_overlay`'s cache compares the geometry it drew
     /// with the geometry it is about to draw and returns early when they match.
-    fn polled_textbox_info(
-        &self,
-        generation: u32,
-    ) -> Option<cordial_linker_sys::game_activity::RawTextBoxInfo> {
+    fn polled_textbox_info(&self, generation: u32) -> Option<cordial_linker_sys::game_activity::RawTextBoxInfo> {
         /// Half the pump rate. See the doc comment.
         const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 
@@ -2853,10 +2764,7 @@ impl WaylandWindow {
     /// the search modal until the user typed, at which point the other one
     /// re-placed it in the fallback bar from the same zeroed spec. Two callers
     /// deciding the same thing differently is the bug; one function is the fix.
-    fn resolve_textbox_geometry(
-        &self,
-        generation: u32,
-    ) -> (cordial_linker_sys::game_activity::RawTextBoxInfo, Placed) {
+    fn resolve_textbox_geometry(&self, generation: u32) -> (cordial_linker_sys::game_activity::RawTextBoxInfo, Placed) {
         /// How long the editor may be held at the last box's place.
         ///
         /// Long enough to cover the search modal, which is the case this
@@ -2876,9 +2784,7 @@ impl WaylandWindow {
         // focus. `polled_textbox_info` rate-limits itself, so this is one JNI
         // call per interval, not per pump.
         let volunteered = match cordial_linker_sys::game_activity::focused_textbox_info() {
-            Some(info) if info.width > 0.0 && info.height > 0.0 && Self::info_fits_canvas(&info, canvas) => {
-                Some(info)
-            }
+            Some(info) if info.width > 0.0 && info.height > 0.0 && Self::info_fits_canvas(&info, canvas) => Some(info),
             _ => None,
         };
         let found = self.polled_textbox_info(generation).or(volunteered);
@@ -3050,21 +2956,12 @@ impl WaylandWindow {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .as_ref()
-            .is_some_and(|(g, r, _, _, old_info)| {
-                *g == generation && *r == revision && *old_info == info
-            })
+            .is_some_and(|(g, r, _, _, old_info)| *g == generation && *r == revision && *old_info == info)
         {
             return;
         }
         let (text, caret) = super::input::text_buffer_snapshot();
-        self.update_text_overlay(
-            generation,
-            super::input::text_buffer_revision(),
-            &text,
-            caret,
-            info,
-            placed,
-        );
+        self.update_text_overlay(generation, super::input::text_buffer_revision(), &text, caret, info, placed);
     }
 
     /// Bring the canvas's stacking in line with what wants it out of the way,
@@ -3092,11 +2989,10 @@ impl WaylandWindow {
     /// is a smaller fault than a screen that is grey until the box blurs.
     fn reconcile_stacking(&self) {
         use cordial_shell::stacking_gate::Step;
-        let want_below = self.text_overlay_visible.load(Ordering::SeqCst)
-            || self.open_web_view_dialogs.load(Ordering::SeqCst) > 0;
+        let want_below =
+            self.text_overlay_visible.load(Ordering::SeqCst) || self.open_web_view_dialogs.load(Ordering::SeqCst) > 0;
         let mut gate = self.stacking_gate.lock().unwrap_or_else(|e| e.into_inner());
-        let committed = gate.is_arming()
-            && self.host.0.present_probe_committed(self.presentation_reported);
+        let committed = gate.is_arming() && self.host.0.present_probe_committed(self.presentation_reported);
         let step = gate.poll(want_below, std::time::Instant::now(), committed);
         // Released before anything below runs. `set_engine_stacking` calls
         // back into GTK, which can run a callback that reaches this function.
@@ -3199,14 +3095,7 @@ impl WaylandWindow {
         // signature is "o" — one existing object argument, no new proxy
         // created, hence the null interface.
         unsafe {
-            (self.wl.marshal_flags)(
-                self.subsurface,
-                opcode,
-                std::ptr::null(),
-                1,
-                0,
-                self.parent_surface,
-            );
+            (self.wl.marshal_flags)(self.subsurface, opcode, std::ptr::null(), 1, 0, self.parent_surface);
         }
         self.host.0.queue_commit();
         if !above {
@@ -3274,17 +3163,7 @@ impl WaylandWindow {
                         // shared with anything else yet. `add`'s signature is
                         // "iiii" -- four `int32`s, the rectangle.
                         unsafe {
-                            (self.wl.marshal_flags)(
-                                region,
-                                WL_REGION_ADD,
-                                std::ptr::null(),
-                                1,
-                                0,
-                                x,
-                                y,
-                                w,
-                                h,
-                            );
+                            (self.wl.marshal_flags)(region, WL_REGION_ADD, std::ptr::null(), 1, 0, x, y, w, h);
                         }
                     }
                 }
@@ -3497,8 +3376,7 @@ impl WaylandWindow {
         let buttons = self.pointer_buttons.load(Ordering::Relaxed);
         let down_time = self.down_time_ms.load(Ordering::Relaxed);
         let now = self.now_ms();
-        let action =
-            if buttons != 0 { super::input::ACTION_MOVE } else { super::input::ACTION_HOVER_MOVE };
+        let action = if buttons != 0 { super::input::ACTION_MOVE } else { super::input::ACTION_HOVER_MOVE };
         if handle != 0 {
             super::input::deliver_mouse(handle, action, x, y, buttons, 0, now, down_time);
         }
@@ -3634,11 +3512,9 @@ impl WaylandWindow {
                 // the player asked for it to stick.
                 let shift_locked = SHIFT_DURING_RIGHT_DRAG.load(Ordering::Acquire)
                     && super::input::engine_wants_pointer_lock() == Some(true);
-                let survives =
-                    LOCK_WANTED_BEFORE_RIGHT_DRAG.load(Ordering::Acquire) || shift_locked;
+                let survives = LOCK_WANTED_BEFORE_RIGHT_DRAG.load(Ordering::Acquire) || shift_locked;
                 AWAIT_ENGINE_UNLOCK_AFTER_RIGHT_DRAG.store(!survives, Ordering::Release);
-                RIGHT_DRAG_LATCH_SINCE
-                    .store(if survives { 0 } else { self.now_ms() }, Ordering::Relaxed);
+                RIGHT_DRAG_LATCH_SINCE.store(if survives { 0 } else { self.now_ms() }, Ordering::Relaxed);
                 if !survives && super::input::trace_mouse() {
                     tracing::trace!(target: "input::mouse",
                         "pointer lock: right drag ended without a lock behind it; \
@@ -3745,7 +3621,11 @@ fn pointer_event_is_the_engines(on_canvas: bool, lock_active: bool) -> bool {
 
 fn route_pointer_button(owns_pointer: bool, held: i32, button: i32, press: bool) -> bool {
     let was_down = held & button != 0;
-    if press { owns_pointer && !was_down } else { was_down }
+    if press {
+        owns_pointer && !was_down
+    } else {
+        was_down
+    }
 }
 
 /// Whether a web-view dialog of Cordial's own is in front of the engine.
@@ -3878,7 +3758,7 @@ unsafe extern "C" fn pointer_motion(_data: *mut c_void, _pointer: *mut c_void, _
         return;
     }
     if let Some(w) = current() {
-        if dialog_in_front(&w) {
+        if dialog_in_front(w) {
             return;
         }
         w.dispatch_pointer_motion(fixed_to_f32(x), fixed_to_f32(y));
@@ -3916,12 +3796,7 @@ unsafe extern "C" fn pointer_button(
     // A release belongs to whoever received its press, even if the lock or
     // focus changed meanwhile. Conversely, a release for GTK's press is not
     // an engine event, and a duplicate press must not restart a held gesture.
-    if !route_pointer_button(
-        owns_pointer,
-        w.pointer_buttons.load(Ordering::Relaxed),
-        android_button,
-        state == 1,
-    ) {
+    if !route_pointer_button(owns_pointer, w.pointer_buttons.load(Ordering::Relaxed), android_button, state == 1) {
         if state == 1 && dialog_in_front(w) && super::input::trace_mouse() {
             tracing::trace!(target: "input::mouse", "click withheld from the engine: a web-view dialog is in front");
         }
@@ -3958,7 +3833,7 @@ unsafe extern "C" fn pointer_axis(_data: *mut c_void, _pointer: *mut c_void, _ti
         return;
     }
     if let Some(w) = current() {
-        if dialog_in_front(&w) {
+        if dialog_in_front(w) {
             return;
         }
         w.dispatch_pointer_axis(axis, fixed_to_f32(value));
@@ -4150,14 +4025,7 @@ unsafe extern "C" fn touch_up(_data: *mut c_void, _touch: *mut c_void, _serial: 
     super::input::touch_up(w.active_handle.load(Ordering::Relaxed), id as i64, (cw, ch), w.now_ms());
 }
 
-unsafe extern "C" fn touch_motion(
-    _data: *mut c_void,
-    _touch: *mut c_void,
-    _time: u32,
-    id: i32,
-    x: i32,
-    y: i32,
-) {
+unsafe extern "C" fn touch_motion(_data: *mut c_void, _touch: *mut c_void, _time: u32, id: i32, x: i32, y: i32) {
     let Some(w) = current() else { return };
     // See `touch_down` for why this is logged before dispatch rather than
     // after.
@@ -4469,8 +4337,7 @@ const DRAG_HOLD_SILENCE_MS: i64 = 20_000;
 /// timeout beside it, for the same reason.
 const DRAG_HOLD_CONFIRM_MS: i64 = 1_000;
 
-static DRAG_HOLD: Mutex<DragHold> =
-    Mutex::new(DragHold { deferred: 0, held: 0, since_ms: 0 });
+static DRAG_HOLD: Mutex<DragHold> = Mutex::new(DragHold { deferred: 0, held: 0, since_ms: 0 });
 
 /// Events the frame-watching pointer, and the relative-pointer object, have
 /// delivered since the last `wl_pointer.frame`. Zero at a frame means the frame
@@ -4573,7 +4440,6 @@ fn release_commits_parent(owned: bool, gate_arming: bool) -> bool {
     owned && !gate_arming
 }
 
-
 /// `CORDIAL_NO_POINTER_LOCK=1` — never capture the pointer, whatever the engine
 /// or the mouse buttons say.
 ///
@@ -4643,9 +4509,8 @@ fn chord_defeats_drag_lock(lock_moves_focus: bool, held: i32) -> bool {
 /// the bug.
 fn drag_lock_usable() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    let allowed = *ON.get_or_init(|| {
-        drag_lock_allowed(on_hyprland(), std::env::var("CORDIAL_DRAG_LOCK").ok().as_deref())
-    });
+    let allowed =
+        *ON.get_or_init(|| drag_lock_allowed(on_hyprland(), std::env::var("CORDIAL_DRAG_LOCK").ok().as_deref()));
     allowed && (!on_hyprland() || FRAME_WATCH_ACTIVE.load(Ordering::Acquire))
 }
 
@@ -4838,7 +4703,7 @@ unsafe extern "C" fn relative_pointer_motion(
     // already gone false for it. Checking the order the other way round would
     // read as more careful and change nothing, since the branch it would be
     // "protecting" cannot be entered either way.
-    if dialog_in_front(&w) {
+    if dialog_in_front(w) {
         return;
     }
     // `zwp_relative_pointer_v1.relative_motion` carries two pairs: `dx`/`dy`,
@@ -4877,7 +4742,8 @@ unsafe extern "C" fn relative_pointer_motion(
         // opposite complaint. See `PointerAcceleration`'s own doc in
         // `shell_config.rs` for that reasoning in full; a `NeverCursor`
         // variant is a small addition if it is ever needed, not a redesign.
-        let (dx, dy) = cordial_window_policy::camera_motion(pointer_acceleration(), (_dx, _dy), (dx_unaccel, dy_unaccel));
+        let (dx, dy) =
+            cordial_window_policy::camera_motion(pointer_acceleration(), (_dx, _dy), (dx_unaccel, dy_unaccel));
         w.dispatch_relative_motion(fixed_to_f32(dx), fixed_to_f32(dy));
         return;
     }
@@ -5063,8 +4929,7 @@ impl WaylandWindow {
     /// restoring it, and the headless harness cannot even give Cordial a
     /// pointer (`SEAT_CAPS` is read once at `open`).
     fn lock_went_dead(&self) -> bool {
-        if POINTER_LOCK_ACTIVE.load(Ordering::Acquire) || !POINTER_ON_CANVAS.load(Ordering::Acquire)
-        {
+        if POINTER_LOCK_ACTIVE.load(Ordering::Acquire) || !POINTER_ON_CANVAS.load(Ordering::Acquire) {
             return false;
         }
         self.lock_inactive_since
@@ -5143,9 +5008,7 @@ impl WaylandWindow {
         // moment it sees the press, so after a drag that was only a drag its
         // answer has to read false once before it means anything again.
         if !engine_says {
-            if AWAIT_ENGINE_UNLOCK_AFTER_RIGHT_DRAG.swap(false, Ordering::AcqRel)
-                && super::input::trace_mouse()
-            {
+            if AWAIT_ENGINE_UNLOCK_AFTER_RIGHT_DRAG.swap(false, Ordering::AcqRel) && super::input::trace_mouse() {
                 tracing::trace!(target: "input::mouse",
                     "pointer lock: the engine's request went false, so the \
                      right-drag leftover has expired; honouring it again"
@@ -5304,8 +5167,7 @@ impl WaylandWindow {
         let held = !self.locked_pointer.lock().unwrap_or_else(|e| e.into_inner()).is_null();
         // On Hyprland always over the canvas, so that an unanswered request means
         // the wrong surface and not a pointer that was elsewhere.
-        let lockable_here = !(Self::constrain_toplevel() || on_hyprland())
-            || POINTER_ON_CANVAS.load(Ordering::Acquire);
+        let lockable_here = !(Self::constrain_toplevel() || on_hyprland()) || POINTER_ON_CANVAS.load(Ordering::Acquire);
         // A drag with another button already down is not given the lock where
         // taking it would release that button. See `chord_defeats_drag_lock`.
         // The engine's own request and the forced one still are: they are not
@@ -5389,44 +5251,44 @@ impl WaylandWindow {
         }
     }
 
-/// Whether to constrain the GTK toplevel rather than the engine's subsurface.
-///
-/// **Two compositors need this, for opposite reasons.** KWin activates a lock
-/// on a constrained subsurface and then still lets the physical cursor leave it
-/// (KDE bug 463088), which is why the toplevel is constrained there at all --
-/// and the canvas being cut out of the toplevel's input region is why the
-/// constraint alone was not enough; see `lock_pointer`. Hyprland up to 0.56
-/// never answers `locked` for a constraint on a subsurface, which the engine's
-/// canvas is (ADR-011). On the compositors that are neither, the subsurface is
-/// the surface that actually holds pointer focus over the canvas, and
-/// constraining anything else is a lock that is granted and never activates.
-///
-/// **Hyprland 0.57 is one of those**: `hyprwm/Hyprland#16311` made it look the
-/// constraint up on the pointer's own surface, so the toplevel is now the one
-/// it never answers. The version cannot be read from inside a Flatpak, so
-/// Hyprland starts on the canvas and [`WaylandWindow::lock_wants_the_other_surface`]
-/// moves it when nothing answers. Measured both ways in ADR-060.
-///
-/// This is also the gate for everything the toplevel lock needed beyond the
-/// constraint itself: the canvas in the input region, recentring the engine's
-/// pointer while it holds the lock, and the hint commit on release.
-///
-/// Observed on Hyprland 0.56.2 by the reporter of #56: with the constraint on
-/// the toplevel the lock confirms and shift lock holds the cursor in the
-/// window, where before it walked out. The reasoning above came first and is
-/// left as it was written; the run is what settled it.
-fn constrain_toplevel() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        let var = |name: &str| std::env::var(name).unwrap_or_default();
-        // The decision is shared with Rosemary's host, so the two cannot drift.
-        cordial_window_policy::lock_on_toplevel(
-            &var("CORDIAL_POINTER_LOCK_SURFACE"),
-            &var("XDG_CURRENT_DESKTOP"),
-            &var("XDG_SESSION_DESKTOP"),
-        )
-    }) ^ LOCK_SURFACE_SWITCHED.load(Ordering::Acquire)
-}
+    /// Whether to constrain the GTK toplevel rather than the engine's subsurface.
+    ///
+    /// **Two compositors need this, for opposite reasons.** KWin activates a lock
+    /// on a constrained subsurface and then still lets the physical cursor leave it
+    /// (KDE bug 463088), which is why the toplevel is constrained there at all --
+    /// and the canvas being cut out of the toplevel's input region is why the
+    /// constraint alone was not enough; see `lock_pointer`. Hyprland up to 0.56
+    /// never answers `locked` for a constraint on a subsurface, which the engine's
+    /// canvas is (ADR-011). On the compositors that are neither, the subsurface is
+    /// the surface that actually holds pointer focus over the canvas, and
+    /// constraining anything else is a lock that is granted and never activates.
+    ///
+    /// **Hyprland 0.57 is one of those**: `hyprwm/Hyprland#16311` made it look the
+    /// constraint up on the pointer's own surface, so the toplevel is now the one
+    /// it never answers. The version cannot be read from inside a Flatpak, so
+    /// Hyprland starts on the canvas and [`WaylandWindow::lock_wants_the_other_surface`]
+    /// moves it when nothing answers. Measured both ways in ADR-060.
+    ///
+    /// This is also the gate for everything the toplevel lock needed beyond the
+    /// constraint itself: the canvas in the input region, recentring the engine's
+    /// pointer while it holds the lock, and the hint commit on release.
+    ///
+    /// Observed on Hyprland 0.56.2 by the reporter of #56: with the constraint on
+    /// the toplevel the lock confirms and shift lock holds the cursor in the
+    /// window, where before it walked out. The reasoning above came first and is
+    /// left as it was written; the run is what settled it.
+    fn constrain_toplevel() -> bool {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| {
+            let var = |name: &str| std::env::var(name).unwrap_or_default();
+            // The decision is shared with Rosemary's host, so the two cannot drift.
+            cordial_window_policy::lock_on_toplevel(
+                &var("CORDIAL_POINTER_LOCK_SURFACE"),
+                &var("XDG_CURRENT_DESKTOP"),
+                &var("XDG_SESSION_DESKTOP"),
+            )
+        }) ^ LOCK_SURFACE_SWITCHED.load(Ordering::Acquire)
+    }
 
     fn lock_pointer(&self) {
         POINTER_LOCK_REQUESTED.store(true, Ordering::Release);
@@ -5507,8 +5369,7 @@ fn constrain_toplevel() -> bool {
             (self.wl.flush)(self.display);
         }
         *slot = lp;
-        *self.lock_requested_at.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some(std::time::Instant::now());
+        *self.lock_requested_at.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
         if super::input::trace_mouse() {
             let (x, y) = self.pointer_position();
             tracing::trace!(target: "input::mouse", "pointer lock: requested at ({x}, {y})");
@@ -5555,13 +5416,7 @@ fn constrain_toplevel() -> bool {
             if release_commits_parent(centre, gate_arming) {
                 (self.wl.marshal_flags)(self.parent_surface, WL_SURFACE_COMMIT, std::ptr::null(), 1, 0);
             }
-            (self.wl.marshal_flags)(
-                *slot,
-                LOCKED_POINTER_DESTROY,
-                std::ptr::null(),
-                1,
-                WL_MARSHAL_FLAG_DESTROY,
-            );
+            (self.wl.marshal_flags)(*slot, LOCKED_POINTER_DESTROY, std::ptr::null(), 1, WL_MARSHAL_FLAG_DESTROY);
             (self.wl.flush)(self.display);
         }
         *slot = std::ptr::null_mut();
@@ -5580,7 +5435,6 @@ fn constrain_toplevel() -> bool {
             tracing::trace!(target: "input::mouse", "pointer lock: released, cursor hinted to ({x}, {y}){how}");
         }
     }
-
 }
 
 /// Every input to the pointer-lock decision, for the control socket.
@@ -5603,7 +5457,13 @@ fn constrain_toplevel() -> bool {
 /// decides the second, and a caller testing Cordial wants the first.
 pub(crate) fn pointer_lock_report() -> String {
     let engine = match super::input::engine_wants_pointer_lock() {
-        Some(v) => if v { "true" } else { "false" },
+        Some(v) => {
+            if v {
+                "true"
+            } else {
+                "false"
+            }
+        }
         None => "unavailable",
     };
     format!(
@@ -5692,7 +5552,9 @@ unsafe extern "C" fn keyboard_keymap(_data: *mut c_void, _kb: *mut c_void, forma
     // argument, still open and exclusively Cordial's; `size` is the
     // compositor's own claim about its length, mapped read-only/private per
     // the protocol's stated contract for this event.
-    let map = unsafe { mmap(std::ptr::null_mut(), size as usize, 1 /* PROT_READ */, 2 /* MAP_PRIVATE */, fd, 0) };
+    let map = unsafe {
+        mmap(std::ptr::null_mut(), size as usize, 1 /* PROT_READ */, 2 /* MAP_PRIVATE */, fd, 0)
+    };
     if map == MAP_FAILED {
         unsafe { close(fd) };
         return;
@@ -5715,9 +5577,7 @@ unsafe extern "C" fn keyboard_keymap(_data: *mut c_void, _kb: *mut c_void, forma
     let keymap = if context.is_null() {
         std::ptr::null_mut()
     } else {
-        unsafe {
-            (xkb.keymap_new_from_string)(context, map as *const c_char, XKB_KEYMAP_FORMAT_TEXT_V1, 0)
-        }
+        unsafe { (xkb.keymap_new_from_string)(context, map as *const c_char, XKB_KEYMAP_FORMAT_TEXT_V1, 0) }
     };
     unsafe {
         munmap(map, size as usize);
@@ -5873,8 +5733,7 @@ unsafe extern "C" fn keyboard_enter(
 
 /// The surface `wl_keyboard.enter` last named, whether or not there was a window
 /// to match it against at the time. Reconciled by [`reconcile_keyboard_focus`].
-static LAST_ENTERED_SURFACE: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
+static LAST_ENTERED_SURFACE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Settle a focus notification that arrived before the window did.
 ///
@@ -6023,7 +5882,14 @@ unsafe extern "C" fn keyboard_leave(_data: *mut c_void, _kb: *mut c_void, _seria
     }
 }
 
-unsafe extern "C" fn keyboard_key(_data: *mut c_void, _kb: *mut c_void, _serial: u32, _time: u32, key: u32, state: u32) {
+unsafe extern "C" fn keyboard_key(
+    _data: *mut c_void,
+    _kb: *mut c_void,
+    _serial: u32,
+    _time: u32,
+    key: u32,
+    state: u32,
+) {
     // Not ours to see. The seat can still deliver events around a focus
     // change; `KEYBOARD_FOCUSED` is what makes that harmless.
     //
@@ -6479,11 +6345,8 @@ fn splice_preedit(committed: &str, committed_caret_chars: i32, preedit: Option<&
     let Some((preedit_text, cursor_begin, _cursor_end)) = preedit else {
         return (committed.to_string(), committed_caret_chars);
     };
-    let caret_byte = committed
-        .char_indices()
-        .nth(committed_caret_chars.max(0) as usize)
-        .map(|(i, _)| i)
-        .unwrap_or(committed.len());
+    let caret_byte =
+        committed.char_indices().nth(committed_caret_chars.max(0) as usize).map(|(i, _)| i).unwrap_or(committed.len());
 
     let mut spliced = String::with_capacity(committed.len() + preedit_text.len());
     spliced.push_str(&committed[..caret_byte]);
@@ -6515,14 +6378,7 @@ impl WaylandWindow {
         // function so the two cannot drift apart again.
         let generation = cordial_linker_sys::game_activity::textbox_generation();
         let (info, placed) = self.resolve_textbox_geometry(generation);
-        self.update_text_overlay(
-            generation,
-            super::input::text_buffer_revision(),
-            &text,
-            caret,
-            info,
-            placed,
-        );
+        self.update_text_overlay(generation, super::input::text_buffer_revision(), &text, caret, info, placed);
     }
 
     /// Whether the `gtk::Text` placed on the focused box is the authority for
@@ -7024,7 +6880,6 @@ impl WaylandWindow {
     /// left eye, and capturing the desktop pointer into it on the engine's say
     /// is untested against a headset session, so it is left as it was.
     fn pump_window(&self, engine: bool) {
-
         // GTK's main loop does not get a thread of its own. It is iterated
         // here, on the thread that ran `gtk_init`, from inside the engine's
         // own message pump — which is what makes the header bar's buttons,
@@ -7424,7 +7279,9 @@ extern "C" fn egl_create_window_surface(
     // SAFETY: resolved from the host for exactly this name.
     let f: Fn_ = unsafe { std::mem::transmute(f) };
     let Some(win) = current().and_then(|w| w.egl_window()) else {
-        super::trace(format_args!("wayland: eglCreateWindowSurface asked for a wl_egl_window that could not be created"));
+        super::trace(format_args!(
+            "wayland: eglCreateWindowSurface asked for a wl_egl_window that could not be created"
+        ));
         return std::ptr::null_mut();
     };
     f(dpy, config, win, attribs)
@@ -7559,7 +7416,10 @@ mod tests {
         use crate::android::input::{BUTTON_BACK, BUTTON_PRIMARY, BUTTON_SECONDARY, BUTTON_TERTIARY};
         assert!(chord_defeats_drag_lock(true, BUTTON_PRIMARY | BUTTON_SECONDARY));
         assert!(chord_defeats_drag_lock(true, BUTTON_BACK | BUTTON_TERTIARY));
-        assert!(!chord_defeats_drag_lock(false, BUTTON_PRIMARY | BUTTON_SECONDARY), "other compositors keep their lock");
+        assert!(
+            !chord_defeats_drag_lock(false, BUTTON_PRIMARY | BUTTON_SECONDARY),
+            "other compositors keep their lock"
+        );
         assert!(!chord_defeats_drag_lock(true, BUTTON_SECONDARY), "a lone right drag still locks");
         assert!(
             !chord_defeats_drag_lock(true, BUTTON_SECONDARY | BUTTON_TERTIARY),
@@ -7634,7 +7494,10 @@ mod tests {
         let mut hold = DragHold::default();
         assert!(!hold.release(RIGHT, false, true), "no lock pending: a normal release");
         assert!(!hold.release(RIGHT, true, false), "nothing is watching for frames, so it could never end");
-        assert!(!hold.release(super::super::input::BUTTON_PRIMARY, true, true), "the primary button never takes the lock");
+        assert!(
+            !hold.release(super::super::input::BUTTON_PRIMARY, true, true),
+            "the primary button never takes the lock"
+        );
         assert!(!hold.holding());
     }
 
@@ -7753,7 +7616,11 @@ mod tests {
         let mut event = |owns, button, press| {
             let routed = route_pointer_button(owns, held, button, press);
             if routed {
-                if press { held |= button; } else { held &= !button; }
+                if press {
+                    held |= button;
+                } else {
+                    held &= !button;
+                }
             }
             routed
         };

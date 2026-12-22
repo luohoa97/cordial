@@ -80,15 +80,9 @@ fn build_play_group(
     config: Rc<RefCell<ShellConfig>>,
 ) -> (adw::PreferencesGroup, Rc<dyn Fn()>) {
     let group = adw::PreferencesGroup::new();
-    let row = adw::ActionRow::builder()
-        .title("Play in VR")
-        .use_markup(false)
-        .build();
-    let button = gtk::Button::builder()
-        .label("Play in VR")
-        .valign(gtk::Align::Center)
-        .css_classes(["suggested-action"])
-        .build();
+    let row = adw::ActionRow::builder().title("Play in VR").use_markup(false).build();
+    let button =
+        gtk::Button::builder().label("Play in VR").valign(gtk::Align::Center).css_classes(["suggested-action"]).build();
     row.add_suffix(&button);
     group.add(&row);
 
@@ -156,10 +150,7 @@ fn build_quest_group(
         )
         .build();
 
-    let status = adw::ActionRow::builder()
-        .title("Quest build")
-        .subtitle(quest_status())
-        .build();
+    let status = adw::ActionRow::builder().title("Quest build").subtitle(quest_status()).build();
     group.add(&status);
 
     // First and recommended: the steps that copy it off the headset, which is
@@ -177,11 +168,8 @@ fn build_quest_group(
         })
         .activatable(true)
         .build();
-    let start = gtk::Button::builder()
-        .label("Start")
-        .valign(gtk::Align::Center)
-        .css_classes(["suggested-action"])
-        .build();
+    let start =
+        gtk::Button::builder().label("Start").valign(gtk::Align::Center).css_classes(["suggested-action"]).build();
     pull.add_suffix(&start);
     pull.set_activatable_widget(Some(&start));
     group.add(&pull);
@@ -204,10 +192,10 @@ fn build_quest_group(
 
     // The photograph seam (`window::open_on_start`): `vr-pull=<step>` in
     // `CORDIAL_SHELL_PRESENT` opens the steps at that one.
-    if let Some(at) = std::env::var("CORDIAL_SHELL_PRESENT").ok().and_then(|v| {
-        v.split(',')
-            .find_map(|p| p.trim().strip_prefix("vr-pull=").map(str::to_string))
-    }) {
+    if let Some(at) = std::env::var("CORDIAL_SHELL_PRESENT")
+        .ok()
+        .and_then(|v| v.split(',').find_map(|p| p.trim().strip_prefix("vr-pull=").map(str::to_string)))
+    {
         let dialog = dialog.clone();
         glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || {
             crate::quest_wizard::open_at(&dialog, Rc::new(|_| {}), &at);
@@ -218,10 +206,7 @@ fn build_quest_group(
         .title("I Have the APK File")
         .subtitle("A Quest build of Roblox you copied off your own headset yourself.")
         .build();
-    let choose = gtk::Button::builder()
-        .label("Choose…")
-        .valign(gtk::Align::Center)
-        .build();
+    let choose = gtk::Button::builder().label("Choose…").valign(gtk::Align::Center).build();
     import.add_suffix(&choose);
     group.add(&import);
     {
@@ -242,12 +227,8 @@ fn build_quest_group(
                 // and not on the main thread.
                 crate::updater::on_worker_reporting(
                     move |_: &dyn Fn(())| {
-                        quest::import(
-                            &path,
-                            &quest::root(),
-                            &cordial_update::apk_signature::pinned_quest(),
-                        )
-                        .map_err(|e| e.to_string())
+                        quest::import(&path, &quest::root(), &cordial_update::apk_signature::pinned_quest())
+                            .map_err(|e| e.to_string())
                     },
                     |_| {},
                     move |result| {
@@ -278,10 +259,7 @@ fn choices(setting: Option<&str>, places: &vr::Places) -> Vec<(String, Option<St
     }
     if let Some(path) = setting.filter(|s| s.starts_with('/')) {
         if !out.iter().any(|(_, id)| id.as_deref() == Some(path)) {
-            out.push((
-                format!("{} — {path}", vr::manifest_name(std::path::Path::new(path))),
-                Some(path.to_string()),
-            ));
+            out.push((format!("{} — {path}", vr::manifest_name(std::path::Path::new(path))), Some(path.to_string())));
         }
     }
     out
@@ -337,10 +315,7 @@ fn build_runtime_group(
             server.set_visible(readiness.wivrn_server.is_some());
             server.set_subtitle(&match readiness.wivrn_server {
                 Some(true) => "Running".to_string(),
-                _ => format!(
-                    "Not running. Start WiVRn, or run: {}",
-                    vr::wivrn_start_command(&places)
-                ),
+                _ => format!("Not running. Start WiVRn, or run: {}", vr::wivrn_start_command(&places)),
             });
         })
     };
@@ -394,10 +369,7 @@ fn build_runtime_group(
         }
     };
 
-    let choose = gtk::Button::builder()
-        .label("Choose…")
-        .valign(gtk::Align::Center)
-        .build();
+    let choose = gtk::Button::builder().label("Choose…").valign(gtk::Align::Center).build();
     other.add_suffix(&choose);
     group.add(&other);
     {
@@ -409,33 +381,25 @@ fn build_runtime_group(
             let ids = ids.clone();
             let show_status = show_status.clone();
             let refresh_play = refresh_play.clone();
-            choose_file(
-                &parent,
-                "Choose an OpenXR runtime manifest",
-                false,
-                move |path| {
-                    let path = path.display().to_string();
-                    // Rebuilt rather than patched: the list is short, and one
-                    // construction site cannot disagree with itself. The ids go
-                    // first, so the selection handler that `set_model` and
-                    // `set_selected` fire reads the new list.
-                    let options = choices(Some(&path), &vr::Places::of_this_machine());
-                    *ids.borrow_mut() = options.iter().map(|(_, id)| id.clone()).collect();
-                    let labels: Vec<&str> = options.iter().map(|(l, _)| l.as_str()).collect();
-                    combo.set_model(Some(&gtk::StringList::new(&labels)));
-                    let at = options
-                        .iter()
-                        .position(|(_, id)| id.as_deref() == Some(path.as_str()))
-                        .unwrap_or(0);
-                    combo.set_selected(at as u32);
-                    // Written whatever the notifications did: `set_selected` to the
-                    // index already selected fires nothing.
-                    config.borrow_mut().vr_openxr_runtime = Some(path.clone());
-                    persist(&config, &config_path);
-                    show_status();
-                    refresh_play();
-                },
-            );
+            choose_file(&parent, "Choose an OpenXR runtime manifest", false, move |path| {
+                let path = path.display().to_string();
+                // Rebuilt rather than patched: the list is short, and one
+                // construction site cannot disagree with itself. The ids go
+                // first, so the selection handler that `set_model` and
+                // `set_selected` fire reads the new list.
+                let options = choices(Some(&path), &vr::Places::of_this_machine());
+                *ids.borrow_mut() = options.iter().map(|(_, id)| id.clone()).collect();
+                let labels: Vec<&str> = options.iter().map(|(l, _)| l.as_str()).collect();
+                combo.set_model(Some(&gtk::StringList::new(&labels)));
+                let at = options.iter().position(|(_, id)| id.as_deref() == Some(path.as_str())).unwrap_or(0);
+                combo.set_selected(at as u32);
+                // Written whatever the notifications did: `set_selected` to the
+                // index already selected fires nothing.
+                config.borrow_mut().vr_openxr_runtime = Some(path.clone());
+                persist(&config, &config_path);
+                show_status();
+                refresh_play();
+            });
         });
     }
     (group, Box::new(fill))

@@ -284,24 +284,12 @@ struct DeviceFns {
     get_buffer_memory_requirements: extern "C" fn(u64, u64, *mut MemoryRequirements),
     allocate_memory: extern "C" fn(u64, *const MemoryAllocateInfo, *const c_void, *mut u64) -> i32,
     bind_buffer_memory: extern "C" fn(u64, u64, u64, u64) -> i32,
-    create_command_pool:
-        extern "C" fn(u64, *const CommandPoolCreateInfo, *const c_void, *mut u64) -> i32,
+    create_command_pool: extern "C" fn(u64, *const CommandPoolCreateInfo, *const c_void, *mut u64) -> i32,
     reset_command_pool: extern "C" fn(u64, u64, u32) -> i32,
-    allocate_command_buffers:
-        extern "C" fn(u64, *const CommandBufferAllocateInfo, *mut u64) -> i32,
+    allocate_command_buffers: extern "C" fn(u64, *const CommandBufferAllocateInfo, *mut u64) -> i32,
     begin_command_buffer: extern "C" fn(u64, *const CommandBufferBeginInfo) -> i32,
-    cmd_pipeline_barrier: extern "C" fn(
-        u64,
-        u32,
-        u32,
-        u32,
-        u32,
-        *const c_void,
-        u32,
-        *const c_void,
-        u32,
-        *const ImageMemoryBarrier,
-    ),
+    cmd_pipeline_barrier:
+        extern "C" fn(u64, u32, u32, u32, u32, *const c_void, u32, *const c_void, u32, *const ImageMemoryBarrier),
     cmd_copy_image_to_buffer: extern "C" fn(u64, u64, i32, u64, u32, *const BufferImageCopy),
     end_command_buffer: extern "C" fn(u64) -> i32,
     queue_submit: extern "C" fn(u64, u32, *const SubmitInfo, u64) -> i32,
@@ -333,10 +321,7 @@ pub fn capture(
     swapchain: u64,
     image_index: u32,
     get_device_proc_addr: extern "C" fn(u64, *const std::ffi::c_char) -> *mut c_void,
-    get_physical_device_memory_properties: extern "C" fn(
-        *mut c_void,
-        *mut PhysicalDeviceMemoryProperties,
-    ),
+    get_physical_device_memory_properties: extern "C" fn(*mut c_void, *mut PhysicalDeviceMemoryProperties),
     physical_device: *mut c_void,
 ) {
     let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
@@ -628,9 +613,7 @@ impl Readback {
         // Mapped once and left mapped. The memory is host-coherent, so nothing
         // needs invalidating between reads.
         let mut ptr: *mut c_void = std::ptr::null_mut();
-        if (rb.f.map_memory)(device, memory, 0, rb.size as u64, 0, &mut ptr) != VK_SUCCESS
-            || ptr.is_null()
-        {
+        if (rb.f.map_memory)(device, memory, 0, rb.size as u64, 0, &mut ptr) != VK_SUCCESS || ptr.is_null() {
             return Err("vkMapMemory failed".into());
         }
         rb.mapped = ptr as *const u8;

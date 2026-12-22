@@ -263,10 +263,7 @@ pub enum Change {
 /// the result -- there is nothing to report, and a caller iterating the
 /// result never has to filter out a `NoChange` variant to find the ids that
 /// matter.
-pub fn diff(
-    previous: &BTreeMap<String, Snapshot>,
-    desired: &BTreeMap<String, Desired>,
-) -> BTreeMap<String, Change> {
+pub fn diff(previous: &BTreeMap<String, Snapshot>, desired: &BTreeMap<String, Desired>) -> BTreeMap<String, Change> {
     let mut out = BTreeMap::new();
     for (id, want) in desired {
         match previous.get(id) {
@@ -393,18 +390,10 @@ impl Blocked {
     /// is what lengthens the wait; anything else starts the count again,
     /// because a plugin that was edited or re-granted has earned a prompt
     /// retry rather than inheriting the previous state's patience.
-    pub fn record(
-        kind: BlockKind,
-        previous: Option<&Blocked>,
-        want: &Desired,
-        now: std::time::Instant,
-    ) -> Blocked {
-        let same_state = previous
-            .is_some_and(|p| p.fingerprint == want.fingerprint && p.granted == want.granted);
+    pub fn record(kind: BlockKind, previous: Option<&Blocked>, want: &Desired, now: std::time::Instant) -> Blocked {
+        let same_state = previous.is_some_and(|p| p.fingerprint == want.fingerprint && p.granted == want.granted);
         let failures = match previous {
-            Some(p) if same_state && kind == BlockKind::Transient && p.kind == BlockKind::Transient => {
-                p.failures + 1
-            }
+            Some(p) if same_state && kind == BlockKind::Transient && p.kind == BlockKind::Transient => p.failures + 1,
             _ => 1,
         };
         Blocked {
@@ -496,11 +485,7 @@ mod tests {
     fn a_plugin_disabled_in_settings_is_absent_even_when_granted() {
         let (system, user, profile) = scratch("disabled");
         write_plugin(&user, "off-switch", "", "");
-        std::fs::write(
-            enablement::path_in(&profile),
-            r#"{"off-switch": false}"#,
-        )
-        .unwrap();
+        std::fs::write(enablement::path_in(&profile), r#"{"off-switch": false}"#).unwrap();
         std::fs::write(grants::path_in(&profile), r#"{"off-switch":["log"]}"#).unwrap();
         let desired = desired_state(&system, &user, &profile);
         assert!(!desired.contains_key("off-switch"));
@@ -583,9 +568,7 @@ mod tests {
     }
 
     fn desired(dir: &Path, seed: u8, granted: &[Capability], version: Option<&str>) -> Desired {
-        let mut manifest_json = format!(
-            r#"{{"id":"p","entry":"main.ts","capabilities":["log"]"#
-        );
+        let mut manifest_json = r#"{"id":"p","entry":"main.ts","capabilities":["log"]"#.to_string();
         if let Some(v) = version {
             manifest_json.push_str(&format!(r#","version":"{v}""#));
         }
@@ -623,10 +606,7 @@ mod tests {
         let changes = diff(&previous, &want);
         assert_eq!(
             changes.get("p"),
-            Some(&Change::Restart {
-                from_version: Some("1.0.0".to_string()),
-                to_version: Some("1.1.0".to_string()),
-            })
+            Some(&Change::Restart { from_version: Some("1.0.0".to_string()), to_version: Some("1.1.0".to_string()) })
         );
     }
 
@@ -647,10 +627,7 @@ mod tests {
         let mut previous = BTreeMap::new();
         previous.insert("p".to_string(), snap(1, &[Capability::Log], None));
         let mut want = BTreeMap::new();
-        want.insert(
-            "p".to_string(),
-            desired(&dir, 1, &[Capability::Log, Capability::FlagsRead], None),
-        );
+        want.insert("p".to_string(), desired(&dir, 1, &[Capability::Log, Capability::FlagsRead], None));
         let changes = diff(&previous, &want);
         assert_eq!(changes.get("p"), Some(&Change::Regrant));
     }
@@ -672,8 +649,7 @@ mod tests {
         // granted flags.write; version 2's manifest only requests log. The
         // grants file still says flags.write because nothing has asked the
         // user about it again -- the restarted process must not get it.
-        let profile_granted: BTreeSet<Capability> =
-            [Capability::Log, Capability::FlagsWrite].into_iter().collect();
+        let profile_granted: BTreeSet<Capability> = [Capability::Log, Capability::FlagsWrite].into_iter().collect();
         let new_requested: BTreeSet<Capability> = [Capability::Log].into_iter().collect();
         let effective = intersect_for_restart(&profile_granted, &new_requested);
         assert_eq!(effective, [Capability::Log].into_iter().collect());
@@ -684,8 +660,7 @@ mod tests {
         // The other half: version 2 asks for a capability nobody approved at
         // all. Requesting it is not the same as holding it.
         let profile_granted: BTreeSet<Capability> = [Capability::Log].into_iter().collect();
-        let new_requested: BTreeSet<Capability> =
-            [Capability::Log, Capability::UrlOpen].into_iter().collect();
+        let new_requested: BTreeSet<Capability> = [Capability::Log, Capability::UrlOpen].into_iter().collect();
         let effective = intersect_for_restart(&profile_granted, &new_requested);
         assert_eq!(effective, [Capability::Log].into_iter().collect());
     }

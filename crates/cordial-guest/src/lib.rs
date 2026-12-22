@@ -83,9 +83,9 @@ pub unsafe fn strtold_quad(s: *const std::ffi::c_char, end: *mut *mut std::ffi::
 }
 #[cfg(all(feature = "dynarmic", target_arch = "x86_64"))]
 pub use jit::{
-    guest_call, guest_call_args, guest_stack_of, set_trace, guest_threads, last_fault_context, set_thread_stack,
-    thread_depth, thread_guest_stack, thread_jit_count, Call, Exception, Fault, FaultContext, Handler, MonitorMode, Options,
-    Returned, Runtime, StackSpec, Stats, ThreadInfo, UNSAFE_FP_INACCURATE_NAN, UNSAFE_FP_REDUCED_ERROR,
+    guest_call, guest_call_args, guest_stack_of, guest_threads, last_fault_context, set_thread_stack, set_trace,
+    thread_depth, thread_guest_stack, thread_jit_count, Call, Exception, Fault, FaultContext, Handler, MonitorMode,
+    Options, Returned, Runtime, StackSpec, Stats, ThreadInfo, UNSAFE_FP_INACCURATE_NAN, UNSAFE_FP_REDUCED_ERROR,
     UNSAFE_FP_UNFUSE_FMA,
 };
 #[cfg(all(feature = "dynarmic", target_arch = "x86_64"))]

@@ -110,23 +110,18 @@ pub struct Requirement {
 
 impl Requirement {
     pub fn parse(text: &str) -> Result<Self, String> {
-        let rest = text
-            .strip_prefix('^')
-            .or_else(|| text.strip_prefix('='))
-            .ok_or_else(|| {
-                format!(
-                    "{text:?} does not say which versions it means; write \"={text}\" for that \
+        let rest = text.strip_prefix('^').or_else(|| text.strip_prefix('=')).ok_or_else(|| {
+            format!(
+                "{text:?} does not say which versions it means; write \"={text}\" for that \
                      version exactly, or \"^{text}\" for versions compatible with it"
-                )
-            })?;
+            )
+        })?;
         // Insisting the remainder is a whole version is what rules out `^1.2`,
         // `>=1.0` and comma-separated lists in one place. The requirement
         // language is small on purpose: every operator in it is an operator a
         // user has to understand before they can tell what an install will do.
-        Version::parse(rest)
-            .map_err(|e| format!("{text:?} is not a version requirement ({e})"))?;
-        let req = VersionReq::parse(text)
-            .map_err(|e| format!("{text:?} is not a version requirement ({e})"))?;
+        Version::parse(rest).map_err(|e| format!("{text:?} is not a version requirement ({e})"))?;
+        let req = VersionReq::parse(text).map_err(|e| format!("{text:?} is not a version requirement ({e})"))?;
         Ok(Requirement { text: text.to_string(), req })
     }
 
@@ -157,7 +152,10 @@ impl Dependency {
         if !is_valid_id(id) {
             return Err(format!("{id:?} is not a usable plugin id, so nothing can depend on it"));
         }
-        Ok(Dependency { id: id.to_string(), req: Requirement::parse(req).map_err(|e| format!("dependency on {id:?}: {e}"))? })
+        Ok(Dependency {
+            id: id.to_string(),
+            req: Requirement::parse(req).map_err(|e| format!("dependency on {id:?}: {e}"))?,
+        })
     }
 }
 
@@ -198,10 +196,7 @@ impl Plugin {
 
     pub fn entry_path(&self) -> Result<PathBuf, String> {
         if self.manifest.entry.is_empty() {
-            return Err(format!(
-                "{:?} declares no entry module, so there is nothing to run",
-                self.manifest.id
-            ));
+            return Err(format!("{:?} declares no entry module, so there is nothing to run", self.manifest.id));
         }
         let entry = Path::new(&self.manifest.entry);
         if entry.is_absolute() || entry.components().any(|c| c.as_os_str() == "..") {
@@ -272,15 +267,13 @@ pub fn discover_unpacked() -> Vec<Plugin> {
 }
 
 pub fn plugin_root() -> PathBuf {
-    std::env::var_os("CORDIAL_PLUGIN_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            std::env::var_os("XDG_DATA_HOME")
-                .map(PathBuf::from)
-                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
-                .unwrap_or_else(std::env::temp_dir)
-                .join("cordial/plugins")
-        })
+    std::env::var_os("CORDIAL_PLUGIN_DIR").map(PathBuf::from).unwrap_or_else(|| {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+            .unwrap_or_else(std::env::temp_dir)
+            .join("cordial/plugins")
+    })
 }
 
 /// Where first-party plugins ship: read-only, installed alongside the binary.
@@ -347,10 +340,7 @@ pub fn parse(text: &str, dir: &Path) -> Result<Plugin, String> {
         return Err("id must not be empty".into());
     }
     if !is_valid_id(&manifest.id) {
-        return Err(format!(
-            "id {:?} may only contain letters, digits, dashes and underscores",
-            manifest.id
-        ));
+        return Err(format!("id {:?} may only contain letters, digits, dashes and underscores", manifest.id));
     }
     let mut requested = BTreeSet::new();
     for name in &manifest.capabilities {
@@ -367,9 +357,7 @@ pub fn parse(text: &str, dir: &Path) -> Result<Plugin, String> {
     // author debugs their own code for it.
     crate::preferences::check_all(&manifest.preferences)?;
     let version = match &manifest.version {
-        Some(v) => Some(
-            Version::parse(v).map_err(|e| format!("version {v:?} is not a semantic version ({e})"))?,
-        ),
+        Some(v) => Some(Version::parse(v).map_err(|e| format!("version {v:?} is not a semantic version ({e})"))?),
         None => None,
     };
     // `BTreeMap` iterates in key order, so the dependency list is sorted
@@ -415,11 +403,7 @@ pub fn discover(root: &Path) -> Vec<Plugin> {
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.is_dir())
-        .filter(|p| {
-            !p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with('.'))
-        })
+        .filter(|p| !p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with('.')))
         .collect();
     dirs.sort();
 
@@ -457,11 +441,8 @@ mod tests {
 
     #[test]
     fn a_manifest_parses_and_requests_capabilities() {
-        let p = parse(
-            r#"{"id":"fps","name":"FPS","entry":"main.ts","capabilities":["flags.read","log"]}"#,
-            &dir(),
-        )
-        .unwrap();
+        let p = parse(r#"{"id":"fps","name":"FPS","entry":"main.ts","capabilities":["flags.read","log"]}"#, &dir())
+            .unwrap();
         assert_eq!(p.manifest.id, "fps");
         assert!(p.requested.contains(&Capability::FlagsRead));
         assert!(p.requested.contains(&Capability::Log));
@@ -471,11 +452,8 @@ mod tests {
     fn an_unknown_capability_is_refused_rather_than_skipped() {
         // Skipping would let a plugin built for a newer Cordial appear to
         // install and then misbehave.
-        let e = parse(
-            r#"{"id":"x","entry":"m.ts","capabilities":["flags.read","process.spawn"]}"#,
-            &dir(),
-        )
-        .unwrap_err();
+        let e =
+            parse(r#"{"id":"x","entry":"m.ts","capabilities":["flags.read","process.spawn"]}"#, &dir()).unwrap_err();
         assert!(e.contains("process.spawn"), "{e}");
     }
 
@@ -577,11 +555,7 @@ mod tests {
         // either silently means an author from the other ecosystem writes a
         // requirement that means the opposite of what they intended, and
         // nothing ever tells them.
-        let e = parse(
-            r#"{"id":"a","entry":"m.ts","dependencies":{"b":"1.2.0"}}"#,
-            &dir(),
-        )
-        .unwrap_err();
+        let e = parse(r#"{"id":"a","entry":"m.ts","dependencies":{"b":"1.2.0"}}"#, &dir()).unwrap_err();
         assert!(e.contains("=1.2.0") && e.contains("^1.2.0"), "{e}");
     }
 
@@ -601,11 +575,7 @@ mod tests {
         // A dependency id becomes a directory name at install time, by way of
         // the index. Checking it here means the resolver never carries a
         // string that `plugin_root().join(id)` could not safely take.
-        assert!(parse(
-            r#"{"id":"a","entry":"m.ts","dependencies":{"../evil":"^1.0.0"}}"#,
-            &dir()
-        )
-        .is_err());
+        assert!(parse(r#"{"id":"a","entry":"m.ts","dependencies":{"../evil":"^1.0.0"}}"#, &dir()).is_err());
     }
 
     #[test]
@@ -634,11 +604,8 @@ mod tests {
             r#"{"id":"half-written","entry":"main.ts","capabilities":["log"]}"#,
         )
         .unwrap();
-        std::fs::write(
-            root.join("real/plugin.json"),
-            r#"{"id":"real","entry":"main.ts","capabilities":["log"]}"#,
-        )
-        .unwrap();
+        std::fs::write(root.join("real/plugin.json"), r#"{"id":"real","entry":"main.ts","capabilities":["log"]}"#)
+            .unwrap();
 
         let found = discover(&root);
         assert_eq!(found.len(), 1, "only the finished plugin should be found");

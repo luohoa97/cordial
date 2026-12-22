@@ -101,10 +101,7 @@ impl Seek for ApkReader {
             SeekFrom::Current(n) => self.pos as i64 + n,
         };
         if next < 0 {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "seek before the start of the APK",
-            ));
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "seek before the start of the APK"));
         }
         self.pos = next as u64;
         Ok(self.pos)
@@ -168,11 +165,7 @@ pub fn set_apk(path: &Path) -> Result<(), String> {
     // Fail now, with a path in the message, rather than at the first asset.
     File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     MANAGER
-        .set(Manager {
-            apk: path.to_path_buf(),
-            archive: OnceLock::new(),
-            cache: Mutex::new(HashMap::new()),
-        })
+        .set(Manager { apk: path.to_path_buf(), archive: OnceLock::new(), cache: Mutex::new(HashMap::new()) })
         .map_err(|_| "an APK is already set".to_string())
 }
 
@@ -423,15 +416,13 @@ static INDEX: Mutex<Option<Arc<Index>>> = Mutex::new(None);
 /// `walk_root`, which fails closed rather than needing a separate existence
 /// check here.
 pub fn user_root() -> PathBuf {
-    std::env::var_os("CORDIAL_OVERLAY")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            std::env::var_os("XDG_CONFIG_HOME")
-                .map(PathBuf::from)
-                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-                .unwrap_or_else(std::env::temp_dir)
-                .join("cordial/overlay")
-        })
+    std::env::var_os("CORDIAL_OVERLAY").map(PathBuf::from).unwrap_or_else(|| {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+            .unwrap_or_else(std::env::temp_dir)
+            .join("cordial/overlay")
+    })
 }
 
 /// Register (or re-register) a plugin's overlay root.
@@ -1143,8 +1134,7 @@ pub fn extract_to(dir: &Path) -> Result<PathBuf, String> {
     if cordial_update::cache::is_current(dir, &manager.apk) {
         return Ok(dir.to_path_buf());
     }
-    let zip =
-        manager.archive().ok_or_else(|| format!("cannot read {}", manager.apk.display()))?;
+    let zip = manager.archive().ok_or_else(|| format!("cannot read {}", manager.apk.display()))?;
     extract_archive_to(dir, &manager.apk, zip)
 }
 
@@ -1155,11 +1145,7 @@ pub fn extract_to(dir: &Path) -> Result<PathBuf, String> {
 /// process, so a test that went through the public entry point could exercise
 /// exactly one APK per test binary. Generic over the reader so a test can hand
 /// it an archive built in memory.
-fn extract_archive_to<R: Read + Seek>(
-    dir: &Path,
-    apk: &Path,
-    mut zip: zip::ZipArchive<R>,
-) -> Result<PathBuf, String> {
+fn extract_archive_to<R: Read + Seek>(dir: &Path, apk: &Path, mut zip: zip::ZipArchive<R>) -> Result<PathBuf, String> {
     // Said out loud, because until now this was silent either way and a user
     // whose first launch after an update took an extra second had nothing to
     // attribute it to.
@@ -1233,11 +1219,7 @@ extern "C" fn asset_manager_from_java(_env: *mut c_void, _obj: *mut c_void) -> *
     MANAGER.get().map_or(std::ptr::null_mut(), |m| m as *const Manager as *mut c_void)
 }
 
-extern "C" fn asset_manager_open(
-    _mgr: *mut c_void,
-    filename: *const c_char,
-    _mode: c_int,
-) -> *mut c_void {
+extern "C" fn asset_manager_open(_mgr: *mut c_void, filename: *const c_char, _mode: c_int) -> *mut c_void {
     let Some(manager) = MANAGER.get() else {
         tracing::warn!(target: "assets", "open before an APK was set — pass --apk");
         return std::ptr::null_mut();
@@ -1277,11 +1259,7 @@ extern "C" fn asset_close(asset: *mut c_void) {
 /// one because assets are stored uncompressed at a known offset in the APK.
 /// Cordial's are decompressed in memory, so this hands back a `memfd` holding
 /// the same bytes, which behaves the same for reading.
-extern "C" fn asset_open_file_descriptor(
-    asset: *mut c_void,
-    out_start: *mut i64,
-    out_length: *mut i64,
-) -> c_int {
+extern "C" fn asset_open_file_descriptor(asset: *mut c_void, out_start: *mut i64, out_length: *mut i64) -> c_int {
     // SAFETY: `asset` is null or came from asset_manager_open.
     let Some(a) = (unsafe { handle_ref::<Asset>(asset) }) else {
         return -1;
@@ -1364,11 +1342,7 @@ impl AssetDir {
 /// already has and are not known to add any, so the APK's index is the listing.
 fn list_dir<'a>(entries: impl Iterator<Item = &'a str>, dir: &str) -> Vec<String> {
     let dir = dir.trim_matches('/');
-    let prefix = if dir.is_empty() {
-        "assets/".to_string()
-    } else {
-        format!("assets/{dir}/")
-    };
+    let prefix = if dir.is_empty() { "assets/".to_string() } else { format!("assets/{dir}/") };
     let mut names: Vec<String> = entries
         .filter_map(|e| e.strip_prefix(&prefix))
         .filter(|rest| !rest.is_empty() && !rest.contains('/'))
@@ -1398,10 +1372,8 @@ extern "C" fn asset_manager_open_dir(_mgr: *mut c_void, dir_name: *const c_char)
 /// merging whatever it finds across asset paths, not measured on a device).
 fn open_dir(manager: &Manager, dir: &str) -> Option<AssetDir> {
     let zip = manager.archive()?;
-    let names: Vec<std::ffi::CString> = list_dir(zip.file_names(), dir)
-        .into_iter()
-        .filter_map(|n| std::ffi::CString::new(n).ok())
-        .collect();
+    let names: Vec<std::ffi::CString> =
+        list_dir(zip.file_names(), dir).into_iter().filter_map(|n| std::ffi::CString::new(n).ok()).collect();
     if trace_assets_enabled() {
         tracing::trace!(target: "assets", "openDir: {dir:?} -> {} files", names.len());
     }
@@ -1465,8 +1437,7 @@ pub fn probe(name: &str) -> Result<usize, String> {
     // is exactly the failure this probe exists to catch.
     // SAFETY: `buf` points at `len` bytes owned by the asset, still open.
     let bytes = unsafe { std::slice::from_raw_parts(buf as *const u8, len) };
-    let checksum = bytes.first().copied().unwrap_or(0) as usize
-        + bytes.last().copied().unwrap_or(0) as usize;
+    let checksum = bytes.first().copied().unwrap_or(0) as usize + bytes.last().copied().unwrap_or(0) as usize;
     std::hint::black_box(checksum);
     asset_close(asset);
     Ok(len)
@@ -1630,7 +1601,8 @@ mod overlay_tests {
         // Too small: refused, and not a byte of it written.
         let mut small = vec![0x7fu8; 8];
         // SAFETY: as above with an 8-byte buffer.
-        let miss = unsafe { cordial_overlay_resolve(target.as_ptr(), 0, small.as_mut_ptr() as *mut c_char, small.len()) };
+        let miss =
+            unsafe { cordial_overlay_resolve(target.as_ptr(), 0, small.as_mut_ptr() as *mut c_char, small.len()) };
         assert_eq!(miss, 0);
         assert_eq!(small, vec![0x7fu8; 8], "a refused answer must not be partly written");
 
@@ -1647,10 +1619,7 @@ mod overlay_tests {
 
     #[test]
     fn get_next_file_name_walks_the_listing_once_then_answers_null() {
-        let names = ["a.json", "b.json"]
-            .iter()
-            .map(|n| std::ffi::CString::new(*n).unwrap())
-            .collect();
+        let names = ["a.json", "b.json"].iter().map(|n| std::ffi::CString::new(*n).unwrap()).collect();
         let dir = Box::into_raw(Box::new(AssetDir { names, next: 0 })) as *mut c_void;
         let mut seen = Vec::new();
         loop {
@@ -1707,7 +1676,7 @@ mod overlay_tests {
         assert!(r.seek(SeekFrom::End(-99)).is_err());
         // The failed seek must not have moved it -- a position quietly
         // clamped to zero would read the wrong entry rather than fail.
-        assert_eq!(r.seek(SeekFrom::Current(0)).unwrap(), 0);
+        assert_eq!(r.stream_position().unwrap(), 0);
     }
 
     #[test]
@@ -1748,14 +1717,12 @@ mod overlay_tests {
         let out = dir.join("assets");
 
         let old_apk = fake_apk(&dir, "old.apk", b"apk-v1");
-        extract_archive_to(&out, &old_apk, archive_of(&apk_with(&[("assets/x.txt", b"old")])))
-            .unwrap();
+        extract_archive_to(&out, &old_apk, archive_of(&apk_with(&[("assets/x.txt", b"old")]))).unwrap();
         assert_eq!(std::fs::read(out.join("x.txt")).unwrap(), b"old");
 
         let new_apk = fake_apk(&dir, "new.apk", b"apk-v2-longer");
         assert!(!cordial_update::cache::is_current(&out, &new_apk));
-        extract_archive_to(&out, &new_apk, archive_of(&apk_with(&[("assets/x.txt", b"new")])))
-            .unwrap();
+        extract_archive_to(&out, &new_apk, archive_of(&apk_with(&[("assets/x.txt", b"new")]))).unwrap();
         assert_eq!(std::fs::read(out.join("x.txt")).unwrap(), b"new");
         assert!(cordial_update::cache::is_current(&out, &new_apk));
     }
@@ -1765,8 +1732,7 @@ mod overlay_tests {
         let dir = scratch("extract-unchanged");
         let out = dir.join("assets");
         let apk = fake_apk(&dir, "base.apk", b"apk-v1");
-        extract_archive_to(&out, &apk, archive_of(&apk_with(&[("assets/x.txt", b"one")])))
-            .unwrap();
+        extract_archive_to(&out, &apk, archive_of(&apk_with(&[("assets/x.txt", b"one")]))).unwrap();
         // `extract_to`'s early return keys on exactly this, and it is the one
         // thing standing between a launch and re-unpacking ninety megabytes.
         assert!(cordial_update::cache::is_current(&out, &apk));
@@ -1808,10 +1774,7 @@ mod overlay_tests {
         extract_archive_to(
             &out,
             &apk,
-            archive_of(&apk_with(&[
-                ("assets/../../escaped.txt", b"no"),
-                ("assets/kept.txt", b"yes"),
-            ])),
+            archive_of(&apk_with(&[("assets/../../escaped.txt", b"no"), ("assets/kept.txt", b"yes")])),
         )
         .unwrap();
         assert!(out.join("kept.txt").exists());
@@ -1873,10 +1836,8 @@ mod overlay_tests {
         write(&a, "content/sounds/click.ogg", b"a");
         write(&b, "content/sounds/click.ogg", b"b");
 
-        let index = build_index(&[
-            layer(OverlaySource::Plugin("a".into()), &a),
-            layer(OverlaySource::Plugin("b".into()), &b),
-        ]);
+        let index =
+            build_index(&[layer(OverlaySource::Plugin("a".into()), &a), layer(OverlaySource::Plugin("b".into()), &b)]);
         let hit = index.get("content/sounds/click.ogg").unwrap();
         assert_eq!(hit.source, OverlaySource::Plugin("b".into()));
         assert_eq!(std::fs::read(&hit.path).unwrap(), b"b");
@@ -1894,10 +1855,7 @@ mod overlay_tests {
         write(&a, "content/fonts/SourceSansPro-Regular.ttf", b"retro");
         write(&b, "content/fonts/SourceSansPro-Regular.ttf", b"mine");
 
-        let index = build_index(&[
-            layer(OverlaySource::Plugin("retro-ui".into()), &a),
-            layer(OverlaySource::User, &b),
-        ]);
+        let index = build_index(&[layer(OverlaySource::Plugin("retro-ui".into()), &a), layer(OverlaySource::User, &b)]);
         let shadowing = index.shadowing();
         assert_eq!(shadowing.len(), 1);
         let (name, resolved) = shadowing[0];
@@ -1939,7 +1897,10 @@ mod overlay_tests {
 
         let index = build_index(&[layer(OverlaySource::Plugin("x".into()), &dir)]);
         assert!(index.get("content/escape.png").is_none(), "a symlink out of the root must not be indexed");
-        assert!(index.get("content/legit.png").is_some(), "the defence is about leaving the root, not refusing everything");
+        assert!(
+            index.get("content/legit.png").is_some(),
+            "the defence is about leaving the root, not refusing everything"
+        );
     }
 
     #[test]
@@ -2083,7 +2044,10 @@ mod overlay_tests {
         set_asset_root(&root);
 
         assert!(resolve_asset_path("/etc/passwd", false).is_none());
-        assert!(resolve_asset_path("content/textures/wood.png", false).is_none(), "a relative path is not under the root");
+        assert!(
+            resolve_asset_path("content/textures/wood.png", false).is_none(),
+            "a relative path is not under the root"
+        );
         assert!(
             resolve_asset_path(&root.join("content/textures/wood.png").to_string_lossy(), false).is_some(),
             "a path genuinely under the asset root still resolves"
@@ -2160,9 +2124,7 @@ mod overlay_tests {
         register_plugin_root("pack", overlay);
 
         let apk: BTreeSet<String> =
-            ["content/textures/asked.png".to_string(), "content/textures/never.png".to_string()]
-                .into_iter()
-                .collect();
+            ["content/textures/asked.png".to_string(), "content/textures/never.png".to_string()].into_iter().collect();
         assert!(stale(&apk).is_empty(), "both names exist in the build, so neither is stale");
 
         record("content/textures/asked.png", Served::Overlay(OverlaySource::Plugin("pack".into())));

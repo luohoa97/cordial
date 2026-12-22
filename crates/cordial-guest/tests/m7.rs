@@ -36,7 +36,9 @@ fn m7_keys_match_bionic() {
         assert_eq!(get(&rt2, g, k), 0);
         assert_eq!(set(&rt2, s, k, 7), 0);
         assert_eq!(get(&rt2, g, k), 7);
-    }).join().unwrap();
+    })
+    .join()
+    .unwrap();
     assert_eq!(get(&rt, g, k), 0x1234);
 
     // Delete, then a new key in the same slot: the old value must not
@@ -75,8 +77,7 @@ fn m7_key_destructors_run_at_thread_exit() {
     let (g, s) = rt.key_functions();
     let addr = &DTOR_SEEN as *const AtomicU64 as u64;
     // ldr x9, #16; str x0, [x9]; ret; nop; .quad addr
-    let code: Vec<u32> = vec![0x5800_0089, 0xf900_0120, 0xd65f_03c0, 0xd503_201f,
-                              addr as u32, (addr >> 32) as u32];
+    let code: Vec<u32> = vec![0x5800_0089, 0xf900_0120, 0xd65f_03c0, 0xd503_201f, addr as u32, (addr >> 32) as u32];
     let bytes: Vec<u8> = code.iter().flat_map(|w| w.to_le_bytes()).collect();
     let dtor = cordial_guest::Mapping::with_contents(&bytes, 0);
     let k = rt.key_create(dtor.addr()).unwrap() as u64;
@@ -87,7 +88,9 @@ fn m7_key_destructors_run_at_thread_exit() {
         assert_eq!(set(&rt2, s, k_null, 0), 0);
         key_clean_all(&rt2).unwrap();
         assert_eq!(get(&rt2, g, k), 0, "cleared before the destructor ran");
-    }).join().unwrap();
+    })
+    .join()
+    .unwrap();
     assert_eq!(DTOR_SEEN.load(Ordering::SeqCst), 0xabc);
 }
 
@@ -104,8 +107,10 @@ fn m7_hints_complete_and_wfi_still_stops() {
     let hints = code(&[0xd503_20bf, 0xd503_205f, 0xd503_203f, 0xd503_209f, 0x9100_0400, 0xd65f_03c0]);
     assert_eq!(guest_call(&rt, hints.addr(), &[41], &[]).expect("hints returned").x0, 42);
     let wfi = code(&[0xd503_207f, 0xd65f_03c0]);
-    assert_eq!(guest_call(&rt, wfi.addr(), &[], &[]).unwrap_err(),
-               cordial_guest::Fault::Exception { pc: wfi.addr(), kind: cordial_guest::Exception::WaitForInterrupt });
+    assert_eq!(
+        guest_call(&rt, wfi.addr(), &[], &[]).unwrap_err(),
+        cordial_guest::Fault::Exception { pc: wfi.addr(), kind: cordial_guest::Exception::WaitForInterrupt }
+    );
 }
 
 extern "C" {
@@ -188,7 +193,8 @@ fn m7_string_functions_match_libc() {
                     let mut a2 = a.clone();
                     a2[off + at] = x;
                     b[off + at] = y;
-                    let (r, _) = call(cmp, &[a2.as_ptr() as u64 + off as u64, b.as_ptr() as u64 + off as u64, n as u64]);
+                    let (r, _) =
+                        call(cmp, &[a2.as_ptr() as u64 + off as u64, b.as_ptr() as u64 + off as u64, n as u64]);
                     // SAFETY: both ranges are inside their buffers.
                     let w = unsafe { memcmp(a2.as_ptr().add(off), b.as_ptr().add(off), n) };
                     assert_eq!((r as i32).signum(), w.signum(), "memcmp n={n} at={at} {x:#x} vs {y:#x}");

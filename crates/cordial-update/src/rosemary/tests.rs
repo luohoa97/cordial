@@ -35,7 +35,9 @@ impl FakeNet {
         match self.replies.get(url) {
             Some(Reply::Body(b)) => Ok(b),
             Some(Reply::Status(s)) => Err(Unreachable::Status { url: url.into(), status: *s, body: String::new() }),
-            Some(Reply::Transport) | None => Err(Unreachable::Transport { url: url.into(), why: "no route to host".into() }),
+            Some(Reply::Transport) | None => {
+                Err(Unreachable::Transport { url: url.into(), why: "no route to host".into() })
+            }
         }
     }
 }
@@ -44,7 +46,14 @@ impl Net for FakeNet {
     fn get_text(&self, url: &str, _max: u64) -> Result<String, Unreachable> {
         Ok(String::from_utf8_lossy(self.reply(url)?).into_owned())
     }
-    fn download(&self, url: &str, into: &Path, _max: u64, cancel: &Cancel, progress: &mut dyn FnMut(u64, Option<u64>)) -> Result<(), Unreachable> {
+    fn download(
+        &self,
+        url: &str,
+        into: &Path,
+        _max: u64,
+        cancel: &Cancel,
+        progress: &mut dyn FnMut(u64, Option<u64>),
+    ) -> Result<(), Unreachable> {
         let body = self.reply(url)?;
         cancel.check()?;
         std::fs::write(into, body).unwrap();
@@ -65,7 +74,8 @@ fn b64(bytes: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
     for c in bytes.chunks(3) {
-        let n = (u32::from(c[0]) << 16) | (u32::from(*c.get(1).unwrap_or(&0)) << 8) | u32::from(*c.get(2).unwrap_or(&0));
+        let n =
+            (u32::from(c[0]) << 16) | (u32::from(*c.get(1).unwrap_or(&0)) << 8) | u32::from(*c.get(2).unwrap_or(&0));
         for i in 0..4 {
             if i <= c.len() {
                 out.push(T[((n >> (18 - 6 * i)) & 63) as usize] as char);
@@ -139,7 +149,9 @@ fn a_good_release_is_installed_executable_with_a_current_pointer() {
     let root = tmp("good");
     let net = net_with(&[good("0.1.0")], &[], true);
     let mut seen = Vec::new();
-    let got = fetch_latest(&root, REPO, Arch::X86_64, &net, false, &Cancel::new(), &mut |p| seen.push(format!("{p:?}"))).unwrap();
+    let got =
+        fetch_latest(&root, REPO, Arch::X86_64, &net, false, &Cancel::new(), &mut |p| seen.push(format!("{p:?}")))
+            .unwrap();
     assert_eq!(got.version, "0.1.0");
     assert_eq!(got.appimage, root.join("0.1.0").join(APPIMAGE));
     assert!(got.provenance.subject_matches && !got.provenance.signature_chain_verified);
@@ -153,7 +165,8 @@ fn a_good_release_is_installed_executable_with_a_current_pointer() {
     let marker = std::fs::read_to_string(root.join("0.1.0").join(MARKER)).unwrap();
     assert!(marker.contains("\"signature_chain_verified\": false"), "{marker}");
     // Nothing is left behind in the root but the version, and the pointer.
-    let names: Vec<_> = std::fs::read_dir(&root).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    let names: Vec<_> =
+        std::fs::read_dir(&root).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     assert!(names.iter().all(|n| n == "0.1.0" || n == CURRENT), "{names:?}");
     let _ = std::fs::remove_dir_all(root);
 }
@@ -254,7 +267,11 @@ fn offline_with_nothing_kept_is_an_error_and_with_a_kept_build_falls_back_to_it(
     let online = net_with(&[good("0.1.0")], &[], false);
     let host = Arch::host().unwrap();
     let image = elf(host.elf_machine(), b"0.1.0");
-    let online = if host == Arch::X86_64 { online } else { net_with(&[Release { version: "0.1.0", arch: host, image }], &[], false) };
+    let online = if host == Arch::X86_64 {
+        online
+    } else {
+        net_with(&[Release { version: "0.1.0", arch: host, image }], &[], false)
+    };
     ensure(&root, REPO, &online, &Cancel::new(), &mut |_| {}).unwrap();
     let got = ensure(&root, REPO, &net, &Cancel::new(), &mut |_| {}).unwrap();
     assert!(got.offline && got.already_installed && got.version == "0.1.0");
@@ -264,7 +281,10 @@ fn offline_with_nothing_kept_is_an_error_and_with_a_kept_build_falls_back_to_it(
     let (image, _) = asset_names("0.2.0", host);
     broken.put(asset_url(REPO, "v0.2.0", &image), b"junk".to_vec());
     if host == Arch::X86_64 {
-        assert!(matches!(ensure(&root, REPO, &broken, &Cancel::new(), &mut |_| {}), Err(RosemaryError::Refused { .. })));
+        assert!(matches!(
+            ensure(&root, REPO, &broken, &Cancel::new(), &mut |_| {}),
+            Err(RosemaryError::Refused { .. })
+        ));
     }
     let _ = std::fs::remove_dir_all(root);
 }
@@ -280,7 +300,10 @@ fn no_release_yet_says_so_whether_the_list_is_empty_or_the_repo_answers_404() {
     let err = run(&root, &net, false).unwrap_err();
     assert!(err.to_string().starts_with("no Rosemary release published yet"), "{err}");
     // Prereleases and drafts do not count.
-    net.put(api_url(REPO), r#"[{"tag_name":"v1.0.0","prerelease":true,"assets":[]},{"tag_name":"v1.0.1","draft":true,"assets":[]}]"#);
+    net.put(
+        api_url(REPO),
+        r#"[{"tag_name":"v1.0.0","prerelease":true,"assets":[]},{"tag_name":"v1.0.1","draft":true,"assets":[]}]"#,
+    );
     assert!(matches!(run(&root, &net, false), Err(RosemaryError::NoRelease { .. })));
     // An answer that is not a release list is malformed, not "no release".
     net.put(api_url(REPO), r#"{"message":"rate limited"}"#);

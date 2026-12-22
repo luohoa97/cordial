@@ -329,7 +329,15 @@ pub fn info() -> String {
 }
 
 /// From `vkCreateSwapchainKHR`, after it succeeds.
-pub fn note_window_swapchain(device: u64, surface: u64, swapchain: u64, width: u32, height: u32, format: u32, usage: u32) {
+pub fn note_window_swapchain(
+    device: u64,
+    surface: u64,
+    swapchain: u64,
+    width: u32,
+    height: u32,
+    format: u32,
+    usage: u32,
+) {
     let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());
     let s = g.get_or_insert_with(State::default);
     s.window = Some(Window { device, surface, swapchain, width, height, format, usage });
@@ -384,7 +392,9 @@ pub fn frame(eye: &Eye) {
         // frame is the cost of a resize.
         drop(g);
         match super::vulkan::recreate_mirror_swapchain(w.device, w.swapchain, width, height) {
-            Ok(_) => tracing::debug!(target: "xr", "xr mirror: window swapchain {}x{} -> {width}x{height}", w.width, w.height),
+            Ok(_) => {
+                tracing::debug!(target: "xr", "xr mirror: window swapchain {}x{} -> {width}x{height}", w.width, w.height)
+            }
             Err(e) => tracing::warn!(target: "xr", "xr mirror: could not follow the window to {width}x{height}: {e}"),
         }
         return;
@@ -429,12 +439,16 @@ pub fn frame(eye: &Eye) {
         Err(e) if e == OUT_OF_DATE => {
             s.live = None;
             drop(g);
-            let size = super::wayland::current().map(|c| c.geometry()).map_or((w.width, w.height), |c| {
-                (c.0.max(1) as u32, c.1.max(1) as u32)
-            });
+            let size = super::wayland::current()
+                .map(|c| c.geometry())
+                .map_or((w.width, w.height), |c| (c.0.max(1) as u32, c.1.max(1) as u32));
             match super::vulkan::recreate_mirror_swapchain(w.device, w.swapchain, size.0, size.1) {
-                Ok(_) => tracing::debug!(target: "xr", "xr mirror: window swapchain out of date, rebuilt at {}x{}", size.0, size.1),
-                Err(e) => tracing::warn!(target: "xr", "xr mirror: window swapchain out of date, and rebuilding it failed: {e}"),
+                Ok(_) => {
+                    tracing::debug!(target: "xr", "xr mirror: window swapchain out of date, rebuilt at {}x{}", size.0, size.1)
+                }
+                Err(e) => {
+                    tracing::warn!(target: "xr", "xr mirror: window swapchain out of date, and rebuilding it failed: {e}")
+                }
             }
         }
         Err(e) => {
@@ -596,7 +610,12 @@ fn mirror(l: &mut Live, w: &Window, eye: &Eye) -> Result<bool, String> {
     let (cb, target) = (slot.cb, l.images[index as usize]);
 
     (f.reset_command_buffer)(cb, 0);
-    let begin = CmdBeginInfo { s_type: ST_COMMAND_BUFFER_BEGIN_INFO, next: std::ptr::null(), flags: CMD_ONE_TIME, inheritance: std::ptr::null() };
+    let begin = CmdBeginInfo {
+        s_type: ST_COMMAND_BUFFER_BEGIN_INFO,
+        next: std::ptr::null(),
+        flags: CMD_ONE_TIME,
+        inheritance: std::ptr::null(),
+    };
     (f.begin_command_buffer)(cb, &begin);
 
     let whole = Range { aspect: ASPECT_COLOR, base_mip: 0, mips: 1, base_layer: 0, layers: 1 };
@@ -614,18 +633,44 @@ fn mirror(l: &mut Live, w: &Window, eye: &Eye) -> Result<bool, String> {
         range,
     };
     let barrier = |src_stage, dst_stage, b: &[Barrier]| {
-        (f.cmd_pipeline_barrier)(cb, src_stage, dst_stage, 0, 0, std::ptr::null(), 0, std::ptr::null(), b.len() as u32, b.as_ptr());
+        (f.cmd_pipeline_barrier)(
+            cb,
+            src_stage,
+            dst_stage,
+            0,
+            0,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            b.len() as u32,
+            b.as_ptr(),
+        );
     };
     // Into transfer layouts. The eyes' last writer is the engine's colour
     // output, submitted before this release; the window image's old contents
     // are not wanted.
-    barrier(STAGE_ALL_COMMANDS | STAGE_TOP, STAGE_TRANSFER, &[
-        bar(eye.image, eye_range, ACCESS_COLOR_ATTACHMENT_WRITE, ACCESS_TRANSFER_READ, LAYOUT_COLOR_ATTACHMENT, LAYOUT_TRANSFER_SRC),
-        bar(target, whole, 0, ACCESS_TRANSFER_WRITE, LAYOUT_UNDEFINED, LAYOUT_TRANSFER_DST),
-    ]);
+    barrier(
+        STAGE_ALL_COMMANDS | STAGE_TOP,
+        STAGE_TRANSFER,
+        &[
+            bar(
+                eye.image,
+                eye_range,
+                ACCESS_COLOR_ATTACHMENT_WRITE,
+                ACCESS_TRANSFER_READ,
+                LAYOUT_COLOR_ATTACHMENT,
+                LAYOUT_TRANSFER_SRC,
+            ),
+            bar(target, whole, 0, ACCESS_TRANSFER_WRITE, LAYOUT_UNDEFINED, LAYOUT_TRANSFER_DST),
+        ],
+    );
     // Black bars, then the eye fitted to the window.
     (f.cmd_clear_color_image)(cb, target, LAYOUT_TRANSFER_DST, &[0.0, 0.0, 0.0, 1.0], 1, &whole);
-    barrier(STAGE_TRANSFER, STAGE_TRANSFER, &[bar(target, whole, ACCESS_TRANSFER_WRITE, ACCESS_TRANSFER_WRITE, LAYOUT_TRANSFER_DST, LAYOUT_TRANSFER_DST)]);
+    barrier(
+        STAGE_TRANSFER,
+        STAGE_TRANSFER,
+        &[bar(target, whole, ACCESS_TRANSFER_WRITE, ACCESS_TRANSFER_WRITE, LAYOUT_TRANSFER_DST, LAYOUT_TRANSFER_DST)],
+    );
     let left = View { layer: eye.layer, rect: eye.rect, fov: eye.fov };
     for (layer, src, dst) in compose(left, w.width, w.height) {
         let blit = Blit {
@@ -638,10 +683,21 @@ fn mirror(l: &mut Live, w: &Window, eye: &Eye) -> Result<bool, String> {
     }
     // Back to where the runtime expects the eye to be, and the window image
     // to where a present expects it.
-    barrier(STAGE_TRANSFER, STAGE_ALL_COMMANDS | STAGE_BOTTOM, &[
-        bar(eye.image, eye_range, ACCESS_TRANSFER_READ, ACCESS_COLOR_ATTACHMENT_READ | ACCESS_COLOR_ATTACHMENT_WRITE, LAYOUT_TRANSFER_SRC, LAYOUT_COLOR_ATTACHMENT),
-        bar(target, whole, ACCESS_TRANSFER_WRITE, 0, LAYOUT_TRANSFER_DST, LAYOUT_PRESENT_SRC),
-    ]);
+    barrier(
+        STAGE_TRANSFER,
+        STAGE_ALL_COMMANDS | STAGE_BOTTOM,
+        &[
+            bar(
+                eye.image,
+                eye_range,
+                ACCESS_TRANSFER_READ,
+                ACCESS_COLOR_ATTACHMENT_READ | ACCESS_COLOR_ATTACHMENT_WRITE,
+                LAYOUT_TRANSFER_SRC,
+                LAYOUT_COLOR_ATTACHMENT,
+            ),
+            bar(target, whole, ACCESS_TRANSFER_WRITE, 0, LAYOUT_TRANSFER_DST, LAYOUT_PRESENT_SRC),
+        ],
+    );
     (f.end_command_buffer)(cb);
 
     let submit = Submit {
@@ -717,7 +773,11 @@ fn compose(eye: View, dw: u32, dh: u32) -> Vec<(u32, (i32, i32, i32, i32), (i32,
     let (rx, ry, rw, rh) = eye.rect;
     let src = (rx, ry, rx + rw as i32, ry + rh as i32);
     let dst = (dx(t[0]), dy(t[3]), dx(t[1]), dy(t[2]));
-    if dst.2 > dst.0 && dst.3 > dst.1 { vec![(eye.layer, src, dst)] } else { Vec::new() }
+    if dst.2 > dst.0 && dst.3 > dst.1 {
+        vec![(eye.layer, src, dst)]
+    } else {
+        Vec::new()
+    }
 }
 
 #[cfg(test)]

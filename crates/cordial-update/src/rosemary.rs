@@ -77,7 +77,10 @@ pub fn repo() -> Result<String, String> {
 
 fn valid_repo(s: &str) -> bool {
     let part = |p: &str| {
-        !p.is_empty() && p != "." && p != ".." && p.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        !p.is_empty()
+            && p != "."
+            && p != ".."
+            && p.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
     };
     s.split_once('/').is_some_and(|(o, n)| part(o) && part(n))
 }
@@ -125,16 +128,30 @@ impl Arch {
 #[derive(Debug)]
 pub enum RosemaryError {
     /// The repository has no stable release yet.
-    NoRelease { repo: String },
+    NoRelease {
+        repo: String,
+    },
     /// Releases exist and none carries an AppImage for this architecture.
-    NoAsset { arch: &'static str, tag: String },
+    NoAsset {
+        arch: &'static str,
+        tag: String,
+    },
     Net(Unreachable),
     /// A file arrived and does not say what it must.
-    Malformed { what: String, why: String },
+    Malformed {
+        what: String,
+        why: String,
+    },
     /// A file arrived and was refused; nothing was installed.
-    Refused { what: String, why: String },
+    Refused {
+        what: String,
+        why: String,
+    },
     /// The offered release is older than the one installed.
-    Downgrade { installed: String, offered: String },
+    Downgrade {
+        installed: String,
+        offered: String,
+    },
     UnsupportedHost,
     Io(std::io::Error),
 }
@@ -210,7 +227,8 @@ const ACCEPT: [(&str, &str); 2] = [("Accept", "application/vnd.github+json"), ("
 
 impl Net for Http {
     fn get_text(&self, url: &str, max: u64) -> Result<String, Unreachable> {
-        let agent = if self.quick { url_policy::agent(Duration::from_secs(4), Duration::from_secs(10)) } else { agent() };
+        let agent =
+            if self.quick { url_policy::agent(Duration::from_secs(4), Duration::from_secs(10)) } else { agent() };
         let (final_url, mut response) = url_policy::walk(&agent, url, &allowed(), &ACCEPT)?;
         let status = response.status().as_u16();
         let body = response
@@ -433,10 +451,8 @@ pub fn select(json: &str, arch: Arch, repo: &str) -> Result<Release, RosemaryErr
         // is simply not the name that was asked for.
         let Some(asset) = r.assets.iter().find(|a| a.name == appimage) else { continue };
         if best.as_ref().is_none_or(|(b, _)| ver > b) {
-            best = Some((
-                ver.clone(),
-                Release { tag: r.tag_name.clone(), version, appimage, size: asset.size, bundle },
-            ));
+            best =
+                Some((ver.clone(), Release { tag: r.tag_name.clone(), version, appimage, size: asset.size, bundle }));
         }
     }
     best.map(|(_, r)| r).ok_or_else(|| {
@@ -459,7 +475,10 @@ pub fn parse_sums(text: &str) -> Result<Vec<(Sha256Hash, String)>, String> {
     let mut out = Vec::new();
     for (i, line) in text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty()) {
         let (hash, rest) = line.split_at_checked(64).ok_or_else(|| format!("line {}: too short", i + 1))?;
-        let name = rest.strip_prefix("  ").or_else(|| rest.strip_prefix(" *")).ok_or_else(|| format!("line {}: no name", i + 1))?;
+        let name = rest
+            .strip_prefix("  ")
+            .or_else(|| rest.strip_prefix(" *"))
+            .ok_or_else(|| format!("line {}: no name", i + 1))?;
         if name.is_empty()
             || name == "."
             || name == ".."
@@ -489,7 +508,9 @@ fn hash_file(path: &Path) -> std::io::Result<Sha256Hash> {
 
 fn check_elf(path: &Path, arch: Arch) -> Result<(), String> {
     let mut head = [0u8; 20];
-    std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut head)).map_err(|_| "shorter than an ELF header".to_string())?;
+    std::fs::File::open(path)
+        .and_then(|mut f| f.read_exact(&mut head))
+        .map_err(|_| "shorter than an ELF header".to_string())?;
     if &head[..4] != b"\x7fELF" {
         return Err("not an ELF file".into());
     }
@@ -612,7 +633,9 @@ pub fn fetch_latest(
     progress(Progress::Asking { provider: "rosemary" });
     let listing = match net.get_text(&api_url(repo), MAX_SMALL) {
         Ok(t) => t,
-        Err(Unreachable::Status { status: 404, .. }) => return Err(RosemaryError::NoRelease { repo: repo.to_string() }),
+        Err(Unreachable::Status { status: 404, .. }) => {
+            return Err(RosemaryError::NoRelease { repo: repo.to_string() })
+        }
         Err(e) => return Err(e.into()),
     };
     let release = select(&listing, arch, repo)?;
@@ -653,7 +676,8 @@ fn stage_and_keep(
     let sums = net.get_text(&asset_url(repo, &release.tag, "SHA256SUMS"), MAX_SMALL)?;
     let entries = parse_sums(&sums).map_err(|why| RosemaryError::Malformed { what: "SHA256SUMS".into(), why })?;
     let mut matching = entries.iter().filter(|(_, n)| *n == release.appimage).map(|(h, _)| *h);
-    let expected = matching.next().ok_or_else(|| refuse("SHA256SUMS", format!("it has no line for {}", release.appimage)))?;
+    let expected =
+        matching.next().ok_or_else(|| refuse("SHA256SUMS", format!("it has no line for {}", release.appimage)))?;
     if matching.any(|h| h != expected) {
         return Err(refuse("SHA256SUMS", format!("it lists {} twice with different digests", release.appimage)));
     }
@@ -679,7 +703,8 @@ fn stage_and_keep(
     check_elf(&part, arch).map_err(|why| refuse(&release.appimage, why))?;
 
     let bundle = net.get_text(&asset_url(repo, &release.tag, &release.bundle), MAX_SMALL)?;
-    let provenance = check_provenance(&bundle, &release.appimage, &actual).map_err(|why| refuse(&release.bundle, why))?;
+    let provenance =
+        check_provenance(&bundle, &release.appimage, &actual).map_err(|why| refuse(&release.bundle, why))?;
     cancel.check()?;
 
     // Executable only now, after every check above passed.
@@ -753,7 +778,11 @@ fn kept(root: &Path, version: &str, offline: bool) -> Result<Installed, Rosemary
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default();
-    let sha256 = marker["sha256"].as_str().and_then(|s| Sha256Hash::parse(s).ok()).map_or_else(|| hash_file(&appimage), Ok).map_err(io_err)?;
+    let sha256 = marker["sha256"]
+        .as_str()
+        .and_then(|s| Sha256Hash::parse(s).ok())
+        .map_or_else(|| hash_file(&appimage), Ok)
+        .map_err(io_err)?;
     Ok(Installed {
         version: version.to_string(),
         appimage,
@@ -804,7 +833,8 @@ pub fn ensure(
 
 /// False when `CORDIAL_ROSEMARY_UPDATE` is `0`, `false`, `off` or `no`.
 pub fn update_enabled() -> bool {
-    !std::env::var(UPDATE_ENV).is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no"))
+    !std::env::var(UPDATE_ENV)
+        .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no"))
 }
 
 /// The version of a newer stable release than the managed copy, asking only.
@@ -814,13 +844,20 @@ pub fn update_enabled() -> bool {
 /// builds follow, and never installs behind the user's back. `None` when
 /// nothing managed is installed (the first install belongs to the download
 /// job), when the installed copy is current, or newer than any release offered.
-pub fn newer_than_installed(root: &Path, repo: &str, arch: Arch, net: &dyn Net) -> Result<Option<String>, RosemaryError> {
+pub fn newer_than_installed(
+    root: &Path,
+    repo: &str,
+    arch: Arch,
+    net: &dyn Net,
+) -> Result<Option<String>, RosemaryError> {
     let Some((_, installed)) = current_version(root).and_then(|v| Version::parse(&v).map(|p| (v, p))) else {
         return Ok(None);
     };
     let listing = match net.get_text(&api_url(repo), MAX_SMALL) {
         Ok(t) => t,
-        Err(Unreachable::Status { status: 404, .. }) => return Err(RosemaryError::NoRelease { repo: repo.to_string() }),
+        Err(Unreachable::Status { status: 404, .. }) => {
+            return Err(RosemaryError::NoRelease { repo: repo.to_string() })
+        }
         Err(e) => return Err(e.into()),
     };
     let release = select(&listing, arch, repo)?;

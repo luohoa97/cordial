@@ -48,11 +48,8 @@ pub const GIT_SHA: Option<&str> = option_env!("CORDIAL_GIT_SHA");
 /// that behaved differently when this string was missing would be one. It is
 /// here to be read, including by somebody who has forked this and is deciding
 /// what they owe.
-pub const NOTICE: &str = concat!(
-    "Cordial ",
-    env!("CARGO_PKG_VERSION"),
-    " — GPL-3.0-or-later — https://github.com/luohoa97/cordial"
-);
+pub const NOTICE: &str =
+    concat!("Cordial ", env!("CARGO_PKG_VERSION"), " — GPL-3.0-or-later — https://github.com/luohoa97/cordial");
 
 /// Version and provenance together, for a title bar or a bug report.
 ///
@@ -162,10 +159,7 @@ mod tests {
     fn the_notice_carries_the_version_the_licence_and_the_project() {
         assert!(NOTICE.contains(VERSION), "{NOTICE} does not name this build");
         assert!(NOTICE.contains("GPL-3.0-or-later"), "{NOTICE} does not state the licence");
-        assert!(
-            NOTICE.contains("https://github.com/luohoa97/cordial"),
-            "{NOTICE} does not say where this came from"
-        );
+        assert!(NOTICE.contains("https://github.com/luohoa97/cordial"), "{NOTICE} does not say where this came from");
     }
 
     /// The commit never leaks into the version half of the display string.

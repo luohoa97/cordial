@@ -75,9 +75,7 @@ impl EventRegistry {
         }
         let full = format!("{plugin}/{name}");
         match self.owners.get(&full) {
-            Some(owner) if owner != plugin => {
-                Err(format!("{full:?} is already declared by {owner:?}"))
-            }
+            Some(owner) if owner != plugin => Err(format!("{full:?} is already declared by {owner:?}")),
             _ => {
                 self.owners.insert(full.clone(), plugin.to_string());
                 Ok(full)

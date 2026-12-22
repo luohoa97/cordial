@@ -103,8 +103,7 @@ const URL: &str = "https://clientsettingscdn.roblox.com/v2/settings/application/
 /// `CORDIAL_ENGINE_SETTINGS=0` exists because a future rollout could reverse
 /// which endpoint works, and this file cannot tell that from either
 /// document's shape alone.
-const ENGINE_URL: &str =
-    "https://clientsettingscdn.roblox.com/v2/settings-compressed/application/GoogleAndroidApp.zst";
+const ENGINE_URL: &str = "https://clientsettingscdn.roblox.com/v2/settings-compressed/application/GoogleAndroidApp.zst";
 
 /// How long a cached copy is used before refetching.
 ///
@@ -139,8 +138,7 @@ fn engine_cache_path() -> PathBuf {
 /// both ask the same compressed endpoint, so one decompressor.
 fn fetch_and_decompress(url: &str) -> Result<String, String> {
     let raw = cordial_update::http::get_bytes(url).map_err(|e| e.to_string())?;
-    let decompressed =
-        zstd::stream::decode_all(std::io::Cursor::new(raw)).map_err(|e| format!("zstd decode: {e}"))?;
+    let decompressed = zstd::stream::decode_all(std::io::Cursor::new(raw)).map_err(|e| format!("zstd decode: {e}"))?;
     String::from_utf8(decompressed).map_err(|e| format!("not utf-8: {e}"))
 }
 
@@ -521,12 +519,8 @@ pub fn reapply_document(force: bool) -> Result<Option<Reapply>, String> {
 
 /// Merge overrides into `applicationSettings`, returning the document and how
 /// many were applied. Split out from layer resolution so it can be tested.
-fn merge(
-    doc: &str,
-    overrides: serde_json::Map<String, serde_json::Value>,
-) -> Result<(String, usize), &'static str> {
-    let mut parsed: serde_json::Value =
-        serde_json::from_str(doc).map_err(|_| "the settings document did not parse")?;
+fn merge(doc: &str, overrides: serde_json::Map<String, serde_json::Value>) -> Result<(String, usize), &'static str> {
+    let mut parsed: serde_json::Value = serde_json::from_str(doc).map_err(|_| "the settings document did not parse")?;
     let app = parsed
         .get_mut("applicationSettings")
         .and_then(serde_json::Value::as_object_mut)
@@ -639,12 +633,7 @@ mod history {
     /// Split from [`record`] so the engine-side fetch can be swapped out in a
     /// test: this is a unit test, not an integration test, and it should not
     /// depend on this host's network reaching a real Roblox CDN to pass.
-    fn record_with(
-        dir: &Path,
-        body: Option<&str>,
-        source: &Source,
-        fetch: impl FnOnce() -> Result<String, String>,
-    ) {
+    fn record_with(dir: &Path, body: Option<&str>, source: &Source, fetch: impl FnOnce() -> Result<String, String>) {
         if let Some(body) = body {
             let tag = match source {
                 Source::Explicit => "cordial-androidapp-explicit",
@@ -721,9 +710,7 @@ mod history {
         fn record_tags_the_cordial_side_document_with_its_source() {
             let dir = std::env::temp_dir().join("cordial-settings-history-test-tagged");
             let _ = std::fs::remove_dir_all(&dir);
-            record_with(&dir, Some("{}"), &Source::StaleCache, || {
-                Err("no network in a unit test".into())
-            });
+            record_with(&dir, Some("{}"), &Source::StaleCache, || Err("no network in a unit test".into()));
             let entries: Vec<_> = std::fs::read_dir(&dir)
                 .unwrap()
                 .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -786,11 +773,8 @@ mod tests {
         // Roblox stores every value as a string, so a config file written with
         // a bare `7` or `true` has to work rather than be a silent no-op.
         let doc = r#"{"applicationSettings":{}}"#;
-        let (out, _) = merge(
-            doc,
-            map(&[("FIntA", serde_json::json!(7)), ("FFlagB", serde_json::json!(true))]),
-        )
-        .unwrap();
+        let (out, _) =
+            merge(doc, map(&[("FIntA", serde_json::json!(7)), ("FFlagB", serde_json::json!(true))])).unwrap();
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
         assert_eq!(v["applicationSettings"]["FIntA"], "7");
         assert_eq!(v["applicationSettings"]["FFlagB"], "true");

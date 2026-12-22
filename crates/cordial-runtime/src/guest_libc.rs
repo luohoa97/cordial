@@ -53,6 +53,7 @@ const HWCAP_PMULL: u64 = 1 << 4;
 const HWCAP_SHA1: u64 = 1 << 5;
 const HWCAP_SHA2: u64 = 1 << 6;
 const HWCAP_CRC32: u64 = 1 << 7;
+#[cfg(test)]
 const HWCAP_ATOMICS: u64 = 1 << 8;
 const HWCAP_FCMA: u64 = 1 << 14;
 const HWCAP_ASIMDDP: u64 = 1 << 20;
@@ -74,8 +75,15 @@ const HWCAP_ASIMDDP: u64 = 1 << 20;
 /// and so reachable in a shipped client; a capability that is not there is
 /// a stub that lies, and only a test may ask for one.
 pub fn guest_hwcap() -> u64 {
-    let honest = HWCAP_FP | HWCAP_ASIMD | HWCAP_AES | HWCAP_PMULL | HWCAP_SHA1 | HWCAP_SHA2
-        | HWCAP_CRC32 | HWCAP_FCMA | HWCAP_ASIMDDP;
+    let honest = HWCAP_FP
+        | HWCAP_ASIMD
+        | HWCAP_AES
+        | HWCAP_PMULL
+        | HWCAP_SHA1
+        | HWCAP_SHA2
+        | HWCAP_CRC32
+        | HWCAP_FCMA
+        | HWCAP_ASIMDDP;
     #[cfg(test)]
     if ADVERTISE_ATOMICS.get() {
         return honest | HWCAP_ATOMICS;
@@ -496,14 +504,11 @@ fn dlsym() -> Handler {
         let (handle, sym) = (c.x(0) as *mut c_void, c.x(1) as *const c_char);
         // SAFETY: the guest's handle and symbol name, for the linker to check.
         let p = unsafe { __loader_dlsym(handle, sym, c.x(30) as *const c_void) } as u64;
-        let ok = p == 0
-            || c.runtime().stub_name(p).is_some()
-            || GUEST_DATA.get().is_some_and(|d| d.contains(&p))
-            || {
-                let mut info = [0u64; 4];
-                // SAFETY: a Dl_info-sized buffer of ours.
-                (unsafe { __loader_dladdr(p as *const c_void, &mut info) }) != 0 && is_guest_object(info[1])
-            };
+        let ok = p == 0 || c.runtime().stub_name(p).is_some() || GUEST_DATA.get().is_some_and(|d| d.contains(&p)) || {
+            let mut info = [0u64; 4];
+            // SAFETY: a Dl_info-sized buffer of ours.
+            (unsafe { __loader_dladdr(p as *const c_void, &mut info) }) != 0 && is_guest_object(info[1])
+        };
         if trace_dlsym() {
             let shown = if ok { p } else { 0 };
             tracing::trace!(target: "linker::dlsym", "guest dlsym({handle:p}, {}) -> {shown:#x}{}", guest_cstr(sym as u64),
@@ -578,8 +583,11 @@ fn dl_iterate_phdr() -> Handler {
             let ph = unsafe { info.phdr.add(i * 56) };
             // SAFETY: p_type at 0, p_offset at 8, p_vaddr at 16.
             let (ty, off, vaddr) = unsafe {
-                ((ph as *const u32).read_unaligned(), (ph.add(8) as *const u64).read_unaligned(),
-                 (ph.add(16) as *const u64).read_unaligned())
+                (
+                    (ph as *const u32).read_unaligned(),
+                    (ph.add(8) as *const u64).read_unaligned(),
+                    (ph.add(16) as *const u64).read_unaligned(),
+                )
             };
             if ty == 1 && off == 0 {
                 first_load = Some(vaddr);
@@ -601,8 +609,8 @@ fn dl_iterate_phdr() -> Handler {
         for info in &list {
             let copy = Box::new(*info);
             let p = &*copy as *const DlPhdrInfo as u64;
-            r = guest_call(c.runtime(), cb, &[p, std::mem::size_of::<DlPhdrInfo>() as u64, data], &[])?.x0
-                as u32 as u64;
+            r = guest_call(c.runtime(), cb, &[p, std::mem::size_of::<DlPhdrInfo>() as u64, data], &[])?.x0 as u32
+                as u64;
             if r != 0 {
                 break;
             }
@@ -877,10 +885,10 @@ fn utf8_handler(name: &str) -> Option<(Handler, &'static str)> {
 // The O_* bits that differ (design §3.1), arm64 against x86-64, from the two
 // kernels' `asm/fcntl.h`: everything else is the generic value on both.
 const O_PAIRS: [(u32, u32); 4] = [
-    (0o040000, 0o0200000),  // O_DIRECTORY
-    (0o100000, 0o0400000),  // O_NOFOLLOW
-    (0o200000, 0o0040000),  // O_DIRECT
-    (0o400000, 0o0100000),  // O_LARGEFILE
+    (0o040000, 0o0200000), // O_DIRECTORY
+    (0o100000, 0o0400000), // O_NOFOLLOW
+    (0o200000, 0o0040000), // O_DIRECT
+    (0o400000, 0o0100000), // O_LARGEFILE
 ];
 const O_DIFFERING_ARM64: u32 = 0o740000;
 const O_DIFFERING_X86: u32 = 0o0740000;
@@ -926,8 +934,14 @@ pub(crate) fn guest_openat(dirfd: i64, path: u64, flags: u32, mode: u32) -> Resu
 
 /// `guest_openat` through the native function `name` (`open` or
 /// `__open_2`, which are different functions in the native table).
-pub(crate) fn openat_via(name: &'static str, native: Option<usize>, dirfd: i64, path: u64, flags: u32, mode: u32)
-              -> Result<Result<u64, c_int>, Fault> {
+pub(crate) fn openat_via(
+    name: &'static str,
+    native: Option<usize>,
+    dirfd: i64,
+    path: u64,
+    flags: u32,
+    mode: u32,
+) -> Result<Result<u64, c_int>, Fault> {
     extern "C" {
         #[link_name = "openat"]
         fn host_openat(dirfd: c_int, path: *const c_char, flags: c_int, ...) -> c_int;
@@ -945,8 +959,14 @@ pub(crate) fn openat_via(name: &'static str, native: Option<usize>, dirfd: i64, 
         Some(f) if absolute || dirfd == AT_FDCWD => {
             // SAFETY: the native function, called with the types its C
             // declaration gives; the path is the guest's, a host address.
-            let out = unsafe { cordial_guest::invoke(name, f as *const c_void, &[Ty::Ptr, Ty::I32, Ty::U32],
-                                                     &[path, oflags_to_host(flags) as u64, mode as u64]) }?;
+            let out = unsafe {
+                cordial_guest::invoke(
+                    name,
+                    f as *const c_void,
+                    &[Ty::Ptr, Ty::I32, Ty::U32],
+                    &[path, oflags_to_host(flags) as u64, mode as u64],
+                )
+            }?;
             out.rax as u32 as i32
         }
         // SAFETY: the guest's descriptor and path.
@@ -1033,8 +1053,9 @@ fn stat(name: &'static str, native: Option<usize>) -> Handler {
         let first = if name == "fstat" { Ty::I32 } else { Ty::Ptr };
         // SAFETY: the host function named by `name`, called with the types its
         // C declaration gives; pointers are the guest's, which are host addresses.
-        let out = unsafe { cordial_guest::invoke(name, f as *const c_void, &[first, Ty::Ptr],
-                                        &[c.x(0), h.as_mut_ptr() as u64]) }?;
+        let out = unsafe {
+            cordial_guest::invoke(name, f as *const c_void, &[first, Ty::Ptr], &[c.x(0), h.as_mut_ptr() as u64])
+        }?;
         let r = out.rax as u32 as i32;
         if r == 0 {
             // SAFETY: the guest's struct stat.
@@ -1138,8 +1159,8 @@ fn madvise() -> Handler {
 fn va_values(name: &str, fmt: u64, ap: u64) -> Result<(Vec<Ty>, Vec<u64>), Fault> {
     // SAFETY: the guest's format string.
     let f = unsafe { CStr::from_ptr(fmt as *const c_char) };
-    let types = cordial_guest::printf_types(f.to_bytes())
-        .map_err(|why| Fault::Unsupported { thunk: name.into(), why })?;
+    let types =
+        cordial_guest::printf_types(f.to_bytes()).map_err(|why| Fault::Unsupported { thunk: name.into(), why })?;
     // SAFETY: by AAPCS64 a va_list argument is a pointer to the caller's.
     let mut va = unsafe { cordial_guest::VaList::read(ap) };
     let vals = types.iter().map(|&t| va.next(t)).collect();
@@ -1285,8 +1306,8 @@ fn scanf_arg_count(fmt: &[u8]) -> Result<usize, String> {
             b'e' | b'E' | b'f' | b'F' | b'g' | b'G' | b'a' | b'A' if long_double => {
                 return Err("%L: the guest's long double is binary128, the host's 80-bit".into());
             }
-            b'd' | b'i' | b'u' | b'o' | b'x' | b'X' | b'c' | b's' | b'p' | b'n' | b'e' | b'E' | b'f'
-            | b'F' | b'g' | b'G' | b'a' | b'A' => {}
+            b'd' | b'i' | b'u' | b'o' | b'x' | b'X' | b'c' | b's' | b'p' | b'n' | b'e' | b'E' | b'f' | b'F' | b'g'
+            | b'G' | b'a' | b'A' => {}
             c => return Err(format!("unknown scanf conversion %{}", c as char)),
         }
         if !suppress {
@@ -1374,8 +1395,13 @@ fn auxv_bytes() -> Vec<u8> {
         #[link_name = "getauxval"]
         fn host_getauxval(t: u64) -> u64;
     }
-    let mut v: Vec<(u64, u64)> = vec![(AT_HWCAP, guest_hwcap()), (AT_HWCAP2, 0), (AT_PAGESZ, 4096),
-                                      (AT_CLKTCK, 100), (AT_PLATFORM, c"aarch64".as_ptr() as u64)];
+    let mut v: Vec<(u64, u64)> = vec![
+        (AT_HWCAP, guest_hwcap()),
+        (AT_HWCAP2, 0),
+        (AT_PAGESZ, 4096),
+        (AT_CLKTCK, 100),
+        (AT_PLATFORM, c"aarch64".as_ptr() as u64),
+    ];
     for t in [AT_UID, AT_EUID, AT_GID, AT_EGID, AT_SECURE, AT_RANDOM] {
         // SAFETY: plain libc call.
         v.push((t, unsafe { host_getauxval(t) }));
@@ -1441,9 +1467,11 @@ fn fopen(native: Option<usize>) -> Handler {
 /// import table.
 /// `native` is what the x86-64 path would call for the same name, where a
 /// thunk translates around it rather than replacing it.
-pub fn handler(name: &str, rt: &Arc<Runtime>, native_of: &dyn Fn(&str) -> Option<usize>)
-    -> Option<(Handler, &'static str)>
-{
+pub fn handler(
+    name: &str,
+    rt: &Arc<Runtime>,
+    native_of: &dyn Fn(&str) -> Option<usize>,
+) -> Option<(Handler, &'static str)> {
     let native = native_of(name);
     Some(match name {
         "getauxval" => (getauxval(), "the emulated CPU's hwcaps (design §1.3)"),
@@ -1494,7 +1522,6 @@ pub fn handler(name: &str, rt: &Arc<Runtime>, native_of: &dyn Fn(&str) -> Option
     })
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1544,14 +1571,17 @@ mod tests {
             ADVERTISE_ATOMICS.set(false);
             let have_lse = u8::from(hwcap & HWCAP_ATOMICS != 0);
             let mut byte = 5u8;
-            let r = guest_call(&rt, code.addr(),
-                               &[5, 9, &mut byte as *mut u8 as u64, &have_lse as *const u8 as u64], &[]);
+            let r =
+                guest_call(&rt, code.addr(), &[5, 9, &mut byte as *mut u8 as u64, &have_lse as *const u8 as u64], &[]);
             println!("ATOMICS advertised {advertise}: hwcap {hwcap:#x} -> {r:?}, byte {byte}");
             (r.map(|r| r.x0 as u8), byte)
         };
         assert_eq!(run(false), (Ok(5), 9), "the honest hwcap takes the LL/SC path and swaps");
-        assert_eq!(run(true), (Err(Fault::InterpreterFallback { pc: casalb, count: 1 }), 5),
-                   "advertised ATOMICS did not stop at casalb");
+        assert_eq!(
+            run(true),
+            (Err(Fault::InterpreterFallback { pc: casalb, count: 1 }), 5),
+            "advertised ATOMICS did not stop at casalb"
+        );
         assert_eq!(guest_hwcap() & HWCAP_ATOMICS, 0, "the override outlived its test");
     }
 

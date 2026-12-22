@@ -32,10 +32,7 @@ fn quiet() -> bool {
 pub fn hit(index: usize) -> i64 {
     let first = {
         let mut guard = HITS.lock().unwrap_or_else(|e| e.into_inner());
-        let hits = guard.get_or_insert_with(|| Hits {
-            counts: vec![0; SYMBOLS.len()],
-            order: Vec::new(),
-        });
+        let hits = guard.get_or_insert_with(|| Hits { counts: vec![0; SYMBOLS.len()], order: Vec::new() });
         let first = hits.counts[index] == 0;
         hits.counts[index] += 1;
         if first {
@@ -101,10 +98,7 @@ pub fn hit(index: usize) -> i64 {
 const FATAL: &[(&str, &str)] = &[];
 
 fn is_fatal(symbol: &str) -> Option<&'static str> {
-    FATAL
-        .iter()
-        .find(|(name, _)| *name == symbol)
-        .map(|(_, why)| *why)
+    FATAL.iter().find(|(name, _)| *name == symbol).map(|(_, why)| *why)
 }
 
 /// Say what happened and stop, rather than returning a lie and crashing later.
@@ -162,18 +156,10 @@ pub fn report() {
         return;
     };
 
-    let mut called: Vec<(usize, u32)> = hits
-        .order
-        .iter()
-        .map(|&i| (i, hits.counts[i]))
-        .collect();
-    called.sort_by(|a, b| b.1.cmp(&a.1));
+    let mut called: Vec<(usize, u32)> = hits.order.iter().map(|&i| (i, hits.counts[i])).collect();
+    called.sort_by_key(|c| std::cmp::Reverse(c.1));
 
-    eprintln!(
-        "\n=== stubs called: {} distinct of {} ===",
-        called.len(),
-        SYMBOLS.len()
-    );
+    eprintln!("\n=== stubs called: {} distinct of {} ===", called.len(), SYMBOLS.len());
     for (i, count) in called {
         eprintln!("  {count:>9}  {}", SYMBOLS[i].0);
     }

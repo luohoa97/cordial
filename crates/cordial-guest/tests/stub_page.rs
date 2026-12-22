@@ -29,10 +29,13 @@ fn counted() -> (Arc<Runtime>, u64, u32, Arc<AtomicU64>) {
     let rt = Runtime::new(Options::default());
     let hits = Arc::new(AtomicU64::new(0));
     let h = hits.clone();
-    let stub = rt.register("counted", Box::new(move |_| {
-        h.fetch_add(1, Ordering::Relaxed);
-        Ok(())
-    }));
+    let stub = rt.register(
+        "counted",
+        Box::new(move |_| {
+            h.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }),
+    );
     // SAFETY: the stub page is mapped readable for the runtime's lifetime.
     let first = unsafe { (stub as *const u32).read() };
     assert_eq!(first & 0xffe0_001f, 0xd400_0001, "the stub does not start with an svc");

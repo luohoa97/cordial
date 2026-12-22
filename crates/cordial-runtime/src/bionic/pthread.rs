@@ -105,9 +105,9 @@
 //! condition variable can reach `wait` without `init` ever being called.
 
 use crate::ffi_util::{overlay_ref, store_out};
-use std::ffi::{c_int, c_uint, c_void};
 #[cfg(target_arch = "aarch64")]
 use std::ffi::c_ulong;
+use std::ffi::{c_int, c_uint, c_void};
 use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 
 /// Marks a wrapper whose backing object exists. Arbitrary, but distinctive in a
@@ -187,11 +187,7 @@ extern "C" {
     fn pthread_attr_setschedparam(attr: *mut c_void, param: *const c_void) -> c_int;
     fn pthread_attr_getschedparam(attr: *const c_void, param: *mut c_void) -> c_int;
     fn pthread_attr_setstack(attr: *mut c_void, stackaddr: *mut c_void, stacksize: usize) -> c_int;
-    fn pthread_attr_getstack(
-        attr: *const c_void,
-        stackaddr: *mut *mut c_void,
-        stacksize: *mut usize,
-    ) -> c_int;
+    fn pthread_attr_getstack(attr: *const c_void, stackaddr: *mut *mut c_void, stacksize: *mut usize) -> c_int;
     fn pthread_getattr_np(thread: c_ulong, attr: *mut c_void) -> c_int;
 }
 
@@ -269,8 +265,8 @@ fn resolve<W: Wrapper>(w: &W, init: impl FnOnce(*mut c_void)) -> *mut c_void {
                 return backing;
             }
             Err(READY) => {
-                let address = (real_lo.load(Ordering::Relaxed) as u64)
-                    | ((real_hi.load(Ordering::Relaxed) as u64) << 32);
+                let address =
+                    (real_lo.load(Ordering::Relaxed) as u64) | ((real_hi.load(Ordering::Relaxed) as u64) << 32);
                 return address as usize as *mut c_void;
             }
             Err(INITIALISING) => {
@@ -351,7 +347,9 @@ fn cond_init_on(c: &BionicCond, attr: *const c_void) -> c_int {
     }))
 }
 
-pub extern "C" fn cond_destroy(cond: *mut c_void) -> c_int {
+/// # Safety
+/// `cond` is null or the caller's live bionic `pthread_cond_t`.
+pub unsafe extern "C" fn cond_destroy(cond: *mut c_void) -> c_int {
     // SAFETY: as above.
     let Some(c) = (unsafe { overlay_ref::<BionicCond>(cond) }) else {
         return libc_einval();
@@ -362,7 +360,9 @@ pub extern "C" fn cond_destroy(cond: *mut c_void) -> c_int {
 
 macro_rules! cond_op {
     ($name:ident, $glibc:ident) => {
-        pub extern "C" fn $name(cond: *mut c_void) -> c_int {
+        /// # Safety
+        /// `cond` is null or the caller's live bionic `pthread_cond_t`.
+        pub unsafe extern "C" fn $name(cond: *mut c_void) -> c_int {
             // SAFETY: bionic's contract is a pointer to a 48-byte pthread_cond_t.
             let Some(c) = (unsafe { overlay_ref::<BionicCond>(cond) }) else {
                 return libc_einval();
@@ -441,11 +441,7 @@ fn wait_mutex(mutex: *mut c_void) -> Option<*mut c_void> {
 ///
 /// As [`cond_wait`], plus `abstime`, if non-null, must point at a
 /// `struct timespec`, which is identical between the two libcs.
-pub unsafe extern "C" fn cond_timedwait(
-    cond: *mut c_void,
-    mutex: *mut c_void,
-    abstime: *const c_void,
-) -> c_int {
+pub unsafe extern "C" fn cond_timedwait(cond: *mut c_void, mutex: *mut c_void, abstime: *const c_void) -> c_int {
     // SAFETY: bionic's contract is a pointer to a 48-byte pthread_cond_t.
     let Some(c) = (unsafe { overlay_ref::<BionicCond>(cond) }) else {
         return libc_einval();
@@ -475,7 +471,9 @@ fn cond_backing(c: &BionicCond) -> Option<*mut c_void> {
 
 // ------------------------------------------------------------------ semaphores
 
-pub extern "C" fn semaphore_init(sem: *mut c_void, pshared: c_int, value: u32) -> c_int {
+/// # Safety
+/// `sem` is null or the caller's live bionic `sem_t`.
+pub unsafe extern "C" fn semaphore_init(sem: *mut c_void, pshared: c_int, value: u32) -> c_int {
     // SAFETY: bionic's contract is a pointer to a 16-byte sem_t.
     let Some(s) = (unsafe { overlay_ref::<BionicSem>(sem) }) else {
         return libc_einval();
@@ -490,7 +488,9 @@ fn semaphore_init_on(s: &BionicSem, pshared: c_int, value: u32) -> c_int {
     }))
 }
 
-pub extern "C" fn semaphore_destroy(sem: *mut c_void) -> c_int {
+/// # Safety
+/// `sem` is null or the caller's live bionic `sem_t`.
+pub unsafe extern "C" fn semaphore_destroy(sem: *mut c_void) -> c_int {
     // SAFETY: as above.
     let Some(s) = (unsafe { overlay_ref::<BionicSem>(sem) }) else {
         return libc_einval();
@@ -501,7 +501,9 @@ pub extern "C" fn semaphore_destroy(sem: *mut c_void) -> c_int {
 
 macro_rules! sem_op {
     ($name:ident, $glibc:ident) => {
-        pub extern "C" fn $name(sem: *mut c_void) -> c_int {
+        /// # Safety
+        /// `sem` is null or the caller's live bionic `sem_t`.
+        pub unsafe extern "C" fn $name(sem: *mut c_void) -> c_int {
             // SAFETY: bionic's contract is a pointer to a 16-byte sem_t.
             let Some(s) = (unsafe { overlay_ref::<BionicSem>(sem) }) else {
                 return libc_einval();
@@ -642,11 +644,7 @@ fn resolve_mutex(m: &BionicMutex) -> *mut c_void {
             // `resolve`'s own catch-all takes for cond/sem.
             return std::ptr::null_mut();
         };
-        if m
-            .state
-            .compare_exchange(raw, INITIALISING, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
+        if m.state.compare_exchange(raw, INITIALISING, Ordering::AcqRel, Ordering::Acquire).is_err() {
             // Lost a race with another thread also resolving this mutex for
             // the first time; reobserve rather than assume who won.
             continue;
@@ -955,11 +953,7 @@ pub extern "C" fn attr_setstack(attr: *mut c_void, stackaddr: *mut c_void, stack
 }
 
 #[cfg(target_arch = "aarch64")]
-pub extern "C" fn attr_getstack(
-    attr: *const c_void,
-    stackaddr: *mut *mut c_void,
-    stacksize: *mut usize,
-) -> c_int {
+pub extern "C" fn attr_getstack(attr: *const c_void, stackaddr: *mut *mut c_void, stacksize: *mut usize) -> c_int {
     // SAFETY: as above.
     unsafe { with_attr(attr, |b| pthread_attr_getstack(b, stackaddr, stacksize)) }
 }
@@ -1025,10 +1019,7 @@ extern "C" {
     #[link_name = "pthread_once"]
     fn host_pthread_once(control: *mut c_int, init_routine: Option<extern "C" fn()>) -> c_int;
     #[link_name = "pthread_key_create"]
-    fn host_pthread_key_create(
-        key: *mut c_uint,
-        destructor: Option<extern "C" fn(*mut c_void)>,
-    ) -> c_int;
+    fn host_pthread_key_create(key: *mut c_uint, destructor: Option<extern "C" fn(*mut c_void)>) -> c_int;
     #[link_name = "pthread_key_delete"]
     fn host_pthread_key_delete(key: c_uint) -> c_int;
     #[link_name = "pthread_getspecific"]
@@ -1108,10 +1099,7 @@ fn once_on(control: &AtomicI32, init_routine: Option<extern "C" fn()>) -> c_int 
 ///
 /// `key` must point at 4 bytes of writable storage for the caller's
 /// `pthread_key_t`.
-pub unsafe extern "C" fn key_create(
-    key: *mut c_int,
-    destructor: Option<extern "C" fn(*mut c_void)>,
-) -> c_int {
+pub unsafe extern "C" fn key_create(key: *mut c_int, destructor: Option<extern "C" fn(*mut c_void)>) -> c_int {
     if key.is_null() {
         return libc_einval();
     }
@@ -1178,8 +1166,7 @@ fn libc_einval() -> c_int {
 /// Only meaningful with `--host-libc`, which is what resolves the symbols this
 /// stops overriding; without it they would fall to stubs.
 fn cond_passthrough() -> bool {
-    cfg!(target_arch = "x86_64")
-        && std::env::var_os("CORDIAL_COND_PASSTHROUGH").is_some_and(|v| v == "1")
+    cfg!(target_arch = "x86_64") && std::env::var_os("CORDIAL_COND_PASSTHROUGH").is_some_and(|v| v == "1")
 }
 
 /// Everything this module replaces.
@@ -1319,9 +1306,7 @@ mod tests {
 
     #[test]
     fn cond_passthrough_drops_exactly_the_cond_overrides() {
-        let names = |bypass| -> Vec<&'static str> {
-            overrides_with(bypass).into_iter().map(|(n, _)| n).collect()
-        };
+        let names = |bypass| -> Vec<&'static str> { overrides_with(bypass).into_iter().map(|(n, _)| n).collect() };
         let wrapped = names(false);
         let bypassed = names(true);
         assert!(wrapped.contains(&"pthread_cond_wait"));
@@ -1345,9 +1330,12 @@ mod tests {
         // storage is undefined behaviour even though only 12 are touched.
         let mut storage = [0u64; 6];
         let cond = storage.as_mut_ptr() as *mut c_void;
-        assert_eq!(cond_signal(cond), 0);
-        assert_eq!(cond_broadcast(cond), 0);
-        assert_eq!(cond_destroy(cond), 0);
+        // SAFETY: `cond` is six zeroed words, a valid static-initialised cond.
+        unsafe {
+            assert_eq!(cond_signal(cond), 0);
+            assert_eq!(cond_broadcast(cond), 0);
+            assert_eq!(cond_destroy(cond), 0);
+        }
     }
 
     /// The first use of a statically-initialised condition variable is a race
@@ -1385,11 +1373,7 @@ mod tests {
             let tx = tx.clone();
             std::thread::spawn(move || {
                 for round in 0..ROUNDS {
-                    let fresh = Box::into_raw(Box::new(Fresh {
-                        cond: [0; 6],
-                        mutex: [0; 5],
-                        flag: AtomicU32::new(0),
-                    }));
+                    let fresh = Box::into_raw(Box::new(Fresh { cond: [0; 6], mutex: [0; 5], flag: AtomicU32::new(0) }));
                     let addr = fresh as usize;
                     let waiter = std::thread::spawn(move || {
                         let f = addr as *mut Fresh;
@@ -1513,9 +1497,7 @@ mod tests {
         }
 
         let elsewhere = key;
-        let seen = std::thread::spawn(move || getspecific(elsewhere) as usize)
-            .join()
-            .unwrap();
+        let seen = std::thread::spawn(move || getspecific(elsewhere) as usize).join().unwrap();
         assert_eq!(seen, 0, "a fresh thread must not see this thread's value");
         assert_eq!(getspecific(key) as usize, 1);
         assert_eq!(key_delete(key), 0);
@@ -1535,12 +1517,15 @@ mod tests {
     fn semaphore_counts() {
         let mut storage = [0u64; 2];
         let sem = storage.as_mut_ptr() as *mut c_void;
-        assert_eq!(semaphore_init(sem, 0, 1), 0);
-        assert_eq!(semaphore_wait(sem), 0); // consumes the one permit
-        assert_ne!(semaphore_trywait(sem), 0); // none left
-        assert_eq!(semaphore_post(sem), 0);
-        assert_eq!(semaphore_trywait(sem), 0);
-        assert_eq!(semaphore_destroy(sem), 0);
+        // SAFETY: `sem` is a live 16-byte bionic `sem_t` on this stack.
+        unsafe {
+            assert_eq!(semaphore_init(sem, 0, 1), 0);
+            assert_eq!(semaphore_wait(sem), 0); // consumes the one permit
+            assert_ne!(semaphore_trywait(sem), 0); // none left
+            assert_eq!(semaphore_post(sem), 0);
+            assert_eq!(semaphore_trywait(sem), 0);
+            assert_eq!(semaphore_destroy(sem), 0);
+        }
     }
 
     // ------------------------------------------------- the safe inner functions
@@ -1560,12 +1545,7 @@ mod tests {
     }
 
     fn fresh_sem() -> BionicSem {
-        BionicSem {
-            state: AtomicU32::new(0),
-            real_lo: AtomicU32::new(0),
-            real_hi: AtomicU32::new(0),
-            _reserved: 0,
-        }
+        BionicSem { state: AtomicU32::new(0), real_lo: AtomicU32::new(0), real_hi: AtomicU32::new(0), _reserved: 0 }
     }
 
     fn backing_address(real_lo: &AtomicU32, real_hi: &AtomicU32) -> u64 {
@@ -1669,15 +1649,15 @@ mod tests {
             assert_eq!(cond_init(null, std::ptr::null()), einval);
             assert_eq!(cond_wait(null, live), einval);
             assert_eq!(cond_timedwait(null, live, std::ptr::null()), einval);
+            assert_eq!(cond_destroy(null), einval);
+            assert_eq!(cond_signal(null), einval);
+            assert_eq!(cond_broadcast(null), einval);
+            assert_eq!(semaphore_init(null, 0, 0), einval);
+            assert_eq!(semaphore_destroy(null), einval);
+            assert_eq!(semaphore_post(null), einval);
+            assert_eq!(semaphore_wait(null), einval);
+            assert_eq!(semaphore_trywait(null), einval);
         }
-        assert_eq!(cond_destroy(null), einval);
-        assert_eq!(cond_signal(null), einval);
-        assert_eq!(cond_broadcast(null), einval);
-        assert_eq!(semaphore_init(null, 0, 0), einval);
-        assert_eq!(semaphore_destroy(null), einval);
-        assert_eq!(semaphore_post(null), einval);
-        assert_eq!(semaphore_wait(null), einval);
-        assert_eq!(semaphore_trywait(null), einval);
 
         // A good condition variable with no mutex to release is refused too,
         // and does so before it blocks.
@@ -1686,7 +1666,8 @@ mod tests {
             assert_eq!(cond_wait(live, null), einval);
             assert_eq!(cond_timedwait(live, null, std::ptr::null()), einval);
         }
-        assert_eq!(cond_destroy(live), 0);
+        // SAFETY: as above.
+        unsafe { assert_eq!(cond_destroy(live), 0) };
     }
 
     #[test]
@@ -1804,11 +1785,7 @@ mod tests {
         storage[0] = RECURSIVE_INITIALIZER;
         let m = storage.as_mut_ptr() as *mut c_void;
         assert_eq!(mutex_lock(m), 0);
-        assert_eq!(
-            mutex_trylock(m),
-            0,
-            "a recursive mutex must let its own owner lock it again"
-        );
+        assert_eq!(mutex_trylock(m), 0, "a recursive mutex must let its own owner lock it again");
         assert_eq!(mutex_unlock(m), 0);
         assert_eq!(mutex_unlock(m), 0);
         assert_eq!(mutex_destroy(m), 0);
@@ -1826,11 +1803,7 @@ mod tests {
         storage[0] = ERRORCHECK_INITIALIZER;
         let m = storage.as_mut_ptr() as *mut c_void;
         assert_eq!(mutex_lock(m), 0);
-        assert_ne!(
-            mutex_lock(m),
-            0,
-            "an errorcheck mutex must refuse a self-relock rather than deadlock or succeed"
-        );
+        assert_ne!(mutex_lock(m), 0, "an errorcheck mutex must refuse a self-relock rather than deadlock or succeed");
         assert_eq!(mutex_unlock(m), 0);
         assert_eq!(mutex_destroy(m), 0);
     }
@@ -1972,9 +1945,7 @@ mod tests {
         let mut thread: c_ulong = 0;
         // SAFETY: `attr` is a live, initialised BionicAttr; `start` matches
         // the expected signature and returns null.
-        let rc = unsafe {
-            cordial_pthread_create(&mut thread, attr, start, std::ptr::null_mut())
-        };
+        let rc = unsafe { cordial_pthread_create(&mut thread, attr, start, std::ptr::null_mut()) };
         assert_eq!(rc, 0, "pthread_create with a translated attr must succeed");
         // SAFETY: `thread` came from the `cordial_pthread_create` call above.
         assert_eq!(unsafe { pthread_join(thread, std::ptr::null_mut()) }, 0);

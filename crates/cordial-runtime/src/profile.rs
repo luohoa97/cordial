@@ -150,9 +150,7 @@ pub fn engine_root() -> PathBuf {
 /// hand-written `format!`s it replaces, which is how a Quest run would
 /// otherwise have read its logs from one tree and written them to another.
 pub fn engine_data() -> PathBuf {
-    std::env::var_os("CORDIAL_FILES_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| engine_root().join("data"))
+    std::env::var_os("CORDIAL_FILES_DIR").map(PathBuf::from).unwrap_or_else(|| engine_root().join("data"))
 }
 
 /// A profile name that cannot escape the profile root.

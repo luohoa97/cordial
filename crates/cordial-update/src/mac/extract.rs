@@ -166,7 +166,10 @@ mod tests {
 
     #[test]
     fn a_bundle_unpacks_with_its_executable_bit_and_returns_the_app() {
-        let z = zip_of(&[("RobloxPlayer.app/Contents/MacOS/RobloxPlayer", b"x", 0o100755), ("RobloxPlayer.app/Contents/Info.plist", b"p", 0o100644)]);
+        let z = zip_of(&[
+            ("RobloxPlayer.app/Contents/MacOS/RobloxPlayer", b"x", 0o100755),
+            ("RobloxPlayer.app/Contents/Info.plist", b"p", 0o100644),
+        ]);
         let d = scratch("ok");
         let app = extract_app(&z, &d).unwrap();
         assert_eq!(app, d.join("RobloxPlayer.app"));

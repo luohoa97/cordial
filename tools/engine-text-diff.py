@@ -173,7 +173,8 @@ def main():
         # and if none does then that is the thing to report.
         print("candidate executable mappings over 8 MB, for whoever reads this next:")
         for pid, fields, line in candidates(args.pid):
-            mb = size_mb(fields[0])
+            lo, hi = (int(x, 16) for x in fields[0].split("-"))
+            mb = (hi - lo) / 1e6
             if mb >= 8:
                 print(f"  pid {pid}  {fields[0]}  {mb:8.1f}MB  {fields[-1]}")
         print(

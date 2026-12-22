@@ -36,9 +36,9 @@ use cordial_plugins::consent;
 use cordial_plugins::denials;
 use cordial_plugins::enablement;
 use cordial_plugins::grants;
-use cordial_plugins::plugin_data;
 use cordial_plugins::manifest::{self, Plugin};
 use cordial_plugins::marketplace;
+use cordial_plugins::plugin_data;
 use cordial_plugins::registry::Entry;
 use cordial_plugins::resolve;
 use cordial_plugins::sign;
@@ -78,20 +78,14 @@ use crate::shell_config::{self, AppearanceScheme, ShellConfig, ThrottleWhen};
 /// asked for as though it had been allowed. The detail lives one click down,
 /// in the expander, where a switch per capability says the same thing and can
 /// act on it.
-pub fn capability_summary(
-    plugin: &Plugin,
-    granted: Option<&BTreeSet<Capability>>,
-    enabled: bool,
-) -> String {
+pub fn capability_summary(plugin: &Plugin, granted: Option<&BTreeSet<Capability>>, enabled: bool) -> String {
     let names = |set: &BTreeSet<Capability>| -> String {
         set.iter().copied().map(Capability::name).collect::<Vec<_>>().join(", ")
     };
     let empty = BTreeSet::new();
     let granted = granted.unwrap_or(&empty);
-    let allowed: BTreeSet<Capability> =
-        plugin.requested.iter().copied().filter(|c| granted.contains(c)).collect();
-    let withheld: BTreeSet<Capability> =
-        plugin.requested.iter().copied().filter(|c| !granted.contains(c)).collect();
+    let allowed: BTreeSet<Capability> = plugin.requested.iter().copied().filter(|c| granted.contains(c)).collect();
+    let withheld: BTreeSet<Capability> = plugin.requested.iter().copied().filter(|c| !granted.contains(c)).collect();
 
     if !enabled {
         // Named separately from "Off" alone, because the fear this answers is
@@ -111,8 +105,7 @@ pub fn capability_summary(
         // somebody looking at a plugin that was installed, enabled, and had
         // simply never been granted anything -- which is ADR-003's default
         // deny working exactly as intended and reading as a broken plugin.
-        return "On, but you have not allowed it to do anything yet. Open this row to choose."
-            .to_string();
+        return "On, but you have not allowed it to do anything yet. Open this row to choose.".to_string();
     }
     if withheld.is_empty() {
         format!("On. Allowed: {}.", names(&allowed))
@@ -278,7 +271,11 @@ fn add_appearance_groups(page: &adw::PreferencesPage, config: Rc<RefCell<ShellCo
         // row of its own.
         if let Some(reason) = &rosemary_unavailable {
             runtime_group.add(
-                &adw::ActionRow::builder().title("Cordial (rosemary, experimental)").subtitle(reason.as_str()).sensitive(false).build(),
+                &adw::ActionRow::builder()
+                    .title("Cordial (rosemary, experimental)")
+                    .subtitle(reason.as_str())
+                    .sensitive(false)
+                    .build(),
             );
         }
         page.add(&runtime_group);
@@ -316,7 +313,6 @@ fn add_appearance_groups(page: &adw::PreferencesPage, config: Rc<RefCell<ShellCo
     ));
     window_group.add(&bar_row);
     page.add(&window_group);
-
 }
 
 /// Mark a row whose setting a running game does not pick up.
@@ -333,11 +329,7 @@ fn next_launch(row: &impl IsA<adw::ActionRow>, key: &str) {
     );
     let row = row.upcast_ref::<adw::ActionRow>();
     let base = row.subtitle().map(|s| s.to_string()).unwrap_or_default();
-    row.set_subtitle(&if base.is_empty() {
-        NEXT_LAUNCH.to_string()
-    } else {
-        format!("{base} {NEXT_LAUNCH}")
-    });
+    row.set_subtitle(&if base.is_empty() { NEXT_LAUNCH.to_string() } else { format!("{base} {NEXT_LAUNCH}") });
     // A row limited to N lines is limited to N+1 now; without this the note is
     // the first thing ellipsised.
     let lines = row.subtitle_lines();
@@ -496,10 +488,7 @@ pub(crate) fn build_build_row(
             let entries = cordial_update::store::list();
             let latest = cordial_update::store::latest(&entries);
             // Escaped: the subtitle is Pango markup.
-            row.set_subtitle(&glib::markup_escape_text(&build_subtitle(
-                latest,
-                install::override_apk().is_some(),
-            )));
+            row.set_subtitle(&glib::markup_escape_text(&build_subtitle(latest, install::override_apk().is_some())));
             let blocked = install::updates_blocked().is_some();
             download.set_sensitive(!blocked);
             import_file.set_sensitive(!blocked);
@@ -560,10 +549,10 @@ pub(crate) fn build_build_row(
                     // only source (ADR-054): pressing this downloads the newest
                     // build and never copies Sober's.
                     cordial_update::provider::update_store(
-                    &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions()),
-                    &cancel,
-                    &mut |p| report(p),
-                )
+                        &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions()),
+                        &cancel,
+                        &mut |p| report(p),
+                    )
                     .map_err(|e| e.to_string())
                 },
                 move |step| meter_step.step(&step),
@@ -576,9 +565,7 @@ pub(crate) fn build_build_row(
                         Ok(version) => meter_done.finish(&version),
                         // A stop is not a failure and must not be drawn as one;
                         // `updater.rs` makes the same distinction.
-                        Err(why) if why == cordial_update::Unreachable::Cancelled.to_string() => {
-                            meter_done.stopped()
-                        }
+                        Err(why) if why == cordial_update::Unreachable::Cancelled.to_string() => meter_done.stopped(),
                         Err(why) => meter_done.failed(&why),
                     }
                     // After the outcome either way: a failed install can still
@@ -602,8 +589,7 @@ pub(crate) fn build_build_row(
             for b in &buttons {
                 b.set_sensitive(false);
             }
-            let (meter_done, refresh, busy, buttons) =
-                (meter.clone(), refresh.clone(), busy.clone(), buttons.clone());
+            let (meter_done, refresh, busy, buttons) = (meter.clone(), refresh.clone(), busy.clone(), buttons.clone());
             let meter_step = meter.clone();
             crate::updater::on_worker_reporting(
                 move |report: &dyn Fn(cordial_update::provider::Progress)| {
@@ -673,17 +659,10 @@ pub(crate) fn build_build_row(
 /// which is the normal state, `install::locate` looks for a build every time,
 /// because a remembered "yes it is installed" goes stale the moment somebody
 /// moves it.
-fn build_roblox_page(
-    parent: &impl IsA<gtk::Window>,
-    config: Rc<RefCell<ShellConfig>>,
-) -> adw::PreferencesPage {
+fn build_roblox_page(parent: &impl IsA<gtk::Window>, config: Rc<RefCell<ShellConfig>>) -> adw::PreferencesPage {
     let _ = parent;
     let page =
-        adw::PreferencesPage::builder()
-            .title("Roblox")
-            .name("roblox")
-            .icon_name("applications-games-symbolic")
-            .build();
+        adw::PreferencesPage::builder().title("Roblox").name("roblox").icon_name("applications-games-symbolic").build();
 
     // The build rows (download, import from a file, import from Sober) and the
     // list of builds live on the Version page now, inside the Cordial (android)
@@ -828,12 +807,7 @@ You stay signed in, and your plugins and what you allowed them to do are untouch
 ///
 /// `GtkFileDialog` rather than `GtkFileChooserNative`: the latter is deprecated
 /// as of GTK 4.10, which is this project's floor anyway.
-pub(crate) fn choose_file(
-    parent: &gtk::Window,
-    title: &str,
-    directory: bool,
-    on_chosen: impl Fn(PathBuf) + 'static,
-) {
+pub(crate) fn choose_file(parent: &gtk::Window, title: &str, directory: bool, on_chosen: impl Fn(PathBuf) + 'static) {
     let dialog = gtk::FileDialog::builder().title(title).modal(true).build();
     let handle = move |result: Result<gtk::gio::File, glib::Error>| {
         // A dismissed dialog arrives here as an error, and it is the common
@@ -879,10 +853,7 @@ pub(crate) fn choose_file(
 /// A group of one is thin and is the honest shape today. What belongs beside
 /// it later is the rest of "what happens around a session" rather than
 /// anything about frames.
-fn build_session_group(
-    config: Rc<RefCell<ShellConfig>>,
-    config_path: Rc<PathBuf>,
-) -> adw::PreferencesGroup {
+fn build_session_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::builder().title("Session").build();
 
     let close_on_leave = adw::SwitchRow::builder()
@@ -944,10 +915,7 @@ fn build_session_group(
 /// button, and only when the text passes `launch_wrapper`'s rules, so the file
 /// never holds something the next Play would refuse. Applies to every runtime
 /// (ADR-071); the group description says what will actually be started.
-fn build_launch_command_group(
-    config: Rc<RefCell<ShellConfig>>,
-    config_path: Rc<PathBuf>,
-) -> adw::PreferencesGroup {
+fn build_launch_command_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::builder().title("Launch command").build();
     let wrapper = adw::EntryRow::builder()
         .title("Launch wrapper, for example prime-run or gamemoderun")
@@ -985,22 +953,31 @@ fn build_launch_command_group(
     };
     show(&describe(&config.borrow().launch_wrapper, &config.borrow().launch_env));
 
-    let save = Rc::new(move |config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>, wrapper: &adw::EntryRow, env: &adw::EntryRow| {
-        let (w, e) = (wrapper.text().trim().to_string(), env.text().trim().to_string());
-        let result = describe(&w, &e);
-        show(&result);
-        for row in [wrapper, env] {
-            if result.is_err() { row.add_css_class("error") } else { row.remove_css_class("error") }
-        }
-        if result.is_ok() {
-            {
-                let mut c = config.borrow_mut();
-                c.launch_wrapper = w;
-                c.launch_env = e;
+    let save = Rc::new(
+        move |config: &Rc<RefCell<ShellConfig>>,
+              config_path: &Rc<PathBuf>,
+              wrapper: &adw::EntryRow,
+              env: &adw::EntryRow| {
+            let (w, e) = (wrapper.text().trim().to_string(), env.text().trim().to_string());
+            let result = describe(&w, &e);
+            show(&result);
+            for row in [wrapper, env] {
+                if result.is_err() {
+                    row.add_css_class("error")
+                } else {
+                    row.remove_css_class("error")
+                }
             }
-            persist(config, config_path);
-        }
-    });
+            if result.is_ok() {
+                {
+                    let mut c = config.borrow_mut();
+                    c.launch_wrapper = w;
+                    c.launch_env = e;
+                }
+                persist(config, config_path);
+            }
+        },
+    );
     for row in [&wrapper, &env] {
         let (config, config_path, save, wrapper, env) =
             (config.clone(), config_path.clone(), save.clone(), wrapper.clone(), env.clone());
@@ -1010,10 +987,7 @@ fn build_launch_command_group(
     group
 }
 
-fn build_performance_group(
-    config: Rc<RefCell<ShellConfig>>,
-    config_path: Rc<PathBuf>,
-) -> adw::PreferencesGroup {
+fn build_performance_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>) -> adw::PreferencesGroup {
     // No group description here: Graphics, the first group
     // on this same page, already says "takes effect the next time you press
     // Roblox", and this page has no search (search_enabled(false)), so every
@@ -1042,13 +1016,9 @@ fn build_performance_group(
     }
     group.add(&gamemode);
 
-
     // Order has to match ThrottleWhen::index/from_index.
-    let throttle_model = gtk::StringList::new(&[
-        "When the window is not visible",
-        "When the window is not focused",
-        "Never",
-    ]);
+    let throttle_model =
+        gtk::StringList::new(&["When the window is not visible", "When the window is not focused", "Never"]);
     let throttle = adw::ComboRow::builder()
         .title("Slow the game down in the background")
         // Six sentences became one, and the one that survived is the
@@ -1173,10 +1143,7 @@ fn build_performance_group(
     let vkbasalt = adw::SwitchRow::builder()
         .title("Shaders (vkBasalt)")
         .subtitle(match &vkbasalt_layer {
-            Some(_) => {
-                "Sharpening and anti-aliasing, drawn over the game by vkBasalt's Vulkan layer."
-                    .to_string()
-            }
+            Some(_) => "Sharpening and anti-aliasing, drawn over the game by vkBasalt's Vulkan layer.".to_string(),
             // Same reason the MangoHUD row below states its own dead-switch
             // wording inline rather than in a `detail` popover: a button
             // inside an insensitive row cannot be pressed.
@@ -1266,10 +1233,7 @@ fn add_running_group(page: &adw::PreferencesPage) {
     glib::timeout_add_seconds_local(2, refresh);
 }
 
-fn build_general_page(
-    config: Rc<RefCell<ShellConfig>>,
-    config_path: Rc<PathBuf>,
-) -> adw::PreferencesPage {
+fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::builder()
         .title("General")
         .name("general")
@@ -1444,8 +1408,7 @@ fn build_general_page(
         let config = config.clone();
         let config_path = config_path.clone();
         present.connect_selected_notify(move |row| {
-            config.borrow_mut().present_mode =
-                crate::shell_config::PresentMode::from_index(row.selected());
+            config.borrow_mut().present_mode = crate::shell_config::PresentMode::from_index(row.selected());
             persist(&config, &config_path);
         });
     }
@@ -1547,10 +1510,7 @@ fn capability_description(cap: Capability) -> &'static str {
 /// shows.
 fn capability_row_subtitle(cap: Capability, refused: bool) -> String {
     if refused {
-        format!(
-            "{}\n\nCordial has refused this at least once because it was not granted.",
-            capability_description(cap)
-        )
+        format!("{}\n\nCordial has refused this at least once because it was not granted.", capability_description(cap))
     } else {
         capability_description(cap).to_string()
     }
@@ -1600,11 +1560,7 @@ fn build_plugin_row(
     tier: Tier,
     consent: Option<&BuiltinConsent>,
 ) -> adw::ExpanderRow {
-    let title = if plugin.manifest.name.is_empty() {
-        plugin.manifest.id.clone()
-    } else {
-        plugin.manifest.name.clone()
-    };
+    let title = if plugin.manifest.name.is_empty() { plugin.manifest.id.clone() } else { plugin.manifest.name.clone() };
     let id = plugin.manifest.id.clone();
     let enabled = profile_dir.is_none_or(|dir| enablement::is_enabled(dir, &id));
 
@@ -1641,15 +1597,11 @@ fn build_plugin_row(
             // gave it (ADR-038), and the way out is the switches below, so
             // it gets the warning icon and no "Failed:" in front of it.
             let approval = cordial_plugins::health::is_approval_notice(&failure.message);
-            let warning = gtk::Image::from_icon_name(if approval {
-                "dialog-warning-symbolic"
-            } else {
-                "dialog-error-symbolic"
-            });
+            let warning =
+                gtk::Image::from_icon_name(if approval { "dialog-warning-symbolic" } else { "dialog-error-symbolic" });
             warning.add_css_class(if approval { "warning" } else { "error" });
             warning.set_tooltip_text(Some(&failure.message));
-            let label =
-                if approval { failure.message.clone() } else { format!("Failed: {}", failure.message) };
+            let label = if approval { failure.message.clone() } else { format!("Failed: {}", failure.message) };
             warning.update_property(&[gtk::accessible::Property::Label(&label)]);
             expander.add_suffix(&warning);
         }
@@ -1701,9 +1653,7 @@ fn build_plugin_row(
         // truthfully ask for the accent-coloured gear yet. Passing the literal
         // rather than omitting the argument keeps the state visible at the one
         // call site that will have to change when updates land.
-        if let Some(gear) =
-            cordial_shell::plugin_preferences::gear_for(&window, plugin, profile_dir, false)
-        {
+        if let Some(gear) = cordial_shell::plugin_preferences::gear_for(&window, plugin, profile_dir, false) {
             expander.add_suffix(&gear);
         }
     }
@@ -1731,10 +1681,8 @@ fn build_plugin_row(
             // assets, the flag layer it wrote -- all live in its installed
             // directory and go with it either way, so none of them are counted
             // here and none of them are what this checkbox is about.
-            let footprint = profile_dir_for_remove
-                .as_ref()
-                .map(|dir| plugin_data::footprint(dir, &id))
-                .unwrap_or_default();
+            let footprint =
+                profile_dir_for_remove.as_ref().map(|dir| plugin_data::footprint(dir, &id)).unwrap_or_default();
 
             let dialog = adw::AlertDialog::builder()
                 .heading(format!("Remove {title}?"))
@@ -1754,10 +1702,7 @@ fn build_plugin_row(
             // plugin that declares preferences.
             let also_delete = (!footprint.is_empty()).then(|| {
                 let label = if footprint.bytes > 0 {
-                    format!(
-                        "Also delete its settings and permissions ({})",
-                        plugin_data::human_bytes(footprint.bytes)
-                    )
+                    format!("Also delete its settings and permissions ({})", plugin_data::human_bytes(footprint.bytes))
                 } else {
                     // Grants and the off switch are single entries in documents
                     // shared by every plugin, so they weigh nothing worth
@@ -1769,9 +1714,7 @@ fn build_plugin_row(
                 // Off by default. The destructive half of a destructive dialog
                 // does not get to be pre-ticked.
                 check.set_active(false);
-                check.set_tooltip_text(Some(
-                    "Installing it again will ask for permission from scratch.",
-                ));
+                check.set_tooltip_text(Some("Installing it again will ask for permission from scratch."));
                 check.set_margin_top(6);
                 dialog.set_extra_child(Some(&check));
                 check
@@ -1973,11 +1916,7 @@ struct ConsentState {
 struct BuiltinConsent(Rc<ConsentState>);
 
 impl BuiltinConsent {
-    fn new(
-        parent: &adw::PreferencesDialog,
-        master: &adw::SwitchRow,
-        profile_dir: Option<&PathBuf>,
-    ) -> Self {
+    fn new(parent: &adw::PreferencesDialog, master: &adw::SwitchRow, profile_dir: Option<&PathBuf>) -> Self {
         Self(Rc::new(ConsentState {
             parent: parent.downgrade(),
             master: master.clone(),
@@ -2020,9 +1959,7 @@ impl BuiltinConsent {
         // posture the capability switches take for an unresolvable profile.
         let Some(dir) = &state.profile_dir else { return };
         let Some(parent) = state.parent.upgrade() else { return };
-        if !parent.is_mapped()
-            || parent.visible_page_name().as_deref() != Some("plugins")
-            || !state.master.is_active()
+        if !parent.is_mapped() || parent.visible_page_name().as_deref() != Some("plugins") || !state.master.is_active()
         {
             return;
         }
@@ -2066,8 +2003,7 @@ impl BuiltinConsent {
         // closed Settings with the question open, and flipping a capability
         // switch is not an answer to it. A declined question grants nothing and
         // simply does not nag.
-        let ids: Vec<&str> =
-            due.iter().map(|(i, _)| entries[*i].plugin.manifest.id.as_str()).collect();
+        let ids: Vec<&str> = due.iter().map(|(i, _)| entries[*i].plugin.manifest.id.as_str()).collect();
         for id in &ids {
             if let Err(e) = consent::mark_asked(&seen_path, id) {
                 tracing::warn!(target: "plugins", "could not record that {id} has been asked about: {e}");
@@ -2426,18 +2362,12 @@ fn build_marketplace_entry_row(
     let requests = if entry.capabilities.is_empty() {
         "Requests no capabilities".to_string()
     } else {
-        format!(
-            "Requests: {}",
-            entry.capabilities.iter().map(|c| c.name()).collect::<Vec<_>>().join(", ")
-        )
+        format!("Requests: {}", entry.capabilities.iter().map(|c| c.name()).collect::<Vec<_>>().join(", "))
     };
     let deps = if entry.dependencies.is_empty() {
         String::new()
     } else {
-        format!(
-            "\nDepends on: {}",
-            entry.dependencies.iter().map(|d| d.to_string()).collect::<Vec<_>>().join(", ")
-        )
+        format!("\nDepends on: {}", entry.dependencies.iter().map(|d| d.to_string()).collect::<Vec<_>>().join(", "))
     };
     let row = adw::ActionRow::builder()
         .title(format!("{title} {}", entry.version))
@@ -2454,9 +2384,8 @@ fn build_marketplace_entry_row(
         // rather than only after a click: a button that looks live and then
         // reports a refusal is the small lie AGENTS.md keeps finding here.
         install.set_sensitive(false);
-        install.set_tooltip_text(Some(
-            "Refused: this index's signature has not been checked against a configured key.",
-        ));
+        install
+            .set_tooltip_text(Some("Refused: this index's signature has not been checked against a configured key."));
         return row;
     }
     let Some(profile_dir) = profile_dir.cloned() else {
@@ -2488,10 +2417,8 @@ fn build_marketplace_entry_row(
             }
         };
 
-        let dialog = adw::AlertDialog::builder()
-            .heading(format!("Install {entry_id} {entry_version}?"))
-            .body(body)
-            .build();
+        let dialog =
+            adw::AlertDialog::builder().heading(format!("Install {entry_id} {entry_version}?")).body(body).build();
         dialog.add_response("cancel", "Cancel");
         dialog.add_response("install", "Install and approve");
         dialog.set_response_appearance("install", adw::ResponseAppearance::Suggested);
@@ -2536,14 +2463,12 @@ fn build_marketplace_entry_row(
                         let source = LocalFileSource::new(&index_dir);
                         match marketplace::install(&source, &opened, &wanted, &granted, &root) {
                             Ok(dirs) if dirs.is_empty() => {
-                                row_for_status.set_subtitle(&format!(
-                                    "{entry_id} is already installed at this version."
-                                ));
+                                row_for_status
+                                    .set_subtitle(&format!("{entry_id} is already installed at this version."));
                             }
                             Ok(dirs) => {
                                 for dir in &dirs {
-                                    let Ok(text) = std::fs::read_to_string(dir.join("plugin.json"))
-                                    else {
+                                    let Ok(text) = std::fs::read_to_string(dir.join("plugin.json")) else {
                                         continue;
                                     };
                                     let Ok(plugin) = manifest::parse(&text, dir) else { continue };
@@ -2659,8 +2584,7 @@ fn build_marketplace_groups(
         let config_path = config_path.clone();
         key_row.connect_changed(move |row| {
             let text = row.text().to_string();
-            config.borrow_mut().marketplace_public_key =
-                if text.trim().is_empty() { None } else { Some(text) };
+            config.borrow_mut().marketplace_public_key = if text.trim().is_empty() { None } else { Some(text) };
             persist(&config, &config_path);
         });
     }
@@ -2947,10 +2871,8 @@ fn build_plugins_page(
     // know it is kept somewhere different. It sits after the installed ones and
     // says "Development" on its row.
     let user_group = adw::PreferencesGroup::builder().title("Installed").build();
-    let taken: BTreeSet<String> =
-        system.iter().chain(user.iter()).map(|p| p.manifest.id.clone()).collect();
-    let development =
-        cordial_shell::plugin_listing::dev_entries(&config.borrow().unpacked_plugins, &taken);
+    let taken: BTreeSet<String> = system.iter().chain(user.iter()).map(|p| p.manifest.id.clone()).collect();
+    let development = cordial_shell::plugin_listing::dev_entries(&config.borrow().unpacked_plugins, &taken);
     let listing = cordial_shell::plugin_listing::merge(user, development);
     if listing.is_empty() {
         user_group.add(&adw::ActionRow::builder().title("None yet").build());
@@ -2958,26 +2880,12 @@ fn build_plugins_page(
     for item in &listing {
         match item {
             cordial_shell::plugin_listing::Listed::Installed(plugin) => {
-                let row = build_plugin_row(
-                    parent,
-                    plugin,
-                    profile_dir.as_ref(),
-                    &root,
-                    &user_group,
-                    Tier::User,
-                    None,
-                );
+                let row = build_plugin_row(parent, plugin, profile_dir.as_ref(), &root, &user_group, Tier::User, None);
                 user_group.add(&row);
             }
             cordial_shell::plugin_listing::Listed::Development(entry) => {
-                let row = build_development_row(
-                    parent,
-                    &config,
-                    &config_path,
-                    profile_dir.as_ref(),
-                    entry,
-                    &user_group,
-                );
+                let row =
+                    build_development_row(parent, &config, &config_path, profile_dir.as_ref(), entry, &user_group);
                 user_group.add(&row);
             }
         }
@@ -3076,11 +2984,7 @@ fn add_developer_group(
     govern(master, &group);
 
     const PROMPT: &str = "Choose the folder containing that plugin's plugin.json";
-    let add = adw::ActionRow::builder()
-        .title("Add a plugin folder…")
-        .subtitle(PROMPT)
-        .activatable(true)
-        .build();
+    let add = adw::ActionRow::builder().title("Add a plugin folder…").subtitle(PROMPT).activatable(true).build();
     {
         let config = config.clone();
         let config_path = config_path.clone();
@@ -3129,10 +3033,8 @@ fn add_developer_group(
                 // row with no way to remove it until the next time Settings
                 // was opened.
                 let profile_dir = cordial_shell::profile::dir(&config.borrow().profile).ok();
-                let entries = cordial_shell::plugin_listing::dev_entries(
-                    &config.borrow().unpacked_plugins,
-                    &installed_ids(),
-                );
+                let entries =
+                    cordial_shell::plugin_listing::dev_entries(&config.borrow().unpacked_plugins, &installed_ids());
                 if let Some(entry) = entries.iter().find(|e| e.dir == text) {
                     let row = build_development_row(
                         &dialog,
@@ -3183,8 +3085,7 @@ fn build_development_row(
 
     let (row, name): (adw::PreferencesRow, String) = match &entry.state {
         DevState::Loaded(plugin) => {
-            let expander =
-                build_plugin_row(dialog, plugin, profile_dir, &plugin.dir, group, Tier::Development, None);
+            let expander = build_plugin_row(dialog, plugin, profile_dir, &plugin.dir, group, Tier::Development, None);
             let name = display_name(plugin);
             (expander.clone().upcast(), name)
         }
@@ -3195,9 +3096,9 @@ fn build_development_row(
                     "Not used: a built-in or installed plugin already has the id {id}. Remove \
                      that one, or change the id here."
                 ),
-                DevState::Shadowed { id, by: Shadowing::EarlierFolder } => format!(
-                    "Not used: an earlier folder in this list already has the id {id}."
-                ),
+                DevState::Shadowed { id, by: Shadowing::EarlierFolder } => {
+                    format!("Not used: an earlier folder in this list already has the id {id}.")
+                }
                 DevState::Loaded(_) => unreachable!(),
             };
             let name = Path::new(&entry.dir)
@@ -3319,7 +3220,6 @@ fn add_get_plugins_groups(
     page: &adw::PreferencesPage,
     master: &adw::SwitchRow,
 ) {
-
     let root = manifest::plugin_root();
     let profile_name = config.borrow().profile.clone();
     let profile_dir = cordial_shell::profile::dir(&profile_name).ok();
@@ -3394,7 +3294,7 @@ fn apply_runtime_support(root: &gtk::Widget, runtime: Option<&str>) {
                 if rosemary {
                     row.set_sensitive(false);
                     row.set_subtitle_lines(0);
-                    row.set_subtitle(&format!("{reason} {original}").trim().to_string());
+                    row.set_subtitle(format!("{reason} {original}").trim());
                 } else {
                     row.set_sensitive(true);
                     row.set_subtitle(&original);
@@ -3443,7 +3343,12 @@ pub fn build_preferences_window(
     // Only where the Quest build can run, after the pages about the phone
     // build: VR is a second way to play, not a setting of the first (ADR-053).
     if cordial_shell::vr::HOST_SUPPORTED {
-        window.add(&crate::vr_settings::build_vr_page(&window, parent.upcast_ref(), config.clone(), config_path.clone()));
+        window.add(&crate::vr_settings::build_vr_page(
+            &window,
+            parent.upcast_ref(),
+            config.clone(),
+            config_path.clone(),
+        ));
     }
     // **Five pages where there were seven**, reported as "why are there so many
     // tabs". Appearance held two groups and Get Plugins three; neither was a
@@ -3550,19 +3455,12 @@ fn apply_highlight(buffer: &gtk::TextBuffer, tags: &HighlightTags) {
     let text = buffer.text(&start, &end, false).to_string();
     for (from, to, token) in cordial_shell::json_highlight::spans(&text) {
         if let Some((_, tag)) = tags.iter().find(|(t, _)| *t == token) {
-            buffer.apply_tag(
-                tag,
-                &buffer.iter_at_offset(from as i32),
-                &buffer.iter_at_offset(to as i32),
-            );
+            buffer.apply_tag(tag, &buffer.iter_at_offset(from as i32), &buffer.iter_at_offset(to as i32));
         }
     }
 }
 
-fn build_fastflags_page(
-    config: Rc<RefCell<ShellConfig>>,
-    dialog: &adw::PreferencesDialog,
-) -> adw::PreferencesPage {
+fn build_fastflags_page(config: Rc<RefCell<ShellConfig>>, dialog: &adw::PreferencesDialog) -> adw::PreferencesPage {
     use gtk::prelude::TextBufferExt;
     use gtk::prelude::TextViewExt;
 
@@ -3623,21 +3521,14 @@ fn build_fastflags_page(
         .left_margin(12)
         .right_margin(12)
         .build();
-    let existing = path
-        .as_ref()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .unwrap_or_else(|| "{}\n".to_string());
+    let existing = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_else(|| "{}\n".to_string());
     view.buffer().set_text(&existing);
 
     // A framed scroller and nothing else in the card. The path used to sit in
     // an `AdwActionRow` above the text inside the same card, which read as a
     // header welded to the editor rather than as the note it is; it is a
     // caption under the box now.
-    let scroller = gtk::ScrolledWindow::builder()
-        .child(&view)
-        .min_content_height(280)
-        .vexpand(true)
-        .build();
+    let scroller = gtk::ScrolledWindow::builder().child(&view).min_content_height(280).vexpand(true).build();
     scroller.add_css_class("card");
     group.add(&scroller);
 
@@ -3679,11 +3570,7 @@ fn build_fastflags_page(
     actions.append(&clear);
     actions.append(&apply);
 
-    let footer = gtk::Box::builder()
-        .orientation(gtk::Orientation::Horizontal)
-        .spacing(12)
-        .margin_top(12)
-        .build();
+    let footer = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(12).margin_top(12).build();
     footer.append(&status_column);
     footer.append(&actions);
     group.add(&footer);
@@ -3767,11 +3654,10 @@ fn build_fastflags_page(
             filters.append(&json);
             let view = view.clone();
             let dialog = dialog.clone();
-            gtk::FileDialog::builder()
-                .title("Import FastFlags")
-                .filters(&filters)
-                .build()
-                .open(parent.as_ref(), gtk::gio::Cancellable::NONE, move |result| {
+            gtk::FileDialog::builder().title("Import FastFlags").filters(&filters).build().open(
+                parent.as_ref(),
+                gtk::gio::Cancellable::NONE,
+                move |result| {
                     // A dismissed picker is an error result too.
                     let Ok(file) = result else { return };
                     let Some(source) = file.path() else {
@@ -3779,7 +3665,8 @@ fn build_fastflags_page(
                         return;
                     };
                     import_flags_file(&view, &dialog, &dir, &source);
-                });
+                },
+            );
         });
     }
     {
@@ -3807,9 +3694,7 @@ fn build_fastflags_page(
                 Ok(values) => {
                     let target = cordial_plugins::flag_document::path_in(&dir);
                     match cordial_plugins::flag_document::write(&target, &values) {
-                        Err(e) => {
-                            dialog.add_toast(adw::Toast::new(&format!("Could not save: {e}")))
-                        }
+                        Err(e) => dialog.add_toast(adw::Toast::new(&format!("Could not save: {e}"))),
                         Ok(()) => {
                             // **Show back what was written, not what was
                             // typed.** A paste arrives with whatever
@@ -3986,8 +3871,7 @@ mod tests {
         // The security-relevant half. Requested and granted are different
         // lists, and a summary that blurred them would say a plugin may do
         // something nobody approved.
-        let plugin =
-            fixture(r#"{"id":"p","name":"P","entry":"main.ts","capabilities":["flags.read","log"]}"#);
+        let plugin = fixture(r#"{"id":"p","name":"P","entry":"main.ts","capabilities":["flags.read","log"]}"#);
         let summary = capability_summary(&plugin, Some(&granted(&["log"])), true);
         assert!(summary.contains("Allowed: log"), "{summary}");
         assert!(summary.contains("Not allowed: flags.read"), "{summary}");
@@ -4025,11 +3909,8 @@ mod tests {
         for (dir, id) in [(&system, "builtin-one"), (&user, "builtin-one"), (&user, "mine")] {
             let d = dir.join(id);
             std::fs::create_dir_all(&d).unwrap();
-            std::fs::write(
-                d.join("plugin.json"),
-                format!(r#"{{"id":"{id}","name":"{id}","entry":"main.ts"}}"#),
-            )
-            .unwrap();
+            std::fs::write(d.join("plugin.json"), format!(r#"{{"id":"{id}","name":"{id}","entry":"main.ts"}}"#))
+                .unwrap();
         }
 
         let (sys, usr, shadowed) = discover_tiers(&system, &user);
@@ -4075,10 +3956,7 @@ mod tests {
              on: {text}"
         );
         assert!(text.contains(Capability::Log.consequence()), "{text}");
-        assert!(
-            !text.contains("assets.override"),
-            "the wire name is not what a user reads: {text}"
-        );
+        assert!(!text.contains("assets.override"), "the wire name is not what a user reads: {text}");
         assert!(text.contains("starts switched off"), "{text}");
     }
 
@@ -4124,9 +4002,7 @@ mod tests {
         // a prompt that says "wants to run code" is answered yes by
         // everybody, and one that names the effect is not.
         let plugin = fixture(r#"{"id":"t","name":"T","entry":"m.ts","capabilities":["flags.write"]}"#);
-        let consent::Verdict::Ask(prompt) = consent::verdict(&plugin) else {
-            panic!("code must be asked about")
-        };
+        let consent::Verdict::Ask(prompt) = consent::verdict(&plugin) else { panic!("code must be asked about") };
         let body = consent_body(&prompt);
         assert!(body.contains("graphics backend"), "{body}");
         assert!(body.contains("present mode"), "{body}");
@@ -4147,9 +4023,7 @@ mod tests {
             r#"{"id":"discord-presence","name":"Discord Presence","entry":"main.ts",
                 "capabilities":["presence.set","log"]}"#,
         );
-        let consent::Verdict::Ask(prompt) = consent::verdict(&plugin) else {
-            panic!("code must be asked about")
-        };
+        let consent::Verdict::Ask(prompt) = consent::verdict(&plugin) else { panic!("code must be asked about") };
         let body = consent_body_for_builtin(&prompt);
         assert!(!body.contains("starts switched off"), "{body}");
         assert!(body.contains(Capability::PresenceSet.consequence()), "{body}");

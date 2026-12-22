@@ -109,7 +109,12 @@ pub fn updatable(config: Rc<RefCell<ShellConfig>>, config_path: PathBuf) -> Vec<
         .into_iter()
         .filter(|r| r.detected())
         .filter_map(|r| {
-            Some(UpdatableRuntime { title: r.title(), label: r.runtime_line()?, check: r.check_update()?, install: r.update_job()? })
+            Some(UpdatableRuntime {
+                title: r.title(),
+                label: r.runtime_line()?,
+                check: r.check_update()?,
+                install: r.update_job()?,
+            })
         })
         .collect()
 }
@@ -120,7 +125,10 @@ pub fn sections(config: Rc<RefCell<ShellConfig>>, config_path: PathBuf) -> Vec<a
 }
 
 fn all(config: Rc<RefCell<ShellConfig>>, config_path: PathBuf) -> Vec<Rc<dyn Runtime>> {
-    vec![Rc::new(Rosemary { config: config.clone(), config_path: config_path.clone() }), Rc::new(AndroidVr { config, config_path })]
+    vec![
+        Rc::new(Rosemary { config: config.clone(), config_path: config_path.clone() }),
+        Rc::new(AndroidVr { config, config_path }),
+    ]
 }
 
 struct Section {
@@ -145,8 +153,15 @@ fn section(runtime: Rc<dyn Runtime>) -> adw::ExpanderRow {
     let status = adw::ActionRow::builder().title("").build();
     status.set_visible(false);
     status.set_subtitle_lines(4);
-    let state =
-        Rc::new(Section { runtime, row: row.clone(), rows: RefCell::new(Vec::new()), meter, meter_row, busy: RefCell::new(None), status });
+    let state = Rc::new(Section {
+        runtime,
+        row: row.clone(),
+        rows: RefCell::new(Vec::new()),
+        meter,
+        meter_row,
+        busy: RefCell::new(None),
+        status,
+    });
     fill(&state);
     // **The one strong reference to the section, and it has to exist.** Every
     // handler holds a `Weak`, so with nothing holding the section it was
@@ -275,13 +290,16 @@ fn fill(state: &Rc<Section>) {
     }
     if let Some(title) = state.runtime.acquire_title() {
         let row = adw::ActionRow::builder().title(title).activatable(true).build();
-        let button = gtk::Button::builder().label("Start").valign(gtk::Align::Center).css_classes(["suggested-action"]).build();
+        let button =
+            gtk::Button::builder().label("Start").valign(gtk::Align::Center).css_classes(["suggested-action"]).build();
         row.add_suffix(&button);
         row.set_activatable_widget(Some(&button));
         let weak_acquire = weak.clone();
         button.connect_clicked(move |button| {
             let Some(state) = weak_acquire.upgrade() else { return };
-            let Some(dialog) = button.ancestor(adw::PreferencesDialog::static_type()).and_downcast::<adw::PreferencesDialog>() else {
+            let Some(dialog) =
+                button.ancestor(adw::PreferencesDialog::static_type()).and_downcast::<adw::PreferencesDialog>()
+            else {
                 show_status(&state, "Could not start the import", "This row is not inside the Settings window.");
                 return;
             };
@@ -313,7 +331,12 @@ fn runtime_row(state: &Rc<Section>, weak: &std::rc::Weak<Section>, line: &str) -
     });
     let busy = state.busy.borrow().is_some();
     if let Some(check) = state.runtime.check_update() {
-        let button = gtk::Button::builder().label("Check").valign(gtk::Align::Center).css_classes(["flat"]).sensitive(!busy).build();
+        let button = gtk::Button::builder()
+            .label("Check")
+            .valign(gtk::Align::Center)
+            .css_classes(["flat"])
+            .sensitive(!busy)
+            .build();
         let (weak, check) = (weak.clone(), RefCell::new(Some(check)));
         button.connect_clicked(move |button| {
             let Some(state) = weak.upgrade() else { return };
@@ -345,7 +368,11 @@ fn runtime_row(state: &Rc<Section>, weak: &std::rc::Weak<Section>, line: &str) -
     }
     if pending.is_some() && !busy {
         if let Some(job) = state.runtime.update_job() {
-            let button = gtk::Button::builder().label("Update").valign(gtk::Align::Center).css_classes(["suggested-action"]).build();
+            let button = gtk::Button::builder()
+                .label("Update")
+                .valign(gtk::Align::Center)
+                .css_classes(["suggested-action"])
+                .build();
             let (weak, job) = (weak.clone(), RefCell::new(Some(job)));
             button.connect_clicked(move |_| {
                 if let (Some(state), Some(job)) = (weak.upgrade(), job.borrow_mut().take()) {
@@ -484,12 +511,13 @@ impl Runtime for Rosemary {
             .rev()
             .map(|upload| {
                 let is_used = used.as_ref() == Some(upload);
-                let subtitle = match (is_used, pinned.as_deref() == Some(upload.as_str()), newest.as_ref() == Some(upload)) {
-                    (true, true, _) => "Pinned · used when you press Play with Cordial (rosemary)",
-                    (true, false, _) => "Latest · used when you press Play with Cordial (rosemary)",
-                    (false, _, true) => "Newest kept. Not used while another build is pinned.",
-                    _ => "Kept. Use it to pin Play to this build.",
-                };
+                let subtitle =
+                    match (is_used, pinned.as_deref() == Some(upload.as_str()), newest.as_ref() == Some(upload)) {
+                        (true, true, _) => "Pinned · used when you press Play with Cordial (rosemary)",
+                        (true, false, _) => "Latest · used when you press Play with Cordial (rosemary)",
+                        (false, _, true) => "Newest kept. Not used while another build is pinned.",
+                        _ => "Kept. Use it to pin Play to this build.",
+                    };
                 Build {
                     id: upload.clone(),
                     title: format!("Roblox macOS {upload}"),
@@ -581,7 +609,8 @@ impl Runtime for Rosemary {
 fn managed_rosemary() -> bool {
     let root = cordial_update::rosemary::root();
     cordial_update::rosemary::current_version(&root).is_some()
-        && cordial_update::rosemary::present_now().as_deref() == cordial_update::rosemary::current_appimage(&root).as_deref()
+        && cordial_update::rosemary::present_now().as_deref()
+            == cordial_update::rosemary::current_appimage(&root).as_deref()
 }
 
 /// The macOS build download, shared by the Version page and the first-run

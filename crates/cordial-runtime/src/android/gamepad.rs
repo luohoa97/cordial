@@ -212,11 +212,7 @@ pub fn current_enabled() -> bool {
 ///
 /// `button` and `disconnect` are parameters only so the test does not need an
 /// engine; `button` is the release that has to go out before the disconnect.
-fn withdraw(
-    pads: &mut Vec<Pad>,
-    mut button: impl FnMut(i32, i32, i32),
-    mut disconnect: impl FnMut(i32),
-) -> usize {
+fn withdraw(pads: &mut Vec<Pad>, mut button: impl FnMut(i32, i32, i32), mut disconnect: impl FnMut(i32)) -> usize {
     let mut sent = 0;
     for mut pad in pads.drain(..) {
         if pad.announced {
@@ -449,9 +445,7 @@ impl Layout {
         let high: Vec<usize> = keys.iter().copied().filter(|&c| c >= BTN_JOYSTICK).collect();
         // `BTN_JOYSTICK` and above first, then `BTN_MISC` up to it: the order
         // `joydev_connect` fills `keymap` in.
-        let buttons = high.into_iter().chain(low.into_iter().filter(|&c| c >= BTN_MISC))
-            .map(btn_to_android)
-            .collect();
+        let buttons = high.into_iter().chain(low.into_iter().filter(|&c| c >= BTN_MISC)).map(btn_to_android).collect();
         let abs = set_bits(abs_mask);
         // **A pad with no `ABS_RX`/`ABS_RY` has its right stick on `ABS_Z` and
         // `ABS_RZ`.** Linux's gamepad convention puts the right stick on RX/RY
@@ -569,21 +563,21 @@ const KEYCODE_BUTTON_Y: i32 = 100;
 /// positionally for a pad that declares them all.
 fn btn_to_android(code: usize) -> Option<i32> {
     Some(match code {
-        0x130 => 96,  // BTN_SOUTH  -> BUTTON_A
-        0x131 => 97,  // BTN_EAST   -> BUTTON_B
-        0x132 => 98,  // BTN_C      -> BUTTON_C
+        0x130 => 96,               // BTN_SOUTH  -> BUTTON_A
+        0x131 => 97,               // BTN_EAST   -> BUTTON_B
+        0x132 => 98,               // BTN_C      -> BUTTON_C
         0x133 => KEYCODE_BUTTON_X, // BTN_NORTH, the same number as BTN_X
         0x134 => KEYCODE_BUTTON_Y, // BTN_WEST, the same number as BTN_Y
-        0x135 => 101, // BTN_Z      -> BUTTON_Z
-        0x136 => 102, // BTN_TL     -> BUTTON_L1
-        0x137 => 103, // BTN_TR     -> BUTTON_R1
-        0x138 => 104, // BTN_TL2    -> BUTTON_L2
-        0x139 => 105, // BTN_TR2    -> BUTTON_R2
-        0x13a => 109, // BTN_SELECT -> BUTTON_SELECT
-        0x13b => 108, // BTN_START  -> BUTTON_START
-        0x13c => 110, // BTN_MODE   -> BUTTON_MODE
-        0x13d => 106, // BTN_THUMBL -> BUTTON_THUMBL
-        0x13e => 107, // BTN_THUMBR -> BUTTON_THUMBR
+        0x135 => 101,              // BTN_Z      -> BUTTON_Z
+        0x136 => 102,              // BTN_TL     -> BUTTON_L1
+        0x137 => 103,              // BTN_TR     -> BUTTON_R1
+        0x138 => 104,              // BTN_TL2    -> BUTTON_L2
+        0x139 => 105,              // BTN_TR2    -> BUTTON_R2
+        0x13a => 109,              // BTN_SELECT -> BUTTON_SELECT
+        0x13b => 108,              // BTN_START  -> BUTTON_START
+        0x13c => 110,              // BTN_MODE   -> BUTTON_MODE
+        0x13d => 106,              // BTN_THUMBL -> BUTTON_THUMBL
+        0x13e => 107,              // BTN_THUMBR -> BUTTON_THUMBR
         // A D-pad that is four buttons rather than a hat. The AYN Odin pads
         // declare no `ABS_HAT0X`, and Android's own key layout for that device
         // maps these four codes to `DPAD_UP`..`DPAD_RIGHT`; without them the
@@ -659,19 +653,12 @@ const QUIRKS: &[Quirk] = &[Quirk {
     vendor: 0x054c,
     products: &[0x05c4, 0x09cc],
     legacy_driver_only: true,
-    axes: &[
-        (ABS_Z, AXIS_Z),
-        (ABS_RZ, AXIS_RZ),
-        (ABS_RX, AXIS_LTRIGGER),
-        (ABS_RY, AXIS_RTRIGGER),
-    ],
+    axes: &[(ABS_Z, AXIS_Z), (ABS_RZ, AXIS_RZ), (ABS_RX, AXIS_LTRIGGER), (ABS_RY, AXIS_RTRIGGER)],
 }];
 
 fn quirk_for(id: &DeviceId) -> Option<&'static Quirk> {
     QUIRKS.iter().find(|q| {
-        q.vendor == id.vendor
-            && q.products.contains(&id.product)
-            && (!q.legacy_driver_only || id.version & 0x8000 == 0)
+        q.vendor == id.vendor && q.products.contains(&id.product) && (!q.legacy_driver_only || id.version & 0x8000 == 0)
     })
 }
 
@@ -689,14 +676,10 @@ fn quirk_for(id: &DeviceId) -> Option<&'static Quirk> {
 fn parse_axis_overrides(spec: &str) -> Result<Vec<(usize, Option<i32>)>, String> {
     let named = |name: &str, table: &[(&str, i64)]| -> Option<i64> {
         let n = name.trim().to_ascii_lowercase();
-        table
-            .iter()
-            .find(|(k, _)| *k == n)
-            .map(|(_, v)| *v)
-            .or_else(|| match n.strip_prefix("0x") {
-                Some(hex) => i64::from_str_radix(hex, 16).ok(),
-                None => n.parse().ok(),
-            })
+        table.iter().find(|(k, _)| *k == n).map(|(_, v)| *v).or_else(|| match n.strip_prefix("0x") {
+            Some(hex) => i64::from_str_radix(hex, 16).ok(),
+            None => n.parse().ok(),
+        })
     };
     const LINUX: &[(&str, i64)] = &[
         ("x", ABS_X as i64),
@@ -981,12 +964,8 @@ impl AxisState {
             _ => return None,
         }
         Some(match axis {
-            AXIS_X | AXIS_Y => {
-                AxisCall { axis: AXIS_X, x: self.left.0, y: flip(self.left.1), z: 0.0 }
-            }
-            AXIS_Z | AXIS_RZ => {
-                AxisCall { axis: AXIS_Z, x: self.right.0, y: flip(self.right.1), z: 0.0 }
-            }
+            AXIS_X | AXIS_Y => AxisCall { axis: AXIS_X, x: self.left.0, y: flip(self.left.1), z: 0.0 },
+            AXIS_Z | AXIS_RZ => AxisCall { axis: AXIS_Z, x: self.right.0, y: flip(self.right.1), z: 0.0 },
             AXIS_HAT_X => AxisCall { axis, x: self.hat.0, y: self.hat.1, z: self.hat.0 },
             _ => AxisCall { axis, x: self.hat.0, y: self.hat.1, z: flip(self.hat.1) },
         })
@@ -1051,8 +1030,13 @@ fn family_of(ids: Option<DeviceId>, name: Option<&str>) -> Option<Family> {
 pub fn classify(name: &str) -> Family {
     let n = name.to_ascii_lowercase();
     let has = |needle: &str| n.contains(needle);
-    if has("dualsense") || has("dualshock") || has("playstation") || has("sony") || has("ps3")
-        || has("ps4") || has("ps5")
+    if has("dualsense")
+        || has("dualshock")
+        || has("playstation")
+        || has("sony")
+        || has("ps3")
+        || has("ps4")
+        || has("ps5")
     {
         return Family::PlayStation;
     }
@@ -1187,8 +1171,7 @@ fn visible_nodes() -> Vec<i32> {
     let Ok(entries) = std::fs::read_dir("/dev/input") else {
         return Vec::new();
     };
-    let mut nodes: Vec<i32> =
-        entries.flatten().filter_map(|e| js_node(&e.file_name().to_string_lossy())).collect();
+    let mut nodes: Vec<i32> = entries.flatten().filter_map(|e| js_node(&e.file_name().to_string_lossy())).collect();
     nodes.sort_unstable();
     nodes
 }
@@ -1247,15 +1230,9 @@ fn drain(pad: &mut Pad) -> bool {
                         // waits its turn; after it, this is joydev re-sending
                         // the pad's state because the queue overflowed.
                         match replay_init(pad.held, index, value) {
-                            Some((k, index, value)) if pad.announced => dispatch(
-                                pad.id,
-                                k,
-                                index,
-                                value,
-                                &pad.layout,
-                                &mut pad.sticks,
-                                &mut pad.held,
-                            ),
+                            Some((k, index, value)) if pad.announced => {
+                                dispatch(pad.id, k, index, value, &pad.layout, &mut pad.sticks, &mut pad.held)
+                            }
                             Some(record) => deferred.push(record),
                             None => {}
                         }
@@ -1264,15 +1241,9 @@ fn drain(pad: &mut Pad) -> bool {
                         init_axes = init_axes.max(index.saturating_add(1));
                         // Counted, not replayed: see `replay_init`.
                     }
-                    (false, k) if pad.announced => dispatch(
-                        pad.id,
-                        k,
-                        index,
-                        value,
-                        &pad.layout,
-                        &mut pad.sticks,
-                        &mut pad.held,
-                    ),
+                    (false, k) if pad.announced => {
+                        dispatch(pad.id, k, index, value, &pad.layout, &mut pad.sticks, &mut pad.held)
+                    }
                     (false, k) => deferred.push((k, index, value)),
                     _ => {}
                 }
@@ -1290,15 +1261,7 @@ fn drain(pad: &mut Pad) -> bool {
         announce(pad.id, pad.node, init_buttons, init_axes, &pad.layout);
         pad.announced = true;
         for (k, index, value) in deferred {
-            dispatch(
-                pad.id,
-                k,
-                index,
-                value,
-                &pad.layout,
-                &mut pad.sticks,
-                &mut pad.held,
-            );
+            dispatch(pad.id, k, index, value, &pad.layout, &mut pad.sticks, &mut pad.held);
         }
     } else if !pad.announced && !deferred.is_empty() {
         // Events arriving from a device that never sent an init burst, which
@@ -1321,25 +1284,13 @@ fn drain(pad: &mut Pad) -> bool {
     true
 }
 
-fn dispatch(
-    id: i32,
-    kind: u8,
-    index: u8,
-    value: i16,
-    layout: &Layout,
-    sticks: &mut AxisState,
-    held: &mut u32,
-) {
+fn dispatch(id: i32, kind: u8, index: u8, value: i16, layout: &Layout, sticks: &mut AxisState, held: &mut u32) {
     match kind {
         JS_EVENT_BUTTON => {
             if let Some(code) = layout.button(index) {
                 let down = value != 0;
                 track_button(held, index, down);
-                input::deliver_gamepad_button(
-                    id,
-                    code,
-                    if down { ACTION_DOWN } else { ACTION_UP },
-                );
+                input::deliver_gamepad_button(id, code, if down { ACTION_DOWN } else { ACTION_UP });
             }
         }
         JS_EVENT_AXIS => send_axis(id, index, value, layout, sticks),
@@ -1407,11 +1358,7 @@ pub fn poll() {
     if !enabled() {
         if WITHDRAW.swap(false, Ordering::Relaxed) {
             let mut pads = PADS.lock().unwrap_or_else(|e| e.into_inner());
-            let n = withdraw(
-                &mut pads,
-                input::deliver_gamepad_button,
-                input::deliver_gamepad_disconnect,
-            );
+            let n = withdraw(&mut pads, input::deliver_gamepad_button, input::deliver_gamepad_disconnect);
             PAD_COUNT.store(pads.len(), std::sync::atomic::Ordering::Release);
             if n > 0 {
                 tracing::info!(
@@ -1550,11 +1497,8 @@ pub fn synthetic_connect(id: i32, requested_type: Option<i32>) {
 /// would be seen by every other program on the host, this client's neighbours
 /// included.
 pub fn synthetic_axis(id: i32, index: u8, value: i16) {
-    static SYNTH: std::sync::Mutex<AxisState> = std::sync::Mutex::new(AxisState {
-        left: (0.0, 0.0),
-        right: (0.0, 0.0),
-        hat: (0.0, 0.0),
-    });
+    static SYNTH: std::sync::Mutex<AxisState> =
+        std::sync::Mutex::new(AxisState { left: (0.0, 0.0), right: (0.0, 0.0), hat: (0.0, 0.0) });
     let mut state = SYNTH.lock().unwrap_or_else(|e| e.into_inner());
     send_axis(id, index, value, &Layout::standard(), &mut state);
 }
@@ -1789,11 +1733,7 @@ mod tests {
             format!("0 0 {word:x} 0 0 0 0")
         };
         let xbox = Layout::from_capabilities(&xbox_key, xbox_abs);
-        assert_eq!(
-            xbox.axes,
-            [0, 1, 17, 11, 14, 18, 15, 16].map(Some),
-            "a full pad is the standard axis order"
-        );
+        assert_eq!(xbox.axes, [0, 1, 17, 11, 14, 18, 15, 16].map(Some), "a full pad is the standard axis order");
         assert_eq!(
             xbox.buttons,
             [96, 97, 99, 100, 102, 103, 109, 108, 110, 106, 107].map(Some),
@@ -1866,11 +1806,7 @@ mod tests {
         assert_eq!(layout.axes[2], Some(17), "before the entry, Z is a trigger");
         assert!(!quirk.axes.is_empty());
         layout.apply_ids(&sony(0x0111));
-        assert_eq!(
-            layout.axes,
-            [0, 1, 11, 17, 18, 14, 15, 16].map(Some),
-            "Z/RZ are the stick, RX/RY the triggers"
-        );
+        assert_eq!(layout.axes, [0, 1, 11, 17, 18, 14, 15, 16].map(Some), "Z/RZ are the stick, RX/RY the triggers");
         assert!(quirk_for(&sony(0x8111)).is_none(), "hid-playstation uses the Linux convention");
         assert!(quirk_for(&DeviceId { vendor: 0x045e, product: 0x028e, version: 0x0114 }).is_none());
         assert!(quirk_for(&DeviceId { vendor: 0x054c, product: 0x0ce6, version: 0x0111 }).is_none());

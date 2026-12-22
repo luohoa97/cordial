@@ -222,10 +222,8 @@ pub fn present(
         .build();
     scroller.set_height_request(260);
 
-    let expander = adw::ExpanderRow::builder()
-        .title("Details")
-        .subtitle("What Roblox printed before it stopped")
-        .build();
+    let expander =
+        adw::ExpanderRow::builder().title("Details").subtitle("What Roblox printed before it stopped").build();
     expander.add_row(&scroller);
 
     // The group is what supplies the card. An `AdwExpanderRow` outside a
@@ -335,28 +333,19 @@ mod tests {
     #[test]
     fn an_x11_connection_loss_is_not_an_engine_crash() {
         let status = ExitStatus::from_raw(1 << 8);
-        assert!(!is_crash(
-            &status,
-            "XIO:  fatal IO error 0 (Success) on X server \":1\""
-        ));
+        assert!(!is_crash(&status, "XIO:  fatal IO error 0 (Success) on X server \":1\""));
     }
 
     #[test]
     fn an_x11_connection_break_is_not_an_engine_crash() {
         let status = ExitStatus::from_raw(1 << 8);
-        assert!(!is_crash(
-            &status,
-            "X connection to :1 broken (explicit kill or server shutdown)."
-        ));
+        assert!(!is_crash(&status, "X connection to :1 broken (explicit kill or server shutdown)."));
     }
 
     #[test]
     fn a_signal_with_an_x11_line_is_still_a_crash() {
         let status = ExitStatus::from_raw(libc::SIGSEGV);
-        assert!(is_crash(
-            &status,
-            "X connection to :1 broken (explicit kill or server shutdown)."
-        ));
+        assert!(is_crash(&status, "X connection to :1 broken (explicit kill or server shutdown)."));
     }
 
     /// Only a pinned profile, and only for an exit soon after the start.

@@ -136,9 +136,8 @@ extern "C" fn swap_buffers_timed(a: *mut c_void, b: *mut c_void) -> *mut c_void 
     extern "C" {
         fn dlsym(handle: *mut c_void, symbol: *const std::ffi::c_char) -> *mut c_void;
     }
-    let f: extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void = unsafe {
-        std::mem::transmute(dlsym(std::ptr::null_mut(), c"eglSwapBuffers".as_ptr()))
-    };
+    let f: extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
+        unsafe { std::mem::transmute(dlsym(std::ptr::null_mut(), c"eglSwapBuffers".as_ptr())) };
     let r = f(a, b);
     let after = t0.elapsed().as_secs_f64();
     tracing::info!(target: "instr", "enter={before:.4}s return={after:.4}s blocked={:.4}s", after - before);

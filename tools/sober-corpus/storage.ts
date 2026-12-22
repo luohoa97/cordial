@@ -99,5 +99,8 @@ export function saveRawCorpus(corpus: Map<number, IssueRecord>): void {
 export function saveEvalSet(cases: EvalCase[]): void {
   ensureDataDir();
   const contents = cases.map((c) => JSON.stringify(c)).join("\n");
-  Deno.writeTextFileSync(EVAL_SET_PATH, contents.length > 0 ? `${contents}\n` : "");
+  Deno.writeTextFileSync(
+    EVAL_SET_PATH,
+    contents.length > 0 ? `${contents}\n` : "",
+  );
 }

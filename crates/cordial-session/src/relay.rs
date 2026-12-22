@@ -151,6 +151,11 @@ mod close_on_leave_tests {
     #[test]
     fn only_the_three_spellings_turn_it_on() {
         assert!(close_on_leave(Some("1")) && close_on_leave(Some("true")) && close_on_leave(Some("yes")));
-        assert!(!close_on_leave(None) && !close_on_leave(Some("0")) && !close_on_leave(Some("")) && !close_on_leave(Some("on")));
+        assert!(
+            !close_on_leave(None)
+                && !close_on_leave(Some("0"))
+                && !close_on_leave(Some(""))
+                && !close_on_leave(Some("on"))
+        );
     }
 }

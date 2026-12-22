@@ -8,16 +8,16 @@
 //! protocol, which is all of the server under test.
 
 use super::*;
+use cordial_protocol::conformance::{run_against_runtime, Link as ConfLink, Outcome, RuntimeOpts};
 use cordial_protocol::msg::names;
 use cordial_protocol::{decode_line, Code, Frame, LineReader, Next, Reply};
+use cordial_shell::runtime_session::{Link, OpenError, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use cordial_protocol::conformance::{run_against_runtime, Link as ConfLink, Outcome, RuntimeOpts};
-use cordial_shell::runtime_session::{Link, OpenError, OpenOptions};
-use std::sync::atomic::AtomicUsize;
 
 struct Fake {
     applied: Mutex<Vec<Update>>,
@@ -41,7 +41,10 @@ impl Backend for Fake {
         m.insert("throttle".into(), "visible".into());
         m.insert("close_on_leave".into(), false.into());
         for u in self.applied.lock().unwrap().iter() {
-            m.insert(u.key().to_string(), cordial_protocol::msg::SettingsSet::new(vec![u.clone()]).to_payload()[u.key()].clone());
+            m.insert(
+                u.key().to_string(),
+                cordial_protocol::msg::SettingsSet::new(vec![u.clone()]).to_payload()[u.key()].clone(),
+            );
         }
         m
     }
@@ -109,9 +112,8 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
 #[test]
 fn the_conformance_harness_passes_against_the_server() {
     let (dir, _server, fake) = serve("conf");
-    let mut connect = || -> std::io::Result<ConfLink> {
-        ConfLink::unix(socket::connect(&dir.0)?, Duration::from_secs(5))
-    };
+    let mut connect =
+        || -> std::io::Result<ConfLink> { ConfLink::unix(socket::connect(&dir.0)?, Duration::from_secs(5)) };
     let opts = RuntimeOpts { manifest_id: Some(RUNTIME_ID.to_string()), test_stop: true, ..RuntimeOpts::default() };
     let report = run_against_runtime(&mut connect, &opts);
     println!("{report}");
@@ -119,7 +121,8 @@ fn the_conformance_harness_passes_against_the_server() {
     // Not a vacuous pass: the cases that need a capability ran, and the one
     // capability this runtime does not offer was skipped and not faked.
     assert!(report.passed() >= 14, "{report}");
-    let skipped: Vec<_> = report.cases.iter().filter(|c| matches!(c.outcome, Outcome::Skip(_))).map(|c| c.name.as_str()).collect();
+    let skipped: Vec<_> =
+        report.cases.iter().filter(|c| matches!(c.outcome, Outcome::Skip(_))).map(|c| c.name.as_str()).collect();
     assert_eq!(skipped, vec!["diagnostics.get"], "{report}");
     assert_eq!(fake.stops.load(Ordering::SeqCst), 1, "lifecycle.stop reached the backend exactly once");
 }
@@ -144,7 +147,11 @@ fn the_launchers_own_client_opens_asks_and_sets() {
         .settings_set(&[Update::Throttle(cordial_protocol::settings::Throttle::Off), Update::Gamemode(true)])
         .expect("both keys applied");
     assert_eq!(reply.applied, vec!["gamemode", "throttle"]);
-    assert_eq!(reply.notes.get("gamemode").map(String::as_str), Some("no daemon running"), "a caveat survives the trip");
+    assert_eq!(
+        reply.notes.get("gamemode").map(String::as_str),
+        Some("no daemon running"),
+        "a caveat survives the trip"
+    );
     assert_eq!(fake.applied.lock().unwrap().len(), 2);
     assert_eq!(link.settings_get().unwrap().values["throttle"], "off", "get reports what set changed");
 }
@@ -247,7 +254,8 @@ fn unsupported_is_never_faked() {
     let r: msg::SettingsReply = msg::payload(&p).unwrap();
     assert_eq!((r.applied, r.ignored), (vec!["throttle".to_string()], vec!["warp_drive".to_string()]));
     // A value outside the set refuses the whole message and applies none of it.
-    let err = link.call("settings.set", serde_json::json!({"throttle": "sometimes", "close_on_leave": true})).unwrap_err();
+    let err =
+        link.call("settings.set", serde_json::json!({"throttle": "sometimes", "close_on_leave": true})).unwrap_err();
     assert!(err.contains("invalid"), "{err}");
 }
 

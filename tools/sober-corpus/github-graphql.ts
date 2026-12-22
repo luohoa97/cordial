@@ -72,13 +72,15 @@ export function resolveGitHubToken(): string {
   if (cachedToken) {
     return cachedToken;
   }
-  const envToken = (Deno.env.get("GITHUB_TOKEN") ?? Deno.env.get("GH_TOKEN"))?.trim();
+  const envToken = (Deno.env.get("GITHUB_TOKEN") ?? Deno.env.get("GH_TOKEN"))
+    ?.trim();
   if (envToken) {
     cachedToken = envToken;
     return cachedToken;
   }
   try {
-    const result = new Deno.Command("gh", { args: ["auth", "token"] }).outputSync();
+    const result = new Deno.Command("gh", { args: ["auth", "token"] })
+      .outputSync();
     if (result.success) {
       const token = new TextDecoder().decode(result.stdout).trim();
       if (token) {
@@ -98,7 +100,11 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function sleepUntil(isoTimestamp: string, bufferMs = 2000, onWait?: (waitMs: number) => void): Promise<void> {
+async function sleepUntil(
+  isoTimestamp: string,
+  bufferMs = 2000,
+  onWait?: (waitMs: number) => void,
+): Promise<void> {
   const waitMs = new Date(isoTimestamp).getTime() - Date.now() + bufferMs;
   if (waitMs > 0) {
     onWait?.(waitMs);
@@ -112,7 +118,10 @@ interface GraphQLResponse<T> {
 }
 
 /** Emits a structured, single-line JSON event to stderr, so progress on stdout and machine-greppable events stay in separate streams. */
-export function emitEvent(event: string, fields: Record<string, unknown> = {}): void {
+export function emitEvent(
+  event: string,
+  fields: Record<string, unknown> = {},
+): void {
   console.error(JSON.stringify({ event, ...fields }));
 }
 
@@ -139,9 +148,15 @@ async function graphqlRequest<T>(
       const waitMs = retryAfterHeader
         ? Number(retryAfterHeader) * 1000
         : SECONDARY_LIMIT_BASE_BACKOFF_MS * 2 ** attempt;
-      emitEvent("sober_corpus.rate_limit.secondary", { attempt, waitMs, status: res.status });
+      emitEvent("sober_corpus.rate_limit.secondary", {
+        attempt,
+        waitMs,
+        status: res.status,
+      });
       if (attempt === MAX_RETRIES) {
-        throw new Error(`GitHub GraphQL secondary rate limit exceeded after ${MAX_RETRIES} retries`);
+        throw new Error(
+          `GitHub GraphQL secondary rate limit exceeded after ${MAX_RETRIES} retries`,
+        );
       }
       await sleep(waitMs);
       continue;
@@ -149,17 +164,27 @@ async function graphqlRequest<T>(
 
     if (res.status >= 500) {
       if (attempt === MAX_RETRIES) {
-        throw new Error(`GitHub GraphQL request failed after ${MAX_RETRIES} retries: HTTP ${res.status}`);
+        throw new Error(
+          `GitHub GraphQL request failed after ${MAX_RETRIES} retries: HTTP ${res.status}`,
+        );
       }
       const waitMs = 2000 * 2 ** attempt;
-      emitEvent("sober_corpus.retry.transient_error", { attempt, status: res.status, waitMs });
+      emitEvent("sober_corpus.retry.transient_error", {
+        attempt,
+        status: res.status,
+        waitMs,
+      });
       await sleep(waitMs);
       continue;
     }
 
     if (!res.ok) {
       const bodyText = await res.text().catch(() => "");
-      throw new Error(`GitHub GraphQL request failed: HTTP ${res.status} ${bodyText.slice(0, 500)}`);
+      throw new Error(
+        `GitHub GraphQL request failed: HTTP ${res.status} ${
+          bodyText.slice(0, 500)
+        }`,
+      );
     }
 
     const body = (await res.json()) as GraphQLResponse<T>;
@@ -178,23 +203,31 @@ async function graphqlRequest<T>(
       throw new Error("GitHub GraphQL response had no data and no errors");
     }
 
-    const rateLimit = (body.data as Record<string, unknown>).rateLimit as RateLimitInfo | undefined;
+    const rateLimit = (body.data as Record<string, unknown>).rateLimit as
+      | RateLimitInfo
+      | undefined;
     if (rateLimit && rateLimit.remaining < RATE_LIMIT_SAFETY_MARGIN) {
       emitEvent("sober_corpus.rate_limit.proactive_throttle", {
         remaining: rateLimit.remaining,
         resetAt: rateLimit.resetAt,
       });
-      await sleepUntil(rateLimit.resetAt, 2000, (waitMs) =>
-        emitEvent("sober_corpus.rate_limit.sleeping", { waitMs }));
+      await sleepUntil(
+        rateLimit.resetAt,
+        2000,
+        (waitMs) => emitEvent("sober_corpus.rate_limit.sleeping", { waitMs }),
+      );
     }
 
     return {
       data: body.data,
-      rateLimit: rateLimit ?? { limit: 0, cost: 0, remaining: 0, resetAt: new Date().toISOString() },
+      rateLimit: rateLimit ??
+        { limit: 0, cost: 0, remaining: 0, resetAt: new Date().toISOString() },
     };
   }
 
-  throw new Error("unreachable: graphqlRequest exhausted retries without returning or throwing");
+  throw new Error(
+    "unreachable: graphqlRequest exhausted retries without returning or throwing",
+  );
 }
 
 const ISSUES_PAGE_QUERY = `
@@ -231,7 +264,9 @@ export async function fetchIssuesPage(params: {
   cursor: string | null;
 }): Promise<IssuesPage> {
   const { data, rateLimit } = await graphqlRequest<{
-    repository: { issues: { pageInfo: IssuesPage["pageInfo"]; nodes: IssueNode[] } };
+    repository: {
+      issues: { pageInfo: IssuesPage["pageInfo"]; nodes: IssueNode[] };
+    };
   }>(ISSUES_PAGE_QUERY, params);
 
   return {
@@ -282,7 +317,10 @@ export async function fetchRemainingComments(params: {
   const collected: CommentNode[] = [];
   let cursor: string | null = params.cursor;
   for (;;) {
-    const result: { data: RemainingCommentsResponse; rateLimit: RateLimitInfo } = await graphqlRequest<
+    const result: {
+      data: RemainingCommentsResponse;
+      rateLimit: RateLimitInfo;
+    } = await graphqlRequest<
       RemainingCommentsResponse
     >(ISSUE_REMAINING_COMMENTS_QUERY, {
       owner: params.owner,

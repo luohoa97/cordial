@@ -87,9 +87,7 @@ impl Sandbox {
             Sandbox::Bubblewrap => "bwrap + Deno permissions + broker",
             // Says what is still true rather than only what is missing: a plugin
             // here is not unconfined, it is confined by one layer fewer.
-            Sandbox::None => {
-                "Deno permissions + broker (no OS sandbox available on this install)"
-            }
+            Sandbox::None => "Deno permissions + broker (no OS sandbox available on this install)",
         }
     }
 }
@@ -217,9 +215,9 @@ pub fn managed_deno() -> Option<PathBuf> {
 /// harmless inside the Flatpak too -- the paths are outside the sandbox's
 /// view there and `is_file` just reports false, same as today.
 fn which_deno() -> Option<PathBuf> {
-    if let Some(on_path) = std::env::var_os("PATH").and_then(|path| {
-        std::env::split_paths(&path).map(|d| d.join("deno")).find(|c| c.is_file())
-    }) {
+    if let Some(on_path) = std::env::var_os("PATH")
+        .and_then(|path| std::env::split_paths(&path).map(|d| d.join("deno")).find(|c| c.is_file()))
+    {
         return Some(on_path);
     }
     if let Some(found) = common_deno_locations().into_iter().find(|c| c.is_file()) {
@@ -367,12 +365,7 @@ pub fn command(sandbox: Sandbox, entry: &Path, reload: bool) -> Command {
 
 /// [`command`] with the interpreter's location supplied rather than looked
 /// up, so a test can say where Deno is without editing the process's `PATH`.
-fn command_with(
-    sandbox: Sandbox,
-    entry: &Path,
-    reload: bool,
-    interpreter: Option<(PathBuf, Vec<PathBuf>)>,
-) -> Command {
+fn command_with(sandbox: Sandbox, entry: &Path, reload: bool, interpreter: Option<(PathBuf, Vec<PathBuf>)>) -> Command {
     let mut deno_args: Vec<&str> = vec!["run", "--no-prompt", "--quiet"];
     if reload {
         deno_args.push("--watch");
@@ -407,8 +400,7 @@ fn command_with(
             // Deno wants somewhere to put its cache. A tmpfs one keeps it off
             // the host and out of the user's real `DENO_DIR`, at the cost of a
             // cold cache per launch, which for a single local module is nothing.
-            c.args(["--setenv", "HOME", "/tmp"])
-                .args(["--setenv", "DENO_DIR", "/tmp/deno"]);
+            c.args(["--setenv", "HOME", "/tmp"]).args(["--setenv", "DENO_DIR", "/tmp/deno"]);
 
             // The one thing from the user's world, read-only.
             //
@@ -423,11 +415,7 @@ fn command_with(
             // Still read-only, still nothing else from the user's world.
             let inside = if reload {
                 let dir = entry.parent().unwrap_or(Path::new("/"));
-                let name = entry
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("entry.ts")
-                    .to_string();
+                let name = entry.file_name().and_then(|n| n.to_str()).unwrap_or("entry.ts").to_string();
                 c.args(["--ro-bind", &dir.display().to_string(), "/plugin"]);
                 format!("/plugin/{name}")
             } else {
@@ -475,10 +463,7 @@ mod tests {
         let original = std::env::var_os("PATH");
         std::env::set_var("PATH", "");
 
-        assert!(
-            super::interpreter_present(),
-            "the Linuxbrew fallback must be found with PATH empty"
-        );
+        assert!(super::interpreter_present(), "the Linuxbrew fallback must be found with PATH empty");
         let (_real, binds) = super::interpreter().expect("interpreter() must resolve it too");
         assert!(
             binds.iter().any(|b| b == std::path::Path::new("/home/linuxbrew/.linuxbrew")),
@@ -500,15 +485,9 @@ mod tests {
         std::env::set_var("HOME", "/tmp/cordial-sandbox-test-home");
 
         let candidates = super::common_deno_locations();
-        assert!(candidates.contains(&std::path::PathBuf::from(
-            "/home/linuxbrew/.linuxbrew/bin/deno"
-        )));
-        assert!(candidates.contains(&std::path::PathBuf::from(
-            "/tmp/cordial-sandbox-test-home/.linuxbrew/bin/deno"
-        )));
-        assert!(candidates.contains(&std::path::PathBuf::from(
-            "/tmp/cordial-sandbox-test-home/.deno/bin/deno"
-        )));
+        assert!(candidates.contains(&std::path::PathBuf::from("/home/linuxbrew/.linuxbrew/bin/deno")));
+        assert!(candidates.contains(&std::path::PathBuf::from("/tmp/cordial-sandbox-test-home/.linuxbrew/bin/deno")));
+        assert!(candidates.contains(&std::path::PathBuf::from("/tmp/cordial-sandbox-test-home/.deno/bin/deno")));
 
         match original_home {
             Some(h) => std::env::set_var("HOME", h),
@@ -554,12 +533,7 @@ mod tests {
     #[test]
     fn the_unconfined_command_runs_the_interpreter_that_was_found() {
         let found = PathBuf::from("/data/cordial/deno/2.9.6/deno");
-        let c = command_with(
-            Sandbox::None,
-            Path::new("/plugins/x/main.ts"),
-            false,
-            Some((found.clone(), vec![])),
-        );
+        let c = command_with(Sandbox::None, Path::new("/plugins/x/main.ts"), false, Some((found.clone(), vec![])));
         assert_eq!(Path::new(c.get_program()), found.as_path());
         // With nothing found it still names `deno`, so the failure is the
         // ordinary, reportable one.
@@ -585,13 +559,9 @@ mod tests {
         // plugin a permission would be a downgrade wearing the word "sandbox".
         for s in [Sandbox::Bubblewrap, Sandbox::None] {
             let c = command(s, Path::new("/plugins/x/main.ts"), false);
-            let args: Vec<String> =
-                c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+            let args: Vec<String> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
             assert!(args.contains(&"--no-prompt".to_string()), "{s:?}: {args:?}");
-            assert!(
-                !args.iter().any(|a| a.starts_with("--allow-")),
-                "{s:?} granted a Deno permission: {args:?}"
-            );
+            assert!(!args.iter().any(|a| a.starts_with("--allow-")), "{s:?} granted a Deno permission: {args:?}");
         }
     }
 
@@ -677,14 +647,10 @@ mod tests {
             return; // Decided by ADR-018 above, not by the probe.
         }
         match available() {
-            Sandbox::Bubblewrap => assert!(
-                bubblewrap_works(),
-                "bwrap was offered as the layer and cannot build a sandbox here"
-            ),
-            Sandbox::None => assert!(
-                !bubblewrap_works(),
-                "bwrap can build a sandbox here and was not offered"
-            ),
+            Sandbox::Bubblewrap => {
+                assert!(bubblewrap_works(), "bwrap was offered as the layer and cannot build a sandbox here")
+            }
+            Sandbox::None => assert!(!bubblewrap_works(), "bwrap can build a sandbox here and was not offered"),
         }
     }
 

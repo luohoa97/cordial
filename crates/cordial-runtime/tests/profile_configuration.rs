@@ -61,22 +61,15 @@ fn a_launch_reads_its_flags_and_grants_from_the_profile_it_was_given() {
     // reading it — a distinction that cost this test one wrong version.
     let neighbour = root.join("profiles/main");
     std::fs::create_dir_all(&neighbour).unwrap();
-    std::fs::write(
-        neighbour.join("plugin-grants.json"),
-        r#"{"profile-demo":["settings.read","settings.write"]}"#,
-    )
-    .unwrap();
+    std::fs::write(neighbour.join("plugin-grants.json"), r#"{"profile-demo":["settings.read","settings.write"]}"#)
+        .unwrap();
 
     std::fs::write(
         plugins.join("profile-demo/plugin.json"),
         r#"{"id":"profile-demo","name":"Profile Demo","entry":"main.ts","capabilities":["settings.read","settings.write"]}"#,
     )
     .unwrap();
-    std::fs::write(
-        plugins.join("profile-demo/main.ts"),
-        include_str!("fixtures/profile_demo.ts"),
-    )
-    .unwrap();
+    std::fs::write(plugins.join("profile-demo/main.ts"), include_str!("fixtures/profile_demo.ts")).unwrap();
 
     // The legacy overrides file moves on the first read of the user's flags,
     // and the moved values are actually in the layer that comes back — not
@@ -84,10 +77,7 @@ fn a_launch_reads_its_flags_and_grants_from_the_profile_it_was_given() {
     let layers = cordial_runtime::flags::collect();
     assert!(!legacy_flags.exists(), "the legacy overrides file should have moved");
     let resolved = cordial_runtime::flags::resolve(layers);
-    assert_eq!(
-        resolved["FIntTaskSchedulerAutoThreadLimit"].value, "8",
-        "the moved overrides must still be in effect"
-    );
+    assert_eq!(resolved["FIntTaskSchedulerAutoThreadLimit"].value, "8", "the moved overrides must still be in effect");
     assert_eq!(
         std::fs::read_to_string(profile.join("flags.json")).unwrap().trim(),
         r#"{"FIntTaskSchedulerAutoThreadLimit":"8"}"#
@@ -100,11 +90,8 @@ fn a_launch_reads_its_flags_and_grants_from_the_profile_it_was_given() {
     );
 
     // Approved here, and only here.
-    std::fs::write(
-        profile.join("plugin-grants.json"),
-        r#"{"profile-demo":["settings.read","settings.write"]}"#,
-    )
-    .unwrap();
+    std::fs::write(profile.join("plugin-grants.json"), r#"{"profile-demo":["settings.read","settings.write"]}"#)
+        .unwrap();
     let started = cordial_runtime::plugin_host::start_all();
     assert_eq!(started, 1, "the plugin granted in this profile should have started");
 
@@ -112,8 +99,7 @@ fn a_launch_reads_its_flags_and_grants_from_the_profile_it_was_given() {
     // document. Both ends of that land inside the profile.
     let saved = profile.join("plugins/profile-demo/settings.json");
     wait_for(&saved, "the plugin's settings");
-    let document: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&saved).unwrap()).unwrap();
+    let document: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&saved).unwrap()).unwrap();
     assert_eq!(
         document["handshakeSaw"],
         serde_json::json!({}),
@@ -123,10 +109,7 @@ fn a_launch_reads_its_flags_and_grants_from_the_profile_it_was_given() {
 
     // And nothing leaked back out to the machine-wide locations.
     assert!(!config.join("cordial/plugin-grants.json").exists());
-    assert!(
-        !plugins.join("profile-demo/settings.json").exists(),
-        "settings must not land beside the installed code"
-    );
+    assert!(!plugins.join("profile-demo/settings.json").exists(), "settings must not land beside the installed code");
 
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -18,20 +18,19 @@ use libadwaita::glib;
 use libadwaita::gtk;
 use libadwaita::prelude::*;
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
 use std::os::unix::process::ExitStatusExt;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
 use crate::chooser;
+use crate::crash;
 use crate::install::{self, NotFound};
 use crate::instructions;
-use crate::multi_instance_warning;
-use crate::root_warning;
 use crate::launch;
+use crate::multi_instance_warning;
 use crate::profile_switcher;
-use crate::refresh_watch;
-use crate::crash;
+use crate::root_warning;
 use crate::settings;
 use crate::shell_config::ShellConfig;
 use crate::updater;
@@ -39,6 +38,7 @@ use crate::window_state;
 use cordial_shell::freeze_recovery;
 use cordial_shell::host_window::HostWindow;
 use cordial_shell::profile;
+use cordial_shell::refresh_watch;
 
 mod browser_join;
 
@@ -218,8 +218,6 @@ fn starting_dialog_with(
     Some(dialog)
 }
 
-
-
 pub fn build(
     app: &adw::Application,
     config: Rc<RefCell<ShellConfig>>,
@@ -286,10 +284,7 @@ pub fn build(
     // has nowhere to go (#254). It only calls `win.join`, which is defined next
     // to `win.launch` and ends in it: this is a way to fill the pending join,
     // not a second launcher.
-    let join_row = adw::EntryRow::builder()
-        .title("Join a link or place ID")
-        .show_apply_button(true)
-        .build();
+    let join_row = adw::EntryRow::builder().title("Join a link or place ID").show_apply_button(true).build();
     join_row.connect_apply(|row| {
         // Cleared only when the join was accepted, so a refused paste can be
         // corrected in place rather than retyped.
@@ -299,10 +294,8 @@ pub fn build(
         }
         let _ = row.activate_action("win.join", Some(&text.to_variant()));
     });
-    let join_list = gtk::ListBox::builder()
-        .selection_mode(gtk::SelectionMode::None)
-        .css_classes(["boxed-list"])
-        .build();
+    let join_list =
+        gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
     join_list.append(&join_row);
     column.append(&join_list);
 
@@ -352,8 +345,10 @@ pub fn build(
     // here is the same as one with nothing saved: windowed, at the built-in
     // default below.
     let initial_profile = config.borrow().profile.clone();
-    let initial_window =
-        profile::dir(&initial_profile).ok().map(|d| window_state::load(&d, window_state::Which::Launcher)).unwrap_or_default();
+    let initial_window = profile::dir(&initial_profile)
+        .ok()
+        .map(|d| window_state::load(&d, window_state::Which::Launcher))
+        .unwrap_or_default();
 
     // Kept as a pure function, the same reason `host_window.rs`'s own
     // `fit_within` is one, so the fallback is testable without a display.
@@ -470,7 +465,6 @@ pub fn build(
         });
     }
 
-
     // An action rather than only a button handler, because the header bar is no
     // longer the only way in: a launch refused for a busy profile offers to
     // open settings, and that offer must land on the same window this button
@@ -494,19 +488,17 @@ pub fn build(
     // And again for `win.launch`, below. Same reason.
     let config_for_launch = config.clone();
 
-    let settings_action =
-        gtk::gio::SimpleAction::new("settings", Some(glib::VariantTy::STRING));
+    let settings_action = gtk::gio::SimpleAction::new("settings", Some(glib::VariantTy::STRING));
     let window_for_settings = window.clone();
     let browser_shell = Shell {
-        window: window.clone(), join: join.clone(), config: config.clone(),
-        config_path: config_path.clone(), refresh_profiles: refresh_profile_row.clone(),
+        window: window.clone(),
+        join: join.clone(),
+        config: config.clone(),
+        config_path: config_path.clone(),
+        refresh_profiles: refresh_profile_row.clone(),
     };
     settings_action.connect_activate(move |_, page| {
-        let settings = settings::build_preferences_window(
-            &window_for_settings,
-            config.clone(),
-            config_path.clone(),
-        );
+        let settings = settings::build_preferences_window(&window_for_settings, config.clone(), config_path.clone());
         if let Some(name) = page.and_then(|p| p.str()).filter(|n| !n.is_empty()) {
             settings.set_visible_page_name(name);
         }
@@ -1187,9 +1179,8 @@ fn launch_now_tracked(
         }
         Outcome::ProfileChanged => {
             window.present();
-            join.banner().set_title(
-                "Roblox link waiting — the matched profile changed; choose a profile and press Roblox",
-            );
+            join.banner()
+                .set_title("Roblox link waiting — the matched profile changed; choose a profile and press Roblox");
         }
         Outcome::NoBuild => {
             if crate::cli::playing() {
@@ -1201,7 +1192,8 @@ fn launch_now_tracked(
                 );
             }
             window.present();
-            let rosemary = crate::launch::effective_runtime(config.borrow().game_runtime.as_deref()) == Some("rosemary");
+            let rosemary =
+                crate::launch::effective_runtime(config.borrow().game_runtime.as_deref()) == Some("rosemary");
             let window = window.clone();
             let config = config.clone();
             let join = join.clone();
@@ -1210,22 +1202,14 @@ fn launch_now_tracked(
             present(&window.clone(), move || {
                 // Returning whether it worked is what lets the instructions
                 // window stay up while the user is still following them.
-                matches!(
-                    try_launch_tracked(&window, &config, &join, &lifecycle, mode),
-                    Outcome::Started
-                )
+                matches!(try_launch_tracked(&window, &config, &join, &lifecycle, mode), Outcome::Started)
             });
         }
     }
 }
 
 #[cfg(test)]
-fn launch_now(
-    window: &gtk::Window,
-    toasts: &adw::ToastOverlay,
-    config: &Rc<RefCell<ShellConfig>>,
-    join: &PendingJoin,
-) {
+fn launch_now(window: &gtk::Window, toasts: &adw::ToastOverlay, config: &Rc<RefCell<ShellConfig>>, join: &PendingJoin) {
     launch_now_tracked(window, toasts, config, join, &LaunchLifecycle::default(), Mode::Phone);
 }
 
@@ -1271,7 +1255,9 @@ fn try_launch_tracked(
     let profile_name = config.borrow().profile.clone();
     // Choosing Cordial (android VR) on the Version page makes the ordinary
     // Play control start the Quest build, the same launch "Play in VR" makes.
-    let mode = if mode == Mode::Phone && config.borrow().game_runtime.as_deref() == Some(crate::runtime_versions::ANDROID_VR_ID) {
+    let mode = if mode == Mode::Phone
+        && config.borrow().game_runtime.as_deref() == Some(crate::runtime_versions::ANDROID_VR_ID)
+    {
         Mode::Vr
     } else {
         mode
@@ -1327,10 +1313,7 @@ fn try_launch_tracked(
     // pin that cannot be honoured refuses the launch rather than quietly
     // handing back the build it was pinned away from. `CORDIAL_APK`, the
     // developer override, is answered first inside `resolve`.
-    let build = match profile::dir(&profile_name)
-        .map_err(NotFound::Unusable)
-        .and_then(|d| install::resolve(&d))
-    {
+    let build = match profile::dir(&profile_name).map_err(NotFound::Unusable).and_then(|d| install::resolve(&d)) {
         Ok(build) => build,
         Err(NotFound::NoBuild) => return Outcome::NoBuild,
         Err(NotFound::Unusable(message)) => return Outcome::Failed(message),
@@ -1419,12 +1402,7 @@ fn start_attempt(
     let instance = match launch::spawn(
         &build,
         claim,
-        launch::LaunchRequest {
-            run_seconds: run_seconds_override(),
-            join_url: url.as_deref(),
-            secret_store,
-            vr,
-        },
+        launch::LaunchRequest { run_seconds: run_seconds_override(), join_url: url.as_deref(), secret_store, vr },
     ) {
         Ok(instance) => instance,
         Err(message) => return Outcome::Failed(message),
@@ -1452,10 +1430,9 @@ fn start_attempt(
         crate::live::register(instance.pid(), session, instance.launched_with.clone());
     }
 
-    let notice = (attempt.restarts > 0).then(|| {
-        freeze_recovery::status_line(attempt.restarts + 1, freeze_recovery::MAX_RESTARTS + 1)
-    });
-    let starting = starting_dialog_with(&window, &profile_name, url.is_some(), notice.as_deref());
+    let notice = (attempt.restarts > 0)
+        .then(|| freeze_recovery::status_line(attempt.restarts + 1, freeze_recovery::MAX_RESTARTS + 1));
+    let starting = starting_dialog_with(window, profile_name, url.is_some(), notice.as_deref());
 
     // **`SIGCHLD`, not a clock.** This was `timeout_add_local` at 500 ms for
     // the whole session -- two wakeups a second, forever, to ask a question
@@ -1574,15 +1551,7 @@ fn start_attempt(
                     );
                     let (url, store, vr) = relaunch.clone();
                     let next = Attempt { restarts: attempt.restarts + 1, carried: Some((url, store)) };
-                    match start_attempt(
-                        &window,
-                        &join,
-                        &lifecycle,
-                        &profile_again,
-                        build_again.clone(),
-                        vr,
-                        next,
-                    ) {
+                    match start_attempt(&window, &join, &lifecycle, &profile_again, build_again.clone(), vr, next) {
                         Outcome::Started => {}
                         Outcome::Failed(message) => {
                             window.present();
@@ -1787,7 +1756,13 @@ fn start_rosemary(
             ExitPresentation::Crash => {
                 tracing::warn!(target: "launch", "the macOS client {status}; showing the crash page");
                 window.present();
-                crash::present(&window, &status, &instance.command_line, &output, crash::pinned_hint(false, started_at.elapsed()));
+                crash::present(
+                    &window,
+                    &status,
+                    &instance.command_line,
+                    &output,
+                    crash::pinned_hint(false, started_at.elapsed()),
+                );
             }
             ExitPresentation::Close => {
                 tracing::info!(target: "launch", "the macOS client exited cleanly ({status})");
@@ -1828,12 +1803,7 @@ fn freeze_watch_for(profile_dir: &std::path::Path, vr: bool) -> Option<freeze_re
 ///
 /// A launcher whose window has gone is not watched: with nothing to show the
 /// user and nothing to relaunch from, killing their client would only lose it.
-fn watch_for_freeze(
-    window: &gtk::Window,
-    pid: u32,
-    mut supervisor: freeze_recovery::Supervisor,
-    state: FreezeState,
-) {
+fn watch_for_freeze(window: &gtk::Window, pid: u32, mut supervisor: freeze_recovery::Supervisor, state: FreezeState) {
     let window = window.clone();
     glib::timeout_add_local(FREEZE_POLL, move || {
         if state.exited.get() || window.application().is_none() {
@@ -1933,10 +1903,7 @@ fn profile_busy(
     // it -- a separate toplevel handed focus to whatever was behind Cordial on
     // dismissal, so closing this meant alt-tabbing back to the window you were
     // already in. A dialog that never was a window cannot do that.
-    let dialog = adw::AlertDialog::builder()
-        .heading(format!("Profile {name} is already in use"))
-        .body(body)
-        .build();
+    let dialog = adw::AlertDialog::builder().heading(format!("Profile {name} is already in use")).body(body).build();
     // **"Cancel", not "Close".** This dialog can carry a "Close It and Launch"
     // response beside it, and two buttons both beginning with "Close" left the
     // dismissing one ambiguous about what it closed -- the dialog, or the other
@@ -1960,26 +1927,26 @@ fn profile_busy(
     let lifecycle = lifecycle.clone();
     dialog.connect_response(None, move |_, response| {
         match response {
-        // The switcher is the header bar's profile button; activating the
-        // window's action rather than building a second chooser here keeps one
-        // construction site.
-        "profile" => {
-            let _ = parent_window.activate_action("win.profile", None);
-        }
-        "stop" => {
-            if let Some(h) = ours.clone() {
-                close_then_launch(
-                    parent_window.clone(),
-                    toasts.clone(),
-                    config.clone(),
-                    join.clone(),
-                    lifecycle.clone(),
-                    mode,
-                    h,
-                );
+            // The switcher is the header bar's profile button; activating the
+            // window's action rather than building a second chooser here keeps one
+            // construction site.
+            "profile" => {
+                let _ = parent_window.activate_action("win.profile", None);
             }
-        }
-        _ => {}
+            "stop" => {
+                if let Some(h) = ours.clone() {
+                    close_then_launch(
+                        parent_window.clone(),
+                        toasts.clone(),
+                        config.clone(),
+                        join.clone(),
+                        lifecycle.clone(),
+                        mode,
+                        h,
+                    );
+                }
+            }
+            _ => {}
         }
     });
     dialog.present(Some(parent));
@@ -1999,16 +1966,12 @@ fn busy_body(holder: Option<&profile::Holder>) -> String {
     // wants that can find it on ADR-012.
     match holder {
         Some(h) if h.is_cordial() => {
-            let started =
-                h.running_for_text().map(|t| format!(", up {t}")).unwrap_or_default();
+            let started = h.running_for_text().map(|t| format!(", up {t}")).unwrap_or_default();
             format!("Another Cordial client has it open (process {}{started}).", h.pid)
         }
         // Kept longer than the others, because this is the one case Cordial
         // will not act on and the user has to go and find the process itself.
-        Some(h) => format!(
-            "Process {} has it open, and it is not a Cordial client:\n\n{}",
-            h.pid, h.command
-        ),
+        Some(h) => format!("Process {} has it open, and it is not a Cordial client:\n\n{}", h.pid, h.command),
         None => "Something else has it open, and Cordial cannot tell what.".to_string(),
     }
 }
@@ -2221,9 +2184,7 @@ fn stuck_diagnosis(before: Option<u64>, after: Option<u64>, wchan: Option<&str>)
              than stuck."
                 .to_string()
         }
-        (Some(_), Some(_)) => {
-            "It has used no CPU time since being asked to close.".to_string()
-        }
+        (Some(_), Some(_)) => "It has used no CPU time since being asked to close.".to_string(),
         _ => "Its CPU use could not be read.".to_string(),
     };
     match wchan {
@@ -2289,7 +2250,8 @@ mod tests {
 
     #[test]
     fn a_profile_with_a_saved_size_opens_at_that_size() {
-        let state = window_state::WindowState { fullscreen: false, maximised: false, width: Some(1024), height: Some(768) };
+        let state =
+            window_state::WindowState { fullscreen: false, maximised: false, width: Some(1024), height: Some(768) };
         assert_eq!(initial_size(&state), (1024, 768));
     }
 

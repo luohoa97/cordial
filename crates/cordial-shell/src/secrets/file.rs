@@ -25,12 +25,7 @@ pub(super) fn write_private(dir: &Path, name: &str, body: &str) -> std::io::Resu
     let final_path = dir.join(name);
     let tmp = dir.join(format!("{name}.new"));
 
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&tmp)?;
+    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
     // `mode` only applies when the call creates the file, so a leftover temp
     // from an interrupted run would keep whatever mode it had.
     f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
@@ -59,11 +54,7 @@ pub(super) fn read_bounded(path: &Path, max_bytes: usize) -> BoundedRead {
     };
     let mut bytes = Vec::new();
     let limit = u64::try_from(max_bytes).unwrap_or(u64::MAX);
-    if file
-        .take(limit.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .is_err()
-    {
+    if file.take(limit.saturating_add(1)).read_to_end(&mut bytes).is_err() {
         return BoundedRead::Unavailable;
     }
     if bytes.len() > max_bytes {

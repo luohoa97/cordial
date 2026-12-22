@@ -11,9 +11,8 @@
 //
 // and its CMakeLists defines `HAVE_LOGGER` and links whatever it finds when a
 // target called `logger` exists. So this is the seam the library already
-// offers, and **nothing in `third_party/` is patched to use it** — a vendored
-// dependency with local edits is a dependency nobody dares update, and the JNI
-// surface is the part of this project most likely to need updating.
+// offers. One line in each of two files is patched on top (`patches/0009`),
+// because libjnivm prints the message below only with its whole trace on.
 //
 // What it buys: libjnivm's `Constructed Unresolved symbol` line is the only
 // notice Cordial gets that the engine asked for a Java class, method or field

@@ -35,15 +35,18 @@ pub fn install() -> Result<(), String> {
     }
     // SAFETY: an all-zero sigaction is valid, and `on_sigill` has the signature
     // SA_SIGINFO calls for.
+    let mut previous: libc::sigaction = unsafe { std::mem::zeroed() };
     let rc = unsafe {
         let mut action: libc::sigaction = std::mem::zeroed();
         action.sa_sigaction = on_sigill as *const () as usize;
         action.sa_flags = libc::SA_SIGINFO;
-        libc::sigaction(libc::SIGILL, &action, std::ptr::null_mut())
+        libc::sigaction(libc::SIGILL, &action, &mut previous)
     };
     if rc != 0 {
         return Err(format!("could not handle SIGILL: {}", std::io::Error::last_os_error()));
     }
+    // The crash report's, for an illegal instruction that is not one of these.
+    crate::bionic::signal::hold_sigill(&previous);
     EMULATING.store(true, Ordering::Relaxed);
     tracing::info!(target: "startup", "no SSE4.2 or POPCNT here, so Cordial emulates them for the engine; expect it to be slower");
     Ok(())
@@ -58,9 +61,8 @@ pub fn install() -> Result<(), String> {
 extern "C" fn on_sigill(_: c_int, info: *mut libc::siginfo_t, context: *mut c_void) {
     // SAFETY: the kernel passes both, valid for the length of the handler, and
     // `fpregs` points at the FXSAVE area every x86-64 signal frame carries.
-    let (raised_by_cpu, regs) = unsafe {
-        ((*info).si_code > 0, &mut (*(context as *mut libc::ucontext_t)).uc_mcontext)
-    };
+    let (raised_by_cpu, regs) =
+        unsafe { ((*info).si_code > 0, &mut (*(context as *mut libc::ucontext_t)).uc_mcontext) };
     // SAFETY: `rip` is the instruction that just faulted, so it is mapped.
     if raised_by_cpu && unsafe { emulate(regs) } {
         return;
@@ -80,10 +82,22 @@ extern "C" fn on_sigill(_: c_int, info: *mut libc::siginfo_t, context: *mut c_vo
 /// instructions number them.
 #[cfg(target_arch = "x86_64")]
 const GREGS: [c_int; 16] = [
-    libc::REG_RAX, libc::REG_RCX, libc::REG_RDX, libc::REG_RBX,
-    libc::REG_RSP, libc::REG_RBP, libc::REG_RSI, libc::REG_RDI,
-    libc::REG_R8, libc::REG_R9, libc::REG_R10, libc::REG_R11,
-    libc::REG_R12, libc::REG_R13, libc::REG_R14, libc::REG_R15,
+    libc::REG_RAX,
+    libc::REG_RCX,
+    libc::REG_RDX,
+    libc::REG_RBX,
+    libc::REG_RSP,
+    libc::REG_RBP,
+    libc::REG_RSI,
+    libc::REG_RDI,
+    libc::REG_R8,
+    libc::REG_R9,
+    libc::REG_R10,
+    libc::REG_R11,
+    libc::REG_R12,
+    libc::REG_R13,
+    libc::REG_R14,
+    libc::REG_R15,
 ];
 
 /// Apply the instruction at `rip` to `regs` and step over it, or leave `regs`
@@ -173,7 +187,13 @@ unsafe fn emulate(regs: &mut libc::mcontext_t) -> bool {
 
     if popcnt {
         // REX.W wins over 0x66.
-        let bits = if rex & 8 != 0 { 64 } else if p66 { 16 } else { 32 };
+        let bits = if rex & 8 != 0 {
+            64
+        } else if p66 {
+            16
+        } else {
+            32
+        };
         // Only as many bytes as the instruction reads: the next ones may be
         // another page.
         let source = match address {
@@ -324,7 +344,12 @@ mod tests {
     #[test]
     fn anything_else_is_refused_and_left_alone() {
         // ud2; tzcnt eax, ecx; pcmpeqq xmm0, xmm1; popcnt eax, fs:[rcx].
-        for code in [&[0x0F, 0x0B][..], &[0xF3, 0x0F, 0xBC, 0xC1], &[0x66, 0x0F, 0x38, 0x29, 0xC1], &[0x64, 0xF3, 0x0F, 0xB8, 0x01]] {
+        for code in [
+            &[0x0F, 0x0B][..],
+            &[0xF3, 0x0F, 0xBC, 0xC1],
+            &[0x66, 0x0F, 0x38, 0x29, 0xC1],
+            &[0x64, 0xF3, 0x0F, 0xB8, 0x01],
+        ] {
             // SAFETY: zero is valid, and each is a whole instruction.
             let mut regs: libc::mcontext_t = unsafe { std::mem::zeroed() };
             regs.gregs[libc::REG_RIP as usize] = code.as_ptr() as i64;

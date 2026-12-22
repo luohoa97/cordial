@@ -65,7 +65,11 @@ impl Route {
 /// call still works whenever the pid is the same one the host sees. A sandbox
 /// cannot read the host's pid for itself, so no translation is attempted.
 pub fn routes(sandboxed: bool) -> Vec<Route> {
-    if sandboxed { vec![Route::Portal, Route::Direct] } else { vec![Route::Direct] }
+    if sandboxed {
+        vec![Route::Portal, Route::Direct]
+    } else {
+        vec![Route::Direct]
+    }
 }
 
 fn call(route: Route, register: bool, pid: u32) -> Result<(), String> {

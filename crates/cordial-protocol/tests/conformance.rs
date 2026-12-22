@@ -128,7 +128,11 @@ impl Runtime {
                             let answer = HelloReply {
                                 protocol: Protocol::CURRENT,
                                 runtime: RuntimeIdent { id: self.id.clone(), version: "0.1".into() },
-                                client: ClientIdent { name: "Reference".into(), version: "1".into(), build: "1".into() },
+                                client: ClientIdent {
+                                    name: "Reference".into(),
+                                    version: "1".into(),
+                                    build: "1".into(),
+                                },
                                 caps: [caps::LIFECYCLE, caps::SETTINGS, caps::STATE, caps::EVENTS_CORE]
                                     .iter()
                                     .chain(self.flaws.offers_diagnostics.then_some(&caps::DIAGNOSTICS))
@@ -139,7 +143,11 @@ impl Runtime {
                             let old = self.controller.lock().unwrap().replace((mine.clone(), writer.clone()));
                             if let Some((flag, old_writer)) = old {
                                 if !self.flaws.silent_supersede {
-                                    let bye = Frame::Event(msg::event(names::BYE, self.n.fetch_add(1, Ordering::SeqCst), &msg::Bye { reason: "superseded".into() }));
+                                    let bye = Frame::Event(msg::event(
+                                        names::BYE,
+                                        self.n.fetch_add(1, Ordering::SeqCst),
+                                        &msg::Bye { reason: "superseded".into() },
+                                    ));
                                     let _ = old_writer.lock().unwrap().write_all(encode_line(&bye).as_bytes());
                                 }
                                 flag.store(true, Ordering::SeqCst);
@@ -155,7 +163,11 @@ impl Runtime {
                             // these events and reach the wire after them.
                             let greeting: String = [
                                 Frame::Reply(msg::reply_ok(req.id, &answer)),
-                                Frame::Event(msg::event(names::ENGINE_VERSION, n1, &msg::EngineVersion { version: "1".into() })),
+                                Frame::Event(msg::event(
+                                    names::ENGINE_VERSION,
+                                    n1,
+                                    &msg::EngineVersion { version: "1".into() },
+                                )),
                                 Frame::Event(msg::event(names::GAME_LEFT, n2, &msg::GameLeft { at: 5 })),
                             ]
                             .iter()
@@ -252,7 +264,11 @@ struct ClosesMidLine(Box<dyn Write + Send>);
 impl Write for ClosesMidLine {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
         let n = self.0.write(data)?;
-        if data.len() > MAX_LINE { Err(io::ErrorKind::BrokenPipe.into()) } else { Ok(n) }
+        if data.len() > MAX_LINE {
+            Err(io::ErrorKind::BrokenPipe.into())
+        } else {
+            Ok(n)
+        }
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -299,8 +315,12 @@ fn a_runtime_that_fails_a_message_for_an_unknown_key_is_caught() {
 fn diagnostics_are_checked_when_offered_and_bounded() {
     let good = run_runtime(Flaws { offers_diagnostics: true, ..Flaws::default() }, opts());
     assert!(good.ok(), "{good}");
-    assert!(good.cases.iter().any(|c| c.name.contains("diagnostics.get is bounded") && c.outcome == Outcome::Pass), "{good}");
-    let bad = run_runtime(Flaws { offers_diagnostics: true, too_many_diagnostic_lines: true, ..Flaws::default() }, opts());
+    assert!(
+        good.cases.iter().any(|c| c.name.contains("diagnostics.get is bounded") && c.outcome == Outcome::Pass),
+        "{good}"
+    );
+    let bad =
+        run_runtime(Flaws { offers_diagnostics: true, too_many_diagnostic_lines: true, ..Flaws::default() }, opts());
     assert!(failed(&bad, "diagnostics.get is bounded"), "{bad}");
 }
 
@@ -311,10 +331,7 @@ fn a_capability_the_runtime_did_not_offer_is_skipped_not_failed() {
     let report = run_runtime(Flaws::default(), opts());
     assert!(!report.cases.iter().any(|c| c.name.contains("flags")), "{report}");
     // ... while a read-only verb it did not enable is probed, and refused.
-    assert!(
-        report.cases.iter().any(|c| c.name.contains("did not enable") && c.outcome == Outcome::Pass),
-        "{report}"
-    );
+    assert!(report.cases.iter().any(|c| c.name.contains("did not enable") && c.outcome == Outcome::Pass), "{report}");
 }
 
 #[test]
@@ -365,8 +382,15 @@ struct LauncherFlaws {
 fn launcher_session(link: Link, manifest_id: &str, flaws: LauncherFlaws) {
     let mut writer = link.writer;
     let mut lines = LineReader::new(link.reader);
-    let ours: std::collections::BTreeMap<String, u32> = [(caps::LIFECYCLE, 1), (caps::SETTINGS, 1)].iter().map(|(n, v)| (n.to_string(), *v)).collect();
-    let hello = Hello { protocol: Protocol::CURRENT, cordial: "test".into(), session: "ab12cd34".into(), caps: ours.clone(), reattach: false };
+    let ours: std::collections::BTreeMap<String, u32> =
+        [(caps::LIFECYCLE, 1), (caps::SETTINGS, 1)].iter().map(|(n, v)| (n.to_string(), *v)).collect();
+    let hello = Hello {
+        protocol: Protocol::CURRENT,
+        cordial: "test".into(),
+        session: "ab12cd34".into(),
+        caps: ours.clone(),
+        reattach: false,
+    };
     let first = Frame::Request(msg::request(1, names::HELLO, &hello));
     if writer.write_all(encode_line(&first).as_bytes()).is_err() {
         return;
@@ -408,7 +432,9 @@ fn launcher_session(link: Link, manifest_id: &str, flaws: LauncherFlaws) {
                     return;
                 }
                 if n.caps.contains_key(caps::SETTINGS) {
-                    let set = msg::SettingsSet::new(vec![cordial_protocol::Update::Throttle(cordial_protocol::settings::Throttle::Off)]);
+                    let set = msg::SettingsSet::new(vec![cordial_protocol::Update::Throttle(
+                        cordial_protocol::settings::Throttle::Off,
+                    )]);
                     let req = Frame::Request(cordial_protocol::Request::new(2, names::SETTINGS_SET, set.to_payload()));
                     if writer.write_all(encode_line(&req).as_bytes()).is_err() {
                         return;
@@ -416,10 +442,8 @@ fn launcher_session(link: Link, manifest_id: &str, flaws: LauncherFlaws) {
                 }
                 live = Some(n);
             }
-            Frame::Event(e) => {
-                if msg::check(msg::Kind::Event, &e.ev, &e.p).is_err() && flaws.closes_on_range_errors {
-                    return;
-                }
+            Frame::Event(e) if msg::check(msg::Kind::Event, &e.ev, &e.p).is_err() && flaws.closes_on_range_errors => {
+                return;
             }
             _ => {}
         }

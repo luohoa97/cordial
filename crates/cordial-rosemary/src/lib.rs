@@ -69,7 +69,11 @@ impl cordial_runtime_core::Backend for Rosemary {
     }
 
     fn client(&self) -> ClientIdent {
-        ClientIdent { name: "Roblox".into(), version: "unknown".into(), build: format!("macos-{}", std::env::consts::ARCH) }
+        ClientIdent {
+            name: "Roblox".into(),
+            version: "unknown".into(),
+            build: format!("macos-{}", std::env::consts::ARCH),
+        }
     }
 
     fn runtime(&self) -> RuntimeIdent {
@@ -118,7 +122,11 @@ pub fn managed_root() -> PathBuf {
 pub fn managed_appimage(root: &Path) -> Option<PathBuf> {
     let text = std::fs::read_to_string(root.join("current")).ok()?;
     let v = text.trim();
-    if v.is_empty() || v.len() > 32 || !v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-') || v.starts_with('.') {
+    if v.is_empty()
+        || v.len() > 32
+        || !v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+        || v.starts_with('.')
+    {
         return None;
     }
     let p = root.join(v).join("Rosemary.AppImage");
@@ -339,7 +347,10 @@ mod tests {
         let env = run_environment(Path::new("/p"));
         assert_eq!(env[0], ("ROSEMARY_PREFIX", OsString::from("/p")));
         // Never the dialog: either the user chose a setup mode or it is `download`.
-        assert!(std::env::var_os("ROSEMARY_PREFIX_SETUP").is_some() || env.contains(&("ROSEMARY_PREFIX_SETUP", "download".into())));
+        assert!(
+            std::env::var_os("ROSEMARY_PREFIX_SETUP").is_some()
+                || env.contains(&("ROSEMARY_PREFIX_SETUP", "download".into()))
+        );
     }
 
     #[test]
@@ -381,9 +392,21 @@ mod tests {
         }
         let path = bin.clone().into_os_string();
         assert_eq!(find_rosemary(None, Some(&managed), Some(&path)), Some(managed.clone()), "managed beats PATH");
-        assert_eq!(find_rosemary(Some(&explicit), Some(&managed), Some(&path)), Some(explicit.clone()), "explicit beats managed");
-        assert_eq!(find_rosemary(None, Some(&other.join("gone")), Some(&path)), Some(on_path.clone()), "a dangling managed path falls through");
-        assert_eq!(find_rosemary(Some(&other.join("gone")), Some(&managed), Some(&path)), None, "a wrong explicit path is not replaced");
+        assert_eq!(
+            find_rosemary(Some(&explicit), Some(&managed), Some(&path)),
+            Some(explicit.clone()),
+            "explicit beats managed"
+        );
+        assert_eq!(
+            find_rosemary(None, Some(&other.join("gone")), Some(&path)),
+            Some(on_path.clone()),
+            "a dangling managed path falls through"
+        );
+        assert_eq!(
+            find_rosemary(Some(&other.join("gone")), Some(&managed), Some(&path)),
+            None,
+            "a wrong explicit path is not replaced"
+        );
         assert_eq!(find_rosemary(None, None, Some(&path)), Some(on_path));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -395,7 +418,14 @@ mod tests {
         std::fs::create_dir_all(dir.join("0.1.0")).unwrap();
         std::fs::write(dir.join("0.1.0").join("Rosemary.AppImage"), b"").unwrap();
         std::fs::write(dir.join("evil"), b"").unwrap();
-        for (pointer, found) in [("0.1.0\n", true), ("../evil", false), ("/etc/passwd", false), (".hidden", false), ("0.2.0", false), ("", false)] {
+        for (pointer, found) in [
+            ("0.1.0\n", true),
+            ("../evil", false),
+            ("/etc/passwd", false),
+            (".hidden", false),
+            ("0.2.0", false),
+            ("", false),
+        ] {
             std::fs::write(dir.join("current"), pointer).unwrap();
             assert_eq!(managed_appimage(&dir).is_some(), found, "{pointer:?}");
         }
@@ -417,7 +447,8 @@ mod tests {
         std::fs::write(dir.join(UNPACKED).join("AppRun"), b"").unwrap();
         assert_eq!(launch_target(&ai, no_fuse), dir.canonicalize().unwrap().join(UNPACKED).join("AppRun"));
         // With working FUSE the AppImage mounts itself and is left alone.
-        let with_fuse: &dyn Fn(&Path) -> bool = &|p| p.ends_with("fuse") || p.ends_with("libfuse.so.2") && p.starts_with("/usr/lib");
+        let with_fuse: &dyn Fn(&Path) -> bool =
+            &|p| p.ends_with("fuse") || p.ends_with("libfuse.so.2") && p.starts_with("/usr/lib");
         if !Path::new("/.flatpak-info").exists() {
             assert_eq!(launch_target(&ai, with_fuse), ai);
         }
@@ -470,8 +501,10 @@ mod tests {
 
     #[test]
     fn the_shipped_manifest_parses_and_names_this_runtime() {
-        let m = cordial_protocol::manifest::Manifest::parse(include_str!("../../../packaging/runtimes/rosemary/runtime.json"))
-            .expect("the manifest parses");
+        let m = cordial_protocol::manifest::Manifest::parse(include_str!(
+            "../../../packaging/runtimes/rosemary/runtime.json"
+        ))
+        .expect("the manifest parses");
         assert_eq!(m.id, RUNTIME_ID);
         assert!(m.speaks());
         assert_eq!(m.version, env!("CARGO_PKG_VERSION"), "bump the manifest with the workspace version");
@@ -484,8 +517,9 @@ mod tests {
         let dir = root.join("runtime").join(cordial_protocol::socket::session_id());
         let backend = Arc::new(Rosemary::default());
         let _server = cordial_runtime_core::serve_in(&dir, backend.clone()).unwrap();
-        let mut connect =
-            || -> std::io::Result<Link> { Link::unix(cordial_protocol::socket::connect(&dir)?, Duration::from_secs(5)) };
+        let mut connect = || -> std::io::Result<Link> {
+            Link::unix(cordial_protocol::socket::connect(&dir)?, Duration::from_secs(5))
+        };
         let opts = RuntimeOpts { manifest_id: Some(RUNTIME_ID.into()), test_stop: true, ..RuntimeOpts::default() };
         let report = run_against_runtime(&mut connect, &opts);
         assert!(report.ok(), "{report}");

@@ -109,9 +109,7 @@ pub fn parse(args: &[String]) -> Result<Cli, String> {
             "--profile" => {
                 let name = value("a profile name")?;
                 if !cordial_shell::profile::is_valid_name(&name) {
-                    return Err(format!(
-                        "{name:?} is not a usable profile name; use letters, digits, - and _"
-                    ));
+                    return Err(format!("{name:?} is not a usable profile name; use letters, digits, - and _"));
                 }
                 cli.profile = Some(name);
             }
@@ -182,7 +180,8 @@ static STATUS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0)
 /// Record why the process is going to exit non-zero. The first wins, which is
 /// the cause rather than the consequence.
 pub fn set_status(code: u8) {
-    let _ = STATUS.compare_exchange(0, code, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed);
+    let _ =
+        STATUS.compare_exchange(0, code, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed);
 }
 
 pub fn status() -> u8 {

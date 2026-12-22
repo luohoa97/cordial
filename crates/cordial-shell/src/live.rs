@@ -211,7 +211,14 @@ struct Job {
 }
 
 impl State {
-    fn register(&mut self, pid: u32, session: SessionDir, launched_with: Vec<Update>, link: Option<Arc<Link>>, adopted: bool) {
+    fn register(
+        &mut self,
+        pid: u32,
+        session: SessionDir,
+        launched_with: Vec<Update>,
+        link: Option<Arc<Link>>,
+        adopted: bool,
+    ) {
         self.targets.retain(|t| t.pid != pid);
         let ever_linked = link.is_some();
         self.targets.push(Target {
@@ -263,7 +270,7 @@ impl State {
         if t.superseded || t.link.as_ref().is_some_and(|l| l.superseded()) {
             return false;
         }
-        t.link.as_ref().map_or(true, |l| !l.alive())
+        t.link.as_ref().is_none_or(|l| !l.alive())
     }
 
     fn outstanding(&self) -> bool {
@@ -717,7 +724,9 @@ pub fn adopt_running() {
                             wake();
                         }
                     }
-                    Err(e) => tracing::warn!(target: "live", "pid {pid} in profile {name:?} did not take a reattach ({e})"),
+                    Err(e) => {
+                        tracing::warn!(target: "live", "pid {pid} in profile {name:?} did not take a reattach ({e})")
+                    }
                 }
             }
         }
@@ -757,15 +766,11 @@ pub fn watch_file(path: &Path, on_settled: impl Fn() + 'static) -> Result<FileWa
     let on_settled = Rc::new(on_settled);
     monitor.connect_changed(move |_, file, other, event| {
         use gio::FileMonitorEvent as E;
-        if !matches!(
-            event,
-            E::Created | E::Changed | E::ChangesDoneHint | E::Renamed | E::MovedIn | E::Deleted
-        ) {
+        if !matches!(event, E::Created | E::Changed | E::ChangesDoneHint | E::Renamed | E::MovedIn | E::Deleted) {
             return;
         }
-        let mentions = |f: Option<&gio::File>| {
-            f.and_then(|f| f.basename()).is_some_and(|b| b.as_os_str() == name.as_os_str())
-        };
+        let mentions =
+            |f: Option<&gio::File>| f.and_then(|f| f.basename()).is_some_and(|b| b.as_os_str() == name.as_os_str());
         if !(mentions(Some(file)) || mentions(other)) {
             return;
         }
@@ -838,8 +843,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir()
-            .join(format!("cordial-live-shell-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cordial-live-shell-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -851,11 +855,8 @@ mod tests {
         for key in value.as_object().unwrap().keys() {
             assert!(classify(key).is_some(), "{key} is in shell.json and not in CLASSIFICATION");
         }
-        let mut live: Vec<_> = CLASSIFICATION
-            .iter()
-            .filter(|(_, a, _)| *a == Applies::Live)
-            .map(|(k, _, _)| *k)
-            .collect();
+        let mut live: Vec<_> =
+            CLASSIFICATION.iter().filter(|(_, a, _)| *a == Applies::Live).map(|(k, _, _)| *k).collect();
         live.sort_unstable();
         let mut wire = KEYS.to_vec();
         wire.sort_unstable();
@@ -876,10 +877,7 @@ mod tests {
         a.pointer_acceleration = shell_config::PointerAcceleration::UnlockedCursor;
         a.close_on_leave = true;
         let moved = changed(&before, &live_updates(&a));
-        assert_eq!(
-            moved,
-            vec![Update::PointerAcceleration(Accel::Unlocked), Update::CloseOnLeave(true)]
-        );
+        assert_eq!(moved, vec![Update::PointerAcceleration(Accel::Unlocked), Update::CloseOnLeave(true)]);
     }
 
     #[test]
@@ -938,7 +936,11 @@ mod tests {
         s.register(2, session("c"), vec![Update::Gamepad(true), Update::Throttle(Throttle::Visible)], None, false);
         s.targets[0].declared.insert("gamepad".into(), Declared::Unsupported);
         s.want(vec![Update::Gamepad(false), Update::Throttle(Throttle::Off)]);
-        assert_eq!(s.diff(&s.targets[0]), vec![Update::Throttle(Throttle::Off)], "gamepad is the runtime's to refuse, and it did");
+        assert_eq!(
+            s.diff(&s.targets[0]),
+            vec![Update::Throttle(Throttle::Off)],
+            "gamepad is the runtime's to refuse, and it did"
+        );
     }
 
     #[test]
@@ -955,7 +957,10 @@ mod tests {
         s.note_changes(&serde_json::to_value(&config).unwrap());
         let n = s.notices.back().expect("a next-launch change is reported");
         assert_eq!((n.pid, n.key.as_str()), (3, "present_mode"));
-        assert!(n.text.starts_with("applies at next launch") && n.text.contains("org.example.rt 1 declares it"), "{n:?}");
+        assert!(
+            n.text.starts_with("applies at next launch") && n.text.contains("org.example.rt 1 declares it"),
+            "{n:?}"
+        );
 
         // Control: a live key moving reports nothing, because it was sent and
         // took effect; a next-launch notice for it would be a lie the other way.
@@ -969,12 +974,19 @@ mod tests {
     fn the_running_summary_is_the_runtimes_declaration_in_words() {
         let mut s = State::default();
         s.register(9, session("g"), Vec::new(), None, false);
-        assert!(summarize(&s.targets[0], None).is_none(), "nothing is said before the runtime has said how it takes settings");
+        assert!(
+            summarize(&s.targets[0], None).is_none(),
+            "nothing is said before the runtime has said how it takes settings"
+        );
         s.targets[0].runtime = Some("org.example.rt 2.0".into());
         s.targets[0].declared.insert("throttle".into(), Declared::Live);
         s.targets[0].declared.insert("present_mode".into(), Declared::NextLaunch);
         s.targets[0].declared.insert("gamepad".into(), Declared::Unsupported);
-        let notice = Notice { pid: 9, key: "present_mode".into(), text: "applies at next launch (org.example.rt 2.0 declares it)".into() };
+        let notice = Notice {
+            pid: 9,
+            key: "present_mode".into(),
+            text: "applies at next launch (org.example.rt 2.0 declares it)".into(),
+        };
         let r = summarize(&s.targets[0], Some(&notice)).unwrap();
         assert_eq!(r.title, "org.example.rt 2.0 is running (pid 9)");
         assert_eq!(
@@ -1003,7 +1015,11 @@ mod tests {
         s.want(vec![Update::Throttle(Throttle::Visible)]);
         assert!(s.diff(&s.targets[0]).is_empty(), "the launch environment already says Visible");
         s.targets[0].sent = vec![Update::Throttle(Throttle::Off)];
-        assert_eq!(s.diff(&s.targets[0]), vec![Update::Throttle(Throttle::Visible)], "the runtime said Off, so Visible is a change");
+        assert_eq!(
+            s.diff(&s.targets[0]),
+            vec![Update::Throttle(Throttle::Visible)],
+            "the runtime said Off, so Visible is a change"
+        );
     }
 
     /// Run `ctx` until `done()` or `limit` passes.

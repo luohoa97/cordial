@@ -756,44 +756,19 @@ public:
 
 /// `com.roblox.platform.util.DeviceUtils`
 ///
-/// **This is not an Android expectation Cordial fails to answer: no dex in the
-/// shipping APK declares the class.** Checked 2026-10-15 against all three dex
-/// files of 2.742.0.1059 -- neither `DeviceUtils` nor
-/// `getScreenPhysicalSizeInMillimeters` occurs in any of them. So the engine's
-/// `getViewportDisplaySize: Failed to find class 'DeviceUtils'`, logged three
-/// times on every run, healthy or not, is what a real device would log as well
-/// (INFERRED: there is nothing for it to find, and the trace has no FLog
-/// lines to compare). It is also what rules it out as the cause of the crashes
-/// in #34 and #35, which were attributed to it.
+/// The dex of 2.749.0.1427 declares the getter static, taking a `Context`, and
+/// the engine calls it three times per start. The hook here used to take no
+/// argument, so it never matched and the engine logged `Call to
+/// getScreenPhysicalSizeInMillimeters returned null` whatever the size was
+/// (issue #279).
 ///
-/// **And the engine never asks jnivm for it.** A gdb session on 2.742.0.1059
-/// that logged every call to both `FindClass` instantiations and every
-/// `GetMethodID` showed about 35 distinct class names, none of them this one,
-/// and no lookup of `getScreenPhysicalSizeInMillimeters`, though the error was
-/// logged three times in the same run. That fits registering the class never
-/// changing the log; how the failing lookup is made is not known (INFERRED
-/// that it does not go through `FindClass` at all). The earlier note here that
-/// jnivm "holds the class and the engine's FindClass does not reach it" had
-/// the right observation and a wrong picture of where the lookup is.
-///
-/// The engine's string for the method is `(Landroid/content/Context;)
-/// Landroid/graphics/Point;`, so the hook below, which takes no argument, would
-/// not match it even if the lookup were ever reached.
-///
-/// Kept, because the contract is read off the engine's own strings and costs
-/// nothing while unreachable. What must not happen is somebody reading it as
-/// working or as a gap: **the getter has never been observed to run, and
-/// nothing in the APK would run it either.**
-///
-/// **Null when the size is unknown, never a guess.** The engine has a distinct
-/// handler for `returned null`, so admitting ignorance is a state it already
-/// understands; inventing a plausible screen size would be a stub that lies,
-/// and the engine would size its UI by it. A compositor that reports no
-/// physical size for an output -- common for virtual and remote ones -- gets
-/// the null.
+/// **Null when the size is unknown, never a guess.** The engine has a handler
+/// for that. A compositor that reports no physical size for an output, common
+/// for virtual and remote ones, gets the null, and so does X11.
 class DeviceUtils : public Object {
 public:
-    static std::shared_ptr<Point> getScreenPhysicalSizeInMillimeters(ENV* env, Class*) {
+    static std::shared_ptr<Point> getScreenPhysicalSizeInMillimeters(ENV* env, Class*,
+                                                                     std::shared_ptr<Object>) {
         const int w = g_width_mm.load(std::memory_order_relaxed);
         const int h = g_height_mm.load(std::memory_order_relaxed);
         if (w <= 0 || h <= 0) {
@@ -805,8 +780,14 @@ public:
     static void Register(ENV* env) {
         env->GetClass<DeviceUtils>("com/roblox/platform/util/DeviceUtils");
         auto c = env->GetClass("com/roblox/platform/util/DeviceUtils");
+        // libjnivm derives the descriptor from the C++ signature, so `Object`
+        // is named `Context` while this is hooked and put back after, as
+        // `register_shared_preferences` does. A `Context` class of our own
+        // would bind, then throw on the activity the engine actually passes.
+        env->GetClass<Object>("android/content/Context");
         c->Hook(env, "getScreenPhysicalSizeInMillimeters",
                 &DeviceUtils::getScreenPhysicalSizeInMillimeters);
+        env->GetClass<Object>("java/lang/Object");
     }
 };
 
@@ -1818,6 +1799,9 @@ public:
     jboolean get_isTablet(ENV*) { return isTablet; }
     jboolean get_isVrDevice(ENV*) { return isVrDevice; }
     std::shared_ptr<AndroidActivity> get_vrContext(ENV*) { return vrContext; }
+    /// What a pioneer place is, nothing here knows. Zero is "no place", and
+    /// what an unanswered call already returned.
+    jlong get_pioneerPlaceId(ENV*) { return 0; }
 
     static std::shared_ptr<InitParams> Create(ENV* env, const char* assets, int width, int height) {
         auto p = std::make_shared<InitParams>();
@@ -1898,7 +1882,7 @@ public:
         // uses whichever the generated class provided.
 #define G(name) c->HookInstanceFunction(env, #name, &InitParams::get_##name)
         G(baseURL); G(buildVariant); G(userAgent); G(deviceParams); G(platformParams);
-        G(isPotato); G(isTablet); G(isVrDevice); G(vrContext);
+        G(isPotato); G(isTablet); G(isVrDevice); G(vrContext); G(pioneerPlaceId);
 #undef G
     }
 };

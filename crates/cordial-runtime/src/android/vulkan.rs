@@ -118,8 +118,7 @@ impl VkExtensionProperties {
     fn name_matches(&self, target: &[u8]) -> bool {
         // SAFETY: `extension_name` is always initialised (zeroed or `named`),
         // so reading it as bytes is sound regardless of where the NUL falls.
-        let bytes: &[u8] =
-            unsafe { std::slice::from_raw_parts(self.extension_name.as_ptr().cast(), 256) };
+        let bytes: &[u8] = unsafe { std::slice::from_raw_parts(self.extension_name.as_ptr().cast(), 256) };
         let end = bytes.iter().position(|&b| b == 0).unwrap_or(256);
         &bytes[..end] == target
     }
@@ -267,8 +266,7 @@ const VK_ERROR_OUT_OF_DATE_KHR: i32 = -1_000_001_004;
 /// The real entry points, resolved from the host's Vulkan loader once.
 struct HostVulkan {
     get_instance_proc_addr: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void,
-    create_instance:
-        unsafe extern "C" fn(*const VkInstanceCreateInfo, *const c_void, *mut *mut c_void) -> i32,
+    create_instance: unsafe extern "C" fn(*const VkInstanceCreateInfo, *const c_void, *mut *mut c_void) -> i32,
     enumerate_instance_extension_properties:
         unsafe extern "C" fn(*const c_char, *mut u32, *mut VkExtensionProperties) -> i32,
 }
@@ -347,8 +345,7 @@ fn load_host() -> Option<HostVulkan> {
         return None;
     }
     // SAFETY: resolved from the host loader for exactly this name.
-    let gipa: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void =
-        unsafe { std::mem::transmute(gipa) };
+    let gipa: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void = unsafe { std::mem::transmute(gipa) };
 
     // `vkCreateInstance` and `vkEnumerateInstanceExtensionProperties` are the
     // two "global" commands Roblox needs before any `VkInstance` exists. Per
@@ -359,12 +356,7 @@ fn load_host() -> Option<HostVulkan> {
     // SAFETY: `gipa` came from the host loader and `instance = NULL` is its
     // documented way to ask for global commands.
     let create_instance = unsafe { gipa(std::ptr::null_mut(), c"vkCreateInstance".as_ptr()) };
-    let enum_ext = unsafe {
-        gipa(
-            std::ptr::null_mut(),
-            c"vkEnumerateInstanceExtensionProperties".as_ptr(),
-        )
-    };
+    let enum_ext = unsafe { gipa(std::ptr::null_mut(), c"vkEnumerateInstanceExtensionProperties".as_ptr()) };
     if create_instance.is_null() || enum_ext.is_null() {
         return None;
     }
@@ -576,8 +568,7 @@ pub(super) fn host_instance_proc(name: &CStr) -> *mut c_void {
 
 /// The host's `vkGetDeviceProcAddr`, so device-level lookups can be forwarded
 /// after the counted ones are peeled off.
-static HOST_GET_DEVICE_PROC_ADDR: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
+static HOST_GET_DEVICE_PROC_ADDR: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 extern "C" fn vk_get_device_proc_addr(device: *mut c_void, name: *const c_char) -> *mut c_void {
     let f = HOST_GET_DEVICE_PROC_ADDR.load(std::sync::atomic::Ordering::Relaxed);
@@ -585,8 +576,7 @@ extern "C" fn vk_get_device_proc_addr(device: *mut c_void, name: *const c_char) 
         return std::ptr::null_mut();
     }
     // SAFETY: resolved from the host loader for exactly this name.
-    let host: extern "C" fn(*mut c_void, *const c_char) -> *mut c_void =
-        unsafe { std::mem::transmute(f) };
+    let host: extern "C" fn(*mut c_void, *const c_char) -> *mut c_void = unsafe { std::mem::transmute(f) };
     // SAFETY: Vulkan's contract is a NUL-terminated name.
     let bytes = unsafe { CStr::from_ptr(name) }.to_bytes();
     match bytes {
@@ -595,19 +585,16 @@ extern "C" fn vk_get_device_proc_addr(device: *mut c_void, name: *const c_char) 
             vk_queue_present_khr as *const () as *mut c_void
         }
         b"vkCreateSwapchainKHR" => {
-            HOST_CREATE_SWAPCHAIN
-                .store(host(device, name) as usize, std::sync::atomic::Ordering::Relaxed);
+            HOST_CREATE_SWAPCHAIN.store(host(device, name) as usize, std::sync::atomic::Ordering::Relaxed);
             vk_create_swapchain_khr as *const () as *mut c_void
         }
         b"vkDestroySwapchainKHR" => destroy_swapchain_entry(host(device, name)),
         b"vkAcquireNextImageKHR" => {
-            HOST_ACQUIRE_NEXT_IMAGE
-                .store(host(device, name) as usize, std::sync::atomic::Ordering::Relaxed);
+            HOST_ACQUIRE_NEXT_IMAGE.store(host(device, name) as usize, std::sync::atomic::Ordering::Relaxed);
             vk_acquire_next_image_khr as *const () as *mut c_void
         }
         b"vkCreateShaderModule" => {
-            HOST_CREATE_SHADER_MODULE
-                .store(host(device, name) as usize, std::sync::atomic::Ordering::Relaxed);
+            HOST_CREATE_SHADER_MODULE.store(host(device, name) as usize, std::sync::atomic::Ordering::Relaxed);
             vk_create_shader_module as *const () as *mut c_void
         }
         _ => {
@@ -645,8 +632,7 @@ extern "C" fn vk_get_device_proc_addr(device: *mut c_void, name: *const c_char) 
 /// ([`report_suboptimal_acquire`]). `vkAcquireNextImage2KHR` is not interposed;
 /// `INFERRED` that the engine does not resolve it, as nothing here has seen it
 /// asked for.
-static HOST_ACQUIRE_NEXT_IMAGE: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
+static HOST_ACQUIRE_NEXT_IMAGE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 extern "C" fn vk_acquire_next_image_khr(
     device: *mut c_void,
@@ -702,12 +688,16 @@ fn normalize_acquire_result(rc: i32) -> i32 {
 
 /// The real `vkQueuePresentKHR`, resolved on first request and then called
 /// through unchanged.
-static HOST_QUEUE_PRESENT: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
+static HOST_QUEUE_PRESENT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Whether the engine has been given a present function to call. False for the
+/// whole of an OpenGL ES session.
+pub fn can_present() -> bool {
+    HOST_QUEUE_PRESENT.load(std::sync::atomic::Ordering::Relaxed) != 0
+}
 
 extern "C" fn vk_queue_present_khr(queue: *mut c_void, info: *const c_void) -> i32 {
-    crate::android::glcount::QUEUE_PRESENT
-        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    crate::android::glcount::QUEUE_PRESENT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     // How evenly, not just how often. A count is a mean and a mean hides
     // judder -- see `frame_pacing`.
     crate::android::frame_pacing::record_present();
@@ -857,7 +847,12 @@ pub(crate) fn capture_image(instance: u64, physical_device: u64, queue_index: u3
         &target,
         gdpa,
         // SAFETY: as above.
-        unsafe { std::mem::transmute::<*mut c_void, extern "C" fn(*mut c_void, *mut super::capture::PhysicalDeviceMemoryProperties)>(gpdmp) },
+        unsafe {
+            std::mem::transmute::<
+                *mut c_void,
+                extern "C" fn(*mut c_void, *mut super::capture::PhysicalDeviceMemoryProperties),
+            >(gpdmp)
+        },
         physical_device as *mut c_void,
     );
 }
@@ -1104,14 +1099,9 @@ fn parse_present_mode(text: &str) -> Option<PresentModeChoice> {
         // driver has it; IMMEDIATE is the fallback that always exists. One
         // name for the intent, so a plugin asking for an uncapped frame rate
         // does not have to know which modes this surface advertises.
-        "uncapped" => Some(PresentModeChoice::Prefer(&[
-            VK_PRESENT_MODE_MAILBOX_KHR,
-            VK_PRESENT_MODE_IMMEDIATE_KHR,
-        ])),
+        "uncapped" => Some(PresentModeChoice::Prefer(&[VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR])),
         "fifo" => Some(PresentModeChoice::Prefer(&[VK_PRESENT_MODE_FIFO_KHR])),
-        "fifo-relaxed" | "fifo_relaxed" => {
-            Some(PresentModeChoice::Prefer(&[VK_PRESENT_MODE_FIFO_RELAXED_KHR]))
-        }
+        "fifo-relaxed" | "fifo_relaxed" => Some(PresentModeChoice::Prefer(&[VK_PRESENT_MODE_FIFO_RELAXED_KHR])),
         _ => None,
     }
 }
@@ -1128,10 +1118,7 @@ const PRESENT_MODE_NAMES: &str = "off, auto, mailbox, immediate, uncapped, fifo,
 ///
 /// Pure, so the precedence can be tested without a machine that has a Vulkan
 /// driver on it.
-fn resolve_present_mode(
-    from_env: Option<String>,
-    from_flags: Option<(String, String)>,
-) -> (PresentModeChoice, String) {
+fn resolve_present_mode(from_env: Option<String>, from_flags: Option<(String, String)>) -> (PresentModeChoice, String) {
     let auto = PresentModeChoice::Prefer(&[VK_PRESENT_MODE_MAILBOX_KHR]);
 
     if let Some(text) = from_env.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
@@ -1207,8 +1194,7 @@ fn present_mode_from_flags() -> Option<(String, String)> {
 fn present_mode_choice() -> PresentModeChoice {
     static CHOICE: OnceLock<PresentModeChoice> = OnceLock::new();
     *CHOICE.get_or_init(|| {
-        let (choice, source) =
-            resolve_present_mode(std::env::var(PRESENT_MODE_ENV).ok(), present_mode_from_flags());
+        let (choice, source) = resolve_present_mode(std::env::var(PRESENT_MODE_ENV).ok(), present_mode_from_flags());
         tracing::info!(target: "vulkan", "present mode setting is {source}");
         choice
     })
@@ -1232,10 +1218,7 @@ fn supported_present_modes(surface: u64) -> Option<Vec<i32>> {
     // SAFETY: `instance` is the real host `VkInstance` this shim created, and
     // the name is the WSI extension's own documented export.
     let f = unsafe {
-        (h.get_instance_proc_addr)(
-            instance as *mut c_void,
-            c"vkGetPhysicalDeviceSurfacePresentModesKHR".as_ptr(),
-        )
+        (h.get_instance_proc_addr)(instance as *mut c_void, c"vkGetPhysicalDeviceSurfacePresentModesKHR".as_ptr())
     };
     if f.is_null() {
         return None;
@@ -1251,9 +1234,7 @@ fn supported_present_modes(surface: u64) -> Option<Vec<i32>> {
         return None;
     }
     let mut modes = vec![0i32; count as usize];
-    if count > 0
-        && f(physical_device as *mut c_void, surface, &mut count, modes.as_mut_ptr()) != VK_SUCCESS
-    {
+    if count > 0 && f(physical_device as *mut c_void, surface, &mut count, modes.as_mut_ptr()) != VK_SUCCESS {
         return None;
     }
     modes.truncate(count as usize);
@@ -1323,10 +1304,7 @@ fn surface_capabilities(surface: u64) -> Option<VkSurfaceCapabilitiesKHR> {
     // SAFETY: `instance` is the real host `VkInstance` this shim created, and
     // the name is the WSI extension's own documented export.
     let f = unsafe {
-        (h.get_instance_proc_addr)(
-            instance as *mut c_void,
-            c"vkGetPhysicalDeviceSurfaceCapabilitiesKHR".as_ptr(),
-        )
+        (h.get_instance_proc_addr)(instance as *mut c_void, c"vkGetPhysicalDeviceSurfaceCapabilitiesKHR".as_ptr())
     };
     if f.is_null() {
         return None;
@@ -1352,8 +1330,7 @@ fn surface_capabilities(surface: u64) -> Option<VkSurfaceCapabilitiesKHR> {
     Some(caps)
 }
 
-static HOST_CREATE_SWAPCHAIN: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
+static HOST_CREATE_SWAPCHAIN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// `vkCreateSwapchainKHR`, with `presentMode` substituted when the driver has
 /// something better than what the engine asked for.
@@ -1435,7 +1412,10 @@ extern "C" fn vk_create_swapchain_khr(
     // SAFETY: the caller's struct, read only; a null one is forwarded as is.
     if let Some(info) = unsafe { create_info.as_ref() } {
         let want = super::xr_mirror::USAGE_TRANSFER_DST;
-        if super::xr_mirror::SESSION.load(std::sync::atomic::Ordering::Relaxed) && super::xr_mirror::enabled() && info.image_usage & want == 0 {
+        if super::xr_mirror::SESSION.load(std::sync::atomic::Ordering::Relaxed)
+            && super::xr_mirror::enabled()
+            && info.image_usage & want == 0
+        {
             match surface_capabilities(info.surface) {
                 Some(c) if c.supported_usage_flags & want != 0 => {
                     tracing::debug!(
@@ -1613,7 +1593,8 @@ fn mirror_swapchain_for_retired(old: u64) -> Option<u64> {
 /// swapchain back to the mirror.
 #[cfg(feature = "vr")]
 pub(super) fn recreate_mirror_swapchain(device: u64, old: u64, width: u32, height: u32) -> Result<u64, String> {
-    let Some(SendShape(mut info)) = WINDOW_SHAPE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|s| SendShape(s.0))
+    let Some(SendShape(mut info)) =
+        WINDOW_SHAPE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|s| SendShape(s.0))
     else {
         return Err("no window swapchain create info to recreate from".into());
     };
@@ -1679,8 +1660,7 @@ extern "C" fn vk_create_swapchain_inner(
     if f == 0 {
         return VK_ERROR_INITIALIZATION_FAILED;
     }
-    type Fn_ =
-        extern "C" fn(*mut c_void, *const VkSwapchainCreateInfoKHR, *const c_void, *mut u64) -> i32;
+    type Fn_ = extern "C" fn(*mut c_void, *const VkSwapchainCreateInfoKHR, *const c_void, *mut u64) -> i32;
     // SAFETY: resolved from the host loader for exactly this name.
     let f: Fn_ = unsafe { std::mem::transmute(f) };
 
@@ -1769,9 +1749,7 @@ extern "C" fn vk_create_swapchain_inner(
     // *requirement* rather than the engine's preference, and a build that asked
     // for two would otherwise stall silently.
     let mut images = info.min_image_count;
-    if !matches!(chosen, VK_PRESENT_MODE_FIFO_KHR | VK_PRESENT_MODE_FIFO_RELAXED_KHR)
-        && images < 3
-    {
+    if !matches!(chosen, VK_PRESENT_MODE_FIFO_KHR | VK_PRESENT_MODE_FIFO_RELAXED_KHR) && images < 3 {
         match surface_image_count_limits(info.surface) {
             Some((_, max)) if max != 0 && max < 3 => tracing::debug!(
                 target: "vulkan",
@@ -1795,8 +1773,7 @@ extern "C" fn vk_create_swapchain_inner(
             ),
         }
     }
-    let patched =
-        VkSwapchainCreateInfoKHR { present_mode: chosen, min_image_count: images, ..*info };
+    let patched = VkSwapchainCreateInfoKHR { present_mode: chosen, min_image_count: images, ..*info };
     // SAFETY: `patched` differs from the caller's struct in two scalar fields
     // and matches the host's layout exactly (see the module doc on Vulkan's ABI
     // being the same struct on Android and desktop Linux); every pointer inside
@@ -1831,8 +1808,7 @@ struct DeviceIdentity {
     gate: cordial_shell::nvidia::Gate,
 }
 
-static DEVICE_IDENTITIES: std::sync::Mutex<Vec<(usize, DeviceIdentity)>> =
-    std::sync::Mutex::new(Vec::new());
+static DEVICE_IDENTITIES: std::sync::Mutex<Vec<(usize, DeviceIdentity)>> = std::sync::Mutex::new(Vec::new());
 
 /// The override, read once.
 fn gpu_vendor_override() -> Option<cordial_shell::nvidia::VendorOverride> {
@@ -1861,9 +1837,7 @@ fn device_identity(physical_device: *mut c_void) -> Option<DeviceIdentity> {
     }
     // SAFETY: `instance` is the real host `VkInstance` this shim created and the
     // name is core Vulkan 1.0's own documented export.
-    let f = unsafe {
-        (h.get_instance_proc_addr)(instance as *mut c_void, c"vkGetPhysicalDeviceProperties".as_ptr())
-    };
+    let f = unsafe { (h.get_instance_proc_addr)(instance as *mut c_void, c"vkGetPhysicalDeviceProperties".as_ptr()) };
     if f.is_null() {
         return None;
     }
@@ -1927,8 +1901,7 @@ fn announce_physical_device(physical_device: *mut c_void) {
     }
 }
 
-static HOST_GET_PRESENT_MODES: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
+static HOST_GET_PRESENT_MODES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// How many more calls `CORDIAL_TEST_FAIL_PRESENT_MODES` will fail.
 fn injected_failures_left() -> &'static std::sync::atomic::AtomicU32 {
@@ -1979,6 +1952,9 @@ extern "C" fn vk_get_physical_device_surface_present_modes_khr(
         || {
             // Test-only: fail the call ourselves while the counter lasts, so the
             // schedule can be watched on a driver that never fails it.
+            // Newer Rust renames this `try_update`, from 1.95; the old name is
+            // the one every toolchain that builds Cordial has.
+            #[allow(deprecated)]
             let took = injected.fetch_update(
                 std::sync::atomic::Ordering::Relaxed,
                 std::sync::atomic::Ordering::Relaxed,
@@ -2114,12 +2090,8 @@ fn settle_resize_extent(
     now: std::time::Instant,
     max_lag: std::time::Duration,
 ) -> ((u32, u32), ResizeSettleState) {
-    let mut state = state.unwrap_or(ResizeSettleState {
-        committed: raw,
-        committed_at: now,
-        pending: raw,
-        pending_since: now,
-    });
+    let mut state =
+        state.unwrap_or(ResizeSettleState { committed: raw, committed_at: now, pending: raw, pending_since: now });
     if raw != state.pending {
         state.pending = raw;
         state.pending_since = now;
@@ -2262,8 +2234,7 @@ extern "C" fn vk_get_physical_device_format_properties(
 /// The host's real `vkCreateShaderModule`, resolved once. Fetched through
 /// either `vkGetInstanceProcAddr` or `vkGetDeviceProcAddr`, whichever the
 /// engine asks first — see the two call sites above.
-static HOST_CREATE_SHADER_MODULE: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
+static HOST_CREATE_SHADER_MODULE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Counted, not altered: see [`vk_get_physical_device_format_properties`] for
 /// why a passthrough counter belongs here rather than a guess read off the
@@ -2395,8 +2366,7 @@ extern "C" fn vk_get_physical_device_surface_capabilities_khr(
             // number — Mesa never supplies one — so if it never changes across
             // a fullscreen transition, no swapchain the engine builds
             // afterwards can be the right size.
-            let packed = ((caps.current_extent.width as u64) << 32)
-                | caps.current_extent.height as u64;
+            let packed = ((caps.current_extent.width as u64) << 32) | caps.current_extent.height as u64;
             static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             if LAST.swap(packed, std::sync::atomic::Ordering::Relaxed) != packed {
                 tracing::debug!(
@@ -2447,8 +2417,7 @@ extern "C" fn vk_create_instance(
     let rewritten: Vec<*const c_char> = names
         .iter()
         .map(|&p| {
-            if !p.is_null() && unsafe { CStr::from_ptr(p) }.to_bytes() == b"VK_KHR_android_surface"
-            {
+            if !p.is_null() && unsafe { CStr::from_ptr(p) }.to_bytes() == b"VK_KHR_android_surface" {
                 swapped = true;
                 real_name.as_ptr()
             } else {
@@ -2503,9 +2472,7 @@ extern "C" fn vk_enumerate_instance_extension_properties(
     let mut host_count: u32 = 0;
     // SAFETY: `layer_name` is the caller's own pointer, forwarded unchanged;
     // `host_count` is a valid local out-parameter.
-    let rc = unsafe {
-        (h.enumerate_instance_extension_properties)(layer_name, &mut host_count, std::ptr::null_mut())
-    };
+    let rc = unsafe { (h.enumerate_instance_extension_properties)(layer_name, &mut host_count, std::ptr::null_mut()) };
     if rc != VK_SUCCESS {
         return rc;
     }
@@ -2513,13 +2480,8 @@ extern "C" fn vk_enumerate_instance_extension_properties(
     if host_count > 0 {
         // SAFETY: `combined` has exactly `host_count` elements, matching the
         // count this same call just reported.
-        let rc = unsafe {
-            (h.enumerate_instance_extension_properties)(
-                layer_name,
-                &mut host_count,
-                combined.as_mut_ptr(),
-            )
-        };
+        let rc =
+            unsafe { (h.enumerate_instance_extension_properties)(layer_name, &mut host_count, combined.as_mut_ptr()) };
         if rc != VK_SUCCESS {
             return rc;
         }
@@ -2536,14 +2498,9 @@ extern "C" fn vk_enumerate_instance_extension_properties(
     // is an ICD-level substitution, not a layer's.
     let real_name = real_surface_extension_name();
     let has_real = combined.iter().any(|p| p.name_matches(real_name.to_bytes()));
-    let has_android = combined
-        .iter()
-        .any(|p| p.name_matches(b"VK_KHR_android_surface"));
+    let has_android = combined.iter().any(|p| p.name_matches(b"VK_KHR_android_surface"));
     if layer_name.is_null() && has_real && !has_android {
-        combined.push(VkExtensionProperties::named(
-            "VK_KHR_android_surface",
-            ANDROID_SURFACE_SPEC_VERSION,
-        ));
+        combined.push(VkExtensionProperties::named("VK_KHR_android_surface", ANDROID_SURFACE_SPEC_VERSION));
         crate::android::trace(format_args!(
             "vkEnumerateInstanceExtensionProperties: advertising VK_KHR_android_surface (backing {})",
             real_name.to_string_lossy()
@@ -2603,9 +2560,7 @@ extern "C" fn vk_create_android_surface_khr(
             // SAFETY: `instance` is a real host `VkInstance` by the time the
             // engine can reach this call, and the name is Mesa's own
             // documented export.
-            let f = unsafe {
-                (h.get_instance_proc_addr)(instance, c"vkCreateWaylandSurfaceKHR".as_ptr())
-            };
+            let f = unsafe { (h.get_instance_proc_addr)(instance, c"vkCreateWaylandSurfaceKHR".as_ptr()) };
             if f.is_null() {
                 return VK_ERROR_EXTENSION_NOT_PRESENT;
             }
@@ -2624,9 +2579,7 @@ extern "C" fn vk_create_android_surface_khr(
                 display: win.wl_display(),
                 surface: win.wl_surface(),
             };
-            crate::android::trace(format_args!(
-                "vkCreateAndroidSurfaceKHR -> vkCreateWaylandSurfaceKHR"
-            ));
+            crate::android::trace(format_args!("vkCreateAndroidSurfaceKHR -> vkCreateWaylandSurfaceKHR"));
             // SAFETY: `wayland_info` matches Mesa's
             // `VkWaylandSurfaceCreateInfoKHR` layout exactly (see the module
             // doc); `instance`, `allocator` and `surface_out` are the
@@ -2638,8 +2591,7 @@ extern "C" fn vk_create_android_surface_khr(
                 return VK_ERROR_INITIALIZATION_FAILED;
             };
             // SAFETY: as above.
-            let f =
-                unsafe { (h.get_instance_proc_addr)(instance, c"vkCreateXlibSurfaceKHR".as_ptr()) };
+            let f = unsafe { (h.get_instance_proc_addr)(instance, c"vkCreateXlibSurfaceKHR".as_ptr()) };
             if f.is_null() {
                 return VK_ERROR_EXTENSION_NOT_PRESENT;
             }
@@ -2678,25 +2630,15 @@ mod tests {
     const DEFAULT: PresentModeChoice = PresentModeChoice::Prefer(&[VK_PRESENT_MODE_MAILBOX_KHR]);
 
     fn resolved(env: Option<&str>, flag: Option<(&str, &str)>) -> PresentModeChoice {
-        resolve_present_mode(
-            env.map(str::to_string),
-            flag.map(|(s, v)| (s.to_string(), v.to_string())),
-        )
-        .0
+        resolve_present_mode(env.map(str::to_string), flag.map(|(s, v)| (s.to_string(), v.to_string()))).0
     }
 
     #[test]
     fn suboptimal_acquire_is_the_only_result_normalized_for_roblox() {
         assert_eq!(normalize_acquire_result(VK_SUBOPTIMAL_KHR), VK_SUCCESS);
         assert_eq!(normalize_acquire_result(VK_SUCCESS), VK_SUCCESS);
-        assert_eq!(
-            normalize_acquire_result(VK_ERROR_OUT_OF_DATE_KHR),
-            VK_ERROR_OUT_OF_DATE_KHR
-        );
-        assert_eq!(
-            normalize_acquire_result(VK_ERROR_INITIALIZATION_FAILED),
-            VK_ERROR_INITIALIZATION_FAILED
-        );
+        assert_eq!(normalize_acquire_result(VK_ERROR_OUT_OF_DATE_KHR), VK_ERROR_OUT_OF_DATE_KHR);
+        assert_eq!(normalize_acquire_result(VK_ERROR_INITIALIZATION_FAILED), VK_ERROR_INITIALIZATION_FAILED);
     }
 
     /// **The default is MAILBOX, and it is latency that decides it.**
@@ -2747,10 +2689,7 @@ mod tests {
         // without tearing; IMMEDIATE always exists.
         assert_eq!(
             resolved(Some("uncapped"), None),
-            PresentModeChoice::Prefer(&[
-                VK_PRESENT_MODE_MAILBOX_KHR,
-                VK_PRESENT_MODE_IMMEDIATE_KHR
-            ])
+            PresentModeChoice::Prefer(&[VK_PRESENT_MODE_MAILBOX_KHR, VK_PRESENT_MODE_IMMEDIATE_KHR])
         );
     }
 
@@ -2771,8 +2710,10 @@ mod tests {
         // variable — a measurement run, or the shell — must be able to
         // overrule a plugin they installed to do something else; somebody who
         // said "auto" said "you decide", not "ignore everything".
-        assert_eq!(resolved(Some("fifo"), Some(("plugin:p", "immediate"))), 
-                   PresentModeChoice::Prefer(&[VK_PRESENT_MODE_FIFO_KHR]));
+        assert_eq!(
+            resolved(Some("fifo"), Some(("plugin:p", "immediate"))),
+            PresentModeChoice::Prefer(&[VK_PRESENT_MODE_FIFO_KHR])
+        );
         assert_eq!(
             resolved(Some("auto"), Some(("plugin:p", "immediate"))),
             PresentModeChoice::Prefer(&[VK_PRESENT_MODE_IMMEDIATE_KHR])
@@ -2836,9 +2777,7 @@ mod tests {
         distinct.dedup();
         assert!(distinct.len() < steps.len() / 2 + 1, "reported {distinct:?}");
 
-        let settle_time = start
-            + std::time::Duration::from_millis(48 * (steps.len() as u64 - 1))
-            + RESIZE_SETTLE;
+        let settle_time = start + std::time::Duration::from_millis(48 * (steps.len() as u64 - 1)) + RESIZE_SETTLE;
         let (reported, _) = settle_resize_extent(state, *steps.last().unwrap(), settle_time, LAG);
         assert_eq!(reported, *steps.last().unwrap());
     }
@@ -2964,10 +2903,7 @@ mod tests {
         ] {
             let family = format_family(format);
             let maskable = family == "etc2" || family == "astc";
-            assert_eq!(
-                maskable, expect_maskable,
-                "format {format} (family {family}) maskability"
-            );
+            assert_eq!(maskable, expect_maskable, "format {format} (family {family}) maskability");
         }
     }
 }

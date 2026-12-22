@@ -120,10 +120,7 @@ fn install_method() -> String {
     // where it is. The top-level directory only -- never the path, which under
     // `$HOME` is usually somebody's name, and this block is written to be
     // pasted in public.
-    let root = std::path::Path::new(&shown)
-        .components()
-        .nth(1)
-        .map(|c| c.as_os_str().to_string_lossy().to_string());
+    let root = std::path::Path::new(&shown).components().nth(1).map(|c| c.as_os_str().to_string_lossy().to_string());
     match root.as_deref() {
         Some("usr") | Some("opt") => "unknown (installed under /usr or /opt, no package owns it)".into(),
         Some("home") | Some("var") | Some("root") => "unknown (a local copy, not from a package)".into(),
@@ -329,15 +326,13 @@ mod tests {
         // a seventh row was added, and the failure it produced said nothing
         // about which row was new.
         const LABELS: [&str; 11] = [
-            "Cordial", "Licence", "Install", "Build", "Roblox", "Runtime", "System", "Distro", "Session",
-            "Graphics", "VR",
+            "Cordial", "Licence", "Install", "Build", "Roblox", "Runtime", "System", "Distro", "Session", "Graphics",
+            "VR",
         ];
         let text = report();
         for label in LABELS {
-            let line = text
-                .lines()
-                .find(|l| l.starts_with(label))
-                .unwrap_or_else(|| panic!("no {label} line in:\n{text}"));
+            let line =
+                text.lines().find(|l| l.starts_with(label)).unwrap_or_else(|| panic!("no {label} line in:\n{text}"));
             let value = line[label.len()..].trim();
             assert!(!value.is_empty(), "{label} has no value in:\n{text}");
         }
@@ -372,10 +367,7 @@ mod tests {
         if let Some(home) = std::env::var_os("HOME") {
             let home = home.to_string_lossy().to_string();
             if !home.is_empty() && home != "/" {
-                assert!(
-                    !text.contains(&home),
-                    "the diagnostics block leaked {home}:\n{text}"
-                );
+                assert!(!text.contains(&home), "the diagnostics block leaked {home}:\n{text}");
             }
         }
     }
@@ -437,7 +429,11 @@ mod roblox_version_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    fn kept(version: &str, runnable: bool, source: Option<cordial_update::store::Source>) -> cordial_update::store::Entry {
+    fn kept(
+        version: &str,
+        runnable: bool,
+        source: Option<cordial_update::store::Source>,
+    ) -> cordial_update::store::Entry {
         cordial_update::store::Entry {
             version: version.into(),
             dir: std::path::PathBuf::from("/x").join(version),

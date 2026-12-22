@@ -128,12 +128,6 @@ webkit6 = { version = "0.6", optional = true }
 # a second, typed Wayland binding alongside the one `cordial-runtime` already
 # hand-rolls, and the two would then disagree about who owns a proxy.
 gdk4-wayland = "0.11"
-# For the Marketplace section of the Plugins page: turning the base64 text a
-# user pastes in as a trusted index key into a `minisign_verify::PublicKey`
-# to hand to `cordial_plugins::marketplace::Trust::Key`. The shell holds this
-# because a key is a UI-entered value, not something `cordial-plugins` picks
-# a default for — see that crate's `sign` module for why no key ships.
-minisign-verify = "0.2.5"
 
 [dev-dependencies]
 tempfile = "3"

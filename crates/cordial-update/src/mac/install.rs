@@ -75,8 +75,7 @@ fn build_dir(root: &Path, upload: &str) -> Result<PathBuf, InstallError> {
 /// The kept bundle for `upload`, if a build that passed verification is there.
 pub fn installed_app(root: &Path, upload: &str) -> Option<PathBuf> {
     let dir = build_dir(root, upload).ok()?;
-    (dir.join(MARKER).is_file() && dir.join(APP_NAME).join(EXECUTABLE).is_file())
-        .then(|| dir.join(APP_NAME))
+    (dir.join(MARKER).is_file() && dir.join(APP_NAME).join(EXECUTABLE).is_file()).then(|| dir.join(APP_NAME))
 }
 
 /// Deletes one kept build. Refuses a name that is not a valid upload key, so a
@@ -141,17 +140,9 @@ pub(crate) fn install_archive(
         std::fs::rename(&unpacked, &app)?;
         std::fs::write(
             dest.join(MARKER),
-            format!(
-                "{}\n{}\n",
-                report.identifier,
-                report.team_id.clone().unwrap_or_default()
-            ),
+            format!("{}\n{}\n", report.identifier, report.team_id.clone().unwrap_or_default()),
         )?;
-        Ok(Installed {
-            upload: upload.to_string(),
-            app,
-            report,
-        })
+        Ok(Installed { upload: upload.to_string(), app, report })
     })();
     let _ = std::fs::remove_dir_all(&staging);
     if result.is_err() {
@@ -172,15 +163,10 @@ pub fn install_player(
     build_dir(root, &version.upload)?;
     if let Some(app) = installed_app(root, &version.upload) {
         let report = verify_app(&app, &Trust::ROBLOX)?;
-        return Ok(Installed {
-            upload: version.upload.clone(),
-            app,
-            report,
-        });
+        return Ok(Installed { upload: version.upload.clone(), app, report });
     }
     let downloads = root.join(".downloads");
-    let zip =
-        fetch::fetch_archive(version, &downloads, cancel, progress).map_err(InstallError::Fetch)?;
+    let zip = fetch::fetch_archive(version, &downloads, cancel, progress).map_err(InstallError::Fetch)?;
     let installed = install_archive(root, &version.upload, &zip, &Trust::ROBLOX);
     // The archive is 166 MB and served again on demand. A failed one goes too,
     // because resuming a partial of a bad file would only repeat the failure.

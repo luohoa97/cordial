@@ -107,11 +107,7 @@ fn present_for(parent: &impl IsA<gtk::Window>, rosemary: bool, retry: impl Fn() 
     fetch.set_halign(gtk::Align::Center);
     body.append(&fetch);
 
-    let checked = gtk::Label::builder()
-        .label(CHECKED)
-        .wrap(true)
-        .justify(gtk::Justification::Center)
-        .build();
+    let checked = gtk::Label::builder().label(CHECKED).wrap(true).justify(gtk::Justification::Center).build();
     checked.add_css_class("dim-label");
     checked.add_css_class("caption");
     body.append(&checked);
@@ -120,7 +116,8 @@ fn present_for(parent: &impl IsA<gtk::Window>, rosemary: bool, retry: impl Fn() 
     // hold. Looked for here, on the main thread, because it opens two archives
     // and reads one version string -- the same order of cost as the version
     // scan `diagnostics` already does when the launcher draws.
-    let sober = if rosemary { None } else { cordial_update::provider::import::sober_offer(&cordial_update::store::list()) };
+    let sober =
+        if rosemary { None } else { cordial_update::provider::import::sober_offer(&cordial_update::store::list()) };
     let copy = sober.as_ref().map(|found| {
         let line = gtk::Label::builder()
             .label(sober_line(found))
@@ -203,19 +200,20 @@ fn present_for(parent: &impl IsA<gtk::Window>, rosemary: bool, retry: impl Fn() 
             {
                 let cancel = cancel.clone();
                 move |report: &dyn Fn(cordial_update::provider::Progress)| {
-                if rosemary {
-                    return (crate::runtime_versions::rosemary_download_job())(report, &cancel);
-                }
-                // The mirror, newest first. A build already on this disk (Sober's)
-                // is no longer taken silently: it is the second control below,
-                // and a press of this one always downloads (ADR-054).
-                cordial_update::provider::update_store(
-                    &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions()),
-                    &cancel,
-                    &mut |p| report(p),
-                )
+                    if rosemary {
+                        return (crate::runtime_versions::rosemary_download_job())(report, &cancel);
+                    }
+                    // The mirror, newest first. A build already on this disk (Sober's)
+                    // is no longer taken silently: it is the second control below,
+                    // and a press of this one always downloads (ADR-054).
+                    cordial_update::provider::update_store(
+                        &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions()),
+                        &cancel,
+                        &mut |p| report(p),
+                    )
                     .map_err(|e| e.to_string())
-            }},
+                }
+            },
             move |step| meter.step(&step),
             move |outcome| match outcome {
                 Ok(version) => {
@@ -265,7 +263,7 @@ fn present_for(parent: &impl IsA<gtk::Window>, rosemary: bool, retry: impl Fn() 
                         &cordial_update::provider::Cancel::new(),
                         &mut |p| report(p),
                     )
-                .map_err(|e| e.to_string())
+                    .map_err(|e| e.to_string())
                 },
                 move |step| meter_step.step(&step),
                 move |outcome| match outcome {

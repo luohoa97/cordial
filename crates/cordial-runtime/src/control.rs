@@ -101,7 +101,10 @@ impl Backend for Engine {
             // Set once the engine's version has been read from the binary, which
             // is after the socket is listening; a launcher that asks sooner is
             // told so rather than given a guess, and `engine.version` follows.
-            version: std::env::var("CORDIAL_ENGINE_VERSION").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "unknown".into()),
+            version: std::env::var("CORDIAL_ENGINE_VERSION")
+                .ok()
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| "unknown".into()),
             build: format!("android-{}", std::env::consts::ARCH),
         }
     }
@@ -136,7 +139,6 @@ pub fn declared_settings() -> BTreeMap<String, Applies> {
 pub const NEXT_LAUNCH_KEYS: [&str; 6] =
     ["graphics", "graphics_optimization_mode", "present_mode", "mangohud", "vkbasalt", "unpacked_plugins"];
 
-
 static SERVER: OnceLock<Server> = OnceLock::new();
 
 /// Start serving for this process. Failure is reported and ignored: a runtime
@@ -156,7 +158,9 @@ pub fn start() {
             tracing::debug!(target: "ctl", "cordial.runtime/1 listening on {}", socket::socket_path(&dir).display());
             let _ = SERVER.set(server);
         }
-        Err(e) => tracing::warn!(target: "ctl", "could not listen in {} ({e}); the launcher has no channel to this client", dir.display()),
+        Err(e) => {
+            tracing::warn!(target: "ctl", "could not listen in {} ({e}); the launcher has no channel to this client", dir.display())
+        }
     }
 }
 

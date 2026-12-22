@@ -53,7 +53,8 @@ const flags = await call("flags.list");
 if (flags.status !== "ok") {
   await log(`could not read flags: ${flags.status}`);
 } else {
-  const entries: Array<{ key: string; value: string; source: string }> = flags.result;
+  const entries: Array<{ key: string; value: string; source: string }> =
+    flags.result;
   await log(`${entries.length} flag override(s) in effect`);
   for (const e of entries) {
     await log(`  ${e.key} = ${e.value}  (from ${e.source})`);
@@ -71,5 +72,7 @@ if (flags.status !== "ok") {
 // same mistake where the call was meant to succeed, and did nothing for its
 // whole shipped life as a result.
 const refused = await call("flags.set", { values: { FFlagAnything: "true" } });
-await log(`writing a flag came back: ${refused.status}` +
-  (refused.capability ? ` (needs ${refused.capability})` : ""));
+await log(
+  `writing a flag came back: ${refused.status}` +
+    (refused.capability ? ` (needs ${refused.capability})` : ""),
+);

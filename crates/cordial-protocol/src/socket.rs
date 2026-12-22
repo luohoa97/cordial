@@ -49,10 +49,8 @@ pub fn session_id() -> String {
     let mut raw = [0u8; 4];
     let read = File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut raw));
     if read.is_err() {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.subsec_nanos())
-            .unwrap_or(0);
+        let nanos =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
         raw = (nanos ^ std::process::id().rotate_left(16)).to_le_bytes();
     }
     raw.iter().map(|b| format!("{b:02x}")).collect()
@@ -127,7 +125,10 @@ mod tests {
     }
     impl Drop for Scratch {
         fn drop(&mut self) {
-            let root = self.0.ancestors().find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("cordial-proto-socket-")));
+            let root = self
+                .0
+                .ancestors()
+                .find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("cordial-proto-socket-")));
             if let Some(root) = root {
                 let _ = std::fs::remove_dir_all(root);
             }
