@@ -28,7 +28,7 @@ Every claim below is tagged:
 
 - **[verified: log]** — read directly out of `docs/traces/waydroid-roblox-startup.log.gz`,
   the capture of this exact APK running on real Android. This is the strongest
-  evidence available in this project, per `docs/NEXT.md`'s standing rule.
+  evidence available in this project, per `docs/analysis/working-notes.md`'s standing rule.
 - **[verified: dex]** — read directly out of the shipping APK's own dex
   declarations (class names, method names, signatures) using
   `dexsig.py`/`dexsig_cls.py`, or out of `libroblox.so`'s exported symbol table

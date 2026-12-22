@@ -415,7 +415,7 @@ extern "C" fn vk_get_instance_proc_addr(instance: *mut c_void, name: *const c_ch
         }
         b"vkCreateAndroidSurfaceKHR" => vk_create_android_surface_khr as *const () as *mut c_void,
         // Counted, not altered — see [`vk_get_physical_device_format_properties`].
-        // This is the measurement TASKS.md's "detex: premise unproven" section
+        // This is the measurement docs/analysis/mocktail-backlog.md's "detex: premise unproven" section
         // asks for: whether the engine ever queries a compressed format at all,
         // and what the host driver says back, rather than reading either side
         // off a binary or a spec and guessing.
@@ -2115,7 +2115,7 @@ struct VkFormatProperties {
 }
 
 /// `VkFormat` values for the formats Roblox ships (`strings libroblox.so`
-/// names DXT, ASTC, KTX2, ETC2, ETC1 and BC3/7/1 — see TASKS.md's "detex:
+/// names DXT, ASTC, KTX2, ETC2, ETC1 and BC3/7/1 — see docs/analysis/mocktail-backlog.md's "detex:
 /// premise unproven" section) that a query might plausibly name. Grouped by
 /// family for the report; the exact member queried does not change what the
 /// answer means for TM2.

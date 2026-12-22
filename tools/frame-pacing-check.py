@@ -88,7 +88,7 @@ def main():
             time.sleep(6)
             if int(re.search(r"presents=(\d+)", send(sock, "info")).group(1)) == first:
                 client.kill()
-                sys.exit("SKIPPED: this launch hit the startup freeze (docs/NEXT.md §0), "
+                sys.exit("SKIPPED: this launch hit the startup freeze (docs/analysis/log-startup.md §0), "
                          "which is not a pacing result. Run it again.")
 
         # A small square, not a repeated point: `pass_mouse_move` derives its delta

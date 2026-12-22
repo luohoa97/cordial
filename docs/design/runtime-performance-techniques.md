@@ -206,7 +206,7 @@ unmoved.
 Two constraints on that measurement, both learned here already. Drive input for
 the whole run: an idle client presents at exactly 1.0 a second and its p99 sits
 near 1000 ms, and every startup-freeze survey that recorded such a tail was
-recording the idle throttle rather than a stall (`docs/NEXT.md`, "Frame pacing,
+recording the idle throttle rather than a stall (`docs/analysis/log-window-graphics.md`, "Frame pacing,
 measured properly"). And take it on the GLES backend: the Vulkan path presents
 through Cordial's own `vkQueuePresentKHR` (`android/vulkan.rs:533`) rather than a
 counting forwarder, so a Vulkan session cannot show the effect at all and a null

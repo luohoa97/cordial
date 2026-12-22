@@ -44,7 +44,7 @@ Depends: libgtk-4-1, libadwaita-1-0, libwebkitgtk-6.0-4,
 # so naming one would make this package uninstallable -- strictly worse than
 # the bug. The client says so itself when a plugin cannot start, and the README
 # tells users to install it. Bundling the runtime is the real fix and is not
-# done yet; see docs/NEXT.md.
+# done yet; see docs/analysis/log-platform.md.
 Recommends: sober, libpipewire-0.3-0 | libpulse0 | libasound2t64 | libasound2
 Description: run Roblox's official Android build natively on Linux
  Cordial loads Roblox's official Android libroblox.so natively, for whichever

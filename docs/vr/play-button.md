@@ -148,7 +148,7 @@ the single-surface path), not the game surface (redelivering
 `UpdateSurfaceGame` after the leave changes nothing), and not the session
 pause and fragment stop at the leave (skipping them changes nothing). The
 phone build takes the same branch on a Play-button join from a running menu
-(upstream `docs/NEXT.md`), so it is the engine's own path, and the
+(upstream `docs/analysis/log-startup.md`), so it is the engine's own path, and the
 headset's first Play may take it too (INFERRED). So the fix makes the
 teardown survivable rather than steering around it. On this branch the
 engine destroys the eye swapchain, the window swapchain and the

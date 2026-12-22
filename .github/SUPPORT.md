@@ -49,7 +49,7 @@ rather than in a public issue.
 
 ## Before you file anything
 
-[`docs/NEXT.md`](../docs/NEXT.md) says what already works, what is blocking,
-and what has already been ruled out — including a fair number of things that
+[`docs/NEXT.md`](../docs/NEXT.md) lists what is open and links to the record of
+what has already been ruled out — including a fair number of things that
 looked like bugs and were not. It is worth a look before writing a report
 from scratch.

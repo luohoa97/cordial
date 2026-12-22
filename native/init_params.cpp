@@ -1755,7 +1755,7 @@ public:
             // observable. The three peripheral booleans are the ones the
             // question is about; dpiScale rides along because it is the one
             // PlatformParams field with an independent report of having reached
-            // the engine (docs/NEXT.md's density work), so it doubles as a
+            // the engine (docs/analysis/log-platform.md's density work), so it doubles as a
             // second control inside this same object.
             c->HookInstanceGetterFunction(env, "isKeyboardDevice", [](Object* o) -> jboolean {
                 note_param_read("PlatformParams", "isKeyboardDevice");
@@ -2869,7 +2869,7 @@ extern "C" void cordial_set_display_size(int width, int height) {
 
 /// Physical pixels per density-independent pixel. Called before
 /// `initializeNativeCode`, which is the only time the engine reads the
-/// resulting `DisplayMetrics.density` (docs/NEXT.md).
+/// resulting `DisplayMetrics.density` (docs/analysis/log-platform.md).
 extern "C" void cordial_set_display_scale(float scale) {
     cordial::set_display_scale(scale);
 }

@@ -110,7 +110,7 @@ confirms `get_subsurface`, `set_desync`, `set_position(25, 71)` and
 `xdg_toplevel.set_app_id("Cordial")` on the wire.
 
 **Not verified:** anything needing a keystroke or a drag — window resize with
-the engine live, and text entry. See `docs/NEXT.md` §1a.
+the engine live, and text entry. See `docs/analysis/log-window-graphics.md` §1a.
 
 **A trap that cost an hour, recorded so it costs nobody else one.** GTK will
 not open a Wayland display if `GDK_BACKEND` names something else, *even when*

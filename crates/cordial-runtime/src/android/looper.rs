@@ -276,7 +276,7 @@ const IDLE_SPIN_THRESHOLD: u64 = 64;
 
 /// Do not touch the poll loop until the engine has drawn this many frames.
 ///
-/// The startup freeze (docs/NEXT.md §0) is a race, and the backoff below puts a
+/// The startup freeze (docs/analysis/log-startup.md §0) is a race, and the backoff below puts a
 /// 250µs sleep into a loop the engine runs millions of times a second while
 /// that race is being decided. Twenty-five launches with the backoff on froze
 /// nine times; twenty-five with `CORDIAL_POLL_COALESCE_US=0` froze three.
@@ -430,7 +430,7 @@ const RECOVERY_MAX_PRESENTS: u64 = 60;
 /// there was no way to ask which message.** The engine's own thread sits in
 /// `ALooper_pollOnce`, and a backtrace cannot tell an empty looper nobody will
 /// ever wake from a busy one between events -- both are `epoll_wait`. The
-/// startup freeze (docs/NEXT.md §0) has been argued about for days from
+/// startup freeze (docs/analysis/log-startup.md §0) has been argued about for days from
 /// backtraces that could not distinguish those two states.
 ///
 /// All atomics, and no borrow of the looper's `RefCell`, because the reader is
@@ -1021,7 +1021,7 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             if motion {
                 // Wiggle the pointer inside the canvas through Cordial's own
                 // input path. No compositor is involved, so nothing can reach
-                // the developer's own session -- see docs/NEXT.md's rule.
+                // the developer's own session -- see docs/analysis/working-notes.md's rule.
                 if let Some(handle) = game_activity_handle {
                     let (x, y) = (640.0 + 100.0 * (t as f32).sin(), 360.0 + 100.0 * (t as f32).cos());
                     let ms = (t * 1000.0) as i64;
@@ -1122,7 +1122,7 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             }
             // **Ask the app bridge to start the Lua app again.**
             //
-            // The startup freeze (docs/NEXT.md §0) leaves the engine's own
+            // The startup freeze (docs/analysis/log-startup.md §0) leaves the engine's own
             // thread parked in `ALooper_pollOnce` with nothing to do, having
             // logged `Lua app running status has been updated to true` and
             // stopped. A healthy run starts the Lua app *twice* -- the second

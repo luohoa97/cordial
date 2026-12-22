@@ -5,7 +5,7 @@
 
 Why this exists rather than the MCP: `cordial_backtrace` gives the stacks, but
 nothing in the MCP reads the *state the stacks are waiting on*, and the startup
-freeze (docs/NEXT.md, 2026-09-29) turned out to be a question about state. Two
+freeze (docs/analysis/log-startup.md, 2026-09-29) turned out to be a question about state. Two
 rounds of NEXT entries reasoned from a handful of syscall lines and one
 `ss -tnp`; this takes the rest in one pass, reading `/proc` only until the final
 gdb step so the specimen is unchanged while it is measured.

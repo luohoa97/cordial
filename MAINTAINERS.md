@@ -9,5 +9,5 @@ Send pull requests, bug reports and questions through the repository as usual.
 Do not wait on the original author for a review; none will come.
 
 Security reports go through GitHub's private vulnerability reporting, as
-described in [SECURITY.md](SECURITY.md). [HANDOFF.md](HANDOFF.md) lists the open
-pull requests and issues at the point of handover.
+described in [SECURITY.md](SECURITY.md). [HANDOFF.md](HANDOFF.md) has the
+handover notes.

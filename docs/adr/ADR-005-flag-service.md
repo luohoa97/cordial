@@ -71,7 +71,7 @@ temporary adjustment.
 refresh or requires Cordial to re-present the settings document. That is an
 implementation question and it has not been established by experiment yet.
 Whoever builds it should determine it by running something, not by reading the
-binary — see [`docs/NEXT.md`](../NEXT.md) for why that rule exists here.
+binary — see [`docs/analysis/working-notes.md`](../analysis/working-notes.md) for why that rule exists here.
 
 ## What would change this
 

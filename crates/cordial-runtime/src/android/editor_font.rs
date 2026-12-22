@@ -60,7 +60,7 @@
 //! ## Two corrections to what was written down before this module was widened
 //!
 //! **The shipped table is not gapless and does not cover every `Enum.Font`.**
-//! `docs/NEXT.md` and this file both called it "a 48-entry table ... in a
+//! `docs/analysis/log-text-entry.md` and this file both called it "a 48-entry table ... in a
 //! gapless run". 48 entries is right and the run 44-51 is gapless, but the ids
 //! are `1, 2, 6..51`: **0, 3, 4 and 5 have no row at all**, and 3-5 are
 //! `SourceSans`, `SourceSansBold` and `SourceSansLight`, which is the engine's

@@ -168,7 +168,7 @@ Neither asks for configuration a first-time user would have to look up.
 ## 6. First run: the one real friction point, already root-caused, not yet resolved
 
 **The rendering surface defaults to 720p at `dpiScale` 1.0** — README §5 and
-`docs/NEXT.md`'s "Solved, for reference" table both record this, the latter
+`docs/analysis/working-notes.md`'s "Solved, for reference" table both record this, the latter
 under "Interface looked like a low-end phone: Surface hardcoded to 720p and
 `dpiScale` to 1.0 — Roblox lays out in dp and picks asset resolutions from
 exactly those." That is a phone's density, not a desktop monitor's, and fixing
@@ -197,7 +197,7 @@ asked not to do.
 **Resolved on Wayland (PR #144).** The canvas is rendered at the output's scale,
 fractional ones included, and the engine is told the matching density, with no
 environment variables. X11 has no output scale to follow and still starts at
-720p and density 1.0. See `docs/NEXT.md`, "Superseded 2026-11-08".
+720p and density 1.0. See `docs/analysis/log-platform.md`, "Superseded 2026-11-08".
 
 ## Summary for the maintainer
 

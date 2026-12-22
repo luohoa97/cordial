@@ -4340,7 +4340,7 @@ fn main() -> ExitCode {
                                         // that busying the machine during
                                         // startup made the freeze less likely.
                                         // **Both are retracted in
-                                        // docs/NEXT.md ("RETRACTED: frozen runs
+                                        // docs/analysis/log-startup.md ("RETRACTED: frozen runs
                                         // are not the fast ones" / "Load is not
                                         // it"), on larger, interleaved samples:
                                         // the apparent timing gap was Simpson's
@@ -4357,7 +4357,7 @@ fn main() -> ExitCode {
                                         // kept as the cheapest way to hold the
                                         // bridge back if a future timing idea
                                         // needs testing -- see
-                                        // docs/NEXT.md's "Where the two
+                                        // docs/analysis/log-startup.md's "Where the two
                                         // actually part company, in one clock",
                                         // which places the real divergence
                                         // inside the engine, between the
@@ -4608,7 +4608,7 @@ fn main() -> ExitCode {
                                                 // (`CORDIAL_POST_ASYNC=1`) did not crash, and
                                                 // the same 1200 ms made from a thread of its
                                                 // own was healthy where it stalled the client
-                                                // when this thread slept (docs/NEXT.md).
+                                                // when this thread slept (docs/analysis/log-startup.md).
                                                 let late_post =
                                                     std::env::var("CORDIAL_LATE_POST_MS").ok().map_or(Some(250), |v| {
                                                         if v == "off" {
@@ -4635,7 +4635,7 @@ fn main() -> ExitCode {
                                                 // valid flag cache) every sleep of 330 ms or more was followed by
                                                 // a client stuck for good in `vkAcquireNextImageKHR` after four
                                                 // presents, waiting for the compositor to release a swapchain
-                                                // image (docs/NEXT.md). The post is made from this thread on
+                                                // image (docs/analysis/log-startup.md). The post is made from this thread on
                                                 // Android's behalf anyway; that it may be made from another is
                                                 // `INFERRED` until a launch shows it.
                                                 let own_thread = post_async() || post_gate;
@@ -4729,7 +4729,7 @@ fn main() -> ExitCode {
                                                     // `CORDIAL_LATE_POST_MS` cannot guarantee that because
                                                     // Home arrives at a different time every launch. A plain
                                                     // 1200 ms delay was tried once and changed the failure
-                                                    // rather than removing it (docs/NEXT.md), which is why this
+                                                    // rather than removing it (docs/analysis/log-startup.md), which is why this
                                                     // waits on the engine instead of on the clock. Capped at
                                                     // three seconds so a client that never reaches Home is not
                                                     // held for ever.
@@ -4739,7 +4739,7 @@ fn main() -> ExitCode {
                                                     {
                                                         // Only when the engine is going to wait for this call: with a valid flag cache
                                                         // (`onFlagsLoaded`) it started its Lua app at `onStart` and ignores the post, and
-                                                        // holding Cordial's thread then stalls it instead (measured, docs/NEXT.md).
+                                                        // holding Cordial's thread then stalls it instead (measured, docs/analysis/log-startup.md).
                                                         if linker::game_activity::flags_failed() == 0 {
                                                             tracing::debug!(target: "startup", "post not held: the engine loaded its flags itself");
                                                         } else {

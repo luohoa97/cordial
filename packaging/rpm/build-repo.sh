@@ -34,7 +34,7 @@
 # createrepo-c package and from Fedora's own createrepo_c package; neither is
 # on this repository's own development host (Fedora Silverblue with no
 # createrepo_c on the base image and no room on disk for an rpm-ostree layer
-# to add one -- see AGENTS.md's note on gdb for the same class of constraint),
+# to add one -- see docs/agents/debugging.md on gdb for the same class of constraint),
 # so **the createrepo_c invocations in this script are INFERRED against its
 # documented CLI, not run**. CI's ubuntu-latest runner installs createrepo-c
 # specifically so this gets exercised for real the first time it runs there;

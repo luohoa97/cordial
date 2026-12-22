@@ -1,42 +1,14 @@
 # Handoff
 
-State of the repository when maintenance passed to
-[@LimesKey](https://github.com/LimesKey) on 2026-12-18. Latest release is
-`v0.34.2`. Nothing below was verified by running the client.
+Maintenance passed to [@LimesKey](https://github.com/LimesKey) on 2026-12-18. Open
+pull requests and issues are on GitHub. The backlog notes written that day are in
+[docs/analysis/handoff-2026-12-18.md](docs/analysis/handoff-2026-12-18.md).
 
-## Start here
+The Cloudflare deploy token (one account, Workers only) and the Discord webhook
+stay in the repository on purpose. Anyone with write access can read them by
+editing a workflow, so keep write access to people you trust.
 
-1. Read the Backlog notes below, then the open pull requests on GitHub.
-2. The Cloudflare deploy token (scoped to one Cloudflare account, Workers only)
-   and the Discord webhook (release announcements) stay in the repository on
-   purpose. Anyone with write access can read them by editing a workflow, so
-   keep write access to people you trust.
-3. Read the repository settings notes in the last section.
-
-## Backlog
-
-The open pull requests and issues are on GitHub and are the only current list;
-a copy here went stale within a day. Notes that GitHub does not hold:
-
-- **Already shipped, safe to close:** PRs #159 (`AMediaCodec_createCodecByName`,
-  in `v0.34.2`), #136 (`AImageReader` imports, in `v0.34.1`) and #142 (conflicts,
-  overlaps both). The matching load-failure issues (#132, #133, #135, #138,
-  #140, #157) were fixed by those releases; ask reporters to confirm.
-- **Overlapping pairs, take one:** #149 or #155 (C locale), #168 or #137
-  (cold-start place link, #151). #166, #144, #145 and #169 all edit
-  `wayland.rs` and `load.rs` and will conflict with each other.
-- **#169 bundles unrelated changes** (an epoll timeout cut from 50 ms to 2 ms, a
-  Hyprland socket probe, a pointer-lock default). Ask for a split.
-- **#166 and #149 change runtime behaviour** and were not merged: #166 flips the
-  pointer-lock default for every Hyprland user, #149 changes `setlocale`. Run
-  both before merging.
-- **#146 adds a `rustc-wrapper` script** that runs on every build. Re-read it
-  whenever it changes.
-- **#173 and #165 were merged** on 2026-12-18 after a read of the diffs, with no
-  CI and no run.
-- **Crashes at launch** (#172, #150, #109, #63, #92) look like one family and
-  gate a 1.0, per the project notes.
-
+The two sections below were checked on 2026-12-18 and not since.
 ## Dependencies
 
 Nothing was upgraded. Checked 2026-12-18.

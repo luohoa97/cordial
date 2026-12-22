@@ -2977,7 +2977,7 @@ pub mod game_activity {
     /// **This answers a question that has been argued rather than looked up.**
     /// A native registered through `RegisterNatives` never appears in `nm -D`,
     /// so an exported-symbol table says nothing about whether the engine drives
-    /// a class -- and `docs/HANDOVER.md` concluded for weeks that voice chat's
+    /// a class -- and `docs/analysis/handover.md` concluded for weeks that voice chat's
     /// downlink "cannot be written" from exactly that absence. Cordial has
     /// depended on the distinction since `terminateNativeCode` (see
     /// `native/game_activity.cpp`) without being able to see it.

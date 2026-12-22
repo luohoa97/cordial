@@ -426,7 +426,7 @@ pub fn paste_text(handle: i64, text: &str) -> Result<usize, String> {
 /// Deliberately not select-all followed by [`paste_text`]: that would make a
 /// harness using `settext` incidentally exercise select-all as well, and
 /// whether select-all itself works through this surface is a separate
-/// question (see `docs/NEXT.md` and the devctl `tap 30 4096` check). This is
+/// question (see `docs/analysis/log-platform.md` and the devctl `tap 30 4096` check). This is
 /// a test seam with no user-reachable equivalent, documented the way
 /// `input::FAKE_ENGINE_LOCK` is: a real user cannot instantly replace a
 /// field's contents without going through a selection first, and `settext`

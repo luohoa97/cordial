@@ -49,7 +49,7 @@ and are set by no packaging script, which is the same shape as
   on one forum report and one comment, and is decided before the device is known.
   Defaulting 535 and 550 to OpenGL ES has the same timing problem and GLES is not
   known to be stable. Both are stated to the user with their cost instead.
-- **`FStringGraphicsVulkanShaderMTDenyPattern` is not applied.** TASKS.md T2
+- **`FStringGraphicsVulkanShaderMTDenyPattern` is not applied.** docs/analysis/mocktail-backlog.md T2
   proposed it on the strength of mocktail shipping `"4318:.*"`. Reading mocktail
   for its reason found a workaround for its own libc bridge, which merely used
   NVIDIA's vendor id as a switch; nothing in Sober's tracker involves it. The

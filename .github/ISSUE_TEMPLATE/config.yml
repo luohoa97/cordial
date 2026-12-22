@@ -6,7 +6,7 @@ blank_issues_enabled: false
 contact_links:
   - name: Where to start
     url: https://github.com/luohoa97/cordial/blob/main/docs/NEXT.md
-    about: What works, what is blocking, and what has already been ruled out. Read this first.
+    about: What is open, and where to find what has been ruled out. Read this first.
   - name: Get help, or just talk to us
     url: https://discord.gg/qJzU3Xfr9b
     about: Getting it running, quick questions, what's being worked on. Bugs and feature requests still belong in an issue, not chat, so they don't get lost.

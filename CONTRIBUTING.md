@@ -8,13 +8,11 @@ mostly about that method rather than about code style.
 
 [@LimesKey](https://github.com/LimesKey) is the active maintainer; see
 [MAINTAINERS.md](MAINTAINERS.md). The original author no longer reviews or
-merges. [HANDOFF.md](HANDOFF.md) lists the open pull requests and issues as of
-the handover. Keep a pull request small and say what you ran to check it: a
+merges. [HANDOFF.md](HANDOFF.md) has the handover notes. Keep a pull request small and say what you ran to check it: a
 claim you did not observe is the one thing this project will not merge.
 
-Read [`docs/NEXT.md`](docs/NEXT.md) first. It is written for someone picking the
-project up cold and says what is blocking, what has been tried, and — the part
-that matters most — what has been **disproved**.
+Read [`docs/NEXT.md`](docs/NEXT.md) first. It lists what is open and links to the
+record of what has been tried and **disproved**.
 
 ## What a pull request needs to be merged
 
@@ -65,17 +63,20 @@ A claim about this engine is worth what it was measured with.
 
 ## Record what you disproved
 
-Half of `docs/NEXT.md` is a list of explanations that turned out to be wrong.
-That is deliberate and it is the highest-value thing you can contribute.
+When you rule something out, write it down with the evidence, in the ADR it
+concerns or in `docs/analysis/`. It stops the next person spending a day on it.
 
-When you rule something out, write it down with the evidence. It stops the next
-person spending a day on it, and it is why several sections of this repository
-read like a lab notebook. Commit messages here are long for the same reason —
-they record what was measured, not just what changed.
+If something already written down is wrong, **replace it** and say in the commit
+message or the ADR what was wrong. Do not stack a correction on top of the old
+text.
 
-If you find that something already written down is wrong, **say so plainly and
-correct it**. Several commits in this history exist only to retract an earlier
-claim. That is a healthy thing for a project like this, not an embarrassment.
+## Comments and commit messages
+
+A comment states what is true now and why the code must be this way, usually in
+one to three sentences. Dates, reporters, earlier wrong explanations and
+measurement logs go in an ADR or `docs/analysis/`, linked in one line. A trap
+that would catch the next editor stays in the code. Commit messages are short.
+[AGENTS.md](AGENTS.md#style) has the full rule.
 
 ## Reading the engine
 
@@ -116,8 +117,8 @@ path?" questions; `CORDIAL_LOG=linker::paths=trace` can.
   the process stopped, rather than from registers. It gives the number and all
   six arguments with no guesswork about the libc wrapper's register shuffling.
 - **There are three threads named `Main`.** Use `thread backtrace all`.
-- lldb is at `/home/linuxbrew/.linuxbrew/bin/lldb`. There is no gdb and no
-  strace.
+- Installing a debugger, and when gdb unwinds what lldb cannot:
+  [docs/agents/debugging.md](docs/agents/debugging.md).
 
 ## Things that are permanently out of scope
 

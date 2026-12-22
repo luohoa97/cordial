@@ -575,7 +575,7 @@ public:
 
 // -------------------------------------------------------------- IME (outbound)
 //
-// `docs/NEXT.md` §1 traced text entry to AGDK's *inbound* path
+// `docs/analysis/log-text-entry.md` §1 traced text entry to AGDK's *inbound* path
 // (`onTextInputEventNative`, above) being accepted and ignored by Roblox's own
 // interface, and concluded AGDK was not otherwise involved. That conclusion
 // was half right: `onTextInputEventNative` genuinely does nothing useful, but
@@ -2107,7 +2107,7 @@ int cordial_game_activity_key(long handle, int down, int key_code, int scan_code
 //
 // **What natives has the engine actually registered on a class?**
 //
-// This exists because a claim in `docs/HANDOVER.md` stood for weeks on the
+// This exists because a claim in `docs/analysis/handover.md` stood for weeks on the
 // wrong evidence: voice chat's downlink "cannot be written" because
 // `nativeGetPlayoutData` does not appear among `libroblox.so`'s exports. It does
 // not, and that proves nothing -- `docs/analysis/jni-natives.tsv` is an `nm -D`

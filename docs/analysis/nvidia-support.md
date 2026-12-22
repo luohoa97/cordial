@@ -21,7 +21,7 @@ Sources, and how far each can be trusted:
 - **Cordial's own tracker and notes**: `gh issue list --state all` (51 issues)
   has nothing about NVIDIA, 550, device loss or explicit sync;
   [`docs/NEXT.md`](../NEXT.md) has nothing NVIDIA-specific; the only NVIDIA item
-  is TASKS.md T2 and [`nvidia-texture-manager2.md`](nvidia-texture-manager2.md).
+  is docs/analysis/mocktail-backlog.md T2 and [`nvidia-texture-manager2.md`](nvidia-texture-manager2.md).
 - **mocktail** (`~/Projects/mocktail`, Apache-2.0), read for ideas and never
   copied.
 - **Web sources**, labelled DOC (NVIDIA README or release notes, Khronos,
@@ -361,7 +361,7 @@ Each with its label. Where a fact is DOC the source is NVIDIA's or Khronos's own
    `__NV_PRIME_RENDER_OFFLOAD` and `__VK_LAYER_NV_optimus` through its update
    harness.
 
-The first two are recorded in [TASKS.md](../../TASKS.md) T2 and below.
+The first two are recorded in [TASKS.md](mocktail-backlog.md) T2 and below.
 
 ## Applied
 
@@ -418,7 +418,7 @@ schedule, not timed), which is the worst case the retry can cost.
 
 ## Not applied, and why
 
-- **The ShaderMT deny pattern (TASKS.md T2).** The only evidence is mocktail
+- **The ShaderMT deny pattern (docs/analysis/mocktail-backlog.md T2).** The only evidence is mocktail
   shipping it, and mocktail's own reason is its libc bridge's non-atomic
   `fseek`/`fread`, which has nothing to do with NVIDIA. No Sober issue mentions
   it (`ShaderMT` occurs nowhere in the corpus), no NVIDIA report is a
@@ -558,7 +558,7 @@ nvidia-smi --query-gpu=timestamp,memory.used,memory.total --format=csv -l 10 > v
 Report the peak, whether `RBXCRASH: OutOfMemory` appears, and the crash-page hint
 if it does. Repeat with the texture flags from `docs/nvidia.md`.
 
-**10. Shader threading (TASKS.md T2).** Read the current value of
+**10. Shader threading (docs/analysis/mocktail-backlog.md T2).** Read the current value of
 `FStringGraphicsVulkanShaderMTDenyPattern` from the client's own settings log
 first. Then set it in `flags.json` to that value with `|4318:.*` appended, and
 compare shader compile time and a hitch count on a first join against the same

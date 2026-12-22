@@ -9,7 +9,8 @@ order a newcomer would want it.
 
 | | |
 |---|---|
-| [`NEXT.md`](NEXT.md) | Where to start, what is blocking, and what has already been ruled out |
+| [`NEXT.md`](NEXT.md) | What is open, and links to the record of what has been ruled out |
+| [`agents/`](agents/) | The long form of [`AGENTS.md`](../AGENTS.md): driving, debugging, testing, writing |
 | [`status.md`](status.md) | The current feature table, what changed recently, and three of the harder bugs it took to get here |
 | [`install.md`](install.md) | Full install detail: every package format, signing and repository trust, building from source |
 | [`fastflags.md`](fastflags.md) | Overriding Roblox's FastFlags, and how layering between user/plugin/base works |
@@ -23,7 +24,7 @@ order a newcomer would want it.
 | [`plugins.md`](plugins.md) | Installing a plugin from an archive, and why Cordial fetches Deno |
 | [`runtime-spec.md`](runtime-spec.md) | Draft `cordial.runtime/1`: the protocol between the launcher and a runtime. Nothing implements it yet |
 | [`architecture.md`](architecture.md) | How the pieces fit, as a diagram: shell, linker, symbol table, JNI, framework, plugins |
-| [`HANDOVER.md`](HANDOVER.md) | Written for whoever takes this on: every open thread, which claims are `INFERRED`, and the traps |
+| [`HANDOVER.md`](HANDOVER.md) | Written for whoever takes this on: releases, signing, the AUR, and the traps |
 | [`../CHANGELOG.md`](../CHANGELOG.md) | What changed between releases, retractions included. [Releases](https://github.com/luohoa97/cordial/releases) |
 | [`findings.md`](findings.md) | Bootstrap analysis: the architecture verdict and what is unknown |
 | [`framework-api-inventory.md`](framework-api-inventory.md) | The framework backlog, enumerated from the shipping APK |
@@ -31,7 +32,7 @@ order a newcomer would want it.
 
 ## ADRs
 
-All 53. Status is marked where it is not plain "accepted"; [`HANDOVER.md`](HANDOVER.md#the-adr-index) carries every record's own status line.
+All 53. Status is marked where it is not plain "accepted"; [`analysis/handover.md`](analysis/handover.md#the-adr-index) lists their status lines as of 2026-09-30.
 
 | | |
 |---|---|
