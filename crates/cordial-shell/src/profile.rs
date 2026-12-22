@@ -1163,6 +1163,13 @@ mod tests {
         (p, guard)
     }
 
+    /// A profile nobody has ever held. Taking and dropping a claim made one too,
+    /// but a child another test was spawning could still hold a copy of that
+    /// lock until its `exec`, and the deletion then found the profile busy.
+    fn create(name: &str) {
+        std::fs::create_dir_all(dir(name).unwrap()).unwrap();
+    }
+
     fn file_store() -> (crate::secrets::Store, Option<String>) {
         (crate::secrets::Store::File, None)
     }
@@ -1170,8 +1177,8 @@ mod tests {
     #[test]
     fn deleting_a_profile_removes_its_directory_and_its_saved_sign_in() {
         let (root, _g) = scratch("remove");
-        drop(acquire("gone").unwrap());
-        drop(acquire("kept").unwrap());
+        create("gone");
+        create("kept");
         let dir = dir("gone").unwrap();
         std::fs::write(dir.join("cookies"), "session").unwrap();
         std::fs::write(dir.join("identity"), "who").unwrap();
@@ -1206,7 +1213,7 @@ mod tests {
     #[test]
     fn an_interrupted_deletion_does_not_block_the_next() {
         let (root, _g) = scratch("remove-leftover");
-        drop(acquire("again").unwrap());
+        create("again");
         std::fs::create_dir_all(root.join(".again.removing/data")).unwrap();
         remove_with("again", file_store).unwrap();
         assert!(!root.join(".again.removing").exists());
@@ -1226,7 +1233,7 @@ mod tests {
             return;
         }
         let (_root, _g) = scratch("remove-keyring");
-        drop(acquire("signed-in").unwrap());
+        create("signed-in");
         let dir = dir("signed-in").unwrap();
         crate::secrets::save(Store::Keyring, &dir, Kind::Cookies, "a session token").unwrap();
         assert_eq!(crate::secrets::load(Store::Keyring, &dir, Kind::Cookies).as_deref(), Some("a session token"));
