@@ -1,17 +1,14 @@
 //! The locked pointer's events, relative motion and its acceleration setting.
 
 use std::ffi::c_void;
-use std::sync::atomic::Ordering;
 
-use super::drag_hold::{count_pointer_event, drag_hold};
-use super::pointer::{dialog_in_front, fixed_to_f32, pointer_event_is_the_engines, POINTER_ON_CANVAS};
-use super::pointer_lock::{ENGINE_OWNS_LOCK, LOCK_SURFACE_PROVEN, POINTER_LOCK_ACTIVE};
+use super::lock_state::LOCK;
+use super::pointer::{dialog_in_front, fixed_to_f32};
 use super::protocol::{LockedPointerListener, RelativePointerListener};
 use super::{current, WaylandWindow};
 
 unsafe extern "C" fn locked_pointer_locked(_data: *mut c_void, _lp: *mut c_void) {
-    POINTER_LOCK_ACTIVE.store(true, Ordering::Release);
-    LOCK_SURFACE_PROVEN.store(true, Ordering::Release);
+    LOCK.confirmed();
     if let Some(w) = current() {
         *w.lock_requested_at.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *w.lock_inactive_since.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -23,9 +20,8 @@ unsafe extern "C" fn locked_pointer_locked(_data: *mut c_void, _lp: *mut c_void)
     // the lock engaged belongs to the cursor, not to the camera the lock is
     // about to hand relative motion to, and it has no absolute report left to
     // be drained by.
-    super::input::reset_mouse_delta();
-    super::input::forget_pending_unlocked_delta();
-    if ENGINE_OWNS_LOCK.load(Ordering::Acquire) && WaylandWindow::constrain_toplevel() {
+    super::input::MOUSE_MOTION.reset();
+    if LOCK.engine_owns() && WaylandWindow::constrain_toplevel() {
         if let Some(w) = current() {
             let (cx, cy) = w.canvas_centre();
             w.set_pointer_position(cx, cy);
@@ -44,11 +40,11 @@ unsafe extern "C" fn locked_pointer_locked(_data: *mut c_void, _lp: *mut c_void)
 /// temporary deactivation into a permanent one. What has to happen is only that
 /// relative motion stops being treated as camera movement.
 unsafe extern "C" fn locked_pointer_unlocked(_data: *mut c_void, _lp: *mut c_void) {
-    POINTER_LOCK_ACTIVE.store(false, Ordering::Release);
+    LOCK.deactivated();
     if let Some(w) = current() {
         // A drag held for the lock cannot outlive it: nothing is left to say when
         // the button comes up.
-        let lost = drag_hold().lock_lost();
+        let lost = LOCK.hold().lock_lost();
         if lost != 0 {
             w.release_buttons(lost);
         }
@@ -57,8 +53,7 @@ unsafe extern "C" fn locked_pointer_unlocked(_data: *mut c_void, _lp: *mut c_voi
             *since = Some(std::time::Instant::now());
         }
     }
-    super::input::reset_mouse_delta();
-    super::input::forget_pending_unlocked_delta();
+    super::input::MOUSE_MOTION.reset();
     if super::input::trace_mouse() {
         tracing::trace!(target: "input::mouse", "pointer lock: compositor sent unlocked");
     }
@@ -79,7 +74,7 @@ unsafe extern "C" fn relative_pointer_motion(
 ) {
     // Counted before any early return: the frame that follows is not empty for
     // having been ignored here. See [`DragHold`].
-    count_pointer_event();
+    LOCK.count_event();
     // Relative motion arrives whenever the seat's pointer has focus, lock or no
     // lock — this object is bound to the seat's one `wl_pointer`, not to a
     // surface, so `POINTER_ON_CANVAS` is the same focus test `wl_pointer.motion`
@@ -97,10 +92,7 @@ unsafe extern "C" fn relative_pointer_motion(
     // result. Relative motion is only emitted while a constraint is active, so
     // `POINTER_LOCK_ACTIVE` is the stronger and correct gate. The dialog check
     // below still applies.
-    if !pointer_event_is_the_engines(
-        POINTER_ON_CANVAS.load(Ordering::Acquire),
-        POINTER_LOCK_ACTIVE.load(Ordering::Acquire),
-    ) {
+    if !LOCK.owns_pointer() {
         return;
     }
     let Some(w) = current() else { return };
@@ -138,7 +130,7 @@ unsafe extern "C" fn relative_pointer_motion(
     // which the compositor has already run through the desktop's pointer
     // profile (acceleration, "mouse speed"), and `dx_unaccel`/`dy_unaccel`,
     // which have not.
-    if POINTER_LOCK_ACTIVE.load(Ordering::Acquire) {
+    if LOCK.active() {
         // Locked: the camera. This used to send the accelerated pair
         // unconditionally, which is right for moving a UI cursor and wrong for
         // a camera: acceleration is superlinear in speed, so a fast sweep turns
@@ -233,7 +225,7 @@ unsafe extern "C" fn relative_pointer_motion(
     //
     // In the engine's pixels, like the absolute positions it stands in for.
     let scale = w.scale();
-    super::input::accumulate_unlocked_delta(fixed_to_f32(_dx) * scale, fixed_to_f32(_dy) * scale);
+    super::input::MOUSE_MOTION.accumulate(fixed_to_f32(_dx) * scale, fixed_to_f32(_dy) * scale);
 }
 
 /// Whether to pass the compositor's accelerated deltas through to the camera.

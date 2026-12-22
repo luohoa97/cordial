@@ -354,7 +354,7 @@ impl WaylandWindow {
         // still up finds nothing to forget, since the same early-return has
         // been stopping accumulation since the first one opened, so gating
         // this would add a condition with no observable effect.
-        super::input::forget_pending_unlocked_delta();
+        super::input::MOUSE_MOTION.forget_pending();
     }
 
     /// The mirror of [`Self::webview_dialog_opened`]: call once a dialog has
@@ -375,7 +375,7 @@ impl WaylandWindow {
         // kind of pointer-meaning boundary `pointer_enter`, `pointer_leave`
         // and the lock transitions already treat as one, and forgetting here
         // too costs nothing rather than trusting that invariant forever.
-        super::input::forget_pending_unlocked_delta();
+        super::input::MOUSE_MOTION.forget_pending();
     }
 }
 

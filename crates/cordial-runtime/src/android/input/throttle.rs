@@ -4,9 +4,7 @@ use std::sync::atomic::Ordering;
 use std::sync::OnceLock;
 
 use super::keyboard::{KEYS_HELD, KEYS_HELD_COUNT};
-use super::mouse::{
-    mouse_last_position, pass_mouse_move_delta, pointer_seen_at, send_mouse_move, since_last_mouse_move,
-};
+use super::mouse::{pass_mouse_move_delta, pointer_seen_at, send_mouse_move, since_last_mouse_move, MOUSE_MOTION};
 use super::touch::TOUCHSCREEN_REPORTED;
 
 /// Send a zero-delta `nativePassMouseMove` while a key is held, so the engine's
@@ -156,7 +154,7 @@ pub fn idle_keepalive() {
     if KEYS_HELD.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
         return;
     }
-    if let Some((x, y)) = mouse_last_position() {
+    if let Some((x, y)) = MOUSE_MOTION.last_position() {
         pass_mouse_move_delta(x, y, 0.0, 0.0);
     }
 }

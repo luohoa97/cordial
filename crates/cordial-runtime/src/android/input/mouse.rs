@@ -294,7 +294,182 @@ pub fn engine_wants_pointer_lock() -> Option<bool> {
 // keepalive read, despite the two floats fitting in one atomic word. All
 // producers still observe a complete pair: `swap` publishes x and y together.
 pub(super) const NO_MOUSE_POSITION: u64 = u64::MAX;
-static MOUSE_LAST: AtomicU64 = AtomicU64::new(NO_MOUSE_POSITION);
+/// Where the pointer was, and relative movement not yet sent to the engine.
+pub struct MouseMotion {
+    last: AtomicU64,
+    /// An accelerated relative-motion delta waiting for the absolute position
+    /// report it belongs to.
+    ///
+    /// `zwp_relative_pointer_v1.relative_motion` and `wl_pointer.motion` describe
+    /// the same physical movement through two different protocol objects on the
+    /// same seat, and nothing in the relative-pointer extension's text says which
+    /// one a compositor writes to the wire first — see `relative_pointer_motion`
+    /// in `wayland.rs` for what was checked before settling on "unspecified"
+    /// rather than guessing an order. Stashing the delta here rather than handing
+    /// it straight to the engine is what lets [`pass_mouse_move`] decide, once the
+    /// matching absolute position turns up, whether to use it or fall back to the
+    /// old arithmetic — see [`resolve_mouse_delta`] for that choice and
+    /// [`accumulate_unlocked_delta`]/[`take_pending_unlocked_delta`] for the
+    /// producer and consumer either side of it.
+    ///
+    /// The same packing as `MOUSE_LAST` and the same sentinel, because the trick
+    /// — two `f32`s in one atomic word — is about the storage and not about what
+    /// the pair means.
+    pending: AtomicU64,
+    pending_since_ms: AtomicU64,
+    /// When `wl_pointer.motion` last arrived, on [`super::looper::clock_ms`] plus
+    /// one so that `0` means never.
+    last_motion_ms: AtomicU64,
+}
+
+pub static MOUSE_MOTION: MouseMotion = MouseMotion::new();
+
+impl MouseMotion {
+    const fn new() -> Self {
+        MouseMotion {
+            last: AtomicU64::new(NO_MOUSE_POSITION),
+            pending: AtomicU64::new(NO_MOUSE_POSITION),
+            pending_since_ms: AtomicU64::new(0),
+            last_motion_ms: AtomicU64::new(0),
+        }
+    }
+
+    pub(super) fn last_position(&self) -> Option<(f32, f32)> {
+        let position = self.last.load(Ordering::Acquire);
+        (position != NO_MOUSE_POSITION).then(|| unpack_mouse_position(position))
+    }
+
+    /// Forget the last reported pointer position, so the next move reports a zero
+    /// delta rather than the distance from wherever the pointer was before.
+    ///
+    /// Called when the pointer enters or leaves the canvas. Without it, a pointer
+    /// that left at one edge and came back at the other would report the whole
+    /// width of the window as a single movement — and a delta is what turns the
+    /// camera, so that is not a cosmetic error but a view that snaps round.
+    ///
+    /// Deliberately touches only `MOUSE_LAST` and not [`PENDING_UNLOCKED_DELTA`],
+    /// even though every call site also wants that one forgotten — see
+    /// [`forget_pending_unlocked_delta`], kept separate for exactly the reason its
+    /// own doc gives: two statics behind one reset function would coincidentally
+    /// couple this function's own test to that one's.
+    pub fn reset(&self) {
+        self.last.store(NO_MOUSE_POSITION, Ordering::Release);
+        self.forget_pending();
+    }
+
+    /// Discard any accelerated relative-motion sample waiting for an absolute
+    /// position report that is no longer coming.
+    ///
+    /// Called at every site that also calls [`reset_mouse_delta`] — the pointer
+    /// entering or leaving the canvas, and a lock being taken or released — for
+    /// the same reason that function exists: a relative-motion sample that
+    /// arrived just before the pointer left the canvas, or just before a lock
+    /// engaged, describes movement that is about to become meaningless once the
+    /// thing it was going to be attached to changes. Carrying it forward would
+    /// apply somebody else's movement to whatever happens next, which is the same
+    /// "distance from wherever it was before" bug `reset_mouse_delta` already
+    /// exists to prevent, arriving through the other producer.
+    ///
+    /// Kept as a second function rather than folded into `reset_mouse_delta`
+    /// itself, even though every current call site wants both: that function has
+    /// its own test (`the_first_move_after_the_pointer_arrives_has_no_delta`) built
+    /// on the same "one test, not several, because two tests sharing global state
+    /// would race" reasoning [`PENDING_UNLOCKED_DELTA`]'s own test relies on, and
+    /// folding the two statics behind one call would silently make each test's
+    /// `reset_mouse_delta()` call touch the other test's state too — turning two
+    /// independent, deliberately single-owner tests back into the exact kind of
+    /// shared-global race this file's tests already go out of their way to avoid.
+    pub fn forget_pending(&self) {
+        self.pending.store(NO_MOUSE_POSITION, Ordering::Release);
+        self.pending_since_ms.store(0, Ordering::Release);
+    }
+
+    /// Split a new absolute position into itself and the movement since the last
+    /// one. Separate from [`pass_mouse_move`] so the arithmetic — specifically the
+    /// first-event case — is testable without a loaded engine.
+    fn delta(&self, x: f32, y: f32) -> (f32, f32) {
+        let previous = self.last.swap(pack_mouse_position(x, y), Ordering::AcqRel);
+        if previous == NO_MOUSE_POSITION {
+            (0.0, 0.0)
+        } else {
+            let (px, py) = unpack_mouse_position(previous);
+            (x - px, y - py)
+        }
+    }
+
+    /// Add one accelerated relative-motion sample to what is waiting for the next
+    /// absolute position report.
+    ///
+    /// Called from `relative_pointer_motion` for every `relative_motion` event
+    /// that arrives while the pointer is *not* locked — see that function for why
+    /// unlocked motion is acted on at all now. Summed rather than overwritten
+    /// because a mouse reports at its own rate and `wl_pointer.motion` at the
+    /// compositor's; a fast mouse or a slow compositor frame can put several
+    /// relative samples between two absolute ones, and overwriting would silently
+    /// drop all but the last.
+    pub fn accumulate(&self, dx: f32, dy: f32) {
+        let previous = self.pending.load(Ordering::Acquire);
+        let (px, py) = if previous == NO_MOUSE_POSITION { (0.0, 0.0) } else { unpack_mouse_position(previous) };
+        self.pending.store(pack_mouse_position(px + dx, py + dy), Ordering::Release);
+        // Start the staleness clock unless this sample is the trailing half of an
+        // absolute report that has already gone out. A compositor that writes
+        // `wl_pointer.motion` before `relative_motion` (KWin and Mutter do) has had
+        // that movement sent through the position-difference fallback already, so
+        // flushing its relative twin 8 ms later would send it a second time. The
+        // sample still waits for the next absolute report, as it always did. The
+        // case the flush exists for, a pointer pinned at a screen edge, produces
+        // relative samples with no motion beside them, which do start the clock.
+        let now_ms = super::looper::clock_ms().saturating_add(1);
+        let trails = relative_trails_motion(self.last_motion_ms.load(Ordering::Relaxed), now_ms);
+        if self.pending_since_ms.load(Ordering::Acquire) == 0 && !trails {
+            self.pending_since_ms.store(now_ms, Ordering::Release);
+        }
+    }
+
+    /// Record a `wl_pointer.motion`, whatever becomes of it afterwards.
+    pub fn note_motion(&self) {
+        self.last_motion_ms.store(super::looper::clock_ms().saturating_add(1), Ordering::Relaxed);
+    }
+
+    /// Take whatever accelerated delta has accumulated since the last absolute
+    /// position report, leaving nothing behind for the one after it.
+    ///
+    /// `None` means no `relative_motion` event has arrived since the last time
+    /// this was called — either this compositor has no
+    /// `zwp_relative_pointer_v1`, or (see `relative_pointer_motion`'s ordering
+    /// note) the matching one has not been written to the wire yet. Either way,
+    /// [`pass_mouse_move`] falls back to the arithmetic difference of absolute
+    /// positions, which is what this whole path replaces only when it has
+    /// something better to offer.
+    fn take_pending(&self) -> Option<(f32, f32)> {
+        let previous = self.pending.swap(NO_MOUSE_POSITION, Ordering::AcqRel);
+        self.pending_since_ms.store(0, Ordering::Release);
+        (previous != NO_MOUSE_POSITION).then(|| unpack_mouse_position(previous))
+    }
+
+    /// Flush an unlocked relative-motion delta when no `wl_pointer.motion` has
+    /// drained it within `max_age_ms` (for example, when an unlocked pointer is
+    /// pinned against a screen edge during camera rotation and `wl_pointer.motion`
+    /// stops firing). Leaves `MOUSE_LAST` intact so the next real absolute report
+    /// keeps its baseline.
+    ///
+    /// A sample that trailed a motion is not on the clock at all; see
+    /// [`accumulate_unlocked_delta`]. When such a sample is followed by more
+    /// relative-only ones, it is flushed with them, which sends that one sample
+    /// twice. That is one sample at the moment the pointer reaches the edge.
+    pub fn flush_stale(&self, x: f32, y: f32, max_age_ms: u64) -> bool {
+        let since_ms = self.pending_since_ms.load(Ordering::Acquire);
+        let now_ms = super::looper::clock_ms().saturating_add(1);
+        if !stale_unlocked_delta_due(since_ms, now_ms, max_age_ms) {
+            return false;
+        }
+        let Some((dx, dy)) = self.take_pending() else {
+            return false;
+        };
+        pass_mouse_move_delta(x, y, dx, dy);
+        true
+    }
+}
 
 fn pack_mouse_position(x: f32, y: f32) -> u64 {
     ((x.to_bits() as u64) << 32) | y.to_bits() as u64
@@ -302,11 +477,6 @@ fn pack_mouse_position(x: f32, y: f32) -> u64 {
 
 fn unpack_mouse_position(position: u64) -> (f32, f32) {
     (f32::from_bits((position >> 32) as u32), f32::from_bits(position as u32))
-}
-
-pub(super) fn mouse_last_position() -> Option<(f32, f32)> {
-    let position = MOUSE_LAST.load(Ordering::Acquire);
-    (position != NO_MOUSE_POSITION).then(|| unpack_mouse_position(position))
 }
 
 /// Where the pointer last reported itself to the engine, **kept when the
@@ -324,122 +494,6 @@ pub(super) fn pointer_seen_at() -> Option<(f32, f32)> {
     (position != NO_MOUSE_POSITION).then(|| unpack_mouse_position(position))
 }
 
-/// An accelerated relative-motion delta waiting for the absolute position
-/// report it belongs to.
-///
-/// `zwp_relative_pointer_v1.relative_motion` and `wl_pointer.motion` describe
-/// the same physical movement through two different protocol objects on the
-/// same seat, and nothing in the relative-pointer extension's text says which
-/// one a compositor writes to the wire first — see `relative_pointer_motion`
-/// in `wayland.rs` for what was checked before settling on "unspecified"
-/// rather than guessing an order. Stashing the delta here rather than handing
-/// it straight to the engine is what lets [`pass_mouse_move`] decide, once the
-/// matching absolute position turns up, whether to use it or fall back to the
-/// old arithmetic — see [`resolve_mouse_delta`] for that choice and
-/// [`accumulate_unlocked_delta`]/[`take_pending_unlocked_delta`] for the
-/// producer and consumer either side of it.
-///
-/// The same packing as `MOUSE_LAST` and the same sentinel, because the trick
-/// — two `f32`s in one atomic word — is about the storage and not about what
-/// the pair means.
-static PENDING_UNLOCKED_DELTA: AtomicU64 = AtomicU64::new(NO_MOUSE_POSITION);
-static PENDING_UNLOCKED_DELTA_SINCE_MS: AtomicU64 = AtomicU64::new(0);
-
-/// Forget the last reported pointer position, so the next move reports a zero
-/// delta rather than the distance from wherever the pointer was before.
-///
-/// Called when the pointer enters or leaves the canvas. Without it, a pointer
-/// that left at one edge and came back at the other would report the whole
-/// width of the window as a single movement — and a delta is what turns the
-/// camera, so that is not a cosmetic error but a view that snaps round.
-///
-/// Deliberately touches only `MOUSE_LAST` and not [`PENDING_UNLOCKED_DELTA`],
-/// even though every call site also wants that one forgotten — see
-/// [`forget_pending_unlocked_delta`], kept separate for exactly the reason its
-/// own doc gives: two statics behind one reset function would coincidentally
-/// couple this function's own test to that one's.
-pub fn reset_mouse_delta() {
-    MOUSE_LAST.store(NO_MOUSE_POSITION, Ordering::Release);
-}
-
-/// Discard any accelerated relative-motion sample waiting for an absolute
-/// position report that is no longer coming.
-///
-/// Called at every site that also calls [`reset_mouse_delta`] — the pointer
-/// entering or leaving the canvas, and a lock being taken or released — for
-/// the same reason that function exists: a relative-motion sample that
-/// arrived just before the pointer left the canvas, or just before a lock
-/// engaged, describes movement that is about to become meaningless once the
-/// thing it was going to be attached to changes. Carrying it forward would
-/// apply somebody else's movement to whatever happens next, which is the same
-/// "distance from wherever it was before" bug `reset_mouse_delta` already
-/// exists to prevent, arriving through the other producer.
-///
-/// Kept as a second function rather than folded into `reset_mouse_delta`
-/// itself, even though every current call site wants both: that function has
-/// its own test (`the_first_move_after_the_pointer_arrives_has_no_delta`) built
-/// on the same "one test, not several, because two tests sharing global state
-/// would race" reasoning [`PENDING_UNLOCKED_DELTA`]'s own test relies on, and
-/// folding the two statics behind one call would silently make each test's
-/// `reset_mouse_delta()` call touch the other test's state too — turning two
-/// independent, deliberately single-owner tests back into the exact kind of
-/// shared-global race this file's tests already go out of their way to avoid.
-pub fn forget_pending_unlocked_delta() {
-    PENDING_UNLOCKED_DELTA.store(NO_MOUSE_POSITION, Ordering::Release);
-    PENDING_UNLOCKED_DELTA_SINCE_MS.store(0, Ordering::Release);
-}
-
-/// Split a new absolute position into itself and the movement since the last
-/// one. Separate from [`pass_mouse_move`] so the arithmetic — specifically the
-/// first-event case — is testable without a loaded engine.
-fn mouse_delta(x: f32, y: f32) -> (f32, f32) {
-    let previous = MOUSE_LAST.swap(pack_mouse_position(x, y), Ordering::AcqRel);
-    if previous == NO_MOUSE_POSITION {
-        (0.0, 0.0)
-    } else {
-        let (px, py) = unpack_mouse_position(previous);
-        (x - px, y - py)
-    }
-}
-
-/// Add one accelerated relative-motion sample to what is waiting for the next
-/// absolute position report.
-///
-/// Called from `relative_pointer_motion` for every `relative_motion` event
-/// that arrives while the pointer is *not* locked — see that function for why
-/// unlocked motion is acted on at all now. Summed rather than overwritten
-/// because a mouse reports at its own rate and `wl_pointer.motion` at the
-/// compositor's; a fast mouse or a slow compositor frame can put several
-/// relative samples between two absolute ones, and overwriting would silently
-/// drop all but the last.
-pub fn accumulate_unlocked_delta(dx: f32, dy: f32) {
-    let previous = PENDING_UNLOCKED_DELTA.load(Ordering::Acquire);
-    let (px, py) = if previous == NO_MOUSE_POSITION { (0.0, 0.0) } else { unpack_mouse_position(previous) };
-    PENDING_UNLOCKED_DELTA.store(pack_mouse_position(px + dx, py + dy), Ordering::Release);
-    // Start the staleness clock unless this sample is the trailing half of an
-    // absolute report that has already gone out. A compositor that writes
-    // `wl_pointer.motion` before `relative_motion` (KWin and Mutter do) has had
-    // that movement sent through the position-difference fallback already, so
-    // flushing its relative twin 8 ms later would send it a second time. The
-    // sample still waits for the next absolute report, as it always did. The
-    // case the flush exists for, a pointer pinned at a screen edge, produces
-    // relative samples with no motion beside them, which do start the clock.
-    let now_ms = super::looper::clock_ms().saturating_add(1);
-    let trails = relative_trails_motion(LAST_POINTER_MOTION_MS.load(Ordering::Relaxed), now_ms);
-    if PENDING_UNLOCKED_DELTA_SINCE_MS.load(Ordering::Acquire) == 0 && !trails {
-        PENDING_UNLOCKED_DELTA_SINCE_MS.store(now_ms, Ordering::Release);
-    }
-}
-
-/// When `wl_pointer.motion` last arrived, on [`super::looper::clock_ms`] plus
-/// one so that `0` means never.
-static LAST_POINTER_MOTION_MS: AtomicU64 = AtomicU64::new(0);
-
-/// Record a `wl_pointer.motion`, whatever becomes of it afterwards.
-pub fn note_pointer_motion() {
-    LAST_POINTER_MOTION_MS.store(super::looper::clock_ms().saturating_add(1), Ordering::Relaxed);
-}
-
 /// How close to a `wl_pointer.motion` a `relative_motion` has to land to count
 /// as the same physical sample. Both are written in one compositor frame and
 /// read in one dispatch, so a millisecond of clock resolution plus one of slack.
@@ -449,47 +503,8 @@ fn relative_trails_motion(motion_ms: u64, now_ms: u64) -> bool {
     motion_ms != 0 && now_ms.saturating_sub(motion_ms) <= TRAILING_WINDOW_MS
 }
 
-/// Take whatever accelerated delta has accumulated since the last absolute
-/// position report, leaving nothing behind for the one after it.
-///
-/// `None` means no `relative_motion` event has arrived since the last time
-/// this was called — either this compositor has no
-/// `zwp_relative_pointer_v1`, or (see `relative_pointer_motion`'s ordering
-/// note) the matching one has not been written to the wire yet. Either way,
-/// [`pass_mouse_move`] falls back to the arithmetic difference of absolute
-/// positions, which is what this whole path replaces only when it has
-/// something better to offer.
-fn take_pending_unlocked_delta() -> Option<(f32, f32)> {
-    let previous = PENDING_UNLOCKED_DELTA.swap(NO_MOUSE_POSITION, Ordering::AcqRel);
-    PENDING_UNLOCKED_DELTA_SINCE_MS.store(0, Ordering::Release);
-    (previous != NO_MOUSE_POSITION).then(|| unpack_mouse_position(previous))
-}
-
 fn stale_unlocked_delta_due(since_ms: u64, now_ms: u64, max_age_ms: u64) -> bool {
     since_ms != 0 && now_ms.saturating_sub(since_ms) >= max_age_ms
-}
-
-/// Flush an unlocked relative-motion delta when no `wl_pointer.motion` has
-/// drained it within `max_age_ms` (for example, when an unlocked pointer is
-/// pinned against a screen edge during camera rotation and `wl_pointer.motion`
-/// stops firing). Leaves `MOUSE_LAST` intact so the next real absolute report
-/// keeps its baseline.
-///
-/// A sample that trailed a motion is not on the clock at all; see
-/// [`accumulate_unlocked_delta`]. When such a sample is followed by more
-/// relative-only ones, it is flushed with them, which sends that one sample
-/// twice. That is one sample at the moment the pointer reaches the edge.
-pub fn flush_stale_unlocked_delta(x: f32, y: f32, max_age_ms: u64) -> bool {
-    let since_ms = PENDING_UNLOCKED_DELTA_SINCE_MS.load(Ordering::Acquire);
-    let now_ms = super::looper::clock_ms().saturating_add(1);
-    if !stale_unlocked_delta_due(since_ms, now_ms, max_age_ms) {
-        return false;
-    }
-    let Some((dx, dy)) = take_pending_unlocked_delta() else {
-        return false;
-    };
-    pass_mouse_move_delta(x, y, dx, dy);
-    true
 }
 
 /// Which delta an absolute position report should carry: the desktop's own
@@ -524,8 +539,8 @@ fn resolve_mouse_delta(pending: Option<(f32, f32)>, from_position_diff: (f32, f3
 /// later report with no matching relative sample falls back to subtracting
 /// from it.
 pub fn pass_mouse_move(x: f32, y: f32) {
-    let from_position_diff = mouse_delta(x, y);
-    let (dx, dy) = resolve_mouse_delta(take_pending_unlocked_delta(), from_position_diff);
+    let from_position_diff = MOUSE_MOTION.delta(x, y);
+    let (dx, dy) = resolve_mouse_delta(MOUSE_MOTION.take_pending(), from_position_diff);
     pass_mouse_move_delta(x, y, dx, dy);
 }
 
@@ -731,6 +746,7 @@ mod tests {
 
     #[test]
     fn the_first_move_after_the_pointer_arrives_has_no_delta() {
+        let motion = MouseMotion::new();
         // One test rather than several, because `mouse_delta` reads and writes
         // a process-wide last-position and Rust runs tests in parallel threads
         // — two tests sharing it would race and fail intermittently, which is
@@ -740,13 +756,13 @@ mod tests {
         // canvas at the far side must not report the width of the window as a
         // single movement: a delta is what turns the camera, so that would
         // snap the view round rather than merely be slightly wrong.
-        reset_mouse_delta();
-        assert_eq!(mouse_delta(100.0, 50.0), (0.0, 0.0));
-        assert_eq!(mouse_delta(103.0, 47.0), (3.0, -3.0));
-        assert_eq!(mouse_delta(103.0, 47.0), (0.0, 0.0));
-        reset_mouse_delta();
-        assert_eq!(mouse_delta(900.0, 47.0), (0.0, 0.0));
-        reset_mouse_delta();
+        motion.reset();
+        assert_eq!(motion.delta(100.0, 50.0), (0.0, 0.0));
+        assert_eq!(motion.delta(103.0, 47.0), (3.0, -3.0));
+        assert_eq!(motion.delta(103.0, 47.0), (0.0, 0.0));
+        motion.reset();
+        assert_eq!(motion.delta(900.0, 47.0), (0.0, 0.0));
+        motion.reset();
     }
 
     #[test]
@@ -760,6 +776,7 @@ mod tests {
 
     #[test]
     fn pending_unlocked_delta_sums_until_taken_and_then_is_gone() {
+        let motion = MouseMotion::new();
         // One test rather than several, for the reason given above
         // `mouse_delta`'s own test: `PENDING_UNLOCKED_DELTA` is process-wide,
         // and parallel tests sharing it would race.
@@ -769,20 +786,20 @@ mod tests {
         // is for, and summing rather than overwriting is the property this
         // checks. Taking it has to both return the sum and clear it, or the
         // next absolute position would reapply movement that was already sent.
-        forget_pending_unlocked_delta();
-        assert_eq!(take_pending_unlocked_delta(), None, "nothing accumulated yet");
-        accumulate_unlocked_delta(2.0, -1.0);
-        accumulate_unlocked_delta(1.5, 0.5);
-        assert_eq!(take_pending_unlocked_delta(), Some((3.5, -0.5)));
-        assert_eq!(take_pending_unlocked_delta(), None, "taking drains it");
+        motion.forget_pending();
+        assert_eq!(motion.take_pending(), None, "nothing accumulated yet");
+        motion.accumulate(2.0, -1.0);
+        motion.accumulate(1.5, 0.5);
+        assert_eq!(motion.take_pending(), Some((3.5, -0.5)));
+        assert_eq!(motion.take_pending(), None, "taking drains it");
         // A lock or a canvas transition invalidates whatever was waiting, the
         // same way `reset_mouse_delta` invalidates `MOUSE_LAST` — see
         // `forget_pending_unlocked_delta`'s own comment for why carrying it
         // forward would be the bug that function exists to prevent, arriving
         // through the other producer.
-        accumulate_unlocked_delta(9.0, 9.0);
-        forget_pending_unlocked_delta();
-        assert_eq!(take_pending_unlocked_delta(), None, "reset discards a pending sample");
+        motion.accumulate(9.0, 9.0);
+        motion.forget_pending();
+        assert_eq!(motion.take_pending(), None, "reset discards a pending sample");
     }
 
     /// Characterises a gap `relative_pointer_motion`'s own comment on
@@ -811,34 +828,35 @@ mod tests {
     /// if it happens.
     #[test]
     fn a_relative_sample_delivered_after_its_own_absolute_report_corrupts_the_next_one() {
-        forget_pending_unlocked_delta();
-        reset_mouse_delta();
+        let motion = MouseMotion::new();
+        motion.forget_pending();
+        motion.reset();
 
         // Sample A's absolute report: first-ever position, so the fallback is
         // (0, 0) regardless — nothing to corrupt yet, but it establishes
         // `MOUSE_LAST` for B's diff below.
-        let from_diff_a = mouse_delta(10.0, 10.0);
-        let (dx_a, dy_a) = resolve_mouse_delta(take_pending_unlocked_delta(), from_diff_a);
+        let from_diff_a = motion.delta(10.0, 10.0);
+        let (dx_a, dy_a) = resolve_mouse_delta(motion.take_pending(), from_diff_a);
         assert_eq!((dx_a, dy_a), (0.0, 0.0), "first report has nothing to diff against");
 
         // A's own relative sample, arriving late — after A's absolute report
         // already went out and was resolved above.
-        accumulate_unlocked_delta(4.0, -2.0);
+        motion.accumulate(4.0, -2.0);
 
         // Sample B's absolute report. The true movement since A was
         // (12.0, 8.0); `resolve_mouse_delta` computes that correctly as the
         // fallback, but prefers the stale accumulated value unconditionally.
-        let from_diff_b = mouse_delta(22.0, 18.0);
+        let from_diff_b = motion.delta(22.0, 18.0);
         assert_eq!(from_diff_b, (12.0, 8.0), "B's own true movement, computed correctly");
-        let (dx_b, dy_b) = resolve_mouse_delta(take_pending_unlocked_delta(), from_diff_b);
+        let (dx_b, dy_b) = resolve_mouse_delta(motion.take_pending(), from_diff_b);
         assert_eq!(
             (dx_b, dy_b),
             (4.0, -2.0),
             "B is sent A's leftover delta instead of its own — the gap this test records"
         );
 
-        forget_pending_unlocked_delta();
-        reset_mouse_delta();
+        motion.forget_pending();
+        motion.reset();
     }
 
     #[test]

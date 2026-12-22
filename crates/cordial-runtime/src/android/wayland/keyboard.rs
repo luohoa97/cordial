@@ -8,7 +8,7 @@ use std::sync::{Mutex, OnceLock};
 use super::libs::{
     close, mmap, munmap, Xkb, XKB_CONTEXT_NO_FLAGS, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_STATE_MODS_EFFECTIVE,
 };
-use super::pointer_lock::SHIFT_DURING_RIGHT_DRAG;
+use super::lock_state::LOCK;
 use super::protocol::{KeyboardListener, WlArray};
 use super::{current, WaylandWindow};
 
@@ -560,7 +560,7 @@ impl WaylandWindow {
             && matches!(evdev_key, Self::KEY_LEFTSHIFT | Self::KEY_RIGHTSHIFT)
             && self.pointer_buttons.load(Ordering::Relaxed) & super::input::BUTTON_SECONDARY != 0
         {
-            SHIFT_DURING_RIGHT_DRAG.store(true, Ordering::Release);
+            LOCK.shift_pressed();
         }
 
         // This window has no GtkApplication accelerator group: the launcher's

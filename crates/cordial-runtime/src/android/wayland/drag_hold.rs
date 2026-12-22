@@ -1,10 +1,5 @@
 //! Holding a camera drag through the release Hyprland invents when a lock activates.
 
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
-use std::sync::Mutex;
-
-use super::current;
-
 /// The camera buttons, as the bits `pointer_buttons` holds them in.
 pub(super) const CAMERA_BUTTONS: i32 = super::input::BUTTON_SECONDARY | super::input::BUTTON_TERTIARY;
 
@@ -39,7 +34,7 @@ pub(super) struct DragHold {
     /// Camera buttons the compositor released for us, still down for real.
     pub(super) held: i32,
     /// `now_ms` at which `held` last became non-zero.
-    since_ms: i64,
+    pub(super) since_ms: i64,
 }
 
 impl DragHold {
@@ -126,32 +121,6 @@ const DRAG_HOLD_SILENCE_MS: i64 = 20_000;
 /// How long a held drag waits for `locked` before it stops waiting. The refusal
 /// timeout beside it, for the same reason.
 const DRAG_HOLD_CONFIRM_MS: i64 = 1_000;
-
-static DRAG_HOLD: Mutex<DragHold> = Mutex::new(DragHold { deferred: 0, held: 0, since_ms: 0 });
-
-/// Events the frame-watching pointer, and the relative-pointer object, have
-/// delivered since the last `wl_pointer.frame`. Zero at a frame means the frame
-/// closed something the pointer was not allowed to report.
-pub(super) static EVENTS_SINCE_FRAME: AtomicU32 = AtomicU32::new(0);
-
-/// `now_ms` of the last event counted into [`EVENTS_SINCE_FRAME`].
-pub(super) static LAST_COUNTED_EVENT_MS: AtomicI64 = AtomicI64::new(0);
-
-/// Count one pointer event towards the frame it will be closed by.
-pub(super) fn count_pointer_event() {
-    EVENTS_SINCE_FRAME.fetch_add(1, Ordering::AcqRel);
-    if let Some(w) = current() {
-        LAST_COUNTED_EVENT_MS.store(w.now_ms(), Ordering::Relaxed);
-    }
-}
-
-/// Whether a second, version-5 `wl_pointer` exists to receive frames. Cordial's
-/// own pointer is version 1, which the compositor sends no frames to.
-pub(super) static FRAME_WATCH_ACTIVE: AtomicBool = AtomicBool::new(false);
-
-pub(super) fn drag_hold() -> std::sync::MutexGuard<'static, DragHold> {
-    DRAG_HOLD.lock().unwrap_or_else(|e| e.into_inner())
-}
 
 #[cfg(test)]
 mod tests {

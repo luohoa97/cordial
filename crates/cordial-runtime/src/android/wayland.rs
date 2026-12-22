@@ -215,6 +215,7 @@ use super::{canvas_size, clipboard, editor_font, input, scale_override, set_scre
 mod drag_hold;
 mod keyboard;
 mod libs;
+mod lock_state;
 mod native_window;
 mod open;
 mod placement;

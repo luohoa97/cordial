@@ -1,13 +1,9 @@
 //! The `wl_pointer` listeners and what they send the engine.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 
-use super::drag_hold::{count_pointer_event, drag_hold, EVENTS_SINCE_FRAME, FRAME_WATCH_ACTIVE, LAST_COUNTED_EVENT_MS};
-use super::pointer_lock::{
-    AWAIT_ENGINE_UNLOCK_AFTER_RIGHT_DRAG, LAST_POINTER_BUTTONS, LOCK_WANTED_BEFORE_RIGHT_DRAG, POINTER_LOCK_ACTIVE,
-    RIGHT_DRAG_LATCH_SINCE, SHIFT_DURING_RIGHT_DRAG,
-};
+use super::lock_state::LOCK;
 use super::protocol::{PointerListener, WL_POINTER_SET_CURSOR};
 use super::{current, WaylandWindow};
 
@@ -104,18 +100,11 @@ impl WaylandWindow {
     pub(super) fn reconcile_pointer_buttons(&self) {
         // A release set aside with no `leave` behind it was the player's, and a
         // hold whose lock never arrived has waited long enough.
-        let due = drag_hold().batch_end(
-            self.now_ms(),
-            POINTER_LOCK_ACTIVE.load(Ordering::Acquire),
-            LAST_COUNTED_EVENT_MS.load(Ordering::Relaxed),
-        );
+        let due = LOCK.hold().batch_end(self.now_ms(), LOCK.active(), LOCK.last_counted_event_ms());
         if due != 0 {
             self.release_buttons(due);
         }
-        let owns_pointer = pointer_event_is_the_engines(
-            POINTER_ON_CANVAS.load(Ordering::Acquire),
-            POINTER_LOCK_ACTIVE.load(Ordering::Acquire),
-        ) || drag_hold().holding();
+        let owns_pointer = LOCK.owns_pointer() || LOCK.hold().holding();
         if !owns_pointer || dialog_in_front(self) || self.host.0.focused() == Some(false) {
             self.release_held_buttons();
         }
@@ -158,7 +147,7 @@ impl WaylandWindow {
 
         if press {
             let before = self.pointer_buttons.fetch_or(android_button, Ordering::Relaxed);
-            LAST_POINTER_BUTTONS.store(before | android_button, Ordering::Relaxed);
+            LOCK.note_buttons(before | android_button);
             if before == 0 {
                 self.down_time_ms.store(now, Ordering::Relaxed);
             }
@@ -167,9 +156,9 @@ impl WaylandWindow {
                 super::input::deliver_mouse_button(handle, true, before, android_button, x, y, now, down_time);
             }
         } else {
-            drag_hold().forget(android_button);
+            LOCK.hold().forget(android_button);
             let before = self.pointer_buttons.fetch_and(!android_button, Ordering::Relaxed);
-            LAST_POINTER_BUTTONS.store(before & !android_button, Ordering::Relaxed);
+            LOCK.note_buttons(before & !android_button);
             let down_time = self.down_time_ms.load(Ordering::Relaxed);
             if handle != 0 {
                 super::input::deliver_mouse_button(handle, false, before, android_button, x, y, now, down_time);
@@ -215,29 +204,11 @@ impl WaylandWindow {
             // been contaminated by the drag itself and there is nothing left
             // to distinguish "was in first person" from "held right for a
             // second".
+            let engine_wants = || super::input::engine_wants_pointer_lock() == Some(true);
             if press {
-                let already = super::input::engine_wants_pointer_lock() == Some(true)
-                    && !AWAIT_ENGINE_UNLOCK_AFTER_RIGHT_DRAG.load(Ordering::Acquire);
-                LOCK_WANTED_BEFORE_RIGHT_DRAG.store(already, Ordering::Release);
-                SHIFT_DURING_RIGHT_DRAG.store(false, Ordering::Release);
+                LOCK.right_pressed(engine_wants());
             } else {
-                // Shift pressed mid-drag engages shift lock, which is a real
-                // lock and outlives the drag; without this the release would
-                // discard it and the camera would come unstuck a moment after
-                // the player asked for it to stick.
-                let shift_locked = SHIFT_DURING_RIGHT_DRAG.load(Ordering::Acquire)
-                    && super::input::engine_wants_pointer_lock() == Some(true);
-                let survives = LOCK_WANTED_BEFORE_RIGHT_DRAG.load(Ordering::Acquire) || shift_locked;
-                AWAIT_ENGINE_UNLOCK_AFTER_RIGHT_DRAG.store(!survives, Ordering::Release);
-                RIGHT_DRAG_LATCH_SINCE.store(if survives { 0 } else { self.now_ms() }, Ordering::Relaxed);
-                if !survives && super::input::trace_mouse() {
-                    tracing::trace!(target: "input::mouse",
-                        "pointer lock: right drag ended without a lock behind it; \
-                         disregarding the engine's request until it reads false once"
-                    );
-                }
-                LOCK_WANTED_BEFORE_RIGHT_DRAG.store(false, Ordering::Release);
-                SHIFT_DURING_RIGHT_DRAG.store(false, Ordering::Release);
+                LOCK.right_released(engine_wants, || self.now_ms());
             }
             self.sync_pointer_lock_inner(true);
         } else if android_button == super::input::BUTTON_TERTIARY {
@@ -291,18 +262,6 @@ fn axis_to_notches(axis: u32, value: f32) -> Option<(f32, f32)> {
 /// wrong amount but still in the right direction, and `CORDIAL_WHEEL_SCALE`
 /// corrects it without a rebuild.
 const WHEEL_AXIS_STEP: f32 = 10.0;
-
-/// Whether the pointer is currently over the engine's canvas rather than over
-/// the rest of the window.
-///
-/// Cordial's `wl_pointer` is a second pointer object on the seat GDK also has
-/// one on, so the compositor delivers *every* enter, motion and button to both
-/// — including the ones aimed at the header bar and the window controls. The
-/// engine used to own the whole toplevel and there was nothing else for a
-/// click to mean; now there is. Without this the engine reacts to a click on
-/// the close button, and the cursor vanishes over the titlebar because
-/// `hide_pointer` fired for it.
-pub(super) static POINTER_ON_CANVAS: AtomicBool = AtomicBool::new(false);
 
 /// Whether a pointer event delivered on Cordial's own `wl_pointer` is the
 /// engine's to receive.
@@ -404,15 +363,14 @@ unsafe extern "C" fn pointer_enter(
 ) {
     let Some(w) = current() else { return };
     let ours = std::ptr::eq(surface, w.surface);
-    POINTER_ON_CANVAS.store(ours, Ordering::Release);
+    LOCK.set_on_canvas(ours);
     if !ours {
         return;
     }
     // Arriving somewhere is not moving there. `pass_mouse_move` reports how far
     // the pointer travelled, and the distance from wherever it was when it last
     // left the canvas is not a movement the user made.
-    super::input::reset_mouse_delta();
-    super::input::forget_pending_unlocked_delta();
+    super::input::MOUSE_MOTION.reset();
     // **Hide it, and unconditionally.** Roblox draws its own cursor into the
     // canvas, so the host one is a second cursor half a frame behind it.
     //
@@ -457,11 +415,10 @@ unsafe extern "C" fn pointer_leave(_data: *mut c_void, _pointer: *mut c_void, _s
     // enter/locked/unlocked callbacks have supplied the new ownership state.
     // INFERRED as the cause of intermittent shooting loss on Hyprland; the
     // button routing is unit-tested, but this needs an in-experience repeat.
-    POINTER_ON_CANVAS.store(false, Ordering::Release);
-    super::input::reset_mouse_delta();
-    super::input::forget_pending_unlocked_delta();
+    LOCK.set_on_canvas(false);
+    super::input::MOUSE_MOTION.reset();
     if let Some(w) = current() {
-        let promoted = drag_hold().left_canvas(w.now_ms());
+        let promoted = LOCK.hold().left_canvas(w.now_ms());
         if promoted != 0 && super::input::trace_mouse() {
             tracing::trace!(target: "input::mouse",
                 "pointer lock: the canvas lost focus with the release ({promoted}); \
@@ -473,8 +430,8 @@ unsafe extern "C" fn pointer_leave(_data: *mut c_void, _pointer: *mut c_void, _s
 unsafe extern "C" fn pointer_motion(_data: *mut c_void, _pointer: *mut c_void, _time: u32, x: i32, y: i32) {
     // Before any early return: the stale-delta flush asks whether a relative
     // sample belongs to a motion, and that does not depend on where it landed.
-    super::input::note_pointer_motion();
-    if !POINTER_ON_CANVAS.load(Ordering::Acquire) {
+    super::input::MOUSE_MOTION.note_motion();
+    if !LOCK.on_canvas() {
         return;
     }
     if let Some(w) = current() {
@@ -495,16 +452,13 @@ unsafe extern "C" fn pointer_button(
 ) {
     let Some(w) = current() else { return };
     let Some(android_button) = linux_button_to_android(button) else { return };
-    let owns_pointer = pointer_event_is_the_engines(
-        POINTER_ON_CANVAS.load(Ordering::Acquire),
-        POINTER_LOCK_ACTIVE.load(Ordering::Acquire),
-    ) && !dialog_in_front(w);
+    let owns_pointer = LOCK.owns_pointer() && !dialog_in_front(w);
     // A press of a camera button already believed down means its release went
     // by unseen -- the compositor took it, and the frame that would have said so
     // did not arrive. Tell the engine now, or the press below is refused as a
     // duplicate and the drag it starts never begins.
     if state == 1 {
-        let stale = drag_hold().press(android_button);
+        let stale = LOCK.hold().press(android_button);
         if stale != 0 {
             tracing::debug!(
                 target: "wayland",
@@ -527,9 +481,8 @@ unsafe extern "C" fn pointer_button(
     // set aside until the `leave` that follows it says whose it was. See
     // [`DragHold`].
     if state == 0 {
-        let pending = !w.locked_pointer.lock().unwrap_or_else(|e| e.into_inner()).is_null()
-            && !POINTER_LOCK_ACTIVE.load(Ordering::Acquire);
-        if drag_hold().release(android_button, pending, FRAME_WATCH_ACTIVE.load(Ordering::Acquire)) {
+        let pending = !w.locked_pointer.lock().unwrap_or_else(|e| e.into_inner()).is_null() && !LOCK.active();
+        if LOCK.hold().release(android_button, pending, LOCK.frame_watch()) {
             if super::input::trace_mouse() {
                 tracing::trace!(target: "input::mouse",
                     "pointer lock: camera button released while the lock is pending; \
@@ -547,10 +500,7 @@ unsafe extern "C" fn pointer_axis(_data: *mut c_void, _pointer: *mut c_void, _ti
     // Same toplevel-lock gap as `pointer_button`: scroll while shift lock or
     // first person holds the cursor was dropped because the canvas no longer
     // has pointer focus. See `pointer_event_is_the_engines`.
-    if !pointer_event_is_the_engines(
-        POINTER_ON_CANVAS.load(Ordering::Acquire),
-        POINTER_LOCK_ACTIVE.load(Ordering::Acquire),
-    ) {
+    if !LOCK.owns_pointer() {
         return;
     }
     if let Some(w) = current() {
@@ -608,39 +558,39 @@ pub(super) static POINTER_LISTENER: PointerListener = PointerListener {
 /// Every event other than `frame` counts as "something happened", because the
 /// question asked of a frame is only whether it closed an empty batch.
 unsafe extern "C" fn watch_enter(_: *mut c_void, _: *mut c_void, _: u32, _: *mut c_void, _: i32, _: i32) {
-    count_pointer_event();
+    LOCK.count_event();
 }
 unsafe extern "C" fn watch_leave(_: *mut c_void, _: *mut c_void, _: u32, _: *mut c_void) {
-    count_pointer_event();
+    LOCK.count_event();
 }
 unsafe extern "C" fn watch_motion(_: *mut c_void, _: *mut c_void, _: u32, _: i32, _: i32) {
-    count_pointer_event();
+    LOCK.count_event();
 }
 unsafe extern "C" fn watch_button(_: *mut c_void, _: *mut c_void, _: u32, _: u32, _: u32, _: u32) {
-    count_pointer_event();
+    LOCK.count_event();
 }
 unsafe extern "C" fn watch_axis(_: *mut c_void, _: *mut c_void, _: u32, _: u32, _: i32) {
-    count_pointer_event();
+    LOCK.count_event();
 }
 unsafe extern "C" fn watch_axis_source(_: *mut c_void, _: *mut c_void, _: u32) {
-    count_pointer_event();
+    LOCK.count_event();
 }
 unsafe extern "C" fn watch_axis_stop(_: *mut c_void, _: *mut c_void, _: u32, _: u32) {
-    count_pointer_event();
+    LOCK.count_event();
 }
 unsafe extern "C" fn watch_axis_discrete(_: *mut c_void, _: *mut c_void, _: u32, _: i32) {
-    count_pointer_event();
+    LOCK.count_event();
 }
 unsafe extern "C" fn watch_axis_value120(_: *mut c_void, _: *mut c_void, _: u32, _: i32) {
-    count_pointer_event();
+    LOCK.count_event();
 }
 unsafe extern "C" fn watch_axis_relative_direction(_: *mut c_void, _: *mut c_void, _: u32, _: u32) {
-    count_pointer_event();
+    LOCK.count_event();
 }
 unsafe extern "C" fn watch_frame(_: *mut c_void, _: *mut c_void) {
-    let events = EVENTS_SINCE_FRAME.swap(0, Ordering::AcqRel);
+    let events = LOCK.take_frame_events();
     let Some(w) = current() else { return };
-    let released = drag_hold().frame(events, POINTER_LOCK_ACTIVE.load(Ordering::Acquire));
+    let released = LOCK.hold().frame(events, LOCK.active());
     if released != 0 {
         if super::input::trace_mouse() {
             tracing::trace!(target: "input::mouse",

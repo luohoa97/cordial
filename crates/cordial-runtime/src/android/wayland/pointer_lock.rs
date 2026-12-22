@@ -1,11 +1,12 @@
 //! When the pointer is locked, and taking and giving back the constraint.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
-use super::drag_hold::{drag_hold, CAMERA_BUTTONS, FRAME_WATCH_ACTIVE};
-use super::pointer::{cordial_ui_in_front, pointer_event_is_the_engines, POINTER_ON_CANVAS};
+use super::drag_hold::CAMERA_BUTTONS;
+use super::lock_state::LOCK;
+use super::pointer::cordial_ui_in_front;
 use super::protocol::{
     LockedPointerListener, LOCKED_POINTER_DESTROY, LOCKED_POINTER_INTERFACE, LOCKED_POINTER_SET_CURSOR_POSITION_HINT,
     POINTER_CONSTRAINTS_LOCK_POINTER, POINTER_CONSTRAINT_LIFETIME_PERSISTENT, WL_MARSHAL_FLAG_DESTROY,
@@ -33,83 +34,6 @@ use super::{current, WaylandWindow};
 // asked for it stops asking), and the process ending — the compositor releases
 // a constraint when the client that made it goes, so even a kill returns the
 // cursor.
-
-/// Whether the compositor has answered a lock request with `locked`.
-///
-/// Distinct from "Cordial asked for one", which is `locked_pointer` being
-/// non-null. Activation is the compositor's decision — the surface has to have
-/// pointer focus and the compositor may decline entirely — so treating the
-/// request as the fact is how a client ends up feeding a camera relative motion
-/// that is never going to arrive.
-pub(super) static POINTER_LOCK_ACTIVE: AtomicBool = AtomicBool::new(false);
-
-/// Whether the engine already wanted the pointer *before* the right button
-/// went down, and the two flags that follow from it.
-///
-/// mocktail's `src/window/window_pointer_capture_owner.cc` records that
-/// `nativeGetMainWindowIsMouseLockedCenter` starts answering true as soon as
-/// Roblox sees the right button press, whether or not the box was locked
-/// before, and works around it this way (Apache-2.0; the state machine is
-/// adapted, not the code). If that holds, then on release `dragging` goes
-/// false while `engine_wants` is still true from the drag itself,
-/// `sync_pointer_lock` reads that as first person, and the pointer stays
-/// captured after an ordinary camera drag.
-///
-/// **It did not reproduce here, and that is measured rather than assumed.**
-/// On engine 2.736.0.1408, in a joined experience in third person, holding the
-/// right button left `pointerlock` reading `engine=false` for the whole drag
-/// and after it. One build, one game, one camera state -- so this is not a
-/// refutation of mocktail's note, which may be about a different build or a
-/// game that sets `MouseBehavior` itself. It does mean the bookkeeping below
-/// is defending against something nothing here has yet seen happen.
-///
-/// It is kept rather than deleted because it costs nothing when the engine
-/// does not do this -- the latch only engages on a false-to-true crossing
-/// across a drag, which never occurred in that session -- and because it has a
-/// timeout, so the failure mode if the premise is wrong is a second of delay
-/// and a printed line, not a dead camera. Measured in the same session: a
-/// right drag *inside* first person left `awaiting_drag_unlock` false and
-/// `requested` true throughout, so it does not disturb a real lock either.
-pub(super) static LOCK_WANTED_BEFORE_RIGHT_DRAG: AtomicBool = AtomicBool::new(false);
-/// Set on a right-button release that was *only* a drag. While it is set
-/// the engine's own answer is disregarded, until it reads false once and
-/// proves the drag's true has expired.
-pub(super) static AWAIT_ENGINE_UNLOCK_AFTER_RIGHT_DRAG: AtomicBool = AtomicBool::new(false);
-/// Shift pressed during a right drag engages shift lock, which is a real
-/// lock that must survive the release the drag does not.
-pub(super) static SHIFT_DURING_RIGHT_DRAG: AtomicBool = AtomicBool::new(false);
-/// `now_ms` when `await_engine_unlock_after_right_drag` was set, or 0.
-///
-/// **The latch needs a way out, and this is it.** Disregarding the
-/// engine's answer is only sound while the answer is a leftover from the
-/// drag, and that expires as soon as Roblox processes the button-up --
-/// a frame or two. If it has not expired after a second, the premise is
-/// wrong for this case: the player entered first person *during* the drag,
-/// say by scrolling in, so the engine means it. Holding the latch then
-/// would kill the camera for good with nothing on screen to explain it,
-/// which is the same shape as the Escape latch this release just removed.
-pub(super) static RIGHT_DRAG_LATCH_SINCE: AtomicI64 = AtomicI64::new(0);
-
-/// The engine, not a right-button drag, is what holds the pointer lock -- shift
-/// lock or first person -- and so Cordial keeps the engine's pointer at the
-/// canvas centre while it is held. Set from `sync_pointer_lock`, read when the
-/// compositor confirms the lock and when it is released.
-///
-/// **Set only where the toplevel is the constrained surface.** The PR that
-/// added it showed, on Plasma, that leaving shift lock puts the cursor back at
-/// the canvas centre when the stored position is recentred while the lock is
-/// held and the hint is committed on release. That is now KWin and Hyprland up
-/// to 0.56 (see [`constrain_toplevel`]). The recentre-on-release is `INFERRED`
-/// on Hyprland, because the run that settled the lock did not single that half
-/// out. On Mutter and sway the subsurface is constrained and the flag is never
-/// set, which is where [`engine_owns_lock`] is decided and tested.
-pub(super) static ENGINE_OWNS_LOCK: AtomicBool = AtomicBool::new(false);
-
-/// Whether the lock has moved to the surface [`constrain_toplevel`] did not
-/// start with, and whether any lock has been confirmed this run. Only Hyprland
-/// sets the first; see [`WaylandWindow::lock_wants_the_other_surface`].
-static LOCK_SURFACE_SWITCHED: AtomicBool = AtomicBool::new(false);
-pub(super) static LOCK_SURFACE_PROVEN: AtomicBool = AtomicBool::new(false);
 
 /// Whether this tick's lock is the engine's to recentre. `toplevel_lock` is
 /// `constrain_toplevel()`: true on KWin and on Hyprland up to 0.56, unless
@@ -238,7 +162,7 @@ fn drag_lock_usable() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     let allowed =
         *ON.get_or_init(|| drag_lock_allowed(on_hyprland(), std::env::var("CORDIAL_DRAG_LOCK").ok().as_deref()));
-    allowed && (!on_hyprland() || FRAME_WATCH_ACTIVE.load(Ordering::Acquire))
+    allowed && (!on_hyprland() || LOCK.frame_watch())
 }
 
 /// The environment half of [`drag_lock_usable`], pure so it can be tested.
@@ -353,7 +277,7 @@ impl WaylandWindow {
     /// restoring it, and the headless harness cannot even give Cordial a
     /// pointer (`SEAT_CAPS` is read once at `open`).
     fn lock_went_dead(&self) -> bool {
-        if POINTER_LOCK_ACTIVE.load(Ordering::Acquire) || !POINTER_ON_CANVAS.load(Ordering::Acquire) {
+        if LOCK.active() || !LOCK.on_canvas() {
             return false;
         }
         self.lock_inactive_since
@@ -374,8 +298,8 @@ impl WaylandWindow {
         });
         on_hyprland()
             && !chosen
-            && !LOCK_SURFACE_PROVEN.load(Ordering::Acquire)
-            && POINTER_ON_CANVAS.load(Ordering::Acquire)
+            && !LOCK.surface_proven()
+            && LOCK.on_canvas()
             && self
                 .lock_requested_at
                 .lock()
@@ -406,8 +330,7 @@ impl WaylandWindow {
         const LOCK_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(16);
         let bypass_cache = force
             || super::input::FAKE_ENGINE_LOCK.load(Ordering::Relaxed) != 0
-            || AWAIT_ENGINE_UNLOCK_AFTER_RIGHT_DRAG.load(Ordering::Acquire)
-            || RIGHT_DRAG_LATCH_SINCE.load(Ordering::Relaxed) != 0
+            || LOCK.drag_latch_standing()
             || self.lock_requested_at.lock().unwrap_or_else(|e| e.into_inner()).is_some();
         let cached = if !bypass_cache {
             self.engine_lock_poll
@@ -432,39 +355,9 @@ impl WaylandWindow {
         // moment it sees the press, so after a drag that was only a drag its
         // answer has to read false once before it means anything again.
         if !engine_says {
-            if AWAIT_ENGINE_UNLOCK_AFTER_RIGHT_DRAG.swap(false, Ordering::AcqRel) && super::input::trace_mouse() {
-                tracing::trace!(target: "input::mouse",
-                    "pointer lock: the engine's request went false, so the \
-                     right-drag leftover has expired; honouring it again"
-                );
-            }
-            RIGHT_DRAG_LATCH_SINCE.store(0, Ordering::Relaxed);
+            LOCK.engine_let_go();
         }
-        let mut ignoring = AWAIT_ENGINE_UNLOCK_AFTER_RIGHT_DRAG.load(Ordering::Acquire);
-
-        // **A latch that never lifts has to say so and let go.** See
-        // `right_drag_latch_since`: a leftover `true` expires within a frame or
-        // two of the button coming up, so one still standing a second later is
-        // not a leftover -- it is the engine meaning it, and Cordial is now the
-        // thing holding the camera down. Reported rather than merely fixed
-        // because a silent self-correction is indistinguishable from the bug
-        // it corrects: the camera comes back late, nobody knows why, and the
-        // next person to see it has nothing to search for.
-        if ignoring {
-            let since = RIGHT_DRAG_LATCH_SINCE.load(Ordering::Relaxed);
-            if since != 0 && self.now_ms().saturating_sub(since) > 1_000 {
-                AWAIT_ENGINE_UNLOCK_AFTER_RIGHT_DRAG.store(false, Ordering::Release);
-                RIGHT_DRAG_LATCH_SINCE.store(0, Ordering::Relaxed);
-                ignoring = false;
-                tracing::info!(
-                    target: "wayland",
-                    "the engine has wanted the pointer for a second \
-                     since a right-button drag ended, which is longer than a leftover \
-                     from the drag lasts. Treating it as a real request and capturing. \
-                     If the camera stuck for that second, this is why."
-                );
-            }
-        }
+        let ignoring = LOCK.ignores_engine(|| self.now_ms());
         let engine_wants = engine_says && !ignoring;
         if self.pointer_constraints.is_null() || no_pointer_lock() {
             return;
@@ -511,10 +404,7 @@ impl WaylandWindow {
             // A drag the compositor released for us is still the engine's
             // between the canvas's `leave` and the lock's `locked`, when
             // neither of the other two says so.
-            pointer_event_is_the_engines(
-                POINTER_ON_CANVAS.load(Ordering::Acquire),
-                POINTER_LOCK_ACTIVE.load(Ordering::Acquire),
-            ) || drag_hold().holding(),
+            LOCK.owns_pointer() || LOCK.hold().holding(),
         );
         let asked = engine_wants || dragging || force_pointer_lock();
 
@@ -578,11 +468,11 @@ impl WaylandWindow {
                 Self::constrain_toplevel(),
                 engine_wants,
                 dragging,
-                LOCK_WANTED_BEFORE_RIGHT_DRAG.load(Ordering::Acquire),
-                SHIFT_DURING_RIGHT_DRAG.load(Ordering::Acquire),
+                LOCK.wanted_before_drag(),
+                LOCK.shift_in_drag(),
             );
-            ENGINE_OWNS_LOCK.store(owned, Ordering::Release);
-            if owned && POINTER_LOCK_ACTIVE.load(Ordering::Acquire) {
+            LOCK.set_engine_owns(owned);
+            if owned && LOCK.active() {
                 let (cx, cy) = self.canvas_centre();
                 self.set_pointer_position(cx, cy);
             }
@@ -591,7 +481,7 @@ impl WaylandWindow {
         let held = !self.locked_pointer.lock().unwrap_or_else(|e| e.into_inner()).is_null();
         // On Hyprland always over the canvas, so that an unanswered request means
         // the wrong surface and not a pointer that was elsewhere.
-        let lockable_here = !(Self::constrain_toplevel() || on_hyprland()) || POINTER_ON_CANVAS.load(Ordering::Acquire);
+        let lockable_here = !(Self::constrain_toplevel() || on_hyprland()) || LOCK.on_canvas();
         // A drag with another button already down is not given the lock where
         // taking it would release that button. See `chord_defeats_drag_lock`.
         // The engine's own request and the forced one still are: they are not
@@ -648,7 +538,7 @@ impl WaylandWindow {
             // surface's coordinates. The next tick asks again.
             self.release_pointer();
             let toplevel = !Self::constrain_toplevel();
-            LOCK_SURFACE_SWITCHED.fetch_xor(true, Ordering::AcqRel);
+            LOCK.switch_surface();
             self.host.0.set_canvas_in_input_region(toplevel);
             if super::input::trace_mouse() {
                 tracing::trace!(target: "input::mouse",
@@ -657,7 +547,7 @@ impl WaylandWindow {
                 );
             }
             // Back where it started: neither surface was answered.
-            if !LOCK_SURFACE_SWITCHED.load(Ordering::Acquire) {
+            if !LOCK.surface_switched() {
                 report_lock_refused();
             }
         }
@@ -711,11 +601,11 @@ impl WaylandWindow {
                 &var("XDG_CURRENT_DESKTOP"),
                 &var("XDG_SESSION_DESKTOP"),
             )
-        }) ^ LOCK_SURFACE_SWITCHED.load(Ordering::Acquire)
+        }) ^ LOCK.surface_switched()
     }
 
     fn lock_pointer(&self) {
-        POINTER_LOCK_REQUESTED.store(true, Ordering::Release);
+        LOCK.set_requested(true);
         let mut slot = self.locked_pointer.lock().unwrap_or_else(|e| e.into_inner());
         if !slot.is_null() {
             return;
@@ -809,13 +699,13 @@ impl WaylandWindow {
     /// which after a long camera drag is not where the person looking at the
     /// screen thinks it is.
     pub(super) fn release_pointer(&self) {
-        POINTER_LOCK_REQUESTED.store(false, Ordering::Release);
+        LOCK.set_requested(false);
         let mut slot = self.locked_pointer.lock().unwrap_or_else(|e| e.into_inner());
         if slot.is_null() {
             return;
         }
         let toplevel = Self::constrain_toplevel();
-        let centre = ENGINE_OWNS_LOCK.swap(false, Ordering::AcqRel) && toplevel;
+        let centre = LOCK.take_engine_owns() && toplevel;
         if centre {
             let (cx, cy) = self.canvas_centre();
             self.set_pointer_position(cx, cy);
@@ -849,7 +739,7 @@ impl WaylandWindow {
             (self.wl.flush)(self.display);
         }
         *slot = std::ptr::null_mut();
-        POINTER_LOCK_ACTIVE.store(false, Ordering::Release);
+        LOCK.deactivated();
         *self.lock_requested_at.lock().unwrap_or_else(|e| e.into_inner()) = None;
         // The cursor is about to be somewhere again, and where it went is not a
         // movement the user made with it. Nothing should be sitting in the
@@ -857,8 +747,7 @@ impl WaylandWindow {
         // locked goes to `dispatch_relative_motion`, not the accumulator -- but
         // clearing it here too costs nothing and keeps this call site the same
         // shape as the compositor-driven unlock in `locked_pointer_unlocked`.
-        super::input::reset_mouse_delta();
-        super::input::forget_pending_unlocked_delta();
+        super::input::MOUSE_MOTION.reset();
         if super::input::trace_mouse() {
             let how = if centre { " (canvas centre, committed)" } else { "" };
             tracing::trace!(target: "input::mouse", "pointer lock: released, cursor hinted to ({x}, {y}){how}");
@@ -899,46 +788,24 @@ pub(crate) fn pointer_lock_report() -> String {
         "ok requested={} confirmed={} focused={} engine={engine} \
          awaiting_drag_unlock={} shift_in_drag={} on_canvas={} buttons={} held_for_lock={} \
          frame_watch={}",
-        POINTER_LOCK_REQUESTED.load(Ordering::Acquire),
-        POINTER_LOCK_ACTIVE.load(Ordering::Acquire),
+        LOCK.requested(),
+        LOCK.active(),
         match current().and_then(|w| w.host.0.focused()) {
             Some(true) => "true",
             Some(false) => "false",
             None => "unknown",
         },
-        AWAIT_ENGINE_UNLOCK_AFTER_RIGHT_DRAG.load(Ordering::Acquire),
-        SHIFT_DURING_RIGHT_DRAG.load(Ordering::Acquire),
-        POINTER_ON_CANVAS.load(Ordering::Acquire),
-        LAST_POINTER_BUTTONS.load(Ordering::Relaxed),
+        LOCK.awaiting_engine_unlock(),
+        LOCK.shift_in_drag(),
+        LOCK.on_canvas(),
+        LOCK.buttons(),
         {
-            let h = drag_hold();
+            let h = LOCK.hold();
             h.held | h.deferred
         },
-        FRAME_WATCH_ACTIVE.load(Ordering::Acquire),
+        LOCK.frame_watch(),
     )
 }
-
-/// Whether a `zwp_locked_pointer_v1` currently exists, as opposed to whether
-/// the compositor has confirmed it.
-///
-/// **These are two states and conflating them cost a whole test run.** The
-/// object is created the moment Cordial asks; `POINTER_LOCK_ACTIVE` is set only
-/// when the compositor sends `locked`, and it may never send it -- the protocol
-/// gives it no way to refuse, so silence is the refusal. A headless nested sway
-/// is silent for every request, so a harness asserting on `POINTER_LOCK_ACTIVE`
-/// measures the compositor and reports it as a verdict on Cordial's decision,
-/// which is the broken instrument AGENTS.md opens with.
-///
-/// Everything the lock *decides* -- the Escape toggle, the right-drag latch,
-/// its timeout -- lands here. What the compositor then does with it is a
-/// separate fact and is reported separately.
-pub(super) static POINTER_LOCK_REQUESTED: AtomicBool = AtomicBool::new(false);
-
-/// The buttons the Wayland handler last saw held, mirrored out of the window so
-/// [`pointer_lock_report`] can quote them beside the lock state. A report that
-/// said "not locked" without saying whether a button was even down would leave
-/// the reader unable to tell a bug from a test that failed to press anything.
-pub(super) static LAST_POINTER_BUTTONS: AtomicI32 = AtomicI32::new(0);
 
 /// So a compositor that declines to lock says so once rather than every second.
 static LOCK_REFUSAL_REPORTED: AtomicBool = AtomicBool::new(false);

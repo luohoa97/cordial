@@ -4,9 +4,9 @@ use std::ffi::{c_char, c_void, CStr, CString};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::Mutex;
 
-use super::drag_hold::FRAME_WATCH_ACTIVE;
 use super::keyboard::KEYBOARD_LISTENER;
 use super::libs::{WlClient, WlEgl};
+use super::lock_state::LOCK;
 use super::pointer::{canvas_scale, pack_pointer_position, to_pixels, POINTER_LISTENER, WATCH_POINTER_LISTENER};
 use super::pointer_lock::{drag_lock_allowed, no_drag_lock, no_pointer_lock, on_hyprland};
 use super::protocol::{
@@ -837,7 +837,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
                 &WATCH_POINTER_LISTENER as *const PointerListener as *const c_void,
                 std::ptr::null_mut(),
             );
-            FRAME_WATCH_ACTIVE.store(true, Ordering::Release);
+            LOCK.watch_frames();
             tracing::info!(
                 target: "wayland",
                 "Hyprland takes the camera button away when the pointer lock \
