@@ -79,8 +79,8 @@ extern "C" fn on_crash(signal: c_int, info: *mut libc::siginfo_t, context: *mut 
         // SAFETY: the kernel passes both pointers, valid for the length of the
         // handler, and the exchange made this thread the only one in here.
         Ok(_) => unsafe { report(signal, &*info, &*(context as *const libc::ucontext_t), tid) },
-        // The same thread again: the abort that Rust's handler ends a stack
-        // overflow with. The report is already out.
+        // The same thread again: the handler it was passed on to crashed too.
+        // The report is already out.
         Err(reporter) if reporter == tid => {}
         // Dying now would cut the other thread's report short. It ends the
         // process when it is done, so this rarely sleeps for long.
@@ -96,6 +96,11 @@ extern "C" fn on_crash(signal: c_int, info: *mut libc::siginfo_t, context: *mut 
     // with the interrupted registers, which is what the core dump then shows.
     unsafe {
         let mut next: libc::sigaction = std::mem::zeroed();
+        // Rust's handler ends a stack overflow with an abort. Caught here, that
+        // needs a second frame on its 8 KiB signal stack, and where the
+        // processor's frames are too large for two the kernel kills the process
+        // with SIGSEGV instead.
+        libc::sigaction(libc::SIGABRT, &next, std::ptr::null_mut());
         // Rust's handler returns from a signal it does not recognise and relies
         // on the instruction faulting again. A signal somebody sent has no such
         // instruction, and would be reported here and then survived.
