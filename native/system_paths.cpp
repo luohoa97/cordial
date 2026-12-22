@@ -9,6 +9,7 @@
 // owns the symbol table, so the redirect is at the libc boundary. C++ because
 // `open` is variadic.
 
+#include <atomic>
 #include <cstdarg>
 #include <cstddef>
 #include <cstdio>
@@ -85,72 +86,118 @@ const char* remap(const char* path, char* buf, size_t n) {
     return buf;
 }
 
-#define REMAP(path)                          \
-    char _buf[PATH_MAX];                     \
-    const char* _p = remap(path, _buf, sizeof _buf); \
-    const char* real = _p ? _p : (path)
+/// The asset overlay resolver, `cordial_overlay_resolve` in `android/asset.rs`. A
+/// pointer rather than an `extern` reference because this file is also linked into
+/// targets without `cordial-runtime`.
+using OverlayResolver = int (*)(const char*, int, char*, size_t);
+std::atomic<OverlayResolver> g_overlay{nullptr};
+
+/// Whether an overlay answers `path`, written to `buf`. Keeps `errno`: the lookup
+/// may touch the filesystem, and the caller's call has not happened yet.
+bool overlaid(const char* path, bool write, char* buf, size_t n) {
+    const OverlayResolver resolve = g_overlay.load(std::memory_order_relaxed);
+    if (!resolve || !path) {
+        return false;
+    }
+    const int saved = errno;
+    const int hit = resolve(path, write, buf, n);
+    errno = saved;
+    return hit != 0;
+}
+
+/// The path a call should actually use: the `/system` stand-in, else an overlay
+/// file, else the path as given. Every wrapper but `realpath` goes through here,
+/// so that a size and the bytes cannot come from different files (ADR-021).
+const char* redirect(const char* path, bool write, char* buf, size_t n) {
+    if (const char* system = remap(path, buf, n)) {
+        return system;
+    }
+    return overlaid(path, write, buf, n) ? buf : path;
+}
+
+#define REDIRECT(path, write)  \
+    char _buf[PATH_MAX];       \
+    const char* real = redirect(path, write, _buf, sizeof _buf)
 
 int s_stat(const char* path, struct stat* out) {
-    REMAP(path);
+    REDIRECT(path, false);
     int r = ::stat(real, out);
     trace_i("stat", real, r);
     return r;
 }
 
 int s_lstat(const char* path, struct stat* out) {
-    REMAP(path);
+    REDIRECT(path, false);
     int r = ::lstat(real, out);
     trace_i("lstat", real, r);
     return r;
 }
 
 int s_access(const char* path, int mode) {
-    REMAP(path);
+    REDIRECT(path, (mode & W_OK) != 0);
     int r = ::access(real, mode);
     trace_i("access", real, r);
     return r;
 }
 
 DIR* s_opendir(const char* path) {
-    REMAP(path);
+    REDIRECT(path, false);
     DIR* d = ::opendir(real);
     trace(d ? "opendir" : "opendir!", real, d ? "ok" : "null");
     return d;
 }
 
+/// The one wrapper that never answers with the overlay's location. The engine
+/// would hold a path outside the asset folder, where a later write is no longer
+/// recognised as an asset write and lands on the plugin's file. So it answers for
+/// the original, and for a name only an overlay has, with the path as asked.
 char* s_realpath(const char* path, char* resolved) {
-    REMAP(path);
+    char system[PATH_MAX];
+    const char* remapped = remap(path, system, sizeof system);
+    const char* real = remapped ? remapped : path;
+    // glibc's `realpath(path, NULL)` `malloc`s the result for the caller to free. The
+    // engine frees with its own statically linked allocator (mimalloc), which faults on a
+    // pointer it never issued. Its `malloc` is not exported, so the only safe move is
+    // never to make the host allocation: resolve into a stack buffer for the trace and
+    // report failure, which callers of this form must handle.
+    //
+    // `vasprintf` and `getcwd(NULL, n)` get the same treatment in foreign_alloc.cpp.
+    char tmp[PATH_MAX];
+    char* out = resolved ? resolved : tmp;
+    const int saved = errno;
+    char* r = ::realpath(real, out);
+    char overlay[PATH_MAX];
+    if (!r && errno == ENOENT && !remapped && overlaid(path, false, overlay, sizeof overlay)) {
+        std::snprintf(out, PATH_MAX, "%s", path);
+        errno = saved;
+        r = out;
+    }
     if (!resolved) {
-        // glibc's `realpath(path, NULL)` `malloc`s the result for the caller to free. The
-        // engine frees with its own statically linked allocator (mimalloc), which faults on a
-        // pointer it never issued. Its `malloc` is not exported, so the only safe move is
-        // never to make the host allocation: resolve into a stack buffer for the trace and
-        // report failure, which callers of this form must handle.
-        //
-        // `vasprintf` and `getcwd(NULL, n)` get the same treatment in foreign_alloc.cpp.
-        char tmp[PATH_MAX];
-        char* r = ::realpath(real, tmp);
         trace("realpath", real, r ? r : "null (unsupported: no caller buffer)");
         errno = r ? ENOTSUP : errno;
         return nullptr;
     }
-    char* r = ::realpath(real, resolved);
     trace("realpath", real, r ? r : "null");
     return r;
 }
 
 ssize_t s_readlink(const char* path, char* buf, size_t n) {
-    REMAP(path);
+    REDIRECT(path, false);
     ssize_t r = ::readlink(real, buf, n);
     trace_i("readlink", real, (long)r);
     return r;
 }
 
 FILE* s_fopen(const char* path, const char* mode) {
-    REMAP(path);
+    REDIRECT(path, mode && std::strpbrk(mode, "wa+"));
     FILE* f = ::fopen(real, mode);
     trace("fopen", real, f ? "ok" : "null");
     return f;
+}
+
+/// Mirrors `is_write_intent` in `android/asset.rs`.
+bool is_write(int flags) {
+    return (flags & O_ACCMODE) != O_RDONLY || (flags & (O_CREAT | O_TRUNC | O_APPEND)) != 0;
 }
 
 /// `open` is variadic: the mode argument exists only for `O_CREAT`/`O_TMPFILE`.
@@ -165,7 +212,7 @@ int s_open(const char* path, int flags, ...) {
         mode = va_arg(ap, unsigned);
         va_end(ap);
     }
-    REMAP(path);
+    REDIRECT(path, is_write(flags));
     int r = ::open(real, flags, mode);
     trace_i("open", real, r);
     return r;
@@ -196,7 +243,7 @@ struct bionic_statvfs {
 };
 
 int s_statvfs(const char* path, bionic_statvfs* out) {
-    REMAP(path);
+    REDIRECT(path, false);
     struct ::statvfs host {};
     const int r = ::statvfs(real, &host);
     trace_i("statvfs", real, r);
@@ -217,7 +264,7 @@ int s_statvfs(const char* path, bionic_statvfs* out) {
     return r;
 }
 
-#undef REMAP
+#undef REDIRECT
 
 } // namespace
 
@@ -240,6 +287,11 @@ extern "C" void cordial_set_system_root(const char* root) {
     while (g_root_len > 1 && g_root[g_root_len - 1] == '/') {
         g_root[--g_root_len] = '\0';
     }
+}
+
+/// Register the asset overlay resolver.
+extern "C" void cordial_set_overlay_resolver(int (*resolve)(const char*, int, char*, size_t)) {
+    g_overlay.store(resolve, std::memory_order_relaxed);
 }
 
 /// Turn on the path log. Separate from the root so tracing works even when the
