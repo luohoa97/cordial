@@ -198,6 +198,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Here rather than in `test`: it needs no build and no submodules, the
+      # runner image already has rustfmt, and it fails in seconds.
+      - name: Is the Rust formatted?
+        run: cargo fmt --all -- --check
       - name: Unit tests for .github/scripts
         run: python3 -m unittest discover -s .github/scripts -p 'test_*.py' -v
       - name: Unit tests for tools
