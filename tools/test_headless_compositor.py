@@ -117,11 +117,28 @@ class Environment(unittest.TestCase):
 
 
 class NoFocus(unittest.TestCase):
-    def test_sway_names_the_client_it_must_not_focus(self):
-        self.assertIn('no_focus [app_id="Cordial"]', hc.sway_config(a_session(), "", True))
-        self.assertNotIn("no_focus", hc.sway_config(a_session(), "", False))
+    def start(self, *present, **kw):
+        """The backend `start` launches, with nothing really started."""
+        with (mock.patch.dict(os.environ), tempfile.TemporaryDirectory() as out,
+              mock.patch.object(hc, "_start_sway"), mock.patch.object(hc, "_start_kwin")):
+            os.environ.pop("CORDIAL_HEADLESS_COMPOSITOR", None)
+            execution = FakeExecution(*present)
+            execution.forced = True
+            session = hc.start(out_dir=out, execution=execution, **kw)
+            session.stop()
+            return session.backend.name
 
-    def test_kwin_forces_the_same_rule(self):
+    def test_it_moves_to_kwin_because_sway_focuses_a_lone_window_anyway(self):
+        self.assertEqual(self.start("sway", "kwin_wayland"), "sway")
+        self.assertEqual(self.start("sway", "kwin_wayland", no_focus=True), "kwin")
+
+    def test_sway_is_refused_rather_than_run_focused(self):
+        for backend in (None, "sway"):
+            with self.assertRaises(hc.NoCompositor) as caught:
+                self.start("sway", backend=backend, no_focus=True)
+            self.assertIn("no_focus", str(caught.exception))
+
+    def test_kwin_forces_the_rule(self):
         rule = hc.kwin_no_focus_rule("Cordial")
         self.assertIn("wmclass=Cordial\n", rule)
         self.assertIn("acceptfocus=false\nacceptfocusrule=2\n", rule)
