@@ -10,7 +10,9 @@ and, for Hyprland, [ADR-060](../adr/ADR-060-hyprland-takes-the-camera-button-whe
 
 **One thread writes all of them, and no ordering is relied on anywhere.** The
 second thread that reads some of them is the control socket's, for the
-`pointerlock` report, and it only prints them. They are atomics because a Rust
+`pointerlock` report, and it only prints them. Since 2026-12-22 that includes
+the report's `focused` and `engine`, which the pump stores for it, because GTK
+is main-thread only. They are atomics because a Rust
 `static` has to be `Sync`, not because threads coordinate through them.
 
 ## Threads
@@ -115,9 +117,6 @@ all the writing. They are what would break if a second thread ever wrote.
 
 ## Found while reading, and not fixed
 
-- **`pointer_lock_report` calls GTK and the engine from the devctl thread**
-  (`host.0.focused()` and the JNI getter). GTK is main-thread only, and the
-  `SAFETY` comment on `HostWindowCell` says it is only touched there.
 - **On KWin an unlocked cursor report carries the movement before it.** KWin sends
   `wl_pointer.motion` first and `relative_motion` second, so the relative sample is
   handed to the next report. Moving the pointer by 1, 2, 3 ... 12 gave reports
@@ -132,5 +131,3 @@ all the writing. They are what would break if a second thread ever wrote.
   in 2 of 13 runs before the state moved and 3 of 13 after. That GTK's dispatch and
   `read_display` in the same pump supply the two halves is `INFERRED`. Hyprland 0.57
   locks the canvas, sends no `leave`, and passed 6 of 6.
-- **`CORDIAL_FORCE_POINTER_LOCK` logs that Escape releases the lock.** It does not
-  any more.

@@ -159,8 +159,8 @@ fn force_pointer_lock() -> bool {
             tracing::info!(
                 target: "wayland",
                 "CORDIAL_FORCE_POINTER_LOCK=1 — the pointer will be \
-                 captured as soon as it is over the canvas, with no button held. Escape \
-                 releases it."
+                 captured as soon as it is over the canvas, with no button held. It is \
+                 released by moving focus away or ending the process."
             );
         }
         on
@@ -253,12 +253,13 @@ impl WaylandWindow {
         let engine_says = match cached {
             Some(says) => says,
             None => {
-                let says = super::input::engine_wants_pointer_lock() == Some(true);
+                let says = super::input::engine_wants_pointer_lock();
                 *self.engine_lock_poll.lock().unwrap_or_else(|e| e.into_inner()) =
                     Some((std::time::Instant::now(), says));
                 says
             }
         };
+        let engine_says = engine_says == Some(true);
         // A `true` left over from a right-button drag is not a request.
         if !engine_says {
             LOCK.engine_let_go();
@@ -526,14 +527,10 @@ impl WaylandWindow {
 /// caller can see the two disagree. `requested` is Cordial's decision and `confirmed`
 /// is the compositor's.
 pub(crate) fn pointer_lock_report() -> String {
-    let engine = match super::input::engine_wants_pointer_lock() {
-        Some(v) => {
-            if v {
-                "true"
-            } else {
-                "false"
-            }
-        }
+    // This runs on the control socket's thread, so both answers are the pump's.
+    let engine = match current().and_then(|w| (*w.engine_lock_poll.lock().unwrap_or_else(|e| e.into_inner()))?.1) {
+        Some(true) => "true",
+        Some(false) => "false",
         None => "unavailable",
     };
     format!(
@@ -542,7 +539,7 @@ pub(crate) fn pointer_lock_report() -> String {
          frame_watch={}",
         LOCK.requested(),
         LOCK.active(),
-        match current().and_then(|w| w.host.0.focused()) {
+        match current().and_then(|w| *w.focused_seen.lock().unwrap_or_else(|e| e.into_inner())) {
             Some(true) => "true",
             Some(false) => "false",
             None => "unknown",
