@@ -398,7 +398,7 @@ pub fn paste_into_engine(handle: i64) -> Result<usize, String> {
 /// all.** Since `fd0f0c6` a real `gtk::Text` owns the field whenever one has
 /// focus -- see `wayland::WaylandWindow::editor_owns_text` -- and a real
 /// Ctrl+V is delivered to *that widget's own* clipboard handling; the guard
-/// right above the `is_paste_shortcut` check in `wayland.rs` returns before
+/// right above the `is_paste_shortcut` check in `wayland/keyboard.rs` returns before
 /// `paste_into_engine` is ever reached while a box is focused, which is
 /// **always**, given a paste is only meaningful with one. So the widget is
 /// where a real paste's insert-at-caret happens, and this verb goes there too

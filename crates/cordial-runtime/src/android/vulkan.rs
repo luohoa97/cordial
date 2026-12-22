@@ -2527,7 +2527,7 @@ extern "C" fn vk_enumerate_instance_extension_properties(
 /// exactly one window — so it is not read; the real handles come from
 /// whichever backend's window singleton is live, the same pair
 /// `egl_create_window_surface` already substitutes for EGL in each backend's
-/// own module (`window.rs`/`wayland.rs`).
+/// own module (`window.rs`/`wayland/native_window.rs`).
 extern "C" fn vk_create_android_surface_khr(
     instance: *mut c_void,
     create_info: *const VkAndroidSurfaceCreateInfoKHR,

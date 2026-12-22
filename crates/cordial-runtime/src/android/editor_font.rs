@@ -293,7 +293,7 @@ pub fn default_face() -> Option<&'static Face> {
 ///
 /// Five, not six: slot 8 is `textColor`, pinned by a packed ARGB value nothing
 /// else in the class could be, and slots 0-4 are the floats. Slot 10 is on the
-/// list even though `wayland.rs` already reads it as `textInputType` for the
+/// list even though `wayland/textbox.rs` already reads it as `textInputType` for the
 /// password mask, because that reading is itself `INFERRED` from the same
 /// single login capture and this is the experiment that would disprove it.
 pub const CANDIDATE_SLOTS: [u8; 5] = [6, 7, 9, 10, 11];

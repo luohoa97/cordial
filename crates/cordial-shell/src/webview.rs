@@ -33,7 +33,7 @@
 //! moment, painted into a surface the engine was compositing over every
 //! frame — reported as "the whole window goes white/blank", which reads as
 //! this window failing to open at all rather than as a stacking order one
-//! layer up from it. `crates/cordial-runtime/src/android/wayland.rs`'s
+//! layer up from it. `crates/cordial-runtime/src/android/wayland/placement.rs`'s
 //! `WaylandWindow::webview_dialog_opened`/`webview_dialog_closed` is the fix:
 //! it lowers the engine's subsurface behind `parent_surface` for as long as a
 //! dialog from [`open`] is up. Nothing in *this* file changed for it, because

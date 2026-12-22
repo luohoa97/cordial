@@ -827,7 +827,7 @@ impl HostWindow {
         // subsurface, not to this widget: `refresh_input_region` punches the
         // canvas rectangle out of the parent's input region on purpose, so GDK
         // never sees the pointer there and never consults a widget cursor.
-        // `wayland::pointer_enter`'s `hide_pointer` is what actually hides it,
+        // `wayland::pointer::pointer_enter`'s `hide_pointer` is what actually hides it,
         // and removing that on the belief that this replaced it put the system
         // cursor straight back -- "I still see the system cursor".
         //
@@ -2627,7 +2627,7 @@ fn input_region(
     // The editor is a widget on one TextBox and the rest of the canvas is still
     // the game's, so it punches itself back in as a rectangle. A dialog is
     // modal: nothing behind it should take a click while it is up, which is
-    // also exactly what `wayland::dialog_in_front` already enforces on the
+    // also exactly what `wayland::pointer::dialog_in_front` already enforces on the
     // forwarding side. Claiming the whole surface says the same thing to the
     // compositor.
     //
