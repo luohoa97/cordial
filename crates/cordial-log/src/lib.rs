@@ -148,6 +148,14 @@ fn filter_spec(wanted: &str) -> String {
     }
 }
 
+/// The filter in force, for the line each program logs about itself first.
+static ACTIVE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// The filter in force, as `CORDIAL_LOG` would spell it. Empty before [`init`].
+pub fn active_filter() -> String {
+    ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 /// Install the subscriber, reading `CORDIAL_LOG`. Call once, before anything
 /// logs; a second call does nothing. In the launcher, call it after
 /// `session_log::install`, so colour is decided on the teed stream and no
@@ -158,10 +166,13 @@ fn filter_spec(wanted: &str) -> String {
 /// so both saying it printed every warning twice.
 pub fn init(warn_removed: bool) {
     let wanted = std::env::var("CORDIAL_LOG").ok().filter(|v| !v.trim().is_empty());
-    let (filter, bad) = match wanted.as_deref().map(|w| EnvFilter::try_new(filter_spec(w))) {
-        Some(Ok(filter)) => (filter, None),
-        Some(Err(e)) => (EnvFilter::new(DEFAULT_FILTER), Some(e)),
-        None => (EnvFilter::new(DEFAULT_FILTER), None),
+    let mut spec = wanted.as_deref().map_or_else(|| DEFAULT_FILTER.to_string(), filter_spec);
+    let (filter, bad) = match EnvFilter::try_new(&spec) {
+        Ok(filter) => (filter, None),
+        Err(e) => {
+            spec = DEFAULT_FILTER.to_string();
+            (EnvFilter::new(DEFAULT_FILTER), Some(e))
+        }
     };
     let ansi = std::io::IsTerminal::is_terminal(&std::io::stderr());
     let installed = tracing_subscriber::fmt()
@@ -174,6 +185,7 @@ pub fn init(warn_removed: bool) {
     if !installed {
         return;
     }
+    *ACTIVE.lock().unwrap_or_else(|e| e.into_inner()) = spec;
     backtrace_on_panic();
     if let Some(e) = bad {
         tracing::warn!(target: "cordial", "CORDIAL_LOG is not a valid filter ({e}); using {DEFAULT_FILTER}");

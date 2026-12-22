@@ -88,17 +88,25 @@ type Tail = Arc<Mutex<VecDeque<String>>>;
 /// Lines that are never kept, replaced by a marker rather than dropped, since a
 /// gap in a log misstates what the client printed.
 ///
-/// `[cookies]` and `[identity]` lines appear in ordinary runs, carry the
+/// `cookies` and `identity` lines appear in ordinary runs, carry the
 /// signed-in user and session paths, and are what somebody would paste unread.
 /// Redacted at capture so that what the crash page shows and copies are the
 /// same. The pass-through to the shell's own streams stays verbatim.
 fn redact(line: &str) -> Option<&'static str> {
-    for marker in ["[cookies]", "[identity]"] {
-        if line.contains(marker) {
-            return Some("    (a line about your saved session was left out)");
-        }
-    }
-    None
+    cordial_shell::log_export::is_session_line(line).then_some("    (a line about your saved session was left out)")
+}
+
+/// Which client of this launcher a line in the session file came from: two
+/// games can run at once and share the file.
+fn next_game() -> u32 {
+    static GAMES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    GAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+}
+
+/// `line` as the launcher repeats it: the stamp, `[game 1]`, the rest.
+fn labelled(line: &str, game: u32) -> String {
+    let (when, what) = line.split_once(' ').unwrap_or((line, ""));
+    format!("{when} [game {game}] {what}")
 }
 
 /// Every client this process has spawned, so that a terminating signal can end
@@ -239,13 +247,13 @@ impl Instance {
 }
 
 /// Read one of the child's pipes to EOF: pass every line through to the
-/// launcher's matching stream, and keep a redacted copy of the last
-/// [`KEPT_LINES`].
+/// launcher's matching stream, [`labelled`] with its game, and keep a redacted
+/// copy of the last [`KEPT_LINES`].
 ///
 /// **Capturing must echo**, because this project debugs by reading the client's
 /// narration on a terminal. Order between the two streams is whichever thread
 /// took the lock first; within one stream it is exact.
-fn pump(reader: impl std::io::Read + Send + 'static, tail: Tail, to_stderr: bool) {
+fn pump(reader: impl std::io::Read + Send + 'static, tail: Tail, game: u32, to_stderr: bool) {
     std::thread::spawn(move || {
         for line in BufReader::new(reader).lines() {
             let Ok(line) = line else { break };
@@ -257,9 +265,9 @@ fn pump(reader: impl std::io::Read + Send + 'static, tail: Tail, to_stderr: bool
             let line = if already_stamped(&line) { line } else { format!("{} {line}", stamp()) };
             if to_stderr {
                 let mut out = std::io::stderr().lock();
-                let _ = writeln!(out, "{line}");
+                let _ = writeln!(out, "{}", labelled(&line, game));
             } else {
-                println!("{line}");
+                println!("{}", labelled(&line, game));
             }
             let kept = redact(&line).map(str::to_string).unwrap_or(line);
             // The log export keeps the last few of these; they scroll out of
@@ -489,6 +497,7 @@ pub fn spawn(build: &Build, claim: Claim, request: LaunchRequest<'_>) -> Result<
         command.spawn().map_err(|e| format!("Could not start {}: {e}\n\n{command_line}", loader.display()))?;
     remember_client(&child, true);
 
+    let game = next_game();
     let tail: Tail = Arc::new(Mutex::new(VecDeque::with_capacity(KEPT_LINES)));
     // The same buffer the crash page reads, so the log export's "last client
     // run" is exactly what that page would have shown.
@@ -498,10 +507,10 @@ pub fn spawn(build: &Build, claim: Claim, request: LaunchRequest<'_>) -> Result<
     // whose stdout nothing drains blocks on a full pipe, which for a process
     // that narrates as much as this one would be a hang rather than a crash.
     if let Some(out) = child.stdout.take() {
-        pump(out, tail.clone(), false);
+        pump(out, tail.clone(), game, false);
     }
     if let Some(err) = child.stderr.take() {
-        pump(err, tail.clone(), true);
+        pump(err, tail.clone(), game, true);
     }
 
     // Dropped explicitly rather than left to fall off the end of the function,
@@ -756,17 +765,18 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
         command.spawn().map_err(|e| format!("Could not start {}: {e}\n\n{command_line}", runtime.display()))?;
     remember_client(&child, !detached);
 
+    let game = next_game();
     let tail: Tail = Arc::new(Mutex::new(VecDeque::with_capacity(KEPT_LINES)));
     cordial_shell::session_log::set_last_client(tail.clone(), &command_line);
     if let Some(out) = child.stdout.take() {
-        pump(out, tail.clone(), false);
+        pump(out, tail.clone(), game, false);
     }
     if let Some(err) = child.stderr.take() {
-        pump(err, tail.clone(), true);
+        pump(err, tail.clone(), game, true);
     }
     if let (true, Some(path)) = (detached, &output_log) {
         if let Ok(file) = std::fs::File::open(path) {
-            pump(FollowFile { file, pid: child.id() }, tail.clone(), false);
+            pump(FollowFile { file, pid: child.id() }, tail.clone(), game, false);
         }
     }
     drop(claim);
