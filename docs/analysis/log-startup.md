@@ -2142,3 +2142,26 @@ not blocked.
 
 Settled four ways, see §4 and `native/accessibility.cpp`. Any development or
 automation surface has to work in coordinates and pixels.
+
+## Folding visibility into focus froze clients
+
+`backend_focused` once reported a focused but not visible window (`xdg_toplevel`
+SUSPENDED or MINIMIZED) as unfocused. It was added because in 2 of 15 runs
+mutter reported `FOCUSED | SUSPENDED` for 20 s and 7 s, and the looper thread
+spun at 8.5 to 10 million `ALooper_pollOnce` calls a second, 105% of a core.
+
+Focus is reported only on a transition, so a `false` taken from a SUSPENDED that
+is never cleared cannot be taken back. A client frozen for eleven minutes showed
+this in the engine's own log (`appData/logs/*_Player_*.log`):
+
+```text
+t=13.08  nativeActivity_onSurfaceChanged: state:7
+t=13.09  APP_CMD_WINDOW_REDRAW_NEEDED
+t=17.33  APP_CMD_LOST_FOCUS
+(then six hundred seconds of nothing but flag-cache timers)
+```
+
+The timing matters: presents fall to the 1.0/s idle throttle at about 13 s, so
+the loss lands on a quiet engine and takes it to zero. A scripted loss at 3.9 s,
+while the engine was still in its 60/s startup phase, kept drawing and appeared
+to disprove this. It was reverted; visibility belongs to the pump's throttle.
