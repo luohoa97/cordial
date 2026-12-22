@@ -1,56 +1,19 @@
 //! Asking Roblox what the current build is.
 //!
-//! One GET against `clientsettingscdn.roblox.com/v2/client-version/<binaryType>`.
-//! It costs nothing and Sober doing it every launch is not the waste it looks
-//! like; the mistake would be doing it *synchronously*, where a slow or absent
-//! network delays the window rather than the answer.
+//! One GET against `clientsettingscdn.roblox.com/v2/client-version/<binaryType>`, never
+//! synchronously: a slow or absent network must delay the answer rather than the window.
 //!
-//! ## What this endpoint actually answers, measured 2026-08-02
+//! **Roblox serves no version for the Android build.** `WindowsPlayer`, `MacPlayer` and
+//! `WindowsStudio64` answer 200; `AndroidApp`, `iOSApp` and `UWPApp` answer 500; unrecognised
+//! names answer 400 `Invalid binaryType`. The 400/500 split shows `AndroidApp` is the right name
+//! and simply not covered, so do not hunt for another. The full table is in
+//! [`docs/design/updating-roblox.md`](../../../docs/design/updating-roblox.md).
 //!
-//! | binaryType | answer |
-//! |---|---|
-//! | `WindowsPlayer` | 200 `{"version":"0.732.23.7321040","clientVersionUpload":"version-145f189a6a974303","bootstrapperVersion":""}` |
-//! | `MacPlayer` | 200, same shape |
-//! | `WindowsStudio64` | 200, same shape |
-//! | `AndroidApp` | **500** `{"errors":[{"code":3,"message":"Error while fetching version information."}]}` |
-//! | `iOSApp` | 500, the same error |
-//! | `UWPApp` | 500, the same error |
-//! | `AndroidPlayer`, `AndroidStudio` | 400 `{"errors":[{"code":2,"message":"Invalid binaryType."}]}` |
-//!
-//! Two things follow, and the first one contradicts what
-//! `docs/design/updating-roblox.md` assumed when it was written.
-//!
-//! **`AndroidApp` is the right name and Roblox serves no version for it.** The
-//! 400/500 split is the discriminator: an unrecognised name is refused as a bad
-//! name, and `AndroidApp` is not refused — it is accepted and then fails to
-//! produce a version, exactly as the other two store-distributed platforms do.
-//! So this is not a name to go hunting for; it is an endpoint that does not
-//! cover the platforms Roblox ships through an app store. `AndroidApp` is also
-//! the name `client_settings` already established for the settings document on
-//! the same host, by the same 400-versus-200 experiment.
-//!
-//! **The version check for the Android build therefore fails today**, and it
-//! fails saying so. That is the required behaviour rather than a gap: ADR-015
-//! accepts that version endpoints are Roblox's to change without notice and
-//! requires a message naming what could not be reached instead of something that
-//! appears to work. A check that quietly reported "up to date" would be the
-//! stub-that-lies AGENTS.md is about — the user would be told they were current
-//! while Roblox refused their build server-side.
-//!
-//! [`changelog`](crate::changelog) is the half that does work for Android:
-//! Roblox's release notes name the engine major, and the engine major is the
-//! number the client reports about itself.
-//!
-//! **Re-measured 2026-08-20.** `AndroidApp` still answers 500 with the same
-//! body; `WindowsPlayer` now answers `0.735.0.7351131`, so the endpoint is live
-//! and this is not an outage that happened to be caught twice.
-//!
-//! What has changed is the *other* operand. [`engine`](crate::engine) reads the
-//! installed engine's version out of `libroblox.so`, so "which build is here"
-//! no longer depends on this endpoint answering — on the build in this cache it
-//! reads 2.734.0.917 against release notes for 734. This endpoint would still be
-//! the better answer if it worked, because it names what Roblox is serving
-//! rather than what is installed, and it is left wired for the day it does.
+//! So the Android check fails today and **says so**, naming the URL (ADR-015). Quietly reporting
+//! "up to date" would be a stub that lies. It is left wired for the day it works, because it would
+//! name what Roblox is serving rather than what is installed; meanwhile
+//! [`changelog`](crate::changelog) gives the newest engine major and [`engine`](crate::engine)
+//! the installed version.
 
 use crate::http;
 use crate::Unreachable;

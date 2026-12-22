@@ -1,93 +1,40 @@
 //! Fetching the build from APKPure, a mirror that is not Roblox.
 //!
-//! [ADR-025](../../../docs/adr/ADR-025-fetching-from-a-third-party-mirror.md)
-//! is the decision and it turns on one sentence:
-//! [`crate::apk_signature`] verifies that Roblox's own signing certificate
-//! signed these exact bytes, so a mirror cannot alter the file it serves
-//! without the alteration being caught. That check is not a formality bolted on
-//! afterwards -- **it is the entire reason this file is allowed to exist**, and
-//! a caller that fetches through here and skips it has not saved a step, it has
-//! removed the only thing that made the source acceptable.
+//! [ADR-025](../../../docs/adr/ADR-025-fetching-from-a-third-party-mirror.md) is the decision.
+//! [`crate::apk_signature`] verifies that Roblox's own certificate signed these exact bytes, and
+//! **that is the entire reason this file is allowed to exist**: a caller that fetches through here
+//! and skips the check has removed the only thing that made the source acceptable.
 //!
-//! What the check does not cover is worth naming, because it is what the user
-//! is actually deciding about when they choose this source. A mirror can be
-//! down. A mirror can decline to serve a version, or serve an older one while
-//! claiming it is current -- **nothing here verifies the version list**, only
-//! the archives. And a mirror sees who asked and when. Those are the terms, and
-//! they are why this is not downloaded from without being asked on a metered
-//! connection, and why Sober's copy is offered as an import
-//! ([`super::import`]) for anybody who prefers Google Play's route.
+//! What the check does not cover: a mirror can be down, can decline to serve a version or serve
+//! an older one while claiming it is current (**nothing here verifies the version list**, only the
+//! archives), and sees who asked and when. That is why it is not used unasked on a metered
+//! connection, and why importing Sober's copy ([`super::import`]) is offered too.
 //!
 //! ## The protocol has no specification, and this is a reader for it
 //!
-//! The endpoint answers with a length-delimited binary encoding that is
-//! protocol-buffer-shaped and has no published schema, no `.proto`, and no
-//! promise of stability. There is no way to parse it correctly in the sense
-//! that word usually means; what there is, is a set of byte patterns that hold
-//! on the responses this has been measured against. That makes the reader below
-//! **a maintenance surface**, and the only thing that makes a maintenance
-//! surface maintainable is a record of what it looked like when it worked.
-//!
-//! Measured on 2026-08-26 from this machine, `x-abis: x86_64`:
-//!
-//! ```text
-//! HTTP/2 200, 99 073 bytes
-//! 15 version markers, newest first
-//! newest              2.734.917, version code 2908
-//! its download        https://download.pureapk.com/b/APK/...  (a single APK)
-//! second marker       2.734.916, code 2904
-//! ```
-//!
-//! The engine already installed on that machine reads `2.734.0.917`, which is
-//! the same build from a source that shares no code with this one. That
-//! agreement is the control: a reader that mis-parsed the response would have
-//! to mis-parse it into the right answer to pass it.
-//!
-//! ## The download, measured the same day
-//!
-//! `cargo run --release -p cordial-update --example fetch_probe -- --download`:
-//!
-//! ```text
-//! candidate-0.apk   229 140 095 bytes, one monolithic APK
-//! contents          3578 entries, 1835 under assets/,
-//!                   lib/{arm64-v8a,armeabi-v7a,x86_64}/libroblox.so
-//! verified          44932ea35a17a267372d71b54d1a0cb3da0dca5113e94406ae2fe18090ba1477
-//! ```
-//!
-//! **That fingerprint is the same one the archive Sober downloaded from Google
-//! Play carries**, and the two files are not the same file: 229 MB of every
-//! ABI against 97 MB of assets plus a 53 MB x86-64 split. Two distribution
-//! routes that share nothing, one signing certificate, and this verifier saying
-//! so about both.
-//!
-//! That is the strongest statement available about whether the mirror is
-//! serving Roblox's build, and it is the measurement to repeat when anyone asks
-//! whether this source is safe. It is also, precisely, the thing ADR-025 said
-//! had to be true.
+//! The endpoint answers with a protobuf-shaped, length-delimited encoding with no published
+//! schema and no promise of stability. What this has is byte patterns that held on measured
+//! responses, so treat the reader as **a maintenance surface**. What a working response looked
+//! like is in [`docs/analysis/apk-mirrors.md`](../../../../docs/analysis/apk-mirrors.md);
+//! `cargo run --release -p cordial-update --example fetch_probe` re-measures it.
 //!
 //! ## Three field tags do all the work
 //!
-//! Naming them makes the scan below legible rather than magical.
-//!
 //! | Byte | Protobuf meaning |
 //! |---|---|
-//! | `0x2a` | field 5, length-delimited -- the version code, ASCII decimal |
-//! | `0x32` | field 6 -- the version name, ASCII |
-//! | `0x3a` | field 7 -- whatever follows the name; its tag is the ASCII colon the scan anchors on |
-//! | `0x4a` | field 9 -- a download URL |
+//! | `0x2a` | field 5, length-delimited: the version code, ASCII decimal |
+//! | `0x32` | field 6: the version name, ASCII |
+//! | `0x3a` | field 7: whatever follows the name; its tag is the ASCII colon the scan anchors on |
+//! | `0x4a` | field 9: a download URL |
 //!
-//! Lengths are single-byte varints except in the URLs, which is why every
-//! length check here is against a value under 128 and the URL length is two
-//! bytes.
+//! Lengths are single-byte varints except in the URLs, which is why every length check here is
+//! against a value under 128 and the URL length is two bytes.
 //!
 //! ## Nothing downstream trusts this about architecture
 //!
-//! The ABI filter is a hint to the service and not a fact about what arrives.
-//! The archive is opened and [`crate::apk::LIBRARY_IN_APK`] (the host's own
-//! library path -- `lib/x86_64/libroblox.so` on an x86-64 build,
-//! `lib/arm64-v8a/libroblox.so` on aarch64) is looked for directly, which is
-//! why the broad-filter retry is safe: widening it buys availability and
-//! cannot buy a wrong answer.
+//! The ABI filter is a hint to the service. The archive is opened and
+//! [`crate::apk::LIBRARY_IN_APK`] is looked for directly, which is why the broad-filter retry is
+//! safe: widening it buys availability and cannot buy a wrong answer.
 
 use super::{Archives, Available, Progress, Provider};
 use crate::url_policy;
@@ -98,33 +45,16 @@ use std::time::Duration;
 
 /// Where the version list is asked for, and which hosts may serve the bytes.
 ///
-/// **The base URL is configurable and the protocol is not**, and that split is
-/// the honest version of "an APKPure-compatible endpoint". The response is an
-/// undocumented, length-delimited binary blob with no schema and no `.proto`,
-/// read by the byte patterns below. Anything answering here has to produce that
-/// exact shape. So this is the same bargain as pointing an OpenAI client at a
-/// different base URL -- the wire format is fixed and the host is yours, be it
-/// a mirror, a caching proxy in front of APKPure, or a copy inside a company
-/// network -- and it is not a plugin interface for arbitrary services.
+/// **The base URL is configurable and the protocol is not.** Anything answering here has to
+/// produce APKPure's exact shape (a mirror, a caching proxy, a copy inside a company network).
+/// An F-Droid or Aptoide address finds no version markers, and the refusal names the expected
+/// shape so that is not read as Cordial being broken.
 ///
-/// Saying that plainly matters more than it looks. A setting called "mirror
-/// URL" invites somebody to paste an F-Droid or Aptoide address, get a reader
-/// that finds no version markers, and read the failure as Cordial being broken.
-/// The refusal names the shape for that reason.
-///
-/// ## Why this is allowed to widen the allow-list
-///
-/// [`crate::url_policy`] exists to stop the *mirror* sending Cordial somewhere
-/// of its own choosing, and it still does: every redirect is re-checked and an
-/// unlisted target is refused. What changes is who writes the list, and that is
-/// now the user -- who could replace the binary anyway, and who is the one
-/// person entitled to decide which third party they talk to.
-///
-/// **The property that actually protects them is untouched.** Whatever host
-/// serves the archive, it installs only if Roblox's own signing certificate
-/// signed those exact bytes. A hostile base URL can waste bandwidth, watch who
-/// asked, and serve nothing installable. It cannot serve a modified Roblox.
-/// That is why a mirror was acceptable at all, and it does not care which one.
+/// Letting the user widen [`crate::url_policy`]'s allow-list is deliberate: it exists to stop the
+/// *mirror* sending Cordial somewhere of its own choosing, every redirect is still re-checked, and
+/// the user writing the list could replace the binary anyway. **Whatever host serves the archive,
+/// it installs only if Roblox's signing certificate signed those bytes**, so a hostile base URL
+/// can waste bandwidth and see who asked but cannot serve a modified Roblox.
 #[derive(Debug, Clone)]
 pub struct Mirror {
     pub metadata_url: String,
@@ -132,7 +62,7 @@ pub struct Mirror {
     pub headers: Vec<(String, String)>,
 }
 
-/// The endpoint measured on 2026-08-26; see the module header for the reading.
+/// The default endpoint; `docs/analysis/apk-mirrors.md` records a working response.
 const DEFAULT_METADATA: &str = "https://api.pureapk.com/m/v3/cms/app_version?hl=en-US&package_name=com.roblox.client";
 
 /// APKPure's own names, plus the CDN it actually serves bytes from.
@@ -223,45 +153,14 @@ impl Mirror {
     }
 }
 
-/// The `x-abis` value that gets APKPure's **monolithic** bundle -- not "what
-/// Cordial can run" the way it reads, and not `crate::apk::HOST_ABI`.
+/// The `x-abis` value that gets APKPure's **monolithic** APK, which carries every ABI. It is not
+/// "what Cordial can run" and must not become [`crate::apk::HOST_ABI`]: asked for `arm64-v8a`,
+/// APKPure serves XAPK bundles that `held()`/`classify()` cannot open. So it is `"x86_64"` on every
+/// host, and [`crate::apk::LIBRARY_IN_APK`] picks the right library out of the result.
 ///
-/// **This was briefly made `apk::HOST_ABI` during the aarch64 port, and that
-/// was wrong.** The x86_64-only measurement in the module header above (and
-/// `docs/analysis/apk-mirrors.md`, "APKPure is not behind. Settled, and the
-/// narrow filter is why") recorded that asking with `x-abis: x86_64`
-/// specifically returns one 229 MB APK carrying `lib/{arm64-v8a,armeabi-v7a,
-/// x86_64}/libroblox.so` -- every ABI, in one file. That was read as "the
-/// narrow filter for the host's own ABI", which happened to be true only
-/// because the host was x86_64. Asked with `x-abis: arm64-v8a` instead
-/// (2.739.691, measured 2026-09-24), APKPure serves something else entirely:
-/// two XAPK bundles, `config.armeabi_v7a.apk` in one and `config.arm64_v8a.apk`
-/// in the other, neither a plain APK `held()` can look inside without XAPK
-/// support this module does not have. The literal string `"x86_64"` is what
-/// selects the monolithic response, not "the caller's own ABI" -- an artefact
-/// of whatever this mirror indexes its bundles by, not a fact about Android.
-///
-/// So this stays `"x86_64"` unconditionally, on every host architecture,
-/// which is also why x86_64's behaviour is unchanged by this constant existing
-/// at all. What makes the result correct for aarch64 is downstream:
-/// [`crate::apk::LIBRARY_IN_APK`] in `held()`/`classify()` looks for
-/// `lib/arm64-v8a/libroblox.so` inside whatever this filter returns, and the
-/// monolithic bundle has always carried it.
-///
-/// **The known gap, not hidden:** if APKPure ever again lists an ARM-only
-/// release with no x86_64 entry at all -- `docs/analysis/apk-mirrors.md`
-/// records that this already happened once, 2.735.1138 on 2026-08-26 -- an
-/// aarch64 host querying with `"x86_64"` will not see it as the newest
-/// version, for the same reason an x86_64 host does not chase an ARM-only
-/// release today: `newest()`'s own doc comment below explains why that
-/// asymmetry is deliberate on the x86_64 side. On aarch64 it is not deliberate,
-/// it is this constant's side effect, and it means an ARM-only Roblox release
-/// would be invisible to Cordial on ARM until a matching x86_64 build also
-/// ships. Fixing that for real needs XAPK support in `held()`/`classify()`
-/// (option (b) in the discussion that produced this comment) -- not attempted
-/// here, since it needs synthetic-XAPK tests of its own and this fix's job was
-/// to get aarch64 users the build that already exists, not every build that
-/// might.
+/// **Known gap:** on aarch64 an ARM-only release with no x86_64 entry is invisible until a
+/// matching x86_64 build ships. Fixing that needs XAPK support
+/// ([ADR-043](../../../../docs/adr/ADR-043-the-roblox-build-is-the-binarys-architecture.md)).
 const ABI_EXACT: &str = "x86_64";
 /// Every ABI, for the retry. The filtered index is not reliably complete for
 /// older versions -- APKPure sometimes omits a bundle that does contain the
@@ -616,21 +515,10 @@ impl Provider for ApkPure {
         true
     }
 
-    /// **No retry on the broad filter here, deliberately.** Asking what the
-    /// newest version is must be asked about builds Cordial can run; widening
-    /// the filter would let an ARM-only release become "the newest version",
-    /// and every step after this would then be working towards a build that
-    /// cannot start.
-    ///
-    /// That was written as a hypothetical and it is now a measurement. On
-    /// 2026-08-26 the narrow filter answered 2.734.917 while the broad one
-    /// answered 2.735.1138, which looked like the filter hiding a newer build.
-    /// Reading both of 2.735.1138's XAPK bundles -- by their ZIP central
-    /// directories over range requests, 600 kB rather than 276 MB -- shows
-    /// `config.armeabi_v7a.apk` in one and `config.arm64_v8a.apk` in the other
-    /// and **no `config.x86_64.apk` in either**. The narrow filter was right
-    /// and a retry here would have chased a build with nothing in it Cordial
-    /// can execute. `docs/analysis/apk-mirrors.md` has the entry lists.
+    /// **No retry on the broad filter here, deliberately.** Widening it would let an ARM-only
+    /// release become "the newest version" and send every later step towards a build that cannot
+    /// start. This has happened: `docs/analysis/apk-mirrors.md` has the entry lists for a release
+    /// with no x86_64 split.
     fn newest(&self, progress: &mut dyn FnMut(Progress)) -> Result<Available, Unreachable> {
         progress(Progress::Asking { provider: self.name() });
         let mirror = Mirror::configured()?;
@@ -713,7 +601,7 @@ impl Provider for ApkPure {
                 landed.push(dest);
                 // **Stop as soon as what has landed is enough.** The measured
                 // ordinary case is one monolithic archive carrying both the
-                // engine and the assets -- see the module header, 229 MB in
+                // engine and the assets -- `docs/analysis/apk-mirrors.md`, 229 MB in
                 // about thirteen seconds -- and downloading the remaining
                 // candidates after that one lands would double or quadruple
                 // that transfer to answer a question the first archive already

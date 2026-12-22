@@ -1,36 +1,20 @@
 //! Keeping more than one Roblox build, and choosing between them.
 //!
-//! There was one slot. `~/.cache/cordial/lib/<abi>` held one `libroblox.so`
-//! and a stamp naming the APK it came out of, and a new build overwrote the
-//! old one. That is fine until a Roblox build regresses, and then it is the
-//! whole problem: the engine is the one component nobody here controls, and a
-//! user whose game stopped working had no way back short of finding an APK
-//! themselves.
+//! A Roblox build can regress and nobody here controls the engine, so a user needs a way back.
+//! `$XDG_DATA_HOME/cordial/builds/<version>/` holds the extracted library, the archives it came
+//! from and what proves them (who signed them, where they came from, which bytes), and a launch
+//! resolves to an entry and nothing else
+//! ([ADR-054](../../../docs/adr/ADR-054-cordial-owns-its-roblox-builds.md),
+//! [ADR-033](../../../docs/adr/ADR-033-roblox-versions-are-a-keyed-store.md)). The old path
+//! `~/.cache/cordial/lib/<abi>` is kept as a symlink to the newest entry so that `justfile` and
+//! `--lib-dir` keep working; a launch no longer reads it.
 //!
-//! So the slot becomes a store. `$XDG_DATA_HOME/cordial/builds/<version>/` holds
-//! the extracted library, the archives it came from and what proves them (who
-//! signed them, where they came from, which bytes), and a launch resolves to an
-//! entry and to nothing else ([ADR-054](../../../docs/adr/ADR-054-cordial-owns-its-roblox-builds.md);
-//! it was `~/.cache/cordial/builds` until then). The old single-slot path
-//! `~/.cache/cordial/lib/<abi>` is kept as a symlink to the newest entry so
-//! that `justfile` and every `--lib-dir` anybody has typed keep working, but a
-//! launch no longer reads it.
-//! [ADR-033](../../../docs/adr/ADR-033-roblox-versions-are-a-keyed-store.md)
-//! records the original decision and what it deliberately leaves out.
+//! **The version is a directory name, and it comes from scanning a binary** Cordial did not write.
+//! Joined onto a path that is a directory traversal, so [`is_valid_version`] is checked at every
+//! entry point here, as a whitelist of digits and dots rather than a blacklist of `..`.
 //!
-//! **The version is a directory name, and it comes from scanning a binary.**
-//! [`crate::engine::scan`] finds it by looking for a plausible run of digits
-//! and dots in `libroblox.so`, which is a heuristic over bytes Cordial did not
-//! write. Anything derived that way and then joined onto a path is a directory
-//! traversal waiting to be reported as one, so [`is_valid_version`] is checked
-//! at every entry point here rather than trusted to a caller -- and it is a
-//! whitelist of digits and dots, not a blacklist of `..`.
-//!
-//! **Ordering is component-wise and numeric, never lexicographic.** Roblox's
-//! versions look like `2.738.0.1393`, and sorted as strings `2.99` comes after
-//! `2.738` -- so a store sorted the obvious way offers the wrong build as the
-//! newest, and prunes the right one. That is a one-line bug with a
-//! months-later symptom.
+//! **Ordering is component-wise and numeric, never lexicographic.** As strings `2.99` sorts after
+//! `2.738`, so the store would offer the wrong build as newest and prune the right one.
 
 use crate::sha256::{Hasher, Sha256Hash};
 use std::cmp::Ordering;
@@ -582,22 +566,15 @@ pub(crate) fn hash_file(path: &Path) -> io::Result<Sha256Hash> {
     Ok(hasher.finish())
 }
 
-/// Make sure `entry` has a recorded content hash, computing one only if it
-/// does not already have one.
+/// Make sure `entry` has a recorded content hash, computing one only if it does not already have
+/// one.
 ///
-/// Called by [`crate::install::file_into_store`] once an entry exists at its
-/// final name. See
-/// [ADR-037](../../../docs/adr/ADR-037-one-lock-and-a-content-hash-for-the-build-store.md).
+/// Called by [`crate::install::file_into_store`] once an entry exists at its final name
+/// ([ADR-037](../../../docs/adr/ADR-037-one-lock-and-a-content-hash-for-the-build-store.md)). The
+/// recorded `.content-sha256` is returned unhashed if it parses, so this is cheap to call wherever
+/// a build is filed.
 ///
-/// **The recorded-hash path is what makes this safe to call wherever a build is
-/// filed**, rather than hashing a 100+ MB file each time: it reads
-/// `.content-sha256` first and returns it unhashed if it parses. An entry filed
-/// before ADR-037 has none until something asks, which is a filing of the same
-/// engine again.
-///
-/// Failure is reported to the caller and is not fatal -- an entry with no
-/// recorded hash is exactly what one predating this feature looks like, and it
-/// still launches.
+/// Failure is not fatal: an entry with no recorded hash still launches.
 pub fn ensure_content_hash(entry: &Path) -> Option<Sha256Hash> {
     if let Some(existing) = content_hash(entry) {
         return Some(existing);
@@ -621,24 +598,15 @@ pub fn find_by_content_hash(root: &Path, hash: &Sha256Hash) -> Option<Entry> {
     list_in(root).into_iter().find(|e| e.content_hash.as_ref() == Some(hash))
 }
 
-/// An advisory lock over every write to the store at `root`, held for the
-/// duration of one mutation.
+/// An advisory lock over every write to the store at `root`, held for one mutation.
 ///
-/// Callers used to key or prune a build from three places, two of them taking
-/// different lock files and one taking none. Everything now reaches the store
-/// only through [`crate::install::file_into_store`], [`gc_in`],
-/// [`remove_in`] or [`relocate`], so the lock lives inside those rather than at
-/// each caller. See
-/// [ADR-037](../../../docs/adr/ADR-037-one-lock-and-a-content-hash-for-the-build-store.md).
+/// The store is only written through [`crate::install::file_into_store`], [`gc_in`],
+/// [`remove_in`] or [`relocate`], so the lock lives inside those rather than at each caller
+/// ([ADR-037](../../../docs/adr/ADR-037-one-lock-and-a-content-hash-for-the-build-store.md)).
 ///
-/// **Blocking, unlike [`crate::provider::exclusive`].** That lock guards a
-/// network fetch a user is watching progress for, so it refuses a second
-/// attempt instantly rather than queue it invisibly. This one guards a handful
-/// of local renames and, at most, one pass over a 100+ MB file with no network
-/// in it -- so a second caller waiting a fraction of a second for the first to
-/// finish is the honest behaviour, and refusing an ordinary launch's keying
-/// step because a Version-page download happened to be mid-rename would fail
-/// for a reason nobody watching it could act on.
+/// **Blocking, unlike [`crate::provider::exclusive`]**, which guards a network fetch and refuses a
+/// second attempt at once. This guards a few local renames and at most one pass over a 100+ MB
+/// file, so waiting is right and refusing would fail a launch for a reason nobody could act on.
 pub(crate) fn lock(root: &Path) -> io::Result<std::fs::File> {
     std::fs::create_dir_all(root)?;
     let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(root.join(".store.lock"))?;

@@ -18,6 +18,26 @@ useless, the obvious one is unreachable, and the two that would work are HTML.
 | **Uptodown** | 200 | 2.735 (unchecked) | HTML only | possible, scraping |
 | **F-Droid** | 404 for this package | — | JSON | not applicable; FOSS only |
 
+### What a working APKPure response looked like
+
+For `fetch_probe` and the reader in `provider/mirror.rs`, `x-abis: x86_64`,
+2026-08-26:
+
+```text
+HTTP/2 200, 99 073 bytes
+15 version markers, newest first
+newest              2.734.917, version code 2908
+its download        https://download.pureapk.com/b/APK/...  (a single APK)
+second marker       2.734.916, code 2904
+
+candidate-0.apk     229 140 095 bytes, one monolithic APK
+contents            3578 entries, 1835 under assets/,
+                    lib/{arm64-v8a,armeabi-v7a,x86_64}/libroblox.so
+```
+
+The engine installed on the same machine read `2.734.0.917`, from a source
+sharing no code with this one, which is the control on the reader.
+
 ## Aptoide is the interesting failure
 
 It is the candidate that should have won. It has a real, documented, versioned

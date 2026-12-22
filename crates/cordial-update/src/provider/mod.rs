@@ -1,76 +1,40 @@
 //! Where the Roblox build comes from, as a set of interchangeable sources.
 //!
-//! [ADR-015](../../../docs/adr/ADR-015-fetching-the-roblox-build.md) permits
-//! Cordial to download the official build to the user's own machine and never
-//! to ship one, and for a long time this crate could honour the first half only
-//! in theory: Roblox publishes no Android download, so
-//! [`crate::download::Source::official`] refuses in three plain sentences and
-//! the user was left to find an APK themselves. That is the single largest
-//! thing standing between somebody and a working client, and it is the reason
-//! the quickstart's first instruction is to install a different program.
+//! [ADR-015](../../../docs/adr/ADR-015-fetching-the-roblox-build.md) permits Cordial to download
+//! the official build to the user's own machine and never to ship one. Roblox publishes no
+//! Android download, so [ADR-025](../../../docs/adr/ADR-025-fetching-from-a-third-party-mirror.md)
+//! permits a distributor who is not Roblox, on one condition: the archive is worthless until
+//! [`crate::apk_signature`] says Roblox's certificate signed those exact bytes. A mirror can still
+//! go down, lie about what versions exist, or watch who asks, which is why the choice of source is
+//! the user's.
 //!
-//! [ADR-025](../../../docs/adr/ADR-025-fetching-from-a-third-party-mirror.md)
-//! is what changed. It permits a distributor who is not Roblox, on one
-//! condition, and the condition is the whole of it: the archive is worthless
-//! until [`crate::apk_signature`] says Roblox's own signing certificate signed
-//! those exact bytes. A mirror that alters a byte is caught; a mirror that
-//! serves something else entirely is caught; a mirror that is compromised is
-//! caught. What a mirror can still do is go down, lie about what versions
-//! exist, or watch who asks -- which is why the choice of source is the user's
-//! and why the one that needs no network is tried first.
+//! ## Two axes of extension
 //!
-//! ## Two axes of extension, and they are not the same axis
+//! **Same protocol, different host** is configuration: `CORDIAL_MIRROR_URL` points [`mirror`] at
+//! any endpoint that answers in APKPure's shape.
 //!
-//! Conflating them is easy and it produces the wrong design, so they are named
-//! separately here.
+//! **A different protocol is a new [`Provider`]**, because other mirrors enumerate versions and
+//! hand back URLs differently, some only as HTML. A new source is a new file in this directory and
+//! a line in [`all`].
 //!
-//! **Same protocol, different host** is configuration, not code:
-//! `CORDIAL_MIRROR_URL` points [`mirror`] at any endpoint that answers in
-//! APKPure's shape -- a caching proxy, a copy inside a company network, a
-//! different deployment of the same software. Nothing is compiled for it.
+//! ## What a new provider is not allowed to do
 //!
-//! **A different protocol is a new [`Provider`]**, because APKMirror, F-Droid
-//! and Aptoide do not merely live at other addresses: they enumerate versions
-//! differently, hand back download URLs differently, and in two of those cases
-//! are not machine-readable at all without scraping HTML. No base URL bridges
-//! that. A new source is a new file in this directory and a line in [`all`],
-//! and the trait exists so that it is only those two things.
+//! **A provider returns bytes. It never returns trust.** It does not verify a signature, decide
+//! what is installable, or write anywhere but the directory it was handed. [`obtain`] performs the
+//! signature check on whatever comes back, from every source.
 //!
-//! That is also why this is a trait rather than a function with a `match` in
-//! it. [`mirror`] speaks an undocumented binary protocol to a third party and
-//! validates every URL it is handed; a different protocol would share an
-//! output type with it and little else, and one function covering both would
-//! be a long `if` whose branches never meet.
-//!
-//! ## What a new provider is not allowed to do, and what enforces it
-//!
-//! **A provider returns bytes. It never returns trust.** It does not verify a
-//! signature, does not decide what is installable, and does not put anything
-//! anywhere but the directory it was handed. [`obtain`] performs the signature
-//! check on whatever comes back, from every source, without asking the source
-//! whether it thinks that is necessary.
-//!
-//! This is the property that makes adding a source cheap. A second mirror buys
-//! *availability* and nothing else -- the signature check is what makes any
-//! source acceptable at all, so another one adds no trust and removes no risk,
-//! and the bar for adding one is correspondingly low. It is also the property
-//! most easily lost by accident, by a provider that "helpfully" checks its own
-//! download and a later refactor that takes [`obtain`]'s check out as
-//! duplicated work.
-//!
-//! So it is tested against a deliberately hostile provider rather than
-//! documented and hoped for: see `a_hostile_provider_cannot_get_anything_past_the_check`.
+//! A second mirror therefore buys *availability* and nothing else. The property is easy to lose by
+//! a provider that "helpfully" checks its own download and a later refactor that removes
+//! [`obtain`]'s check as duplicated work, so it is tested against a hostile provider:
+//! `a_hostile_provider_cannot_get_anything_past_the_check`.
 //!
 //! ## There is one source, and Sober is not it
 //!
-//! [`all`] is the mirror alone. A machine that has Sober used to have its
-//! build found first, read in place, and reported as a download; that made
-//! Cordial's builds change when Sober's app did and left a first-time user
-//! with Sober never seeing the first-run screen. A build already on the
-//! disk is now an *import* ([`import`]): the user asks for it, it is verified
-//! like any download, copied into the store and forgotten.
-//! [ADR-054](../../../docs/adr/ADR-054-cordial-owns-its-roblox-builds.md)
-//! amends ADR-025's "free source first" ordering accordingly.
+//! [`all`] is the mirror alone. A build already on the disk is an *import* ([`import`]): the user
+//! asks for it, it is verified like any download, copied into the store and forgotten. Reading
+//! Sober's copy in place made Cordial's builds change when Sober's did
+//! ([ADR-054](../../../docs/adr/ADR-054-cordial-owns-its-roblox-builds.md), which amends
+//! ADR-025's "free source first").
 
 use crate::Unreachable;
 use std::path::{Path, PathBuf};
@@ -1034,32 +998,12 @@ mod tests {
         }
     }
 
-    /// **The guarantee that makes adding a provider cheap.**
+    /// **The guarantee that makes adding a provider cheap:** nothing a provider does can reach
+    /// past `obtain`'s signature check, including one this crate does not contain.
     ///
-    /// A second mirror buys availability and nothing else, because the
-    /// signature check is what makes any source acceptable. That sentence is
-    /// only true while nothing a provider does can reach past it, and this is
-    /// the test that says so about a provider this crate does not contain --
-    /// which is the only kind worth testing, since the point of the trait is
-    /// that somebody will add one.
-    ///
-    /// It is also the property most easily lost by accident: a provider that
-    /// checks its own download, and a later refactor that removes `obtain`'s
-    /// check as duplicated work.
-    ///
-    /// **Controlled, because a refusal test that cannot fail is decoration.**
-    /// With the verification taken out of `obtain_from`, this test fails and
-    /// prints what got through:
-    ///
-    /// ```text
-    /// Obtained { version: Available { name: "9999.9.9", .. }, provider: "hostile", .. }
-    /// ```
-    ///
-    /// Note what does *not* discriminate: weakening `verify_signed_by` to a
-    /// bare `verify` leaves this passing, because an archive with no signing
-    /// block is refused either way. The pin is guarded by
-    /// `apk_signature::pin_tests` instead. Two checks, two tests, and neither
-    /// stands in for the other.
+    /// Controlled: with the verification taken out of `obtain_from`, this test fails. Weakening
+    /// `verify_signed_by` to a bare `verify` does not fail it, because an archive with no signing
+    /// block is refused either way; the pin is guarded by `apk_signature::pin_tests` instead.
     #[test]
     fn a_hostile_provider_cannot_get_anything_past_the_check() {
         let dir = std::env::temp_dir().join("cordial-hostile-provider");
