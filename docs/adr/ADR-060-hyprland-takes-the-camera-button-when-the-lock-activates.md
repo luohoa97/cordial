@@ -78,6 +78,8 @@ Keep the lock, and find the release.
    set aside.** If the canvas's `leave` follows it in the same batch it was
    Hyprland's: the button stays down as far as the engine knows. If no `leave`
    follows, it was the player's and goes to the engine when the batch ends.
+   (Narrowed: a frame before the `leave` also makes it the player's. See the
+   update of 2026-12-22.)
 3. **Once the lock is confirmed, a frame with nothing in front of it ends the
    drag.** "Nothing" counts the watching pointer's own events and the
    relative-pointer events, which is what camera motion under a lock is.
@@ -169,3 +171,32 @@ were not tried.
 Rejected: asking Hyprland for its version over its IPC socket (#237). The Flatpak
 cannot see that socket, so the fallback is needed anyway and is enough alone.
 Moving every Hyprland to the canvas (#166) breaks 0.56 without a setting.
+
+## Update, 2026-12-22: a quick click's release was taken for Hyprland's
+
+On 0.56.2 a quick right click was sometimes left held until the next click. The
+player's release can arrive while the lock is pending, and the `leave` the lock
+causes can be in the same batch, so rule 2 above held a button that was up.
+
+The two releases differ on the wire. From a failing run, both pointers logged,
+`v1` being Cordial's and `v5` the frame watcher:
+
+| Player's release, quick click | Hyprland's release, held drag |
+|---|---|
+| `v1 button` released | `v1 button` released |
+| `v5 button` | `v1 leave` |
+| **`v5 frame`** | `v5 button` |
+| `v1 leave` | `v5 leave`, `v5 enter` |
+| `v5 leave`, `v5 enter`, `v5 frame` | `v5 frame` |
+
+Hyprland releases inside `sendLeave`, so no frame can come between its release
+and the `leave`. A frame that arrives while a release is set aside therefore
+delivers it. No timer is involved.
+
+The release's timestamp also differed (Hyprland stamps its own with the current
+time) but is not used: a real mouse is stamped from the same clock.
+
+Measured with the quick-click case of `tools/hyprland-drag-e2e.py`, five clicks
+a run, the two builds alternating: COUNTS. One virtual pointer in a nested
+Hyprland; a real mouse is `INFERRED`, as above.
+

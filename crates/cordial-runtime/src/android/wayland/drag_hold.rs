@@ -14,15 +14,17 @@ pub(super) const CAMERA_BUTTONS: i32 = super::input::BUTTON_SECONDARY | super::i
 /// it.
 ///
 /// So a camera-button release that arrives while the lock is pending is set aside. If
-/// the canvas's `leave` follows in the same batch, it was Hyprland's and the drag
-/// carries on as held. If not, it was the player's and the batch's end delivers it.
+/// the canvas's `leave` comes next, it was Hyprland's and the drag carries on as held.
+/// If a `wl_pointer.frame` or the batch's end comes first, it was the player's and is
+/// delivered. The frame matters: a quick click's real release and the lock's `leave` can
+/// share a batch, and only the real one is closed by a frame before the `leave`.
 /// Once held, an empty frame after `locked` is the physical release.
 ///
 /// Pure bookkeeping, so every transition can be tested without a compositor.
 #[derive(Default, Debug, PartialEq, Eq)]
 pub(super) struct DragHold {
     /// Camera buttons whose release arrived with the lock pending and is waiting
-    /// to learn whether a `leave` follows.
+    /// to learn whether a `leave` or a frame comes next.
     pub(super) deferred: i32,
     /// Camera buttons the compositor released for us, still down for real.
     pub(super) held: i32,
@@ -71,13 +73,18 @@ impl DragHold {
     }
 
     /// A `wl_pointer.frame` arrived having carried `events` events. Returns the
-    /// buttons to release: all of them, because every held button came up in
-    /// something the pointer could not report, and only one is needed to say so.
+    /// buttons to release.
+    ///
+    /// Anything still set aside was the player's: Hyprland sends its own release and
+    /// the `leave` with no frame between them. An empty frame under a confirmed lock
+    /// releases every held button, because each came up in something the pointer
+    /// could not report, and only one frame is needed to say so.
     pub(super) fn frame(&mut self, events: u32, lock_active: bool) -> i32 {
+        let mut out = std::mem::take(&mut self.deferred);
         if events == 0 && lock_active {
-            return std::mem::take(&mut self.held);
+            out |= std::mem::take(&mut self.held);
         }
-        0
+        out
     }
 
     /// A press of a button already believed held. The player cannot press what
@@ -149,6 +156,18 @@ mod tests {
         let mut hold = DragHold::default();
         assert!(hold.release(RIGHT, true, true));
         assert_eq!(hold.batch_end(5, false, 0), RIGHT);
+        assert!(!hold.holding());
+    }
+
+    /// A click quicker than the lock, as Hyprland 0.56.2 sent it: the player's release,
+    /// its frame, and then the `leave` the activation causes, all in one batch.
+    #[test]
+    fn a_release_a_frame_closes_before_the_leave_is_the_players() {
+        let mut hold = DragHold::default();
+        assert!(hold.release(RIGHT, true, true));
+        assert_eq!(hold.frame(1, false), RIGHT, "a frame came before any `leave`");
+        assert_eq!(hold.left_canvas(0), 0);
+        assert_eq!(hold.batch_end(1, false, 0), 0);
         assert!(!hold.holding());
     }
 
