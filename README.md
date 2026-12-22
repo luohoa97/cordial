@@ -183,7 +183,7 @@ Ubuntu 24.04 and newer
 chmod +x Cordial-*.AppImage && ./Cordial-*.AppImage   # -x86_64 or -aarch64
 ```
 
-**Packages** on the releases page, each with a cosign signature:
+**Packages** on the releases page, covered by a signed `SHA256SUMS`:
 
 ```bash
 sudo apt install ./cordial_*_amd64.deb      # or _arm64.deb

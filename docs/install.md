@@ -306,21 +306,27 @@ Files on a release page and the package repositories are verified differently.
 <details>
 <summary>Release-page files (cosign)</summary>
 
-Every `.deb`, `.rpm`, `.AppImage` and Arch package on a release page has a
-`.cosign.bundle` beside it. The signature is keyless: there is no Cordial signing
-key to trust or lose. It proves the file came out of this repository's own
-release workflow at that tag. Install
-[cosign](https://docs.sigstore.dev/cosign/system_config/installation/), then:
+Every release page has a `SHA256SUMS` listing its packages, and a
+`SHA256SUMS.cosign.bundle` signing that list. The signature is keyless: there is
+no Cordial signing key to trust or lose. It proves the list came out of this
+repository's own release workflow at that tag. Install
+[cosign](https://docs.sigstore.dev/cosign/system_config/installation/), put both
+files beside your download, then:
 
 ```bash
 cosign verify-blob \
-  --bundle cordial_0.11.0-1_amd64.deb.cosign.bundle \
-  --certificate-identity-regexp '^https://github\.com/luohoa97/cordial/\.github/workflows/release\.yml@refs/tags/v' \
+  --bundle SHA256SUMS.cosign.bundle \
+  --certificate-identity-regexp '^https://github\.com/luohoa97/cordial/\.github/workflows/attach-to-release\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  cordial_0.11.0-1_amd64.deb
+  SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-`Verified OK` is the whole answer. **Do not drop the two `--certificate-*`
+You want `Verified OK` from the first command and `OK` beside your file from the
+second. Older releases have a `.cosign.bundle` beside each file instead: give the
+first command that bundle and that file, and skip the second.
+
+**Do not drop the two `--certificate-*`
 flags.** Without them cosign confirms that somebody signed the file, which is not
 the question you are asking. Every signature is recorded in Sigstore's public
 transparency log.
