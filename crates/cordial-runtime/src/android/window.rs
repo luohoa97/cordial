@@ -2096,16 +2096,10 @@ extern "C" fn egl_create_window_surface(
     attribs: *mut c_void,
 ) -> *mut c_void {
     crate::android::glcount::CREATE_WINDOW_SURFACE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    extern "C" {
-        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
-    }
-    let name = CString::new("eglCreateWindowSurface").unwrap_or_default();
-    // SAFETY: RTLD_DEFAULT; libEGL is in the global scope by the time the engine
-    // reaches this call.
-    let f = unsafe { dlsym(std::ptr::null_mut(), name.as_ptr()) };
-    if f.is_null() {
+    // libEGL is in the global scope by the time the engine reaches this call.
+    let Some(f) = crate::bionic::host_symbol(c"eglCreateWindowSurface") else {
         return std::ptr::null_mut();
-    }
+    };
     type Fn_ = extern "C" fn(*mut c_void, *mut c_void, c_ulong, *mut c_void) -> *mut c_void;
     // SAFETY: resolved from the host for exactly this name.
     let f: Fn_ = unsafe { std::mem::transmute(f) };
@@ -2149,16 +2143,10 @@ extern "C" fn egl_create_window_surface(
 /// framerate — it removes an extra, broken 1-Hz throttle underneath that
 /// pacing, on top of it.
 extern "C" fn egl_swap_interval(dpy: *mut c_void, _interval: c_int) -> u32 {
-    extern "C" {
-        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
-    }
-    let name = CString::new("eglSwapInterval").unwrap_or_default();
-    // SAFETY: RTLD_DEFAULT; libEGL is in the global scope by the time the
-    // engine reaches this call.
-    let f = unsafe { dlsym(std::ptr::null_mut(), name.as_ptr()) };
-    if f.is_null() {
+    // libEGL is in the global scope by the time the engine reaches this call.
+    let Some(f) = crate::bionic::host_symbol(c"eglSwapInterval") else {
         return 0;
-    }
+    };
     type Fn_ = extern "C" fn(*mut c_void, c_int) -> u32;
     // SAFETY: resolved from the host for exactly this name.
     let f: Fn_ = unsafe { std::mem::transmute(f) };
