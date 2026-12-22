@@ -14,6 +14,7 @@ mod args;
 mod bootstrap;
 mod disk;
 mod display;
+mod early;
 #[cfg(all(feature = "vr", target_arch = "x86_64"))]
 mod guest;
 mod host;
@@ -22,288 +23,39 @@ mod local_storage;
 mod natives;
 mod web_window;
 
+use std::convert::Infallible;
 use std::process::ExitCode;
 use std::time::Instant;
 
 use cordial_linker_sys as linker;
 use cordial_runtime::{stubs, symtab};
 
-use args::{parse, USAGE};
 use bootstrap::{call_globals, run_bootstrap, wait_for_settings_delivery, BootstrapPlan, BOOTSTRAP, BOOTSTRAP_RAN};
 use disk::{report_disk, DiskMoment};
 use display::{requested_resolution, wire_battery_reporting, wire_refresh_rate};
 #[cfg(all(feature = "vr", target_arch = "x86_64"))]
 use guest::guest_arm64_link;
-use host::{asset_folder, claim_profile, engine_version, enter_run_dir, hold_build};
+use host::{asset_folder, engine_version};
 use late_post::{post_async, switch_on};
 use natives::{local_storage_set_platform_impl, report_native, update_screen_orientation};
 use web_window::install_webview_presenter;
 
 fn main() -> ExitCode {
-    // First, so nothing logs before the filter exists (ADR-075). The
-    // engine's own `liblog` output goes through it too.
-    cordial_shell::logging::init(true);
-    // Before anything can create the engine's log: the post gate reads only a
-    // log that was not modified before this (ADR-065).
-    cordial_runtime::post_gate::note_start();
-    // Single-threaded here: enable RADV GPU ETC2 decoding before `--vulkan-probe`
-    // or any worker threads spawn, unless a user/control env var opted out.
-    if cordial_shell::vulkan_probe::radv_gpu_etc2_wanted() {
-        std::env::set_var("vk_require_etc2", "true");
+    match run() {
+        Ok(never) => match never {},
+        Err(code) => code,
     }
-    // What `cordial_shell::gtk_renderer` runs in a child of this binary to ask
-    // Vulkan for its devices without loading a driver into the client. First,
-    // before the profile is claimed or anything else is read: the child must
-    // not be refused the profile its parent holds, and it has no business
-    // anywhere near one.
-    if std::env::args_os().nth(1).is_some_and(|a| a == "--vulkan-probe") {
-        return ExitCode::from(cordial_shell::vulkan_probe::run_probe_mode());
-    }
-    // After the probe, whose driver crash is its parent's to report.
-    cordial_runtime::crash_handler::install();
+}
 
-    // Before the engine has a thread; see the function's own doc.
-    cordial_shell::host_window::adopt_user_locale_for_gtk();
-
-    // **Before `parse()`, and that is not stylistic.** `--profile` latches the
-    // active profile directory as a side effect of being parsed, and the whole
-    // point of `--headless` is that the compositor must already be this
-    // process's parent before anything touches a display or a profile. Handing
-    // over here means the child does all of it once, properly, inside the
-    // nested compositor.
-    if !cordial_runtime::headless::is_child()
-        && cordial_runtime::headless::nested_argv(&std::env::args_os().collect::<Vec<_>>()).is_some()
-    {
-        match cordial_runtime::headless::exec_nested() {
-            Ok(never) => match never {},
-            Err(msg) => {
-                tracing::error!(target: "cordial", "{msg}");
-                return ExitCode::from(2);
-            }
-        }
-    }
-
-    let mut opt = match parse() {
-        Ok(o) => o,
-        Err(msg) => {
-            if !msg.is_empty() {
-                eprintln!("error: {msg}\n");
-            }
-            eprint!("{USAGE}");
-            // Printed here rather than folded into `USAGE`, which is a `const`
-            // and cannot call anything. The string itself is compiled into this
-            // binary either way -- that is the point of it, so `strings` can
-            // answer what a stray `cordial-run` is and what licence it carries.
-            eprintln!("{}", cordial_shell::version::NOTICE);
-            return ExitCode::from(2);
-        }
-    };
-
-    // Before anything reads or writes the profile at all, and before the
-    // network gate below, which reads a setting out of it.
-    //
-    // Held in a binding for the rest of `main`: the lock belongs to the open
-    // file description, so this value *is* the claim, and dropping it early
-    // would release the profile with the engine still running against it. The
-    // process exiting — cleanly, by panic, or by SIGKILL — closes the
-    // descriptor and releases it, which is the property a lock file holding a
-    // PID would not have.
-    let _claim = match claim_profile(&opt) {
-        Ok(claim) => claim,
-        Err(refusal) => {
-            tracing::error!(target: "cordial", "{refusal}");
-            return ExitCode::from(3);
-        }
-    };
-
-    // The build this client runs is in use from here to the process's end. Bound
-    // to a name for the same reason `_claim` is: the lock is the open file.
-    let _in_use = match hold_build(&opt.lib_dir) {
-        Ok(held) => held,
-        Err(why) => {
-            tracing::error!(target: "cordial", "{why}");
-            return ExitCode::from(4);
-        }
-    };
-
-    // Before anything this profile might do reaches a network, including the
-    // client-settings fetch further down -- which is a real HTTP request over
-    // `ureq`, made by Cordial itself, and would otherwise go out whatever
-    // route this instance happens to have. `--profile` (or its absence) has
-    // just been resolved by `parse()`, above, so `profile::active()` is
-    // settled and this is the earliest point this can be checked.
-    //
-    // This duplicates the same call `cordial-shell`'s `launch.rs` makes
-    // before it ever spawns this process -- deliberately, not by accident.
-    // AGENTS.md documents running `cordial-run` directly, without the shell,
-    // as a fully supported path (`cargo run --release --bin cordial-run --
-    // ...`), and a gate that only lived in the shell would be a `vpn-required`
-    // profile that silently stopped meaning anything the moment somebody
-    // started the client the other documented way. See
-    // `cordial_shell::network`'s own doc for what this does and does not
-    // guarantee.
-    if let Err(refusal) = cordial_shell::network::ensure_launchable(&cordial_runtime::profile::active()) {
-        tracing::error!(target: "cordial", "{refusal}");
-        return ExitCode::FAILURE;
-    }
-
-    // Which backend, and who asked for it, before the engine has had a chance to
-    // `dlopen` anything. Said out loud on every run: the questions it answers are
-    // "why is this slow" and "why does this look different from yesterday", and
-    // those get asked from a support thread rather than from a terminal somebody
-    // is willing to re-run with a trace variable set.
-    cordial_runtime::graphics::report();
-
-    // Start asking Vulkan what it can drive, so that GTK's renderer can be
-    // chosen before the window exists. Concurrent with the load below, and
-    // collected in `wayland::open`; see `cordial_shell::gtk_renderer`.
-    cordial_shell::gtk_renderer::begin();
-
-    // Before anything can resolve a path: Android's `/system`, served from a
-    // directory Cordial builds out of the host's fonts. Roblox asks for
-    // `/system/fonts/NotoSansCJK-Regular.ttc` during app startup and turns the
-    // miss into an empty path and an unhandled exception.
-    cordial_runtime::android::system::install();
-
-    if let Some(apk) = &opt.apk {
-        match cordial_runtime::android::asset::set_apk(std::path::Path::new(apk)) {
-            Ok(()) => tracing::info!(target: "assets", "APK {apk}"),
-            Err(e) => {
-                tracing::error!(target: "assets", "bad --apk: {e}");
-                return ExitCode::FAILURE;
-            }
-        }
-    }
-
-    // After the APK is registered (so the CA bundle can be extracted) and before
-    // anything asks the engine to resolve a path.
-    if opt.apk.is_some() {
-        let _ = asset_folder(&opt.apk);
-        // Before the engine reads a single asset, and therefore long before
-        // `plugin_host::start_all` further down: an overlay registered after
-        // the engine has already loaded a texture cannot change it, because
-        // the bytes are cached and the engine holds a pointer into them
-        // (ADR-010's caching note). A data-only plugin has no process to
-        // register anything of its own, so this is the only point at which a
-        // texture pack can take effect at all.
-        let n = cordial_runtime::plugin_host::register_static_overlays();
-        if n > 0 {
-            tracing::info!(target: "assets", "{n} plugin asset overlay(s) registered");
-        }
-        if cordial_runtime::android::asset::start_watcher() {
-            tracing::info!(target: "assets", "watching for changes (CORDIAL_OVERLAY_WATCH)");
-        }
-    }
-    // Held the profile's lock since `claim_profile` above, and nothing has
-    // opened engine storage yet: the one moment a move of it is safe.
-    if cordial_runtime::profile::build() == cordial_runtime::profile::Build::Quest {
-        match cordial_shell::profile::migrate_quest_storage(&cordial_runtime::profile::active()) {
-            Ok(true) => {
-                tracing::info!(target: "profile", "moved this profile's earlier Quest storage into quest/ (ADR-053)")
-            }
-            Ok(false) => {}
-            Err(e) => {
-                tracing::warn!(target: "profile", "could not move earlier Quest storage into quest/ ({e}); starting fresh beside it")
-            }
-        }
-    }
-    enter_run_dir(&mut opt);
-
-    // Answers "which of my mod's files can never apply" without starting the
-    // engine, which is the point: the check is against the APK's own entry
-    // list, so it needs an archive and an overlay stack and nothing else. The
-    // weaker signal -- a file that exists in the build but was never asked for
-    // -- deliberately is not offered here, because it can only be honest after
-    // a session that actually played something (ADR-021).
-    if opt.check_overlays {
-        // Already registered above, with the APK, so this only reads.
-        let index = cordial_runtime::android::asset::index();
-        println!("overlay: {} file(s) across every registered layer", index.len());
-        // Named rather than guessed: if the scan cannot find a version, the
-        // report says which archive it checked against instead of inventing
-        // one. "no longer matches anything in client <something wrong>" is a
-        // worse answer than naming the file.
-        let label = cordial_runtime::android::asset::client_version()
-            .unwrap_or_else(|| opt.apk.clone().unwrap_or_else(|| "this build".into()));
-        match cordial_runtime::android::asset::apk_asset_names() {
-            Ok(apk) => {
-                let lines = cordial_runtime::android::asset::stale_report(&apk, &label);
-                if lines.is_empty() {
-                    println!("overlay: every overlay file matches something in this build");
-                }
-                for line in lines {
-                    println!("overlay: {line}");
-                }
-                for orphan in cordial_runtime::android::asset::stale(&apk) {
-                    println!("    stale  {} ({})", orphan.name, orphan.source.describe());
-                }
-            }
-            Err(e) => {
-                eprintln!("overlay: cannot read the APK's asset list ({e})");
-                return ExitCode::FAILURE;
-            }
-        }
-        for line in cordial_runtime::android::asset::shadow_report() {
-            println!("overlay: {line}");
-        }
-        return ExitCode::SUCCESS;
-    }
-
-    if let Some(name) = &opt.read_asset {
-        match cordial_runtime::android::asset::probe(name) {
-            Ok(len) => println!("asset {name}: {len} bytes"),
-            Err(e) => {
-                eprintln!("asset {name}: {e}");
-                return ExitCode::FAILURE;
-            }
-        }
-    }
-
-    cordial_runtime::android::set_trace(std::env::var_os("CORDIAL_ANDROID_TRACE").is_some());
-
-    // Who is signed in, before anything can ask.
-    //
-    // This is deliberately the earliest thing after the profile is settled, and
-    // it can be: unlike the cookie restore below, it calls into no engine
-    // symbol at all. `NativeUserJavaInterface` and `StartAppParams` live in
-    // Cordial's own framework layer, so there is nothing to be too early for —
-    // whereas being *late* is a real failure with two shapes, because
-    // `StartAppParams` copies four of these fields once inside
-    // `nativeAppBridgeV2StartAppWithParams` and the engine can query the other
-    // mirror at any moment before that.
-    //
-    // The cookie alone was never enough: with a real session restored and the
-    // engine confirmed holding it, `PlatformAccountRouter` still routed to
-    // Landing, because it asks these mirrors and they said user 0. See
-    // `cordial_runtime::identity` and docs/design/sign-in.md §9.
-    cordial_runtime::identity::listen();
-    let signed_in_at_start = cordial_runtime::identity::restore();
-
-    // Started this early, before `JNI_OnLoad`, so the AT-SPI bus connection
-    // (a D-Bus round trip) has as much time as possible to finish before the
-    // engine's first `AccessibilityManager.isEnabled()` check — the whole
-    // point of `native/accessibility.cpp` reading a plain atomic there rather
-    // than blocking on D-Bus is wasted if this is started too late for the
-    // atomic to have flipped by the time it matters. Not a hard ordering
-    // guarantee (the bridge thread and the engine's own load sequence race),
-    // but every millisecond of head start narrows that race rather than
-    // widening it.
-    cordial_runtime::android::accessibility::start();
-
-    // Before the engine loads, so the governor is already up when the shader
-    // compiles and the asset cache warms — the part of a launch most obviously
-    // bound by a CPU that has not been asked to hurry yet.
-    cordial_runtime::gamemode::register();
-
-    // The same idea at thread grain, off unless CORDIAL_WORKER_NICE is set. It
-    // waits before its first pass, so the engine has created workers by then.
-    cordial_runtime::worker_nice::start();
-
-    // Before the table is built, because `symtab::build` consults the same
-    // selection to decide whether `libaaudio.so` exists at all, and a reader
-    // of this log should see the choice before its consequence.
-    cordial_runtime::bionic::announce_audio_backend();
-
+/// The phases of a launch, in the order they have to run. A phase that ends the
+/// launch, for good or ill, returns the exit code as its error.
+fn run() -> Result<Infallible, ExitCode> {
+    early::enter_process()?;
+    let mut opt = early::parse_args()?;
+    let _held = host::Held::take(&opt)?;
+    host::prepare(&mut opt)?;
+    host::answer_asset_questions(&opt)?;
+    let signed_in_at_start = host::start_services();
     // `--guest-arm64` links the Quest build for the translator and runs its
     // constructors (M2, M3). With `--app-bridge` the bring-up below then
     // carries on with that library exactly as it would with a native one,
@@ -312,7 +64,7 @@ fn main() -> ExitCode {
     let guest_lib = if opt.guest_arm64 {
         match guest_arm64_link(&opt) {
             Ok(lib) => Some(lib),
-            Err(code) => return code,
+            Err(code) => return Err(code),
         }
     } else {
         None
@@ -443,7 +195,7 @@ fn main() -> ExitCode {
                 }
                 Err(e) => {
                     eprintln!("\nwindow render failed: {e}");
-                    return ExitCode::FAILURE;
+                    return Err(ExitCode::FAILURE);
                 }
             }
         }
@@ -459,14 +211,14 @@ fn main() -> ExitCode {
                 }
                 Err(e) => {
                     eprintln!("\nGL probe failed: {e}");
-                    return ExitCode::FAILURE;
+                    return Err(ExitCode::FAILURE);
                 }
             }
         }
 
         if let Err(why) = cordial_runtime::old_cpu::install() {
             tracing::error!(target: "cordial", "{why}");
-            return ExitCode::FAILURE;
+            return Err(ExitCode::FAILURE);
         }
 
         tracing::debug!(target: "linker", "initialising bionic linker...");
@@ -477,14 +229,14 @@ fn main() -> ExitCode {
                 entries.iter().map(|e| (e.symbol.to_string(), e.address)).collect();
             if let Err(e) = linker::register(name, &symbols) {
                 tracing::error!(target: "linker", "failed to register {name}: {e}");
-                return ExitCode::FAILURE;
+                return Err(ExitCode::FAILURE);
             }
         }
         tracing::debug!(target: "linker", "registered {} virtual libraries", table.libraries.len());
 
         if let Err(e) = linker::set_library_path(&opt.lib_dir) {
             tracing::error!(target: "linker", "bad --lib-dir: {e}");
-            return ExitCode::FAILURE;
+            return Err(ExitCode::FAILURE);
         }
         tracing::debug!(target: "linker", "search path: {}", opt.lib_dir);
 
@@ -498,7 +250,7 @@ fn main() -> ExitCode {
         let time_ctors = std::env::var_os("CORDIAL_TIME_CTORS").is_some();
         if time_ctors && !linker::defer_available() {
             tracing::error!(target: "linker", "CORDIAL_TIME_CTORS needs patches/0003, which this loader was built without");
-            return ExitCode::FAILURE;
+            return Err(ExitCode::FAILURE);
         }
         if time_ctors {
             linker::defer_next_ctors(true);
@@ -513,7 +265,7 @@ fn main() -> ExitCode {
             Err(e) => {
                 tracing::error!(target: "linker", "LOAD FAILED after {:.0?}: {e}", elapsed);
                 stubs::report();
-                return ExitCode::FAILURE;
+                return Err(ExitCode::FAILURE);
             }
         };
         (lib, time_ctors, elapsed)
@@ -554,7 +306,7 @@ fn main() -> ExitCode {
                 Some(vm) => vm,
                 None => {
                     tracing::error!(target: "jni", "could not create a JavaVM");
-                    return ExitCode::FAILURE;
+                    return Err(ExitCode::FAILURE);
                 }
             };
             tracing::debug!(target: "jni", "JavaVM at {vm:p}; calling JNI_OnLoad");
@@ -724,7 +476,7 @@ fn main() -> ExitCode {
                         // one here.
                         if !cordial_runtime::android::looper::prepare_for_current_thread() {
                             tracing::error!(target: "startup", "could not prepare a looper for this thread");
-                            return ExitCode::FAILURE;
+                            return Err(ExitCode::FAILURE);
                         }
 
                         // Client settings before initializeNativeCode.
