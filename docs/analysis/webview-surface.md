@@ -599,6 +599,16 @@ both give their web views the Android shape whatever they tell the engine
   the windows that need the bridge get it. See
   [ADR-063](../adr/ADR-063-sign-in-challenge-windows-get-the-native-bridge.md).
 
+## 13. `closeWindow` is not published for a join (2026-09-24)
+
+With `WebView.closeWindow` subscribed (`arm`'s log showed it), a signed-in join
+of a public Brookhaven server from the Servers list delivered the
+`RequestGameJob` payload, published `Game.launch` and ran the game behind the
+still-open dialog, and the callback never fired. Sober closing its window there
+is therefore not a message Cordial fails to answer, and `route_as_hybrid_launch`
+closes the window itself once the join is published. The engine does publish it
+in other cases; section 10 shows one.
+
 ## The transport, found in mocktail's bridge rather than by tracing
 
 `crates/cordial-runtime/src/webview.rs` said the receiving half could not be
