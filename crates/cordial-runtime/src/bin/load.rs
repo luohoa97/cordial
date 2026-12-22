@@ -152,8 +152,12 @@ env:
                                      while fullscreen (off by default)
   CORDIAL_RESOLUTION=<w>x<h>         render resolution (default 1280x720);
                                      CORDIAL_FULLSCREEN overrides it
-  CORDIAL_DPI_SCALE=<f>              UI density Roblox lays out against.
-                                     1.0 is a low-density phone; try 1.5-2
+  CORDIAL_DPI_SCALE=<f>              UI density Roblox lays out against, in
+                                     physical pixels per dp. Defaults to the
+                                     Wayland output's scale (1.0 on X11)
+  CORDIAL_RENDER_SCALE=<f>           Wayland: pixels rendered per logical
+                                     pixel. Defaults to the output's scale; 1
+                                     is cheaper and blurrier on a HiDPI one
   CORDIAL_PLATFORM_NAME=<name>       what Cordial answers when the engine asks
                                      which platform it is on. Defaults to the
                                      device profile's: Windows for pc-windows-11,
@@ -2281,7 +2285,7 @@ fn main() -> ExitCode {
                         }
                         Ok(w) => {
                             let (width, height, _) = w.geometry();
-                            cordial_runtime::android::config::set_screen(width, height);
+                            cordial_runtime::android::describe_display(&w);
                             let apk_path = asset_folder(&opt.apk);
                             // Order taken from a Waydroid capture of the real
                             // Android client (docs/traces/render-bringup-sequence.log),
@@ -2713,6 +2717,21 @@ fn main() -> ExitCode {
                         tracing::debug!(target: "startup", "uiMode: night={}", if dark { "yes" } else { "no" });
                         linker::game_activity::set_ui_mode_night(if dark { 1 } else { 0 });
 
+                        // **The window opens before `initializeNativeCode`.** The
+                        // engine reads its density once, inside that call, and
+                        // only a window that is already on screen knows which
+                        // output it landed on. Asking GDK for a monitor instead
+                        // gave the first one listed, so on a mixed-scale
+                        // desktop the interface could start at half or double
+                        // size. Nothing reaches the engine from the window
+                        // until it is given a handle below.
+                        let (rw, rh) = requested_resolution();
+                        let opened =
+                            cordial_runtime::android::open_window(rw, rh, &cordial_shell::host_window::title());
+                        if let Ok(w) = &opened {
+                            cordial_runtime::android::describe_display(w);
+                        }
+
                         // Without GameActivity nothing calls `bootstrapTheApp`
                         // back, so the settings are delivered here, on this
                         // thread, where `initializeNativeCode` would have
@@ -2742,21 +2761,13 @@ fn main() -> ExitCode {
                                 // The engine renders into an ANativeWindow, so
                                 // there has to be a real one before the surface
                                 // callbacks arrive.
-                                let (rw, rh) = requested_resolution();
-                                match cordial_runtime::android::open_window(
-                                    rw,
-                                    rh,
-                                    &cordial_shell::host_window::title(),
-                                ) {
+                                match opened {
                                     Err(e) => {
                                         tracing::error!(target: "window", "no window: {e}");
                                         WINDOW_FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
                                     }
                                     Ok(w) => {
                                         let (width, height, format) = w.geometry();
-                                        cordial_runtime::android::config::set_screen(width, height);
-                                        tracing::info!(target: "window", "window {width}x{height}");
-
                                         // Everything from here on calls into
                                         // the engine on the assumption it
                                         // already has its flags -- Sober's own

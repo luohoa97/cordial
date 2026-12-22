@@ -1963,7 +1963,7 @@ impl HostWindow {
             g.height = height;
             g.format
         };
-        super::config::set_screen(width, height);
+        super::set_screen_px(width, height);
         if let Err(e) = cordial_linker_sys::game_activity::surface_resized(handle, format, width, height) {
             super::trace(format_args!("surface resize failed: {e}"));
         }

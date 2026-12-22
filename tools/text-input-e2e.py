@@ -1113,10 +1113,9 @@ def visibility_case(case, label, dev, kbd, pid, display, multiline=False):
     dev.send("fakeblur")
     time.sleep(0.6)
     # Inside the canvas at whatever size it is. A box that does not fit is
-    # refused for the fallback bar (`info_fits_canvas`), correctly, and the
-    # engine's space is the canvas's, which at output scale 2 is 640 wide: the
-    # first scale-2 run put a box at x=300 w=400 and read the fallback bar's
-    # behaviour as a finding.
+    # refused for the fallback bar (`info_fits_canvas`), correctly: an early
+    # scale-2 run put a box outside it and read the bar's behaviour as a
+    # finding. The engine's space is the canvas's physical pixels.
     org = COMP.window_origin(pid)
     ext = re.search(r"extent=(\d+)x(\d+)", dev.send("info"))
     cw, ch = int(ext.group(1)), int(ext.group(2))
@@ -1153,10 +1152,12 @@ def visibility_case(case, label, dev, kbd, pid, display, multiline=False):
     # put the rectangle 46 px too high, and four single-line cases "failed"
     # photographing empty space above the box.
     ext = re.search(r"extent=(\d+)x(\d+)", dev.send("info"))
-    ext_h = int(ext.group(2)) or (win_h - (0 if win_h >= oh - 1 else 46))
+    # Engine pixels per logical one: the output's scale, since #144.
+    px = int(ext.group(1)) / win_w or 1.0
+    ext_h = round(int(ext.group(2)) / px) or (win_h - (0 if win_h >= oh - 1 else 46))
     header = max(0, win_h - ext_h) if (win_h - ext_h) > 1 else 0
-    rect = (ox + float(box["x"]) - 4, oy + header + float(box["y"]) - 4,
-            float(box["w"]) + 8, float(box["h"]) + 8)
+    rect = (ox + float(box["x"]) / px - 4, oy + header + float(box["y"]) / px - 4,
+            float(box["w"]) / px + 8, float(box["h"]) / px + 8)
     if int(ext.group(1)) == 0:
         # No swapchain extent means the GLES engine, whose canvas geometry does
         # not follow the window (it still read 1184x658 after a resize), so the

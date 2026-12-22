@@ -449,9 +449,14 @@ static RELATIVE_POINTER_INTERFACE: WlInterface = WlInterface {
 
 // ------------------------------------------------ wp_viewporter / wp_viewport
 //
-// Only to give the engine's surface a destination size, so a buffer the engine
-// has not yet redrawn at the new size cannot hang past the window's edge after
-// a shrink. Both interfaces are version 1; signatures follow viewporter.xml.
+// To give the engine's surface a destination size in logical units, whatever
+// size its buffer is. Two things need that: the buffer is physical pixels, and
+// after a resize it is briefly still the old size. Both interfaces are version
+// 1; signatures follow viewporter.xml.
+//
+// Not `wl_surface.set_buffer_scale`, which only takes integers and makes a
+// buffer that is not a multiple of the scale a protocol error -- one the engine
+// would commit in the frames before it catches up with a scale change.
 
 static VIEWPORTER_METHODS: [WlMessage; 2] = [
     WlMessage { name: c"destroy".as_ptr(), signature: c"".as_ptr(), types: NO_TYPES.0.as_ptr() },
@@ -482,7 +487,9 @@ const VIEWPORTER_GET_VIEWPORT: u32 = 1;
 const VIEWPORT_SET_DESTINATION: u32 = 2;
 
 /// Off switch for the destination-size clamp, for a Mesa that makes its own
-/// `wp_viewport` on the surface (a second one is a protocol error).
+/// `wp_viewport` on the surface (a second one is a protocol error). It also
+/// puts rendering back at the logical size, which is all a surface without a
+/// viewport can show.
 fn no_canvas_clamp() -> bool {
     static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *OFF.get_or_init(|| std::env::var_os("CORDIAL_NO_CANVAS_CLAMP").is_some())
@@ -1144,6 +1151,14 @@ pub struct WaylandWindow {
     conn_fd: c_int,
 
     buffers: Mutex<Geometry>,
+    /// Physical pixels per surface-local unit, as `f32` bits.
+    ///
+    /// The engine's framebuffer and everything it says or is told about
+    /// positions are physical; GTK's allocations and `wl_pointer` are logical.
+    /// Written with `buffers` by [`Self::apply_resize`], on the main thread,
+    /// and read from anywhere: asking GTK instead would be asking from the
+    /// engine's render thread too.
+    scale: AtomicU32,
     /// Where the canvas currently sits inside the parent surface. Compared
     /// against the content widget's allocation every pump so a resize or a
     /// header-bar height change moves the subsurface exactly once, rather than
@@ -1485,6 +1500,9 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
 
     host.present();
     host.wait_until_mapped(std::time::Duration::from_secs(5))?;
+    if !host.wait_for_output(std::time::Duration::from_millis(500)) {
+        tracing::warn!(target: "wayland", "the compositor has not put the window on an output; its scale is a guess");
+    }
 
     let display =
         host.wl_display().ok_or_else(|| "GTK's display is not a Wayland display (GDK_BACKEND?)".to_string())?;
@@ -1709,6 +1727,15 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         }
         _ => std::ptr::null_mut(),
     };
+    let scale = canvas_scale(&host, viewport);
+    let (pixel_width, pixel_height) = (to_pixels(cw, scale), to_pixels(ch, scale));
+    if !viewport.is_null() {
+        // Before the engine's first buffer, which would otherwise show at its
+        // physical size until the first pump.
+        // SAFETY: `viewport` is the live proxy just made and `set_destination`
+        // is "ii".
+        unsafe { (wl.marshal_flags)(viewport, VIEWPORT_SET_DESTINATION, std::ptr::null(), 1, 0, cw, ch) };
+    }
     unsafe {
         // Desync is what makes the engine's own commits take effect when the
         // engine makes them. A subsurface is created *synchronised*, meaning
@@ -1724,7 +1751,11 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
     host.queue_commit();
     host.pump();
 
-    tracing::info!(target: "wayland", "canvas {cw}x{ch} at ({cx},{cy}) as a subsurface of the libadwaita window");
+    tracing::info!(
+        target: "wayland",
+        "canvas {cw}x{ch} at ({cx},{cy}) as a subsurface of the libadwaita window, \
+         rendered at {pixel_width}x{pixel_height} (scale {scale})"
+    );
 
     // ---- wl_seat: pointer + keyboard. Cordial takes input from the seat
     // directly rather than through GTK, because what the engine wants is
@@ -1914,7 +1945,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         surface,
         subsurface,
         viewport,
-        viewport_dest: Mutex::new((0, 0)),
+        viewport_dest: Mutex::new((cw, ch)),
         parent_surface,
         seat,
         pointer,
@@ -1928,7 +1959,12 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         lock_requested_at: Mutex::new(None),
         lock_inactive_since: Mutex::new(None),
         conn_fd,
-        buffers: Mutex::new(Geometry { width: cw, height: ch, format: super::window::WINDOW_FORMAT_RGBA_8888 }),
+        buffers: Mutex::new(Geometry {
+            width: pixel_width,
+            height: pixel_height,
+            format: super::window::WINDOW_FORMAT_RGBA_8888,
+        }),
+        scale: AtomicU32::new(scale.to_bits()),
         placed_at: Mutex::new((cx, cy)),
         egl_window: Mutex::new(std::ptr::null_mut()),
         xkb: Mutex::new(None),
@@ -2099,7 +2135,7 @@ impl WaylandWindow {
         // size" and "it was called and returned without doing anything" looked
         // identical in a log. Those want opposite fixes.
         if instr_on() {
-            tracing::info!(target: "instr", "apply_resize(entry) requested {width}x{height}");
+            tracing::info!(target: "instr", "apply_resize(entry) requested {width}x{height} logical");
         }
         if width <= 0 || height <= 0 {
             if instr_on() {
@@ -2107,9 +2143,13 @@ impl WaylandWindow {
             }
             return;
         }
+        // GTK hands over logical units; from here down it is physical pixels.
+        let scale = canvas_scale(&self.host.0, self.viewport);
+        let (pixel_width, pixel_height) = (to_pixels(width, scale), to_pixels(height, scale));
+        self.scale.store(scale.to_bits(), Ordering::Relaxed);
         let format = {
             let mut g = self.buffers.lock().unwrap_or_else(|e| e.into_inner());
-            if g.width == width && g.height == height {
+            if g.width == pixel_width && g.height == pixel_height {
                 if instr_on() {
                     tracing::info!(
                         target: "instr",
@@ -2122,12 +2162,12 @@ impl WaylandWindow {
             if instr_on() {
                 tracing::info!(
                     target: "instr",
-                    "apply_resize(accept) {}x{} -> {width}x{height}",
+                    "apply_resize(accept) {}x{} -> {pixel_width}x{pixel_height} (scale {scale})",
                     g.width, g.height
                 );
             }
-            g.width = width;
-            g.height = height;
+            g.width = pixel_width;
+            g.height = pixel_height;
             g.format
         };
         // `config::set_screen` is otherwise only called once, right after the
@@ -2139,25 +2179,27 @@ impl WaylandWindow {
         // fix. Deliberately before the EGL resize, matching `load.rs`'s own
         // ordering of "tell the engine what the screen is" before "hand it
         // the surface".
-        super::config::set_screen(width, height);
+        super::set_screen_px(pixel_width, pixel_height);
         let egl_win = *self.egl_window.lock().unwrap_or_else(|e| e.into_inner());
         if let (Some(egl), false) = (&self.egl, egl_win.is_null()) {
             // SAFETY: `egl_win` was created by `wl_egl_window_create` and is
             // still live (never destroyed for the process's lifetime, same
             // as everything else in this single-window runtime).
-            unsafe { (egl.resize)(egl_win, width, height, 0, 0) };
+            unsafe { (egl.resize)(egl_win, pixel_width, pixel_height, 0, 0) };
         }
         let handle = self.active_handle.load(Ordering::Relaxed);
         if instr_on() {
-            tracing::info!(target: "instr", "surface_resized -> {width}x{height}");
+            tracing::info!(target: "instr", "surface_resized -> {pixel_width}x{pixel_height}");
         }
         if handle != 0 {
-            if let Err(e) = cordial_linker_sys::game_activity::surface_resized(handle, format, width, height) {
+            if let Err(e) =
+                cordial_linker_sys::game_activity::surface_resized(handle, format, pixel_width, pixel_height)
+            {
                 super::trace(format_args!("wayland: surface resize failed: {e}"));
             }
         }
         if instr_on() {
-            tracing::info!(target: "instr", "surface_resized {width}x{height} returned");
+            tracing::info!(target: "instr", "surface_resized {pixel_width}x{pixel_height} returned");
         }
         // Nudge the engine to repaint *now*, because a resized surface it has
         // not drawn into yet is visible, not merely stale.
@@ -2452,8 +2494,11 @@ impl WaylandWindow {
         }
         *cache = Some((generation, revision, text.to_owned(), caret, info));
         drop(cache);
+        // The editor is a GTK widget and so logical; what the devcontrol reports
+        // is engine pixels, the units its clicks and screenshots are in.
         *LAST_EDITOR_RECT.lock().unwrap_or_else(|e| e.into_inner()) =
             Some((info.x, info.y, info.width, info.height, placed.token()));
+        let scale = self.scale();
         // **Which font this box is in, if the engine named one.**
         //
         // A synthesised spec is skipped rather than read: `fallback_textbox_info`
@@ -2533,15 +2578,15 @@ impl WaylandWindow {
         let font_size = match face.as_ref() {
             Some((_, f)) => info.font_size * f.from_rbx_font_ratio,
             None => info.font_size,
-        };
+        } / scale;
 
         self.host.0.set_text_overlay(Some(cordial_shell::host_window::TextOverlay {
             text,
             caret_chars: caret,
-            x: info.x,
-            y: info.y,
-            width: info.width,
-            height: info.height,
+            x: info.x / scale,
+            y: info.y / scale,
+            width: info.width / scale,
+            height: info.height / scale,
             font_size,
             text_color: info.text_color as u32,
             font_family: face.as_ref().map(|(_, f)| f.family.as_str()),
@@ -2586,14 +2631,18 @@ impl WaylandWindow {
             // plausible default is still legible and still beats invisible.
             None => (1280.0, 720.0),
         };
-        let width = (w * 0.6).max(240.0);
-        let height = 44.0;
+        // `content_rect` is logical; `RawTextBoxInfo` is in engine pixels, the
+        // same units as `nativeGetTextBoxInfo` answers in.
+        let scale = self.scale();
+        let (w, h) = (w * scale, h * scale);
+        let width = (w * 0.6).max(240.0 * scale);
+        let height = 44.0 * scale;
         cordial_linker_sys::game_activity::RawTextBoxInfo {
             x: (w - width) / 2.0,
             y: (h * 0.72).min(h - height - 8.0).max(0.0),
             width,
             height,
-            font_size: 18.0,
+            font_size: 18.0 * scale,
             // White, which is legible against the engine's own dark chrome and
             // against most places a text box appears. The real spec carries the
             // box's colour and is preferred whenever it exists.
@@ -3254,6 +3303,17 @@ impl WaylandWindow {
         (g.width, g.height, g.format)
     }
 
+    /// Physical pixels per surface-local unit. See the field.
+    pub fn scale(&self) -> f32 {
+        f32::from_bits(self.scale.load(Ordering::Relaxed))
+    }
+
+    /// The size of the monitor the window is on, in the canvas's pixels.
+    pub fn monitor_px(&self) -> Option<(i32, i32)> {
+        let (w, h) = self.host.0.monitor_size()?;
+        Some((to_pixels(w, self.scale()), to_pixels(h, self.scale())))
+    }
+
     /// The window `HostWindowCell` wraps.
     ///
     /// Two callers were both blocked on this and neither invented a second
@@ -3298,6 +3358,8 @@ impl WaylandWindow {
         }
         let egl = self.egl.as_ref()?;
         let (w, h, _) = self.geometry();
+        // Physical pixels: this is the size of the buffer, and Mesa allocates
+        // exactly what it is given whatever the surface's scale.
         // SAFETY: `self.surface` is a live `wl_surface` proxy on this
         // connection; `wl_egl_window_create` is documented to accept it
         // directly.
@@ -3321,6 +3383,24 @@ pub fn current() -> Option<&'static WaylandWindow> {
 // `wl_fixed_to_double`.
 fn fixed_to_f32(v: i32) -> f32 {
     v as f32 / 256.0
+}
+
+/// The scale the canvas is drawn at: `CORDIAL_RENDER_SCALE`, or the output's.
+///
+/// 1 without a viewport, because then nothing can tell the compositor that the
+/// buffer is not the surface's size. Asks GTK, so main thread only.
+fn canvas_scale(host: &cordial_shell::host_window::HostWindow, viewport: *mut c_void) -> f32 {
+    static OVERRIDE: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+    if viewport.is_null() {
+        return 1.0;
+    }
+    OVERRIDE.get_or_init(|| super::scale_override("CORDIAL_RENDER_SCALE")).unwrap_or_else(|| host.scale() as f32)
+}
+
+/// A logical length in physical pixels, rounded the way
+/// `wp_fractional_scale_v1` asks for so the compositor need not resample.
+fn to_pixels(logical: i32, scale: f32) -> i32 {
+    ((logical as f64 * scale as f64).round() as i32).max(1)
 }
 
 fn pack_pointer_position(x: f32, y: f32) -> u64 {
@@ -3729,7 +3809,12 @@ unsafe extern "C" fn pointer_enter(
     // already canvas-local — no offset for the header bar has to be
     // subtracted anywhere, which is the main practical reason to let the
     // compositor do this rather than translating window coordinates by hand.
-    w.dispatch_pointer_motion(fixed_to_f32(x), fixed_to_f32(y));
+    //
+    // Canvas-local is *logical*; the engine's surface is physical. Everything
+    // that reaches `super::input` goes through this multiplication for that
+    // reason — see [`WaylandWindow::scale`].
+    let scale = w.scale();
+    w.dispatch_pointer_motion(fixed_to_f32(x) * scale, fixed_to_f32(y) * scale);
 }
 unsafe extern "C" fn pointer_leave(_data: *mut c_void, _pointer: *mut c_void, _serial: u32, _surface: *mut c_void) {
     // A leave is not necessarily a lost gesture: the toplevel may be taking
@@ -3761,7 +3846,8 @@ unsafe extern "C" fn pointer_motion(_data: *mut c_void, _pointer: *mut c_void, _
         if dialog_in_front(w) {
             return;
         }
-        w.dispatch_pointer_motion(fixed_to_f32(x), fixed_to_f32(y));
+        let scale = w.scale();
+        w.dispatch_pointer_motion(fixed_to_f32(x) * scale, fixed_to_f32(y) * scale);
     }
 }
 unsafe extern "C" fn pointer_button(
@@ -4003,11 +4089,12 @@ unsafe extern "C" fn touch_down(
         );
     }
     let (cw, ch, _) = w.geometry();
+    let scale = w.scale();
     super::input::touch_down(
         w.active_handle.load(Ordering::Relaxed),
         id as i64,
-        fixed_to_f32(x),
-        fixed_to_f32(y),
+        fixed_to_f32(x) * scale,
+        fixed_to_f32(y) * scale,
         (cw, ch),
         w.now_ms(),
     );
@@ -4037,11 +4124,12 @@ unsafe extern "C" fn touch_motion(_data: *mut c_void, _touch: *mut c_void, _time
         );
     }
     let (cw, ch, _) = w.geometry();
+    let scale = w.scale();
     super::input::touch_motion(
         w.active_handle.load(Ordering::Relaxed),
         id as i64,
-        fixed_to_f32(x),
-        fixed_to_f32(y),
+        fixed_to_f32(x) * scale,
+        fixed_to_f32(y) * scale,
         (cw, ch),
         w.now_ms(),
     );
@@ -4744,7 +4832,8 @@ unsafe extern "C" fn relative_pointer_motion(
         // variant is a small addition if it is ever needed, not a redesign.
         let (dx, dy) =
             cordial_window_policy::camera_motion(pointer_acceleration(), (_dx, _dy), (dx_unaccel, dy_unaccel));
-        w.dispatch_relative_motion(fixed_to_f32(dx), fixed_to_f32(dy));
+        let scale = w.scale();
+        w.dispatch_relative_motion(fixed_to_f32(dx) * scale, fixed_to_f32(dy) * scale);
         return;
     }
     // Unlocked: the cursor over Roblox's own interface, which is what the
@@ -4801,7 +4890,10 @@ unsafe extern "C" fn relative_pointer_motion(
     // `input.rs` falls back to the arithmetic difference of absolute positions
     // for exactly that case, which is what every unlocked report did before
     // this change existed.
-    super::input::accumulate_unlocked_delta(fixed_to_f32(_dx), fixed_to_f32(_dy));
+    //
+    // In the engine's pixels, like the absolute positions it stands in for.
+    let scale = w.scale();
+    super::input::accumulate_unlocked_delta(fixed_to_f32(_dx) * scale, fixed_to_f32(_dy) * scale);
 }
 
 /// Whether to pass the compositor's accelerated deltas through to the camera.
@@ -5397,7 +5489,12 @@ impl WaylandWindow {
             self.set_pointer_position(cx, cy);
         }
         let offset = *self.placed_at.lock().unwrap_or_else(|e| e.into_inner());
-        let (x, y) = release_hint(toplevel, self.pointer_position(), offset);
+        // `set_cursor_position_hint` is surface-local to the surface the lock
+        // is on, which is GTK's toplevel (logical) or the canvas (also
+        // surface-local). The stored pointer is in engine pixels.
+        let scale = self.scale();
+        let (px, py) = self.pointer_position();
+        let (x, y) = release_hint(toplevel, (px / scale, py / scale), offset);
         // SAFETY: `*slot` is the live locked-pointer proxy; the two calls match
         // `set_cursor_position_hint`'s "ff" and `destroy`'s empty signature,
         // the latter sent with the destroy flag its `type="destructor"`
@@ -6558,6 +6655,10 @@ impl WaylandWindow {
     fn send_cursor_rectangle(&self) {
         let (x, y) = self.pointer_position();
         let (ox, oy) = *self.placed_at.lock().unwrap_or_else(|e| e.into_inner());
+        // `pointer_position` is in engine pixels; the text-input object lives
+        // on GTK's toplevel and takes surface-local logical units there.
+        let scale = self.scale();
+        let (x, y) = (x / scale, y / scale);
         unsafe {
             (self.wl.marshal_flags)(
                 self.text_input,
@@ -7639,6 +7740,14 @@ mod tests {
         assert!(!event(true, BUTTON_PRIMARY, true));
         assert!(event(true, BUTTON_PRIMARY, false));
         assert_eq!(held, 0);
+    }
+
+    #[test]
+    fn a_fractional_scale_gives_the_panels_own_pixels() {
+        // 2560x1440 at 125%, which GTK's integer scale rendered at 4096x2304.
+        assert_eq!((to_pixels(2048, 1.25), to_pixels(1152, 1.25)), (2560, 1440));
+        assert_eq!(to_pixels(1023, 1.5), 1535);
+        assert_eq!(to_pixels(1, 0.25), 1);
     }
 
     #[test]

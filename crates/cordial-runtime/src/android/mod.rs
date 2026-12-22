@@ -201,6 +201,72 @@ pub fn canvas_size() -> (i32, i32) {
     g.map(|(w, h, _)| (w, h)).unwrap_or((0, 0))
 }
 
+/// Physical pixels per logical unit for the open window, or `1` when there is
+/// no window or the backend is X11 (whose windows are sized in logical units by
+/// Xwayland and upscaled by the compositor).
+pub fn display_scale() -> f32 {
+    match backend() {
+        Backend::Wayland => wayland::current().map_or(1.0, |w| w.scale()),
+        Backend::X11 => 1.0,
+    }
+}
+
+/// A scale from an environment variable, or `None` when it is unset or unusable.
+fn scale_override(name: &str) -> Option<f32> {
+    let value = std::env::var(name).ok()?;
+    let scale = parse_scale(&value);
+    if scale.is_none() && !value.trim().is_empty() {
+        tracing::warn!(target: "display", "{name}={value} is not a scale above 0 and up to 8; ignoring it");
+    }
+    scale
+}
+
+fn parse_scale(value: &str) -> Option<f32> {
+    value.trim().parse::<f32>().ok().filter(|s| *s > 0.0 && *s <= 8.0)
+}
+
+/// The density the engine is told, in physical pixels per density-independent
+/// pixel: `CORDIAL_DPI_SCALE` if set, otherwise the scale of the output the
+/// window opened on.
+///
+/// Settled by the first caller and never again, because the engine reads it
+/// once too (docs/NEXT.md). Following the window to another output here would
+/// give `AConfiguration` a dp size the engine's own density contradicts.
+pub fn density_scale() -> f32 {
+    static DENSITY: OnceLock<f32> = OnceLock::new();
+    *DENSITY.get_or_init(|| scale_override("CORDIAL_DPI_SCALE").unwrap_or_else(display_scale))
+}
+
+/// Give `AConfiguration` a screen size in dp from one in pixels.
+pub fn set_screen_px(width: i32, height: i32) {
+    let dp = |px: i32| (px as f32 / density_scale()).round() as i32;
+    config::set_screen(dp(width), dp(height));
+}
+
+/// Describe the display to every framework class that reports it. Has to run
+/// before `initializeNativeCode`, the only time the engine reads its density.
+///
+/// The size is the monitor's rather than the window's, because that is what
+/// `DisplayMetrics` means on Android; X11 has no such answer here and gives the
+/// window's.
+pub fn describe_display(window: &WindowHandle) {
+    let (width, height, _) = window.geometry();
+    let (screen_w, screen_h) = match window {
+        WindowHandle::Wayland(w) => w.monitor_px(),
+        WindowHandle::X11(_) => None,
+    }
+    .unwrap_or((width, height));
+    let density = density_scale();
+    cordial_linker_sys::game_activity::set_display_scale(density);
+    cordial_linker_sys::game_activity::set_display_size(screen_w, screen_h);
+    set_screen_px(width, height);
+    tracing::info!(
+        target: "display",
+        "window {width}x{height} px on a {screen_w}x{screen_h} px screen, scale {}, density {density}",
+        display_scale()
+    );
+}
+
 /// The active backend's input connection descriptor, for the looper to watch
 /// alongside the engine's own fds. `None` before a window has been opened.
 pub fn connection_fd() -> Option<c_int> {
@@ -466,4 +532,18 @@ pub fn overrides() -> Vec<(&'static str, *mut c_void)> {
         v.extend(glcount::overrides());
     }
     v
+}
+
+#[cfg(test)]
+mod scale_tests {
+    use super::parse_scale;
+
+    #[test]
+    fn an_unusable_scale_is_ignored_rather_than_read_as_one() {
+        assert_eq!(parse_scale(" 1.75 "), Some(1.75));
+        assert_eq!(parse_scale("0.5"), Some(0.5));
+        for bad in ["", "0", "-1", "9", "2x", "NaN", "inf"] {
+            assert_eq!(parse_scale(bad), None, "{bad:?}");
+        }
+    }
 }

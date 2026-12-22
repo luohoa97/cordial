@@ -194,6 +194,11 @@ rather than changed here**, precisely because closing it responsibly means
 running the client at a new default and looking at it, which this session was
 asked not to do.
 
+**Resolved on Wayland (PR #144).** The canvas is rendered at the output's scale,
+fractional ones included, and the engine is told the matching density, with no
+environment variables. X11 has no output scale to follow and still starts at
+720p and density 1.0. See `docs/NEXT.md`, "Superseded 2026-11-08".
+
 ## Summary for the maintainer
 
 | Item | State | Needs |
