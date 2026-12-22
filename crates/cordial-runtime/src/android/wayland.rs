@@ -270,7 +270,12 @@ pub struct WaylandWindow {
     polled_textbox_info: Mutex<Option<PolledTextBoxInfo>>,
     /// See [`WaylandWindow::resolve_textbox_geometry`].
     last_placement: Mutex<Option<LastPlacement>>,
-    engine_lock_poll: Mutex<Option<(std::time::Instant, bool)>>,
+    /// The engine's last answer and when it was asked. `None` inside is "does not
+    /// know". The control socket reads this, so it never calls into the engine.
+    engine_lock_poll: Mutex<Option<(std::time::Instant, Option<bool>)>>,
+    /// GTK's focus answer from the last pump, for the control socket's thread,
+    /// which must not call GTK itself.
+    focused_seen: Mutex<Option<bool>>,
 }
 
 // SAFETY: every raw pointer field is either a `libwayland-client` proxy (only
