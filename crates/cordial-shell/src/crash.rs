@@ -8,7 +8,7 @@
 //!
 //! The output shown is not written anywhere new. `launch::pump` echoes the
 //! client's streams to the launcher's own and keeps a redacted copy in memory;
-//! `launch::redact` drops `[cookies]` and `[identity]` lines at capture.
+//! `launch::redact` replaces `[cookies]` and `[identity]` lines at capture.
 
 use libadwaita as adw;
 use libadwaita::gtk;
