@@ -76,6 +76,7 @@ on:
       - 'Cargo.lock'
       - 'Cargo.toml'
       - 'packaging/appimage/**'
+      - 'tools/appimage-web-check.py'
       - 'packaging/deb/**'
       - 'packaging/rpm/**'
       - 'packaging/aur/cordial/**'
@@ -92,6 +93,7 @@ on:
       - 'Cargo.lock'
       - 'Cargo.toml'
       - 'packaging/appimage/**'
+      - 'tools/appimage-web-check.py'
       - 'packaging/deb/**'
       - 'packaging/rpm/**'
       - 'packaging/aur/cordial/**'
@@ -169,7 +171,7 @@ jobs:
           if [ -n "$PR" ]; then
             files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" \
               --jq '.[] | .filename, (.previous_filename // empty)')
-            grep -E '^(packaging/|third_party/|cmake/|Cargo\.lock$|\.github/workflows/release\.yml$)|(^|/)(Cargo\.toml|build\.rs|CMakeLists\.txt)$' \
+            grep -E '^(packaging/|tools/appimage-web-check\.py$|third_party/|cmake/|Cargo\.lock$|\.github/workflows/release\.yml$)|(^|/)(Cargo\.toml|build\.rs|CMakeLists\.txt)$' \
               <<<"$files" || full=false
           fi
           echo "every package: $full"
@@ -310,6 +312,58 @@ jobs:
           name: cordial-appimage-${{ matrix.arch }}
           path: dist/appimage/*.AppImage
           if-no-files-found: error
+
+  # Opens a page in the AppImage just built, on hosts that carry no WebKitGTK,
+  # glib-networking or bubblewrap to hide behind. Three distributions because
+  # each lays out /usr/lib and /usr/libexec differently, and v0.36.2 failed
+  # differently on each (ADR-032).
+  appimage-web:
+    name: AppImage web windows (${{ matrix.image }}, ${{ matrix.arch }})
+    needs: appimage
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: x86_64, runner: ubuntu-latest, image: 'archlinux:latest'}
+          - {arch: x86_64, runner: ubuntu-latest, image: 'fedora:44'}
+          - {arch: x86_64, runner: ubuntu-latest, image: 'ubuntu:24.04'}
+          - {arch: aarch64, runner: ubuntu-24.04-arm, image: 'fedora:44'}
+          - {arch: aarch64, runner: ubuntu-24.04-arm, image: 'ubuntu:24.04'}
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: ${{ matrix.image }}
+      # Docker otherwise refuses the user namespaces the AppImage needs.
+      options: --privileged
+    timeout-minutes: 15
+    steps:
+      - name: Install a display, graphics drivers and a font
+        run: |
+          case "${{ matrix.image }}" in
+            archlinux:*) pacman -Syu --noconfirm --needed weston mesa python openssl ttf-dejavu ;;
+            fedora:*) dnf install -y --setopt=install_weak_deps=False weston dbus-daemon \
+              mesa-dri-drivers mesa-libEGL mesa-libgbm libglvnd-egl libglvnd-gles libglvnd-glx \
+              libglvnd-opengl python3 openssl util-linux ca-certificates dejavu-sans-fonts ;;
+            ubuntu:*) apt-get update && apt-get install -y --no-install-recommends weston \
+              dbus-daemon libegl1 libgles2 libgl1 libopengl0 libgbm1 libegl-mesa0 libgl1-mesa-dri \
+              python3 openssl ca-certificates fonts-dejavu-core ;;
+          esac
+          if command -v bwrap; then
+            echo "this host has a bwrap, which would hide a broken bundled one" >&2
+            exit 1
+          fi
+      - name: Allow unprivileged user namespaces
+        # The runner is Ubuntu, whose AppArmor restricts them. So this job says
+        # nothing about a stock Ubuntu desktop, where it is still in force.
+        run: |
+          f=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+          if [ -e "$f" ]; then echo 0 > "$f"; fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cordial-appimage-${{ matrix.arch }}
+          path: dist
+      - name: Load a page in its web view
+        run: python3 tools/appimage-web-check.py dist/*.AppImage
 
   deb:
     # **This comment used to argue the LTS was impossible, and that argument is
@@ -568,7 +622,7 @@ jobs:
     # checked before anything is uploaded, and why signing is keyless
     # Sigstore rather than a stored key -- none of that changed, it just does
     # not need saying twice.
-    needs: [appimage, deb, rpm, arch]
+    needs: [appimage, appimage-web, deb, rpm, arch]
     if: startsWith(github.ref, 'refs/tags/v')
     # A reusable workflow does not inherit the permissions of the workflow
     # that calls it -- the calling job has to grant them itself, which is why
