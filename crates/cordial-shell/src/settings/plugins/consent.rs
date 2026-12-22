@@ -38,30 +38,16 @@ struct ConsentState {
 
 /// The one owner of every built-in plugin's first-appearance consent question.
 ///
-/// **One owner, because each row asking for itself is what stacked six
-/// dialogs.** Every built-in row used to build its own `AlertDialog` as the
-/// page was constructed, and the page is constructed when Settings opens, on
-/// whichever tab the user came for. A fresh profile therefore met a wall of
-/// permission dialogs over the Roblox tab, for plugins it had not looked at,
-/// one of which (`fps-flex`) was not even switched on. ADR-021's own argument
-/// against the third prompt applies to the fourth: a question put that many
-/// times is answered by reflex, which is a dialog that is no longer protecting
-/// anything.
+/// One owner, because each row asking for itself stacked a dialog per built-in
+/// over whatever tab Settings opened on, and a question put that many times is
+/// answered by reflex (ADR-021).
 ///
-/// So rows register here and nothing asks until the question is due:
-///
-/// * only while the Plugins page is the one on screen, because that is where
-///   somebody can see what is being asked about;
-/// * only while Use Plugins is on, since with it off nothing runs;
-/// * only for built-ins that are switched on ([`consent::builtin_due`]), and
-///   again when one is switched on later;
-/// * and **in a single dialog** for however many are due, never a stack and
-///   never a run of them. Allowing is still the user's click, and the dialog
-///   says which plugins it covers and how to allow only some.
-///
+/// So rows register here and nothing asks until the question is due: only while
+/// the Plugins page is on screen, only while Use Plugins is on, only for
+/// built-ins that are switched on ([`consent::builtin_due`]), again when one is
+/// switched on later, and **in a single dialog** for however many are due.
 /// ADR-003's default deny is untouched: grants are written only by the allow
-/// response, through the same switches the rows already have. ADR-021 records
-/// the rule and why shipping the permissions granted was rejected.
+/// response, through the same switches the rows have.
 #[derive(Clone)]
 pub(super) struct BuiltinConsent(Rc<ConsentState>);
 

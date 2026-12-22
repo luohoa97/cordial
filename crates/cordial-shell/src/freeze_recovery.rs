@@ -1,23 +1,16 @@
 //! Recognising the signed-in startup freeze (#92) from the engine's own log,
 //! and deciding how many times to restart it.
 //!
-//! The freeze is a client that starts, logs `Forcing finalize`, and then waits
-//! for a task nothing posts. It prints nothing further, burns no CPU and does
-//! not exit, so a supervisor that only waits for a process to die waits
-//! forever. What does differ from a healthy start is in the log, and the shape
-//! was measured rather than guessed, over every engine log on the machine that
-//! had a `Forcing finalize` line (`docs/analysis/startup-freeze-capture.md`,
-//! 2026-10-04): the healthy runs logged `[Graphics] RenderView destroyed[1]`
-//! 10-76 ms before it, and the frozen ones never did. In a healthy run
-//! `~UgcExperienceController` follows within about a tenth of a second; in a
-//! frozen one it does not follow at all, so five seconds is a wide margin
-//! rather than a tuned one.
+//! The frozen client logs `Forcing finalize` and then waits for a task nothing
+//! posts: no more output, no CPU, no exit. Healthy runs log `[Graphics]
+//! RenderView destroyed[1]` just before that line and frozen ones never do, and
+//! `~UgcExperienceController` follows a healthy one within about a tenth of a
+//! second (`docs/analysis/startup-freeze-capture.md`), so five seconds is a
+//! wide margin.
 //!
-//! Nothing is injected and nothing is hooked: the engine writes this file into
-//! a directory Cordial made, and the shell reads it, which is the argument
-//! `cordial_runtime::game_log` already makes for tailing the same directory.
-//! That module is in the crate that depends on this one, so the little reader
-//! here is a second copy of an idea rather than a call into it.
+//! Nothing is injected or hooked: the engine writes this file into a directory
+//! Cordial made. The reader repeats the idea of `cordial_runtime::game_log`,
+//! whose crate depends on this one.
 //!
 //! **This restarts a client; it does not fix the race.** The cause is still
 //! INFERRED (see the analysis note), and a recovery that works says nothing

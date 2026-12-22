@@ -1,12 +1,8 @@
 //! What the Plugins page lists, worked out without a display.
 //!
-//! The page used to show installed plugins in one group and the folders loaded
-//! for development in another, as bare paths that said nothing about whether
-//! the plugin in them loaded. A development plugin *is* an installed plugin as
-//! far as the person using it is concerned -- it has a switch, permissions and
-//! a health line -- so the page lists them together, and this module decides
-//! what goes in that list. It takes no GTK and reads only the folders it is
-//! handed, which is what lets the merge and the removal be tested.
+//! A development plugin is an installed plugin to the person using it (a switch,
+//! permissions, a health line), so the two are listed together. No GTK, and only
+//! the folders handed in are read, so the merge and removal can be tested.
 //!
 //! The rules below are the runtime's, restated rather than shared: in
 //! `cordial_runtime::plugin_host::start_all` an unpacked folder whose id is

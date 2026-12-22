@@ -1,66 +1,25 @@
 //! The Roblox-build button in the header bar, and the settings that govern it.
 //!
-//! `docs/design/updating-roblox.md` specifies a button whose icon says which of
-//! three states it is in, and all three are built here. What is **not** built,
-//! because it does not exist to build, is the fetch behind them: Roblox
-//! publishes no Android download. `client-version/AndroidApp` answers HTTP 500
-//! while `WindowsPlayer` answers 200, `setup.rbxcdn.com/android/DeployHistory.txt`
-//! is 403, and `roblox.com/download` offers Google Play and the Amazon Appstore
-//! and no file. [`cordial_update::download::Source::official`] is a refusal for
-//! that reason, and ADR-015 accepted it.
+//! `docs/design/updating-roblox.md` specifies a button whose icon says which
+//! state it is in. It is always present, immediately left of Settings, because
+//! a control that comes and goes is hard to find when wanted and moves
+//! everything beside it when it arrives.
 //!
-//! So every control here stops short of claiming a download. The Update button
-//! exists, in the state that earns it, and what it opens says where the build
-//! comes from — because a control that looked live and could never fire would be
-//! AGENTS.md's stub-that-lies wearing a widget: something proceeds on an answer
-//! that is not true, except here the something is a person. This project has
-//! already shipped a settings page describing plugins nobody had installed,
-//! twice.
+//! Choosing a build is configuration and lives on the Roblox page in Settings.
+//! The window behind this button answers which build is here and whether Roblox
+//! has published a newer engine, with one control. A second APK picker here
+//! would be a second way to set one value, and those drift.
 //!
-//! ## One question, one button, and no second APK picker
+//! "There is an update" compares the engine major in Roblox's release-note
+//! titles ([`cordial_update::changelog`]) with the build a profile on Latest
+//! runs ([`cordial_update::store::latest`], ADR-054). With nothing in the
+//! store, or while `CORDIAL_APK` names the build, the installed version is
+//! **not known** and the button must say so rather than "up to date". Roblox
+//! publishes no Android download (ADR-015); the fetch is from a mirror
+//! (ADR-025).
 //!
-//! The window behind the header-bar button offered the APK picker as well, and
-//! that picker is gone rather than kept in two places. `profile_switcher.rs`
-//! states the rule it broke: *two ways to set one value drift, and the one that
-//! drifts is the one nobody is looking at.* Choosing a build is configuration
-//! and lives on the Roblox page in Settings, where the Download button for
-//! Cordial's own copy is too; this window answers the one question a header-bar
-//! button can answer on its own — which build am I on, and has Roblox published
-//! a newer engine — and offers the single control that state earns.
-//!
-//! The settings themselves moved too, off the Roblox page and onto one of their
-//! own. That page was answering "where is the build" and "when does the build
-//! change" at once, which is six lines of description and a warning row on top
-//! of the two rows somebody opened it for.
-//!
-//! ## How "there is an update" is established without a version endpoint
-//!
-//! [`cordial_update::changelog`] is the half that works: Roblox's release notes
-//! are titled `Release Notes for NNN`, and `NNN` is the engine major — the `732`
-//! in `0.732.23.7321040` and the `Version=732` the client logs about itself. So
-//! the newest release-notes major is the newest engine Roblox has shipped, and
-//! comparing it against the version of the build *here* is a real comparison.
-//!
-//! The other operand is the build a profile on Latest runs: the newest entry in
-//! Cordial's store that holds its archives and has a recorded signer
-//! ([`cordial_update::store::latest`], ADR-054), read off the engine's own
-//! bytes when it was filed. With nothing in the store, or while `CORDIAL_APK`
-//! names the build for a run, it is **not known**, and the button says exactly
-//! that rather than rounding it to "up to date". Telling somebody they are
-//! current while Roblox refuses their build server-side is the failure this
-//! whole feature exists to prevent.
-//!
-//! ## Always present, immediately left of Settings
-//!
-//! The design's argument, unchanged and for its original reason: a control that
-//! comes and goes is hard to find at the moment you want it, and it moves
-//! everything beside it when it arrives. The version-and-changelog view is
-//! useful on its own, which is why the nothing-newer state is not a dead end.
-//!
-//! The check runs on a thread of its own, started once the window is up. That is
-//! the one hard requirement in the design rather than a preference: `http`'s
-//! timeout is twenty seconds, and twenty seconds of a frozen launcher is what a
-//! call on the GTK thread buys.
+//! The check runs on its own thread, started once the window is up: `http`'s
+//! timeout is twenty seconds, which on the GTK thread is a frozen launcher.
 
 use libadwaita as adw;
 use libadwaita::glib;
@@ -173,29 +132,21 @@ impl Checked {
         self.release.as_ref().ok().map(|(r, _)| r.major)
     }
 
+    /// Re-read the installed version from disk.
+    ///
+    /// Called after an install, because `installed` is a snapshot from when the
+    /// check ran and the badge would otherwise stay lit. Re-read rather than
+    /// taken from what the install reported, so that `update_available`
+    /// compares two values from the same sources as before.
+    fn reread_installed(&mut self) {
+        self.installed = install::installed_version();
+    }
+
     /// Whether a newer build is *established*, not assumed.
     ///
     /// Both operands or nothing. An unknown installed version is not an old one,
     /// and a DevForum that did not answer is not a Roblox that published
     /// nothing.
-    /// Re-read the installed version from disk.
-    ///
-    /// **Called after an install, so the button stops asking for attention it
-    /// has already been given.** `installed` is a snapshot taken when the check
-    /// ran, and installing a build makes it stale immediately -- so the badge
-    /// stayed lit after a download that had just resolved the thing it was
-    /// pointing at, which reads as the update having failed.
-    ///
-    /// Re-read rather than assigned from the version the install reported,
-    /// because `update_available` compares this against the DevForum's number
-    /// and both operands have to come from the sources the original comparison
-    /// used. A string from somewhere else that happens to look similar is how
-    /// two version formats end up compared and neither is wrong-looking enough
-    /// to notice.
-    fn reread_installed(&mut self) {
-        self.installed = install::installed_version();
-    }
-
     fn update_available(&self) -> bool {
         // **Against what can be installed, not against what was announced.**
         // See `obtainable`. Falling back to the announced major when no source
@@ -269,23 +220,11 @@ pub fn header_button(parent: &impl IsA<gtk::Window>, config: Rc<RefCell<ShellCon
                     return;
                 }
                 match plan {
-                    // **Background now downloads, which is what it says.** It
-                    // used to print that there was no source to fetch from and
-                    // stop, which was true when it was written and stopped
-                    // being true with ADR-025 -- leaving the shipped default
-                    // setting describing a behaviour the code did not have.
-                    //
-                    // Silent by design: no window, no dialog, no toast. The
-                    // user chose "in the background" and the badge is how they
-                    // find out, which is the whole difference between this
-                    // mode and Ask. A failure prints and changes nothing --
-                    // there is no user watching to tell, and the build they
-                    // have is untouched.
-                    //
-                    // `metered` has already been consulted: `plan` is what
-                    // turns Background into CheckAndAsk on a connection
-                    // somebody pays for by the megabyte, so reaching this arm
-                    // means the download is permitted.
+                    // Silent by design: no window, dialog or toast, and a
+                    // failure only prints, leaving the build as it was. `plan`
+                    // has already turned Background into CheckAndAsk on a
+                    // metered connection, so reaching this arm means the
+                    // download is permitted.
                     Plan::CheckAndDownload => {
                         let button = button.clone();
                         let last = last.clone();
@@ -371,27 +310,12 @@ pub fn header_button(parent: &impl IsA<gtk::Window>, config: Rc<RefCell<ShellCon
     button
 }
 
-/// Put the button in the state its knowledge earns.
-///
-/// Called after every check rather than once, because the manual mode's button
-/// genuinely changes shape when a check lands: the design says a check that
-/// finds an update turns the refresh control into the update control, and a
-/// button that kept its arrow would be hiding the answer it just fetched.
 /// Which icon, tooltip and attention state the knowledge earns.
 ///
-/// Split out of [`dress`] because it is the part worth pinning and a
-/// `gtk::Button` cannot be constructed without `gtk::init`, so a test that
-/// reaches for one panics in the widget constructor rather than testing
-/// anything. Same arrangement, and the same reason, as `window::busy_body`.
-///
-/// Two icons and one rule: the arrow means an update is waiting, and nothing
-/// else does. Manual is deliberately not a case — a mode you cannot see from
-/// the header bar has no business changing what the header bar looks like, and
-/// Manual with nothing found is simply "no update known", the same as every
-/// other mode before its check lands. Press the button, let a check find
-/// something, and Manual gets the arrow like the rest. The refresh arrow this
-/// used to wear in Manual is gone for exactly that reason: it made one button
-/// two shapes depending on a setting elsewhere.
+/// Split out of [`dress`] so it can be tested: a `gtk::Button` cannot be
+/// constructed without `gtk::init`. The arrow means an update is waiting and
+/// nothing else does; Manual looks like any other mode until a check finds
+/// something.
 fn dressing(last: &Option<Checked>, automatic: Automatic) -> (&'static str, &'static str, bool) {
     match last {
         Some(checked) if checked.update_available() => (UPDATE_ICON, "Roblox has published a newer build", true),
@@ -457,6 +381,10 @@ fn dress_banner(banner: &adw::Banner, last: &Option<Checked>, automatic: Automat
     }
 }
 
+/// Put the button in the state its knowledge earns.
+///
+/// Called after every check, since a check that finds an update changes the
+/// button.
 fn dress(button: &gtk::Button, last: &Option<Checked>, automatic: Automatic) {
     let (icon, tooltip, _attention) = dressing(last, automatic);
     button.set_icon_name(icon);
@@ -575,35 +503,13 @@ fn check(then: impl Fn(Checked) + 'static) {
     )
 }
 
-/// The plumbing, with the work as an argument.
+/// [`on_worker`], for work that has something to say while it runs: a long
+/// download that says nothing looks like a hung window.
 ///
-/// Split from [`check`] so that the hand-back can be tested without a network:
-/// this is a worker thread, a channel and a main-loop source, and every one of
-/// those three has a way of silently never delivering. A test that drives the
-/// main context and asserts the answer arrives is the only thing that tells the
-/// difference between "the request is slow" and "the answer had nowhere to go",
-/// and the first version of this shipped looking exactly like the second.
-///
-/// Generic over what comes back because there are two of these now: the
-/// changelog request, and the NetworkManager property the Updates page shows.
-/// `metered::query` is a blocking D-Bus call with zbus's own timeout in front of
-/// it, so building a settings page must not be what waits on it.
-/// [`on_worker`], for work that has something to say while it runs.
-///
-/// The long fetch needed this and the plain version could not give it: it
-/// delivers one value at the end, and a 229 MB download that says nothing for
-/// four minutes is indistinguishable from a hung window. Two channels rather
-/// than one, drained by the same timer, so progress and the result cannot
-/// arrive out of order.
-///
-/// `report` is handed to the worker as a plain closure, so the code doing the
-/// work does not have to know it is being watched.
-///
-/// Generic over what it reports rather than over `String`. It was `String`, and
-/// that meant every caller formatted a sentence on the worker thread before
-/// sending it -- so a widget that wanted the numbers rather than the words had
-/// to parse them back out of prose. `provider::Progress` travels intact and the
-/// widget decides what to say.
+/// Progress and result travel on two channels drained by one timer, so they
+/// cannot arrive out of order. `report` is a plain closure and `P` is generic,
+/// so a widget gets `provider::Progress` itself rather than a sentence it would
+/// have to parse.
 pub(crate) fn on_worker_reporting<T: Send + 'static, P: Send + 'static>(
     work: impl FnOnce(&dyn Fn(P)) -> T + Send + 'static,
     progress: impl Fn(P) + 'static,
@@ -639,6 +545,10 @@ pub(crate) fn on_worker_reporting<T: Send + 'static, P: Send + 'static>(
     });
 }
 
+/// The plumbing, with the work as an argument, so that the hand-back can be
+/// tested without a network: a worker thread, a channel and a main-loop source
+/// each have a way of silently never delivering. `metered::query` is a blocking
+/// D-Bus call, so building a settings page must not wait on it either.
 pub(crate) fn on_worker<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static, then: impl Fn(T) + 'static) {
     let (tx, rx) = mpsc::channel::<T>();
     std::thread::spawn(move || {
@@ -666,41 +576,13 @@ pub fn update_settings(config: &ShellConfig) -> UpdateSettings {
 thread_local! {
     /// The update window, if one is open.
     ///
-    /// **Two callers can want this window at the same time and neither knows
-    /// about the other.** The header button opens it on click, and the
-    /// launch-time check opens it by itself when the mode is Ask and it finds
-    /// something -- so pressing the button while that check is still in flight
-    /// gave you a second window on top of the first, reported on 2026-08-28 as
-    /// "you get another update window this time because you got an available
-    /// update". Both callers were right to ask; nothing was deciding that one
-    /// window is enough.
-    ///
-    /// Weak, so the window closing is what ends its own entry rather than a
-    /// close handler that has to be kept in step with every way a window can go
-    /// away. A dead weak reference and no reference at all mean the same thing
-    /// here, which is the property that makes this safe to get wrong.
+    /// The header button and the launch-time check (mode Ask) can both want it
+    /// at the same time, and without this the second stacks on the first. Weak,
+    /// so closing the window ends its own entry.
     static OPEN: RefCell<Option<glib::WeakRef<adw::Window>>> = const { RefCell::new(None) };
 }
 
-/// The window behind the button: which build is here, what Roblox has published,
-/// and one control.
-///
-/// One window for all three states, with the top group saying which. Three
-/// windows would be three places for the same sentence about where a build comes
-/// from, and they would drift.
-///
-/// **Three groups and no fourth.** This had the APK picker, the extracted-engine
-/// cache row, the download source, the connection NetworkManager reported and
-/// the update settings on it as well, which made a header-bar button open a
-/// second settings window. The settings are a tab in the real one now, the
-/// picker is on the Roblox page, and what is left is the question the button can
-/// answer: which build am I on, and is there a newer engine.
-/// Raise the update window if it is already open.
-///
-/// Returns whether it did. Presenting an already-present `adw::Window` brings it
-/// forward, which is the behaviour somebody pressing the button a second time is
-/// asking for -- they want to see it, and they have no way of knowing a check
-/// opened it a moment ago.
+/// Raise the update window if it is already open. Returns whether it did.
 fn raise_if_open() -> bool {
     OPEN.with(|open| {
         let Some(existing) = open.borrow().as_ref().and_then(glib::WeakRef::upgrade) else {
@@ -711,6 +593,9 @@ fn raise_if_open() -> bool {
     })
 }
 
+/// The window behind the button: which build is here, what Roblox has published,
+/// and one control. One window for all three states, and no settings on it:
+/// those are a page in Settings and the APK picker is on the Roblox page.
 pub fn present(
     parent: &gtk::Window,
     config: Rc<RefCell<ShellConfig>>,
@@ -853,24 +738,11 @@ pub fn present(
         .build();
     cordial_shell::host_window::disable_gtk_inspector(&window);
 
-    // **A banner rather than an accent-filled header button.** The interface
-    // guidelines reserve `.suggested-action` for the primary affirmative
-    // action -- the confirm in a dialog -- not for indicating state, and an
-    // accented icon button in a header bar is not a pattern the platform uses
-    // for "something is available". `AdwBanner` is: a full-width strip with a
-    // sentence and one button, which is what GNOME's own software centres use
-    // to say this.
-    //
-    // Two things can want saying, and they are different in kind, so the
-    // banner says whichever matters more:
-    //
-    //   - an update is waiting, which is news;
-    //   - automatic updates are off, which is a standing condition and the
-    //     reason no news will arrive by itself.
-    //
-    // The second is deliberately not an error. Manual is a legitimate choice
-    // and a banner that nags about it would be the application arguing with a
-    // setting the user made.
+    // A banner rather than an accent-filled header button: the GNOME guidelines
+    // keep `.suggested-action` for a dialog's confirm, not for showing state.
+    // It says whichever matters more, a waiting update or that automatic
+    // updates are off. The second is not an error, since Manual is a legitimate
+    // choice.
     let banner = adw::Banner::new("");
     banner.set_revealed(false);
     // The button goes to the setting rather than flipping it from here. This
@@ -1572,29 +1444,12 @@ fn status_lines(checked: &Option<Checked>, automatic: Automatic) -> (String, Str
     }
 }
 
-/// Which Roblox version this is, when that is knowable at all.
+/// What a press of Check found, in one line for the footer, and whether to
+/// style it as an error.
 ///
-/// It is not, in the ordinary case, and the row says why rather than showing
-/// nothing. An APK somebody obtained themselves carries no version Cordial can
-/// read without parsing Android's binary manifest, and a guessed number in front
-/// of a user is a number nothing established.
-/// What a press of Check found, in one line, for the footer.
-///
-/// **A button that changes nothing when pressed has not been pressed.** This
-/// window computed the outcome already -- `status_lines` returns it as a title
-/// -- and then put the title nowhere and the reasoning in a tooltip, so a
-/// manual check showed a label flicker and no result. Reported as "check for
-/// updates is stupid, if you check for updates, it doesn't say No updates
-/// available if there are no new updates", and that is a fair description of
-/// pressing a button into silence.
-///
-/// **It still does not say "up to date"**, and the reason is unchanged and
-/// good: Cordial knows the installed version only for a build it fetched
-/// itself, so for an APK obtained elsewhere there is no second operand and a
-/// verdict would be a guess. What it can always say is what it did and what it
-/// found, which is a fact rather than a verdict.
-///
-/// The bool is whether to style it as an error.
+/// A check that shows nothing looks like a button that did nothing. It still
+/// must not say "up to date": for an APK obtained elsewhere there is no
+/// installed version to compare, so it says what was done and found.
 fn check_outcome(checked: &Checked) -> (String, bool) {
     // An available update already shows itself: the button becomes Download and
     // the banner appears. A line repeating it would be a third thing saying one

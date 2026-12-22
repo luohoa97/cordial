@@ -30,36 +30,15 @@ pub(super) use development::add_developer_group;
 use development::build_development_row;
 pub(super) use install::add_get_plugins_groups;
 
-/// What a plugin asks for, and what this profile has actually given it.
+/// What a plugin asks for, and what this profile has actually given it, in one
+/// line. Both halves are read from disk every time the page is built.
 ///
-/// Both halves are read from disk every time the page is built. There used to be
-/// a `DemoRegistry` here instead: three hand-written manifests, including one
-/// claiming `assets.override` and one claiming `presence.set`, parsed against a
-/// directory spelled `/nonexistent/demo-plugin-dir`. It rendered on a screen
-/// whose entire job is telling somebody what has been granted what, on a machine
-/// where `~/.local/share/cordial/plugins` is empty. ADR-003's default-deny means
-/// nothing if the surface that displays it is fiction, and "this plugin may
-/// change your assets and talk to Discord for you" is not a sentence to invent.
-///
-/// Three states, kept apart because somebody debugging a plugin that is doing
-/// nothing has to be able to tell which one they are in.
-///
-/// *Enabled and granted something* is the one that runs. *Enabled and granted
-/// nothing* also does not run, and collapsing it into "off" would hide the only
-/// thing that would fix it — nobody has approved anything yet, which is where
-/// ADR-003's default deny leaves every freshly installed plugin. *Disabled* does
-/// not run whatever its grants say, and its grants are still shown, because they
-/// are still there: turning something off does not cost the approvals.
-/// **One line now, and it used to be three.** It listed "Requests:", then
-/// "Granted:", then the state, on every row, so a page with four plugins on it
-/// opened as twelve lines of protocol vocabulary before the user had touched
-/// anything. The three things it must still never do are unchanged and are why
-/// this is not simply the word "On": it must not describe an unapproved plugin
-/// as switched off, it must not suggest that switching one off took its
-/// approvals away, and it must never print a capability the plugin merely
-/// asked for as though it had been allowed. The detail lives one click down,
-/// in the expander, where a switch per capability says the same thing and can
-/// act on it.
+/// Three states are kept apart, so somebody debugging a silent plugin can tell
+/// which they are in. It must not describe an unapproved plugin as switched off
+/// (ADR-003's default deny leaves every new plugin there), must not suggest that
+/// switching one off took its approvals away, and must never print a requested
+/// capability as though it had been allowed. The per-capability detail is in the
+/// expander.
 pub fn capability_summary(plugin: &Plugin, granted: Option<&BTreeSet<Capability>>, enabled: bool) -> String {
     let names = |set: &BTreeSet<Capability>| -> String {
         set.iter().copied().map(Capability::name).collect::<Vec<_>>().join(", ")
@@ -143,43 +122,9 @@ enum Tier {
     Development,
 }
 
-/// "Plugins" — what is installed, and what this profile has granted it.
-///
-/// Read from `manifest::discover` and from the selected profile's own grants
-/// file, both at the moment the window is built. Grants stopped being global in
-/// ADR-013 precisely because an approval given in a throwaway profile was
-/// silently in force in the profile someone plays on, so a page that showed one
-/// set for all profiles would be displaying the bug that change removed.
-///
-/// **The switch writes to disk, and is not the grants file.** It used to write
-/// to an in-memory list nothing ever read, so pressing it changed nothing
-/// anywhere — a control that reports success and does not act, which is the
-/// shape AGENTS.md rules out for stubs and is no better in an interface. It now
-/// goes through `cordial_plugins::enablement`, which keeps the answer in the
-/// profile beside the grants and deliberately apart from them: disabling must
-/// not revoke, or turning something back on would cost every approval already
-/// given, and the cheaper response to that price is to leave a suspect plugin
-/// enabled.
-///
-/// **It takes effect at the next launch, and the page says so.** Nothing here
-/// can stop a plugin that is already running: the plugin host is not wired to a
-/// running client at all yet, and the shell is a separate process from the
-/// instance in any case. A toggle that looked immediate and was not is exactly
-/// the small lie this project keeps writing ADRs about, so the wording is the
-/// weaker claim.
 /// A short, user-facing sentence for one capability, from
-/// [`Capability::consequence`].
-///
-/// **This used to be a second table, and it had already drifted.** It
-/// described `flags.write` as "Contribute FastFlag overrides that take effect
-/// at the next launch", which is what the capability was called and not what
-/// it does — ADR-020 records that the same capability sets
-/// `CordialGraphicsBackend` and `CordialPresentMode`, so a user reading that
-/// line had been told something technically true and materially misleading.
-/// The sentences now live beside the enum, where a variant cannot be added
-/// without one and where the install prompt and this page read the same words.
-/// The wrapper stays because two call sites want it and a rename in the
-/// protocol crate should not reach into widget-building code.
+/// [`Capability::consequence`]. The sentences live beside the enum so that the
+/// install prompt and this page cannot drift apart.
 fn capability_description(cap: Capability) -> &'static str {
     cap.consequence()
 }
@@ -257,25 +202,10 @@ fn build_plugin_row(
         .build();
     expander.set_subtitle_lines(if tier == Tier::Development { 3 } else { 2 });
 
-    // **A plugin that failed says so on its own row.**
-    //
-    // Without this a plugin whose process will not start looks exactly like
-    // one that works and has not done anything yet: the failure reaches a
-    // `println!` that a packaged launch has no terminal for, and a line in
-    // `plugin.log` that nobody thinks to open.
-    //
-    // **The pattern is libadwaita's, not GNOME Extensions'.** That app marks a
-    // broken extension with an orange gear, which is a coloured version of the
-    // control beside it and means nothing to anyone who has not learned it.
-    // The documented shape is a symbolic icon in the row's suffix carrying the
-    // `error` style class, so it takes the theme's own error colour in both
-    // light and dark and in high contrast.
-    //
-    // **And the message is text, not colour.** The icon says *something* is
-    // wrong; the tooltip says what. Colour alone would be unreadable to anyone
-    // who cannot distinguish it and invisible to a screen reader, so the icon
-    // also carries an accessible label -- `set_tooltip_text` alone is not
-    // announced.
+    // **A plugin that failed says so on its own row**, or it looks exactly like
+    // one that works and has done nothing yet. As libadwaita documents it: a
+    // symbolic icon with the `error` style class. The icon also carries an
+    // accessible label, because `set_tooltip_text` alone is not announced.
     if let Some(dir) = profile_dir {
         let failures = cordial_plugins::health::load(&cordial_plugins::health::path_in(dir));
         if let Some(failure) = failures.get(&id) {
@@ -319,21 +249,10 @@ fn build_plugin_row(
         tag.set_valign(gtk::Align::Center);
         expander.add_suffix(&tag);
     }
-    // The gear, and only when the plugin declares something to configure —
-    // GNOME's Extensions app does the same, and an extension with nothing to
-    // set simply has no gear there. A permanently insensitive button would
-    // read as broken rather than as "nothing here". ADR-020.
-    //
-    // Placed before Remove so the order down the row is configure-then-destroy,
-    // and so the destructive control stays furthest from the one people press
-    // often.
-    // **The dialog itself, passed as one.** This used to take a
-    // `&impl IsA<gtk::Window>` and downcast it to the preferences window to
-    // reach `push_subpage`. That worked only because every caller happened to
-    // pass the preferences window under a wider static type -- and it would
-    // have failed *silently* the moment one did not, dropping the gear from
-    // every plugin row with no error anywhere. An `AdwPreferencesDialog` is
-    // not a `GtkWindow` at all, so the migration would have done exactly that.
+    // The gear, only when the plugin declares something to configure (ADR-020),
+    // and before Remove so the destructive control is furthest away. `parent` is
+    // the `AdwPreferencesDialog` itself: it is not a `GtkWindow`, and a
+    // downcast that failed would drop the gear from every row without an error.
     {
         let window = parent.clone();
         // `false`: Cordial has no plugin update detection, so nothing can
@@ -565,28 +484,12 @@ fn display_name(plugin: &Plugin) -> String {
     }
 }
 
-/// "Plugins" — a master switch, then what is installed, in the two tiers that
-/// actually exist on disk.
+/// The Plugins page as [`build_plugins_page`] hands it back.
 ///
-/// **Modelled on GNOME's Extensions app, deliberately.** It solves the same
-/// problem with the same materials: one switch that governs the lot with a
-/// one-line caveat under it, System and User-Installed as separate lists, a
-/// switch on every entry, and browsing for more somewhere else entirely. What
-/// was here before was four groups deep in a page that opened with a paragraph
-/// about which document enablement is stored in and which ADR decided that.
-///
-/// **Everything greys out rather than disappearing when the master switch is
-/// off.** Hiding the lists would leave somebody unable to see what they have
-/// installed, or to find the one plugin they wanted to check on, without first
-/// turning plugins back on — and the state they are trying to reason about is
-/// exactly the one where plugins are off.
-/// Returns the page, the Installed group and the master switch, because "Get
-/// Plugins" has to add a row to that exact group the moment an install
-/// succeeds, and every group added to the page afterwards has to be governed
-/// by that switch too. Handing the group
-/// back is what keeps one `build_plugin_row` serving both — the alternative
-/// this project has already been bitten by is a second, similar-looking row
-/// built in the installer's callback that drifts from this one.
+/// "Get Plugins" adds a row to the installed group when an install succeeds, and
+/// every group added afterwards has to be governed by the master switch too.
+/// Handing the group back keeps one `build_plugin_row` serving both, rather than
+/// a second row in the installer that drifts from it.
 pub(super) struct PluginsPage {
     pub(super) page: adw::PreferencesPage,
     /// Holds installed and development plugins alike.
@@ -608,6 +511,19 @@ fn govern(master: &adw::SwitchRow, group: &impl IsA<gtk::Widget>) {
     master.bind_property("active", group, "sensitive").sync_create().build();
 }
 
+/// "Plugins" — a master switch, then what is installed, modelled on GNOME's
+/// Extensions app.
+///
+/// Read from `manifest::discover` and the selected profile's own grants file,
+/// because grants are per profile (ADR-013).
+///
+/// The enable switch is kept by `cordial_plugins::enablement`, apart from the
+/// grants: disabling must not revoke, or people would leave a suspect plugin
+/// enabled to avoid approving it all again. It takes effect at the next launch
+/// and the page says so.
+///
+/// With the master switch off everything greys out rather than disappearing, so
+/// what is installed can still be seen.
 pub(super) fn build_plugins_page(
     parent: &adw::PreferencesDialog,
     config: Rc<RefCell<ShellConfig>>,

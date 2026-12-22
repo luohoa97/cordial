@@ -86,9 +86,6 @@ fn is_roblox_host(host: &str) -> bool {
 ///
 /// Refusing these forms broke the sign-in security check
 /// (`docs/analysis/webview-surface.md` section 12).
-///
-/// Written inline rather than as a helper because `main.rs` compiles this module
-/// a second time without calling it, and every item in it is reported unused.
 pub fn evaluate(uri: &str) -> UriPolicy {
     let inert_about = ["about:blank", "about:srcdoc"]
         .iter()

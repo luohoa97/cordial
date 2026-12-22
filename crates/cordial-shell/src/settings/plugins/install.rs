@@ -27,18 +27,9 @@ use super::{build_plugin_row, display_name, govern, Tier};
 /// "Install a plugin" — a `.tar.zst` picked from disk, unpacked the same
 /// hardened way an index install would be (ADR-014), with no index involved.
 ///
-/// This is the piece that used to be missing entirely: `cordial-plugins`
-/// shipped a fully tested unpacker (`unpack::install_local`) that nothing in
-/// the shell ever called, so "installing a plugin" meant unpacking a `tar`
-/// archive by hand into `~/.local/share/cordial/plugins/` — which is not a
-/// user-facing installer, it is the absence of one. Fetching from a remote
-/// index — the marketplace half of ADR-014 — still needs a network fetcher
-/// this change does not add; this is the half that was reachable without one.
-/// `parent` and `dialog` are both here on purpose and are not interchangeable.
-/// `GtkFileDialog` needs a real `GtkWindow` to be modal against; the plugin
-/// rows need the `AdwPreferencesDialog` because that is what owns the subpages
-/// a plugin's gear pushes. An `AdwDialog` is not a `GtkWindow`, so one handle
-/// cannot serve both.
+/// `parent` and `dialog` are not interchangeable. `GtkFileDialog` needs a real
+/// `GtkWindow` to be modal against, and the plugin rows need the
+/// `AdwPreferencesDialog`, which owns their subpages and is not a `GtkWindow`.
 fn build_install_group(
     parent: &impl IsA<gtk::Window>,
     dialog: &adw::PreferencesDialog,
@@ -405,25 +396,16 @@ fn build_marketplace_entry_row(
     row
 }
 
-/// "Marketplace" — browsing and installing from an index source, per
-/// ADR-014's design and the seam it deliberately leaves open.
+/// "Marketplace" — browsing and installing from an index source, per ADR-014.
 ///
-/// **No index is configured by default, and no key is either.** ADR-014
-/// declines to name a host or ship a signing key — see
-/// `cordial_plugins::sign` and `cordial_plugins::source` for why — so there is
-/// nothing here to point at until the user supplies a directory of their own:
-/// a local checkout of an index repository (`index.json`, an optional
-/// `index.json.minisig`, and an `archives/` directory), exactly what
-/// ADR-014 already designs an index to be. Pointing this at a directory with
-/// no key configured still lists what it offers, because a user cannot decide
-/// whether to trust something they cannot see; every Install button stays
-/// refused, with the reason stated on it, until a key is set and verifies.
+/// No index and no key are configured by default (see `cordial_plugins::sign`
+/// and `source`): the user supplies a directory holding `index.json`, an
+/// optional `index.json.minisig` and `archives/`. Without a key it still lists
+/// what is offered, and every Install button stays refused, with the reason on
+/// it, until a key is set and verifies.
 ///
-/// Two groups rather than one, because they change on different occasions:
-/// configuration (the directory, the key) changes rarely, and the listing is
-/// rebuilt every time "Check for plugins" is pressed. Rebuilding the whole
-/// page on every refresh would also discard whatever the user had just typed
-/// into the other group.
+/// Two groups, so that rebuilding the listing does not discard what the user
+/// typed into the configuration.
 fn build_marketplace_groups(
     parent: &impl IsA<gtk::Window>,
     dialog: &adw::PreferencesDialog,

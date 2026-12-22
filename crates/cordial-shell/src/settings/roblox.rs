@@ -38,21 +38,13 @@ fn build_subtitle(latest: Option<&cordial_update::store::Entry>, overridden: boo
 
 /// The build row: what Latest runs, how to get a newer one, and the two imports.
 ///
-/// Returns the progress meter as well, for the caller to put in the group under
-/// the row: it is a separate widget because a bar inside an `AdwActionRow`
-/// fights the suffix buttons for the width.
-///
-/// **Recomputed by one closure, `refresh`**, which every action calls when it
-/// ends. The row used to be built once and left, which was harmless while
-/// nothing on this page could change what the build was. A download does, and a
-/// row that went on saying "No build yet" beside a finished install is the
-/// stale-label failure this crate keeps rediscovering.
+/// Returns the progress meter too, for the caller to put under the row: a bar
+/// inside an `AdwActionRow` fights the suffix buttons for width. Every action
+/// calls the one `refresh` closure when it ends, or the row goes stale.
 ///
 /// A file or Sober's build is *imported* into the store, never followed
-/// (ADR-054): verified like a download, copied, filed with where it came from,
-/// and forgotten. **Import from Sober is offered only when Sober's directory
-/// holds a build the store does not**, and nothing on the page says Cordial
-/// depends on Sober.
+/// (ADR-054). **Import from Sober is offered only when Sober's directory holds a
+/// build the store does not**, and nothing here says Cordial depends on Sober.
 pub(crate) fn build_build_row(
     window: &gtk::Window,
     on_changed: Rc<dyn Fn()>,

@@ -1,55 +1,24 @@
 //! One block of text that makes a bug report actionable.
 //!
-//! **Every field here exists because a report arrived without it.** The Roblox
-//! build number is the first thing anyone needs and the hardest thing for a
-//! user to find -- it is not in the window title, not in Settings, and the only
-//! place it was written down was a dotfile in a cache directory. The
-//! distribution and the package format matter because Cordial ships in five and
-//! they fail differently: a `.deb` could not start on Ubuntu 24.04 at all
-//! until the GTK feature floor came down from 4.20 to 4.12, which the LTS's
-//! 4.14.5 clears (ADR-032), the AppImage's web view needs WebKitGTK on the
-//! host while the Flatpak carries its own, and one glibc symbol made the
-//! `.rpm` uninstallable on everything but rawhide. None of those is
-//! diagnosable from "it doesn't work on Linux".
+//! Every field is here because a report arrived without it. The Roblox build
+//! number and how Cordial was installed matter most: the packages fail
+//! differently (ADR-032).
 //!
-//! ## What it deliberately does not carry
+//! Somebody is about to paste this into a public issue, so every line has to be
+//! one they would publish: no account name, session token or profile name
+//! (profile names routinely name the account, ADR-007), and no path under
+//! `$HOME`, which usually holds a person's name. `uname -a` includes the
+//! hostname; it is kept for the kernel version and architecture, and a user can
+//! see the line and delete it.
 //!
-//! Somebody is about to paste this into a public issue, so the rule is that
-//! every line has to be one they would be content to publish. No account name,
-//! no session token, no profile name -- profile names are user-chosen and
-//! routinely name the account, which is the same reasoning ADR-007 applies to
-//! what `lifecycle.read` hands a plugin. No path under `$HOME`, because a home
-//! directory is usually a person's name.
+//! There is no `Engine` line: the `Roblox` version is the engine's own, and a
+//! second reading means `cordial_update::engine::scan` walking the whole 118 MB
+//! `libroblox.so`. There is no `Audio` line: the client probes the backend at
+//! startup and the shell does not know which answered, so a report about sound
+//! wants the client's own `Cordial-Audio host backend:` lines.
 //!
-//! `uname -a` is the one judgement call: it includes the machine's hostname,
-//! which is not secret but is not nothing either. It is kept because the kernel
-//! version and architecture are load-bearing and because a user who objects can
-//! see the line and edit it -- which is the argument for a block of plain text
-//! over a button that uploads something.
-//!
-//! ## Two fields that were asked for and are deliberately absent
-//!
-//! **An `Engine` line, separate from `Roblox`.** There is no second number to
-//! report: the version on the `Roblox` line is the engine's own, and reading it
-//! again means `cordial_update::engine::scan` walking the whole 118 MB
-//! `libroblox.so` — it has no early exit, because it must reach EOF to notice a
-//! second differing candidate. A diagnostics command that takes several seconds
-//! is one people stop running.
-//!
-//! **An `Audio` line.** The shell does not know. The backend is probed by the
-//! client at startup — PipeWire, then PulseAudio, then ALSA, then OSS, first
-//! one that answers — and the only thing the shell holds is a sink name, which
-//! answers a different question. The client prints `Cordial-Audio host backend:
-//! <name>` on its own first lines, so a report about sound wants those lines,
-//! and the templates ask for them. Printing a guess here would be the shape
-//! this whole file is written against.
-//!
-//! ## Unknown is a value
-//!
-//! A field that cannot be established says `unknown`. It is not omitted, and it
-//! is never guessed: a report that quietly leaves out the package format looks
-//! complete and sends somebody looking in the wrong place, which is the same
-//! shape as the stub that returns success.
+//! A field that cannot be established says `unknown`. It is never omitted or
+//! guessed.
 
 use std::path::Path;
 
@@ -166,29 +135,11 @@ fn session() -> String {
 
 /// The Roblox build, and how Cordial came to know it.
 ///
-/// **This used to say "unknown" for any APK Cordial did not fetch, and the
-/// reason it gave was wrong.** It claimed there was nothing to read without
-/// parsing Android's binary manifest. There is: the version is stamped in the
-/// extracted `libroblox.so`, `cordial_update::engine::installed_version` scans
-/// for it, and `cordial-run` has printed `engine version ... (read from the
-/// binary)` at every launch the whole time. The diagnostics block was the one
-/// place that did not look.
-///
-/// It matters more than a missing field usually would: the version is the field
-/// that identifies whether their engine is one Cordial can start. Issue #32 is
-/// three exchanges long because of it: the reporter's crash turned on which
-/// build they had, and the block they were asked for could not say.
-///
-/// The three answers are kept distinct because they are different claims. A
-/// fetched build is one Cordial chose; a scanned one is read off the binary
-/// that will actually be loaded, which is the stronger evidence of the two;
-/// and `unknown` now means there is genuinely no library to look at, not that
-/// nobody tried.
-///
-/// **It reads the store now**, because a launch does (ADR-054): the build a
-/// profile on Latest runs is the newest entry that holds its archives and has a
-/// recorded signer, and how it arrived is a record on disk. `CORDIAL_APK` is
-/// said when it is set, since the store then says nothing about what runs.
+/// Read from the store, because a launch does (ADR-054). The version of a build
+/// Cordial did not fetch is scanned out of `libroblox.so`
+/// (`cordial_update::engine::installed_version`), and `unknown` means there is
+/// no library to look at. `CORDIAL_APK` is said when set, since the store then
+/// says nothing about what runs.
 fn roblox() -> String {
     if let Some(apk) = crate::install::override_apk() {
         let engine = roblox_in(&crate::install::engine_cache());
