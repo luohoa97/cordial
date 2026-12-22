@@ -516,7 +516,10 @@ the host's, through the generic call builder; 8 are thunks (printf family,
 `qsort`, `pthread_create`); 40 are the virtual OpenXR loader's honest failures;
 266 stop the guest with a fault naming the function when called; 23 are data;
 2 are weak and null. The stops are the M3 backlog, and each carries its
-reason.
+reason. A weak import is never one of them: with nothing to answer it, it is
+left null, because the engine tests its address. Stubbing the bounds of an
+absent section (`__start_ls_rbx_dyninit1`, build 2.747) made `JNI_OnLoad`
+call into the stub page (#154).
 
 *Corrected at M2*: "the stub dispatches to Cordial's implementation" is not
 true of every function Cordial implements. Several of those implementations

@@ -78,8 +78,8 @@ pub enum Answer {
     Stop,
     /// Host storage for a data import.
     Data,
-    /// A weak import Android's own libraries do not define either, left for
-    /// the linker to resolve to zero exactly as it would on the Quest.
+    /// A weak import nothing here provides, left for the linker to resolve to
+    /// zero, which is what the engine tests for.
     WeakNull,
     /// Nothing: a data import no storage exists for, or one left out on
     /// purpose with `CORDIAL_GUEST_OMIT`. A strong one fails the load.
@@ -370,11 +370,6 @@ const FUNCS: &[(&str, &[Ty], Ret)] = &[
 /// wrong answer rather than a missing one, so they stop instead.
 const CORDIAL_ONLY: &[&str] = &["getaddrinfo", "freeaddrinfo", "gai_strerror", "sysconf"];
 
-/// Weak imports that bionic does not define either, so on the Quest they are
-/// null and the engine checks for that. A stub would turn "not present" into
-/// a call that stops.
-const WEAK_ABSENT_ON_ANDROID: &[&str] = &["__gcov_dump", "__gcov_flush"];
-
 /// Why a function has no dispatch yet, by what is missing. The first match
 /// wins. This is the M3 backlog in the order the design names it.
 fn stop_reason(name: &str) -> String {
@@ -583,13 +578,6 @@ pub fn build(
             table.rows.push(row);
             continue;
         }
-        if *binding == Binding::Weak && WEAK_ABSENT_ON_ANDROID.contains(&name.as_str()) {
-            row.answer = Answer::WeakNull;
-            row.note = "weak, and bionic does not define it either".into();
-            table.rows.push(row);
-            continue;
-        }
-
         let address = if data.contains(name) {
             match data_answer(name, native_answer) {
                 Some((addr, what)) => {
@@ -614,6 +602,19 @@ pub fn build(
             Some((if name == "pthread_getspecific" { get } else { set }) as *mut c_void)
         } else {
             let (handler, answer, note) = function_handler(rt, &answers, name, native_answer, &funcs);
+            // A weak import is never given a stop stub. The engine tests its
+            // address, so a stub says the thing is there. Build 2.747 imports
+            // `__start_ls_rbx_dyninit1` and `__stop_...`, the bounds of a
+            // section it does not have: with stubs, JNI_OnLoad read the 16
+            // bytes between them as function pointers and called the stub's
+            // own `svc; ret` (#154). Left unregistered, both are null, as on
+            // the x86-64 path.
+            if answer == Answer::Stop && *binding == Binding::Weak {
+                row.answer = Answer::WeakNull;
+                row.note = "weak, and nothing here provides it".into();
+                table.rows.push(row);
+                continue;
+            }
             row.answer = answer;
             row.note = note;
             let stub = rt.register(name, handler);
@@ -884,14 +885,18 @@ mod tests {
         }
     }
 
-    /// Weak gcov hooks stay null as on Android; an omitted import and a data
-    /// import with no known layout are not registered at all, which is what
-    /// makes the link fail naming them.
+    /// A weak import nothing provides stays null, where a stop stub made
+    /// JNI_OnLoad branch into the stub page (#154); one with an answer keeps
+    /// it. An omitted import and a data import with no known layout are not
+    /// registered at all, which is what makes the link fail naming them.
     #[test]
     fn what_is_not_answered_is_not_registered() {
         let (_rt, t) = table_for(
             &[
                 ("__gcov_dump", Binding::Weak),
+                ("__start_ls_rbx_dyninit1", Binding::Weak),
+                ("__stop_ls_rbx_dyninit1", Binding::Weak),
+                ("getentropy", Binding::Weak),
                 ("strlen", Binding::Strong),
                 ("some_mystery_variable", Binding::Strong),
                 ("stdout", Binding::Strong),
@@ -899,11 +904,16 @@ mod tests {
             &["some_mystery_variable", "stdout"],
             &["strlen"],
         );
-        assert_eq!(address(&t, "__gcov_dump"), None);
+        for name in ["__gcov_dump", "__start_ls_rbx_dyninit1", "__stop_ls_rbx_dyninit1"] {
+            assert_eq!(address(&t, name), None, "{name}");
+        }
+        assert!(address(&t, "getentropy").is_some(), "a weak import with an answer keeps it");
         assert_eq!(address(&t, "strlen"), None);
         assert_eq!(address(&t, "some_mystery_variable"), None);
         let row = |n: &str| t.rows.iter().find(|r| r.symbol == n).unwrap().answer;
         assert_eq!(row("__gcov_dump"), Answer::WeakNull);
+        assert_eq!(row("__start_ls_rbx_dyninit1"), Answer::WeakNull);
+        assert_eq!(row("__stop_ls_rbx_dyninit1"), Answer::WeakNull);
         assert_eq!(row("strlen"), Answer::Unanswered);
         assert_eq!(row("some_mystery_variable"), Answer::Unanswered);
         assert_eq!(row("stdout"), Answer::Data);
