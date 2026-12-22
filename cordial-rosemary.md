@@ -128,6 +128,10 @@ Why: [ADR-068](https://github.com/luohoa97/cordial/blob/main/docs/adr/ADR-068-co
   Install Rosemary yourself and put it on `PATH`, or set `CORDIAL_ROSEMARY`.
 - **No network**: a copy Cordial already downloaded is used. With none, the
   download fails and names the address it could not reach.
+- **"vkEnumeratePhysicalDevices failed" or "Could not get EGL display" in the
+  Flatpak**: 0.36.2 and earlier did not show Rosemary the sandbox's graphics
+  drivers. Later versions add their directories to `LD_LIBRARY_PATH`, after any
+  you set.
 - **FUSE**: the AppImage mounts itself and needs `/dev/fuse` and `libfuse.so.2`.
   Without them, or inside a Flatpak, Cordial sets `APPIMAGE_EXTRACT_AND_RUN=1`
   (unless you set it), so the AppImage unpacks into `$TMPDIR` on each start. That
