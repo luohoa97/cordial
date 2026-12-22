@@ -25,7 +25,7 @@
 //! fields that are read sit at the start, at offsets fixed by the Vulkan
 //! specification.
 
-use std::ffi::{c_char, c_void, CStr, CString};
+use std::ffi::{c_char, c_void, CString};
 use std::io::Read;
 use std::time::{Duration, Instant};
 
@@ -253,9 +253,9 @@ const STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES: u32 = 1_000_196_000;
 const API_1_1: u32 = (1 << 22) | (1 << 12);
 
 fn text_of(buf: &[c_char]) -> Option<String> {
-    // SAFETY: the buffers are zero-initialised and the driver writes at most
-    // their length; `from_ptr` stops at the first NUL, which is inside them.
-    let s = unsafe { CStr::from_ptr(buf.as_ptr()) }.to_string_lossy().trim().to_string();
+    // Ends at the buffer if a driver leaves out the NUL, rather than reading on.
+    let bytes: Vec<u8> = buf.iter().map(|&c| c as u8).take_while(|&b| b != 0).collect();
+    let s = String::from_utf8_lossy(&bytes).trim().to_string();
     (!s.is_empty()).then_some(s)
 }
 
@@ -396,11 +396,7 @@ fn list_devices(instance: VkInstance, load: &dyn Fn(VkInstance, &str) -> PfnVoid
         } else {
             continue;
         }
-        let bytes: &[u8] = {
-            // SAFETY: `raw` is 824 initialised bytes, and any bit pattern is a
-            // valid `u8`.
-            unsafe { std::slice::from_raw_parts(props.properties.raw.as_ptr().cast::<u8>(), 824) }
-        };
+        let bytes: Vec<u8> = props.properties.raw.iter().flat_map(|w| w.to_ne_bytes()).collect();
         let word = |at: usize| u32::from_ne_bytes(bytes[at..at + 4].try_into().expect("four bytes"));
         // Offsets from `VkPhysicalDeviceProperties`: apiVersion, driverVersion,
         // vendorID, deviceID, deviceType, then deviceName[256].
@@ -564,6 +560,15 @@ pub fn probe_with(exe: &std::path::Path, limit: Duration) -> Result<Vec<Device>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn driver_text_stops_at_the_nul_or_at_the_buffer() {
+        let text = |s: &[u8]| text_of(&s.iter().map(|&b| b as c_char).collect::<Vec<_>>());
+        assert_eq!(text(b" RADV \0junk").as_deref(), Some("RADV"));
+        assert_eq!(text(b"\0junk"), None);
+        // No NUL at all, which `CStr::from_ptr` would have read past.
+        assert_eq!(text(b"RADV").as_deref(), Some("RADV"));
+    }
 
     fn nvidia() -> Device {
         Device {
