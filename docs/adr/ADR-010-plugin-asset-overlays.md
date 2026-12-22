@@ -105,21 +105,19 @@ step, because nothing was ever overwritten to begin with.
 substitution possible, same as it is on Sober and Bloxstrap. Cordial documents
 it and does not build detection for it. See "What is still refused" above.
 
-**A real limitation, not a silent gap:** `extract_to` — used for the CA bundle
-and for anything the engine opens by a real filesystem path rather than through
-`AAssetManager` — is **not** overlay-aware in this change. It continues to
-extract only the APK's own files, unmodified, and skips a destination that
-already exists so repeat launches stay cheap. Materialising overlay content
-into that same tree would require a way to tell "this file is the original,
-skipped because it's already there" from "this file is an overlay copy, and
-restoring it means deleting it so the original re-extracts" — which needs a
-manifest of what was overlaid, not the presence check `extract_to` uses today.
-Building that manifest without risking a corrupted or half-restored tree was
-judged not worth doing in this change; the honest scope of this ADR is the
-`AAssetManager` path, which is what covers the textures, sounds, models and
-fonts people actually ask to override. Extending `extract_to` is future work,
-tracked by this paragraph rather than a silent limitation someone has to
-rediscover.
+**Superseded limitation:** this change covered only `AAssetManager`. Files the
+engine opens by path are covered too since the resolver of
+[ADR-021](ADR-021-everything-is-a-plugin.md) was wired into
+`native/system_paths.cpp`. Nothing is materialised into the extracted tree;
+`extract_to` still writes only the APK's own files.
+
+On that route `realpath` answers for the original, never the overlay file, so
+that a later write stays recognised as an asset write (for a name only an
+overlay has, it returns the path as asked). `opendir` does not list
+overlay-only files. Paths reaching an asset through a symlink elsewhere, such as
+the run directory's `exe/cacert.pem`, are not redirected. An overlay may replace
+`ssl/cacert.pem`, as it always could through `AAssetManager`; doing so is
+logged as a warning.
 
 ## What would change this again
 

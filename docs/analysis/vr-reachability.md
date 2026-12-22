@@ -112,7 +112,7 @@ logged calls for `openxr`, `oculus`, `libopenxr` or any `.so` name containing
 `vr` returned nothing, **the engine never attempted to open a VR runtime
 library**.
 
-`dlopen` is not traced. `native/system_paths.cpp` wraps nine calls and `dlopen`
+`dlopen` is not traced. `native/system_paths.cpp` wraps ten calls and `dlopen`
 is not among them: `stat`, `lstat`, `access`, `opendir`, `realpath`,
 `readlink`, `fopen`, `open`, `statvfs`. Every `dlopen` in the tree belongs to
 upstream bionic under `third_party/`. A grep of that log for a library name

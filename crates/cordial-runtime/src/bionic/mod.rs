@@ -1157,7 +1157,13 @@ mod aaudio_tests {
 pub fn system_path_overrides() -> Vec<(&'static str, *mut c_void)> {
     extern "C" {
         fn cordial_system_symbols(count: *mut usize) -> *const Symbol;
+        fn cordial_set_overlay_resolver(
+            resolve: unsafe extern "C" fn(*const c_char, c_int, *mut c_char, usize) -> c_int,
+        );
     }
+    // Here rather than at startup so nothing can take the table without it.
+    // SAFETY: stores one function pointer in system_paths.cpp.
+    unsafe { cordial_set_overlay_resolver(crate::android::asset::cordial_overlay_resolve) };
     symbol_table(cordial_system_symbols)
 }
 
