@@ -2,6 +2,7 @@
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, Ordering};
+use std::sync::Mutex;
 
 use super::pointer::{canvas_scale, to_pixels};
 use super::protocol::{
@@ -696,6 +697,19 @@ pub fn current_title_bar() -> cordial_host_core::title_bar::TitleBar {
 /// The change the pump has yet to apply, taken so it is applied once.
 pub(crate) fn take_pending_title_bar() -> Option<cordial_host_core::title_bar::TitleBar> {
     TITLE_BAR_PENDING.swap(false, Ordering::Relaxed).then(current_title_bar)
+}
+
+/// A line the pump has yet to show, left here for the same reason as
+/// [`TITLE_BAR_PENDING`]. A newer one replaces it.
+static NOTE_PENDING: Mutex<Option<String>> = Mutex::new(None);
+
+/// Show `text` over the game for a few seconds.
+pub fn show_note(text: String) {
+    *NOTE_PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(text);
+}
+
+pub(crate) fn take_pending_note() -> Option<String> {
+    NOTE_PENDING.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
 /// Whether the last `sync_canvas_geometry` had no content rectangle to work

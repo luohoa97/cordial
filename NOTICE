@@ -82,3 +82,10 @@ not compiled into any binary: the OpenXR layout-diff gate
 tools/vr/gen-guest-xr.py generates the guest's OpenXR tables from the matching
 xr.xml, which is not vendored. Each header carries its SPDX line.
 -------------------------------------------------------------------------------
+DB-IP City Lite
+IP Geolocation by DB-IP
+Licensed under the Creative Commons Attribution 4.0 International License.
+https://db-ip.com
+
+crates/cordial-runtime/src/server_place.rs names the places of Roblox's address
+ranges from it, with changes. THIRD-PARTY-NOTICES.md says which.

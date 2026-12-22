@@ -101,7 +101,7 @@ pub use open::open;
 use open::TouchStandIn;
 #[cfg(test)]
 pub(crate) use placement::take_pending_title_bar;
-pub use placement::{current_title_bar, set_title_bar};
+pub use placement::{current_title_bar, set_title_bar, show_note};
 use pointer::to_pixels;
 pub(crate) use pointer_lock::pointer_lock_report;
 pub use pump::{

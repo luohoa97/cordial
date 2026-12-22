@@ -428,6 +428,7 @@ pub fn poll() {
             }
             Event::Server { address, port } => {
                 tracing::info!(target: "game", "server {address}:{port}");
+                crate::server_place::announce(&address);
                 STATE.lock().unwrap_or_else(|e| e.into_inner()).server_address = Some(address);
             }
             Event::Left => {

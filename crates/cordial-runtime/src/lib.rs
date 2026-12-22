@@ -79,6 +79,7 @@ pub mod profile;
 pub mod refresh;
 pub mod roblox_api;
 pub mod secrets;
+pub mod server_place;
 pub mod storage;
 pub mod stubs;
 pub mod symtab;
