@@ -44,7 +44,7 @@ first person took the engine's answer to true and Cordial requested the lock;
 Escape dropped it and a second Escape took it back. But holding the right button
 in third person left the answer *false* for the whole drag -- so the
 false-to-true crossing this file simulates is not something that build was seen
-to do. See `wayland::pointer_lock::LOCK_WANTED_BEFORE_RIGHT_DRAG`. The seam still tests the
+to do. See `wanted_before_drag` in `wayland/lock_state.rs`. The seam still tests the
 state machine; it no longer stands in for observed engine behaviour.
 
 And a headless nested sway never confirms a constraint: it answers no request

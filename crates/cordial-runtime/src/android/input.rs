@@ -38,10 +38,9 @@ pub use keyboard::{
     report_keyboard_state,
 };
 pub use mouse::{
-    accumulate_unlocked_delta, deliver_mouse, deliver_mouse_button, engine_wants_pointer_lock,
-    flush_stale_unlocked_delta, forget_pending_unlocked_delta, mouse_button_events, note_pointer_motion,
-    pass_mouse_button, pass_mouse_move, pass_mouse_move_delta, recently_active, reset_mouse_delta, roblox_mouse_button,
-    set_mouse_lock_native, since_last_mouse_move, wheel, FAKE_ENGINE_LOCK,
+    deliver_mouse, deliver_mouse_button, engine_wants_pointer_lock, mouse_button_events, pass_mouse_button,
+    pass_mouse_move, pass_mouse_move_delta, recently_active, roblox_mouse_button, set_mouse_lock_native,
+    since_last_mouse_move, wheel, FAKE_ENGINE_LOCK, MOUSE_MOTION,
 };
 pub use script::{script_button, script_click, script_move, script_type};
 pub use text::{

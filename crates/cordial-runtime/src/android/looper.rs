@@ -1041,12 +1041,9 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                 super::input::pass_mouse_move(x, y);
             }
             if motion_ping {
-                // Fixed position -- see `ping-on`'s own comment. Deliberately
-                // not `pass_mouse_move_delta(x, y, 0.0, 0.0)`, which would ALSO
-                // move `MOUSE_LAST`'s idea of where the pointer sits away from
-                // wherever the real pointer last was, and desync the very next
-                // real move's delta. Calling `pass_mouse_move` with the same
-                // position keeps `MOUSE_LAST` honestly at that position too.
+                // Fixed position; see `ping-on`'s own comment. `pass_mouse_move` and
+                // not `pass_mouse_move_delta`, so that the last position Cordial
+                // remembers is the one the engine was just told.
                 if game_activity_handle.is_some() {
                     super::input::pass_mouse_move(640.0, 360.0);
                 }

@@ -720,6 +720,9 @@ answered by a comment the same change had added. What changed as a result:
   here can settle that without a live compositor and a logging patch, which is
   the same gap the paragraph above already named. What is no longer claimed is
   that the design is safe against it either way.
+  **Settled for KWin on 2026-12-22:** it sends the motion first every time, so each
+  report carries the movement before it and the total stays right. See
+  [pointer-lock-state.md](pointer-lock-state.md).
 - **A real, fixable gap, found and closed:** a `relative_motion` sample
   already sitting in `PENDING_UNLOCKED_DELTA` when a web-view dialog opens was
   never cleared. `dialog_in_front`'s early-return in `relative_pointer_motion`

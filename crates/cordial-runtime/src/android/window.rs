@@ -1025,17 +1025,7 @@ impl HostWindow {
             }
         }
 
-        super::input::reset_mouse_delta();
-        // `forget_pending_unlocked_delta`'s own doc says it is called "at
-        // every site that also calls `reset_mouse_delta`" -- nothing on the
-        // X11 path currently writes `PENDING_UNLOCKED_DELTA` (only
-        // `wayland/relative.rs`'s `relative_pointer_motion` does), so there is never
-        // anything here to forget. Called anyway so the doc's claim stays
-        // true rather than true of Wayland only, and so a lock taken right
-        // as the pointer crosses into the canvas does not carry a stray
-        // sample forward if this backend ever grows a relative-motion source
-        // of its own.
-        super::input::forget_pending_unlocked_delta();
+        super::input::MOUSE_MOTION.reset();
 
         if super::input::trace_mouse() {
             tracing::trace!(target: "input::mouse",
@@ -1077,9 +1067,8 @@ impl HostWindow {
             (self.xlib.flush)(self.display);
         }
 
-        super::input::reset_mouse_delta();
+        super::input::MOUSE_MOTION.reset();
         // See the matching call in `lock_pointer` for why this is here too.
-        super::input::forget_pending_unlocked_delta();
 
         if super::input::trace_mouse() {
             tracing::trace!(target: "input::mouse", "X11 pointer lock released");

@@ -4,9 +4,7 @@ use std::sync::atomic::Ordering;
 use std::sync::OnceLock;
 
 use super::keyboard::{KEYS_HELD, KEYS_HELD_COUNT};
-use super::mouse::{
-    mouse_last_position, pass_mouse_move_delta, pointer_seen_at, send_mouse_move, since_last_mouse_move,
-};
+use super::mouse::{pass_mouse_move_delta, pointer_seen_at, send_mouse_move, since_last_mouse_move, MOUSE_MOTION};
 use super::touch::TOUCHSCREEN_REPORTED;
 
 /// Send a zero-delta `nativePassMouseMove` while a key is held, so the engine's
@@ -35,7 +33,7 @@ use super::touch::TOUCHSCREEN_REPORTED;
 /// engine is watching this one call landing, not the camera actually turning.
 ///
 /// **Why a real position matters.** The dex declares this native as an
-/// absolute position plus a delta, and `MOUSE_LAST` is the last position a
+/// absolute position plus a delta, and `MOUSE_MOTION` has the last position a
 /// genuine pointer event reported — reusing it, with a (0, 0) delta, tells the
 /// engine truthfully where the pointer already is and that it has not moved,
 /// which is honest in both halves. Inventing a position (window centre, say)
@@ -156,7 +154,7 @@ pub fn idle_keepalive() {
     if KEYS_HELD.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
         return;
     }
-    if let Some((x, y)) = mouse_last_position() {
+    if let Some((x, y)) = MOUSE_MOTION.last_position() {
         pass_mouse_move_delta(x, y, 0.0, 0.0);
     }
 }
