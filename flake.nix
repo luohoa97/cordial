@@ -194,6 +194,9 @@
             pipewire
             webkitgtk_6_0
 
+            # GIO's TLS backend, which the web view loads at run time.
+            glib-networking
+
             # Headers only, same reasoning as pipewire/webkitgtk above and
             # matching packaging/rpm/cordial.spec's BuildRequires list:
             # native/CMakeLists.txt compiles the real ALSA/PulseAudio backend
