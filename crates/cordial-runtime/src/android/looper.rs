@@ -635,6 +635,18 @@ fn no_close_exit() -> bool {
     *ON.get_or_init(|| std::env::var_os("CORDIAL_NO_CLOSE_EXIT").is_some())
 }
 
+/// Pump this thread's looper, as Android's UI thread does.
+///
+/// AGDK registers its command and input pipes on the looper belonging to the
+/// thread that called `initializeNativeCode`, and expects that thread to keep
+/// polling. Sleeping instead means the engine's own messages, including the one
+/// that says the window is ready, are never delivered and it never draws.
+///
+/// `game_activity_handle`, when set, is also where host input joins this loop:
+/// each iteration drains the active display backend through
+/// `android::pump_input_events`, which never blocks, so the loop's timing is
+/// unchanged. `None` is for callers that never bring AGDK up, such as the
+/// app-bridge-only path driven by `CORDIAL_SKIP_AGDK`.
 pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
     install_signal_handlers();
     // `--run 0` means no deadline at all: run until the window is closed or a

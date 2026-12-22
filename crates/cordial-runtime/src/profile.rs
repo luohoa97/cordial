@@ -31,10 +31,10 @@ use std::sync::OnceLock;
 /// Where profiles live. `$XDG_DATA_HOME/cordial/profiles`, falling back the way
 /// the rest of the tree does.
 ///
-/// One implementation, in the shell, rather than the same environment walk
-/// written twice. The client claims its profile through
-/// `cordial_host_core::profile`, so a second copy of this that drifted by a
-/// character would lock one directory and write to another.
+/// One implementation, in `cordial_host_core::profile`, rather than the same
+/// environment walk written twice: the client claims its profile there, so a
+/// second copy that drifted by a character would lock one directory and write to
+/// another.
 pub fn root() -> PathBuf {
     cordial_host_core::profile::root()
 }
@@ -70,7 +70,7 @@ static ACTIVE: OnceLock<PathBuf> = OnceLock::new();
 /// which is the corruption ADR-012's lock exists to prevent — arriving by a
 /// different door.
 pub fn set_active(dir: PathBuf) -> Result<(), String> {
-    // Create and tighten here as well as in the shell's `acquire`, because they
+    // Create and tighten here as well as in `cordial_host_core`'s `acquire`, because they
     // are not the same door and this one runs first: `parse()` resolves
     // `--profile` before `main` claims anything. A hand-started `cordial-run
     // --profile <name>` used to reach only this, and so ran against a
