@@ -391,6 +391,8 @@ substitution exists to skip. Logged rather than assumed: the engine asks for
 after the first resize. `vk_create_swapchain_khr` now raises it anyway when a
 replacement mode is chosen and the engine asked for fewer, and says so; on
 today's build that branch is not taken.
+By 2026-08-25, on a current APK, every swapchain in the log asked for 4, first
+creation and recreation alike, so the engine's request is not a constant.
 
 ### The Choreographer is not it either
 
@@ -818,3 +820,13 @@ which are corrected for:**
 So: Cordial is genuinely lighter at rest and much lighter in memory, its
 startup burst is no longer the worst of the three, and a like-for-like signed-in
 comparison has still never been run.
+
+## What the engine's zero-timeout poll loop cost, and what the backoff did
+
+Roblox calls `ALooper_pollOnce(0)` in a tight loop. On a live client in Brookhaven
+with a real `epoll_wait` per call, one thread sat at 99.5% of a core with every
+stack sample under `looper_poll_once`, while the GPU sat at 45% and did not clock
+past 967 MHz of 1.50 GHz. With the backoff on and off in one session
+(`CORDIAL_POLL_COALESCE_US=0` as the control), gated: 3,261 polls/s, 1.2% on that
+thread, 9.0% for the process, median 240 fps. Off: 9,670,516 polls/s, 99.7% and
+108.7%, median 237 fps.
