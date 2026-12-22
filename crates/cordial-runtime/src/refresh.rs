@@ -7,44 +7,26 @@
 //! nativePassCurrentDisplayRefreshRate(F)V  the one in force now
 //! ```
 //!
-//! **Cordial had never called either, and now calls both.** For most of this
-//! module's life the engine ran with whatever it assumes when the application
-//! says nothing, and AGENTS.md's note that the frame rate is a hard FIFO vsync
-//! lock to the output's refresh — 60 Hz gives 60, a 50 Hz monitor gives 49.4
-//! even in fullscreen — was written against that silence. `bin/load/`'s
-//! `wire_refresh_rate` now resolves both natives and calls them: once at
-//! startup and again whenever GDK's monitor list changes (a hotplug, or the
-//! window landing on a different output), using the policy this module
-//! decides and `crate::android::wayland::current()` for which output the
-//! engine's own window is mostly on. **Whether telling it changes the frame
-//! rate is still untested** — `wire_refresh_rate`'s own doc comment says so in
-//! full and marks the two-monitor path `UNVERIFIED` pending a machine that has
-//! one.
+//! `bin/load/`'s `wire_refresh_rate` calls both, at startup and whenever GDK's
+//! monitor list changes, using the policy this module decides. Telling the engine
+//! the rate does not by itself change its frame rate, which follows its scheduler
+//! target (ADR-044). The two-monitor path has not been run on real hardware.
 //!
 //! ## A window can be on two outputs at once, and Wayland means it
 //!
-//! `wl_surface.enter` fires once per output a surface overlaps, so "the
-//! monitor" is not a well-defined thing to ask for. Dragging a window across a
-//! boundary genuinely puts it on both, sometimes for as long as the user leaves
-//! it there.
-//!
-//! The engine's interface does not admit that: `nativePassCurrentDisplayRefreshRate`
-//! takes one float. So a choice has to be made, and it is made here rather than
-//! left to whichever call site happens to run:
+//! `wl_surface.enter` fires once per output a surface overlaps, but
+//! `nativePassCurrentDisplayRefreshRate` takes one float. So the choice is made
+//! here rather than by whichever call site happens to run:
 //!
 //! * **Supported** is the union across every output the display has, not just the
-//!   ones the window is on. The window can be moved, and a list that shrank when
-//!   it crossed a boundary would make the engine renegotiate for no reason.
-//! * **Current** is the rate of the output the window is *most* on, which is what
-//!   GDK's `monitor_at_surface` already answers and, on the compositors that
-//!   matter, is the one driving the frame callbacks.
+//!   ones the window is on, so the list does not shrink when the window crosses a
+//!   boundary.
+//! * **Current** is the rate of the output the window is *most* on
+//!   (`monitor_at_surface`).
 //!
-//! **Untested, and stated so it is not mistaken for measured:** whether a window
-//! spanning a 60 Hz and a 144 Hz output actually presents at the rate GDK names.
-//! It is the reasonable reading of how compositors schedule, and this project has
-//! been wrong before about exactly this class of thing. If it turns out a
-//! spanning window is paced by the slower output, `current_for` is the one
-//! function that has to change.
+//! **Untested:** whether a window spanning a 60 Hz and a 144 Hz output actually
+//! presents at the rate GDK names. If it is paced by the slower one,
+//! `current_for` is the function to change.
 
 /// The rate Cordial last told the engine is in force, in hundredths of a hertz
 /// so it fits an atomic. Zero is "never told". Read by `flags.rs`, which is

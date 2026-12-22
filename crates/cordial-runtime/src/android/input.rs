@@ -89,30 +89,19 @@ pub const META_ALT_ON: i32 = 2;
 pub const META_CTRL_ON: i32 = 0x1000;
 pub const META_CAPS_LOCK_ON: i32 = 0x100000;
 
-/// Say that a native the input path wanted is not there — at the first drop,
+/// Say that a native the input path wanted is not there: at the first drop,
 /// and then at each power of ten.
 ///
-/// "Not there" covers both ways it happens: an AGDK native that
-/// `initializeNativeCode` has not put in the natives table, and a
-/// `NativeInputInterface`/`NativeGLInterface` export the loader could not
-/// resolve. Both end the same way, with an input event going nowhere.
+/// "Not there" covers an AGDK native that `initializeNativeCode` has not put in
+/// the natives table, and a `NativeInputInterface`/`NativeGLInterface` export the
+/// loader could not resolve. Both mean an input event goes nowhere, and silence
+/// makes "the trace said nothing" indistinguishable from "the engine never
+/// received the key".
 ///
-/// `Ok(None)` used to be silent everywhere in this module, on the grounds that a
-/// call arriving before `initializeNativeCode` has finished is a normal startup
-/// race. The cost of that silence was measured the hard way: a session run with
-/// `CORDIAL_ANDROID_TRACE=1`, pressing keys in an experience, printed no
-/// `onKeyDownNative` line at all — and "the trace said nothing" and "the engine
-/// never received the key" were the same observation, with no way to tell them
-/// apart without changing the code first.
-///
-/// Not once, and not per event. Once is indistinguishable from a startup race;
-/// per event would bury the log under one line per keystroke. At decade
-/// boundaries a race prints a single line and a native that never registers
-/// keeps coming back, which is the distinction that was missing.
-///
-/// Deliberately not behind `CORDIAL_ANDROID_TRACE`: input being dropped on the
-/// floor is not tracing, and the one run where it mattered had the flag on and
-/// still learned nothing.
+/// Once would look like a startup race and per event would bury the log; at
+/// decade boundaries a race prints one line and a native that never registers
+/// keeps coming back. Deliberately not behind `CORDIAL_ANDROID_TRACE`, because
+/// dropped input is not tracing.
 pub(crate) fn report_unregistered(name: &'static str) {
     crate::unimplemented::record(crate::unimplemented::Kind::NativeNotRegistered, name);
     static DROPPED: Mutex<Vec<(&'static str, u64)>> = Mutex::new(Vec::new());

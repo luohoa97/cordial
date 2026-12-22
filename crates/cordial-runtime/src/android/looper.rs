@@ -536,26 +536,6 @@ pub fn prepare_for_current_thread() -> bool {
     Looper::prepare().is_some()
 }
 
-/// Pump this thread's looper, as Android's UI thread does.
-///
-/// AGDK registers its command and input pipes on the looper belonging to the
-/// thread that called `initializeNativeCode`, and expects that thread to keep
-/// polling. Sleeping instead means the engine's own messages — including the one
-/// that says the window is ready — are queued and never delivered, so it sits
-/// with a surface it has not been told about and never draws.
-///
-/// `game_activity_handle`, when set, is also where host input joins this same
-/// loop: every ~50ms iteration — the bounded timeout below — is a chance to
-/// drain whatever mouse/keyboard events queued up on the active display
-/// backend and deliver them through
-/// `onTouchEventNative`/`onKeyDownNative`/`onKeyUpNative`, via
-/// `android::pump_input_events`, which dispatches to whichever of `window`
-/// (X11) or `wayland` is live — see `android::backend`. That function is
-/// non-blocking by construction (see its own doc comment), so folding it into
-/// this loop does not change this function's own timing behaviour — it is
-/// still bounded by the same 50ms `epoll_wait` timeout either way. `None` (no
-/// handle) is the case for callers that never bring AGDK up at all, e.g. the
-/// app-bridge-only path driven by `CORDIAL_SKIP_AGDK`.
 /// Set from the `SIGTERM`/`SIGINT` handler. The only thing a signal handler is
 /// allowed to touch here, and the only thing it needs to: the pump notices
 /// within one 50ms iteration and takes the same way out as a closed window.

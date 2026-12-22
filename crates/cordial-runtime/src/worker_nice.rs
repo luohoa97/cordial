@@ -1,19 +1,14 @@
 //! Lower Roblox's worker threads, for machines with few CPU threads.
 //!
 //! Every engine thread inherits the client's nice value, so with two cores
-//! `Main`, the thread that presents, queues for one behind the `RBX Worker`
-//! threads.
+//! `Main`, the thread that presents, queues behind the `RBX Worker` threads.
 //!
-//! **Off unless asked for, because it is a trade.** Measured in Phantom Forces'
-//! menu and free camera on two cores (four CPU threads), workers lowered by 5,
-//! six runs each way: frames over 100 ms fell from 4-8 a run to 0-3, but
-//! hitches of 12 to 25 ms at the return to the menu rose from 5-12 to 19-43.
-//! A few long freezes become more short ones, and hitches while the camera
-//! flies did not change.
+//! **Off unless asked for, because it is a trade**: fewer long freezes, more
+//! short hitches (`docs/analysis/startup-and-idle-cost.md`).
 //!
 //! Scheduling is Cordial's to decide under ADR-001: nothing inside
-//! `libroblox.so` is touched, only the kernel's per-thread nice of threads in
-//! this process, through `setpriority`.
+//! `libroblox.so` is touched, only the kernel's per-thread nice, through
+//! `setpriority`.
 //!
 //! Only a thread still at the nice of the process's first thread is lowered.
 //! **Lowering is one-way for a normal user**: raising a nice back needs

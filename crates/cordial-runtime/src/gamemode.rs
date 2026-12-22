@@ -1,27 +1,17 @@
 //! Feral Interactive's GameMode, asked for over D-Bus.
 //!
-//! GameMode is a request rather than a wrapper. There is nothing to link and
-//! nothing to `LD_PRELOAD`: `gamemoded` owns `com.feralinteractive.GameMode` on
-//! the session bus and takes `RegisterGame(i pid)` / `UnregisterGame(i pid)`.
-//! While a client is registered it puts the CPU governor in performance, raises
-//! the process's I/O and scheduling priority, puts the GPU in its performance
-//! profile and inhibits the screensaver. That last one is not a footnote for a
-//! game the user plays with a controller and does not touch the keyboard for.
+//! `gamemoded` owns `com.feralinteractive.GameMode` on the session bus and takes
+//! `RegisterGame(i pid)` / `UnregisterGame(i pid)`; there is nothing to link or
+//! `LD_PRELOAD`. While registered it puts the CPU governor and GPU in their
+//! performance profiles, raises priority and inhibits the screensaver, which
+//! matters for a controller player.
 //!
-//! **Absence is the ordinary case and must not fail a launch.** Most machines
-//! do not have gamemoded, and this is an optimisation rather than a dependency
-//! -- a client that refused to start because a performance daemon was missing
-//! would be a far worse bug than the frame it was trying to save. Every failure
-//! here is reported in one line and stepped over.
+//! **Absence is the ordinary case and must not fail a launch.** Every failure is
+//! reported in one line and stepped over.
 //!
-//! On by default, which is what Sober does. `CORDIAL_GAMEMODE=0` turns it off,
-//! and that is the control: it is the only way to show, in the same session,
-//! that a timing difference came from this and not from something else.
-//!
-//! **This lived in `bin/load/` and moved here so a live `settings.set` can
-//! reach it (ADR-044).** The setting is a request to a daemon and registration
-//! is per pid, so it can be made and withdrawn at any time; the only thing that
-//! ever made it launch-only was that nothing outside the binary could call it.
+//! On by default, as Sober does. `CORDIAL_GAMEMODE=0` turns it off, which is the
+//! control. It lives here rather than in `bin/load/` so a live `settings.set` can
+//! reach it (ADR-044): registration is per pid and can be withdrawn at any time.
 
 use std::sync::mpsc;
 use std::sync::Mutex;

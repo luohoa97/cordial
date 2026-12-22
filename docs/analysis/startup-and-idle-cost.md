@@ -830,3 +830,11 @@ past 967 MHz of 1.50 GHz. With the backoff on and off in one session
 (`CORDIAL_POLL_COALESCE_US=0` as the control), gated: 3,261 polls/s, 1.2% on that
 thread, 9.0% for the process, median 240 fps. Off: 9,670,516 polls/s, 99.7% and
 108.7%, median 237 fps.
+
+## Lowering Roblox's worker threads is a trade on two cores
+
+Measured in Phantom Forces' menu and free camera on two cores (four CPU
+threads), `RBX Worker` nice lowered by 5, six runs each way: frames over 100 ms
+fell from 4-8 a run to 0-3, hitches of 12 to 25 ms at the return to the menu rose
+from 5-12 to 19-43, and hitches while the camera flew did not change. Hence
+`CORDIAL_WORKER_NICE` is off unless asked for (`worker_nice.rs`).
