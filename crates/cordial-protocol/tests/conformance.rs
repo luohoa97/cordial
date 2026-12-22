@@ -416,10 +416,10 @@ fn launcher_session(link: Link, manifest_id: &str, flaws: LauncherFlaws) {
                 }
                 live = Some(n);
             }
-            Frame::Event(e) => {
-                if msg::check(msg::Kind::Event, &e.ev, &e.p).is_err() && flaws.closes_on_range_errors {
-                    return;
-                }
+            Frame::Event(e)
+                if msg::check(msg::Kind::Event, &e.ev, &e.p).is_err() && flaws.closes_on_range_errors =>
+            {
+                return;
             }
             _ => {}
         }

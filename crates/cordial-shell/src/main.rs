@@ -42,7 +42,6 @@ mod live;
 mod migration;
 mod multi_instance_warning;
 mod profile_switcher;
-mod refresh_watch;
 mod report;
 mod roblox_versions;
 mod runtime_update;
@@ -54,13 +53,6 @@ mod updater;
 mod vr_settings;
 mod quest_wizard;
 mod x11_notice;
-// The window itself needs webkitgtk6.0-devel, which an immutable host does not
-// have; the policy beside it needs nothing and is always compiled, because it is
-// the part that has to be right and it should be under test everywhere.
-#[cfg(feature = "webview")]
-mod webview;
-mod webview_policy;
-use cordial_shell::webview_captcha;
 mod window;
 use cordial_shell::window_state;
 

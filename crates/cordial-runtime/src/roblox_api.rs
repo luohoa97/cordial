@@ -163,20 +163,6 @@ fn fetch_json(url: &str, what: &str) -> Option<serde_json::Value> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// An asset id is validated before it becomes part of a URL, so a
-    /// malformed one costs no request at all.
-    #[test]
-    fn a_non_numeric_asset_id_is_not_even_looked_up() {
-        assert_eq!(asset_image_url(""), None);
-        assert_eq!(asset_image_url("../../etc"), None);
-        assert_eq!(asset_image_url("1 OR 1"), None);
-    }
-}
-
 /// Cordial's key for a Roblox asset's picture.
 ///
 /// Prefixed so an asset id and a universe id cannot collide in the one map the
@@ -208,5 +194,19 @@ pub fn resolve_game(universe_id: u64) -> Option<GameDetails> {
 pub fn resolve_asset(asset_id: &str) {
     if let Some(url) = asset_image_url(asset_id) {
         cordial_plugins::presence::remember_image(&asset_key(asset_id), &url);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An asset id is validated before it becomes part of a URL, so a
+    /// malformed one costs no request at all.
+    #[test]
+    fn a_non_numeric_asset_id_is_not_even_looked_up() {
+        assert_eq!(asset_image_url(""), None);
+        assert_eq!(asset_image_url("../../etc"), None);
+        assert_eq!(asset_image_url("1 OR 1"), None);
     }
 }

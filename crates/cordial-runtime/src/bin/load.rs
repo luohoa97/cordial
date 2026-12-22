@@ -548,10 +548,8 @@ fn asset_folder(apk: &Option<String>) -> String {
 /// Never fatal: a client that starts in the wrong directory is more useful than
 /// one that refuses to start.
 fn enter_run_dir(opt: &mut Options) {
-    for p in [&mut opt.lib_dir] {
-        if let Ok(abs) = std::fs::canonicalize(&*p) {
-            *p = abs.to_string_lossy().into_owned();
-        }
+    if let Ok(abs) = std::fs::canonicalize(&opt.lib_dir) {
+        opt.lib_dir = abs.to_string_lossy().into_owned();
     }
     if let Some(apk) = opt.apk.as_mut() {
         if let Ok(abs) = std::fs::canonicalize(&*apk) {
@@ -1785,16 +1783,15 @@ fn main() -> ExitCode {
     // process's parent before anything touches a display or a profile. Handing
     // over here means the child does all of it once, properly, inside the
     // nested compositor.
-    if !cordial_runtime::headless::is_child() {
-        if cordial_runtime::headless::nested_argv(&std::env::args_os().collect::<Vec<_>>())
+    if !cordial_runtime::headless::is_child()
+        && cordial_runtime::headless::nested_argv(&std::env::args_os().collect::<Vec<_>>())
             .is_some()
-        {
-            match cordial_runtime::headless::exec_nested() {
-                Ok(never) => match never {},
-                Err(msg) => {
-                    tracing::error!(target: "cordial", "{msg}");
-                    return ExitCode::from(2);
-                }
+    {
+        match cordial_runtime::headless::exec_nested() {
+            Ok(never) => match never {},
+            Err(msg) => {
+                tracing::error!(target: "cordial", "{msg}");
+                return ExitCode::from(2);
             }
         }
     }
@@ -2862,8 +2859,8 @@ fn main() -> ExitCode {
                                         // this long, and wrong by the whole
                                         // difference once anyone goes fullscreen.
                                         linker::game_activity::set_display_size(
-                                            width as i32,
-                                            height as i32,
+                                            width,
+                                            height,
                                         );
                                         // And the same display in millimetres,
                                         // for `DeviceUtils`. Beside the pixel
@@ -5712,7 +5709,7 @@ mod local_storage_secrets {
         if out.is_null() || found.is_null() || out_len.is_null() {
             return -1;
         }
-        let value = get(user_id as i64, key);
+        let value = get(user_id, key);
         // SAFETY: pointers were just checked non-null; `out` has `out_cap`
         // bytes per the caller's own contract in local_storage.cpp.
         unsafe {
@@ -5768,7 +5765,7 @@ mod local_storage_secrets {
             tracing::warn!(target: "local_storage", "{key}: value is not UTF-8; refused rather than stored");
             return -1;
         };
-        if set(user_id as i64, key, value) { 0 } else { -1 }
+        if set(user_id, key, value) { 0 } else { -1 }
     }
 
     #[no_mangle]
@@ -5778,12 +5775,12 @@ mod local_storage_secrets {
         let Some(key) = (unsafe { borrow_str(key) }) else {
             return -1;
         };
-        if delete(user_id as i64, key) { 0 } else { -1 }
+        if delete(user_id, key) { 0 } else { -1 }
     }
 
     #[no_mangle]
     pub extern "C" fn cordial_local_storage_delete_user(user_id: c_longlong) -> c_int {
-        if delete_user(user_id as i64) { 0 } else { -1 }
+        if delete_user(user_id) { 0 } else { -1 }
     }
 }
 

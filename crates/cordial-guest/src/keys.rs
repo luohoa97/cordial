@@ -199,7 +199,7 @@ pub fn key_clean_all(rt: &Arc<Runtime>) -> Result<(), Fault> {
             let data = with_thread_tls(rt, |tls| unsafe {
                 let s = tls.add(KEY_DATA_WORD + 2 * i);
                 let d = s.add(1);
-                (s.read_volatile() == seq).then(|| d.read_volatile()).unwrap_or(0)
+                if s.read_volatile() == seq { d.read_volatile() } else { 0 }
             });
             if data.unwrap_or(0) == 0 {
                 continue;

@@ -1985,6 +1985,9 @@ extern "C" fn vk_get_physical_device_surface_present_modes_khr(
         || {
             // Test-only: fail the call ourselves while the counter lasts, so the
             // schedule can be watched on a driver that never fails it.
+            // Newer Rust renames this `try_update`, from 1.95; the old name is
+            // the one every toolchain that builds Cordial has.
+            #[allow(deprecated)]
             let took = injected.fetch_update(
                 std::sync::atomic::Ordering::Relaxed,
                 std::sync::atomic::Ordering::Relaxed,
@@ -2777,7 +2780,7 @@ mod tests {
         // variable — a measurement run, or the shell — must be able to
         // overrule a plugin they installed to do something else; somebody who
         // said "auto" said "you decide", not "ignore everything".
-        assert_eq!(resolved(Some("fifo"), Some(("plugin:p", "immediate"))), 
+        assert_eq!(resolved(Some("fifo"), Some(("plugin:p", "immediate"))),
                    PresentModeChoice::Prefer(&[VK_PRESENT_MODE_FIFO_KHR]));
         assert_eq!(
             resolved(Some("auto"), Some(("plugin:p", "immediate"))),

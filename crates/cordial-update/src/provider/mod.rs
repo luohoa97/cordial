@@ -218,7 +218,7 @@ pub enum Want {
 ///
 /// Sober's copy is not a source. See the module documentation and [`import`].
 pub fn all() -> Vec<Box<dyn Provider>> {
-    vec![Box::new(mirror::ApkPure::default())]
+    vec![Box::new(mirror::ApkPure)]
 }
 
 /// The source named `name`, for a user who has chosen one.
@@ -1173,7 +1173,7 @@ mod tests {
             vec![Box::new(Genuine(apk))],
             Want::Newest,
             &Cancel::new(),
-            &[signer.certificate_sha256.clone()],
+            std::slice::from_ref(&signer.certificate_sha256),
             &dir,
             &mut noise,
         )

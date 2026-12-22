@@ -1365,7 +1365,7 @@ mod tests {
             if ty != 2 {
                 continue;
             }
-            let (_, stroff, _, _) = sec(link as usize);
+            let (_, stroff, _, _) = sec(link);
             for k in 0..size / symsize {
                 let e = o + k * symsize;
                 let (name_off, shndx, value, sz) = if wide {

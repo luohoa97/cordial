@@ -186,10 +186,7 @@ impl Shell {
                     if !active {
                         return;
                     }
-                    let selected = match result {
-                        Ok(selected) => selected,
-                        Err(_) => None,
-                    };
+                    let selected = result.unwrap_or_default();
                     match selected {
                         Some(profile) if config.borrow().profile == chosen => {
                             config.borrow_mut().profile = profile.name.clone();

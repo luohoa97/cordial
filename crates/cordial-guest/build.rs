@@ -123,7 +123,7 @@ fn build_test_guest(manifest: &Path) {
             let text = std::fs::read_to_string(src.join(format!("{name}.c"))).unwrap();
             let mut rest = text.as_str();
             while let Some(i) = rest.find("guest_") {
-                let boundary = rest[..i].chars().next_back().map_or(true, |c| !(c.is_ascii_alphanumeric() || c == '_'));
+                let boundary = rest[..i].chars().next_back().is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'));
                 let tail = &rest[i..];
                 let end = tail.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(tail.len());
                 if boundary {

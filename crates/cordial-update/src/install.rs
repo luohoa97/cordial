@@ -420,7 +420,7 @@ mod tests {
         let root = dir.join("builds");
         let first = stage(&root, "a.apk", &engine_bytes("2.730.0.790"), b"{}");
         file_into_store(&[(BASE_APK, first)], &root, &filing(), &no_cancel()).unwrap();
-        let before = store::list_in(&root)[0].content_hash.clone();
+        let before = store::list_in(&root)[0].content_hash;
 
         let other = stage(&root, "b.apk", &engine_with("2.730.0.790", b"tampered"), b"{}");
         let refused = file_into_store(&[(BASE_APK, other)], &root, &filing(), &no_cancel()).unwrap_err();

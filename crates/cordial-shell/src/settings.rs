@@ -3394,7 +3394,7 @@ fn apply_runtime_support(root: &gtk::Widget, runtime: Option<&str>) {
                 if rosemary {
                     row.set_sensitive(false);
                     row.set_subtitle_lines(0);
-                    row.set_subtitle(&format!("{reason} {original}").trim().to_string());
+                    row.set_subtitle(format!("{reason} {original}").trim());
                 } else {
                     row.set_sensitive(true);
                     row.set_subtitle(&original);

@@ -3878,7 +3878,7 @@ unsafe extern "C" fn pointer_motion(_data: *mut c_void, _pointer: *mut c_void, _
         return;
     }
     if let Some(w) = current() {
-        if dialog_in_front(&w) {
+        if dialog_in_front(w) {
             return;
         }
         w.dispatch_pointer_motion(fixed_to_f32(x), fixed_to_f32(y));
@@ -3958,7 +3958,7 @@ unsafe extern "C" fn pointer_axis(_data: *mut c_void, _pointer: *mut c_void, _ti
         return;
     }
     if let Some(w) = current() {
-        if dialog_in_front(&w) {
+        if dialog_in_front(w) {
             return;
         }
         w.dispatch_pointer_axis(axis, fixed_to_f32(value));
@@ -4838,7 +4838,7 @@ unsafe extern "C" fn relative_pointer_motion(
     // already gone false for it. Checking the order the other way round would
     // read as more careful and change nothing, since the branch it would be
     // "protecting" cannot be entered either way.
-    if dialog_in_front(&w) {
+    if dialog_in_front(w) {
         return;
     }
     // `zwp_relative_pointer_v1.relative_motion` carries two pairs: `dx`/`dy`,

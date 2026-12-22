@@ -1190,12 +1190,11 @@ fn decode_pool() -> &'static DecodePool {
     POOL.get_or_init(|| {
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
         let worker_count = threads.saturating_sub(1);
-        let pool = DecodePool {
+        DecodePool {
             queue: Mutex::new(VecDeque::new()),
             cv: Condvar::new(),
             worker_count,
-        };
-        pool
+        }
     })
 }
 

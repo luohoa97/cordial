@@ -1,7 +1,7 @@
 # ADR-028: X11 input comes from XInput2, with the warp as the fallback
 
 **Status:** accepted
-**Related:** [ADR-024](ADR-024-x11-is-supported-again.md), [ADR-011](ADR-011-wayland-and-libadwaita.md), [ADR-009](ADR-009-input-capture-and-injection.md)
+**Related:** [ADR-024](ADR-024-x11-is-supported-again.md), [ADR-011](ADR-011-wayland-and-libadwaita.md), [ADR-009](ADR-009-capture-yes-overlay-injection-no.md)
 
 ## Decision
 

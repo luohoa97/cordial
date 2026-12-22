@@ -495,7 +495,7 @@ fn dress(button: &gtk::Button, last: &Option<Checked>, automatic: Automatic) {
 fn short_reason(why: &str) -> String {
     if let Some(at) = why.find("HTTP ") {
         let tail = &why[at..];
-        let end = tail.find(|c: char| c == ':' || c == '\n').unwrap_or(tail.len());
+        let end = tail.find([':', '\n']).unwrap_or(tail.len());
         return tail[..end].trim().to_string();
     }
     // No status in it -- a DNS failure, a timeout. Take the first line and

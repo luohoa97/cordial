@@ -872,12 +872,11 @@ pub(crate) fn arm64_syscall(nr: u64, a: [u64; 6], site: u64) -> Result<Option<i6
             refuse(nr, &a, "creates or retargets a thread outside pthread_create");
             Some(-ENOSYS)
         }
-        _ => match SYSCALLS.iter().find(|e| e.0 == nr) {
+        _ => SYSCALLS.iter().find(|e| e.0 == nr).map(|&(_, host, _)| {
             // SAFETY: a call whose six arguments mean the same on both
             // kernels, by the table above.
-            Some(&(_, host, _)) => Some(unsafe { host_syscall(host, a) }),
-            None => None,
-        },
+            unsafe { host_syscall(host, a) }
+        }),
     })
 }
 

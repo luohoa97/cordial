@@ -442,11 +442,10 @@ fn push_roblox(w: &Rc<Wizard>) {
                         // and copying the same old build again fixes nothing.
                         let (subtitle, worth_copying) = match quest_adb::freshness(kept.as_deref(), version.as_deref()) {
                             Freshness::Same => (
-                                format!(
-                                    "Cordial already has this version. If Roblox said it is out of date, \
-                                     update Roblox on the headset from the Meta Horizon Store first, then \
-                                     check again."
-                                ),
+                                "Cordial already has this version. If Roblox said it is out of date, \
+                                 update Roblox on the headset from the Meta Horizon Store first, then \
+                                 check again."
+                                    .to_string(),
                                 false,
                             ),
                             Freshness::HeadsetNewer => (

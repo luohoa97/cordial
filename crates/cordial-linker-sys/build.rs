@@ -51,7 +51,7 @@ fn main() {
     let host_wants_u128 = cfg!(target_arch = "aarch64")
         && ["/usr/include/asm/sigcontext.h", "/usr/include/aarch64-linux-gnu/asm/sigcontext.h"]
             .iter()
-            .any(|f| std::fs::read_to_string(f).map_or(false, |t| t.contains("__u128")));
+            .any(|f| std::fs::read_to_string(f).is_ok_and(|t| t.contains("__u128")));
 
     // AOSP bionic does not build with GCC; see docs/base-evaluation.md §2.1.
     let mut config = cmake::Config::new(&native);

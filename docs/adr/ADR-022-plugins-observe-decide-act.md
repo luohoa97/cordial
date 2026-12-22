@@ -1,7 +1,7 @@
 # ADR-022: A plugin observes, decides and acts; that is what justifies a runtime
 
 **Status:** proposed
-**Related:** [ADR-001](ADR-001-in-process-hooking.md), [ADR-003](ADR-003-plugin-isolation.md), [ADR-005](ADR-005-flag-layers.md), [ADR-007](ADR-007-host-resources-are-brokered.md), [ADR-011](ADR-011-wayland-and-libadwaita.md), [ADR-018](ADR-018-plugin-sub-sandboxing.md), [ADR-019](ADR-019-development-control-surface.md), [ADR-020](ADR-020-declarative-plugin-preferences.md), [ADR-021](ADR-021-everything-is-a-plugin.md)
+**Related:** [ADR-001](ADR-001-in-process-hooking.md), [ADR-003](ADR-003-plugin-isolation.md), [ADR-005](ADR-005-flag-service.md), [ADR-007](ADR-007-host-resources-are-brokered.md), [ADR-011](ADR-011-wayland-and-libadwaita.md), [ADR-018](ADR-018-plugin-sub-sandboxing.md), [ADR-019](ADR-019-development-control-surface.md), [ADR-020](ADR-020-declarative-plugin-preferences.md), [ADR-021](ADR-021-everything-is-a-plugin.md)
 
 ## The problem, stated plainly
 

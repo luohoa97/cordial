@@ -25,7 +25,7 @@ Usage:
 
 Empty strings match everything, so `'' ''` dumps the lot.
 """
-import struct, sys, pathlib, re
+import struct, sys, pathlib
 
 def uleb(b,o):
     r=s=0
