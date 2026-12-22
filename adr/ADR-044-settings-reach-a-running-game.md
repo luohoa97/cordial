@@ -172,7 +172,7 @@ routing and the only microphone choice there is.
 
 ## GameMode
 
-`cordial_runtime::gamemode` (moved out of `load.rs` so the socket can reach it)
+`cordial_runtime::gamemode` (moved out of `bin/load/` so the socket can reach it)
 keeps a wish and a fact: whether the setting is on, and whether gamemoded has
 said yes to `RegisterGame`. A live change stores the wish and, once startup
 registration has run, asks the daemon for whatever differs. A change that arrives
@@ -297,4 +297,4 @@ What would settle it, and neither costs much: take the same input-driven count u
 
 ## Display refresh follows a fast display (2026-10-15)
 
-The 2026-10-03 measurement above is the reason Display refresh no longer means "set nothing". A 120 Hz user (issue 103) selected Display refresh, had `nativePassCurrentDisplayRefreshRate 120` in the log, and got 60, exactly as the 240 Hz run predicts: the engine takes the rate as information and paces itself on its scheduler target. When the announced rate rounds to more than 60, the frame-rate layer now holds `DFIntTaskSchedulerTargetFps` at it (`flags::frame_rate_limit_flags_for`), and `load.rs` requests a re-apply when the rate is first announced, because the launch-time document is built before any monitor is known. At 60 Hz or below, or before a rate is known, Display still sets nothing. A number chosen by hand, or in `flags.json`, still wins. **UNVERIFIED on a fast monitor**: the unit tests cover the decision, and nobody here has run the client on a display above 60 Hz since the change.
+The 2026-10-03 measurement above is the reason Display refresh no longer means "set nothing". A 120 Hz user (issue 103) selected Display refresh, had `nativePassCurrentDisplayRefreshRate 120` in the log, and got 60, exactly as the 240 Hz run predicts: the engine takes the rate as information and paces itself on its scheduler target. When the announced rate rounds to more than 60, the frame-rate layer now holds `DFIntTaskSchedulerTargetFps` at it (`flags::frame_rate_limit_flags_for`), and `bin/load/` requests a re-apply when the rate is first announced, because the launch-time document is built before any monitor is known. At 60 Hz or below, or before a rate is known, Display still sets nothing. A number chosen by hand, or in `flags.json`, still wins. **UNVERIFIED on a fast monitor**: the unit tests cover the decision, and nobody here has run the client on a display above 60 Hz since the change.

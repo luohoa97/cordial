@@ -47,7 +47,7 @@ symbol has none -- and manufacturing one would mean a shared function returning
 zero for a symbol nobody has looked at. That is the failure
 [`AGENTS.md`](https://github.com/luohoa97/cordial/blob/main/AGENTS.md) names as never making a stub lie, and it is what
 the issue asked to preserve: the load fails, the linker names the symbol, and
-`load.rs` prints what class of thing it was first. Silently answering it is how
+`bin/load/` prints what class of thing it was first. Silently answering it is how
 the next `hypotf` becomes a mystery instead of an error.
 
 **Weak imports are distinguished from strong ones.** `libroblox.so` imports

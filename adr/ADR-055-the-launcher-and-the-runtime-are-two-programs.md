@@ -31,7 +31,7 @@ spec's section 8 said. Read for this ADR:
   `stacking_gate`, `title_bar` and `live_wire` from it. A port that forked the
   runtime would drag GTK, libadwaita and the launcher's modules with it.
 - **The plugin host is in the client.** `plugin_host.rs` is 3,031 lines and is
-  started from `load.rs`. It calls `crate::flags`, `crate::profile`,
+  started from `bin/load/`. It calls `crate::flags`, `crate::profile`,
   `crate::game_log` and `crate::android::asset`, so the spec's claim that the
   portable core "has almost no Android coupling" was wrong for the file that
   matters.
@@ -195,12 +195,12 @@ Docs, then a pure refactor, then additive wiring, then the move. Each commit
 keeps the single-binary path working; the numbered plan is in the review note.
 **This section originally held the transport back until after the 1.0 gates
 (the signed-in startup freeze and the text boxes): nothing before them was to
-touch `window.rs`, the start or publish sites in `load.rs`, the native shims or
+touch `window.rs`, the start or publish sites in `bin/load/`, the native shims or
 the startup path.** The maintainer decided on 2026-10-08 that the shell and the
 runtime speak the protocol fully and that this is how they talk, which
 supersedes that ordering for the transport and for the transport only. What
 survives of the restriction is the part the startup-freeze work depends on: the
-startup sequence in `load.rs` is unchanged, and the only edit there is one call
+startup sequence in `bin/load/` is unchanged, and the only edit there is one call
 beside the one it replaces. The plugin host move, the flag resolver move and
 everything after them still wait, and the plugin host moving into the launcher is
 the next step.

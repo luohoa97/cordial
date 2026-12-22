@@ -118,7 +118,7 @@ multi-threaded process unless built with a flag its authors call unsound.
 
 These still print directly, stamped by the launcher's pump, with no level:
 
-- `load.rs`'s arm64 guest path, the runtime's `guest_*.rs` and `cordial-guest`.
+- `bin/load/`'s arm64 guest path, the runtime's `guest_*.rs` and `cordial-guest`.
 - Last words: `stubs.rs`, the bionic assertion and mutex reports, `liblog`'s
   fatal assertion, `jni_shim`'s terminate handler, the crash report
   ([ADR-078](/adr/ADR-078-a-crash-describes-itself)) and panics. The subscriber formats

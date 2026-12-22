@@ -38,7 +38,7 @@ member crates opts in with `[lints]\nworkspace = true`.** `cordial-runtime`
 and `cordial-linker-sys` each carry their own crate-root
 `#![allow(unsafe_code)]`, with a comment saying why, at every compilation
 unit that needs it -- that means both the library and, for `cordial-runtime`,
-the `cordial-run` binary's own crate root in `src/bin/load.rs`, since the
+the `cordial-run` binary's own crate root in `src/bin/load/`, since the
 lint attribute has to be present at each crate root a `[lints]` table covers.
 
 `cordial-shell` also carries the allow, but for a narrower reason than the
@@ -195,7 +195,7 @@ on branch `clippy-correctness`.
 **The fix is the pattern this ADR already argues for: `unsafe fn` plus a
 `# Safety` doc, not a handle newtype.** All 50 functions take a resolved JNI
 native (`native`/`f`: `*mut c_void`) that every call site already stores as a
-raw `usize` in its own long-lived state -- a bootstrap plan in `load.rs`, an
+raw `usize` in its own long-lived state -- a bootstrap plan in `bin/load/`, an
 `AtomicPtr` in `input.rs`, a `OnceLock` elsewhere -- and re-casts at each
 call. A newtype would have to live in that storage to buy anything, which
 means rewriting the zero-checks and struct fields around 84 call sites rather
@@ -248,7 +248,7 @@ needed `-A clippy::not_unsafe_ptr_arg_deref` added back in to reach the same
 crates; the "after" run needed no flag at all, which is the fix working).
 Getting this far also let clippy reach `cordial-runtime`'s `cordial-run`
 binary target for the first time, which surfaced two more pre-existing gaps
-in `bin/load.rs` (`cordial_local_storage_set`'s `slice::from_raw_parts` and
+in `bin/load/` (`cordial_local_storage_set`'s `slice::from_raw_parts` and
 `cordial_local_storage_delete`'s `borrow_str` call, both untouched by this
 change otherwise) that would otherwise have pushed the total to 192. Those
 two got a `SAFETY:` comment each, matching their neighbours in the same

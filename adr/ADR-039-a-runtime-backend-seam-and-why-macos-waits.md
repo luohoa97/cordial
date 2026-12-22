@@ -45,7 +45,7 @@ The *content* passed through it is. `spawn` always sends:
 `--lib-dir` names a directory of `lib/<abi>/*.so` objects extracted from an
 Android APK; `--host-libc` and `--game-activity` are meaningless outside the
 bionic-linker/AGDK world `cordial-run` implements (see
-`crates/cordial-runtime/src/bin/load.rs`'s own `USAGE`, which documents both
+`crates/cordial-runtime/src/bin/load/`'s own `USAGE`, which documents both
 in exactly those terms). The environment variables layered on top —
 `CORDIAL_GRAPHICS` (Vulkan/GLES loader selection for `libroblox.so`'s own
 `dlopen`), `CORDIAL_DEVICE_PROFILE`/`CORDIAL_PERFORMANCE`, `CORDIAL_GAMEPAD`,
@@ -103,7 +103,7 @@ In `cordial-update`:
 | `src/apk_signature.rs` | Verifies an Android APK's v2/v3 signing block against Roblox's pinned certificates (ADR-025) — meaningless for a codesigned macOS bundle |
 | `src/store.rs` | ADR-033/037's keyed store: `~/.cache/cordial/builds/<version>/` holds one `libroblox.so` plus the archives it came from, addressed by a digits-and-dots version string scanned out of the engine and, since ADR-037, a SHA-256 of that same file |
 
-In `cordial-runtime`: essentially the whole crate. `src/bin/load.rs`'s own
+In `cordial-runtime`: essentially the whole crate. `src/bin/load/`'s own
 module doc says what it is — "Loads and (eventually) runs Roblox's Android
 x86-64 build on Linux" — and `native/` is not incidentally Android-shaped,
 it *is* the Android framework layer: `android_classes.cpp`,
