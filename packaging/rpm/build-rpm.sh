@@ -34,11 +34,13 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(git -C "$here" rev-parse --show-toplevel)
 outdir=""
-quick=()
+# Fedora's own level, 19, on every core instead of one: the debuginfo package
+# alone took four minutes to compress.
+args=(--define '_binary_payload w19T0.zstdio')
 while [ $# -gt 0 ]; do
     case "$1" in
         --outdir) outdir=$2; shift 2 ;;
-        --quick) quick=(--without tests --define '_binary_payload w3.zstdio'); shift ;;
+        --quick) args=(--without tests --define '_binary_payload w3.zstdio'); shift ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
@@ -82,7 +84,7 @@ echo "==> rpmbuild --rebuild"
 # same cargo test run the spec documents, with the same three skips, for the
 # same reason: two of them talk to whatever org.freedesktop.secrets is on the
 # session bus, and a plain container build has none to talk to.
-rpmbuild --rebuild "$srpm" --define "_rpmdir $rpmdir" "${quick[@]}"
+rpmbuild --rebuild "$srpm" --define "_rpmdir $rpmdir" "${args[@]}"
 
 echo
 find "$rpmdir" -name '*.rpm' -exec rpm -qip {} \;

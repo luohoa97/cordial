@@ -48,7 +48,12 @@ fn main() {
     println!("cargo:rerun-if-changed=../../.git/HEAD");
     println!("cargo:rerun-if-changed=../../.git/index");
     println!("cargo:rerun-if-changed=../../.git/refs");
-    println!("cargo:rerun-if-changed=../../.git/packed-refs");
+    // Only when it exists: cargo calls a missing file changed, every time. A
+    // fresh shallow checkout has none, so CI compiled this crate and
+    // cordial-runtime again for each cargo command.
+    if std::path::Path::new("../../.git/packed-refs").exists() {
+        println!("cargo:rerun-if-changed=../../.git/packed-refs");
+    }
     println!("cargo:rerun-if-env-changed=CORDIAL_GIT_SHA");
 
     // **`.git/refs` above does not catch a commit, and the three lines before
@@ -120,8 +125,11 @@ fn main() {
     // committed one, which cost an afternoon of chasing an input regression
     // nobody could attribute to a tree. It rides on the *provenance* string
     // now rather than on the version, which is where it always belonged.
+    //
+    // `--no-optional-locks` because a plain `git status` may rewrite the index
+    // watched above, and this script then marks itself out of date.
     let dirty = Command::new("git")
-        .args(["status", "--porcelain", "--untracked-files=no"])
+        .args(["--no-optional-locks", "status", "--porcelain", "--untracked-files=no"])
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
         .ok()

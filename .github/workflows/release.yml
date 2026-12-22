@@ -135,6 +135,10 @@ concurrency:
 # read it back. The AppImage, deb and rpm scripts and makepkg inherit it; the
 # rpm and makepkg legs are INFERRED to pass it through to cargo.
 env:
+  # The checkout's submodules, fetched side by side rather than in turn.
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: submodule.fetchJobs
+  GIT_CONFIG_VALUE_0: 8
   CORDIAL_OFFICIAL_BUILD: ${{ github.repository }}
   # 'true' off main and off a tag. The .rpm and Arch jobs then leave the test
   # suite to test.yml, which runs it on the same commit. Why: ADR-069.
