@@ -1,67 +1,32 @@
-//! Roblox's client settings — the FastFlag set the engine runs on.
+//! Roblox's client settings: the FastFlag set the engine runs on.
 //!
 //! On Android the *application* fetches this document and hands it to the engine
-//! through `NativeGLInterface.nativeInitClientSettings`. Cordial is the host
-//! application here, so doing that fetch is the job, not a workaround.
-//!
-//! **"The engine never fetches it itself" was the rest of this paragraph, and it
-//! is wrong.** It rested on breakpoints on `getaddrinfo`, `connect` and
-//! `SSL_connect` never being hit during startup, which is a statement about the
-//! first second and was read as a statement about the process. The engine runs a
-//! `DynamicFastVariableReloader` of its own. Turning the engine's own HTTP
-//! tracing on (`DFLogHttpTraceLight`) shows it, on 2.734.0.917, signed in:
-//!
-//! ```text
-//! 2.251  HttpResponse(#22) status:200 bodySize:1305506
-//!        url:{ "https://clientsettingscdn.roblox.com/v2/settings-compressed/application/GoogleAndroidApp.zst" }
-//! 4.150  [FlagCache] writeFlagCache: Successfully wrote 372673 bytes
-//! 120.11 [FLog::DynamicFastVariableReloader] DynamicFastVariableReloader finished flag fetch
-//! ```
-//!
-//! Note the application name: the engine asks for **`GoogleAndroidApp`**, and
-//! since 2026-09-24 this file does too by default ([`ENGINE_URL`],
-//! `CORDIAL_ENGINE_SETTINGS=0` reverts to the `AndroidApp` document it fetched
-//! before that). They are not the same document -- `docs/analysis/flag-init.md`
-//! SS23.4 counted 441 differing values -- and a live rollout made the
-//! difference between a blank screen and a working Landing page, 20/20 launches
-//! each way; see [`ENGINE_URL`]'s doc comment for the measurement.
-//!
-//! What that reloader costs is written up on [`apply_overrides`], because it is
-//! the thing that decides how long an override survives.
+//! through `NativeGLInterface.nativeInitClientSettings`, so doing that fetch is
+//! Cordial's job. The engine **also** fetches it itself: a
+//! `DynamicFastVariableReloader` asks for `GoogleAndroidApp` shortly after start
+//! and then about every two minutes. This file fetches that document too by
+//! default ([`ENGINE_URL`]; `CORDIAL_ENGINE_SETTINGS=0` reverts to
+//! `AndroidApp`). What the reloader costs an override is on [`apply_overrides`].
 //!
 //! ## The call contract, established by experiment
 //!
-//! `nativeInitClientSettings(String, String, String)` returns an `int`. Feeding
-//! it known-good and known-bad documents settles what it means:
-//!
-//! (An earlier version of this note called that return value "the only
-//! trustworthy signal, since the engine's own `FLog` output is not routed
-//! anywhere visible in this build". The second half was wrong. `FLog` is routed,
-//! and always has been — the engine writes it to `appData/logs/*.log`, relative
-//! to the working directory. Read that file; it is the best diagnostic Cordial
-//! has.)
+//! `nativeInitClientSettings(String, String, String)` returns an `int`:
 //!
 //! | first argument | result |
 //! |---|---|
 //! | the real document, `{"applicationSettings": {...}}` | `0` |
 //! | `{"applicationSettings":{"FFlagNotARealFlag":"True"}}` | `0` |
 //! | `this is not json at all` | `1` |
-//! | `{}` — valid JSON, no `applicationSettings` key | `1` |
+//! | `{}` (valid JSON, no `applicationSettings` key) | `1` |
 //!
 //! So **`0` is success**, the document goes in the *first* argument, and the
-//! `applicationSettings` wrapper must be kept rather than unwrapped. Passing the
-//! document in either of the other two positions returns `1` regardless of
-//! whether it is valid, which is what "this argument is not the settings" looks
-//! like. One of those two is an overrides document — the engine has a
-//! `ParseFailure on overrides` log string — but which is still unestablished, so
-//! both are left empty rather than guessed at.
+//! `applicationSettings` wrapper must be kept. The document in either other
+//! position returns `1`. One of those is probably an overrides document (the
+//! engine has a `ParseFailure on overrides` string), but which is not
+//! established, so both are left empty.
 //!
-//! Those first readings were confounded: `--client-settings` fed *two* call
-//! sites, so `nativeInitializeNativeFlags` was receiving the document too and
-//! the result could not be attributed to this call alone. On the automatic path
-//! the flag-names call gets nothing, and the discriminator survives cleanly —
-//! empty string gives `1`, the real document gives `0`. The conclusion held, but
-//! it had not actually been shown until the two were separated.
+//! The engine's `FLog` is written to `appData/logs/*.log`, relative to the
+//! working directory, and is the best diagnostic Cordial has.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -76,33 +41,14 @@ use std::time::{Duration, SystemTime};
 /// the engine asks for itself.
 const URL: &str = "https://clientsettingscdn.roblox.com/v2/settings/application/AndroidApp";
 
-/// The exact URL the engine's own `DynamicFastVariableReloader` asks for
-/// (captured from `DFLogHttpTraceLight` on a signed-in 2.734.0.917 -- see
-/// this module's top doc comment). **The default fetch since 2026-09-24**;
-/// `CORDIAL_ENGINE_SETTINGS=0` reverts to [`URL`] for the document handed to
-/// `nativeInitClientSettings`.
+/// The URL the engine's own `DynamicFastVariableReloader` asks for, and **the
+/// default fetch**. `CORDIAL_ENGINE_SETTINGS=0` reverts to [`URL`].
 ///
-/// **Why this is the default now**: this module's own doc comment had said
-/// since it was written that whether the `AndroidApp` and
-/// `GoogleAndroidApp` documents differ in anything Cordial cares about was
-/// "not established; nobody has diffed them." `docs/analysis/flag-init.md`
-/// SS23.4 later diffed them (441 differing values) and called switching
-/// "worth correcting on its own terms... but a separate change from this
-/// one" -- deferred, not rejected, because the storage bug it was chasing
-/// then tested negative either document. It stopped being a deferrable
-/// correction on 2026-09-24: a live Roblox rollout made `AndroidApp` (`URL`,
-/// what this file fetched by default until now) produce a single-cycle
-/// render with no `Forcing finalize` and a flat grey screen, on both a
-/// signed-in profile and a brand-new signed-out one, while `GoogleAndroidApp`
-/// produced Landing normally -- 20/20 launches each way, delivery mechanism
-/// held constant (isolated from document identity by feeding a
-/// byte-identical copy of the `AndroidApp` cache file through
-/// `--client-settings` and getting the same blank result, ruling out
-/// "explicit vs cached" as the variable). This is one incident's evidence,
-/// not a general claim that `GoogleAndroidApp` is always the better choice --
-/// `CORDIAL_ENGINE_SETTINGS=0` exists because a future rollout could reverse
-/// which endpoint works, and this file cannot tell that from either
-/// document's shape alone.
+/// A live Roblox rollout made the `AndroidApp` document render a flat grey screen
+/// on every launch while `GoogleAndroidApp` reached Landing, with the delivery
+/// mechanism shown not to matter (`docs/analysis/log-startup.md`, "wrong settings
+/// document"). That is one incident, not proof this document is always better,
+/// which is why the switch exists.
 const ENGINE_URL: &str = "https://clientsettingscdn.roblox.com/v2/settings-compressed/application/GoogleAndroidApp.zst";
 
 /// How long a cached copy is used before refetching.
@@ -251,30 +197,10 @@ fn load_base(explicit: Option<&str>) -> (Option<String>, Source) {
             }
         };
     }
-    // Default since 2026-09-24: fetch the document the engine itself asks
-    // for (ENGINE_URL, GoogleAndroidApp) rather than the AndroidApp document
-    // this file fetched from 2026-07-31 to here. AndroidApp was never chosen
-    // for a measured advantage over GoogleAndroidApp -- it was the only
-    // application name, of the four tried by probing, that did not answer
-    // HTTP 400 "The application name is invalid", at a time before anyone
-    // had found the engine fetches its own document under a different name
-    // at all (see this module's top doc comment; `docs/analysis/flag-init.md`
-    // SS23.4 found the two documents differ by 441 values and called
-    // switching "worth correcting on its own terms... but a separate change
-    // from this one", deferred rather than rejected). Measured 2026-09-24: a
-    // live Roblox rollout made AndroidApp produce a single-cycle render with
-    // no `Forcing finalize` and a blank screen -- signed in and signed out
-    // alike, 10/10 launches -- while GoogleAndroidApp reached Landing/Home
-    // normally in the same 10/10, delivery mechanism held constant. Cordial's
-    // own flag overrides (`apply_overrides`, below) still apply on top
-    // regardless of which document this fetches -- confirmed live with the
-    // existing `DFFlagRbxTransportUseRtcioRna` control this file already
-    // uses elsewhere: with it forced to `false`, the engine's own "Initialized
-    // RtcIoRna with 1 event loop threads" line is absent from the log; without
-    // it, present twice. `CORDIAL_ENGINE_SETTINGS=0` is the escape hatch back
-    // to the old endpoint, kept rather than deleted in case some future
-    // rollout makes AndroidApp the one that works and GoogleAndroidApp the
-    // one that does not.
+    // Default: the document the engine itself asks for (see [`ENGINE_URL`]).
+    // Cordial's flag overrides (`apply_overrides`, below) apply on top whichever
+    // document this fetches. `CORDIAL_ENGINE_SETTINGS=0` is the escape hatch in
+    // case a rollout ever makes `AndroidApp` the one that works.
     if std::env::var("CORDIAL_ENGINE_SETTINGS").as_deref() != Ok("0") {
         let cache = engine_cache_path();
         if let Some(body) = fresh(&cache) {
@@ -353,79 +279,24 @@ pub(crate) fn is_roblox_flag(key: &str) -> bool {
 /// Merge every layer of flag overrides into the settings document.
 ///
 /// The layering, precedence and provenance live in [`crate::flags`]; this only
-/// applies the result. Splitting them is what lets a plugin contribute flags
-/// without writing into the user's file.
+/// applies the result.
 ///
-/// This is the mechanism that demonstrably works. Verified with a control:
-/// `DFFlagRbxTransportUseRtcioRna=false` removes
-/// `Initialized RtcIoRna with 1 event loop threads` from the engine's own log,
-/// and the same run without it has that line. `nativePreloadFlagOverrides` is
-/// *not* the mechanism despite the name — it was tried with several document
-/// shapes and changed nothing observable.
+/// This is the mechanism that demonstrably works
+/// (`DFFlagRbxTransportUseRtcioRna=false` removes `Initialized RtcIoRna with 1
+/// event loop threads` from the engine's log). `nativePreloadFlagOverrides` is
+/// *not* it, despite the name.
 ///
-/// **It works for about two seconds, and that control only held because the
-/// line it watches is printed at 0.375 s.** The engine's own settings fetch
-/// (see the module note) lands at 1.6–2.3 s on this machine and *reapplies
-/// Roblox's document over the top*, so every `DF*` value Cordial merged in is
-/// reverted to Roblox's for any key the fetched document contains. Keys the
-/// document does not contain keep Cordial's value for the whole run.
+/// **A `DF*` override alone lasts about two seconds.** The engine's own fetch
+/// reapplies Roblox's document over the top, so every `DF*` key that document
+/// contains goes back to Roblox's value, again at each later refresh; keys it
+/// does not contain keep Cordial's. `FFlag`/`FInt`/`FString` are read once at
+/// startup and are not reverted. So a flag experiment on a `DF*` key must see its
+/// effect inside that window or it is measuring Roblox's value
+/// (`docs/analysis/flag-init.md` §47).
 ///
-/// Measured both directions inside one run (2026-08-20, 2.734.0.917, signed
-/// in), which is what makes it a control rather than an anecdote:
-///
-/// ```text
-/// override                     Roblox's value   observed
-/// DFLogHttpTraceLight = "7"    "0"              logs 0.65 s .. 2.25 s, then silent
-/// DFLogHttpTraceError = "0"    "12"             silent .. 2.25 s, logging again from 4.86 s
-/// DFLogHttpTrace      = "7"    absent           logs 0.86 s .. 120.1 s
-/// ```
-///
-/// The middle row is the one that settles it: an override asking for *silence*
-/// on a key Roblox sets went loud again, at Roblox's own level, part-way
-/// through the run. Nothing Cordial does can be the cause of that.
-///
-/// Two consequences worth having in mind before trusting a flag experiment
-/// here. A `DFFlag`/`DFInt`/`DFString`/`DFLog` override only reliably governs
-/// the first couple of seconds, so a claim resting on one needs the effect to
-/// be visible in that window or it is measuring Roblox's value. And an
-/// `FFlag`/`FInt`/`FString` override is read once at startup and is *not*
-/// reverted — the family this file's own module doc, and [`crate::flags`],
-/// present as the harder one to influence is in fact the durable one.
-///
-/// **A second call mid-run works, measured 2026-09-01.** The engine takes
-/// another `nativeInitClientSettings` while it is running, answers `0`, and
-/// the new values take effect -- so a flag edited on disk *while the client is
-/// open* can reach the engine, which had never been tested here.
-///
-/// Three arms, `DFLogHttpTrace`/`DFLogHttpTraceLight` as the probe, counting
-/// the engine's own HTTP trace lines per ten seconds of a 75 s run:
-///
-/// ```text
-/// arm                                    lines   after t=35s
-/// A  flags present at launch, no re-call   2050   the instrument works at all
-/// B  flags written at 35 s, re-call at 45 s 338   ~330
-/// C  flags written at 35 s, no re-call       16   ~6
-/// ```
-///
-/// A is the arm that makes the other two mean anything: without it a null
-/// result in B is indistinguishable from a probe that does nothing. B and C
-/// differ *only* in whether the re-call happened -- same document, same write,
-/// same moment -- and B logged some fifty times as much after it. Both were
-/// repeated and reproduced to the line, bucket for bucket.
-///
-/// Two things this did **not** establish when it was written, and one of them
-/// has since been answered. The probe is a `DFLog*` flag, and whether
-/// `FFlag`/`FInt`/`FString` -- the durable family -- also update on a second
-/// call is untested. And a `DF*` key Roblox's own document contains still goes
-/// back to Roblox's value at the next fetch, whenever it was set; that is the
-/// reverting above, and what to do about it is no longer open:
-/// [`crate::flag_reapply`] hands the engine the document again right after each
-/// refresh, so a `DF*` override holds for the whole run (ADR-051).
-///
-/// **Established since:** a later fetch does revert an override a second time --
-/// the engine's log shows the reloader finishing at about 120, 241 and 362
-/// seconds, signed in or out. Whether the reloader merges or replaces is still
-/// not known, and nothing here depends on it.
+/// [`crate::flag_reapply`] hands the engine the document again after each refresh,
+/// so an override holds for the whole run; a second call mid-run does take
+/// effect (ADR-051). Whether the reloader merges or replaces is not known.
 fn apply_overrides(doc: String) -> String {
     let resolved = crate::flags::resolve(crate::flags::collect());
     if resolved.is_empty() {
@@ -485,17 +356,14 @@ pub struct Reapply {
 /// is what gets kept.
 ///
 /// `Ok(None)` is "nothing to keep", returned when no layer above Cordial's own
-/// built-in default contributes a Roblox flag -- unless `force`, which is for a
-/// caller that has just *changed* what is wanted (a live setting going back to
-/// the default), where handing the engine the document with nothing merged is
-/// the point.
+/// built-in default contributes a Roblox flag, unless `force`, which is for a
+/// caller that has just *changed* what is wanted, where handing the engine the
+/// document with nothing merged is the point.
 ///
-/// Deliberately not [`load_reporting`]: that also writes the settings history
-/// and prints a launch banner, and neither belongs on a path that runs every
-/// couple of minutes. The base is the cached document, not the engine's latest
-/// fetch -- that one is not reachable without touching the engine -- so a key
-/// Roblox changed since this process started goes back to the older value for
-/// as long as the re-apply holds, which is the same trade the launch makes.
+/// Deliberately not [`load_reporting`], which also writes the settings history and
+/// prints a banner. The base is the cached document, not the engine's latest
+/// fetch (unreachable without touching the engine), so a key Roblox changed since
+/// this process started goes back to the older value while the re-apply holds.
 pub fn reapply_document(force: bool) -> Result<Option<Reapply>, String> {
     // Resolved before anything is read, so a profile with nothing to keep costs
     // a few small file reads and not a 1.3 MB document.
@@ -539,21 +407,13 @@ fn merge(doc: &str, overrides: serde_json::Map<String, serde_json::Value>) -> Re
     Ok((out, applied))
 }
 
-/// Returns the reason rather than `None` on failure, because `load_base` now
-/// has somewhere to put it (`Source::Nothing`) and "why" is exactly what was
-/// missing from the report this exists to answer.
+/// Returns the reason rather than `None` on failure, because `load_base` has
+/// somewhere to put it (`Source::Nothing`).
 ///
-/// Used to be a bare `ureq::get(URL).call()` with no connect or read timeout
-/// configured at all -- everything `None` except the read-size limit below --
-/// so a CDN that accepted the TCP connection and then said nothing could hold
-/// a launch open indefinitely with no way to tell, from the log, that this was
-/// what had happened. `cordial_update::http::get_text` is the "house" client
-/// this project already uses for its own version/changelog/APK metadata
-/// fetches, built on the timeouts `cordial-update/src/http.rs` picked for
-/// exactly this shape of request -- ten seconds to connect, twenty total
-/// (`http::CONNECT`, `http::TIMEOUT`). Reused rather than re-derived, so the
-/// two numbers cannot drift apart, and it comes with `url_policy`'s
-/// host-locked redirect handling for free, which the bare call did not have.
+/// Uses `cordial_update::http::get_text` rather than a bare `ureq` call, which
+/// had no connect or read timeout, so a CDN that accepted the connection and said
+/// nothing held the launch open. It also gives `url_policy`'s host-locked
+/// redirects.
 fn fetch() -> Result<String, String> {
     // The document is ~1.2 MB; `get_text`'s own limit is 8 MB, which is a
     // metadata-sized bound rather than the APK-sized one `crate::download`
@@ -569,28 +429,12 @@ fn fetch() -> Result<String, String> {
 /// `CORDIAL_SETTINGS_HISTORY=<dir>`: keep every settings document this
 /// process sees, instead of the single overwritten copy `cache_path()` keeps.
 ///
-/// Added to chase a live finding, 2026-09-24: Cordial's default AGDK startup
-/// intermittently collapses from its usual two-cycle placeholder-swap into a
-/// single cycle with no `Forcing finalize` and a blank render, and the one
-/// thing observed to track it across otherwise-identical runs is the byte
-/// size the engine itself logs after its own fetch (`getFlags: success =
-/// true, payload's size = N`). That size is not one this file's own fetch
-/// produces -- `URL` above asks for `AndroidApp`, uncompressed, over
-/// `/v2/settings/`; the engine asks for `GoogleAndroidApp`, compressed, over
-/// `/v2/settings-compressed/` (see this module's top doc comment) -- so
-/// answering "what changed" needs a copy of *that* document, not just
-/// Cordial's own.
-///
-/// This does not read the engine's traffic. ADR-001 rules out anything that
-/// would need hooking the engine's process to get it, and nothing here does
-/// that: `fetch_engine_copy` is an independent request Cordial's own process
-/// makes, moments apart from the engine's, to the same public CDN URL the
-/// engine is about to ask for itself. The two are not guaranteed to be
-/// byte-identical to what the engine received -- a live rollout could in
-/// principle answer differently a few seconds later, to a second connection
-/// -- but it is the closest thing to that document obtainable without
-/// touching the engine at all, and is intended to be checked against the
-/// engine's own logged size after the fact, not assumed to match it.
+/// For asking "what changed" when startup behaviour changes with Roblox's
+/// rollout. This does not read the engine's traffic (ADR-001):
+/// `fetch_engine_copy` is an independent request to the same public CDN URL the
+/// engine is about to ask for. The two need not be byte-identical, so check it
+/// against the size the engine logs (`getFlags: success = true, payload's size =
+/// N`) rather than assuming it matches.
 mod history {
     use super::Source;
     use std::path::{Path, PathBuf};
