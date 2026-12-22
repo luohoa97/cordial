@@ -37,3 +37,6 @@ pub mod startup_watch;
 pub mod title_bar;
 pub mod version;
 pub mod vulkan_probe;
+
+/// Whether this build was made with `cordial-runtime/vr`.
+pub const VR_COMPILED_IN: bool = cfg!(feature = "vr");

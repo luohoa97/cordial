@@ -6,6 +6,13 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+# Play in VR was compiled into the client. Nothing here is compiled differently:
+# `cordial-runtime/vr` turns this on and the launcher reads it as
+# `VR_COMPILED_IN`, because both already depend on this crate and neither has to
+# depend on the other. ADR-053, decision 8.
+vr = []
+
 [lints]
 workspace = true
 
