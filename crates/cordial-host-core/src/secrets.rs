@@ -189,7 +189,7 @@ pub struct SnapshotRequest<'a> {
 /// The shell reports this choice in settings. Browser routing also pins the
 /// resolved backend in the environment `launch.rs` builds for the client, so
 /// two processes cannot resolve `auto` differently for one matched launch.
-pub(crate) const SETTING: &str = "CORDIAL_SECRET_STORE";
+pub const SETTING: &str = "CORDIAL_SECRET_STORE";
 
 /// Resolve the configured store and announce the result.
 ///

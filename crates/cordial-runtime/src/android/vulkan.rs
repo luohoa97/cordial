@@ -1775,7 +1775,7 @@ extern "C" fn vk_create_swapchain_inner(
 // (or `CORDIAL_FORCE_GPU_VENDOR` says to behave as though it were, which is how
 // it is exercised on a machine without one). **None of it has run against a real
 // NVIDIA driver.** The reasoning, the evidence and what was left out are in
-// `cordial_shell::nvidia` and `docs/analysis/nvidia-support.md`; the rule that
+// `cordial_host_core::nvidia` and `docs/analysis/nvidia-support.md`; the rule that
 // gates them is ADR-046.
 
 /// The host's real `vkGetPhysicalDeviceProperties`, resolved through the
@@ -1793,15 +1793,15 @@ struct DeviceIdentity {
     name: String,
     vendor_id: u32,
     device_id: u32,
-    gate: cordial_shell::nvidia::Gate,
+    gate: cordial_host_core::nvidia::Gate,
 }
 
 static DEVICE_IDENTITIES: std::sync::Mutex<Vec<(usize, DeviceIdentity)>> = std::sync::Mutex::new(Vec::new());
 
 /// The override, read once.
-fn gpu_vendor_override() -> Option<cordial_shell::nvidia::VendorOverride> {
-    static OVERRIDE: OnceLock<Option<cordial_shell::nvidia::VendorOverride>> = OnceLock::new();
-    *OVERRIDE.get_or_init(cordial_shell::nvidia::override_from_env)
+fn gpu_vendor_override() -> Option<cordial_host_core::nvidia::VendorOverride> {
+    static OVERRIDE: OnceLock<Option<cordial_host_core::nvidia::VendorOverride>> = OnceLock::new();
+    *OVERRIDE.get_or_init(cordial_host_core::nvidia::override_from_env)
 }
 
 /// Ask the driver what `physical_device` is, once, and remember it.
@@ -1850,7 +1850,7 @@ fn device_identity(physical_device: *mut c_void) -> Option<DeviceIdentity> {
         name,
         vendor_id,
         device_id,
-        gate: cordial_shell::nvidia::gate(vendor_id, driver_version, gpu_vendor_override()),
+        gate: cordial_host_core::nvidia::gate(vendor_id, driver_version, gpu_vendor_override()),
     };
     if let Ok(mut known) = DEVICE_IDENTITIES.lock() {
         known.push((physical_device as usize, identity.clone()));
@@ -1876,13 +1876,13 @@ fn announce_physical_device(physical_device: *mut c_void) {
     tracing::info!(
         target: "vulkan",
         "{}",
-        cordial_shell::nvidia::identity_line(&id.name, id.vendor_id, id.device_id, &id.gate)
+        cordial_host_core::nvidia::identity_line(&id.name, id.vendor_id, id.device_id, &id.gate)
     );
     if id.gate.nvidia() {
-        if let Some(text) = cordial_shell::nvidia::driver_advisory(id.gate.driver.major) {
-            tracing::warn!(target: "vulkan", "{} {text}", cordial_shell::nvidia::ADVISORY_MARKER);
+        if let Some(text) = cordial_host_core::nvidia::driver_advisory(id.gate.driver.major) {
+            tracing::warn!(target: "vulkan", "{} {text}", cordial_host_core::nvidia::ADVISORY_MARKER);
         }
-        if let Some(host) = cordial_shell::nvidia::host_driver_version() {
+        if let Some(host) = cordial_host_core::nvidia::host_driver_version() {
             tracing::info!(target: "vulkan", "NVIDIA kernel module {host}");
         }
     }
@@ -1894,7 +1894,7 @@ static HOST_GET_PRESENT_MODES: std::sync::atomic::AtomicUsize = std::sync::atomi
 fn injected_failures_left() -> &'static std::sync::atomic::AtomicU32 {
     static LEFT: OnceLock<std::sync::atomic::AtomicU32> = OnceLock::new();
     LEFT.get_or_init(|| {
-        let n = std::env::var(cordial_shell::nvidia::FAIL_PRESENT_MODES_ENV)
+        let n = std::env::var(cordial_host_core::nvidia::FAIL_PRESENT_MODES_ENV)
             .ok()
             .and_then(|v| v.trim().parse().ok())
             .unwrap_or(0);
@@ -1913,7 +1913,7 @@ fn injected_failures_left() -> &'static std::sync::atomic::AtomicU32 {
 /// and a second ask reproduces "using the GPU once" is a guess about a mechanism
 /// nobody has named. The cost of being wrong is under two seconds on a path that
 /// was ending in a fatal error already; the retry never runs when the call
-/// succeeds. See [`cordial_shell::nvidia::retry`].
+/// succeeds. See [`cordial_host_core::nvidia::retry`].
 extern "C" fn vk_get_physical_device_surface_present_modes_khr(
     physical_device: *mut c_void,
     surface: u64,
@@ -1935,7 +1935,7 @@ extern "C" fn vk_get_physical_device_surface_present_modes_khr(
         tracing::info!(target: "vulkan", "NVIDIA device: present-mode queries will be retried if the driver refuses them")
     });
     let injected = injected_failures_left();
-    let result = cordial_shell::nvidia::retry(
+    let result = cordial_host_core::nvidia::retry(
         || {
             // Test-only: fail the call ourselves while the counter lasts, so the
             // schedule can be watched on a driver that never fails it.
@@ -1954,7 +1954,7 @@ extern "C" fn vk_get_physical_device_surface_present_modes_khr(
             }
         },
         |ms| std::thread::sleep(std::time::Duration::from_millis(ms)),
-        cordial_shell::nvidia::retryable_present_modes_error,
+        cordial_host_core::nvidia::retryable_present_modes_error,
     );
     if result.attempts > 1 {
         tracing::warn!(
@@ -1963,11 +1963,11 @@ extern "C" fn vk_get_physical_device_surface_present_modes_khr(
             result.attempts, result.rc
         );
     }
-    if cordial_shell::nvidia::retryable_present_modes_error(result.rc) {
+    if cordial_host_core::nvidia::retryable_present_modes_error(result.rc) {
         tracing::warn!(
             target: "vulkan",
             "{} (last result {}); the engine will report it",
-            cordial_shell::nvidia::PRESENT_MODES_GAVE_UP_MARKER,
+            cordial_host_core::nvidia::PRESENT_MODES_GAVE_UP_MARKER,
             result.rc
         );
     }

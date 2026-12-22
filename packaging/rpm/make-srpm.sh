@@ -34,7 +34,7 @@ cd "$repo"
 
 # **The version comes from `git describe --tags` and from nowhere else.**
 # The window title is `git describe --tags --always --dirty`, stamped by
-# crates/cordial-shell/build.rs, so a package numbered from any other source
+# crates/cordial-host-core/build.rs, so a package numbered from any other source
 # would disagree with the string the running client prints -- and a build with
 # no tag in reach shows a bare hash, which has already produced one confusing
 # bug report.

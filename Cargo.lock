@@ -323,6 +323,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "cordial-host-core"
+version = "0.36.2"
+dependencies = [
+ "cordial-protocol",
+ "cordial-update",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
+ "zbus",
+]
+
+[[package]]
 name = "cordial-linker-sys"
 version = "0.36.2"
 dependencies = [
@@ -392,11 +406,14 @@ name = "cordial-runtime"
 version = "0.36.2"
 dependencies = [
  "cordial-guest",
+ "cordial-host-core",
  "cordial-linker-sys",
+ "cordial-log",
  "cordial-plugin-host",
  "cordial-plugins",
  "cordial-protocol",
  "cordial-runtime-core",
+ "cordial-runtime-link",
  "cordial-shell",
  "cordial-update",
  "cordial-window-policy",
@@ -450,6 +467,7 @@ dependencies = [
 name = "cordial-shell"
 version = "0.36.2"
 dependencies = [
+ "cordial-host-core",
  "cordial-log",
  "cordial-plugins",
  "cordial-protocol",

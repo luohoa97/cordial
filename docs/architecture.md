@@ -60,6 +60,7 @@ flowchart TB
 | **Capability broker** | Holds plugin permissions and performs the effects: `presence.set`, `notify.send`, `url.open`, `events.*`. Payloads and effects, never sockets |
 | **Plugins** | TypeScript on Deno, with zero permissions and a `bwrap` sandbox |
 | **`cordial-run`** | One process, one instance, one window. Holds the engine and everything that answers it |
+| **`cordial-host-core`** | The library both programs use for profiles, secrets, the network gate and the version stamp. No GTK. `cordial-run` still takes its window and web view from `cordial-shell`'s library ([ADR-055](adr/ADR-055-the-launcher-and-the-runtime-are-two-programs.md)) |
 | **Ported AOSP bionic linker** | Maps `libroblox.so` and walks `DT_NEEDED` |
 | **Symbol table** | 13 virtual libraries, about 650 symbols, answering every name the engine imports |
 | **libjnivm** | Stands in for Android's ART |

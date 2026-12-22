@@ -52,7 +52,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # asking git is a dependency bought for nothing. It also breaks wherever there
 # is no `.git` at all, which is the AUR source package, the Flatpak's `type: dir`
 # source and any release tarball -- the same class of failure
-# `crates/cordial-shell/build.rs` documents at length for the version string.
+# `crates/cordial-host-core/build.rs` documents at length for the version string.
 #
 # packaging/rpm/build-repo.sh has the identical line and has not failed, because
 # yum.yml runs on `ubuntu-latest` rather than in a container. Same latent bug,

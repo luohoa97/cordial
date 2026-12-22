@@ -41,7 +41,7 @@ fn main() {
     // pay a relink on every build to keep one string honest.
     //
     // So that gap stays, and the workaround for it is
-    // `touch crates/cordial-shell/build.rs` before a build whose version string
+    // `touch crates/cordial-host-core/build.rs` before a build whose version string
     // anyone is going to quote. **The separate and worse gap below -- commits
     // not being noticed at all -- is fixed rather than documented**, because a
     // stamp that is stale by thirteen commits is not a caveat, it is wrong.

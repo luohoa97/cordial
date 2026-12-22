@@ -113,7 +113,7 @@ strip --strip-debug "$root/usr/bin/cordial-shell" "$root/usr/bin/cordial-run" "$
 
 # The square icons under packaging/icons/hicolor/, not the 680x480 README
 # banner. Both of them: Frostbite is the twice-a-year name in
-# crates/cordial-shell/src/branding.rs, and a missing one is a blank icon in
+# crates/cordial-host-core/src/branding.rs, and a missing one is a blank icon in
 # the task switcher on the one day nobody is watching for it.
 install -Dm644 packaging/icons/hicolor/scalable/apps/io.github.luohoa97.Cordial.svg \
     "$root/usr/share/icons/hicolor/scalable/apps/io.github.luohoa97.Cordial.svg"

@@ -431,7 +431,7 @@ modules:
       # been fixed; they are packaging/banner*.svg now.
       - install -Dm644 packaging/icons/hicolor/scalable/apps/io.github.luohoa97.Cordial.svg
           /app/share/icons/hicolor/scalable/apps/io.github.luohoa97.Cordial.svg
-      # Frostbite, the twice-a-year joke in `crates/cordial-shell/src/branding.rs`.
+      # Frostbite, the twice-a-year joke in `crates/cordial-host-core/src/branding.rs`.
       # Installed unconditionally because the alternative is a name that resolves
       # to nothing on the one day nobody is watching for it, and because Flatpak
       # exports only files whose names begin with the application id -- which is

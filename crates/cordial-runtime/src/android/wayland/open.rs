@@ -749,8 +749,8 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         active_handle: AtomicI64::new(0),
         open_web_view_dialogs: AtomicI32::new(0),
         text_overlay_visible: AtomicBool::new(false),
-        stacking_gate: Mutex::new(cordial_shell::stacking_gate::Gate::new(
-            cordial_shell::stacking_gate::Mode::from_env(),
+        stacking_gate: Mutex::new(cordial_host_core::stacking_gate::Gate::new(
+            cordial_host_core::stacking_gate::Mode::from_env(),
         )),
         presentation_reported,
         text_overlay_cache: Mutex::new(None),

@@ -48,7 +48,7 @@ fn deep(n: u64) -> u64 {
 #[test]
 fn crash_child() {
     let Ok(scenario) = std::env::var("CORDIAL_CRASH_SCENARIO") else { return };
-    cordial_shell::logging::init(false);
+    cordial_log::init(false);
     if scenario != "unreported" {
         cordial_runtime::crash_handler::install();
         cordial_runtime::old_cpu::install().unwrap();

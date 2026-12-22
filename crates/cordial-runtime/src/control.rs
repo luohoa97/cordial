@@ -72,7 +72,7 @@ use std::sync::{Arc, OnceLock};
 /// of the built-in runtime. A manifest's `id` is what the launcher trusts for
 /// keyring entries and its report, never this one (spec section 1); the built-in
 /// runtime has no manifest, so the launcher holds the same constant.
-pub use cordial_shell::runtime_session::BUILTIN_RUNTIME_ID as RUNTIME_ID;
+pub use cordial_runtime_link::BUILTIN_RUNTIME_ID as RUNTIME_ID;
 
 /// The real thing: this process.
 struct Engine;

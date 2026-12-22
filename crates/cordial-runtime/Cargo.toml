@@ -63,6 +63,13 @@ zstd = "0.13"
 # with its parent. ADR-002 already accepted core taking a GTK dependency; this
 # is where the runtime takes it too.
 cordial-shell = { path = "../cordial-shell" }
+# What the launcher needs too and has no GTK: profiles, secrets, the network
+# gate, the version stamp.
+cordial-host-core = { path = "../cordial-host-core" }
+# ADR-075: one subscriber and one filter, `CORDIAL_LOG`.
+cordial-log = { path = "../cordial-log" }
+# `BUILTIN_RUNTIME_ID`, and in `control`'s tests the launcher's end of the wire.
+cordial-runtime-link = { path = "../cordial-runtime-link" }
 # The wire between this runtime and the launcher (ADR-055): framing, typed
 # messages, the bounded event queue and the socket helper. `MIT OR Apache-2.0`,
 # and the one dependency here that is not GPL.

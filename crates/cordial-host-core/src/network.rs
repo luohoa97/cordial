@@ -257,7 +257,7 @@ impl std::fmt::Display for Refusal {
 }
 
 /// The gate. Called from both of Cordial's entry points — see `launch.rs` in
-/// this crate and `cordial-run`'s own `main` — so that neither can start an
+/// `cordial-shell` and `cordial-run`'s own `main` — so that neither can start an
 /// instance a `vpn-required` profile asked not to run unprotected.
 ///
 /// [`Mode::Default`] runs nothing at all: a profile that asked for no

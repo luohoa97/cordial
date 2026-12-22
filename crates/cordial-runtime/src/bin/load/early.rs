@@ -10,20 +10,20 @@ use crate::args::{parse, Options, USAGE};
 pub(crate) fn enter_process() -> Result<(), ExitCode> {
     // First, so nothing logs before the filter exists (ADR-075). The
     // engine's own `liblog` output goes through it too.
-    cordial_shell::logging::init(true);
+    cordial_log::init(true);
     // Before anything can create the engine's log: the post gate reads only a
     // log that was not modified before this (ADR-065).
     cordial_runtime::post_gate::note_start();
     // Single-threaded here: enable RADV GPU ETC2 decoding before `--vulkan-probe`
     // or any worker threads spawn, unless a user/control env var opted out.
-    if cordial_shell::vulkan_probe::radv_gpu_etc2_wanted() {
+    if cordial_host_core::vulkan_probe::radv_gpu_etc2_wanted() {
         std::env::set_var("vk_require_etc2", "true");
     }
     // What `cordial_shell::gtk_renderer` runs in a child of this binary, to ask
     // Vulkan for its devices without loading a driver into the client. Before the
     // profile is claimed: the child must not be refused the one its parent holds.
     if std::env::args_os().nth(1).is_some_and(|a| a == "--vulkan-probe") {
-        return Err(ExitCode::from(cordial_shell::vulkan_probe::run_probe_mode()));
+        return Err(ExitCode::from(cordial_host_core::vulkan_probe::run_probe_mode()));
     }
     // After the probe, whose driver crash is its parent's to report.
     cordial_runtime::crash_handler::install();
@@ -57,7 +57,7 @@ pub(crate) fn parse_args() -> Result<Options, ExitCode> {
         eprint!("{USAGE}");
         // Not part of `USAGE`, which is a `const` and cannot call anything. Compiled in
         // so `strings` can say what a stray `cordial-run` is and its licence.
-        eprintln!("{}", cordial_shell::version::NOTICE);
+        eprintln!("{}", cordial_host_core::version::NOTICE);
         ExitCode::from(2)
     })
 }

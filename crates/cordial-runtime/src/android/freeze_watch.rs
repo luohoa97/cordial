@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use cordial_shell::startup_watch::{cpu_ticks, thread_stack};
+use cordial_host_core::startup_watch::{cpu_ticks, thread_stack};
 
 const STEP: Duration = Duration::from_secs(1);
 

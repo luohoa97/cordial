@@ -113,7 +113,7 @@ every packaging path checked (`packaging/io.github.luohoa97.Cordial.yml`,
 `packaging/aur/cordial-git/PKGBUILD`, and referenced identically in
 `packaging/rpm/cordial.spec`'s comments): `io.github.luohoa97.Cordial.svg`, the
 real icon, and `io.github.luohoa97.Cordial.Frostbite.svg`, the twice-a-year
-alternate `crates/cordial-shell/src/branding.rs` switches to — installed
+alternate `crates/cordial-host-core/src/branding.rs` switches to — installed
 unconditionally, with the reasoning recorded in the Flatpak manifest's own
 comment, because Flatpak only exports files whose names begin with the app ID
 and a name resolving to nothing on the one day nobody is watching for it is

@@ -10,6 +10,7 @@ members = [
     "crates/cordial-runtime-link",
     "crates/cordial-session",
     "crates/cordial-shell",
+    "crates/cordial-host-core",
     "crates/cordial-update",
     "crates/cordial-protocol",
     "crates/cordial-window-policy",
@@ -47,7 +48,8 @@ unsafe_op_in_unsafe_fn = "deny"
 # 2026-09-16: 190 unsafe blocks across the workspace (174 cordial-runtime, 13
 # cordial-linker-sys, 3 cordial-shell) have no SAFETY comment. That is the gap
 # this ratchets down, not a target already met -- see ADR-036 and
-# `tools/unsafe-audit.py --clippy` for the up-to-date count. The
+# `tools/unsafe-audit.py --clippy` for the up-to-date count. (Part of
+# cordial-shell's share has since moved to cordial-host-core.) The
 # `-A clippy::not_unsafe_ptr_arg_deref` is load-bearing, not incidental: that
 # lint is deny-by-default and already fails on 50 pre-existing sites in
 # cordial-linker-sys, unrelated to unsafe documentation -- see ADR-036.

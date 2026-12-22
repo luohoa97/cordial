@@ -6,72 +6,50 @@
 //! window and the engine's host window are the same window, and there is no
 //! way to honour that sentence with two crates each building their own.
 //!
-//! `cordial-runtime` depends on this crate for that module alone.
-//!
-//! [`profile`] is here for a related but not identical reason. It is the
-//! launcher's, not the window's — but the launcher is what takes ADR-012's
-//! claim on a profile, and `cordial_runtime::profile` already implements the
-//! same contract in a crate this one cannot depend on without a cycle. Putting
-//! it in the library half means the runtime can adopt this copy and delete its
-//! own without the code moving twice. See that module's header.
-//!
-//! [`network`] is here for the same shape of reason as
-//! `profile`, deliberately placed rather than accidentally landing here: both
-//! of Cordial's entry points — this crate's own `launch.rs`, and
-//! `cordial-run` invoked directly, which AGENTS.md documents as fully
-//! supported — need to refuse the same `vpn-required` profile the same way,
-//! and `cordial-runtime` already depends on this crate for `host_window`, so
-//! putting the gate here costs no new edge and needs no second copy.
+//! `cordial-runtime` still depends on this crate for what needs GTK: that
+//! window, the X11 editor, the web view and its URL policy, the renderer
+//! choice, the remembered window geometry and the theme helper below. What
+//! both sides need that has no GTK lives in `cordial-host-core`, and is
+//! re-exported here under its old paths.
 
-// This crate's 15 unsafe sites are not the ABI edge ADR-036 carves out for
-// `cordial-runtime`/`cordial-linker-sys`, but they are the same *kind* of
-// boundary in miniature: `profile.rs` takes the ADR-012 lock
-// with `flock`/`fcntl`/`kill` on a raw fd and pid, and `host_window.rs` sets
-// an environment variable before GTK reads it, which `glib` marks unsafe
-// because `setenv` is not thread-safe against a concurrent `getenv`. None of
-// it is memory-unsafe Rust hiding behind an `unsafe` marker; all of it is a
-// syscall or an extern call that has no safe wrapper. Denying `unsafe_code`
-// here and rewriting fifteen call sites to route through a hand-rolled safe
-// shim would trade real, working code for the appearance of a clean crate —
-// see ADR-036's discussion of why that trade was rejected workspace-wide.
+// Not the ABI edge ADR-036 carves out for `cordial-runtime` and
+// `cordial-linker-sys`, but the same kind of boundary in miniature:
+// `host_window.rs` sets an environment variable before GTK reads it, which
+// `glib` marks unsafe because `setenv` is not thread-safe against a concurrent
+// `getenv`; `x11_editor.rs` calls Xlib; and the launcher's library modules make
+// a few `libc` calls. None of it is memory-unsafe Rust hiding behind an
+// `unsafe` marker; all of it is a syscall or an extern call that has no safe
+// wrapper. Denying `unsafe_code` here and routing each through a hand-rolled
+// safe shim would trade real, working code for the appearance of a clean crate
+// (see ADR-036's discussion of why that trade was rejected workspace-wide).
 #![allow(unsafe_code)]
 
-pub mod branding;
-mod build_remote;
+pub use cordial_host_core::{
+    branding, gamescope, network, nvidia, profile, secrets, stacking_gate, startup_watch, title_bar, version,
+    vulkan_probe,
+};
+
 pub mod doctor;
-pub mod freeze_recovery;
-// Which display backend a gamescope session gets; the launcher, `--doctor` and
-// the loader all ask it, so it is here and not in any one of them.
 pub mod editor;
-pub mod gamescope;
+pub mod freeze_recovery;
 pub mod host_window;
 pub mod json_highlight;
 pub mod log_export;
 pub mod x11_editor;
 pub use cordial_log as logging;
-pub mod network;
-pub mod rosemary_login;
-pub mod runtime_session;
-pub mod session_log;
-pub mod startup_watch;
-// What Cordial does only when the GPU is NVIDIA's, and the parsing the shell and
-// the runtime both need for it. In the library half for the reason `network`
-// is: `cordial-runtime` already depends on this crate and needs the same
-// vendor gate and driver decode the launcher's diagnostics and crash page use.
-pub mod nvidia;
 pub mod plugin_listing;
 pub mod plugin_preferences;
-pub mod profile;
 /// The headset half of getting the Quest build: `adb`, behind a trait so each
 /// state the setup pages handle is tested without a headset.
 pub mod quest_adb;
-pub mod stacking_gate;
-pub mod title_bar;
+pub mod rosemary_login;
+pub mod runtime_session;
+pub mod session_log;
 /// What "Play in VR" needs from the machine: the Quest build, an OpenXR
 /// runtime, WiVRn's server (ADR-053). In the library so `--doctor` and the
 /// launcher read the same answers.
 pub mod vr;
-// Not pulled in by `host_window` or `network` -- registered here on its own
+// Not pulled in by `host_window` -- registered here on its own
 // so `cordial-runtime` can reach it as `cordial_shell::refresh_watch`, which
 // `refresh_watch.rs`'s own header names as the one thing left to do before
 // its `watch` can be wired to the engine. Wiring `watch` itself onto the
@@ -79,7 +57,6 @@ pub mod vr;
 // `crates/cordial-runtime/src/bin/load/`'s `wire_refresh_rate` for what
 // that still needs and does not yet have.
 pub mod refresh_watch;
-pub mod secrets;
 // `webview_policy` needs nothing beyond `gtk4::glib::Uri`, so it is always
 // compiled and always under test -- see its own header on why it is the part
 // that has to be right. `webview` needs `webkitgtk6.0-devel`, which is the
@@ -94,12 +71,10 @@ pub mod secrets;
 // to call them at all -- `main.rs` no longer declares its own copies, and
 // nothing there used to reference them either.
 pub mod gtk_renderer;
+pub mod webview_policy;
 /// Remembered window geometry. In the library rather than the shell binary
 /// because the window Roblox runs in is built by `cordial-runtime`, which
 /// depends on this crate and has to read and write the same records.
-pub mod version;
-pub mod vulkan_probe;
-pub mod webview_policy;
 pub mod window_state;
 pub use cordial_webview_core::captcha as webview_captcha;
 #[cfg(feature = "webview")]

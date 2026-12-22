@@ -1,0 +1,25 @@
+[package]
+name = "cordial-host-core"
+description = "What the launcher and the runtime both need from the host, without GTK"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+libc = "0.2"
+tracing = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The Secret Service (`secrets`).
+zbus = { version = "5.18.0", features = ["blocking"] }
+# Version strings in the build store (`profile`).
+cordial-update = { path = "../cordial-update" }
+# `TitleBar`, which `title_bar` re-exports.
+cordial-protocol = { path = "../cordial-protocol" }
+
+[dev-dependencies]
+tempfile = "3"

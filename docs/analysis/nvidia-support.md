@@ -123,7 +123,7 @@ says what this repository does about it now.
   engine build as much as the driver. That Cordial hits it too. Nobody has run
   Cordial on a 535 or 550.
 - **Cordial:** a one-line advisory at device creation naming the evidence
-  (`driver_advisory` in `crates/cordial-shell/src/nvidia.rs`), a hint on the
+  (`driver_advisory` in `crates/cordial-host-core/src/nvidia.rs`), a hint on the
   crash page, and a pointer to Settings, Graphics, Renderer, OpenGL ES. It does
   **not** switch renderer by itself: the choice is made before any Vulkan device
   exists, so the gate this work uses (the device's vendor id) is not readable in

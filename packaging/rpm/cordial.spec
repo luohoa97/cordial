@@ -34,7 +34,7 @@
 %global commit   9d9c9800000000000000000000000000000000000
 
 # The exact `git describe` string, passed to the build so the title bar agrees
-# with `rpm -q`. Without it the tarball has no .git, crates/cordial-shell/build.rs
+# with `rpm -q`. Without it the tarball has no .git, crates/cordial-host-core/build.rs
 # falls back to the bare Cargo version, and the client calls itself "Cordial
 # 0.6.0" while the package it came from is 0.6.0-1.108.20260822git9d9c980. It
 # also stops git walking up out of an unpacked tarball and stamping the tag of
@@ -211,7 +211,7 @@ export CC=clang CXX=clang++
 # See the %%describe comment at the top: the tarball has no .git, so the stamp
 # has to be handed in or the client misreports its own version.
 # `CORDIAL_GIT_SHA`, not a version: Cargo.toml is the version and a packager
-# may not override it. See crates/cordial-shell/src/version.rs.
+# may not override it. See crates/cordial-host-core/src/version.rs.
 # Derived from %%{describe}, which make-srpm.sh already substitutes, rather
 # than a %%{shorthash} macro -- there is no such macro, and rpm would have
 # shipped the literal text. `0.6.0-108-g9d9c980` -> `9d9c980`.
@@ -249,7 +249,7 @@ install -Dpm 0755 target/release/cordial-rosemary %{buildroot}%{_bindir}/cordial
 install -Dpm 0755 target/release/cordial-session %{buildroot}%{_bindir}/cordial-session
 
 # The square icons under packaging/icons/hicolor/. Both of them: Frostbite is the
-# twice-a-year name in crates/cordial-shell/src/branding.rs, and a missing one
+# twice-a-year name in crates/cordial-host-core/src/branding.rs, and a missing one
 # is a blank icon in the task switcher on the one day nobody is watching for it.
 # A test in that file asserts both exist and are square.
 install -Dpm 0644 packaging/icons/hicolor/scalable/apps/io.github.luohoa97.Cordial.svg \
