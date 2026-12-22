@@ -193,3 +193,19 @@ the fallback timer.
 
 The target held after all four refreshes, so no early apply was overwritten.
 Frames over 25 ms did not change: this removes a short dip, not a freeze.
+
+## A second `nativeInitClientSettings` mid-run takes effect (2026-09-01)
+
+The engine takes another call while running, answers `0`, and the new values
+apply. Three arms of a 75 s run, `DFLogHttpTrace`/`DFLogHttpTraceLight` as the
+probe, counting the engine's HTTP trace lines:
+
+| Arm | lines | after t=35 s |
+|---|---|---|
+| A: flags present at launch, no re-call | 2050 | the instrument works |
+| B: flags written at 35 s, re-call at 45 s | 338 | about 330 |
+| C: flags written at 35 s, no re-call | 16 | about 6 |
+
+B and C differ only in the re-call; both reproduced bucket for bucket. The probe
+is a `DFLog*` flag, so whether `FFlag`/`FInt`/`FString` also update on a second
+call is untested.

@@ -83,3 +83,30 @@ An unlisted pad keeps the letter order, which is Android's fallback too.
 - A pad's sticks work in the shape the menu measured. Whether a right-stick camera turns and a trigger accelerates is unmeasured and needs a game with a pad attached.
 - `padjs` joins `padconnect`, `padaxis` and `padbutton` on the control surface so the next shape question can be asked of a running client without a pad, and without a virtual `uinput` device that every other program on the host would see.
 - Android's real Java is unreadable here, so what it sends is not known. This is what the engine accepted, not a transcription of what Android does.
+
+## Notes moved from android/gamepad.rs
+
+**Why `gamepadType` could not be read from anything here.** The six gamepad
+natives are in the dex and exported by `libroblox.so`, but this build ships no
+type-less connect entry point. The waydroid logcat was taken with no pad, the
+dex declares no class with `Gamepad` in its name, mocktail resolves all six
+symbols and never calls them, and the only signal in the binary is three glyph
+folders (`DefaultController`, `PlayStationController`, `XboxController`) beside
+a reflected `RBX::GamepadType`, which says how many values there may be and not
+which is which. Sober #1018, #584 and #1810 are the wrong-type symptom: the
+glyphs are wrong and the buttons work, and it shows inside an experience.
+
+**The sweep that would settle the other values, and why it has not yet.** The
+glyph set is a readout of `gamepadType`: announce a pad with type N and
+photograph a screen that draws button glyphs (`CORDIAL_GAMEPAD_TYPE=N`,
+`CORDIAL_GAMEPAD_PROBE=1` with no hardware). N = 0, 1, 2 and 99 on 2026-08-30
+gave identical pre-login `Landing` and `Sign In` screens with no glyph. The
+project owner reported that Roblox switches glyph set only when an input is
+used, not when a device is announced, so the probe also needs to send a press,
+and the reading needs a joined experience.
+
+**Why joydev and not gilrs.** gilrs brings `libudev-sys`, an unconditional
+`pkg_config` lookup and a `libudev.so.1` link, which touches the flatpak, deb,
+rpm and AppImage manifests and CI. `libmanette`, which
+`docs/analysis/mocktail-backlog.md` recommends, has no Rust binding
+(`cargo search libmanette` returned nothing).

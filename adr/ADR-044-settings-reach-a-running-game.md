@@ -302,3 +302,5 @@ The 2026-10-03 measurement above is the reason Display refresh no longer means "
 ## Why MAILBOX is the default present mode
 
 FIFO shipped briefly as the default, to save power. The mouse was reported as floaty in Roblox, and switching back to MAILBOX fixed it. FIFO's latency was felt within minutes; MAILBOX's power cost has not been measured.
+
+The engine's own choice is not a constant. It asked for FIFO when the present-mode override was written (August 2026). On 2.738.0.1397, fresh profile, default settings, nested sway on an Intel iGPU, 2026-10-08, `CORDIAL_PRESENT_MODE=off` printed `swapchain present mode IMMEDIATE (the engine's own choice)` on all three swapchains, and a user's log on 2.739 read `IMMEDIATE -> FIFO`. So on those builds `off` is IMMEDIATE and is not a FIFO control.
