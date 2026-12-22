@@ -44,6 +44,7 @@ fn run() -> Result<Infallible, ExitCode> {
     early::enter_process()?;
     let mut opt = early::parse_args()?;
     let _held = host::Held::take(&opt)?;
+    host::export_device_profile();
     host::prepare(&mut opt)?;
     host::answer_asset_questions(&opt)?;
     let signed_in_at_start = host::start_services();

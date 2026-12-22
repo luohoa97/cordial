@@ -109,11 +109,12 @@ overrides) were tested and change nothing here, because they govern 3D scene
 rendering and the signed-out landing page is a 2D interface. Render resolution and
 density (`CORDIAL_RESOLUTION`, `CORDIAL_DPI_SCALE`) are the levers that apply to it.
 
-**`CordialDeviceProfile` in `flags.json` is INFERRED to have no effect.**
-`flags::device_profile()` reads the environment first, then the flag layers, but
-nothing outside `flags.rs` calls it; `native/init_params.cpp` reads
-`CORDIAL_DEVICE_PROFILE` directly, which the shell sets from the Graphics
-optimisation row. Established by reading callers, not by running a client.
+**`CordialDeviceProfile` in `flags.json` reaches the engine through the
+environment.** `native/init_params.cpp` reads only `CORDIAL_DEVICE_PROFILE`, so
+`cordial-run` sets it from the flag layers when it is unset, after taking the
+profile's lock and before it starts a thread. A variable already set wins: the
+Graphics optimisation row's, and the `meta-quest` of `--guest-arm64`. Until
+this was wired, a flag layer's entry did nothing.
 
 **Flag-family timing.** `FFlag`/`FInt`/`FString` are read once at startup; only the
 `DF` family is re-read while the client runs. That matters to anything that changes
