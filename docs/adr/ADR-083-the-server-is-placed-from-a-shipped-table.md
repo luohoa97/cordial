@@ -30,6 +30,13 @@ address to a geolocation service.
    so the canvas stays where it is (ADR-047). It has an empty input region and no
    grab, so it takes no click, key or pointer lock.
 
+   Hyprland 0.56.2 and 0.57.2 are the exception: a click on the note is lost for
+   the four seconds it is up. 0.57.2 tests a window popup's box and never its input
+   region (`CPopup::at`), so no region helps. A click beside it, and a pointer
+   already locked, are not affected. Hyprland's main branch tests the region
+   (`CPopup::surfaceAt`); that it fixes this is `INFERRED` from its source.
+   Nothing works around it here.
+
 Plugins still get only the address. A guess that goes out of date is not
 something to build on.
 
@@ -50,6 +57,12 @@ by connection times from one machine. Left out:
 DB-IP gives "Sterling, Virginia" for every address Roblox owns and does not
 announce, so that answer alone means nothing. The Virginia ranges are listed
 because the other source names Ashburn.
+
+The note was clicked with a virtual pointer, windowed and fullscreen, and the
+engine's own log read for the press and release. KWin and sway pass both. Hyprland
+0.57.2 loses both and 0.56.2 the windowed one (fullscreen was not tried there),
+and clicks work again when the note goes. The same spot without a note passes on
+all four.
 
 Not established: that every listed range is right. Two databases can share a
 mistake. Roblox can also move a range, and nothing here would notice.

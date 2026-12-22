@@ -23,9 +23,9 @@
 //! reports the place and universe ids; resolving a title needs a request to
 //! Roblox's web API and belongs to whoever wants the title.
 //!
-//! **`UDMUX Address` is the server's address and not its location.** Geo-IP is a
-//! network call on somebody's behalf and a privacy question, so this module stops
-//! at the address.
+//! **`UDMUX Address` is the server's address and not its location.** This module
+//! stops at the address; `server_place` looks it up in a table Cordial ships, so
+//! nobody is asked (ADR-083).
 
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
