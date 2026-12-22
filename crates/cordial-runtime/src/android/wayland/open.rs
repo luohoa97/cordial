@@ -757,6 +757,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         polled_textbox_info: Mutex::new(None),
         last_placement: Mutex::new(None),
         engine_lock_poll: Mutex::new(None),
+        focused_seen: Mutex::new(None),
     };
     let host = WINDOW.get_or_init(|| host);
 
