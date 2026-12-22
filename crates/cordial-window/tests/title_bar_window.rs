@@ -1,4 +1,5 @@
-use cordial_shell::{host_window::HostWindow, title_bar::TitleBar};
+use cordial_host_core::title_bar::TitleBar;
+use cordial_window::host_window::HostWindow;
 use libadwaita::prelude::*;
 use std::time::Duration;
 

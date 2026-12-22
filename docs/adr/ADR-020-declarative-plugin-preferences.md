@@ -70,7 +70,7 @@ narrow version of "build any interface you like" to broker.
 
 **A plugin that can draw in Cordial's window can draw Cordial's sign-in
 dialog.** This is not hypothetical and it is not a new class of risk here:
-`crates/cordial-shell/src/webview_policy.rs` exists specifically to keep
+`crates/cordial-window/src/webview_policy.rs` exists specifically to keep
 `https://www.roblox.com@evil.example/` from rendering, because "a reader
 skimming the address sees Roblox." That module refuses a *URL* on the grounds
 that it might be misread. It would be incoherent to spend that care on the

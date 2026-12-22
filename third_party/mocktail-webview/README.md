@@ -51,8 +51,8 @@ Apache-2.0 section 4(b).
 **No build script references these files and no binary contains them.** They are
 the reference for code that was derived from them, which lives in Rust:
 
-    crates/cordial-shell/src/webview.rs          the window
-    crates/cordial-shell/src/webview_policy.rs   the security rules, theirs
+    crates/cordial-window/src/webview.rs          the window
+    crates/cordial-window/src/webview_policy.rs   the security rules, theirs
     crates/cordial-runtime/src/webview.rs        the cookie handling
 
 Each of those states its own origin in its header, which is where Apache-2.0

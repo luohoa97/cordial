@@ -1,6 +1,6 @@
 //! The X11 backend's text editor: the runtime half.
 //!
-//! [`cordial_shell::x11_editor::X11Editor`] is the widget and the window; this
+//! [`cordial_window::x11_editor::X11Editor`] is the widget and the window; this
 //! is what drives it, the counterpart of `wayland/textbox.rs`'s `sync_text_overlay`,
 //! `update_text_overlay` and the two `connect_editor_*` closures. Before it,
 //! typed text on X11 reached the engine through the buffer path in `window.rs`
@@ -17,7 +17,7 @@
 
 use super::text_geometry::{Placed, Resolver};
 use cordial_linker_sys::game_activity::RawTextBoxInfo;
-use cordial_shell::x11_editor::X11Editor;
+use cordial_window::x11_editor::X11Editor;
 use std::cell::{Cell, RefCell};
 use std::ffi::{c_int, c_ulong};
 use std::rc::Rc;
@@ -59,7 +59,7 @@ pub fn init(engine: c_ulong) {
         tracing::info!(target: "input::text", "X11 text editor: off (CORDIAL_X11_EDITOR); typed text is sent and not drawn");
         return;
     }
-    let built = cordial_shell::x11_editor::init().and_then(|()| X11Editor::new(engine));
+    let built = cordial_window::x11_editor::init().and_then(|()| X11Editor::new(engine));
     let editor = match built {
         Ok(e) => e,
         Err(e) => {
@@ -248,7 +248,7 @@ fn update_overlay(
         Some((_, f)) => info.font_size * f.from_rbx_font_ratio,
         None => info.font_size,
     };
-    d.editor.set_text_overlay(Some(cordial_shell::host_window::TextOverlay {
+    d.editor.set_text_overlay(Some(cordial_window::host_window::TextOverlay {
         text,
         caret_chars: caret,
         x: info.x,

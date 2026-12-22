@@ -214,7 +214,7 @@ impl WaylandWindow {
             None => info.font_size,
         } / scale;
 
-        self.host.0.set_text_overlay(Some(cordial_shell::host_window::TextOverlay {
+        self.host.0.set_text_overlay(Some(cordial_window::host_window::TextOverlay {
             text,
             caret_chars: caret,
             x: info.x / scale,

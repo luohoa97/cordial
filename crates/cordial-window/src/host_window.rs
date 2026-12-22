@@ -2662,7 +2662,7 @@ fn input_region(
 /// compositor sends no frame callbacks and no presentation feedback to a surface
 /// nobody can see (wlroots: `wl_surface.leave`, then silence), GDK's frame clock
 /// waits on a callback before it paints again, and the gate in
-/// [`crate::stacking_gate`] -- which lowers the canvas only once GTK has
+/// [`cordial_host_core::stacking_gate`] -- which lowers the canvas only once GTK has
 /// presented a frame -- waits for ever. Measured in a nested sway: the same
 /// binary lowers the canvas in 20 ms with a header bar and never does in
 /// fullscreen, or tiled with the title bar set to Hidden. One pixel of the

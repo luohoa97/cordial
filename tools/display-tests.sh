@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The shell's `#[ignore]`d GTK tests, which need a display and a process each.
+# The shell's and `cordial-window`'s `#[ignore]`d GTK tests, which need a display and a process each.
 #
 # Ignored means nobody runs them: one had been failing since launches moved to
 # the build store and nothing said so. test.yml runs this, and so can you:
@@ -67,12 +67,13 @@ backtrace() {
     cat "$work/gdb"
 }
 
-# $1: what cargo calls the target. $2: which of its ignored tests want a display.
+# $1: the package. $2: what cargo calls the target. $3: which of its ignored
+# tests want a display.
 ran=0 failed=0
 run() {
     local bin name home extra status
-    bin=$(sed -nE "s#.*Executable .*$1 \((.*cordial-shell.*)\)#\1#p" "$work/build")
-    for name in $("$bin" --ignored --list 2>/dev/null | sed -n 's/: test$//p' | grep -E "$2"); do
+    bin=$(sed -nE "s#.*Executable .*$2 \((.*/$1/.*)\)#\1#p" "$work/build")
+    for name in $("$bin" --ignored --list 2>/dev/null | sed -n 's/: test$//p' | grep -E "$3"); do
         extra=()
         case $name in
             # Weston draws no title bars for its clients; these want KWin and Hyprland.
@@ -97,9 +98,9 @@ run() {
         fi
     done
 }
-run src/lib.rs 'every_field_shape_actually_builds_a_widget'
-run src/main.rs '^window::browser_'
-run tests/title_bar_window.rs .
+run cordial-shell src/lib.rs 'every_field_shape_actually_builds_a_widget'
+run cordial-shell src/main.rs '^window::browser_'
+run cordial-window tests/title_bar_window.rs .
 
 echo "$ran run, $failed failed"
 # None at all means a rename broke the selection above, not that all is well.

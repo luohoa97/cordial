@@ -1,0 +1,68 @@
+[package]
+name = "cordial-window"
+description = "What the launcher and the runtime both need that has GTK: the window, the text editors and the web view"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+# The in-experience web window. Off by default because it needs
+# `webkitgtk6.0-devel`, which an immutable host does not have and cannot get
+# without layering a package and rebooting -- the same reason `just build
+# distrobox` exists. The container has the headers; the host has only the
+# runtime library, and a container-built binary runs on the host perfectly well
+# because the runtime library is what execution needs.
+#
+# So: `just build distrobox` gets a client that can open account settings and
+# buy Robux, and `just build host` gets one that cannot. That is a worse default
+# than it sounds only until somebody tries to build on a stock Silverblue.
+#
+# `cordial-shell/webview` and `cordial-runtime/webview` both forward here.
+[features]
+default = []
+webview = ["dep:webkit6"]
+
+# Asks a live page what it got, which is the only way to answer "does this
+# machine's WebKitGTK do WebAuthn" — see the file. Not built by `cargo test
+# --workspace`, which runs without `webview`: an example whose
+# `required-features` are absent is skipped rather than failed.
+# The frame-scope question webview.rs's TopFrame choice turns on: does a user
+# script reach a nested frame, and can that frame see the message handler at
+# all. Needs a real WebKitGTK and a display, so it is an example rather than a
+# test -- and `required-features` keeps `cargo test --workspace` skipping it
+# rather than failing on a missing dependency.
+[[example]]
+name = "frame_scope_probe"
+required-features = ["webview"]
+
+[[example]]
+name = "webauthn_probe"
+required-features = ["webview"]
+
+[dependencies]
+# What the launcher and the runtime both need that has no GTK.
+cordial-host-core = { path = "../cordial-host-core" }
+cordial-webview-core = { path = "../cordial-webview-core" }
+cordial-window-policy = { path = "../cordial-window-policy" }
+tracing = "0.1"
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The same versions and features the launcher and the runtime pin, because two
+# versions of gtk4-rs in one process would be two sets of GObject type
+# registrations for the same C types. The launcher's manifest says where the
+# `v4_12` and `v1_5` floors come from.
+gtk4 = { version = "0.11", features = ["v4_12"] }
+libadwaita = { version = "0.9", features = ["v1_5"] }
+# Optional: see [features] above.
+webkit6 = { version = "0.6", optional = true }
+# `gdk_wayland_surface_get_wl_surface`/`gdk_wayland_display_get_wl_display`,
+# which is all `host_window` wants from it — the raw pointers the runtime's
+# hand-marshalled Wayland code needs to parent the engine's surface to this
+# window. Deliberately without the `wayland_crate` feature: that would pull in
+# a second, typed Wayland binding alongside the one `cordial-runtime` already
+# hand-rolls, and the two would then disagree about who owns a proxy.
+gdk4-wayland = "0.11"

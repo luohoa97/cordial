@@ -684,8 +684,8 @@ mod tests {
         if std::env::var_os("CORDIAL_CLIPBOARD_LIVE_TEST").is_none() {
             panic!("refusing to take a clipboard without CORDIAL_CLIPBOARD_LIVE_TEST=1");
         }
-        cordial_shell::host_window::init_wayland().expect("a Wayland compositor to talk to");
-        let window = cordial_shell::host_window::HostWindow::with_canvas("clipboard probe", 320, 200);
+        cordial_window::host_window::init_wayland().expect("a Wayland compositor to talk to");
+        let window = cordial_window::host_window::HostWindow::with_canvas("clipboard probe", 320, 200);
         window.present();
         window.wait_until_mapped(std::time::Duration::from_secs(5)).expect("a mapped window");
 
