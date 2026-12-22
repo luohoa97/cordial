@@ -9,37 +9,28 @@
 //!
 //! ## Why this is a separate module with no WebKit in it
 //!
-//! Because it is the part that has to be right. Everything else in a web window
-//! is plumbing — if the header bar is wrong somebody notices and fixes it. If
-//! this is wrong, a page the user did not expect gets to send commands to the
-//! Roblox process, and nobody notices at all.
+//! Because it is the part that has to be right: if it is wrong, a page the user
+//! did not expect sends commands to the Roblox process and nobody notices. Free
+//! of WebKit, it is tested without a browser, display or headers.
 //!
-//! `glib` comes through `gtk4`'s re-export rather than as a dependency of its
-//! own: two glib versions in one process would be two sets of GObject type
-//! registrations for the same C types, which is the same reasoning that pins
-//! gtk4 across the workspace.
-//!
-//! Keeping it free of WebKit means it is testable without a browser engine,
-//! without a display, and without the `webkitgtk6.0-devel` headers that the view
-//! itself needs. The tests below run everywhere `cargo test` runs.
+//! `glib` comes through `gtk4`'s re-export, so there is one set of GObject type
+//! registrations in the process.
 //!
 //! ## The two rules
 //!
-//! They are separate on purpose, and the separation is the design:
+//! Separate on purpose:
 //!
 //! 1. **May this be loaded at all?** HTTPS, a real host, the default port, and
 //!    *no userinfo component*.
 //! 2. **May this page use the privileged bridge?** Only if rule 1 passed *and*
 //!    the host is Roblox's.
 //!
-//! A page can pass the first and fail the second, and that is the common case —
-//! a payment provider or an identity provider inside the checkout flow should
-//! render, and should not be able to ask the engine for anything.
+//! Passing the first and failing the second is the common case: a payment or
+//! identity provider should render and not be able to ask the engine for
+//! anything.
 //!
-//! The userinfo clause in rule 1 is the one that looks like a detail and is not.
-//! `https://www.roblox.com@evil.example/` has host `evil.example`, and a reader
-//! skimming the address sees Roblox. Rejecting any URI carrying userinfo removes
-//! the ambiguity rather than trying to be clever about it.
+//! The userinfo clause matters: `https://www.roblox.com@evil.example/` has host
+//! `evil.example` and reads as Roblox.
 
 /// The domain whose pages may use the privileged bridge.
 const ROBLOX_ROOT: &str = "roblox.com";
@@ -87,36 +78,17 @@ fn is_roblox_host(host: &str) -> bool {
 /// Decide what `uri` may do.
 ///
 /// Two inert `about:` documents a page creates for itself may load, optionally
-/// followed by a query or fragment, and are never privileged. `about:blank` is
-/// where a window starts before its real address is set, and where a
-/// script-built frame begins. `about:srcdoc` is the address the HTML
-/// specification gives an `<iframe srcdoc="...">`, whose markup comes from the
-/// parent page itself. Neither fetches anything, and both take the origin of
-/// the document that made them, so loading one lets nothing new in. Every
-/// other `about:` address is still refused. Neither gains the bridge: an inline
-/// frame never receives the bridge shim, which is injected into the top frame
-/// only (`register_bridge` in `webview.rs`), and these documents are not
-/// privileged at the top either.
+/// with a query or fragment, and are never privileged: `about:blank` and
+/// `about:srcdoc` (an inline `<iframe srcdoc>`). Neither fetches anything and
+/// both take their creator's origin. Every other `about:` address is refused.
+/// The bridge shim is injected into the top frame only (`register_bridge` in
+/// `webview.rs`), and these are not privileged at the top either.
 ///
-/// Why this is wider than the exact string `about:blank` (2026-12-13): signing
-/// in on Roblox 2.749.0.1427 reached the security check at
-/// `/challenge/cdn/hybrid`, and the check rejected every answer and asked for
-/// another. Over the same minutes the log showed
-/// `[webview] blocked navigation to scheme about host none` eleven times
-/// across two openings of the check. A plain `about:blank` would have been
-/// allowed, so every one of those refusals was some other `about:` form, and
-/// the forms a page produces by itself are an inline frame's `about:srcdoc`
-/// and `about:blank` with a fragment or query. Measured in Roblox's own player
-/// log, which records the check's `challengeDisplayed` and
-/// `challengeCompleted` bridge messages: before this change, 2 of 2 openings
-/// were displayed and never completed; after it, the check completed
-/// (`captchav2`) on two accounts, one opening each. Not repeated with the
-/// change reverted. The refusal line in `webview.rs` now prints the path, so
-/// any refusal left names the form it was.
+/// Refusing these forms broke the sign-in security check
+/// (`docs/analysis/webview-surface.md` section 12).
 ///
-/// The check is written inline rather than as a helper because `main.rs`
-/// compiles this module a second time without calling it, and every item in
-/// it is reported there as never used.
+/// Written inline rather than as a helper because `main.rs` compiles this module
+/// a second time without calling it, and every item in it is reported unused.
 pub fn evaluate(uri: &str) -> UriPolicy {
     let inert_about = ["about:blank", "about:srcdoc"]
         .iter()

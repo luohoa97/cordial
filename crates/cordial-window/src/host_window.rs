@@ -1,19 +1,14 @@
-//! The one window Cordial has: an `AdwWindow` carrying an `AdwToolbarView`,
-//! a header bar, and a content slot.
+//! The one window Cordial has: an `AdwWindow` carrying an `AdwToolbarView`, a
+//! header bar and a content slot.
 //!
 //! [ADR-002](../../../docs/adr/ADR-002-core-shell-and-ui-handoff.md) gives core
-//! a shell — window, chooser, an escape hatch — and
-//! [ADR-011](../../../docs/adr/ADR-011-wayland-and-libadwaita.md) says of that
-//! shell and the engine's host window that they "are the same window", because
-//! "building the engine's host window as a bare Wayland surface would mean
-//! building the shell twice, and the second one would have to inherit the theme
-//! anyway". This module is where that sentence stops being an intention: the
-//! shell binary fills the content slot with the chooser, and `cordial-runtime`
-//! fills it with the engine's Wayland subsurface. One window definition, two
-//! callers.
+//! a shell, and [ADR-011](../../../docs/adr/ADR-011-wayland-and-libadwaita.md)
+//! makes it the same window as the engine's host: the shell fills the content
+//! slot with the chooser, `cordial-runtime` with the engine's Wayland
+//! subsurface.
 //!
-//! It stays deliberately thin. Anything that grows — settings, themes,
-//! plugin-contributed views — belongs to the UI plugin, not here.
+//! It stays deliberately thin. Settings, themes and plugin views belong to the
+//! UI plugin, not here.
 
 use gdk4_wayland::prelude::*;
 use libadwaita as adw;
@@ -63,23 +58,14 @@ pub const APP_ID: &str = "Cordial";
 /// The id WebKit and the desktop portals know this program by, which is not
 /// [`APP_ID`] and must not be.
 ///
-/// `WTF::applicationID()` takes `g_application_get_default()`'s id, else
-/// `g_get_prgname()` *if* that is a valid application id, else
-/// `org.webkit.app-<sha256 of the executable path>`. `Cordial` has no dot, so
-/// `cordial-run` -- which has no `GApplication` -- got the hashed name. Inside
-/// the Flatpak, WebKit spawns the web process through the portal's
-/// sub-sandbox and names an AT-SPI bus name after that id; the portal insists
-/// the name be prefixed by the real app id and refuses, and WebKit turns the
-/// refusal into a `g_error`. Measured on 0.24.1: opening any in-app web window
-/// ended the whole client with `Invalid sandbox a11y own name ... doesn't
-/// match app id`.
+/// Without it `cordial-run`, which has no `GApplication`, gets a hashed name
+/// from WebKit. Inside the Flatpak the portal then refuses the web process's
+/// AT-SPI bus name, and opening any web window ends the client with `Invalid
+/// sandbox a11y own name`.
 ///
-/// A bare default `GApplication` supplies the right answer without touching
-/// the window. GTK4's Wayland backend reads the `xdg_toplevel` app_id from the
-/// toplevel's own D-Bus properties, which only a `GtkApplication` association
-/// sets, and otherwise from the program name -- so `Cordial` stays what the
-/// compositor sees and ADR-009 is undisturbed. It is never registered, because
-/// the shell already owns this bus name and only the id is wanted.
+/// A bare default `GApplication` supplies the id without touching the window:
+/// the `xdg_toplevel` app_id still comes from the program name, `Cordial`
+/// (ADR-009). It is never registered, because the shell owns this bus name.
 const WEBKIT_APP_ID: &str = "io.github.luohoa97.Cordial";
 
 /// Give WebKit an application id before anything asks it for one.
@@ -99,23 +85,9 @@ fn claim_webkit_application_id() {
     std::mem::forget(app);
 }
 
-/// What the header bar says.
-///
-/// It used to name the graphics backend and the name it gave was "OpenGL ES",
-/// which is false: the engine reaches its landing page through Vulkan on both
-/// backends — 547, 548 and 550 `vkQueuePresentKHR` calls over three
-/// consecutive 25-second runs, with every GLES counter at zero in the same
-/// runs. A title bar is a poor place to report something that can change at
-/// run time and an even poorer place to report it wrongly, so it now reports
-/// nothing about graphics at all; `CORDIAL_COUNT_GL=1` answers the question
-/// the backend suffix was trying to answer, and answers it with counts.
-/// The version is what `git describe` says, not what `Cargo.toml` says — see
-/// `build.rs`. On a tag that is the tag alone; off one it carries the distance
-/// and the hash so a bug report identifies a commit rather than a range of
-/// dozens; and with uncommitted changes it ends in `-dirty`, which is the case
-/// that matters most here. A binary built from a working tree several agents
-/// were editing looked exactly like a committed one, and an afternoon went into
-/// a regression nobody could attribute to a tree.
+/// What the header bar says: the brand name and `version::full()`. Nothing
+/// about graphics, which can change at run time (`CORDIAL_COUNT_GL=1` answers
+/// that).
 pub fn title() -> String {
     // The name rather than a literal, so the twice-a-year joke reaches the one
     // place a user actually reads it. See `branding`: decided once, never
@@ -148,60 +120,32 @@ fn monitor_geometries() -> Vec<(i32, i32)> {
 }
 
 /// The smallest monitor attached, which is the only safe guess before the
-/// window exists.
+/// window exists: Wayland does not say which output a toplevel will be mapped
+/// on until after the fact, so the default size has to fit any of them.
 ///
-/// Wayland does not let a client choose, or even learn in advance, which
-/// output its toplevel will be mapped on — that is the compositor's decision
-/// and it is communicated after the fact, through `wl_surface.enter`. So the
-/// size passed to `gtk_window_set_default_size` has to fit *whichever* monitor
-/// the window lands on, and the smallest one is the only bound that does.
-///
-/// A second pass was tried and dropped: once the window is mapped,
-/// `gdk_display_get_monitor_at_surface` says which output it really landed on,
-/// which would allow a tighter clamp. It buys nothing — the build-time bound
-/// already fits every monitor — and it costs a second `set_default_size` on a
-/// window the engine is about to take its geometry from. `content_rect` is
-/// where the subsurface's position, every pointer coordinate and the IME's
-/// cursor rectangle come from, so it is not somewhere to perturb for a bound
-/// that is already sufficient.
-///
-/// **Measured, on a 3440x1440 monitor beside a 1920x1200 one.** Asking for
-/// 5000x1300: without this clamp the same tree yields a 3440x1301 window —
-/// the whole width of the first screen — and the binary built from the
-/// commit before it yields 5000x1300, which is the reported bleed. With it,
-/// 1824x1058, twice each. The default 1280x720 is unaffected either way.
+/// Do not add a second `set_default_size` after mapping: `content_rect`, and so
+/// the subsurface's position, pointer coordinates and IME rectangle, come from
+/// this window's geometry. `docs/analysis/log-window-graphics.md` has the
+/// measurement.
 fn smallest_monitor() -> Option<(i32, i32)> {
     monitor_geometries().into_iter().min_by_key(|(w, h)| (*w as i64) * (*h as i64))
 }
 
 /// Bring GTK up for a process that is hosting the engine's Wayland surface.
 ///
-/// Two things here are not the defaults and both were paid for.
+/// The backend is forced to Wayland, since the engine's surface can only be a
+/// subsurface of a Wayland surface.
 ///
-/// The backend is forced to Wayland because the engine's surface has to be a
-/// subsurface of a *Wayland* surface or it cannot be a subsurface at all. That
-/// is a requirement of the caller, not a preference.
-///
-/// It takes both a call and an environment variable, which is worth spelling
-/// out because the obvious half does not work. This developer's session — an
-/// ordinary GNOME Wayland one — exports `GDK_BACKEND=x11`. With
-/// `gdk_set_allowed_backends("wayland")` alone and that variable set, GTK 4.22
-/// opens *no display at all* and `gtk_init_check` returns false with nothing
-/// printed: under `GDK_DEBUG=misc` the trace reads `Skipping x11 backend` — so
-/// the allowed-backends call was honoured — and then never says a word about
-/// wayland, which the environment variable had already excluded. Two filters,
-/// and their intersection was empty. The symptom is `Failed to initialize GTK`
-/// and no window, so anyone who hits it will not guess.
-///
-/// The variable is only overwritten when it is set to something else, so on a
-/// session that does not export it nothing here touches the environment. It is
-/// still a process-global write with the engine's threads already running,
-/// which is why it is conditional rather than unconditional.
+/// **It takes both a call and an environment variable.** With
+/// `gdk_set_allowed_backends("wayland")` alone and `GDK_BACKEND=x11` exported
+/// (ordinary on GNOME sessions), GTK opens no display at all and fails with
+/// only `Failed to initialize GTK`. The variable is overwritten only when set to
+/// something else, because it is a process-global write with the engine's
+/// threads already running.
 ///
 /// `glib::set_prgname` because a window with no `GApplication` takes its
-/// `xdg_toplevel.app_id` from the program name, which would otherwise be
-/// `cordial-run`. See [`APP_ID`]. `claim_webkit_application_id` is the other
-/// half of that, for WebKit rather than for the compositor.
+/// app_id from the program name ([`APP_ID`]); `claim_webkit_application_id` is
+/// the WebKit half.
 pub fn init_wayland() -> Result<(), String> {
     // See `adopt_user_locale_for_gtk`: GTK would otherwise put the user's
     // decimal separator back, with the engine already running.
@@ -225,24 +169,18 @@ pub fn init_wayland() -> Result<(), String> {
 
 /// Take the user's locale for text and translations, and nothing else.
 ///
-/// `libroblox.so` is built for bionic, whose locale is always C, and under
-/// `--host-libc` its number parsing and formatting resolve to glibc, which
-/// honours the process locale. `gtk_init` calls `setlocale(LC_ALL, "")`, so on
-/// a session with a decimal comma such as `es_ES` the engine's Home page laid
-/// its rows out too short and the game tiles overlapped (#122). Starting the
-/// same binary with `LC_NUMERIC=C` drew it correctly. Which of those calls the
-/// layout goes through is `INFERRED`; nothing here looked inside the engine.
+/// `libroblox.so` expects bionic's C locale, and its number formatting resolves
+/// to glibc. With a decimal comma the Home page's tiles overlapped (#122,
+/// `docs/analysis/log-startup.md`).
 ///
-/// Called once from `cordial-run`'s `main`, before the engine has a thread,
-/// because `setlocale` is not safe against one reading the locale. The GTK
-/// entry points disable their own `setlocale` for the same reason: they run
-/// when the window opens, and an `LC_NUMERIC=C` in the environment would not
-/// survive an `LC_ALL` there.
+/// Called once from `cordial-run`'s `main`, **before the engine has a thread**,
+/// because `setlocale` is not thread-safe. The GTK entry points disable their
+/// own `setlocale` for the same reason: they run later, and `LC_ALL` there
+/// would override this.
 ///
-/// Two categories by name, rather than `LC_ALL` with the numbers put back: the
-/// engine imports `strftime` too, and `LC_TIME` from an `es_ES` session has it
-/// write `sáb, 06 dic 2025`. `LC_CTYPE` and `LC_MESSAGES` are what GTK's input
-/// methods and translations read.
+/// Two categories by name, not `LC_ALL` with numbers put back: the engine also
+/// imports `strftime`, so `LC_TIME` must stay C. `LC_CTYPE` and `LC_MESSAGES`
+/// are what GTK's input methods and translations read.
 pub fn adopt_user_locale_for_gtk() {
     // SAFETY: both strings are NUL-terminated literals, and per the doc above
     // this runs before any other thread exists.
@@ -254,41 +192,15 @@ pub fn adopt_user_locale_for_gtk() {
 
 /// Let libwayland's fatal messages reach the terminal again.
 ///
-/// A session was lost with this as its entire epitaph:
+/// GTK4 logs them at `G_LOG_LEVEL_DEBUG`, which is dropped by default, so a
+/// protocol error shows only `Error 71 (Protocol error)` before `_exit(1)`. A
+/// `Gdk`-domain handler sees them whatever `G_MESSAGES_DEBUG` says, without the
+/// rest of GDK's debug output (`docs/analysis/log-window-graphics.md`).
 ///
-/// ```text
-/// Gdk-Message: 14:10:43.968: Error 71 (Protocol error) dispatching to Wayland display.
-/// ```
-///
-/// GDK prints that and calls `_exit(1)`. It names an errno and nothing else,
-/// and 71 is `EPROTO` — the compositor rejected something the client sent.
-/// libwayland *does* say which object and why, but GTK4 calls
-/// `wl_log_set_handler_client` with a handler that logs at
-/// `G_LOG_LEVEL_DEBUG`, and debug is dropped unless `G_MESSAGES_DEBUG` names
-/// the domain. So the one line that answers the question is discarded by
-/// default, roughly 50ms before the process dies.
-///
-/// Measured, by binding a global name mutter never advertised. Without this,
-/// the whole of the output is the `Gdk-Message` above. With
-/// `G_MESSAGES_DEBUG=all`, and now with this:
-///
-/// ```text
-/// wl_registry#107: error 0: global wl_compositor (999999) is unavailable
-/// ```
-///
-/// Installing a `Gdk`-domain handler rather than setting `G_MESSAGES_DEBUG`
-/// keeps the other ~122 debug lines GDK emits per launch (portal settings,
-/// mostly) out of the way; a handler registered here is called whatever
-/// `G_MESSAGES_DEBUG` says, because that filter lives in GLib's *default*
-/// handler and this replaces it for one domain.
-///
-/// The substring test is the weak part and is deliberately small. These are
-/// the shapes libwayland uses when a connection is finished: `<interface>#<id>:
-/// error <code>: <reason>` for a compositor-sent `wl_display.error`, and
-/// `interface '<name>' has no event <n>` for an opcode past the end of one of
-/// the hand-written tables in `cordial_runtime::android::wayland`. Missing a
-/// third shape costs a diagnostic, not correctness — everything still goes to
-/// GDK's own handler as well.
+/// The substring test is deliberately small: a `wl_display.error`
+/// (`<interface>#<id>: error <code>:`) and `has no event <n>` for an opcode
+/// outside one of `cordial_runtime::android::wayland`'s hand-written tables.
+/// Missing a third shape costs a diagnostic only.
 fn unmute_waylands_own_errors() {
     glib::log_set_handler(Some("Gdk"), glib::LogLevels::LEVEL_DEBUG, false, false, |_domain, _level, message| {
         if message.contains(": error ") || message.contains("has no event") {
@@ -508,9 +420,8 @@ pub struct TextOverlay<'a> {
     /// that widget existed this field was only ever *reported*: every box got
     /// the single-line `gtk::Text` and [`vertical_placement`] special-cased a
     /// `true` here to leave the box's full rectangle alone rather than
-    /// shrinking it to one line -- see that function's history for why the
-    /// shrink was the wrong failure mode for a box nothing could yet fill
-    /// properly. `vertical_placement` no longer takes this at all, because a
+    /// shrinking it to one line, which was the wrong failure mode for a box
+    /// nothing could yet fill properly. `vertical_placement` no longer takes this at all, because a
     /// box this is true for never reaches it any more.
     pub multiline: bool,
     /// Roblox's `TextBox.TextWrapped`, constructor slot 13.
@@ -521,35 +432,13 @@ pub struct TextOverlay<'a> {
     pub text_wrapped: bool,
 }
 
-/// GTK's `Editable::set_alignment` fraction for Roblox's `xAlignment`: `0.0`
-/// is flush left, `1.0` flush right, `0.5` centred -- the same three points a
-/// `TextXAlignment` names, just spelled as a fraction instead of an enum.
+/// GTK's `Editable::set_alignment` fraction for Roblox's `xAlignment`.
 ///
-/// **The ordinal order was wrong here until 2026-09-26, and this is the
-/// function it actually reached a pixel through.** Which slot carries the
-/// value, and that it is `xAlignment` and not `font` (the two were genuinely
-/// ambiguous from Cordial's own two-box capture -- both read `0` on both
-/// boxes), is settled by mocktail's `NativeTextBoxInfo` constructor,
-/// `src/jnivm/jnivm.cc:4016-4024` (Apache-2.0): its varargs reader lists the
-/// six int arguments in declared order as `xAlignment, yAlignment, textColor,
-/// font, textInputType, returnKeyType`, which is a fact about Roblox's
-/// platform API rather than about mocktail's own implementation. But *which
-/// ordinal means which alignment* is a different question mocktail's field
-/// order says nothing about, and this file answered it by assuming
-/// alphabetical order -- `Left, Center, Right` -- rather than checking.
-/// Roblox's own published enum reference
-/// (`create.roblox.com/docs/reference/engine/enums/TextXAlignment` and
-/// `robloxapi.github.io/ref/enum/TextXAlignment.html`, cross-checked against
-/// each other) gives `Left=0, Right=1, Center=2`: the enum was reindexed at
-/// some point in Roblox's history, swapping `Right` and `Center`, and the
-/// alphabetical guess landed on the pre-reindex order. Every box this project
-/// has ever focused reads `xAlignment=Left` (`0`), which is unaffected by the
-/// swap either way -- so nothing here had ever drawn a `Right` or `Center`
-/// box to notice, and the maintainer's report of a game-defined box aligned
-/// "from the right when it's supposed to be from the left" is consistent with
-/// this: a `Right`-styled box (`1`) drew centred under the old mapping, and
-/// (on a narrower box, or read at a glance) a wrongly-centred short line can
-/// read as sitting off to the right of where a left-aligned line would start.
+/// **The ordinals are `Left=0, Right=1, Center=2`**, not alphabetical: checked
+/// against Roblox's published `TextXAlignment` reference
+/// (`create.roblox.com/docs/reference/engine/enums/TextXAlignment`). That the
+/// value arrives in this slot comes from the argument order of mocktail's
+/// `NativeTextBoxInfo` constructor (`src/jnivm/jnivm.cc`, Apache-2.0).
 fn gtk_xalign(x_alignment: i32) -> f32 {
     match x_alignment {
         1 => 1.0,
@@ -578,37 +467,15 @@ fn gtk_justification(x_alignment: i32) -> gtk::Justification {
     }
 }
 
-/// Where to draw a box's one line of text vertically, given Roblox's
-/// `yAlignment`, as `(y, height)` to hand `gtk::Fixed::move_` and
-/// `set_size_request` in place of the box's own `y`/`height`.
-///
-/// **`gtk::Text` has no vertical-alignment property**, because it is a
-/// single-line widget and Pango simply centres whatever it is given within
-/// the height it is allocated -- which is exactly why `Center` needed no code
-/// at all: every box `cordial_textbox` has ever reported reads `yAlignment=1`
-/// (Centre), and the measured caret centre already lands within 0.5px of the
-/// box's own centre (`docs/analysis/log-text-entry.md`, 2026-08-30) by doing nothing. `Top` and
-/// `Bottom` are approximated by shrinking the widget to its own natural line
-/// height and anchoring that at the box's edge instead of letting it fill the
-/// box and centre itself.
-///
-/// `natural_h` comes from `gtk::Widget::measure`, taken after the font
-/// attributes are set, rather than from a guessed line-height multiple of the
-/// font size -- there was nothing to measure a fudge factor against, since no
-/// box this project has focused has ever used anything but `Center`. Treat
-/// the `Top`/`Bottom` branches as **`UNVERIFIED`** end to end for that reason;
 /// The rectangle an opaque region should cover, or `None` when the window has
 /// no usable size.
 ///
-/// Pure and separate from [`HostWindow::refresh_opaque_region`] for the reason
-/// `input::keepalive_wanted` is: the interesting case is the one nobody
-/// reaches by hand, and it needs no compositor to check.
+/// Pure and separate from [`HostWindow::refresh_opaque_region`] so it can be
+/// tested without a compositor.
 ///
 /// The window rather than the surface, because a GTK surface carries the
-/// client-side decoration shadow -- measured under sway with the window
-/// floated at surface 1636x911 against window 1596x871, forty pixels in each
-/// axis -- and an opaque shadow is a window that drags a stale halo and loses
-/// its rounded corners.
+/// client-side decoration shadow, and an opaque shadow drags a stale halo and
+/// loses the rounded corners.
 fn opaque_bounds(
     window_w: i32,
     window_h: i32,
@@ -646,24 +513,15 @@ const RESIZE_SETTLE: Duration = Duration::from_millis(300);
 /// theme ever rounds a window harder than this, raise it.
 const WINDOW_CORNER_RADIUS: i32 = 12;
 
-/// The opaque region's rectangles, with the rounded corners left out of it.
+/// The opaque region's rectangles, with the rounded corners left out.
 ///
-/// **A single rectangle over a rounded window paints its corners black, and
-/// that is what this exists to stop.** An opaque region is a promise to the
-/// compositor that it need not blend those pixels. GTK draws nothing outside
-/// the corner radius, so the buffer there is transparent black -- and a
-/// compositor told to skip the blend shows it as what it literally is, opaque
-/// black, in four little squares where the rounding should be. Reported as
-/// black leaking through the corners where the title bar is not sharp.
+/// One rectangle over a rounded window paints its corners black: GTK draws
+/// nothing outside the radius, and the compositor has been told not to blend
+/// there. Two overlapping bands, one inset each way, cover everything but the
+/// corner squares.
 ///
-/// Two overlapping bands rather than a real rounded rectangle: one inset
-/// horizontally, one inset vertically. Their union is everything except the
-/// corner squares, which is all the compositor needs to be told, and it costs
-/// two rectangles instead of a per-row approximation of an arc.
-///
-/// A window too small to inset claims nothing rather than claiming a
-/// degenerate band -- the same choice [`opaque_bounds`] makes for a window
-/// with no size, and for the same reason.
+/// A window too small to inset claims nothing, as [`opaque_bounds`] does for
+/// one with no size.
 fn corner_safe_rects(x: i32, y: i32, w: i32, h: i32, radius: i32) -> Vec<(i32, i32, i32, i32)> {
     if radius <= 0 {
         return vec![(x, y, w, h)];
@@ -674,20 +532,15 @@ fn corner_safe_rects(x: i32, y: i32, w: i32, h: i32, radius: i32) -> Vec<(i32, i
     vec![(x + radius, y, w - radius * 2, h), (x, y + radius, w, h - radius * 2)]
 }
 
-/// Where to place the single-line `gtk::Text` overlay vertically.
+/// Where to place the single-line `gtk::Text` overlay vertically, given
+/// Roblox's `yAlignment`, as `(y, height)`.
 ///
-/// **No longer takes a `multiline` flag.** It used to special-case
-/// `multiline` by returning `(box_y, box_h)` unshrunk -- the box's full
-/// height handed to a widget that can only ever draw one line -- because
-/// every box got this widget regardless of `TextBox.MultiLine`. That was the
-/// smaller of two wrong answers while there was nothing better, and it is the
-/// leading suspect for a report of the editor "filling the whole window"
-/// after a resize with a tall multi-line box focused: a box whose reported
-/// height happened to be the whole content area, handed straight through with
-/// no clamp at all. A genuinely multi-line box now gets
-/// [`HostWindow::editor_multiline`] instead -- see `TextOverlay::multiline` --
-/// and never calls this function, so the branch is deleted rather than kept
-/// dead. [`vertical_placement_tests`] covers the arithmetic, not a live box.
+/// `gtk::Text` has no vertical alignment and centres its line in whatever
+/// height it gets, so `Center` needs nothing. `Top` and `Bottom` shrink the
+/// widget to its natural line height (from `gtk::Widget::measure`, after the
+/// font is set) and anchor it at that edge; both are **`UNVERIFIED`** on a live
+/// box. A multi-line box uses [`HostWindow::editor_multiline`] instead.
+/// [`vertical_placement_tests`] covers the arithmetic.
 fn vertical_placement(y_alignment: i32, box_y: i32, box_h: i32, natural_h: i32) -> (i32, i32) {
     let h = natural_h.clamp(1, box_h.max(1));
     match y_alignment {
@@ -883,34 +736,14 @@ impl HostWindow {
             });
         }
         host.window.add_css_class("cordial-engine-host");
-        // **The window itself is not transparent, and must not be.**
+        // **The window itself is not transparent, and must not be.** A transparent
+        // toplevel is only safe while the engine's subsurface is painting and stacked
+        // above it, and otherwise is a window nobody can see or find. Only the drawing
+        // area is transparent by default; the see-through class is added just while
+        // the engine is deliberately lowered, when it is what paints the canvas.
         //
-        // It was, briefly, and the result was a window nobody could see at all
-        // -- not the canvas, not the header bar, not the background. Reported
-        // as "its just an invisible window, i cant see it, alt tab its just
-        // invisible, but its there".
-        //
-        // A transparent toplevel is only safe while the engine's subsurface is
-        // both painting and stacked above it, and neither holds reliably today:
-        // the canvas is lowered whenever a web-view dialog or the text overlay
-        // is up, and there is an open bug where the engine presents one frame
-        // and stops. In either state the desktop shows through and there is
-        // nothing left to click, read, or even find. The drawing area alone
-        // stays transparent, which is all the engine needs.
-        //
-        // The header bar takes the desktop's own colours -- that part of
-        // 3d67e59 is worth keeping, and is what stopped the bar being drawn on
-        // a transparent custom background. Its *sizing* is not: the same commit
-        // shrank it to a 30px min-height with 24px controls against a
-        // libadwaita default nearer 47px, which read as "the x in the title bar
-        // looks off and the titlebar looks short". That is now opt-in through
-        // the Appearance page rather than the only option.
-        // The see-through state is a class rather than the default, and that
-        // distinction is the whole lesson of 5a295e3. A permanently transparent
-        // toplevel shows the desktop whenever the engine is not painting, which
-        // is a window nobody can find. Transparent *only while the engine is
-        // deliberately lowered* is safe, because in that state the engine is by
-        // definition the thing painting the canvas.
+        // The header bar takes the desktop's colours. Its compact sizing is opt-in
+        // from the Appearance page.
         let sheet = String::from(
             ".cordial-engine-host drawingarea { background-color: transparent; } \
              .cordial-engine-host .cordial-visibility-anchor { \
@@ -1031,28 +864,10 @@ impl HostWindow {
         // be told the widget was already the right choice. The background and
         // padding an entry would draw are turned off in CSS instead.
         editor.set_overflow(gtk::Overflow::Hidden);
-        // **Keep the canvas's cursor, not a text widget's.** GTK gives text
-        // widgets an I-beam, and the editor sits on a box the engine drew, so
-        // hovering the box swapped the pointer for a GTK one and broke the
-        // illusion that the box belongs to Roblox -- reported as "in sober ...
-        // its like its part of roblox, but in ours we replace the cursor with
-        // some gtk cursor when you hover over it".
-        //
-        // **This said `default` and the reasoning under it was wrong.** It
-        // claimed "nothing else in the canvas sets a cursor, so the default
-        // arrow is what the rest of the surface shows and what this must
-        // match". The rest of the canvas shows *no* cursor -- Roblox draws its
-        // own into the frame -- so matching an arrow is what made the system
-        // pointer appear the moment a box took focus. Reported as "after using
-        // a text box the system cursor appears and doesnt disappear on
-        // unfocus ... it shouldnt even show the system cursor even when in the
-        // text box".
-        //
-        // **Unlike the canvas, this one is load-bearing.** The editor's
-        // rectangle is unioned *back into* the parent's input region so it can
-        // be clicked, which means GDK really does own the pointer over it --
-        // so a widget cursor here is consulted, and `none` is what makes
-        // hovering a focused box stop spawning a pointer.
+        // **No pointer over a focused box.** Roblox draws its own cursor into the
+        // frame, and the editor's rectangle is unioned into the parent's input region,
+        // so GDK owns the pointer there and would otherwise show a system cursor.
+        // `canvas_cursor` is `none`.
         editor.set_cursor_from_name(canvas_cursor());
 
         let editor_css = gtk::CssProvider::new();
@@ -1317,32 +1132,20 @@ impl HostWindow {
         *self.editor_activated.borrow_mut() = Some(Box::new(f));
     }
 
-    /// The development control surface's `paste`: insert `text` at the
-    /// caret, replacing a selection first exactly as a real Ctrl+V would.
+    /// The development control surface's `paste`: insert `text` at the caret,
+    /// replacing a selection as Ctrl+V would.
     ///
-    /// `delete_selection` then `insert_text` is not an approximation of what
-    /// GTK's own paste handling does -- it is the same pair of `GtkEditable`
-    /// calls that handling makes internally, so this and a real paste share
-    /// an implementation rather than merely agreeing on the outcome. Both
-    /// calls emit the widget's ordinary signals (`changed`, then
-    /// `notify::cursor-position` from the explicit `set_position` below,
-    /// needed because `insert_text`'s own cursor placement is not
-    /// documented to land where its `position` out-parameter says) --
-    /// synchronously, so `connect_editor_changed`'s callback has already run
-    /// by the time this returns. No `editor_seeding` guard: seeding is for
-    /// the engine telling the widget what it already contains, and this is
-    /// the opposite direction, the same as a keystroke.
+    /// `delete_selection` then `insert_text` is what GTK's own paste does, and both
+    /// emit the widget's signals synchronously, so `connect_editor_changed`'s
+    /// callback has run when this returns. No `editor_seeding` guard: this is input,
+    /// not seeding. The cursor is set explicitly because `insert_text`'s placement
+    /// is not documented.
     ///
-    /// Caller has checked a box has focus; this does not.
+    /// The caller has checked that a box has focus.
     ///
-    /// **Flattens embedded newlines to spaces.** `text` comes through
-    /// `input::flatten_for_field`, which deliberately keeps `\n` because the
-    /// multi-line widget below wants it -- so this, the single-line widget's
-    /// own insertion point, is where a newline that reaches a `gtk::Text`
-    /// anyway gets turned into a space rather than trusted to whatever GTK's
-    /// own filtering does. UNVERIFIED whether `gtk::Text::insert_text` would
-    /// have dropped it unaided; flattening explicitly is correct either way
-    /// and does not depend on finding out.
+    /// **Flattens newlines to spaces**: `input::flatten_for_field` keeps `\n` for
+    /// the multi-line widget, and this is the single-line one. UNVERIFIED whether
+    /// `gtk::Text` would have dropped it unaided.
     pub fn editor_paste_at_caret(&self, text: &str) -> usize {
         let text = text.replace('\n', " ");
         self.editor.delete_selection();
@@ -1485,47 +1288,23 @@ impl HostWindow {
         w: i32,
         h: i32,
     ) -> (i32, i32, i32, i32) {
-        // `new_size_absolute`, not `new`. `AttrSize::new` takes points and Pango
-        // converts them through the context's resolution; the absolute form takes
-        // device units and skips that conversion entirely. The engine's
-        // `fontSize` is in the same space as the `x`, `y`, `width` and `height`
-        // beside it in the same struct, and those are placed straight into the
-        // widget tree without a conversion -- so the size must not get a *DPI*
-        // conversion either, or the text is the only part of the spec drawn in
-        // different units from the box it goes in. It may already carry a
-        // *font-specific* correction by the time it gets here -- see this
-        // field's own doc comment -- and that is a different adjustment for a
-        // different reason: it is reconciling Roblox's own two text stacks
-        // with each other, not converting between Pango's and the engine's.
+        // `new_size_absolute`, not `new`: the engine's `fontSize` is in the same units
+        // as `x`, `y`, `width` and `height`, which are placed without conversion, so
+        // it must not get a DPI conversion either.
         //
-        // **Colour is set by the caller, size deliberately not the same way.**
-        // A CSS `font-size` is scaled by the desktop's text-scaling factor
-        // before it reaches Pango, so on any setup with font scaling turned up
-        // -- which is most laptops -- the editor drew visibly larger than the
-        // text Roblox draws in the same box when it is not focused. Reported
-        // as "text gets too big when selected", and "selected" is "focused",
-        // because the editor only exists while the box has focus.
+        // **Not a CSS `font-size`**: that is scaled by the desktop's text-scaling
+        // factor, and the text grew when a box was focused.
         let attrs = gtk::pango::AttrList::new();
         attrs.insert(gtk::pango::AttrSize::new_size_absolute(
             (overlay.font_size.max(1.0) * gtk::pango::SCALE as f32).round() as i32,
         ));
-        // **The family matters as much as the size, and was missing.** Setting
-        // only the size left Pango drawing the desktop's UI font over a string
-        // the engine had drawn in its own, so focusing a box changed the shape
-        // and weight of every character while the height stayed right. With
-        // the engine's own family registered the two renderings agree.
+        // **The family matters as much as the size**, or focusing a box redraws the
+        // string in the desktop's UI font. The box's own family wins, since a game may
+        // restyle one TextBox; the process-wide one is the fallback and still works
+        // when the APK's font table cannot be read.
         //
-        // The box's own family wins over the process-wide one, because a game
-        // may restyle a single TextBox and the login form in the same session.
-        // The process-wide family stays as the fallback and is what still
-        // works when the APK's font table cannot be read at all -- losing the
-        // family entirely would put the desktop UI font back, which is the
-        // original bug rather than a smaller version of it.
-        //
-        // Weight and style ride with the family and only with the family. A
-        // weight applied over Pango's own choice of face would restyle the
-        // desktop font, which is a second wrong answer rather than a partial
-        // right one.
+        // Weight and style are applied only with a family, or they would restyle the
+        // desktop font.
         let per_box = overlay.font_family;
         let process_wide = self.editor_font_family.borrow();
         if let Some(family) = per_box.or(process_wide.as_deref()) {
@@ -1556,22 +1335,11 @@ impl HostWindow {
         // measured it.
         self.editor.set_visibility(!overlay.password);
 
-        // **And the purpose, which masking does not imply.** GTK's own
-        // documentation for `set_visibility` says so directly: "you probably
-        // want to set input-purpose to password or pin to inform input
-        // methods about the purpose of this widget, *in addition to* setting
-        // visibility to false."
+        // **And the purpose, which masking does not imply.** An input method decides
+        // what to offer from `input-purpose`, so without it a composing IME may show a
+        // candidate window for, and learn, what is typed into a masked field.
         //
-        // It matters because an input method decides what to offer from the
-        // purpose, not from whether glyphs are drawn. Left unset, a composing
-        // IME is entitled to show a candidate window containing what is being
-        // typed into a masked field, and to keep it in its own learning
-        // history. Neither is visible from this side, which is why the field
-        // looked fine without it.
-        //
-        // Set on both branches, not just the password one, because the same
-        // editor widget is reused for every box the engine focuses -- a
-        // password box followed by a chat box has to put this back.
+        // Set on both branches, because one editor widget serves every box.
         self.editor.set_input_purpose(if overlay.password {
             gtk::InputPurpose::Password
         } else {
@@ -1655,18 +1423,11 @@ impl HostWindow {
     /// [`Self::set_text_overlay`]'s multi-line branch: place and style
     /// [`Self::editor_multiline`].
     ///
-    /// Mirrors [`Self::set_singleline_overlay`] wherever the two widgets can
-    /// agree -- horizontal alignment, text seeding, fallback chrome -- and
-    /// departs where `gtk::TextView` genuinely differs: font styling goes
-    /// through [`Self::editor_multiline_tag`] rather than `set_attributes`
-    /// (`gtk::TextView` has no such method -- see the field's own doc), the
-    /// vertical rectangle is never shrunk (see [`multiline_placement`]), and
-    /// there is no password masking: Roblox's own masked `textInputType`
-    /// values have never been observed on a box that also reports
-    /// `multiline=1`, and `gtk::TextView` has nothing built in to mask with in
-    /// any case. Should a masked multi-line box ever turn up, drawing it
-    /// unmasked is the same "smaller of two wrong answers" this project has
-    /// taken before rather than the worse failure of drawing nothing.
+    /// Mirrors [`Self::set_singleline_overlay`], except that styling goes through
+    /// [`Self::editor_multiline_tag`] (`gtk::TextView` has no `set_attributes`),
+    /// the rectangle is never shrunk ([`multiline_placement`]), and there is no
+    /// password masking: no masked box has been seen reporting `multiline=1`, and
+    /// drawing one unmasked beats drawing nothing.
     fn set_multiline_overlay(&self, overlay: &TextOverlay<'_>, x: i32, y: i32, w: i32, h: i32) -> (i32, i32, i32, i32) {
         let tag = &self.editor_multiline_tag;
         tag.set_size((overlay.font_size.max(1.0) * gtk::pango::SCALE as f32).round() as i32);
@@ -1787,25 +1548,14 @@ impl HostWindow {
         surface.wl_surface_raw().map(std::ptr::NonNull::as_ptr)
     }
 
-    /// Make the window see-through so a lowered engine subsurface is visible,
-    /// or opaque again when it is raised back.
+    /// Make the window see-through so a lowered engine subsurface is visible, or
+    /// opaque again when it is raised back.
     ///
-    /// Paired with `set_engine_stacking`, and only meaningful together: GTK
-    /// paints the window's own background across the canvas area, so declaring
-    /// the region non-opaque is not enough on its own -- the pixels are still
-    /// there. Measured: with the region punched but the background opaque, a
-    /// lowered engine stays completely hidden.
+    /// Paired with `set_engine_stacking`: GTK paints the window background across
+    /// the canvas area, so declaring the region non-opaque is not enough.
     ///
-    /// Deliberately not the default state. A toplevel that is always
-    /// transparent shows the desktop through itself the moment the engine stops
-    /// painting, which is the invisible window 5a295e3 had to fix. Tying it to
-    /// the lowered state means it is only ever transparent while something is
-    /// known to be painting underneath.
-    /// A web-view dialog opened or closed.
-    ///
-    /// Rewrites the input region, because a modal wants the whole window and
-    /// the ordinary layout gives the canvas rectangle to the engine. See
-    /// [`input_region`] for why this is a different answer from the editor's.
+    /// Deliberately not the default state (a transparent toplevel is invisible once
+    /// the engine stops painting).
     pub fn set_dialog_up(&self, up: bool) {
         if self.dialog_up.replace(up) == up {
             return;
@@ -1848,11 +1598,14 @@ impl HostWindow {
 
     /// Rebuild and apply the input region.
     ///
-    /// Called from both the things it depends on -- the canvas moving and the
-    /// editor moving -- because they change at different moments and the wrong
-    /// combination is silent in both directions. A canvas with no hole punched
-    /// for the editor swallows every click on the text field; a hole with no
-    /// editor in it drops clicks meant for the game.
+    /// **This is the only place the input region is written, and it must stay so.**
+    /// A second writer for the editor's hole was overwritten on every pump tick, so
+    /// clicks into the text field did not land. Called when either the canvas or the
+    /// editor moves: no hole for the editor swallows its clicks, and a hole with no
+    /// editor in it drops the game's.
+    ///
+    /// The opaque region is a different shape: the editor is drawn transparent over
+    /// the canvas, so it stays part of that cut-out.
     fn refresh_input_region(&self) {
         let Some(surface) = self.window.surface() else { return };
         let Some(canvas) = self.canvas_rect.get().or_else(|| self.content_rect()) else { return };
@@ -1865,44 +1618,15 @@ impl HostWindow {
         surface.set_input_region(Some(&region));
     }
 
-    /// Tell the compositor that the canvas rectangle is neither opaque nor
-    /// ours to click, so a lowered engine subsurface shows through it.
-    ///
-    /// **This is what stops the game going black while a text overlay or a web
-    /// view is up.** Those lower the engine beneath the parent so GTK can draw
-    /// on top; with an opaque parent the compositor is then entitled to skip
-    /// painting the engine entirely, and the whole canvas goes flat. Punching
-    /// the rectangle out of the opaque region is the compositor's cue that
-    /// there is something underneath worth compositing.
-    ///
-    /// The input region is punched to match, for the same reason and in the
-    /// same call: whatever is visible there should also be clickable there.
-    /// Without it the parent swallows clicks aimed at a lowered canvas --
-    /// measured, with an explicit region two synthetic clicks produced four
-    /// `nativePassMouseButton` calls into the engine and without it zero.
-    ///
-    /// Called from `sync_canvas_geometry`, which already runs on every
-    /// allocation change. That is deliberate: GTK recomputes its own regions
-    /// when the window resizes, so a region set once at startup would be
-    /// silently reverted by the first resize, and the canvas would stop taking
-    /// clicks with nothing to show why.
-    /// Tell the compositor which part of the parent surface is the engine's.
-    ///
-    /// **This is the only place the input region is written, and that is the
-    /// point.** There used to be a second writer -- the editor's hole was
-    /// punched by `set_text_overlay` and this function, called from
-    /// `sync_canvas_geometry` on every pump tick, immediately overwrote it with
-    /// a region that knew nothing about the editor. The hole existed for a few
-    /// milliseconds at a time, roughly twenty times a second, so a click into
-    /// the text field essentially never landed. Reported as "you cant click to
-    /// move the caret ... you cant drag to select text", and it survived a
-    /// first fix that corrected the hole's coordinates while leaving the
-    /// overwrite in place.
-    ///
-    /// The opaque region is *not* the same shape and must not be: it says what
-    /// GTK paints solidly, and the editor is drawn over the canvas with a
-    /// transparent background, so it stays part of the cut-out.
     /// Record where the engine's canvas is, then rewrite both regions.
+    ///
+    /// The canvas rectangle is cut from the opaque region so the compositor paints
+    /// a lowered engine underneath, and from the input region so it can be clicked
+    /// there.
+    ///
+    /// Called from `sync_canvas_geometry` on every allocation change, because GTK
+    /// recomputes its own regions on resize and would silently revert a region set
+    /// once.
     pub fn set_canvas_cutout(&self, x: i32, y: i32, w: i32, h: i32) {
         if w <= 0 || h <= 0 {
             return;
@@ -1936,25 +1660,11 @@ impl HostWindow {
 
     /// Tell the compositor which part of the parent surface it may skip.
     ///
-    /// **Called from the two things it depends on, and that is the whole bug
-    /// this function exists to fix.** It used to live inside
-    /// `set_canvas_cutout`, which runs off `sync_canvas_geometry` -- so it was
-    /// rewritten only when the *geometry* changed. Lowering the canvas does not
-    /// change the geometry. In an experience, where the window has been the
-    /// same size for minutes, the region therefore kept the value it was given
-    /// while the canvas was still on top: fully opaque. The compositor was told
-    /// the parent is opaque and skipped compositing the subsurface underneath,
-    /// so the window was a flat sheet of #222226 no matter what GTK painted.
-    ///
-    /// That is why every attempt to fix this with CSS failed. Measured: with
-    /// the toplevel *and every descendant* forced transparent, the window was
-    /// still that exact colour, while the engine presented at sixty frames a
-    /// second and the game reappeared the instant the canvas was raised. It
-    /// was never a painting problem.
-    ///
-    /// On the landing page it happened to work, because moving between pages
-    /// resizes things often enough that a geometry sync lands soon after the
-    /// lower. That is luck, and it is why this looked state-dependent.
+    /// **Call this when stacking changes as well as when geometry does.** Lowering
+    /// the canvas moves nothing, so a region written only on geometry syncs still
+    /// says fully opaque, the compositor skips the subsurface underneath and the
+    /// window is a flat sheet of the background colour whatever GTK paints
+    /// (ADR-029).
     fn refresh_opaque_region(&self) {
         let Some(surface) = self.window.surface() else { return };
         match self.compute_opaque_region() {
@@ -1978,21 +1688,17 @@ impl HostWindow {
         }
     }
 
-    /// The region [`Self::refresh_opaque_region`] would ask the compositor to
-    /// treat as opaque, computed but not yet sent.
+    /// The region [`Self::refresh_opaque_region`] would treat as opaque, computed
+    /// but not sent.
     ///
-    /// Split out so [`Self::opaque_region_rects`] can hand the exact same
-    /// shape to `android::wayland::WaylandWindow::set_engine_stacking`, which
-    /// sends it over the raw wire in the same commit that lowers the canvas
-    /// -- see that method's own comment for why waiting on this call's GDK
-    /// commit is not good enough there.
+    /// Split out so [`Self::opaque_region_rects`] can give the same shape to
+    /// `android::wayland::WaylandWindow::set_engine_stacking`, which sends it in the
+    /// commit that lowers the canvas.
     ///
-    /// `None` means "nothing to say, leave the existing region alone" (no
-    /// surface yet, no canvas rectangle, or a `cairo::Region` operation
-    /// failed). `Some(None)` means "say so explicitly: nothing is opaque" (an
-    /// unsized window, or one too small to inset by the corner radius).
-    /// `Some(Some(region))` is the ordinary answer: the window, corner-safe,
-    /// with the canvas rectangle subtracted out.
+    /// `None`: nothing to say, leave the region alone (no surface, no canvas
+    /// rectangle, or a `cairo::Region` failure). `Some(None)`: nothing is opaque (an
+    /// unsized or too-small window). `Some(Some(region))`: the window, corner-safe,
+    /// minus the canvas.
     fn compute_opaque_region(&self) -> Option<Option<gtk::cairo::Region>> {
         let surface = self.window.surface()?;
         let (sw, sh) = (surface.width(), surface.height());
@@ -2024,25 +1730,11 @@ impl HostWindow {
         let (dx, dy) = self.window.surface_transform();
         let (ww, wh) = (self.window.width(), self.window.height());
         let Some((ox, oy, ow, oh)) = opaque_bounds(ww, wh, sw, sh, dx, dy) else {
-            // **No usable window size means claim nothing, not claim everything.**
-            //
-            // This used to fall back to the whole surface, which is precisely
-            // the shape the paragraph above exists to avoid: the surface
-            // carries the client-side decoration shadow, and declaring that
-            // opaque tells the compositor not to repaint behind it. The window
-            // then renders with no shadow and square corners -- borderless --
-            // and stays that way until something makes GDK recompute, which
-            // is what alt-tabbing away and back does.
-            //
-            // `GtkWindow::width` reads zero while the window is unmapped, so a
-            // minimise is a way to reach this with a live surface underneath.
-            // Reported as exactly that: minimising leaves the window borderless
-            // until you switch away and back.
-            //
-            // `None` is the honest region: nothing is *known* opaque, so the
-            // compositor repaints everything behind and the shadow works. It
-            // costs a little overdraw for as long as the window has no size,
-            // which is a state that does not last.
+            // **No usable window size means claim nothing, not the whole surface.** The
+            // surface carries the decoration shadow, and declaring it opaque leaves the
+            // window borderless until something makes GDK recompute. `GtkWindow::width`
+            // reads zero while unmapped, so a minimise gets here with a live surface.
+            // `None` costs a little overdraw.
             if !self.opaque_unsized.replace(true) {
                 tracing::debug!(
                     target: "window",
@@ -2120,22 +1812,13 @@ impl HostWindow {
 
     /// Whether the compositor still considers this window visible.
     ///
-    /// `None` means there is no toplevel to ask yet, which is not `Some(false)`
-    /// — the caller throttles on this, and treating "not realised" as "not
-    /// visible" would throttle a window during its own bring-up.
+    /// `None` means there is no toplevel yet, which is not `Some(false)`: the
+    /// caller throttles on this and must not throttle a window during bring-up.
     ///
-    /// `SUSPENDED` is the interesting half and it is a real protocol answer
-    /// rather than a guess: `xdg_toplevel`'s `suspended` state, added in
-    /// xdg-shell version 6, is the compositor saying the surface's content is
-    /// not visible and the client may stop drawing it. GDK surfaces it as
-    /// `GdkToplevelState::SUSPENDED`. `MINIMIZED` is included because a
-    /// minimised window is not visible either and a compositor is free to
-    /// report only that.
-    ///
-    /// **Measured on this desktop rather than taken from the protocol text** —
-    /// see `looper::pump`'s `minimise` script action and the report that used
-    /// it. What a compositor does for a *covered* window is its own choice and
-    /// is not established here.
+    /// `SUSPENDED` is xdg-shell 6's "not visible, you may stop drawing";
+    /// `MINIMIZED` is included because a compositor may report only that. Measured
+    /// here with `looper::pump`'s `minimise` script action; what a compositor
+    /// reports for a *covered* window is not established.
     pub fn visible(&self) -> Option<bool> {
         let surface = self.window.surface()?;
         let toplevel = surface.downcast::<gtk::gdk::Toplevel>().ok()?;
@@ -2164,27 +1847,12 @@ impl HostWindow {
         }
     }
 
-    /// Where the content slot sits inside the toplevel's surface, in surface
-    /// coordinates: `(x, y, width, height)`.
+    /// The physical size in millimetres of the monitor this window is on (not the
+    /// first in the list), which the engine uses to judge how large its interface
+    /// looks.
     ///
-    /// The offset matters and is not the widget's own allocation. A libadwaita
-    /// window draws its drop shadow and resize border *inside* its
-    /// `wl_surface`, so the content starts some way in from the surface's
-    /// origin; `gtk_native_get_surface_transform` is that inset, and
-    /// `wl_subsurface.set_position` is expressed in the parent's surface
-    /// coordinates. Adding the two is the difference between the engine
-    /// landing under the header bar and landing under the shadow.
-    /// The physical size in millimetres of the monitor this window is on.
-    ///
-    /// `None` when nothing knows -- either there is no surface yet, or the
-    /// compositor reports no physical size for the output, which is ordinary for
-    /// virtual and remote ones and is why this is an `Option` rather than a pair
-    /// of zeroes with a comment.
-    ///
-    /// The monitor the window is actually on rather than the first in the list:
-    /// the engine uses this to reason about how large its interface is in the
-    /// user's field of view, and a laptop panel beside a television are different
-    /// answers to that question.
+    /// `None` when there is no surface yet or the output reports no physical size,
+    /// ordinary for virtual and remote ones.
     pub fn monitor_physical_mm(&self) -> Option<(i32, i32)> {
         let surface = self.window.surface()?;
         let display = WidgetExt::display(&self.window);
@@ -2193,6 +1861,13 @@ impl HostWindow {
         (w > 0 && h > 0).then_some((w, h))
     }
 
+    /// Where the content slot sits inside the toplevel's surface, as
+    /// `(x, y, width, height)` in surface coordinates.
+    ///
+    /// A libadwaita window draws its shadow and resize border *inside* its
+    /// `wl_surface`, and `wl_subsurface.set_position` is in the parent's surface
+    /// coordinates, so without `surface_transform` the engine lands under the
+    /// shadow instead of under the header bar.
     pub fn content_rect(&self) -> Option<(i32, i32, i32, i32)> {
         let bounds = self.content.compute_bounds(&self.window)?;
         let (dx, dy) = self.window.surface_transform();
@@ -2268,63 +1943,27 @@ impl HostWindow {
         }
     }
 
-    /// Ask GTK to repaint and therefore to commit the toplevel.
-    ///
-    /// `wl_subsurface.set_position` is double-buffered *on the parent*: it
-    /// does nothing at all until the parent surface is committed, and GTK only
-    /// commits when it has drawn. Moving the engine's surface without this
-    /// leaves it at its old position until something unrelated happens to
-    /// repaint the window, which reads as a stuck or torn canvas.
     /// Repaint the toplevel now, rather than on GTK's next frame.
     ///
-    /// **Since issue #53 this is only the `CORDIAL_STACKING_GATE=off` path**,
-    /// kept as the control for showing what the gate changes; the restack now
-    /// waits for a committed frame through [`Self::arm_present_probe`]
-    /// instead of for 40 ms. What follows describes the wait as it was, and
-    /// its failure -- the timeout branch's log line is the one #53 quoted.
+    /// **Only the `CORDIAL_STACKING_GATE=off` path** (issue #53, ADR-047), kept as
+    /// the control; the normal restack waits for a committed frame through
+    /// [`Self::arm_present_probe`].
     ///
-    /// Exists for one caller: restacking the engine's subsurface. Lowering it
-    /// and turning the background transparent have to reach the compositor in
-    /// the same breath, and they do not by default -- a CSS class change is
-    /// honoured on GTK's next frame while the restack goes out immediately, so
-    /// the compositor gets "the canvas is underneath now" together with a
-    /// parent buffer that is still opaque. That is one frame of the engine
-    /// hidden behind GTK's background, reported as "once you press it, roblox
-    /// disappears for a frame then reappears".
-    ///
-    /// Best effort, and it does not pretend otherwise: GTK renders on its
-    /// frame clock and nothing here can force a frame the compositor has not
-    /// asked for. Queuing the draw and then running the main context gives it
-    /// the opportunity, which is enough in practice and is strictly better
-    /// than not trying.
+    /// Lowering the engine's subsurface and turning the background transparent must
+    /// reach the compositor together, or one frame shows the engine hidden behind an
+    /// opaque parent. A CSS change lands on GTK's next frame while the restack goes
+    /// out at once. Best effort: nothing here can force a frame the compositor has
+    /// not asked for.
     pub fn repaint_now(&self) {
         self.window.queue_draw();
 
-        // **Wait for the paint, do not merely offer the chance of one.**
+        // **Wait for the paint, do not merely offer the chance of one.** `pump` runs
+        // at most 32 non-blocking iterations, and with a backlog (key repeats while a
+        // movement key is held) they are spent on events and the frame clock never
+        // ticks, so the canvas was lowered under a still opaque parent.
         //
-        // This used to be `queue_draw(); pump();` and the doc above called it
-        // best effort. `pump` runs at most 32 non-blocking main-context
-        // iterations, deliberately, because it is called from inside the
-        // engine's own pump and must return -- so when the context has a
-        // backlog those 32 iterations are spent on *events* and the frame
-        // clock never ticks inside them. `queue_draw` marks the widget dirty;
-        // it does not paint it.
-        //
-        // That is why `set_engine_stacking`'s ordering fix stopped working
-        // while a key was held. Idle, 32 iterations reach a paint easily and
-        // the transparent background is on screen before the restack goes out.
-        // Holding a movement key fills the context with key repeats, the paint
-        // slips past the 32, the subsurface is lowered under a parent buffer
-        // that is still opaque, and the engine disappears for a frame --
-        // reported as the GTK background flashing when `/` opens chat, and only
-        // when a movement key was down.
-        //
-        // Bounded by time rather than by iterations, because the thing being
-        // waited for is a frame and frames are a duration. One frame at 60 Hz
-        // is 16.7 ms; 40 ms allows for a couple of missed ticks and still
-        // returns. This runs on a stacking change -- opening or closing a chat
-        // box -- and not per frame, so the cost is a one-off pause a person
-        // cannot perceive against the flash it removes.
+        // Bounded by time: 40 ms is a couple of missed ticks at 60 Hz, paid only on a
+        // stacking change.
         let Some(clock) = self.window.frame_clock() else {
             self.pump();
             return;
@@ -2352,26 +1991,9 @@ impl HostWindow {
         clock.end_updating();
         clock.disconnect(handler);
 
-        // **The 40 ms deadline used to expire silently.** Nothing checked
-        // `painted` after the loop above, so a slow frame clock and a
-        // genuinely broken one produced the same thing: the restack went out
-        // regardless, and whether the doc comment's "one frame of flash" case
-        // had actually been hit was unfalsifiable from a user's report of "a
-        // second or a split millisecond" of grey. Reported on both GNOME and
-        // Hyprland, which is itself a reason to suspect a paint that is
-        // slower than 40 ms on some compositor rather than the ordering fix
-        // above, which is compositor-agnostic.
-        //
-        // Logged on the timeout path only. The success path is the common
-        // one -- every textbox focus and blur goes through here -- and a line
-        // on every one of those would bury the rare case it is meant to
-        // surface, the same reasoning `set_engine_stacking`'s own log gives
-        // for staying off the per-frame path. Elapsed time on a *successful*
-        // paint is still worth having when actively chasing this, so it goes
-        // out under `input::text` -- already the opt-in for text-entry
-        // tracing and already read by this same focus/blur path on the
-        // engine side (`android_classes.cpp`'s `showKeyboard`), rather than a
-        // new target for one more line in the same feature.
+        // Logged on the timeout path only, since every textbox focus and blur comes
+        // through here; without it a slow frame clock and a broken one look the same.
+        // The successful path's timing goes out under `input::text`.
         if !painted.get() {
             tracing::debug!(
                 target: "window",
@@ -2384,25 +2006,14 @@ impl HostWindow {
     }
 
     /// Start preparing the window for the canvas to be lowered beneath it, and
-    /// begin waiting for the proof that the compositor holds the result.
+    /// begin waiting for proof that the compositor holds the result (issue #53,
+    /// ADR-047).
     ///
-    /// **This replaces waiting 40 ms in [`Self::repaint_now`] and lowering
-    /// whatever happened** -- issue #53. On a KWin session GTK started a frame
-    /// after every one of those timeouts and then attached nothing to the
-    /// window surface for the two seconds the box stayed focused, while the
-    /// restack had already gone out: the compositor kept showing the last GTK
-    /// buffer, painted with the canvas above and opaque across the whole
-    /// window, with the canvas now underneath it. Grey, until the box blurred.
-    /// `repaint_now`'s own log line said so three times in that report and
-    /// nothing acted on it.
-    ///
-    /// So this only *prepares* -- transparent background, both regions, a
-    /// redraw request, the frame clock kept ticking -- and leaves the canvas
-    /// where it is. The caller polls [`Self::present_probe_committed`] and
-    /// restacks only when that says a frame painted after this call has
-    /// reached the compositor, or calls [`Self::disarm_present_probe`] if it
-    /// never does. While waiting the canvas is still on top and covering, so
-    /// the transparency cannot show.
+    /// This only *prepares* (transparent background, both regions, a redraw, the
+    /// frame clock kept ticking) and leaves the canvas on top, where the
+    /// transparency cannot show. The caller polls
+    /// [`Self::present_probe_committed`] and restacks only when it says so, or calls
+    /// [`Self::disarm_present_probe`] if it never does.
     pub fn arm_present_probe(&self) {
         // A second arming without a disarm would leak the first handler and the
         // `begin_updating` it holds.
@@ -2424,30 +2035,16 @@ impl HostWindow {
     /// Whether GTK has committed a frame, laid out after
     /// [`Self::arm_present_probe`], that the compositor has presented.
     ///
-    /// **`after-paint` is not that, and this used to be exactly that.** The
-    /// frame clock emits it once GTK has finished with a frame, including a
-    /// frame whose render was skipped: GDK sends the frame's window-geometry,
-    /// opaque-region, frame-callback and presentation-feedback requests before
-    /// GSK decides whether there is anything to draw, and in #53's log a frame
-    /// of exactly that shape went out and no `attach` followed. GTK had
-    /// "painted" and the compositor had been given nothing.
+    /// **`after-paint` is not that**: it fires even for a frame whose render was
+    /// skipped, after which no `attach` follows. A frame's timings gain a
+    /// presentation time only when `wp_presentation_feedback.presented` arrives,
+    /// which requires a commit, and the caller sends none of its own meanwhile.
     ///
-    /// What cannot happen without a commit is the compositor *presenting* the
-    /// frame, and GDK records that: a frame's timings gain a presentation time
-    /// only when `wp_presentation_feedback.presented` arrives. Nothing else
-    /// resolves it while the caller sends no parent commit of its own, which
-    /// is why the lowering, whose commit would do so, waits for this.
-    ///
-    /// With `presentation_reported` false -- the compositor has no
-    /// `wp_presentation`, so GDK never asks -- the timings can say nothing and
-    /// `after-paint` is all there is; that is the weaker old answer, used only
-    /// there.
+    /// With `presentation_reported` false (no `wp_presentation`), `after-paint` is
+    /// all there is; that weaker answer is used only then.
     ///
     /// INFERRED: that a frame with a presentation time necessarily attached a
-    /// buffer. It follows from the protocol (feedback is delivered for a
-    /// commit, and GDK's GL path commits by attaching), and it matches
-    /// #53's log, where the feedback for the stalled frame was delivered only
-    /// after Cordial's own commit.
+    /// buffer. It follows from the protocol and matches #53's log.
     pub fn present_probe_committed(&self, presentation_reported: bool) -> bool {
         let probe = self.present_probe.borrow();
         let Some(probe) = probe.as_ref() else { return false };
@@ -2510,32 +2107,24 @@ impl HostWindow {
         )
     }
 
+    /// Ask GTK to repaint and therefore to commit the toplevel.
+    ///
+    /// `wl_subsurface.set_position` is double-buffered *on the parent*: it does
+    /// nothing until the parent is committed, and GTK only commits when it has
+    /// drawn. Without this a moved engine surface stays at its old position.
     pub fn queue_commit(&self) {
         self.window.queue_draw();
     }
 
-    /// Fullscreen the window from code, so the configure path can be exercised
-    /// without a click.
+    /// Fullscreen the window from code, so the configure path and the swapchain
+    /// recreate behind it can be exercised without a click.
     ///
-    /// **This said "TEMPORARY INSTRUMENTATION -- not for commit" for several
-    /// releases while being committed**, on the one window definition ADR-011
-    /// makes shared between the shell and the runtime. It is not temporary, and
-    /// a doc comment lying about its own status costs more than no comment: the
-    /// next person to read it either deletes something load-bearing or learns
-    /// to disregard the markers that do mean it.
-    ///
-    /// Why it cannot be replaced by clicking the real control. Fullscreening is
-    /// how `dispatch_configure` and the swapchain recreate behind it get
-    /// exercised, and a test cannot press Cordial's own fullscreen button:
-    /// every compositor-level injection route — `XTestFake*`, `ydotool`,
-    /// `wlr-virtual-keyboard`, the RemoteDesktop portal — lands on whatever has
-    /// focus, which is the developer's session, and has already hijacked their
-    /// cursor once mid-session. ADR-011 is Wayland, which has no
-    /// window-targeted injection to fall back on. Asking GTK directly is what
-    /// remains.
+    /// A test cannot press Cordial's fullscreen button: every compositor-level
+    /// injection lands on the developer's session, and Wayland has no
+    /// window-targeted injection (ADR-011).
     ///
     /// Reached through `android::wayland::instr_set_fullscreen`, from
-    /// `looper::pump`'s `CORDIAL_SCRIPT` timeline and from the probes under
+    /// `looper::pump`'s `CORDIAL_SCRIPT` timeline and the probes under
     /// `crates/cordial-runtime/examples`.
     pub fn set_fullscreen(&self, on: bool) {
         if on {
@@ -2594,18 +2183,13 @@ fn claims_whole_window(dialog_up: bool, canvas_in_input_region: bool, see_throug
 /// The parent surface's input region: everything except the canvas, plus the
 /// editor's rectangle handed back.
 ///
-/// Pure, and separated out so it can be tested, because the bug it had was
-/// invisible from every direction. `content` and `editor` arrive in two
-/// different coordinate spaces -- `content` is already in surface coordinates,
-/// `editor` is in the content area's, which is what `gtk::Fixed::move_` and the
-/// engine's own `NativeTextBoxInfo` both use. Unioning the editor in without
-/// offsetting it drew the editor in exactly the right place and punched the
-/// hole for it a header bar's height too high, so the text was visible and
-/// unclickable, and nothing about either the code or the screen said why.
+/// **Two coordinate spaces**: `content` is in surface coordinates, `editor` is
+/// in the content area's (as `gtk::Fixed::move_` and `NativeTextBoxInfo` use).
+/// Offset the editor, or its hole lands a header bar too high: visible text,
+/// unclickable.
 ///
-/// `surface` is the whole surface including any CSD shadow, and is widened to
-/// cover the content if a configure has left it briefly smaller -- a region
-/// that does not reach the canvas would clip the hole rather than the chrome.
+/// `surface` includes any CSD shadow and is widened to cover the content if a
+/// configure left it briefly smaller, so the region cannot clip the hole.
 fn input_region(
     surface: (i32, i32),
     content: (i32, i32, i32, i32),
@@ -2616,27 +2200,14 @@ fn input_region(
     let w = surface.0.max(cx + cw);
     let h = surface.1.max(cy + ch);
     let region = gtk::cairo::Region::create_rectangle(&gtk::cairo::RectangleInt::new(0, 0, w, h));
-    // **A web-view dialog wants the whole window, so the hole is not punched
-    // at all.** An `AdwDialog` draws inside this toplevel and is centred over
-    // the canvas, so with the usual cut-out its buttons sit in the rectangle
-    // that belongs to the engine -- and every click on them goes to the
-    // subsurface instead of to GTK. Reported as "I cant click on the webview's
-    // items".
+    // **A web-view dialog wants the whole window, so no hole is punched.** An
+    // `AdwDialog` draws inside this toplevel over the canvas, and with the hole its
+    // buttons' clicks go to the engine. It is modal, as
+    // `wayland::pointer::dialog_in_front` enforces on the forwarding side. The
+    // editor is different: one widget, so it punches itself back in.
     //
-    // Not the same answer as the editor below, and the difference is the point.
-    // The editor is a widget on one TextBox and the rest of the canvas is still
-    // the game's, so it punches itself back in as a rectangle. A dialog is
-    // modal: nothing behind it should take a click while it is up, which is
-    // also exactly what `wayland::pointer::dialog_in_front` already enforces on the
-    // forwarding side. Claiming the whole surface says the same thing to the
-    // compositor.
-    //
-    // **The other way round was tried first and was much worse.** 07564e2 gave
-    // the *canvas* an empty input region instead, which does not hand the click
-    // to the parent -- it says no surface here wants it, and with this hole
-    // already punched in the parent nothing else claimed it either, so clicks
-    // fell through Cordial's window and raised whatever was behind. Reverted in
-    // 73c74eb.
+    // **Do not instead give the canvas an empty input region**: with this hole in
+    // the parent, clicks then fall through Cordial's window to whatever is behind.
     if modal {
         return region;
     }
@@ -2653,21 +2224,13 @@ fn input_region(
     region
 }
 
-/// How tall the strip of window that keeps the host surface visible is, given
-/// whether the header bar is showing.
+/// How tall the strip of window that keeps the host surface visible is.
 ///
-/// **Zero while the header bar is up, one pixel when it is not.** The engine's
-/// subsurface is opaque and, with no header bar, exactly as large as the window,
-/// so the compositor sees the GTK surface behind it as fully covered. A
-/// compositor sends no frame callbacks and no presentation feedback to a surface
-/// nobody can see (wlroots: `wl_surface.leave`, then silence), GDK's frame clock
-/// waits on a callback before it paints again, and the gate in
-/// [`cordial_host_core::stacking_gate`] -- which lowers the canvas only once GTK has
-/// presented a frame -- waits for ever. Measured in a nested sway: the same
-/// binary lowers the canvas in 20 ms with a header bar and never does in
-/// fullscreen, or tiled with the title bar set to Hidden. One pixel of the
-/// window left uncovered is all the compositor needs to count it visible.
-/// ADR-056.
+/// **Zero while the header bar is up, one pixel when it is not.** Without a
+/// header bar the opaque engine subsurface covers the GTK surface entirely, so
+/// the compositor sends it no frame callbacks or presentation feedback, and the
+/// gate in [`cordial_host_core::stacking_gate`] waits for ever. One uncovered
+/// pixel is enough. ADR-056.
 pub const fn visibility_anchor_height(top_bars_revealed: bool) -> i32 {
     if top_bars_revealed {
         0
@@ -2836,21 +2399,9 @@ mod tests {
         assert_ne!(pango_weight(400), gtk::pango::Weight::Thin);
     }
 
-    /// Roblox's three `TextXAlignment` ordinals, both ways: the value this
-    /// project has actually measured (`Left`, on every box so far) must not
-    /// move, and `Right`/`Center` must land on the fractions `Editable`
-    /// documents -- `1.0` and `0.5` -- rather than on whatever the match arm
-    /// order happens to produce.
-    ///
-    /// **`1`/`2` swapped here on 2026-09-26.** This test asserted
-    /// `gtk_xalign(1) == 0.5` (Center) and `gtk_xalign(2) == 1.0` (Right)
-    /// until then, which is Roblox's enum in alphabetical rather than actual
-    /// order -- see `gtk_xalign`'s own doc comment for the two published
-    /// references this is corrected against. Nothing caught the old values
-    /// being wrong because they were exactly as internally consistent as the
-    /// right ones: a test asserting a match arm against itself proves the
-    /// arm was copied correctly, not that the ordinal it names is the right
-    /// one, and only Roblox's own documentation says which is which.
+    /// `TextXAlignment` ordinals are `Left=0, Right=1, Center=2`; see
+    /// [`gtk_xalign`]. This only checks the match arms, so the ordinals themselves
+    /// rest on Roblox's reference.
     #[test]
     fn xalign_maps_every_ordinal_and_defaults_left() {
         assert_eq!(gtk_xalign(0), 0.0, "Left, the only value ever measured");

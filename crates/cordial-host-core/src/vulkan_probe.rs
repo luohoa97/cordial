@@ -1,29 +1,19 @@
 //! Ask the Vulkan loader what GPUs it can actually drive.
 //!
-//! **Why this exists beside the doctor's file checks.** Finding
-//! `libvulkan.so.1` and a driver manifest on disk says a driver is installed,
-//! not that it works: a broken NVIDIA driver, a manifest that names a library
-//! which is not there, and a session with no GPU access all read as healthy
-//! from the files alone, and the engine then falls back to OpenGL ES without a
-//! word. Creating an instance and listing the physical devices is what the
-//! engine does first, so it is the smallest question with the real answer --
-//! and it is the only place a CPU renderer (llvmpipe) shows up as what it is.
+//! A `libvulkan.so.1` and a manifest on disk do not mean a driver works; the
+//! engine then falls back to GLES without a word. Listing physical devices is
+//! what the engine does first, and it is where llvmpipe shows up as what it is.
 //!
-//! **It runs in a child process.** Enumerating devices loads every installed
-//! driver into the caller, and a driver that faults or hangs at load would
-//! take the launcher with it -- the very window somebody opens to find out why
-//! Roblox will not start. [`probe`] runs `--vulkan-probe` on this same binary
-//! with a deadline, and the child's crash or hang is an answer
-//! ([`Failure::Crashed`], [`Failure::TimedOut`]), not a fault in the launcher.
+//! **It runs in a child process**, because enumerating loads every installed
+//! driver into the caller, and one that faults or hangs would take the
+//! launcher with it. [`probe`] runs `--vulkan-probe` on this binary with a
+//! deadline; a crash or hang is an answer ([`Failure::Crashed`],
+//! [`Failure::TimedOut`]).
 //!
-//! The FFI is hand-written and small on purpose: `vkCreateInstance`,
-//! `vkEnumeratePhysicalDevices`, `vkGetPhysicalDeviceProperties2` and
-//! `vkDestroyInstance`, through `vkGetInstanceProcAddr` from a `dlopen`ed
-//! loader. Nothing links against Vulkan, so a machine without it still runs
-//! the shell. Structures whose layout is long and irrelevant here
-//! (`VkPhysicalDeviceLimits`) are an opaque, over-sized, 8-aligned block; the
-//! fields that are read sit at the start, at offsets fixed by the Vulkan
-//! specification.
+//! The FFI is hand-written, through `vkGetInstanceProcAddr` from a `dlopen`ed
+//! loader, so nothing links against Vulkan. `VkPhysicalDeviceLimits` is an
+//! opaque, over-sized, 8-aligned block; the fields read sit at the start, at
+//! offsets fixed by the specification.
 
 use std::ffi::{c_char, c_void, CString};
 use std::io::Read;

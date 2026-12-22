@@ -1,36 +1,19 @@
-//! Frostbite: the same client, wearing the other half of the colour wheel, on
-//! two days of the year.
-//!
-//! On the northern hemisphere's first day of winter, and on April Fools' Day,
-//! the window calls itself **Frostbite** and shows an icon whose gradient is
-//! the exact per-channel inversion of Cordial's:
+//! Frostbite: on the first day of northern winter and on April Fools' Day the
+//! window calls itself **Frostbite** and shows Cordial's icon with its gradient
+//! inverted per channel:
 //!
 //! ```text
 //! #FF1B6B -> #00E494      #FF7A18 -> #0085E7      #B4E600 -> #4B19FF
 //! ```
 //!
-//! Same shape, same paths, opposite palette. Cordial's mark reads as a ripe
-//! mango and a cordial drink; inverted it reads as an unripe lime under frost.
-//! The inversion is arithmetic rather than taste, which is why the two look
-//! like twins rather than like a recolour.
-//!
 //! **It is a joke and it stays inside the application.** The repository never
-//! rebrands: no README, no metainfo, no desktop file, no release artefact, no
-//! remote asset. Someone arriving at the project on the first of April should
-//! find Cordial, because a project that renames itself in its own documentation
-//! is not making a joke, it is losing its name. What changes is the window in
-//! front of a user who already has it installed.
+//! rebrands: no README, metainfo, desktop file, release artefact or remote
+//! asset.
 //!
-//! **Nothing polls.** The date is read once, on the first call, and cached for
-//! the life of the process. A background timer for a passive joke would be a
-//! wakeup every interval for something that changes twice a year, and this
-//! project has spent enough of the last day on things that burn CPU for no
-//! observable benefit. The cost is that a session running across midnight into
-//! the first of April keeps its old name until it is restarted, which is the
-//! correct trade for a gag.
+//! **Nothing polls.** The date is read once and cached for the life of the
+//! process, so a session running across midnight keeps its old name.
 //!
-//! `CORDIAL_BRAND=frostbite` forces it on at any time, which is how you look at
-//! it without setting your machine's clock to April.
+//! `CORDIAL_BRAND=frostbite` forces it on at any time.
 
 use std::sync::OnceLock;
 
@@ -52,21 +35,11 @@ impl Brand {
 
     /// The icon name, in the freedesktop sense.
     ///
-    /// **Frostbite's icon is a suffix of Cordial's id, not a name of its own,
-    /// and that is a hard requirement rather than a naming preference.** Flatpak
-    /// exports only files whose names begin with the application id, so
-    /// `io.github.luohoa97.Frostbite` could never be exported and would never
-    /// resolve for an installed build; `io.github.luohoa97.Cordial.Frostbite`
-    /// is exported like any other of the app's own files.
+    /// **Frostbite's icon is a suffix of Cordial's id**, because Flatpak exports
+    /// only files whose names begin with the application id. The application id
+    /// itself never changes: the Flatpak ref, updates and deep links key off it.
     ///
-    /// The application id itself does not change, on either day. It is the
-    /// published identity -- the Flatpak ref, the update channel, the remote and
-    /// the deep-link registration all key off it -- and renaming it for a joke
-    /// would break installs for the sake of two days a year.
-    ///
-    /// Both icons ship, so this always resolves. A name that resolved to nothing
-    /// would leave a blank window in the switcher on the one day nobody is
-    /// watching for it, and a test asserts both files are present.
+    /// Both icons ship, and a test asserts both files are present.
     pub fn icon(self) -> &'static str {
         match self {
             Brand::Cordial => "io.github.luohoa97.Cordial",

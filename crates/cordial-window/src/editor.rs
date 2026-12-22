@@ -1,24 +1,12 @@
-//! The editor widgets: a real `gtk::Text` (or a `gtk::TextView` for a
-//! multi-line box) that owns the text of the Roblox TextBox in focus.
+//! The editor widgets: a real `gtk::Text` (or `gtk::TextView` for a multi-line
+//! box) that owns the text of the focused Roblox TextBox, for
+//! [`crate::x11_editor`]'s window.
 //!
-//! **This is [`crate::host_window::HostWindow`]'s editor, lifted out so a
-//! second window can hold it.** On Wayland the editor is a child of the one
-//! toplevel, in a `GtkFixed` over the engine's subsurface. On X11 the engine's
-//! window is a bare Xlib one and the editor lives in a small window of its own
-//! ([`crate::x11_editor`]); both want the same widgets, the same Roblox-to-GTK
-//! styling and the same "the widget owns the text, Cordial mirrors it" rule
-//! (docs/adr/ADR-024), and ADR-024's own commitment was that two backends may
-//! not mean two editors.
-//!
-//! **`HostWindow` does not use this yet, and that is deliberate for now.** The
-//! Wayland path was last changed by other work that was in flight when this
-//! was written (the multi-line colour fix, fullscreen, stacking), and moving
-//! ~600 lines out of a file several people were editing would have been a
-//! merge conflict with no behavioural gain. The placement helpers below are
-//! therefore copies of `host_window.rs`'s private ones, with the same tests;
-//! the follow-up is for `HostWindow` to hold an `EditorCore` and delete its
-//! copy. Until then a change to how a box is styled has to be made in both
-//! places, and `docs/adr/ADR-062` says so.
+//! **This duplicates [`crate::host_window::HostWindow`]'s editor**, which does
+//! not use it yet. The placement helpers are copies of `host_window.rs`'s, with
+//! the same tests, so **a change to how a box is styled has to be made in both
+//! places** (ADR-062). The follow-up is for `HostWindow` to hold an
+//! `EditorCore`; ADR-024 does not allow two editors.
 
 use crate::host_window::TextOverlay;
 use libadwaita::gtk;

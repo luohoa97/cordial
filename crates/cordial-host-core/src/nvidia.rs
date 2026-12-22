@@ -1,34 +1,27 @@
-//! What Cordial does only when the GPU is NVIDIA's, and why each thing is here.
+//! What Cordial does only when the GPU is NVIDIA's.
 //!
-//! **No NVIDIA hardware exists on the development machine.** Two users have
-//! since run Cordial on NVIDIA drivers (docs/analysis/nvidia-support.md), but
-//! nothing here was checked against those runs beyond what they report. Every behaviour below is one of
-//! two kinds and says which. Some are *observations* about the host that are
-//! true whatever the hardware is (parsing `/proc/driver/nvidia/version`,
-//! comparing a Flatpak extension's name with it). The rest are *reactions to a
-//! reported failure*, and are labelled `INFERRED` because what is established
-//! is that the failure was reported and what people did about it, never that
-//! the reaction fixes it here. `docs/analysis/nvidia-support.md` holds the
-//! catalogue with issue numbers; `docs/adr/ADR-046-nvidia-is-gated-on-the-vendor-id.md`
-//! holds the rule this file is the implementation of.
+//! **None of this has been run against a real NVIDIA driver by this project**:
+//! there is no such hardware on the development machine, and two users' runs
+//! are known only by what they reported. Behaviour here is either an
+//! *observation* about the host that is true on any hardware, or a *reaction to
+//! a reported failure*, labelled `INFERRED` because nothing shows it fixes the
+//! failure here. `docs/analysis/nvidia-support.md` has the reports and
+//! `docs/adr/ADR-046-nvidia-is-gated-on-the-vendor-id.md` the rule.
 //!
 //! ## The gate
 //!
-//! The runtime reads the physical device's `vendorID` out of
-//! `vkGetPhysicalDeviceProperties` and everything NVIDIA-shaped keys off that,
-//! never off "an NVIDIA kernel module is loaded". A hybrid laptop has the module
-//! loaded and renders on the Intel or AMD part half the time; a workaround
-//! applied there is a workaround applied to the wrong GPU. The one place this
-//! file does look at the kernel module is where the *question* is about the
-//! module: whether a Flatpak carries the matching userspace driver.
+//! The runtime reads the device's `vendorID` from
+//! `vkGetPhysicalDeviceProperties`, never "an NVIDIA kernel module is loaded":
+//! a hybrid laptop has the module and may render on the other GPU. The module
+//! is consulted only where the question is about it (does a Flatpak carry the
+//! matching userspace driver).
 //!
-//! `CORDIAL_FORCE_GPU_VENDOR` exists so the NVIDIA path can be exercised on a
-//! machine that has none. It changes what the gate says and nothing the engine
-//! sees, in the same sense ADR-042's texture mask is a test-only lever: off by
-//! default, named in `--help`, and set by no packaging script.
+//! `CORDIAL_FORCE_GPU_VENDOR` exercises the NVIDIA path on other hardware. It
+//! changes what the gate says and nothing the engine sees; off by default and
+//! set by no packaging script.
 //!
-//! This module is pure on purpose. The three unsafe Vulkan calls that feed it
-//! live in `cordial-runtime`, where the rest of that boundary is.
+//! This module is pure on purpose. The unsafe Vulkan calls that feed it live in
+//! `cordial-runtime`.
 
 use std::path::Path;
 
@@ -55,22 +48,16 @@ pub fn is_nvidia(vendor_id: u32) -> bool {
 
 // ------------------------------------------------------------ driver version
 
-/// A driver version as NVIDIA packs it into `VkPhysicalDeviceProperties.driverVersion`.
+/// A driver version as NVIDIA packs it into
+/// `VkPhysicalDeviceProperties.driverVersion`.
 ///
-/// **Not `VK_MAKE_VERSION`.** NVIDIA uses 10 bits of major, 8 of minor, 8 of
-/// patch and 6 of tail (Khronos' own `vulkaninfo` decodes it this way, in
-/// `AppGpu::GetDriverVersionString`). Roblox's engine log prints it with the
-/// standard 10/10/12 split, which is why a reporter's `550.652.64` is really
-/// `550.163.01`: the same bits, read with the wrong ruler. Those pairs were
-/// checked against five reporter-stated versions in the Sober corpus; three of
-/// them are the tests below.
+/// **Not `VK_MAKE_VERSION`**: 10 bits of major, 8 of minor, 8 of patch, 6 of
+/// tail (as `vulkaninfo` decodes it). Roblox's log prints it 10/10/12, so its
+/// `550.652.64` is really `550.163.01`.
 ///
-/// **The minor number wraps at 256.** A driver such as 535.309.01 has a minor
-/// that does not fit its eight bits, so the packed value cannot be trusted below
-/// the major. The major is safe -- it is the top ten bits and the engine's own
-/// log agrees with the reporter's -- which is why the advisory keys on it alone
-/// and why the kernel module's version, read from `/proc`, is printed beside
-/// this one as the authoritative figure.
+/// **The minor wraps at 256** (535.309.01 does not fit), so only the major can
+/// be trusted. The advisory keys on it alone, and the kernel module's version
+/// from `/proc` is printed beside this one as authoritative.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DriverVersion {
     pub major: u32,
@@ -111,22 +98,12 @@ impl DriverVersion {
 }
 
 /// Driver series reported to crash Roblox's Vulkan renderer at the first
-/// render-target resize.
+/// render-target resize: Sober #2180 and others, on 535.x and 550.x
+/// (`docs/analysis/nvidia-support.md`).
 ///
-/// **Evidence, so it can be judged rather than trusted.** Sober #2180 (labelled
-/// `nvidia`, still open), #2162, #2181, #2182, #2189, #2192, #2201, #2206, #2338
-/// and #2351 all end their log at `SceneManager: resizing main targets` and exit
-/// 139 (or `ud2`) on 535.x and 550.x drivers, on Roblox builds from June 2026.
-/// A Sober maintainer confirmed it as a driver incompatibility ("not a fix other
-/// than by changing driver versions"), and reporters on a GTX 1070 and 1070 Ti
-/// went from 535/550 to 580 and were running afterwards. OpenGL avoided it.
-///
-/// **What is not established.** That Cordial's own renderer hits the same
-/// crash: it drives the same engine through the same Vulkan calls, but nobody
-/// has run it on an NVIDIA 535 or 550. That every 535 and 550 point release
-/// crashes: 550.107.02 and 550.120 were reported working on earlier Roblox
-/// builds, so the trigger is the engine build as much as the driver. So this is
-/// a warning that says "reported", not a refusal, and it names the evidence.
+/// **Not established**: that Cordial hits the same crash (nobody has run it on
+/// these drivers), or that every 535 and 550 release does (550.107.02 and
+/// 550.120 worked on earlier Roblox builds). So this warns, it does not refuse.
 /// `INFERRED` that it applies here.
 pub fn driver_advisory(major: u32) -> Option<&'static str> {
     match major {
@@ -288,21 +265,12 @@ pub struct Retried {
 
 /// Call `call`; while it returns a retryable error, wait and call again.
 ///
-/// **Why a retry is here at all, and how far to trust it.** On a hybrid laptop
-/// under Wayland, the first Vulkan present-modes query of a boot fails for some
-/// people and everything after it works. Four independent reporters in the Sober
-/// corpus (#699, #1041, #1101, and one more in #1041) got past it by running
-/// `vulkaninfo`, `vkcube` or `switcherooctl glxgears` first: "you only have to
-/// run something on your GPU once per boot". Sober's own maintainers pointed at
-/// a Mesa issue and closed it; nobody established the mechanism, and the
-/// research behind this file could not read that Mesa issue. A dGPU that is
-/// still waking is the obvious candidate and is `INFERRED`, not known.
-///
-/// So the claim is narrow. If the failure is a device that is not ready yet, a
-/// pause and a second ask is what "run something first" amounts to. If it is
-/// anything else, this costs under two seconds on a path that was going to end
-/// in `FATAL: Crash` regardless. It never runs when the call succeeds, and the
-/// caller only uses it when the gate says NVIDIA.
+/// On some hybrid laptops under Wayland the first present-modes query of a
+/// boot fails until something else has run on the GPU
+/// (`docs/analysis/nvidia-support.md`). A dGPU still waking is the likely cause
+/// and is `INFERRED`. If it is anything else this costs under two seconds on a
+/// path that was going to crash anyway. It never runs when the call succeeds,
+/// and the caller only uses it when the gate says NVIDIA.
 ///
 /// Generic over the sleep so a test can watch the schedule without waiting.
 pub fn retry(mut call: impl FnMut() -> i32, mut sleep: impl FnMut(u64), retryable: impl Fn(i32) -> bool) -> Retried {
