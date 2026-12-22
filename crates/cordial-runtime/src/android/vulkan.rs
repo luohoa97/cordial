@@ -1867,7 +1867,8 @@ const VK_WHOLE_SIZE_UNDEFINED_EXTENT: u32 = 0xFFFF_FFFF;
 /// second, two of them 48 ms apart, with a swapchain rebuilt at each
 /// ([issue #39](https://github.com/luohoa97/cordial/issues/39)). 120 ms is
 /// comfortably longer than that gap, so the tail of a resize collapses to one
-/// settled extent.
+/// settled extent. `INFERRED`: the value was chosen from that log and has not
+/// been run live against it.
 ///
 /// This no longer guards against #39's crash, which was the
 /// `VK_SUBOPTIMAL_KHR` handling (see [`vk_acquire_next_image_khr`]). What remains

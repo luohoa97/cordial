@@ -8,9 +8,10 @@
 //! ```
 //!
 //! `bin/load/`'s `wire_refresh_rate` calls both, at startup and whenever GDK's
-//! monitor list changes, using the policy this module decides. Telling the engine
-//! the rate does not by itself change its frame rate, which follows its scheduler
-//! target (ADR-044). The two-monitor path has not been run on real hardware.
+//! monitor list changes, using the policy this module decides. In the one run
+//! that measured it (240 Hz, NVIDIA), telling the engine the rate changed
+//! nothing and the frame rate followed its scheduler target (ADR-044). The
+//! two-monitor path is `UNVERIFIED` pending a machine that has one.
 //!
 //! ## A window can be on two outputs at once, and Wayland means it
 //!

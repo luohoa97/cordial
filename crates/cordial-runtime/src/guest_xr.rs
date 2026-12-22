@@ -771,8 +771,8 @@ static HAPTIC_DROPPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 /// XrHapticBaseHeader*)`, with a repeat of the vibration still playing
 /// answered here.
 ///
-/// An engine re-applying the same vibration every frame made WiVRn buzz
-/// constantly; that each call restarting the vibration is the cause is INFERRED
+/// A hover tick buzzed constantly through WiVRn. That this is the engine
+/// re-applying one vibration every frame, each call restarting it, is INFERRED
 /// (docs/vr/dynarmic-design.md §9.12). So a call identical to the last one for
 /// the same action and path is answered with success, which is what the runtime
 /// would have said, while less than half its duration has passed; after that it
