@@ -15,7 +15,7 @@
 //! second reading means `cordial_update::engine::scan` walking the whole 118 MB
 //! `libroblox.so`. There is no `Audio` line: the client probes the backend at
 //! startup and the shell does not know which answered, so a report about sound
-//! wants the client's own `Cordial-Audio host backend:` lines.
+//! wants the client's own `host backend:` line.
 //!
 //! A field that cannot be established says `unknown`. It is never omitted or
 //! guessed.
