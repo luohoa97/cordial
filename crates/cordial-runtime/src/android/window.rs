@@ -720,35 +720,14 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
         let root = (xlib.default_root_window)(display);
         const SUBSTRUCTURE_REDIRECT: c_long = 1 << 20;
         const SUBSTRUCTURE_NOTIFY: c_long = 1 << 19;
-        const CLIENT_MESSAGE: c_int = 33;
         let atom = |n: &str| -> c_ulong {
             let c = CString::new(n).unwrap_or_default();
             (xlib.intern_atom)(display, c.as_ptr(), 0)
         };
 
-        // An XClientMessageEvent, laid out by hand. Xlib's XEvent union is
-        // large and only the leading fields matter here.
-        let mut msg = [0u8; 96];
-        let mut send = |message_type: c_ulong, data: [c_long; 5]| {
-            msg.fill(0);
-            let p = msg.as_mut_ptr();
-            *(p as *mut c_int) = CLIENT_MESSAGE;
-            *(p.add(8) as *mut c_ulong) = 1; // serial
-            *(p.add(16) as *mut c_int) = 1; // send_event
-            *(p.add(24) as *mut usize) = display as usize;
-            *(p.add(32) as *mut Window) = w;
-            *(p.add(40) as *mut c_ulong) = message_type;
-            *(p.add(48) as *mut c_int) = 32; // format
-            for (i, v) in data.iter().enumerate() {
-                *(p.add(56 + i * 8) as *mut c_long) = *v;
-            }
-            (xlib.send_event)(
-                display,
-                root,
-                0,
-                SUBSTRUCTURE_REDIRECT | SUBSTRUCTURE_NOTIFY,
-                msg.as_mut_ptr() as *mut c_void,
-            );
+        let send = |message_type: c_ulong, data: [c_long; 5]| {
+            let mut msg = XEventBuf::client_message(display, w, message_type, data);
+            (xlib.send_event)(display, root, 0, SUBSTRUCTURE_REDIRECT | SUBSTRUCTURE_NOTIFY, msg.as_mut_ptr());
         };
 
         if place.fullscreen {
@@ -868,9 +847,7 @@ impl HostWindow {
     pub fn set_fullscreen(&self, on: bool) {
         let xlib = &self.xlib;
         // SAFETY: `display`/`window` are this struct's own live handles, and
-        // the event is the same 96-byte `XClientMessageEvent` layout `open`
-        // builds by hand a few hundred lines above; see its comment for why the
-        // union is written out rather than declared.
+        // `msg` is a whole event that outlives the call.
         unsafe {
             let root = (xlib.default_root_window)(self.display);
             let name = |s: &std::ffi::CStr| (xlib.intern_atom)(self.display, s.as_ptr(), 0);
@@ -880,28 +857,11 @@ impl HostWindow {
             }
             const REMOVE: c_long = 0;
             const ADD: c_long = 1;
-            const CLIENT_MESSAGE: c_int = 33;
             const SUBSTRUCTURE_REDIRECT: c_long = 1 << 20;
             const SUBSTRUCTURE_NOTIFY: c_long = 1 << 19;
-            let mut msg = [0u8; 96];
-            let p = msg.as_mut_ptr();
-            *(p as *mut c_int) = CLIENT_MESSAGE;
-            *(p.add(8) as *mut c_ulong) = 1;
-            *(p.add(16) as *mut c_int) = 1;
-            *(p.add(24) as *mut usize) = self.display as usize;
-            *(p.add(32) as *mut Window) = self.window;
-            *(p.add(40) as *mut c_ulong) = state;
-            *(p.add(48) as *mut c_int) = 32;
-            for (i, v) in [if on { ADD } else { REMOVE }, fs as c_long, 0, 1, 0].iter().enumerate() {
-                *(p.add(56 + i * 8) as *mut c_long) = *v;
-            }
-            (xlib.send_event)(
-                self.display,
-                root,
-                0,
-                SUBSTRUCTURE_REDIRECT | SUBSTRUCTURE_NOTIFY,
-                msg.as_mut_ptr() as *mut c_void,
-            );
+            let data = [if on { ADD } else { REMOVE }, fs as c_long, 0, 1, 0];
+            let mut msg = XEventBuf::client_message(self.display, self.window, state, data);
+            (xlib.send_event)(self.display, root, 0, SUBSTRUCTURE_REDIRECT | SUBSTRUCTURE_NOTIFY, msg.as_mut_ptr());
             (xlib.flush)(self.display);
             set_compositor_bypass(xlib, self.display, self.window, on);
         }
@@ -1052,11 +1012,9 @@ impl HostWindow {
             // landed on the pixel the cursor already occupied, which echoes
             // nothing, needs no special case.
             (self.xlib.sync)(self.display, 0);
-            let mut scratch = [0u8; 256];
+            let mut scratch = XEventBuf::new();
             let mut purged = 0u32;
-            while (self.xlib.check_mask_event)(self.display, POINTER_MOTION_MASK, scratch.as_mut_ptr() as *mut c_void)
-                != 0
-            {
+            while (self.xlib.check_mask_event)(self.display, POINTER_MOTION_MASK, scratch.as_mut_ptr()) != 0 {
                 purged += 1;
             }
             // The echo, if there was one, went with them.
@@ -1314,6 +1272,89 @@ struct XExposeEvent {
     count: c_int,
 }
 
+/// Storage for one `XEvent`, larger than any member of Xlib's union.
+///
+/// Aligned because the members hold pointers and longs. This was a bare
+/// `[u8; 256]`, which promises an alignment of 1, and both this file's reads
+/// through `&XInputEvent` and Xlib's own writes need 8: undefined behaviour
+/// that worked for as long as the stack happened to be kind.
+///
+/// The accessors do not check the event type, because soundness does not
+/// depend on it: every member is integers and a raw pointer, for which any
+/// bytes are a value. Asking for the wrong member reads nonsense, not memory
+/// that is not there.
+#[repr(C, align(8))]
+struct XEventBuf([u8; 256]);
+
+const _: () = {
+    use std::mem::{align_of, size_of};
+    assert!(size_of::<XInputEvent>() <= size_of::<XEventBuf>());
+    assert!(size_of::<XExposeEvent>() <= size_of::<XEventBuf>());
+    assert!(size_of::<XConfigureEvent>() <= size_of::<XEventBuf>());
+    assert!(align_of::<XInputEvent>() <= align_of::<XEventBuf>());
+    assert!(align_of::<XExposeEvent>() <= align_of::<XEventBuf>());
+    assert!(align_of::<XConfigureEvent>() <= align_of::<XEventBuf>());
+};
+
+impl XEventBuf {
+    fn new() -> Self {
+        Self([0; 256])
+    }
+
+    /// An `XClientMessageEvent` of format 32, laid out by hand: Xlib's union
+    /// is large and only these fields matter.
+    fn client_message(display: *mut c_void, window: Window, message_type: c_ulong, data: [c_long; 5]) -> Self {
+        let mut e = Self::new();
+        e.put(0, CLIENT_MESSAGE.to_ne_bytes());
+        e.put(8, (1 as c_ulong).to_ne_bytes()); // serial
+        e.put(16, (1 as c_int).to_ne_bytes()); // send_event
+        e.put(24, (display as usize).to_ne_bytes());
+        e.put(32, window.to_ne_bytes());
+        e.put(40, message_type.to_ne_bytes());
+        e.put(48, (32 as c_int).to_ne_bytes()); // format
+        for (i, v) in data.iter().enumerate() {
+            e.put(56 + i * 8, v.to_ne_bytes());
+        }
+        e
+    }
+
+    fn put<const N: usize>(&mut self, at: usize, bytes: [u8; N]) {
+        self.0[at..at + N].copy_from_slice(&bytes);
+    }
+
+    fn as_mut_ptr(&mut self) -> *mut c_void {
+        self.0.as_mut_ptr().cast()
+    }
+
+    /// The `type` every member starts with.
+    fn kind(&self) -> c_int {
+        let b = &self.0;
+        c_int::from_ne_bytes([b[0], b[1], b[2], b[3]])
+    }
+
+    fn input(&self) -> &XInputEvent {
+        // SAFETY: in bounds and aligned, asserted above; initialised by `new`;
+        // and any bytes are a valid `XInputEvent`.
+        unsafe { &*self.0.as_ptr().cast() }
+    }
+
+    fn expose(&self) -> &XExposeEvent {
+        // SAFETY: as `input`.
+        unsafe { &*self.0.as_ptr().cast() }
+    }
+
+    fn configure(&self) -> &XConfigureEvent {
+        // SAFETY: as `input`.
+        unsafe { &*self.0.as_ptr().cast() }
+    }
+
+    /// `message_type` and the first data word of an `XClientMessageEvent`.
+    fn client_message_head(&self) -> (c_ulong, c_ulong) {
+        let word = |at: usize| c_ulong::from_ne_bytes(std::array::from_fn(|i| self.0[at + i]));
+        (word(40), word(56))
+    }
+}
+
 // X11 modifier bits (X.h) actually consulted below.
 const SHIFT_MASK: c_uint = 1 << 0;
 const LOCK_MASK: c_uint = 1 << 1; // Caps Lock
@@ -1536,7 +1577,7 @@ impl HostWindow {
     /// server did not mark as one. Only ever true when detectable auto-repeat
     /// was refused, and only after `pending` has said there is a following
     /// event to look at, so `XPeekEvent` cannot block the pump.
-    fn release_is_autorepeat(&self, buf: &[u8; 256]) -> bool {
+    fn release_is_autorepeat(&self, buf: &XEventBuf) -> bool {
         if self.detectable_autorepeat {
             return false;
         }
@@ -1544,14 +1585,12 @@ impl HostWindow {
         if unsafe { (self.xlib.pending)(self.display) } <= 0 {
             return false;
         }
-        let mut peek = [0u8; 256];
+        let mut peek = XEventBuf::new();
         // SAFETY: an event is queued, so this returns at once; `peek` is
         // larger than every concrete event struct in the `XEvent` union.
-        unsafe { (self.xlib.peek_event)(self.display, peek.as_mut_ptr() as *mut c_void) };
-        let kind = unsafe { *(peek.as_ptr() as *const c_int) };
-        let release = unsafe { &*(buf.as_ptr() as *const XInputEvent) };
-        let next = unsafe { &*(peek.as_ptr() as *const XInputEvent) };
-        is_autorepeat_pair((release.time, release.detail), Some((kind, next.time, next.detail)))
+        unsafe { (self.xlib.peek_event)(self.display, peek.as_mut_ptr()) };
+        let (release, next) = (buf.input(), peek.input());
+        is_autorepeat_pair((release.time, release.detail), Some((peek.kind(), next.time, next.detail)))
     }
 
     /// A key the editor window received that the engine must also hear. Returns
@@ -1588,7 +1627,7 @@ impl HostWindow {
         false
     }
 
-    fn dispatch_key(&self, handle: i64, buf: &mut [u8; 256], down: bool) {
+    fn dispatch_key(&self, handle: i64, buf: &mut XEventBuf, down: bool) {
         let mut keysym: c_ulong = 0;
         let mut text = [0u8; 8];
         // SAFETY: `buf` holds the XKeyEvent `XNextEvent` just filled, laid out
@@ -1598,14 +1637,14 @@ impl HostWindow {
         // pointer" — Xlib treats it as optional.
         let n = unsafe {
             (self.xlib.lookup_string)(
-                buf.as_mut_ptr() as *mut c_void,
+                buf.as_mut_ptr(),
                 text.as_mut_ptr() as *mut c_char,
                 text.len() as c_int,
                 &mut keysym,
                 std::ptr::null_mut(),
             )
         };
-        let ev = unsafe { &*(buf.as_ptr() as *const XInputEvent) };
+        let ev = buf.input();
         let fallback = keysym_text_fallback(n, ev.state, keysym);
         let mut fallback_buf = [0u8; 4];
         let typed_text: &str = match fallback {
@@ -1782,21 +1821,19 @@ impl HostWindow {
             if unsafe { (self.xlib.pending)(self.display) } <= 0 {
                 break;
             }
-            let mut buf = [0u8; 256];
+            let mut buf = XEventBuf::new();
             // SAFETY: 256 bytes covers every concrete event struct in the
             // `XEvent` union on every platform Xlib ships for; `buf` is live
             // for the call.
-            unsafe { (self.xlib.next_event)(self.display, buf.as_mut_ptr() as *mut c_void) };
-            let event_type = unsafe { *(buf.as_ptr() as *const c_int) };
+            unsafe { (self.xlib.next_event)(self.display, buf.as_mut_ptr()) };
+            let event_type = buf.kind();
 
             match event_type {
                 BUTTON_PRESS | BUTTON_RELEASE => {
-                    let ev = unsafe { &*(buf.as_ptr() as *const XInputEvent) };
-                    self.dispatch_button(handle, ev, event_type == BUTTON_PRESS);
+                    self.dispatch_button(handle, buf.input(), event_type == BUTTON_PRESS);
                 }
                 MOTION_NOTIFY => {
-                    let ev = unsafe { &*(buf.as_ptr() as *const XInputEvent) };
-                    self.dispatch_motion(handle, ev);
+                    self.dispatch_motion(handle, buf.input());
                 }
                 KEY_PRESS | KEY_RELEASE => {
                     if event_type == KEY_RELEASE && self.release_is_autorepeat(&buf) {
@@ -1841,30 +1878,19 @@ impl HostWindow {
                     }
                 }
                 EXPOSE => {
-                    // SAFETY: `event_type == EXPOSE` means `XNextEvent` just
-                    // filled `buf` as the `XExposeEvent` member of Xlib's
-                    // `XEvent` union — a different layout from
-                    // `XInputEvent` above (see `XExposeEvent`'s own doc
-                    // comment), but the one this specific event type is
-                    // documented to have.
-                    let ev = unsafe { &*(buf.as_ptr() as *const XExposeEvent) };
-                    if is_final_expose(ev.count) {
+                    if is_final_expose(buf.expose().count) {
                         deliver_surface_redraw(handle);
                     }
                 }
                 CONFIGURE_NOTIFY => {
-                    // SAFETY: the event type says `XNextEvent` filled `buf` as
-                    // the `XConfigureEvent` member of Xlib's union.
-                    let ev = unsafe { &*(buf.as_ptr() as *const XConfigureEvent) };
+                    let ev = buf.configure();
                     self.dispatch_configure(handle, ev.width, ev.height);
                 }
                 CLIENT_MESSAGE => {
                     // `WM_DELETE_WINDOW` arrives as a ClientMessage whose
                     // `message_type` is WM_PROTOCOLS and whose first data word
-                    // is the delete atom -- the same offsets `open` writes by
-                    // hand. Read unaligned, since `buf` is a byte array.
-                    let message_type = unsafe { std::ptr::read_unaligned(buf.as_ptr().add(40) as *const c_ulong) };
-                    let protocol = unsafe { std::ptr::read_unaligned(buf.as_ptr().add(56) as *const c_ulong) };
+                    // is the delete atom.
+                    let (message_type, protocol) = buf.client_message_head();
                     if message_type == self.wm_protocols && protocol == self.wm_delete_window {
                         // Recorded, not acted on: the pump reads it and
                         // `CORDIAL_NO_CLOSE_EXIT` decides whether it ends the
@@ -2184,6 +2210,32 @@ fn keysym_text_fallback(lookup_len: c_int, x11_state: c_uint, keysym: c_ulong) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_event_buffer_reads_back_what_xlib_lays_out() {
+        // Offsets from Xlib.h on a 64-bit host, written as Xlib would.
+        let mut e = XEventBuf::new();
+        e.put(0, KEY_PRESS.to_ne_bytes());
+        e.put(56, (5_000 as c_ulong).to_ne_bytes()); // time
+        e.put(64, (-3 as c_int).to_ne_bytes()); // x
+        e.put(80, SHIFT_MASK.to_ne_bytes()); // state
+        e.put(84, (26 as c_uint).to_ne_bytes()); // keycode
+        let ev = e.input();
+        assert_eq!((e.kind(), ev.type_, ev.time, ev.x), (KEY_PRESS, KEY_PRESS, 5_000, -3));
+        assert_eq!((ev.state, ev.detail), (SHIFT_MASK, 26));
+
+        let mut e = XEventBuf::new();
+        e.put(56, (7 as c_int).to_ne_bytes()); // XExposeEvent.count
+        assert_eq!(e.expose().count, 7);
+
+        let mut e = XEventBuf::new();
+        e.put(56, (1280 as c_int).to_ne_bytes()); // XConfigureEvent.width
+        e.put(60, (720 as c_int).to_ne_bytes());
+        assert_eq!((e.configure().width, e.configure().height), (1280, 720));
+
+        let e = XEventBuf::client_message(std::ptr::null_mut(), 9, 40, [41, 0, 0, 0, 0]);
+        assert_eq!((e.kind(), e.client_message_head()), (CLIENT_MESSAGE, (40, 41)));
+    }
 
     #[test]
     fn held_keys_are_tracked_once_and_dropped_on_release() {
