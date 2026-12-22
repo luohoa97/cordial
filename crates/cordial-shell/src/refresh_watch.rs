@@ -163,7 +163,7 @@ impl State {
 /// `main.rs` and `window.rs` both write it that way for anything worth seeing
 /// in the terminal a launch was started from.
 fn log(outputs: &[Output]) {
-    println!("  shell: refresh -- {} monitor(s): {outputs:?}", outputs.len());
+    tracing::info!(target: "display", "refresh -- {} monitor(s): {outputs:?}", outputs.len());
 }
 
 /// Start watching this window's monitors.

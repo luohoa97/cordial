@@ -490,7 +490,7 @@ impl Store {
         let mut out = Vec::new();
         let values = effective(fields, &saved, &mut |line| out.push(line.to_string()));
         for line in out {
-            println!("  plugin {plugin_id}: preference {line}");
+            tracing::warn!(target: "plugins", "plugin {plugin_id}: preference {line}");
         }
         Ok(values)
     }
@@ -536,7 +536,7 @@ impl Store {
             // answers in an unparseable file are not recoverable anyway. Said
             // out loud so it is not discovered as data loss.
             Err(why) => {
-                println!("  plugin {plugin_id}: starting a fresh preferences document ({why})");
+                tracing::warn!(target: "plugins", "plugin {plugin_id}: starting a fresh preferences document ({why})");
                 serde_json::json!({})
             }
         };

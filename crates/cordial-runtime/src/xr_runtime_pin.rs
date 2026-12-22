@@ -68,16 +68,16 @@ pub(crate) fn pin(instance: u64, loader_gipa: Option<usize>) {
         // SAFETY: a library already loaded (NOLOAD), named by dladdr.
         let h = unsafe { dlopen(c.as_ptr(), RTLD_NOW | RTLD_NOLOAD | RTLD_NODELETE) };
         if h.is_null() {
-            eprintln!("[guest] openxr: could not keep the runtime {lib} loaded; a second instance may find the \
+            tracing::warn!(target: "xr", "openxr: could not keep the runtime {lib} loaded; a second instance may find the \
                        engine calling into an unloaded library");
         } else {
             PINNED.store(true, Ordering::Release);
-            eprintln!("[guest] openxr: keeping the runtime {lib} loaded for the process, since the engine \
+            tracing::debug!(target: "xr", "openxr: keeping the runtime {lib} loaded for the process, since the engine \
                        reuses entry points across instances");
         }
         return;
     }
-    eprintln!("[guest] openxr: the runtime's library could not be told from the loader's; not pinned");
+    tracing::warn!(target: "xr", "openxr: the runtime's library could not be told from the loader's; not pinned");
 }
 
 fn library_of(addr: usize) -> Option<String> {

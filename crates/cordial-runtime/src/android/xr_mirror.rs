@@ -317,7 +317,7 @@ pub fn enabled() -> bool {
     *ON.get_or_init(|| {
         let off = std::env::var_os("CORDIAL_NO_XR_MIRROR").is_some_and(|v| !v.is_empty() && v != "0");
         if off {
-            eprintln!("[android] xr mirror: off (CORDIAL_NO_XR_MIRROR)");
+            tracing::info!(target: "xr", "xr mirror: off (CORDIAL_NO_XR_MIRROR)");
         }
         !off
     })
@@ -384,8 +384,8 @@ pub fn frame(eye: &Eye) {
         // frame is the cost of a resize.
         drop(g);
         match super::vulkan::recreate_mirror_swapchain(w.device, w.swapchain, width, height) {
-            Ok(_) => eprintln!("[android] xr mirror: window swapchain {}x{} -> {width}x{height}", w.width, w.height),
-            Err(e) => eprintln!("[android] xr mirror: could not follow the window to {width}x{height}: {e}"),
+            Ok(_) => tracing::debug!(target: "xr", "xr mirror: window swapchain {}x{} -> {width}x{height}", w.width, w.height),
+            Err(e) => tracing::warn!(target: "xr", "xr mirror: could not follow the window to {width}x{height}: {e}"),
         }
         return;
     }
@@ -393,12 +393,14 @@ pub fn frame(eye: &Eye) {
         match setup(&w, eye) {
             Ok(l) => {
                 let deg = |f: [f32; 4]| f.map(|a| (a.to_degrees() * 10.0).round() / 10.0);
-                eprintln!(
-                    "[android] xr mirror: left eye field of view (left, right, up, down, degrees): {:?}",
+                tracing::debug!(
+                    target: "xr",
+                    "xr mirror: left eye field of view (left, right, up, down, degrees): {:?}",
                     deg(eye.fov)
                 );
-                eprintln!(
-                    "[android] xr mirror: left eye {}x{} (VkFormat {}) into the window swapchain {}x{} \
+                tracing::info!(
+                    target: "xr",
+                    "xr mirror: left eye {}x{} (VkFormat {}) into the window swapchain {}x{} \
                      (VkFormat {}, {} images), {} filter",
                     eye.rect.2, eye.rect.3, eye.format, w.width, w.height, w.format, l.images.len(),
                     if l.filter == FILTER_LINEAR { "linear" } else { "nearest" }
@@ -406,7 +408,7 @@ pub fn frame(eye: &Eye) {
                 s.live = Some(l);
             }
             Err(e) => {
-                eprintln!("[android] xr mirror: off: {e}");
+                tracing::warn!(target: "xr", "xr mirror: off: {e}");
                 s.dead = Some(e);
                 return;
             }
@@ -431,12 +433,12 @@ pub fn frame(eye: &Eye) {
                 (c.0.max(1) as u32, c.1.max(1) as u32)
             });
             match super::vulkan::recreate_mirror_swapchain(w.device, w.swapchain, size.0, size.1) {
-                Ok(_) => eprintln!("[android] xr mirror: window swapchain out of date, rebuilt at {}x{}", size.0, size.1),
-                Err(e) => eprintln!("[android] xr mirror: window swapchain out of date, and rebuilding it failed: {e}"),
+                Ok(_) => tracing::debug!(target: "xr", "xr mirror: window swapchain out of date, rebuilt at {}x{}", size.0, size.1),
+                Err(e) => tracing::warn!(target: "xr", "xr mirror: window swapchain out of date, and rebuilding it failed: {e}"),
             }
         }
         Err(e) => {
-            eprintln!("[android] xr mirror: stopped: {e}");
+            tracing::warn!(target: "xr", "xr mirror: stopped: {e}");
             s.live = None;
             s.dead = Some(e);
         }

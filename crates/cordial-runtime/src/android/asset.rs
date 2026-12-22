@@ -649,8 +649,9 @@ pub fn start_watcher() -> bool {
                     // pointers into bytes it has already been given, so a name
                     // already served keeps what it was served until the next
                     // launch.
-                    println!(
-                        "  overlay: reloaded, {} file(s) across {} layer(s); {} already loaded \
+                    tracing::debug!(
+                        target: "assets",
+                        "overlay: reloaded, {} file(s) across {} layer(s); {} already loaded \
                          and unchanged until the next launch",
                         report.files, report.layers, report.already_cached
                     );
@@ -664,7 +665,7 @@ pub fn start_watcher() -> bool {
 /// happened.
 ///
 /// Split out of the thread so the decision is testable without spawning
-/// anything or sleeping — the loop around it is a sleep and a `println`, and
+/// anything or sleeping — the loop around it is a sleep and a log line, and
 /// this is the part that can be wrong.
 fn watch_tick(last: &mut (usize, std::time::SystemTime)) -> Option<Reload> {
     let now = roots_signature();
@@ -1162,7 +1163,7 @@ fn extract_archive_to<R: Read + Seek>(
     // Said out loud, because until now this was silent either way and a user
     // whose first launch after an update took an extra second had nothing to
     // attribute it to.
-    println!("  assets: {} is not extracted from {}; extracting", dir.display(), apk.display());
+    tracing::info!(target: "assets", "{} is not extracted from {}; extracting", dir.display(), apk.display());
 
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut written = 0usize;
@@ -1198,7 +1199,7 @@ fn extract_archive_to<R: Read + Seek>(
     // treats as "extract again" -- the recoverable direction.
     cordial_update::cache::write_stamp(dir, apk)
         .map_err(|e| format!("extracted {written} assets but could not stamp {}: {e}", dir.display()))?;
-    println!("  assets: extracted {written} files into {}", dir.display());
+    tracing::debug!(target: "assets", "extracted {written} files into {}", dir.display());
     Ok(dir.to_path_buf())
 }
 
@@ -1238,7 +1239,7 @@ extern "C" fn asset_manager_open(
     _mode: c_int,
 ) -> *mut c_void {
     let Some(manager) = MANAGER.get() else {
-        eprintln!("[asset] open before an APK was set — pass --apk");
+        tracing::warn!(target: "assets", "open before an APK was set — pass --apk");
         return std::ptr::null_mut();
     };
     // SAFETY: the API contract is a NUL-terminated path.
@@ -1380,7 +1381,7 @@ fn list_dir<'a>(entries: impl Iterator<Item = &'a str>, dir: &str) -> Vec<String
 
 extern "C" fn asset_manager_open_dir(_mgr: *mut c_void, dir_name: *const c_char) -> *mut c_void {
     let Some(manager) = MANAGER.get() else {
-        eprintln!("[asset] openDir before an APK was set — pass --apk");
+        tracing::warn!(target: "assets", "openDir before an APK was set — pass --apk");
         return std::ptr::null_mut();
     };
     // SAFETY: the API contract is a NUL-terminated path.

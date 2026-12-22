@@ -272,11 +272,11 @@ impl Plugin {
             ));
         }
         let sandbox = crate::sandbox::available();
-        println!("[plugin] {id}: {}", sandbox.describe());
+        tracing::debug!(target: "plugins", "plugin {id}: {}", sandbox.describe());
         if reload {
             // Said, because a plugin restarting on its own is behaviour
             // somebody will otherwise attribute to a crash.
-            println!("[plugin] {id}: reloading on change (Deno --watch)");
+            tracing::info!(target: "plugins", "plugin {id}: reloading on change (Deno --watch)");
         }
         let mut child = crate::sandbox::command(sandbox, entry, reload)
             .stdin(Stdio::piped())
@@ -577,7 +577,7 @@ impl Session {
             // which meant a typo at a call site became an event no plugin
             // could match and nothing said so.
             other => {
-                println!("[plugin] ignoring unknown lifecycle event {other:?}");
+                tracing::warn!(target: "plugins", "ignoring unknown lifecycle event {other:?}");
                 return;
             }
         };
@@ -604,8 +604,9 @@ impl Session {
     /// and forgot to gate.
     pub fn publish_core(&mut self, event: &crate::core_events::CoreEvent) -> Delivered {
         let Some(needed) = crate::core_events::capability_for(event.name) else {
-            println!(
-                "[plugin] core event {:?} has no capability in the table, so nobody receives it",
+            tracing::warn!(
+                target: "plugins",
+                "core event {:?} has no capability in the table, so nobody receives it",
                 event.name
             );
             return Delivered::default();

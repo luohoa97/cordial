@@ -1,5 +1,7 @@
 #include "log.h"
 
+#include "../cordial_log.h"
+
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -35,7 +37,7 @@ bool quiet() {
 
 namespace Log {
 
-void debug(const char* tag, const char* format, ...) {
+void debug(const char*, const char* format, ...) {
     char line[1024];
 
     va_list args;
@@ -48,7 +50,10 @@ void debug(const char* tag, const char* format, ...) {
     }
 
     if (!quiet()) {
-        printf("[%s]: %s\n", tag ? tag : "JNIVM", line);
+        // A name nobody implemented is what a bug report is asked for; the rest,
+        // such as an exception the engine goes on to catch, is narration.
+        const bool gap = strstr(line, MARKER) != nullptr || strstr(line, "Unknown") != nullptr;
+        cordial_logf(gap ? CORDIAL_LOG_INFO : CORDIAL_LOG_DEBUG, "jni", "%s", line);
     }
 
     // The whole reason this file exists. Everything else here is preserving

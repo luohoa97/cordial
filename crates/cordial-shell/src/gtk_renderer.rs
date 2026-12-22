@@ -141,25 +141,28 @@ pub fn settle() -> Option<Decision> {
             // variable, GTK reads it once at realisation, and this is the
             // last moment before that.
             match unsafe { gtk4::glib::setenv(ENV, "cairo", true) } {
-                Ok(()) => println!(
-                    "[gtk] renderer: cairo, because {why} (probe wait {waited} ms); GTK's GL \
+                Ok(()) => tracing::info!(
+                    target: "display",
+                    "GTK renderer: cairo, because {why} (probe wait {waited} ms); GTK's GL \
                      renderer stops presenting beside the engine's GLES, and a focused text box \
                      would have no editor. Set {ENV} yourself to choose another."
                 ),
-                Err(e) => eprintln!("[gtk] could not set {ENV}=cairo: {e}"),
+                Err(e) => tracing::warn!(target: "display", "could not set {ENV}=cairo: {e}"),
             }
         }
-        Decision::KeepUnknown(why) => println!(
-            "[gtk] renderer: left to GTK, because {why} (probe wait {waited} ms); if a focused \
+        Decision::KeepUnknown(why) => tracing::info!(
+            target: "display",
+            "GTK renderer: left to GTK, because {why} (probe wait {waited} ms); if a focused \
              text box shows no editor, try {ENV}=cairo"
         ),
-        Decision::KeepHealthy => println!(
-            "[gtk] renderer: left to GTK, a hardware Vulkan device exists (probe wait {waited} ms)"
+        Decision::KeepHealthy => tracing::info!(
+            target: "display",
+            "GTK renderer: left to GTK, a hardware Vulkan device exists (probe wait {waited} ms)"
         ),
         // The user's own choice is never probed, so `settle` is not reached
         // with this today; kept total so a change to `begin` cannot make it a
         // silent override.
-        Decision::KeepUsers(v) => println!("[gtk] renderer: {ENV}={v}, set by the user"),
+        Decision::KeepUsers(v) => tracing::info!(target: "display", "GTK renderer: {ENV}={v}, set by the user"),
     }
     Some(decision)
 }

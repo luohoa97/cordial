@@ -1,0 +1,16 @@
+[package]
+name = "cordial-log"
+description = "The one log subscriber and the CORDIAL_LOG filter, for every Cordial binary (ADR-075)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+libc = "0.2"
+tracing = "0.1"
+# `tracing-log` bridges the `log` records ureq and rustls emit.
+tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "env-filter", "ansi", "tracing-log"] }

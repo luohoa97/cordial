@@ -59,9 +59,9 @@ body:
         **A Java class or method nobody implemented.** libjnivm prints these as it goes:
 
         ```text
-        [JNIVM]: Constructed Unresolved symbol, Class=`com/roblox/engine/jni/NativeGLJavaInterface`,
+        INFO jni: Constructed Unresolved symbol, Class=`com/roblox/engine/jni/NativeGLJavaInterface`,
                  StaticMethod=`onLuaTextBoxChangedCallback`, Signature=`(Ljava/lang/String;)V`
-        [JNIVM]: Call Unknown Static Function Class=... Method=...
+        INFO jni: Call Unknown Static Function Class=... Method=...
         ```
 
         `--dump-classes <file>` writes the whole set Roblox asked for. `docs/analysis/observed-java-surface.md` is the running record.

@@ -62,6 +62,16 @@ targets!(
     "identity",
     "param_reads",
     "clipboard",
+    "roblox",
+    "startup",
+    "jni",
+    "linker",
+    "bridge",
+    "disk",
+    "display",
+    "input",
+    "webview",
+    "cordial",
 );
 
 /// `ptr` as text, or `or` if it is null.

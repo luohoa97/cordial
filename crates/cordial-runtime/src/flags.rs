@@ -165,12 +165,12 @@ pub fn read_layer(path: &Path, source: Source) -> Option<Layer> {
     let parsed: serde_json::Value = match serde_json::from_str(&text) {
         Ok(v) => v,
         Err(e) => {
-            println!("  flags: {} is not valid JSON ({e}); ignoring", path.display());
+            tracing::warn!(target: "flags", "{} is not valid JSON ({e}); ignoring", path.display());
             return None;
         }
     };
     let Some(obj) = parsed.as_object() else {
-        println!("  flags: {} is not a JSON object; ignoring", path.display());
+        tracing::warn!(target: "flags", "{} is not a JSON object; ignoring", path.display());
         return None;
     };
     let values = obj
@@ -255,8 +255,9 @@ pub fn migrate_legacy_user_file(profile_dir: &Path) -> Option<PathBuf> {
     std::fs::create_dir_all(profile_dir).ok()?;
     match std::fs::rename(&legacy, &target) {
         Ok(()) => {
-            println!(
-                "  flags: moved {} to {} (ADR-013)",
+            tracing::info!(
+                target: "flags",
+                "moved {} to {} (ADR-013)",
                 legacy.display(),
                 target.display()
             );
@@ -266,8 +267,9 @@ pub fn migrate_legacy_user_file(profile_dir: &Path) -> Option<PathBuf> {
         // alone and saying so beats a half-written overrides document, which
         // would be reported as invalid JSON and ignored entirely.
         Err(e) => {
-            println!(
-                "  flags: could not move {} to {} ({e}); the old location is untouched",
+            tracing::warn!(
+                target: "flags",
+                "could not move {} to {} ({e}); the old location is untouched",
                 legacy.display(),
                 target.display()
             );
@@ -609,8 +611,9 @@ pub fn performance() -> Performance {
     match Performance::parse(&text) {
         Some(m) => m,
         None => {
-            println!(
-                "  flags: {PERFORMANCE_ENV}={text:?} is not a performance mode; using balanced. \
+            tracing::warn!(
+                target: "flags",
+                "{PERFORMANCE_ENV}={text:?} is not a performance mode; using balanced. \
                  Known: balanced, throughput, latency"
             );
             Performance::Balanced
@@ -630,8 +633,9 @@ fn performance_layer() -> Layer {
     let values: BTreeMap<String, String> =
         performance_flags(mode, physical_cores()).into_iter().collect();
     if !values.is_empty() {
-        println!(
-            "  flags: performance mode {} sets {} flag(s) for {} physical core(s)",
+        tracing::info!(
+            target: "flags",
+            "performance mode {} sets {} flag(s) for {} physical core(s)",
             mode.label(),
             values.len(),
             physical_cores()
@@ -738,8 +742,9 @@ pub fn collect() -> Vec<Layer> {
             if let Some(kept) = seen.get(&id) {
                 // Loud, and naming both paths, because the quiet version of
                 // this is indistinguishable from the plugin simply working.
-                println!(
-                    "  plugins: ignoring {} because the id {id} is already \
+                tracing::warn!(
+                    target: "plugins",
+                    "ignoring {} because the id {id} is already \
                      provided by {} -- a user plugin may not replace a \
                      first-party one, only be disabled",
                     root.join(&id).display(),
@@ -762,7 +767,7 @@ pub fn collect() -> Vec<Layer> {
     let profile = crate::profile::active();
     for (id, root) in seen {
         if !cordial_plugins::enablement::is_enabled(&profile, &id) {
-            println!("  plugins: {id} is switched off; its flags.json is not read");
+            tracing::debug!(target: "plugins", "{id} is switched off; its flags.json is not read");
             continue;
         }
         let shipped = root.join(&id).join("flags.json");
@@ -932,8 +937,9 @@ pub fn device_profile() -> DeviceProfile {
                     // identity -- so a misspelt value produced a client whose
                     // own log named one identity while the engine was sent
                     // another. Both now name pc-windows-11 and both mean it.
-                    println!(
-                        "  flags: {DEVICE_PROFILE_ENV}={text:?} is not a device profile; \
+                    tracing::warn!(
+                        target: "flags",
+                        "{DEVICE_PROFILE_ENV}={text:?} is not a device profile; \
                          using pc-windows-11. Known: roblox-app, android-tablet, \
                          pc-windows-11, meta-quest"
                     );
@@ -954,7 +960,7 @@ pub fn report(resolved: &BTreeMap<String, Resolved>) {
         return;
     }
     let conflicts: Vec<_> = resolved.iter().filter(|(_, r)| !r.overridden.is_empty()).collect();
-    println!("  flags: {} override(s) applied", resolved.len());
+    tracing::info!(target: "flags", "{} override(s) applied", resolved.len());
     for (key, r) in conflicts {
         let losers = r
             .overridden
@@ -962,8 +968,9 @@ pub fn report(resolved: &BTreeMap<String, Resolved>) {
             .map(|(s, v)| format!("{}={v}", s.describe()))
             .collect::<Vec<_>>()
             .join(", ");
-        println!(
-            "  flags: {key} = {} from {} (overrides {losers})",
+        tracing::info!(
+            target: "flags",
+            "{key} = {} from {} (overrides {losers})",
             r.value,
             r.source.describe()
         );

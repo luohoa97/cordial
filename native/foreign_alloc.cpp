@@ -34,6 +34,8 @@
 // police a format nobody uses, on a path that ran 34,000 times in a hundred
 // seconds, was judged worse than the risk.
 
+#include "cordial_log.h"
+
 #include <atomic>
 #include <cerrno>
 #include <cstdarg>
@@ -76,10 +78,10 @@ int cordial_vasprintf(char** strp, const char* fmt, va_list ap) {
         *strp = nullptr;
     }
     if (may_log(g_vasprintf_logged)) {
-        std::fprintf(stderr,
-                     "[alloc] vasprintf(fmt=\"%.80s\") refused with ENOMEM: a glibc block "
+        cordial_logf(CORDIAL_LOG_WARN, "linker",
+                     "vasprintf(fmt=\"%.80s\") refused with ENOMEM: a glibc block "
                      "cannot be freed by the engine's allocator (this path was inferred "
-                     "unreachable, and has now been reached)\n",
+                     "unreachable, and has now been reached)",
                      fmt ? fmt : "(null)");
     }
     errno = ENOMEM;
@@ -100,10 +102,10 @@ int cordial_vasprintf(char** strp, const char* fmt, va_list ap) {
 char* cordial_getcwd(char* buf, size_t size) {
     if (!buf) {
         if (may_log(g_getcwd_logged)) {
-            std::fprintf(stderr,
-                         "[alloc] getcwd(NULL, %zu) refused with ENOMEM: a glibc block cannot "
+            cordial_logf(CORDIAL_LOG_WARN, "linker",
+                         "getcwd(NULL, %zu) refused with ENOMEM: a glibc block cannot "
                          "be freed by the engine's allocator (this path was inferred unreachable, "
-                         "and has now been reached)\n",
+                         "and has now been reached)",
                          size);
         }
         errno = ENOMEM;

@@ -342,8 +342,9 @@ fn load_from(store: Store, dir: &Path) -> Vec<(String, Jar)> {
         out.push((host.to_string(), Jar::from_stored(jar)));
     }
     if stale > 0 {
-        println!(
-            "  [cookies] discarded {stale} record(s) in an old on-disk format; \
+        tracing::warn!(
+            target: "cookies",
+            "[cookies] discarded {stale} record(s) in an old on-disk format; \
              they would have been accepted by the engine and silently ignored. \
              Signing in again will write the store in the current format."
         );
@@ -481,7 +482,7 @@ pub fn flush(reason: &str) {
             Ok(_) => {}
             // Hosts and sizes are safe to name and are the only way anyone
             // diagnoses a jar that will not round-trip. The value never is.
-            Err(e) => eprintln!("[cookies] {host}: {e}"),
+            Err(e) => tracing::warn!(target: "cookies", "[cookies] {host}: {e}"),
         }
     }
     if records.is_empty() {
@@ -491,8 +492,9 @@ pub fn flush(reason: &str) {
         // Not on the periodic tick, though: a signed-out session would repeat
         // it every thirty seconds for the life of the client.
         if reason != "periodic" {
-            println!(
-                "  [cookies] {reason}: the engine's jar is empty for all \
+            tracing::debug!(
+                target: "cookies",
+                "[cookies] {reason}: the engine's jar is empty for all \
                  {} host(s) tried ({observed} observed); nothing saved",
                 SEED_HOSTS.len() + observed
             );
@@ -504,8 +506,9 @@ pub fn flush(reason: &str) {
     match save(&dir, &records) {
         Ok(()) => {
             let bytes: usize = records.iter().map(|(_, j)| j.len()).sum();
-            println!(
-                "  [cookies] {reason}: saved {} domain(s), {bytes} bytes to {}",
+            tracing::debug!(
+                target: "cookies",
+                "[cookies] {reason}: saved {} domain(s), {bytes} bytes to {}",
                 records.len(),
                 where_kept()
             );
@@ -514,7 +517,7 @@ pub fn flush(reason: &str) {
         // A session that was not stored is something the user has to hear about
         // while they can still do something about it; the alternative is them
         // assuming they are signed in and finding out at the next launch.
-        Err(e) => eprintln!("[cookies] the session was not saved: {e}"),
+        Err(e) => tracing::warn!(target: "cookies", "[cookies] the session was not saved: {e}"),
     }
 }
 
@@ -563,7 +566,7 @@ fn shape(jar: &Jar) -> String {
 /// [`cordial_linker_sys::game_activity::cookies_for_domain`] document.
 pub unsafe fn probe(set_native: *mut std::ffi::c_void, get_native: *mut std::ffi::c_void, when: &str) {
     const MARKER: &str = "CORDIALPROBE=1";
-    println!("  [cookies] probe at {when}: set the marker, then read it back");
+    tracing::info!(target: "cookies", "[cookies] probe at {when}: set the marker, then read it back");
     for domain in [
         "roblox.com",
         ".roblox.com",
@@ -582,13 +585,14 @@ pub unsafe fn probe(set_native: *mut std::ffi::c_void, get_native: *mut std::ffi
             get_native, SETTINGS, domain,
         ) };
         match (set, got) {
-            (Ok(()), Ok(jar)) => println!(
-                "    {domain:<26} set ok, read back {} bytes, {}",
+            (Ok(()), Ok(jar)) => tracing::info!(
+                target: "cookies",
+                "{domain:<26} set ok, read back {} bytes, {}",
                 jar.len(),
                 shape(&jar)
             ),
-            (Ok(()), Err(e)) => println!("    {domain:<26} set ok, read failed: {e}"),
-            (Err(e), _) => println!("    {domain:<26} set failed: {e}"),
+            (Ok(()), Err(e)) => tracing::info!(target: "cookies", "{domain:<26} set ok, read failed: {e}"),
+            (Err(e), _) => tracing::info!(target: "cookies", "{domain:<26} set failed: {e}"),
         }
     }
 }
@@ -636,7 +640,7 @@ pub unsafe fn restore(set_native: *mut std::ffi::c_void) -> usize {
             &[host.as_str(), jar.expose()],
         ) } {
             Ok(()) => restored += 1,
-            Err(e) => eprintln!("[cookies] {host}: nativeSetMultipleCookies failed: {e}"),
+            Err(e) => tracing::warn!(target: "cookies", "[cookies] {host}: nativeSetMultipleCookies failed: {e}"),
         }
     }
 
@@ -663,15 +667,16 @@ pub unsafe fn restore(set_native: *mut std::ffi::c_void) -> usize {
                 Ok(back) => {
                     let got = to_settable(&back).split("; ").filter(|p| !p.is_empty()).count();
                     if got >= wanted {
-                        println!("  [cookies] {host}: engine holds {got} cookie(s) after restore");
+                        tracing::debug!(target: "cookies", "[cookies] {host}: engine holds {got} cookie(s) after restore");
                     } else {
-                        println!(
-                            "  [cookies] {host}: wrote {wanted} cookie(s) but the engine holds \
+                        tracing::warn!(
+                            target: "cookies",
+                            "[cookies] {host}: wrote {wanted} cookie(s) but the engine holds \
                              {got}; the session did not take"
                         );
                     }
                 }
-                Err(e) => println!("  [cookies] {host}: could not read back: {e}"),
+                Err(e) => tracing::warn!(target: "cookies", "[cookies] {host}: could not read back: {e}"),
             }
         }
     }

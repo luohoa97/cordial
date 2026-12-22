@@ -415,7 +415,7 @@ fn start(state: &Rc<Section>) {
 /// release rather than a build: it reports in its own words and clears the
 /// pending update when it lands.
 fn start_job(state: &Rc<Section>, job: DownloadJob, runtime_update: bool) {
-    eprintln!("shell: download started for {}", state.runtime.title());
+    tracing::debug!(target: "update", "download started for {}", state.runtime.title());
     let cancel = Arc::new(Cancel::new());
     *state.busy.borrow_mut() = Some(cancel.clone());
     state.meter_row.set_visible(true);
@@ -436,7 +436,7 @@ fn start_job(state: &Rc<Section>, job: DownloadJob, runtime_update: bool) {
                 }
                 Ok(id) => finished.finish(&id),
                 Err(why) => {
-                    eprintln!("shell: download failed: {why}");
+                    tracing::warn!(target: "update", "download failed: {why}");
                     finished.failed(&why)
                 }
             }
@@ -594,7 +594,7 @@ pub fn rosemary_download_job() -> DownloadJob {
         // without something to run it.
         if cordial_update::rosemary::present_now().is_none() && cordial_update::rosemary::fetchable() {
             let got = cordial_update::rosemary::ensure_live(cancel, &mut |p| report(p))?;
-            println!("  shell: {}", got.summary());
+            tracing::info!(target: "update", "{}", got.summary());
         }
         // A managed copy that is already installed is not touched here: updating
         // it follows the update settings and has its own row.
@@ -625,8 +625,8 @@ fn pretranslate_shaders(app: &std::path::Path) {
         return;
     };
     match shaders::pretranslate(&rosemary, app) {
-        Ok(summary) => println!("  shell: shaders translated ahead: {summary}"),
-        Err(why) => println!("  shell: shaders not translated ahead, the first game will do it: {why}"),
+        Ok(summary) => tracing::debug!(target: "update", "shaders translated ahead: {summary}"),
+        Err(why) => tracing::info!(target: "update", "shaders not translated ahead, the first game will do it: {why}"),
     }
 }
 

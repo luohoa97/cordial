@@ -25,7 +25,6 @@
 use cordial_protocol::settings::{Accel, Throttle, Update};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::io::Write;
 
 /// Applies one update. The `Some` is something worth telling the shell about
 /// that is not a failure: a sink change with nothing playing has nothing to move.
@@ -68,15 +67,8 @@ pub fn apply(update: &Update) -> Option<String> {
     };
     // Narrated because this project debugs by reading the client's output, and
     // "the setting reached the process" is the fact worth being able to see.
-    narrate(&format!("{} -> {}", update.key(), value_word(update)));
+    tracing::info!(target: "live", "{} -> {}", update.key(), value_word(update));
     note
-}
-
-/// A `  live:` line on the client's own stdout that cannot panic. `println!`
-/// does when stdout has gone away, and settings now arrive on a connection that
-/// is meant to outlive the launcher whose pipe that stdout is (spec section 2).
-fn narrate(line: &str) {
-    let _ = writeln!(std::io::stdout().lock(), "  live: {line}");
 }
 
 fn value_word(update: &Update) -> String {

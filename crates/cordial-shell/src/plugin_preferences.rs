@@ -211,7 +211,7 @@ fn build_page(
         let id = id.clone();
         reset.connect_clicked(move |_| {
             if let Err(e) = store.reset(&id) {
-                eprintln!("shell: could not clear {id}'s preferences: {e}");
+                tracing::warn!(target: "plugins", "could not clear {id}'s preferences: {e}");
                 return;
             }
             // Rebuilt rather than each row reset in place: a row knows its own
@@ -251,7 +251,7 @@ fn build_row(
             match store.set(&id, &fields, &key, v) {
                 Ok(()) => true,
                 Err(e) => {
-                    eprintln!("shell: could not save {id}'s {key}: {e}");
+                    tracing::warn!(target: "plugins", "could not save {id}'s {key}: {e}");
                     false
                 }
             }
@@ -316,7 +316,7 @@ fn build_row(
                 let Some(option) = options.get(row.selected() as usize) else {
                     // The index and the list have disagreed. Refusing to write
                     // beats writing whichever option happens to be first.
-                    eprintln!("shell: {} is not an option this row offers", row.selected());
+                    tracing::warn!(target: "plugins", "{} is not an option this row offers", row.selected());
                     return;
                 };
                 save(serde_json::Value::String(option.value.clone()));

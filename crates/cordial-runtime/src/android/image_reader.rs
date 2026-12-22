@@ -39,8 +39,9 @@ extern "C" fn reader_new_with_usage(
         unsafe { *reader = std::ptr::null_mut() };
     }
     if !REPORTED.swap(true, Ordering::Relaxed) {
-        eprintln!(
-            "[media] AImageReader_newWithUsage({width}x{height}, format {format:#x}, usage {usage:#x}, \
+        tracing::warn!(
+            target: "media",
+            "AImageReader_newWithUsage({width}x{height}, format {format:#x}, usage {usage:#x}, \
              {max_images} images) refused with AMEDIA_ERROR_UNSUPPORTED: Cordial has no image reader"
         );
     }
@@ -92,7 +93,7 @@ extern "C" fn codec_create_by_name(name: *const std::ffi::c_char) -> *mut c_void
     if !name.is_null() && !CODEC_REPORTED.swap(true, Ordering::Relaxed) {
         // SAFETY: the NDK contract is a NUL-terminated string.
         let name = unsafe { std::ffi::CStr::from_ptr(name) }.to_string_lossy();
-        eprintln!("[media] AMediaCodec_createCodecByName({name}) returned null: Cordial has no media codec");
+        tracing::warn!(target: "media", "AMediaCodec_createCodecByName({name}) returned null: Cordial has no media codec");
     }
     std::ptr::null_mut()
 }

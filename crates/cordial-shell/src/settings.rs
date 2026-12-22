@@ -209,7 +209,7 @@ fn add_appearance_groups(page: &adw::PreferencesPage, config: Rc<RefCell<ShellCo
         scheme.apply();
         config.borrow_mut().appearance = scheme;
         if let Err(e) = crate::shell_config::save(&config_path, &config.borrow()) {
-            eprintln!("shell: could not save {}: {e}", config_path.display());
+            tracing::warn!(target: "settings", "could not save {}: {e}", config_path.display());
         }
     });
 
@@ -267,7 +267,7 @@ fn add_appearance_groups(page: &adw::PreferencesPage, config: Rc<RefCell<ShellCo
                 }
                 config.borrow_mut().game_runtime = value.map(str::to_string);
                 if let Err(e) = crate::shell_config::save(&config_path, &config.borrow()) {
-                    eprintln!("shell: could not save the runtime choice: {e}");
+                    tracing::warn!(target: "settings", "could not save the runtime choice: {e}");
                 }
             });
         }
@@ -306,7 +306,7 @@ fn add_appearance_groups(page: &adw::PreferencesPage, config: Rc<RefCell<ShellCo
             // unlike a switch, a combo that snapped back would hide which value
             // is actually stored. Saying so is the honest half.
             if let Err(e) = crate::shell_config::save(&config_path, &config.borrow()) {
-                eprintln!("shell: could not save the title bar choice: {e}");
+                tracing::warn!(target: "settings", "could not save the title bar choice: {e}");
             }
         });
     }
@@ -405,7 +405,7 @@ fn detail(text: &str) -> gtk::MenuButton {
 /// launch later and blames the launch.
 pub fn persist(config: &Rc<RefCell<ShellConfig>>, path: &Rc<PathBuf>) {
     if let Err(e) = shell_config::save(path, &config.borrow()) {
-        eprintln!("shell: could not save {}: {e}", path.display());
+        tracing::warn!(target: "settings", "could not save {}: {e}", path.display());
     }
 }
 
@@ -1791,7 +1791,7 @@ fn build_plugin_row(
                 if response == "remove" {
                     match unpack::uninstall(&root, &id) {
                         Ok(()) => group.remove(&expander),
-                        Err(e) => eprintln!("shell: could not remove plugin {id}: {e}"),
+                        Err(e) => tracing::warn!(target: "plugins", "could not remove plugin {id}: {e}"),
                     }
                     // After the files, and only if asked. Ordered this way so a
                     // failure to delete the plugin does not silently take the
@@ -1800,7 +1800,7 @@ fn build_plugin_row(
                     if also_delete.as_ref().is_some_and(|c| c.is_active()) {
                         if let Some(dir) = profile_for_forget.as_ref() {
                             if let Err(e) = plugin_data::forget(dir, &id) {
-                                eprintln!("shell: could not delete {id}'s saved data: {e}");
+                                tracing::warn!(target: "plugins", "could not delete {id}'s saved data: {e}");
                             }
                         }
                     }
@@ -1834,7 +1834,7 @@ fn build_plugin_row(
                     // to what is actually on disk: a switch that stays where
                     // the user left it while the file says otherwise is a lie
                     // the user has no way to see.
-                    eprintln!("shell: could not record that {id} is {}: {e}", if on { "on" } else { "off" });
+                    tracing::warn!(target: "plugins", "could not record that {id} is {}: {e}", if on { "on" } else { "off" });
                     row.set_active(!on);
                     return;
                 }
@@ -1877,7 +1877,7 @@ fn build_plugin_row(
             cap_row.connect_active_notify(move |row| {
                 let on = row.is_active();
                 if let Err(e) = grants::set(&grants::path_in(&dir), &id, cap, on) {
-                    eprintln!("shell: could not record {id}'s {} grant: {e}", cap.name());
+                    tracing::warn!(target: "plugins", "could not record {id}'s {} grant: {e}", cap.name());
                     row.set_active(!on);
                     return;
                 }
@@ -1891,7 +1891,7 @@ fn build_plugin_row(
                     // subtitle text is a cosmetic miss, not a reason to
                     // refuse a grant that was otherwise recorded correctly.
                     if let Err(e) = denials::clear(&denials::path_in(&dir), &id, cap) {
-                        eprintln!("shell: could not clear {id}'s recorded {} denial: {e}", cap.name());
+                        tracing::warn!(target: "plugins", "could not clear {id}'s recorded {} denial: {e}", cap.name());
                     }
                     row.set_subtitle(&capability_row_subtitle(cap, false));
                 }
@@ -2070,10 +2070,10 @@ impl BuiltinConsent {
             due.iter().map(|(i, _)| entries[*i].plugin.manifest.id.as_str()).collect();
         for id in &ids {
             if let Err(e) = consent::mark_asked(&seen_path, id) {
-                eprintln!("shell: could not record that {id} has been asked about: {e}");
+                tracing::warn!(target: "plugins", "could not record that {id} has been asked about: {e}");
             }
         }
-        println!("  shell: consent dialog presented for built-ins {ids:?}");
+        tracing::debug!(target: "plugins", "consent dialog presented for built-ins {ids:?}");
 
         state.showing.set(true);
         let indices: Vec<usize> = due.iter().map(|(i, _)| *i).collect();
@@ -2274,8 +2274,9 @@ fn build_install_group(
                                         let path = grants::path_in(profile_dir);
                                         for cap in &requested {
                                             if let Err(e) = grants::set(&path, &id, *cap, true) {
-                                                eprintln!(
-                                                    "shell: could not record {id}'s {} grant: {e}",
+                                                tracing::warn!(
+                                                    target: "plugins",
+                                                    "could not record {id}'s {} grant: {e}",
                                                     cap.name()
                                                 );
                                             }
@@ -2397,7 +2398,7 @@ fn park_new_plugin_disabled(profile_dir: Option<&PathBuf>, plugin: &Plugin) {
     }
     let Some(profile_dir) = profile_dir else { return };
     if let Err(e) = enablement::set_enabled(profile_dir, &plugin.manifest.id, false) {
-        eprintln!("shell: could not park {} as disabled: {e}", plugin.manifest.id);
+        tracing::warn!(target: "plugins", "could not park {} as disabled: {e}", plugin.manifest.id);
     }
 }
 
@@ -2522,8 +2523,9 @@ fn build_marketplace_entry_row(
                         for step in &plan.steps {
                             for cap in &step.capabilities {
                                 if let Err(e) = grants::set(&grants_path, &step.id, *cap, true) {
-                                    eprintln!(
-                                        "shell: could not record {}'s {} grant: {e}",
+                                    tracing::warn!(
+                                        target: "plugins",
+                                        "could not record {}'s {} grant: {e}",
                                         step.id,
                                         cap.name()
                                     );
@@ -2564,7 +2566,7 @@ fn build_marketplace_entry_row(
                                 button.set_label("Installed");
                             }
                             Err(e) => {
-                                eprintln!("shell: marketplace install of {entry_id} failed: {e}");
+                                tracing::warn!(target: "plugins", "marketplace install of {entry_id} failed: {e}");
                                 row_for_status.set_subtitle(&format!("Install failed: {e}"));
                             }
                         }
@@ -3011,7 +3013,7 @@ fn build_plugins_page(
                     // per-plugin switch takes: a switch resting somewhere the
                     // file disagrees with is a lie the user cannot see. The
                     // groups follow the switch, so they are put back with it.
-                    eprintln!("shell: could not record that plugins are {}: {e}", if on { "on" } else { "off" });
+                    tracing::warn!(target: "plugins", "could not record that plugins are {}: {e}", if on { "on" } else { "off" });
                     row.set_active(!on);
                 }
             }
@@ -3292,7 +3294,7 @@ fn confirm_remove_dev_folder(
                         // disappears while `shell.json` still lists the folder
                         // would come back next launch with no explanation.
                         config.borrow_mut().unpacked_plugins = previous;
-                        eprintln!("shell: could not save {}: {e}", config_path.display());
+                        tracing::warn!(target: "settings", "could not save {}: {e}", config_path.display());
                         let failed = adw::AlertDialog::builder()
                             .heading("Could not remove it")
                             .body(format!("Cordial could not save its settings: {e}"))

@@ -18,6 +18,9 @@
 #include <unistd.h>
 
 extern "C" {
+// The refusals are asserted on, not their log lines.
+void cordial_log(int, const char*, const char*) {}
+bool cordial_log_enabled(int, const char*) { return false; }
 int cordial_vasprintf(char** strp, const char* fmt, va_list ap);
 char* cordial_getcwd(char* buf, size_t size);
 struct CordialAllocSymbol {

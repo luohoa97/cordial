@@ -26,6 +26,7 @@
 //
 //     clang++ -std=c++20 -O1 -DCORDIAL_HAVE_ALSA=1 -I native \
 //       native/alsa_backend_probe.cpp native/alsa_backend.cpp -ldl -lpthread -o /tmp/alsa-probe
+#include "cordial_log_probe.h"
 #include "pipewire_backend.h"
 #include <cmath>
 #include <cstdio>

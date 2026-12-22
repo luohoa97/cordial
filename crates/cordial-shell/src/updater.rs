@@ -313,8 +313,9 @@ pub fn header_button(
                                 installing.set(false);
                                 match outcome {
                                     Ok(version) => {
-                                        println!(
-                                            "[update] installed Roblox {version} in the background"
+                                        tracing::info!(
+                                            target: "update",
+                                            "installed Roblox {version} in the background"
                                         );
                                         // The badge has to go out, for the
                                         // same reason it does after the
@@ -328,8 +329,9 @@ pub fn header_button(
                                         dress(&button, &last.borrow(), automatic);
                                     }
                                     Err(why) => {
-                                        println!(
-                                            "[update] a background update did not install: {why}"
+                                        tracing::warn!(
+                                            target: "update",
+                                            "a background update did not install: {why}"
                                         );
                                         // The bar has to give the icon back
                                         // on this path too, or it sits there
@@ -340,8 +342,9 @@ pub fn header_button(
                             },
                         );
                     }
-                    Plan::CheckAndAsk { why } => println!(
-                        "[update] a newer Roblox build has been published; not downloading: {}",
+                    Plan::CheckAndAsk { why } => tracing::info!(
+                        target: "update",
+                        "a newer Roblox build has been published; not downloading: {}",
                         why.unwrap_or_else(|| "Auto update is Ask".into())
                     ),
                     Plan::DoNotCheck => {}
@@ -561,7 +564,7 @@ fn check(then: impl Fn(Checked) + 'static) {
                     Some(entries)
                 }
                 Err(why) => {
-                    println!("[update] the release-notes page did not answer: {why}");
+                    tracing::warn!(target: "update", "the release-notes page did not answer: {why}");
                     entries_why = Some(format!(
                         "Changelog unavailable: Roblox's release notes ({}).",
                         short_reason(&why.to_string())

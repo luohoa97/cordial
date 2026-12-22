@@ -17,7 +17,9 @@ path = "src/main.rs"
 cordial-protocol = { path = "../cordial-protocol" }
 cordial-runtime-core = { path = "../cordial-runtime-core" }
 cordial-autostart = { path = "../cordial-autostart" }
+cordial-log = { path = "../cordial-log" }
 serde_json = "1"
+tracing = "0.1"
 
 [dev-dependencies]
 # Only so a test can check the managed layout against the code that writes it.

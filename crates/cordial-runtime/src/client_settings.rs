@@ -229,7 +229,7 @@ pub fn load_reporting(explicit: Option<&str>) -> (Option<String>, Source) {
     let start = std::time::Instant::now();
     let (body, source) = load_base(explicit);
     let elapsed = start.elapsed();
-    println!("  client settings: load_base took {}ms ({source})", elapsed.as_millis());
+    tracing::debug!(target: "flags", "client settings: load_base took {}ms ({source})", elapsed.as_millis());
     if let Some(dir) = history::dir() {
         history::record(&dir, body.as_deref(), &source);
     }
@@ -248,7 +248,7 @@ fn load_base(explicit: Option<&str>) -> (Option<String>, Source) {
             // call site but the default one -- throws the `Source` away.
             Err(e) => {
                 let why = format!("--client-settings {path}: {e}");
-                println!("  client settings: {why}");
+                tracing::warn!(target: "flags", "client settings: {why}");
                 (None, Source::Nothing(why))
             }
         };
@@ -443,7 +443,7 @@ fn apply_overrides(doc: String) -> String {
             merged
         }
         Err(why) => {
-            println!("  flags: {why}; ignoring overrides");
+            tracing::warn!(target: "flags", "{why}; ignoring overrides");
             doc
         }
     }
@@ -611,21 +611,19 @@ mod history {
     }
 
     /// Writes `bytes` under `dir` as `<millis>-<size>-<tag>.json`. Best-effort
-    /// and silent on failure beyond a printed line: a diagnostic that could
+    /// and silent on failure beyond a logged line: a diagnostic that could
     /// abort a launch would be worse than the blank screen it exists to
-    /// explain, and `println!` rather than a logger for the same reason the
-    /// rest of this launch path uses it -- `appData/logs/*.log` is the
-    /// engine's, this process's own stdout is Cordial's.
+    /// explain.
     fn save(dir: &Path, tag: &str, bytes: &[u8]) {
         if let Err(e) = std::fs::create_dir_all(dir) {
-            println!("  settings history: {}: {e}", dir.display());
+            tracing::warn!(target: "flags", "settings history: {}: {e}", dir.display());
             return;
         }
         let name = format!("{}-{}-{tag}.json", stamp_millis(), bytes.len());
         let path = dir.join(&name);
         match std::fs::write(&path, bytes) {
-            Ok(()) => println!("  settings history: wrote {name}"),
-            Err(e) => println!("  settings history: {}: {e}", path.display()),
+            Ok(()) => tracing::debug!(target: "flags", "settings history: wrote {name}"),
+            Err(e) => tracing::warn!(target: "flags", "settings history: {}: {e}", path.display()),
         }
     }
 
@@ -661,7 +659,7 @@ mod history {
         }
         match fetch() {
             Ok(decompressed) => save(dir, "engine-googleandroidapp", decompressed.as_bytes()),
-            Err(why) => println!("  settings history: engine copy: {why}"),
+            Err(why) => tracing::warn!(target: "flags", "settings history: engine copy: {why}"),
         }
     }
 

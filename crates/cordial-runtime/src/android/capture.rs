@@ -354,7 +354,7 @@ pub fn capture(
         &path,
     );
     if let Err(ref e) = r {
-        println!("[android] vulkan: capture failed: {e}");
+        tracing::warn!(target: "vulkan", "capture failed: {e}");
     }
     finish(r);
 }
@@ -449,7 +449,7 @@ pub fn capture_target(
     let Some(path) = path else { return };
     let r = copy_to_png(target, gdpa, gpdmp, physical_device, &path);
     if let Err(ref e) = r {
-        println!("[android] vulkan: capture failed: {e}");
+        tracing::warn!(target: "vulkan", "capture failed: {e}");
     }
     finish(r);
 }

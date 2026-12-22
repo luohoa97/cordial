@@ -254,8 +254,9 @@ pub fn migrate_legacy_layout() -> Option<PathBuf> {
             // The legacy directory was created with the old umask, so tighten it
             // on the way in rather than inheriting a world-readable cookie.
             restrict_to_owner(&target);
-            println!(
-                "  profiles: moved {} to {} (ADR-012)",
+            tracing::info!(
+                target: "profile",
+                "moved {} to {} (ADR-012)",
                 legacy.display(),
                 target.display()
             );
@@ -264,8 +265,9 @@ pub fn migrate_legacy_layout() -> Option<PathBuf> {
         // A cross-device rename is the one plausible failure. Leaving the old
         // directory in place and saying so beats a half-copied login.
         Err(e) => {
-            println!(
-                "  profiles: could not move {} to {} ({e}); the old location is untouched",
+            tracing::warn!(
+                target: "profile",
+                "could not move {} to {} ({e}); the old location is untouched",
                 legacy.display(),
                 target.display()
             );

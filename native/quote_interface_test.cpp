@@ -11,6 +11,8 @@
 // libjnivm's logger reports unresolved members to the Rust runtime; this binary
 // has no runtime, so a failed lookup here is simply visible as a null id.
 extern "C" void cordial_unimplemented_record(unsigned int, const char*) {}
+extern "C" void cordial_log(int, const char*, const char*) {}
+extern "C" bool cordial_log_enabled(int, const char*) { return false; }
 
 namespace {
 

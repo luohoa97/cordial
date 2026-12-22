@@ -83,7 +83,7 @@ pub fn on_launch(parent: &gtk::Window, config: Rc<RefCell<ShellConfig>>, runtime
                     let version = match found {
                         Ok(v) => v,
                         Err(why) => {
-                            println!("[update] {title}: the update check failed, keeping the installed copy: {why}");
+                            tracing::warn!(target: "update", "{title}: the update check failed, keeping the installed copy: {why}");
                             return;
                         }
                     };
@@ -92,11 +92,11 @@ pub fn on_launch(parent: &gtk::Window, config: Rc<RefCell<ShellConfig>>, runtime
                     match action(&config.borrow(), metered) {
                         Action::NoCheck => {}
                         Action::Install => {
-                            println!("[update] installing {title} {version} in the background");
+                            tracing::info!(target: "update", "installing {title} {version} in the background");
                             run_install(&title, install, None);
                         }
                         Action::Wait { dialog } => {
-                            println!("[update] {title} {version} is available; not installing until asked");
+                            tracing::info!(target: "update", "{title} {version} is available; not installing until asked");
                             if dialog {
                                 ask(&parent, &title, &label, &version, install);
                             }
@@ -144,9 +144,9 @@ fn run_install(title: &str, install: crate::runtime_versions::DownloadJob, repor
             match &outcome {
                 Ok(done) => {
                     set_pending(&title, None);
-                    println!("[update] {done}");
+                    tracing::info!(target: "update", "{done}");
                 }
-                Err(why) => println!("[update] {title} did not update, keeping the installed copy: {why}"),
+                Err(why) => tracing::warn!(target: "update", "{title} did not update, keeping the installed copy: {why}"),
             }
             if let Some(window) = report_to {
                 let (heading, body) = match outcome {

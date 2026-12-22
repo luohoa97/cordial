@@ -106,6 +106,24 @@ fn the_text_entry_target_is_not_a_key_and_text_inside_the_message_still_is() {
     }
 }
 
+/// The redactor reads `word: value` as a key and its value, so a target that
+/// looks like one costs every line of it the first word.
+#[test]
+fn no_log_target_is_read_as_a_key() {
+    let r = redactor();
+    for target in [
+        "accessibility", "assets", "audio", "battery", "bridge", "clipboard", "cookies", "cordial", "ctl", "deeplink",
+        "devctl", "disk", "display", "engine", "flags", "fonts", "game", "gamemode", "graphics", "health",
+        "identity", "input", "input::gamepad", "input::keys", "input::mouse", "input::text", "input::touch",
+        "input::wheel", "instr", "jni", "launch", "linker", "linking", "live", "local_storage", "looper", "media",
+        "native", "param_reads", "permissions", "plugins", "presence", "profile", "report", "roblox", "secrets",
+        "session", "settings", "startup", "stats", "update", "vulkan", "wayland", "webview", "window", "xr",
+    ] {
+        let line = format!("2026-12-21T13:37:52.580-05:00  INFO {target}: first word stays");
+        assert_eq!(r.redact_line(&line), line);
+    }
+}
+
 #[test]
 fn chat_channels_and_session_narration_are_replaced_whole() {
     let r = redactor();

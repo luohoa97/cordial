@@ -152,12 +152,12 @@ fn fetch_json(url: &str, what: &str) -> Option<serde_json::Value> {
         Ok(body) => match serde_json::from_str(&body) {
             Ok(value) => Some(value),
             Err(e) => {
-                println!("  presence: the {what} lookup returned something unreadable: {e}");
+                tracing::warn!(target: "presence", "the {what} lookup returned something unreadable: {e}");
                 None
             }
         },
         Err(e) => {
-            println!("  presence: could not look up the {what}: {e}");
+            tracing::warn!(target: "presence", "could not look up the {what}: {e}");
             None
         }
     }

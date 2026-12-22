@@ -136,7 +136,7 @@ impl Shared {
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let old = self.controller().replace(Controller { generation, writer, live });
         if let Some(old) = old {
-            say("controller superseded by a newer one");
+            tracing::info!(target: "ctl", "controller superseded by a newer one");
             let bye = Event::new(names::BYE, self.queue.take_number(), serde_json::json!({ "reason": "superseded" }));
             send_and_close(&old.writer, &bye);
         }
@@ -209,13 +209,6 @@ fn send_and_close(writer: &Arc<Mutex<UnixStream>>, event: &Event) {
     let _ = w.write_all(encode_line(&Frame::Event(event.clone())).as_bytes());
     let _ = w.flush();
     let _ = w.shutdown(std::net::Shutdown::Both);
-}
-
-/// A line on the client's own stdout that cannot panic. `println!` does when
-/// stdout has gone, and the whole point of a socket that outlives its launcher
-/// is a process that keeps going after the pipe it was started with closed.
-pub fn say(line: &str) {
-    let _ = writeln!(std::io::stdout().lock(), "  ctl: {line}");
 }
 
 // ---- the server -------------------------------------------------------------
@@ -385,7 +378,7 @@ fn pump(shared: &Shared) {
         if sent.is_err() {
             // Not reading, or gone. Ending this controller leaves the runtime
             // listening for the launcher to come back.
-            say("a controller stopped reading; dropping it");
+            tracing::warn!(target: "ctl", "a controller stopped reading; dropping it");
             let mut slot = shared.controller();
             if slot.as_ref().is_some_and(|c| c.generation == generation) {
                 if let Some(c) = slot.take() {
@@ -446,7 +439,7 @@ fn serve_connection(shared: &Shared, backend: &dyn Backend, stream: UnixStream) 
             Err(DecodeError::Limit(why)) => {
                 // Well-formed, out of range: dropped and counted, connection kept.
                 shared.rejected.fetch_add(1, Ordering::SeqCst);
-                say(&format!("dropped an over-limit frame: {why}"));
+                tracing::warn!(target: "ctl", "dropped an over-limit frame: {why}");
                 continue;
             }
             Err(_) => break,
@@ -579,13 +572,14 @@ impl Conn {
             caps: ours,
         };
         let reply = msg::reply_ok(id, &answer);
-        say(&format!(
+        tracing::info!(
+            target: "ctl",
             "controller attached (session {}, cordial {}, {}, caps {:?})",
             hello.session,
             hello.cordial,
             if hello.reattach { "reattach" } else { "first attach" },
             negotiated.caps.keys().collect::<Vec<_>>()
-        ));
+        );
         self.shaken = Some(Shaken { generation: 0, live: negotiated.caps.clone() });
         (reply, Some(negotiated.caps))
     }

@@ -1,9 +1,13 @@
 //! The one log subscriber, and the one filter, `CORDIAL_LOG` (ADR-075).
 //!
-//! `cordial-shell` and `cordial-run` both call [`init`] first thing. A line is
+//! Every Cordial program (the launcher, both runtimes, `cordial-session`) calls [`init`]
+//! first thing. A line is
 //! `2026-12-21T13:37:52.580-05:00  INFO audio: message` on stderr: the stamp
 //! `native/liblog.cpp` used to write and the launcher's session file writes,
 //! so [`already_stamped`] lets it through the launcher's pump untouched.
+
+// `localtime_r`, the one call here with no safe wrapper (ADR-036).
+#![allow(unsafe_code)]
 
 use tracing_subscriber::fmt::{format::Writer, time::FormatTime};
 use tracing_subscriber::filter::LevelFilter;

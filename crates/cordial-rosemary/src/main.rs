@@ -15,6 +15,7 @@ fn fail(code: i32, why: &str) -> ! {
 }
 
 fn main() {
+    cordial_log::init(false);
     let mut app: Option<PathBuf> = None;
     let mut prefix: Option<PathBuf> = None;
     let mut session: Option<PathBuf> = None;
@@ -85,11 +86,11 @@ fn main() {
     let gamemode = if cordial_rosemary::gamemode::enabled(std::env::var("CORDIAL_GAMEMODE").ok().as_deref()) {
         match cordial_rosemary::gamemode::register(child.id()) {
             Ok(route) => {
-                eprintln!("[gamemode] registered pid {} through {}", child.id(), route.label());
+                tracing::info!(target: "gamemode", "registered pid {} through {}", child.id(), route.label());
                 Some(route)
             }
             Err(why) => {
-                eprintln!("[gamemode] not registered: {why}");
+                tracing::info!(target: "gamemode", "not registered: {why}");
                 None
             }
         }
@@ -228,7 +229,7 @@ fn serve_devctl(path: &std::path::Path, pid: u32) {
             })
     };
     let Ok(listener) = bound else {
-        eprintln!("cordial-rosemary: could not bind {}", path.display());
+        tracing::warn!(target: "ctl", "could not bind {}", path.display());
         return;
     };
     let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));

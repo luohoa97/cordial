@@ -43,6 +43,7 @@
 //! and allocates nothing.
 
 #include "pipewire_backend.h"
+#include "cordial_log.h"
 
 #include <atomic>
 #include <cstdio>
@@ -149,8 +150,8 @@ void OssStream::writer() {
                 // fails for anything but a signal has lost the device, and
                 // retrying into it would spin. Reported once, then the stream
                 // stops -- a gap that says so beats one that busy-loops.
-                std::fprintf(stderr,
-                    "E/Cordial-OSS             write to %s failed: %s; the stream is stopping.\n",
+                cordial_logf(CORDIAL_LOG_ERROR, "audio",
+                    "write to %s failed: %s; the stream is stopping.",
                     device_path(), std::strerror(errno));
                 return;
             }
@@ -164,7 +165,7 @@ bool OssStream::open(uint32_t, bool, const char*, const char*, FillCallback cb, 
     const char* path = device_path();
     fd_ = ::open(path, O_WRONLY | O_CLOEXEC);
     if (fd_ < 0) {
-        std::fprintf(stderr, "W/Cordial-OSS             cannot open %s: %s\n", path,
+        cordial_logf(CORDIAL_LOG_WARN, "audio", "cannot open %s: %s", path,
                      std::strerror(errno));
         return false;
     }
@@ -175,21 +176,21 @@ bool OssStream::open(uint32_t, bool, const char*, const char*, FillCallback cb, 
     // wrong pitch rather than as an error.
     int fmt = AFMT_S16_NE;
     if (::ioctl(fd_, SNDCTL_DSP_SETFMT, &fmt) < 0 || fmt != AFMT_S16_NE) {
-        std::fprintf(stderr,
-            "W/Cordial-OSS             %s will not take 16-bit native-endian PCM.\n", path);
+        cordial_logf(CORDIAL_LOG_WARN, "audio",
+            "%s will not take 16-bit native-endian PCM.", path);
         close();
         return false;
     }
     int ch = static_cast<int>(kChannels);
     if (::ioctl(fd_, SNDCTL_DSP_CHANNELS, &ch) < 0) {
-        std::fprintf(stderr, "W/Cordial-OSS             %s refused %u channels.\n", path,
+        cordial_logf(CORDIAL_LOG_WARN, "audio", "%s refused %u channels.", path,
                      kChannels);
         close();
         return false;
     }
     int rate = static_cast<int>(kRate);
     if (::ioctl(fd_, SNDCTL_DSP_SPEED, &rate) < 0) {
-        std::fprintf(stderr, "W/Cordial-OSS             %s refused %u Hz.\n", path, kRate);
+        cordial_logf(CORDIAL_LOG_WARN, "audio", "%s refused %u Hz.", path, kRate);
         close();
         return false;
     }
@@ -208,7 +209,7 @@ bool OssStream::open(uint32_t, bool, const char*, const char*, FillCallback cb, 
     user_ = user;
     quit_.store(false, std::memory_order_relaxed);
 
-    std::fprintf(stderr, "I/Cordial-OSS             %s at %u Hz, %u channels, %u-frame periods\n",
+    cordial_logf(CORDIAL_LOG_INFO, "audio", "%s at %u Hz, %u channels, %u-frame periods",
                  path, rate_, channels_, period_);
     thread_ = std::thread([this] { writer(); });
     return true;

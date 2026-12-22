@@ -437,7 +437,7 @@ fn populate(view: &Rc<View>) {
 /// (`cordial_update::apk::HOST_ABI`), so every row this can show is one this
 /// machine can run.
 fn open_download_dialog(view: &Rc<View>, from: &adw::ActionRow) {
-    eprintln!("shell: Cordial (android) download dialog opened");
+    tracing::debug!(target: "update", "Cordial (android) download dialog opened");
     let rows = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
     rows.add_css_class("boxed-list");
     *view.download_rows.borrow_mut() = Some(rows.clone());
@@ -625,7 +625,7 @@ fn connect_use(
                         let changed = view.config.borrow_mut().game_runtime.take().is_some();
                         if changed {
                             if let Err(e) = crate::shell_config::save(&view.config_path, &view.config.borrow()) {
-                                eprintln!("shell: could not save the runtime choice: {e}");
+                                tracing::warn!(target: "settings", "could not save the runtime choice: {e}");
                             }
                         }
                     }
