@@ -28,7 +28,7 @@
 //!
 //! ## What Cordial actually takes out of an APK
 //!
-//! Exactly one entry: `lib/x86_64/libroblox.so`. It is written to a fixed path
+//! For the phone build, exactly one entry: [`LIBRARY_IN_APK`]. It is written to a fixed path
 //! Cordial chose, so nothing the archive says about *where* an entry goes is
 //! ever acted on — which is precisely why the path refusals below are still
 //! applied to the whole archive rather than to the one entry. They are how a

@@ -1,69 +1,31 @@
 //! Fetching the official Roblox Android build, at the user's request.
 //!
-//! [ADR-015](../../../docs/adr/ADR-015-fetching-the-roblox-build.md) is the
-//! decision this implements and it draws the line in one sentence: Cordial may
-//! **download** the official build from Roblox's own distribution to the user's
-//! own machine, and may never **ship** one — nothing committed, vendored,
-//! bundled in a release artefact, served to a third party, or modified on the
-//! way through. Nothing in this crate writes a Roblox byte anywhere but the
-//! user's cache, and nothing in it re-serves one.
+//! [ADR-015](../../../docs/adr/ADR-015-fetching-the-roblox-build.md) draws the line: Cordial may
+//! **download** the official build to the user's own machine and may never **ship** one (nothing
+//! committed, vendored, bundled in a release artefact, served to a third party, or modified on the
+//! way through). Nothing in this crate writes a Roblox byte anywhere but the user's own
+//! directories, and nothing re-serves one. A mirror is permitted only with signature
+//! verification ([ADR-025](../../../docs/adr/ADR-025-fetching-from-a-third-party-mirror.md)).
 //!
-//! The parts, and which of them the settings govern:
+//! [`version`] asks Roblox what the current build is, in the background after the window is up,
+//! because a slow network must delay the answer rather than the window. [`changelog`] fetches the
+//! release notes. [`engine`] reads the installed engine's version out of `libroblox.so` without a
+//! network at all.
 //!
-//! [`version`] asks Roblox what the current build is. It is one request and it
-//! runs in the background after the window is up — synchronously is the mistake,
-//! because then a slow or absent network delays the window rather than the
-//! answer. [`changelog`] fetches the release notes so the header-bar button has
-//! something to show. Neither is governed by anything: they are cheap.
-//! [`engine`] answers the other half of the same question without a network at
-//! all, by reading the installed engine's version out of `libroblox.so`.
+//! [`download`] is the expensive half and the only part [`settings`] governs, together with
+//! [`metered`]. [`apk`] applies ADR-014's extraction refusals to what arrived, [`install`] owns
+//! where the result goes and the order that keeps a working build working, and [`cache`] stamps
+//! the extracted engine with the APK it came from.
 //!
-//! [`download`] is the expensive half and the only part [`settings`] governs,
-//! together with [`metered`], which asks NetworkManager whether this connection
-//! is one somebody pays for by the megabyte. [`apk`] applies ADR-014's
-//! extraction refusals to what arrived, [`install`] owns the directory the
-//! result goes into and the order that keeps a working build working, and
-//! [`cache`] stamps the extracted engine with the APK it came from so a new
-//! build re-extracts and an unchanged one does not.
-//!
-//! ## What was measured, and when
-//!
-//! Every URL below was requested from this machine on 2026-08-02, and two of the
-//! answers are not what the design assumed. They are recorded in the module that
-//! owns each URL, and in `docs/design/updating-roblox.md`, because ADR-015
-//! accepts that this is a maintenance surface and the only thing that makes a
-//! maintenance surface maintainable is knowing what it looked like when it
-//! worked.
-//!
-//! The short version: Roblox serves a version for `WindowsPlayer`, `MacPlayer`
-//! and `WindowsStudio64`, and answers HTTP 500 for `AndroidApp`. There is no
-//! Roblox-hosted download for the Android build that this crate could find, so
-//! it ships no URL for one and says so rather than guessing at a shape.
-//!
-//! **Re-measured 2026-08-20**, with `cargo run -p cordial-update --example
-//! update_probe`, and every one of those answers still holds:
-//!
-//! ```text
-//! AndroidApp                                  500, same body
-//! WindowsPlayer                               200, 0.735.0.7351131
-//! setup.rbxcdn.com/DeployHistory.txt          200, 7230 lines, no android/apk
-//! setup.rbxcdn.com/android/DeployHistory.txt  403 AccessDenied
-//! newest release notes                        Release Notes for 734
-//! engine in this cache                        2.734.0.917
-//! ```
-//!
-//! The last two lines are the ones that changed what this crate can do. They are
-//! the same number, from two places that have never been compared before,
-//! because until [`engine`] existed the second one could not be read.
+//! Roblox serves a version for `WindowsPlayer`, `MacPlayer` and `WindowsStudio64`, answers HTTP
+//! 500 for `AndroidApp`, and hosts no Android download, so this crate ships no URL for one.
+//! `cargo run -p cordial-update --example update_probe` re-measures the endpoints.
 //!
 //! ## Failure names what it could not reach
 //!
-//! Every fallible entry point here returns a value that carries the URL, the
-//! bus name or the path it could not get an answer from. ADR-015 requires it in
-//! as many words, and AGENTS.md's rule about stubs is the general case: a
-//! fetcher that reports success on a distribution URL Roblox has moved is worse
-//! than one that reports failure, because the user then debugs a Roblox build
-//! that is quietly six months old.
+//! Every fallible entry point returns a value carrying the URL, bus name or path it could not get
+//! an answer from. ADR-015 requires it: a fetcher that reports success on a URL Roblox has moved
+//! leaves the user debugging a build that is quietly six months old.
 
 // The one `unsafe` this crate ever had was `libc::flock` in
 // `provider::exclusive`, and it is gone -- `rustix::fs::flock` does the same

@@ -1,40 +1,28 @@
 //! Stamping the extracted engine with the APK it came from.
 //!
-//! `~/.cache/cordial/lib/x86_64` holds `libroblox.so`, pulled out of whichever
-//! APK the user has. It is usually a symlink into the keyed store now
-//! ([`crate::store`], ADR-033), and the stamp travels with the entry. **Presence alone used to be the whole test**, which meant a
-//! new Roblox build left the *old* engine in place and Cordial ran it against
-//! the new APK's assets — a silent version mismatch, which is worse than the
-//! cold start the cache exists to avoid, because nothing about it presents as a
-//! caching problem.
+//! `~/.cache/cordial/lib/x86_64` holds `libroblox.so` (usually a symlink into the keyed store,
+//! [`crate::store`], ADR-033; the stamp travels with the entry). **Presence alone must never be the
+//! test**: a new Roblox build would leave the old engine running against the new APK's assets, a
+//! silent mismatch that does not look like a caching problem.
 //!
-//! `justfile`'s `client` recipe had exactly this bug and had it fixed; the shell
-//! did not, and ran the stale engine. This is the fix in code, and it writes
-//! **the same stamp string the recipe writes**, deliberately:
+//! The stamp is **the same string `justfile`'s `client` recipe writes**:
 //!
 //! ```text
 //! stamp="$cache/.from"
 //! want="$(stat -c '%s %Y %n' "$apk")"
 //! ```
 //!
-//! Size, mtime in seconds, path — separated by single spaces, no trailing
-//! newline. Not because either has to read the other's file, but because they
-//! share one cache directory, and two formats in one file means `just client`
-//! and the shell each see the other's stamp as a change and re-extract 115 MB in
-//! turn, for as long as somebody alternates between them. Where they can still
-//! disagree is the path: `stat`'s `%n` prints the path as it was given, so a
-//! relative `--apk base.apk` stamps differently from the shell's absolute path.
-//! The cost of that is one extra extraction, which is the safe direction.
+//! Size, mtime in seconds, path, single spaces, no trailing newline. The two share one cache
+//! directory, and differing formats would make each see the other's stamp as a change and
+//! re-extract 115 MB in turn. A relative `--apk` path stamps differently from the shell's absolute
+//! one, which costs one extra extraction, the safe direction.
 //!
-//! **The mtime is deliberately not read off the extracted file.** Zip preserves
-//! the timestamp stored in the archive, so an engine extracted this morning has
-//! an mtime somewhere in 1981 and comparing it to anything is meaningless.
+//! **The mtime is not read off the extracted file:** zip preserves the archive's stored timestamp,
+//! so a freshly extracted engine is dated somewhere in 1981.
 //!
-//! Size and mtime rather than a hash of the APK: hashing 115 MB on every launch
-//! to answer "has this changed" costs about half a second of a cold start to
-//! detect a case — same size, same mtime, different contents — that means
-//! somebody deliberately forged a timestamp. [`crate::download`] hashes what it
-//! fetched, which is where a hash actually protects something.
+//! Size and mtime rather than a hash of the APK: hashing 115 MB costs about half a second of every
+//! cold start to catch only a deliberately forged timestamp. [`crate::download`] hashes what it
+//! fetched, which is where a hash protects something.
 
 use std::path::Path;
 use std::time::UNIX_EPOCH;
@@ -51,22 +39,14 @@ pub const STAMP: &str = ".from";
 /// lies about itself in whichever direction the reader happens to look.
 pub const VERSION: &str = ".version";
 
-/// The signing certificate the APK was verified against, beside the engine it
-/// describes.
+/// The signing certificate the APK was verified against, beside the engine it describes.
 ///
-/// **Recorded once rather than checked on every launch, for the reason this
-/// module's own header gives about hashing.** Verifying an APK signature means
-/// digesting the whole archive, which is the same ~0.5 s cost per launch that
-/// `is_current` uses size and mtime to avoid. So the check happens where a
-/// build enters the store and its answer is written here, and a launch reads a
-/// fingerprint instead of re-doing the work.
+/// Verifying means digesting the whole archive, so it happens where a build enters the store and
+/// the answer is written here rather than rechecked on every launch.
 ///
-/// Absent means "nobody checked", which is different from "checked and
-/// refused" — the second never gets this far. Issue #51 is why it exists: a
-/// build that came from Settings, `CORDIAL_APK` or Sober's directory reached
-/// the launcher without anything asking whose signature was on it, and the
-/// store then held it beside builds that had been checked with nothing telling
-/// the two apart.
+/// Absent means "nobody checked", which is different from "checked and refused" (that never gets
+/// this far). Without it, a build from Settings, `CORDIAL_APK` or Sober's directory sat in the
+/// store indistinguishable from checked ones (issue #51).
 pub const SIGNER: &str = ".signer";
 
 /// What the cache should be stamped with for this APK, or `None` if the APK
@@ -133,22 +113,15 @@ pub fn record_version(cache_dir: &Path, version: &str) -> std::io::Result<()> {
     std::fs::write(cache_dir.join(VERSION), version.trim())
 }
 
-/// The signing certificate `apk` was verified against, if it was, as it is
-/// right now.
+/// The signing certificate `apk` was verified against, if it was, as it is right now.
 ///
-/// `None` means nobody checked this archive, not that a check failed: a build
-/// that fails verification is refused rather than recorded, so this file never
-/// holds the fingerprint of something that was turned away.
+/// `None` means nobody checked this archive, not that a check failed: a build that fails
+/// verification is refused rather than recorded.
 ///
-/// **The record names the archive it vouches for, by the same size, mtime and
-/// path [`is_current`] uses.** It used to hold the fingerprint alone, and so
-/// vouched for whatever file was at the configured path on the next launch --
-/// a replaced `CORDIAL_APK`, a different `roblox.apk`, or Sober's copy swapped
-/// underneath, each of which launched once without a check before the
-/// re-extraction that followed happened to leave the record behind. Issue #51
-/// was about exactly that archive reaching the engine unexamined. A record
-/// written before this, with no second line, vouches for nothing and costs one
-/// verification to replace.
+/// **The record names the archive it vouches for, by the same size, mtime and path [`is_current`]
+/// uses.** A bare fingerprint would vouch for whatever file is at that path next launch, such as a
+/// replaced `CORDIAL_APK` or Sober's copy swapped underneath (issue #51). A record with no second
+/// line vouches for nothing and costs one verification to replace.
 pub fn recorded_signer(cache_dir: &Path, apk: &Path) -> Option<String> {
     let text = std::fs::read_to_string(cache_dir.join(SIGNER)).ok()?;
     let mut lines = text.lines();

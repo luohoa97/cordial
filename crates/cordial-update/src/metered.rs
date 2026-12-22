@@ -1,59 +1,26 @@
 //! Whether this connection is one somebody pays for by the megabyte.
 //!
-//! `org.freedesktop.NetworkManager`'s `Metered` property, read from the system
-//! bus. Same mechanism as GameMode and the Secret Service, so no new dependency.
+//! `org.freedesktop.NetworkManager`'s `Metered` property, read from the system bus.
 //!
-//! **It has four values, not two.** NetworkManager's `NMMetered` is `UNKNOWN`,
-//! `YES`, `NO`, `GUESS_YES`, `GUESS_NO` — a guess being what it reports when
-//! nobody has told it and it has worked something out from the device type. A
-//! phone hotspot commonly reports *guess-yes*.
+//! **It has five values, not two:** `UNKNOWN`, `YES`, `NO`, `GUESS_YES`, `GUESS_NO`, a guess being
+//! what it works out from the device type. A phone hotspot commonly reports *guess-yes*.
 //!
-//! **Both guesses are treated as metered, and so is unknown, and so is any
-//! number this code does not recognise.** Reading a guess as "not metered" is
-//! how somebody's data allowance pays for a 115 MB download they never asked
-//! for, and there is no symmetrical harm on the other side: the cost of being
-//! wrong in this direction is that an update waits for the user to press a
-//! button. Only an explicit `NO` — somebody or something stating it — turns the
-//! background download on.
-//!
-//! ## What this machine reports, and why it matters more than it looks
-//!
-//! Measured on 2026-08-02, on an ordinary desktop on wired/wireless LAN, this
-//! answered `u 4` — `GUESS_NO` — and the paragraph here concluded that the
-//! ordinary desktop case is a *guess* rather than a `NO`, so the background
-//! download does not run there either.
-//!
-//! **Re-measured on 2026-08-05 on the same machine, it answers `u 2`:**
-//!
-//! ```text
-//! $ busctl --system get-property org.freedesktop.NetworkManager \
-//!     /org/freedesktop/NetworkManager org.freedesktop.NetworkManager Metered
-//! u 2
-//! ```
-//!
-//! Two is an explicit `NO`. So the earlier conclusion is not a property of
-//! ordinary desktops; it was a property of that connection on that day. Both
-//! readings are real and the value moves, which is the actual lesson: do not
-//! reason about what "the ordinary case" reports without asking the machine in
-//! front of you. The consequence is still written up in
-//! `docs/design/updating-roblox.md`, and it still applies whenever the answer
-//! is a guess.
+//! **Both guesses are treated as metered, and so is unknown, and so is any number this code does
+//! not recognise.** Only an explicit `NO` turns the background download on: the cost of being
+//! wrong in that direction is that an update waits for a button press. The same machine has
+//! reported both `GUESS_NO` and `NO` on different days, so do not reason about what "the ordinary
+//! case" reports without asking the machine in front of you.
 //!
 //! ## Inside a Flatpak
 //!
 //! There is no system bus unless the manifest grants
-//! `--system-talk-name=org.freedesktop.NetworkManager`, and without it [`query`]
-//! fails with `Could not connect` and [`current`] falls closed to
-//! [`Metered::Unknown`]. The grant is in the manifest for that reason.
+//! `--system-talk-name=org.freedesktop.NetworkManager`; without it [`query`] fails with `Could not
+//! connect` and [`current`] falls closed to [`Metered::Unknown`].
 //!
-//! **`org.freedesktop.portal.NetworkMonitor` is not the answer**, despite
-//! needing no grant at all and being the route `notify.send` and `url.open`
-//! take. It reports `metered` as a boolean, and the rule below is that only an
-//! explicit `No` counts — a boolean cannot carry the difference between `No`,
-//! `GuessNo` and `Unknown`. `INFERRED` that GLib folds all three to `false`:
-//! this machine reports an explicit `No` today, so the portal and
-//! NetworkManager agree here and the mapping could not be observed. If somebody
-//! can get a machine to report `GUESS_NO` and asks both, that settles it.
+//! `org.freedesktop.portal.NetworkMonitor` needs no grant but is not the answer: it reports
+//! `metered` as a boolean, which cannot carry the difference between `No`, `GuessNo` and
+//! `Unknown`. `INFERRED` that GLib folds all three to `false`
+//! ([ADR-015](../../../docs/adr/ADR-015-fetching-the-roblox-build.md)).
 
 use std::fmt;
 
