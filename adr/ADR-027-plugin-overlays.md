@@ -42,7 +42,7 @@ toplevel** — ADR-011 records that and the reasons it had to be. So a GTK widge
 placed above it is drawn above it, by the compositor, with no cooperation from
 the engine and nothing injected into its process.
 
-That is not a theory. `crates/cordial-shell/src/host_window.rs` already does it:
+That is not a theory. `crates/cordial-window/src/host_window.rs` already does it:
 `TextOverlay` puts a real `gtk::Text` over the engine's output whenever a Roblox
 TextBox takes focus, and the player sees the GTK widget's glyphs rather than the
 engine's. The overlay system exists and has exactly one user.
