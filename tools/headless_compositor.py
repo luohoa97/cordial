@@ -67,6 +67,9 @@ IPC = "ipc"                      # list windows and move/fullscreen them
 SCREENSHOT = "screenshot"        # photograph the composited output
 VIRTUAL_INPUT = "virtual_input"  # wlroots virtual keyboard/pointer globals
 OUTPUT_RESIZE = "output_resize"  # change the output mode while running
+# Refuse a client the focus. Not sway: its `no_focus` ignores the first window
+# in a workspace (sway(5)), and the client under test is the only one.
+NO_FOCUS = "no_focus"
 
 # Sway first, so installing KWin does not quietly change the compositor under a
 # harness whose recorded numbers were taken on sway.
@@ -98,7 +101,7 @@ BACKENDS = {
         "wlroots headless backend; the only backend here with virtual input"),
     "kwin": Backend(
         "kwin", "kwin_wayland",
-        frozenset({LAUNCH, IPC, SCREENSHOT}),
+        frozenset({LAUNCH, IPC, SCREENSHOT, NO_FOCUS}),
         "KWin virtual backend; window control through KWin scripting, screenshots "
         "through ScreenShot2; no virtual keyboard or pointer globals"),
 }
@@ -642,7 +645,7 @@ def start(width: int = 1280, height: int = 800, *, out_dir: str,
           extra_config: str = "") -> Session:
     """Start a nested compositor and return a session for it."""
     execution = execution or Execution.from_env()
-    required = tuple(required)
+    required = (*required, NO_FOCUS) if no_focus else tuple(required)
     try:
         backend_name = _choose_backend(execution, backend, required)
     except NoCompositor:
@@ -661,7 +664,7 @@ def start(width: int = 1280, height: int = 800, *, out_dir: str,
         marker=f"cordial-headless-{os.getpid()}-{time.monotonic_ns()}")
     try:
         if backend_name == "sway":
-            _start_sway(session, extra_config, no_focus)
+            _start_sway(session, extra_config)
         else:
             _start_kwin(session, no_focus)
         if state_path:
@@ -702,12 +705,11 @@ def _choose_backend(execution: Execution, explicit: str | None,
                        f"tried {names}. Set CORDIAL_HEADLESS_COMPOSITOR to choose one.")
 
 
-def sway_config(session: Session, extra_config: str, no_focus: bool) -> str:
+def sway_config(session: Session, extra_config: str) -> str:
     """The sway config for one session, as a string.
 
-    Pure so the two decisions that matter here -- the output size and whether
-    an app may take focus -- can be checked without a compositor. `xwayland
-    disable` is deliberate: an X11 client here would render into a display the
+    Pure so it can be checked without a compositor. `xwayland disable` is
+    deliberate: an X11 client here would render into a display the
     harness is not photographing.
     """
     stamp = os.path.join(session.runtime_dir, "sway-display")
@@ -718,10 +720,6 @@ def sway_config(session: Session, extra_config: str, no_focus: bool) -> str:
         "default_floating_border none",
         "focus_follows_mouse no",
     ]
-    if no_focus:
-        # sway ignores this for the first window in a workspace (sway(5)), so a
-        # client that is alone on the output takes the focus anyway.
-        lines.append(f'no_focus [app_id="{session.app_id}"]')
     if extra_config:
         lines.append(extra_config.rstrip())
     # `exec` here is sway's own command line, which runs through a shell, so
@@ -732,10 +730,10 @@ def sway_config(session: Session, extra_config: str, no_focus: bool) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _start_sway(session: Session, extra_config: str, no_focus: bool) -> None:
+def _start_sway(session: Session, extra_config: str) -> None:
     cfg = os.path.join(session.runtime_dir, f"{session.marker}.cfg")
     with open(cfg, "w") as fh:
-        fh.write(sway_config(session, extra_config, no_focus))
+        fh.write(sway_config(session, extra_config))
     stamp = os.path.join(session.runtime_dir, "sway-display")
     _launch(session, ["sway", "-c", cfg],
             {"WLR_BACKENDS": "headless", "WLR_LIBINPUT_NO_DEVICES": "1",
@@ -768,7 +766,7 @@ def _launch(session: Session, argv: Sequence[str], extra: dict, ready) -> None:
 
 
 def kwin_no_focus_rule(app_id: str) -> str:
-    """KWin's counterpart of sway's `no_focus`: a window rule, forced.
+    """A forced window rule that refuses the client the focus.
 
     Not `FocusStealingPreventionLevel=4` with another window holding the focus.
     That kept alacritty out and let every GTK and Qt client through on KWin
@@ -1085,10 +1083,10 @@ def main() -> int:
     p.add_argument("--out-dir", required=True, help="where logs go")
     p.add_argument("--backend", choices=BACKEND_ORDER)
     p.add_argument("--require", action="append", default=[],
-                   choices=(LAUNCH, IPC, SCREENSHOT, VIRTUAL_INPUT, OUTPUT_RESIZE),
+                   choices=(LAUNCH, IPC, SCREENSHOT, VIRTUAL_INPUT, OUTPUT_RESIZE, NO_FOCUS),
                    help="capability the harness needs (repeatable)")
     p.add_argument("--no-focus", action="store_true",
-                   help="refuse the client the focus (sway ignores this for a lone window)")
+                   help="refuse the client the focus (needs KWin)")
     p.add_argument("--app-id", default="Cordial")
     command("stop", _cmd_stop, "stop the session")
     command("env", _cmd_env, "print KEY=value lines for a client of the session")

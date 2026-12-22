@@ -557,8 +557,12 @@ impl Readback {
         let mut req = MemoryRequirements { size: 0, alignment: 0, memory_type_bits: 0, _pad: 0 };
         (rb.f.get_buffer_memory_requirements)(device, buffer, &mut req);
 
-        // SAFETY: the driver fills this out entirely; it is read-only afterwards.
-        let mut props: PhysicalDeviceMemoryProperties = unsafe { std::mem::zeroed() };
+        let mut props = PhysicalDeviceMemoryProperties {
+            memory_type_count: 0,
+            memory_types: [MemoryType { property_flags: 0, heap_index: 0 }; 32],
+            memory_heap_count: 0,
+            memory_heaps: [[0; 2]; 16],
+        };
         (gpdmp)(physical_device, &mut props);
         let wanted = MEMORY_HOST_VISIBLE | MEMORY_HOST_COHERENT;
         let type_index = (0..props.memory_type_count)

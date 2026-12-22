@@ -89,7 +89,7 @@ pub static BLOCK_EXPIRED: AtomicU64 = AtomicU64::new(0);
 /// second on one thread an atomic increment per field would be measuring the
 /// instrument rather than the engine.
 mod census {
-    use super::{c_int, AtomicU64, Ordering};
+    use super::{AtomicU64, Ordering};
 
     /// Enough for every thread the engine has been seen to poll from, with
     /// room to notice if a run ever exceeds it — `overflow` below counts the
@@ -162,10 +162,6 @@ mod census {
         c.store(c.load(Ordering::Relaxed).wrapping_add(1), Ordering::Relaxed);
     }
 
-    extern "C" {
-        fn gettid() -> c_int;
-    }
-
     thread_local! {
         /// `usize::MAX` until this thread has looked for a slot.
         static MINE: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
@@ -179,9 +175,7 @@ mod census {
             if cached != usize::MAX {
                 return cached;
             }
-            // SAFETY: `gettid` takes no arguments and returns the caller's
-            // kernel thread id.
-            let tid = unsafe { gettid() } as u64;
+            let tid = crate::ffi_util::gettid() as u64;
             for (i, s) in SLOTS_TABLE.iter().enumerate() {
                 if s.tid.compare_exchange(0, tid, Ordering::AcqRel, Ordering::Relaxed).is_ok() {
                     m.set(i);
@@ -516,13 +510,7 @@ impl Looper {
             return None;
         }
         // The owning thread, so a `loopers` reading joins onto a backtrace.
-        // SAFETY: `gettid` takes no arguments and cannot fail.
-        let tid = unsafe {
-            extern "C" {
-                fn gettid() -> c_int;
-            }
-            gettid()
-        } as i64;
+        let tid = i64::from(crate::ffi_util::gettid());
         let stats: &'static LooperStats = Box::leak(Box::new(LooperStats {
             tid,
             registered: AtomicUsize::new(0),

@@ -130,10 +130,6 @@ use std::ffi::{c_char, c_int, c_uint, c_void, CStr, CString};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
-extern "C" {
-    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
-}
-
 /// What fontconfig calls Roblox's UI font, and therefore what Pango wants.
 /// Confirmed with `fc-query` against the shipped file rather than assumed from
 /// the filename: the file is `BuilderSans-Regular.otf`, the family is
@@ -766,14 +762,10 @@ mod fc {
 fn fc_sym<T: Copy>(symbol: &str) -> Option<T> {
     debug_assert_eq!(std::mem::size_of::<T>(), std::mem::size_of::<*mut c_void>());
     let name = CString::new(symbol).ok()?;
-    // SAFETY: RTLD_DEFAULT is NULL on glibc and the name is NUL-terminated.
-    let sym = unsafe { dlsym(std::ptr::null_mut(), name.as_ptr()) };
-    if sym.is_null() {
-        return None;
-    }
+    let sym = crate::bionic::host_symbol(&name)?;
     // SAFETY: every `T` this is instantiated with is a function pointer type
     // declared to match fontconfig's public header, checked for size above.
-    Some(unsafe { std::mem::transmute_copy::<*mut c_void, T>(&sym) })
+    Some(unsafe { std::mem::transmute_copy::<usize, T>(&sym) })
 }
 
 /// Beside the extracted libraries, for the same reason they are there: it came

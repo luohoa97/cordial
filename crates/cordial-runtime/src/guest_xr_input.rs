@@ -280,8 +280,9 @@ fn path_string(instance: u64, path: u64) -> Option<String> {
     let mut n = 0u32;
     // SAFETY: the loader's xrPathToString, with a host buffer.
     let r = unsafe { std::mem::transmute::<usize, F>(f)(instance, path, buf.len() as u32, &mut n, buf.as_mut_ptr()) };
-    // SAFETY: the runtime wrote a NUL-terminated string on success.
-    (r == 0).then(|| unsafe { CStr::from_ptr(buf.as_ptr()) }.to_string_lossy().into_owned())
+    // Ends at the buffer if a runtime leaves out the NUL, rather than reading on.
+    let bytes: Vec<u8> = buf.iter().map(|&c| c as u8).take_while(|&b| b != 0).collect();
+    (r == 0).then(|| String::from_utf8_lossy(&bytes).into_owned())
 }
 
 fn name_path(instance: u64, path: u64) -> String {

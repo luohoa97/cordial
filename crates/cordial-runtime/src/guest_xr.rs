@@ -103,8 +103,6 @@ extern "C" {
     // the bionic linker's, which is what this module answers for.
     fn dlopen(filename: *const c_char, flags: i32) -> *mut c_void;
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
-    #[link_name = "gettid"]
-    fn libc_gettid() -> i32;
 }
 
 /// The host loader, opened once. `CORDIAL_NO_OPENXR=1` makes it absent, which
@@ -1394,8 +1392,7 @@ unsafe fn end_frame(info: u64) {
         }
     }
     if say_it {
-        // SAFETY: gettid has no preconditions.
-        let tid = unsafe { libc_gettid() };
+        let tid = crate::ffi_util::gettid();
         say(format!("xrEndFrame #{n} on thread {tid}: {count} layers [{}]", desc.join(" | ")));
     }
 }

@@ -35,18 +35,8 @@ fn log(args: std::fmt::Arguments<'_>) {
         // The thread id is not decoration. Roblox runs this work on twenty-odd
         // threads, and a single interleaved sequence invites reading two
         // unrelated calls as cause and effect.
-        eprintln!("[{n:>6}] tid={} {args}", current_tid());
+        eprintln!("[{n:>6}] tid={} {args}", crate::ffi_util::gettid());
     }
-}
-
-fn current_tid() -> c_int {
-    // SAFETY: takes no arguments and reads this thread's own id.
-    unsafe { libc_gettid() }
-}
-
-extern "C" {
-    #[link_name = "gettid"]
-    fn libc_gettid() -> c_int;
 }
 
 // `s` is `super::cstr`: two copies of the null-then-`CStr` conversion for
@@ -232,7 +222,7 @@ mod tests {
 
     #[test]
     fn a_thread_id_is_positive() {
-        assert!(current_tid() > 0);
+        assert!(crate::ffi_util::gettid() > 0);
     }
 
     #[test]

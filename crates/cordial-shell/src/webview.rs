@@ -233,25 +233,18 @@ fn hybrid_launch_enabled() -> bool {
 type BridgeSink = dyn Fn(&str) + Send + Sync;
 static BRIDGE_SINK: std::sync::OnceLock<std::sync::Arc<BridgeSink>> = std::sync::OnceLock::new();
 
-/// The dialog most recently presented by [`open`], so a close that did not
-/// originate from the user's own click on it -- the engine asking on
-/// `close-window`, or `cordial_runtime::webview` deciding a join has actually
-/// started -- has something to call `.close()` on. `None` once that dialog's
-/// own `closed` signal has fired, by whichever path.
-///
-/// GTK objects are `Rc`-refcounted, not atomically, so this may only be
-/// touched from the thread that calls [`open`] -- the GTK main thread, the
-/// same one `install_webview_presenter` already re-enters via
-/// `glib::MainContext::default().invoke` before doing anything else with a
-/// dialog. That single-thread invariant is the whole justification for the
-/// `unsafe impl` below, the same shape
-/// `cordial_runtime::android::wayland::HostWindowCell` already uses for the
-/// identical reason.
-struct CurrentDialogCell(std::cell::RefCell<Option<adw::Dialog>>);
-// SAFETY: see the doc comment above -- GTK-main-thread-only by construction.
-unsafe impl Send for CurrentDialogCell {}
-unsafe impl Sync for CurrentDialogCell {}
-static CURRENT_DIALOG: CurrentDialogCell = CurrentDialogCell(std::cell::RefCell::new(None));
+thread_local! {
+    /// The dialog most recently presented by [`open`], so a close that did not
+    /// originate from the user's own click on it -- the engine asking on
+    /// `close-window`, or `cordial_runtime::webview` deciding a join has actually
+    /// started -- has something to call `.close()` on. `None` once that dialog's
+    /// own `closed` signal has fired, by whichever path.
+    ///
+    /// Thread-local because GTK objects are `Rc`-refcounted, not atomically, and
+    /// so belong to the GTK main thread. [`open`] and [`close_current`] both run
+    /// there; a call from any other thread would find nothing open.
+    static CURRENT_DIALOG: std::cell::RefCell<Option<adw::Dialog>> = const { std::cell::RefCell::new(None) };
+}
 
 /// Close the currently-open web window, the same way a user dismissing it
 /// would, so everything already wired to `AdwDialog`'s own `closed` signal --
@@ -268,7 +261,7 @@ static CURRENT_DIALOG: CurrentDialogCell = CurrentDialogCell(std::cell::RefCell:
 /// seeing rather than folding into a single silent no-op, the discipline this
 /// whole module holds itself to for every other refusal.
 pub fn close_current() -> bool {
-    let dialog = CURRENT_DIALOG.0.borrow().clone();
+    let dialog = CURRENT_DIALOG.with_borrow(Option::clone);
     match dialog {
         Some(dialog) => {
             let accepted = dialog.close();
@@ -913,14 +906,15 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
     // second `open()` call that presented a newer dialog before this one
     // got around to closing must not have its entry erased by the older
     // dialog's own belated signal.
-    *CURRENT_DIALOG.0.borrow_mut() = Some(dialog.clone());
+    CURRENT_DIALOG.set(Some(dialog.clone()));
     let tracked = dialog.clone();
     dialog.connect_closed(move |_| {
         finish_window_report();
-        let mut slot = CURRENT_DIALOG.0.borrow_mut();
-        if slot.as_ref() == Some(&tracked) {
-            *slot = None;
-        }
+        CURRENT_DIALOG.with_borrow_mut(|slot| {
+            if slot.as_ref() == Some(&tracked) {
+                *slot = None;
+            }
+        });
     });
 
     Some(dialog)

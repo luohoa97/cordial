@@ -166,14 +166,10 @@ fn section(runtime: Rc<dyn Runtime>) -> adw::ExpanderRow {
     // **The one strong reference to the section, and it has to exist.** Every
     // handler holds a `Weak`, so with nothing holding the section it was
     // dropped as this function returned and every button on the row silently
-    // did nothing. Held as data on the row, and released when the row is
-    // destroyed, because the section holds the row back.
-    unsafe {
-        row.set_data("cordial-section", state);
-    }
-    row.connect_destroy(|row| unsafe {
-        let _ = row.steal_data::<Rc<Section>>("cordial-section");
-    });
+    // did nothing. Held by the row's own destroy handler, and released when it
+    // runs, because the section holds the row back.
+    let held = RefCell::new(Some(state));
+    row.connect_destroy(move |_| drop(held.take()));
     row
 }
 
