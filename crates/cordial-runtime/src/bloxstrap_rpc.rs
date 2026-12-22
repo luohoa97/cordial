@@ -47,9 +47,10 @@ const TEXT_FIELD_LIMIT: usize = 128;
 /// nothing about this field" from "make this field empty" from "put this field
 /// back to the launcher's own value", and collapsing any two of those loses a
 /// behaviour a game can depend on.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum Update<T> {
     /// Absent or null. The previous value stands.
+    #[default]
     Keep,
     /// The empty string, or an image's `clear`. Show nothing.
     Clear,
@@ -108,23 +109,15 @@ impl Slot<String> {
 }
 
 /// A field's settled value.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum Slot<T> {
     /// Cordial's own value stands. The starting state, and where `<reset>`
     /// returns a field to.
+    #[default]
     Default,
     /// The game asked for nothing to be shown here.
     Empty,
     Value(T),
-}
-
-// Written out rather than derived because `#[derive(Default)]` on a generic
-// would bound `T: Default`, and `Slot<Image>` has no business requiring an
-// `Image` that means nothing. The starting state does not depend on `T`.
-impl<T> Default for Slot<T> {
-    fn default() -> Self {
-        Slot::Default
-    }
 }
 
 impl<T> Slot<T> {
@@ -172,12 +165,6 @@ pub struct RichPresence {
     /// Fields the game sent longer than Discord accepts, clamped rather than
     /// refused. Named so a caller can say so once instead of every frame.
     pub clamped: Vec<&'static str>,
-}
-
-impl<T> Default for Update<T> {
-    fn default() -> Self {
-        Update::Keep
-    }
 }
 
 impl Presence {

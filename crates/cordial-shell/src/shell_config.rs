@@ -27,11 +27,12 @@ pub use cordial_shell::title_bar::TitleBar;
 /// relies on for the canvas background; it must never mean *write* that
 /// setting. Cordial has no business changing the desktop's theme to satisfy
 /// its own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum AppearanceScheme {
     Light,
     Dark,
+    #[default]
     System,
 }
 
@@ -66,12 +67,6 @@ impl AppearanceScheme {
             AppearanceScheme::System => system_scheme(cordial_shell::portal_colour_scheme()),
         };
         libadwaita::StyleManager::default().set_color_scheme(scheme);
-    }
-}
-
-impl Default for AppearanceScheme {
-    fn default() -> Self {
-        AppearanceScheme::System
     }
 }
 
@@ -120,7 +115,7 @@ fn system_scheme(portal: Option<u32>) -> libadwaita::ColorScheme {
 /// real transition whatever this is set to; answering a platform question
 /// honestly is not a setting. On [`ThrottleWhen::Off`] the engine still knows
 /// it is unfocused and Cordial simply carries on driving it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ThrottleWhen {
     /// Throttle only when the window is not visible — minimised, on another
@@ -134,6 +129,7 @@ pub enum ThrottleWhen {
     /// is the question actually being asked and Wayland answers it directly —
     /// `xdg_toplevel`'s `suspended` state, which reaches this process as
     /// `GdkToplevelState::SUSPENDED`.
+    #[default]
     Visible,
     /// Throttle whenever the window loses focus. The most saving, and wrong for
     /// anyone who watches Cordial while working in another window.
@@ -141,12 +137,6 @@ pub enum ThrottleWhen {
     /// Never throttle. Full rate in the background, which is what a recording
     /// or a long download inside the client wants.
     Off,
-}
-
-impl Default for ThrottleWhen {
-    fn default() -> Self {
-        ThrottleWhen::Visible
-    }
 }
 
 impl ThrottleWhen {
@@ -217,7 +207,7 @@ impl ThrottleWhen {
 /// accessibility tree, and reading it any other way is out of scope under
 /// ADR-001. The lock is Cordial's own, and Roblox takes it for exactly the
 /// three camera cases that want raw movement.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum PointerAcceleration {
     /// The desktop's setting moves the cursor, and camera movement is raw.
@@ -226,13 +216,8 @@ pub enum PointerAcceleration {
     /// 2026-09-30: players found accelerated camera movement better in
     /// shooters, and raw movement is still one choice away. A profile whose
     /// saved config already names "unlocked" keeps it.
+    #[default]
     Always,
-}
-
-impl Default for PointerAcceleration {
-    fn default() -> Self {
-        PointerAcceleration::Always
-    }
 }
 
 impl PointerAcceleration {
@@ -293,7 +278,7 @@ impl PointerAcceleration {
 /// unreachable for everybody, which is the kind of silent contradiction
 /// AGENTS.md asks to be argued in an ADR rather than introduced in a widget.
 /// Choosing Automatic still lands on FIFO when no plugin says otherwise.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum PresentMode {
     /// One image per refresh: no tearing, no wasted frames, and the latency of
@@ -301,17 +286,12 @@ pub enum PresentMode {
     Fifo,
     /// No queue, no tearing, where the driver advertises it. The default:
     /// responsive, and it costs power.
+    #[default]
     Mailbox,
     /// Uncapped, unsynchronised, tears. The lowest latency there is.
     Immediate,
     /// No opinion, so a plugin may have one. Falls back to FIFO.
     Automatic,
-}
-
-impl Default for PresentMode {
-    fn default() -> Self {
-        PresentMode::Mailbox
-    }
 }
 
 impl PresentMode {

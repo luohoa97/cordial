@@ -1082,11 +1082,9 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                     );
                 }
             }
-            if motion_look {
-                if game_activity_handle.is_some() {
-                    let (x, y) = (640.0 + 100.0 * (t as f32).sin(), 360.0 + 100.0 * (t as f32).cos());
-                    super::input::pass_mouse_move(x, y);
-                }
+            if motion_look && game_activity_handle.is_some() {
+                let (x, y) = (640.0 + 100.0 * (t as f32).sin(), 360.0 + 100.0 * (t as f32).cos());
+                super::input::pass_mouse_move(x, y);
             }
             if motion_ping {
                 // Fixed position -- see `ping-on`'s own comment. Deliberately

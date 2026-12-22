@@ -53,6 +53,7 @@ const HWCAP_PMULL: u64 = 1 << 4;
 const HWCAP_SHA1: u64 = 1 << 5;
 const HWCAP_SHA2: u64 = 1 << 6;
 const HWCAP_CRC32: u64 = 1 << 7;
+#[cfg(test)]
 const HWCAP_ATOMICS: u64 = 1 << 8;
 const HWCAP_FCMA: u64 = 1 << 14;
 const HWCAP_ASIMDDP: u64 = 1 << 20;

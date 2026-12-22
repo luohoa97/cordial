@@ -224,7 +224,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("plugin.json"), r#"{"id":"real","name":"Real","entry":"main.ts"}"#).unwrap();
         let text = dir.display().to_string();
-        let got = dev_entries(&[text.clone()], &BTreeSet::new());
+        let got = dev_entries(std::slice::from_ref(&text), &BTreeSet::new());
         assert!(matches!(&got[0].state, DevState::Loaded(p) if p.manifest.id == "real"));
         std::fs::remove_file(dir.join("plugin.json")).unwrap();
         std::fs::remove_dir(&dir).unwrap();

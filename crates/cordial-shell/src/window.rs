@@ -30,7 +30,7 @@ use crate::multi_instance_warning;
 use crate::root_warning;
 use crate::launch;
 use crate::profile_switcher;
-use crate::refresh_watch;
+use cordial_shell::refresh_watch;
 use crate::crash;
 use crate::settings;
 use crate::shell_config::ShellConfig;
@@ -1455,7 +1455,7 @@ fn start_attempt(
     let notice = (attempt.restarts > 0).then(|| {
         freeze_recovery::status_line(attempt.restarts + 1, freeze_recovery::MAX_RESTARTS + 1)
     });
-    let starting = starting_dialog_with(&window, &profile_name, url.is_some(), notice.as_deref());
+    let starting = starting_dialog_with(window, profile_name, url.is_some(), notice.as_deref());
 
     // **`SIGCHLD`, not a clock.** This was `timeout_add_local` at 500 ms for
     // the whole session -- two wakeups a second, forever, to ask a question

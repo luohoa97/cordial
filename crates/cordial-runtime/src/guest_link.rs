@@ -804,11 +804,9 @@ mod tests {
         let r = cordial_guest::guest_call(&rt, address(&t, "ovr_PopMessage").unwrap(), &[], &[]).unwrap();
         assert_eq!(r.x0, 0, "ovr_PopMessage on an empty queue is null");
 
-        for name in ["fork"] {
-            match cordial_guest::guest_call(&rt, address(&t, name).unwrap(), &[], &[]) {
-                Err(Fault::Unsupported { thunk, .. }) => assert_eq!(thunk, name),
-                other => panic!("{name} did not stop by name: {other:?}"),
-            }
+        match cordial_guest::guest_call(&rt, address(&t, "fork").unwrap(), &[], &[]) {
+            Err(Fault::Unsupported { thunk, .. }) => assert_eq!(thunk, "fork"),
+            other => panic!("fork did not stop by name: {other:?}"),
         }
     }
 

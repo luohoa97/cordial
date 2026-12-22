@@ -263,7 +263,7 @@ impl State {
         if t.superseded || t.link.as_ref().is_some_and(|l| l.superseded()) {
             return false;
         }
-        t.link.as_ref().map_or(true, |l| !l.alive())
+        t.link.as_ref().is_none_or(|l| !l.alive())
     }
 
     fn outstanding(&self) -> bool {

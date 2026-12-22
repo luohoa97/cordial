@@ -351,7 +351,9 @@ fn cond_init_on(c: &BionicCond, attr: *const c_void) -> c_int {
     }))
 }
 
-pub extern "C" fn cond_destroy(cond: *mut c_void) -> c_int {
+/// # Safety
+/// `cond` is null or the caller's live bionic `pthread_cond_t`.
+pub unsafe extern "C" fn cond_destroy(cond: *mut c_void) -> c_int {
     // SAFETY: as above.
     let Some(c) = (unsafe { overlay_ref::<BionicCond>(cond) }) else {
         return libc_einval();
@@ -362,7 +364,9 @@ pub extern "C" fn cond_destroy(cond: *mut c_void) -> c_int {
 
 macro_rules! cond_op {
     ($name:ident, $glibc:ident) => {
-        pub extern "C" fn $name(cond: *mut c_void) -> c_int {
+        /// # Safety
+        /// `cond` is null or the caller's live bionic `pthread_cond_t`.
+        pub unsafe extern "C" fn $name(cond: *mut c_void) -> c_int {
             // SAFETY: bionic's contract is a pointer to a 48-byte pthread_cond_t.
             let Some(c) = (unsafe { overlay_ref::<BionicCond>(cond) }) else {
                 return libc_einval();
@@ -475,7 +479,9 @@ fn cond_backing(c: &BionicCond) -> Option<*mut c_void> {
 
 // ------------------------------------------------------------------ semaphores
 
-pub extern "C" fn semaphore_init(sem: *mut c_void, pshared: c_int, value: u32) -> c_int {
+/// # Safety
+/// `sem` is null or the caller's live bionic `sem_t`.
+pub unsafe extern "C" fn semaphore_init(sem: *mut c_void, pshared: c_int, value: u32) -> c_int {
     // SAFETY: bionic's contract is a pointer to a 16-byte sem_t.
     let Some(s) = (unsafe { overlay_ref::<BionicSem>(sem) }) else {
         return libc_einval();
@@ -490,7 +496,9 @@ fn semaphore_init_on(s: &BionicSem, pshared: c_int, value: u32) -> c_int {
     }))
 }
 
-pub extern "C" fn semaphore_destroy(sem: *mut c_void) -> c_int {
+/// # Safety
+/// `sem` is null or the caller's live bionic `sem_t`.
+pub unsafe extern "C" fn semaphore_destroy(sem: *mut c_void) -> c_int {
     // SAFETY: as above.
     let Some(s) = (unsafe { overlay_ref::<BionicSem>(sem) }) else {
         return libc_einval();
@@ -501,7 +509,9 @@ pub extern "C" fn semaphore_destroy(sem: *mut c_void) -> c_int {
 
 macro_rules! sem_op {
     ($name:ident, $glibc:ident) => {
-        pub extern "C" fn $name(sem: *mut c_void) -> c_int {
+        /// # Safety
+        /// `sem` is null or the caller's live bionic `sem_t`.
+        pub unsafe extern "C" fn $name(sem: *mut c_void) -> c_int {
             // SAFETY: bionic's contract is a pointer to a 16-byte sem_t.
             let Some(s) = (unsafe { overlay_ref::<BionicSem>(sem) }) else {
                 return libc_einval();
@@ -1345,9 +1355,12 @@ mod tests {
         // storage is undefined behaviour even though only 12 are touched.
         let mut storage = [0u64; 6];
         let cond = storage.as_mut_ptr() as *mut c_void;
-        assert_eq!(cond_signal(cond), 0);
-        assert_eq!(cond_broadcast(cond), 0);
-        assert_eq!(cond_destroy(cond), 0);
+        // SAFETY: `cond` is six zeroed words, a valid static-initialised cond.
+        unsafe {
+            assert_eq!(cond_signal(cond), 0);
+            assert_eq!(cond_broadcast(cond), 0);
+            assert_eq!(cond_destroy(cond), 0);
+        }
     }
 
     /// The first use of a statically-initialised condition variable is a race
@@ -1535,12 +1548,15 @@ mod tests {
     fn semaphore_counts() {
         let mut storage = [0u64; 2];
         let sem = storage.as_mut_ptr() as *mut c_void;
-        assert_eq!(semaphore_init(sem, 0, 1), 0);
-        assert_eq!(semaphore_wait(sem), 0); // consumes the one permit
-        assert_ne!(semaphore_trywait(sem), 0); // none left
-        assert_eq!(semaphore_post(sem), 0);
-        assert_eq!(semaphore_trywait(sem), 0);
-        assert_eq!(semaphore_destroy(sem), 0);
+        // SAFETY: `sem` is a live 16-byte bionic `sem_t` on this stack.
+        unsafe {
+            assert_eq!(semaphore_init(sem, 0, 1), 0);
+            assert_eq!(semaphore_wait(sem), 0); // consumes the one permit
+            assert_ne!(semaphore_trywait(sem), 0); // none left
+            assert_eq!(semaphore_post(sem), 0);
+            assert_eq!(semaphore_trywait(sem), 0);
+            assert_eq!(semaphore_destroy(sem), 0);
+        }
     }
 
     // ------------------------------------------------- the safe inner functions
@@ -1669,15 +1685,15 @@ mod tests {
             assert_eq!(cond_init(null, std::ptr::null()), einval);
             assert_eq!(cond_wait(null, live), einval);
             assert_eq!(cond_timedwait(null, live, std::ptr::null()), einval);
+            assert_eq!(cond_destroy(null), einval);
+            assert_eq!(cond_signal(null), einval);
+            assert_eq!(cond_broadcast(null), einval);
+            assert_eq!(semaphore_init(null, 0, 0), einval);
+            assert_eq!(semaphore_destroy(null), einval);
+            assert_eq!(semaphore_post(null), einval);
+            assert_eq!(semaphore_wait(null), einval);
+            assert_eq!(semaphore_trywait(null), einval);
         }
-        assert_eq!(cond_destroy(null), einval);
-        assert_eq!(cond_signal(null), einval);
-        assert_eq!(cond_broadcast(null), einval);
-        assert_eq!(semaphore_init(null, 0, 0), einval);
-        assert_eq!(semaphore_destroy(null), einval);
-        assert_eq!(semaphore_post(null), einval);
-        assert_eq!(semaphore_wait(null), einval);
-        assert_eq!(semaphore_trywait(null), einval);
 
         // A good condition variable with no mutex to release is refused too,
         // and does so before it blocks.
@@ -1686,7 +1702,8 @@ mod tests {
             assert_eq!(cond_wait(live, null), einval);
             assert_eq!(cond_timedwait(live, null, std::ptr::null()), einval);
         }
-        assert_eq!(cond_destroy(live), 0);
+        // SAFETY: as above.
+        unsafe { assert_eq!(cond_destroy(live), 0) };
     }
 
     #[test]

@@ -193,7 +193,7 @@ fn pick(entries: &[Entry], choice: Choice<'_>, trusted: &[String]) -> Result<Bui
         }
     }
     let usable: Vec<Entry> =
-        entries.iter().filter(|e| e.signer.as_deref().map_or(true, |fp| trusts(fp))).cloned().collect();
+        entries.iter().filter(|e| e.signer.as_deref().is_none_or(&trusts)).cloned().collect();
     let skipped = entries.len() - usable.len();
     let entries = &usable[..];
     match store::resolve(choice, entries) {
