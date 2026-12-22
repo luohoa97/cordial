@@ -8,9 +8,8 @@
 # tag and proposes the bump. It does not push to the AUR: that needs a
 # maintainer's SSH key, and stays manual.
 #
-# INFERRED: written without being run. The checksum method for the cordial
-# recipe (sha256 of `git archive`) was checked against v0.35.3's recorded
-# value; the PR step needs "Allow GitHub Actions to create pull requests".
+# First worked on v0.36.2 (#312), after fixes in #267, #285 and #311. The PR
+# step needs "Allow GitHub Actions to create pull requests".
 name: AUR checksums
 
 on:
