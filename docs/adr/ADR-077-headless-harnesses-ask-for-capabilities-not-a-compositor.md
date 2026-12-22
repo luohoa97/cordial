@@ -29,14 +29,15 @@ naming the one that is missing. It never gets a weaker experiment.
 | `screenshot` | photograph the composited output | yes | yes |
 | `virtual_input` | hold a virtual keyboard and pointer open | yes | no |
 | `output_resize` | change the output mode while running | yes | no |
+| `no_focus` | refuse the client the focus | no | yes |
 
 | Harness | Asks for | Run under KWin |
 |---|---|---|
 | `frame-pacing-check.py` | `launch` | yes |
-| `startup-freeze-survey.sh` | `launch`, and `virtual_input` for `NUDGE=1` | yes, with `NOFOCUS=1` |
+| `startup-freeze-survey.sh` | `launch`, `virtual_input` for `NUDGE=1`, `no_focus` for `NOFOCUS=1` | yes, with `NOFOCUS=1` |
 | `text-entry-check.sh` | `screenshot` | up to the search box, see below |
 | `pointer-lock-e2e.py`, `touch-e2e.py` | `virtual_input` | cannot |
-| `text-input-e2e.py` | all five | cannot |
+| `text-input-e2e.py` | all but `no_focus` | cannot |
 
 `text-input-e2e.py --x11` and `hyprland-drag-e2e.py` still start their own: the
 nesting is what they test.
@@ -57,11 +58,10 @@ nesting is what they test.
   is. A signed-in profile started without one comes up signed out, writes that to
   a file, and the next ordinary launch moves the file into the keyring over the
   saved login.
-- **`--no-focus` is a rule on the client's app id, and only KWin's works on a lone
-  client.** KWin gets a forced `acceptfocus=false` window rule. sway gets
-  `no_focus`, which has no effect on the first window in a workspace (sway(5)), so
-  `NOFOCUS=1` rows taken on sway, before and after this change, measured a focused
-  client.
+- **`--no-focus` needs KWin**, which gets a forced `acceptfocus=false` window rule on
+  the client's app id. sway's `no_focus` has no effect on the first window in a
+  workspace (sway(5)), so `NOFOCUS=1` rows taken on sway measured a focused client,
+  and it is now refused there.
 - **`stop` kills by a marker in the argv of what this session started**, not by
   the pids in a state file, which may belong to something else by then.
 
@@ -92,7 +92,7 @@ sway 1.12, 2026-12-21, real engine, signed out, one run each:
   the harness it replaces. `touch-e2e.py` passes on both as well.
 - `pointer-lock-e2e.py` passes. `frame-pacing-check.py`: p50 16.8 ms, 60 fps.
   `startup-freeze-survey.sh`: `Landing`, `HEALTHY`.
-- `--no-focus` with one KWrite window: it took the focus with the rule on it, with
+- sway's `no_focus` with one KWrite window: it took the focus with the rule on it, with
   the rule on another name, and with no rule.
 
 **`INFERRED`:**
