@@ -801,7 +801,6 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
     // The periodic health line's own bookkeeping. See where it prints.
     let mut heartbeat_at = std::time::Instant::now();
     let mut heartbeat_presents: u64 = 0;
-    let mut stall_reported = false;
     let mut recovery_tried = false;
     let join_watch = JOIN_REQUESTED.load(Ordering::Relaxed);
     // Hovers owed to the engine after each game loads; see `NewGameSeed` for
@@ -857,12 +856,14 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
         super::clipboard::arm();
     }
 
+    let freeze_watch = super::freeze_watch::start(game_activity_handle.is_some());
     while deadline.is_none_or(|d| std::time::Instant::now() < d) {
         if let Some(why) = asked_to_stop() {
             tracing::info!(target: "looper", "ending the run: {why}");
             break;
         }
         iters += 1;
+        super::freeze_watch::pump_tick();
         if instr {
             let t = start.elapsed().as_secs_f64();
             while script.last().is_some_and(|(at, _)| t >= *at) {
@@ -983,6 +984,13 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                     // the process at t=10 whatever `--run` says, and with
                     // `CORDIAL_NO_CLOSE_EXIT=1` set it should not.
                     "close" => super::backend_close_window(),
+                    // `block:12` -- hold this thread, and only this one, for
+                    // twelve seconds, which is the freeze `freeze_watch` exists
+                    // to describe. SIGSTOP stops the watcher as well.
+                    _ if action.starts_with("block:") => {
+                        let secs = action["block:".len()..].parse().unwrap_or(0);
+                        std::thread::sleep(std::time::Duration::from_secs(secs));
+                    }
                     // `click:640x382` and `type:hello` — a click and a
                     // keystroke through Cordial's own input path, which is what
                     // makes the text-entry experiments runnable at all. Every
@@ -1145,25 +1153,9 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
             heartbeat_presents = now;
         }
 
-        // Catch the engine going quiet, and say everything about the moment it
-        // did -- once, unconditionally, whether or not anything is tracing.
-        //
-        // This exists because the freeze it watches for reproduces on one
-        // machine and roughly one launch in twenty on another. Twenty cold and
-        // warm runs here produced one, which is not enough to bisect against
-        // and not enough to test a fix with; the state at the moment it stops
-        // is what would settle it, and by the time anybody looks the run is
-        // usually over. So the client reports it itself.
-        //
-        // Deliberately not gated on `CORDIAL_INSTR`: the whole difficulty is
-        // that this happens when nobody was measuring. It is one line, at most
-        // once per run, and only when presents have genuinely stopped.
-        //
-        // "Stopped" means no present at all for five seconds *while the pump is
-        // still running*. It is not the idle throttle, which holds a steady
-        // 1.0/s and therefore keeps this counter moving -- distinguishing those
-        // two is the entire point, and reading 1.0/s as a freeze has already
-        // wasted a day here.
+        // The engine going quiet is reported by `freeze_watch`, from a thread
+        // that keeps running when this one does not. What is left here is the
+        // retry, which has to be made from this thread.
         {
             let now = super::glcount::QUEUE_PRESENT.load(Ordering::Relaxed);
             if now != stall_presents {
@@ -1235,19 +1227,6 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                          nothing to retry."
                     );
                 }
-            }
-            if now > 0
-                && !stall_reported
-                && stall_since.elapsed() >= std::time::Duration::from_secs(5)
-            {
-                stall_reported = true;
-                tracing::warn!(
-                    target: "looper",
-                    "the engine has presented nothing for {:.0}s after {now} frames; {}. The pump is still running, so this is not the idle throttle. Take a backtrace -- `just mcp` then cordial_backtrace, or `lldb -p {} -b -o 'thread backtrace all -c 16'`.",
-                    stall_since.elapsed().as_secs_f64(),
-                    super::backend_instr_geometry(),
-                    std::process::id(),
-                );
             }
         }
         // The join watchdog. A join Cordial started and the engine never
@@ -1418,6 +1397,7 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                 Some(v) => Some(v),
                 None => super::backend_visible(),
             };
+            super::freeze_watch::set_background(visible == Some(false) || observed == Some(false));
             policy = super::input::throttle_policy();
             if super::input::keepalive_wanted(policy, observed, visible) {
                 super::input::idle_keepalive();
@@ -1509,6 +1489,8 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
         // ran `gtk_init`, which is this one.
         super::clipboard::pump_pending();
     }
+
+    drop(freeze_watch);
 
     // Clean teardown, however the run ended — the timer expiring, the window
     // closing, or a terminating signal. The three converge here on purpose:
@@ -2053,6 +2035,11 @@ extern "C" fn looper_poll_once(
         census::bump(&s.ns_samples);
     }
     if n < 0 {
+        // Android answers an interrupted wait as a wake, not an error. It
+        // matters since `freeze_watch` signals this thread to read its stack.
+        if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+            return POLL_WAKE;
+        }
         return POLL_ERROR;
     }
     // Remember an empty zero-timeout poll so the next few can be answered

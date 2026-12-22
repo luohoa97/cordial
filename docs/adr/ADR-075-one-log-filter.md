@@ -54,7 +54,7 @@ These targets replace no variable. Their lines were untargeted prints:
 | `flags` | client settings and FastFlag delivery |
 | `linker`, `jni` | loading `libroblox.so`, symbol resolution, `JNI_OnLoad` |
 | `graphics`, `vulkan`, `xr`, `media` | the backend chosen, Vulkan, the VR mirror, refused media APIs |
-| `wayland`, `window`, `display`, `looper` | windowing, monitors and refresh rate, the main loop |
+| `wayland`, `window`, `display`, `looper` | windowing, monitors and refresh rate, the main loop and any stall of it or of drawing |
 | `input`, `fonts`, `accessibility` | input delivery, the text editor's faces, AT-SPI |
 | `health` | the `[cordial] health:` line every 30 seconds |
 | `webview`, `deeplink`, `linking`, `permissions`, `cookies`, `secrets`, `battery`, `plugins`, `profile`, `disk`, `gamemode` | the subsystem each names |
