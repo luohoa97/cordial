@@ -287,9 +287,8 @@ the input it guards.
 
 **The ticket question is unverified, not settled.** `libroblox.so` contains
 `AuthTicket`, `redeem`, `ticket=`, `/v1/authentication-ticket`,
-`/v1/authentication-ticket/redeem` and `WebLoginProtocolHandleAuthTicket`, so
-"the Android client has no such thing" above was asserted without a citation and
-is withdrawn. The strings prove the names exist and nothing about whether a
+`/v1/authentication-ticket/redeem` and `WebLoginProtocolHandleAuthTicket`, so it
+cannot be said that the Android client has no such thing. The strings prove the names exist and nothing about whether a
 desktop link's ticket would be redeemed (the endpoint also issues tickets, which
 mobile Quick Sign-in needs). Sober runs the same client and offers only a
 password, Quick Sign-in by device code and a browser-login window (their issues
