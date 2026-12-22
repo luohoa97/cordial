@@ -25,7 +25,6 @@ of them. `cordial-run --help` lists the translator's own beside the rest.
 | Variable | What it does |
 |---|---|
 | `CORDIAL_NO_VK_LIVE=1` | Forwards a second destroy of an image view or swapchain to the driver; NVIDIA faults on it during a rejoin. |
-| `CORDIAL_NO_XR_PIN=1` | Lets the OpenXR loader unload the runtime with its instance; the rejoin then calls into unmapped memory. |
 | `CORDIAL_XR_SWAPCHAIN_AS_ASKED=1` | Creates the eye swapchain in the engine's UNORM format instead of its sRGB twin (design §9.7). |
 | `CORDIAL_XR_HAPTIC_COALESCE=0` | Forwards every haptic call, including repeats of a vibration still playing. |
 | `CORDIAL_XR_HAPTIC_HOLD_MS=<n>` | Answers identical haptic repeats within `n` ms in the bridge; a diagnostic, off by default. |
@@ -44,6 +43,9 @@ of them. `cordial-run --help` lists the translator's own beside the rest.
 | `CORDIAL_GUEST_THREADS=0` | Every guest `pthread_create` fails with `EAGAIN`. |
 
 ## Logs
+
+With none of these set, `xrEndFrame #n` lines still give each eye's position,
+orientation and field of view, at frames 1, 2, 4 and so on up to 4096.
 
 | Variable | What it does |
 |---|---|
