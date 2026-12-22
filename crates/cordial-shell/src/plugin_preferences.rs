@@ -192,6 +192,27 @@ fn build_page(window: &adw::PreferencesDialog, plugin: &Plugin, profile_dir: Opt
     page
 }
 
+/// A switch whose position is written to disk as it is flipped. `save` answers
+/// false when the write failed, and the switch goes back to what the file still
+/// says. Putting it back notifies too, and saving that failed on the same full
+/// disk and flipped it again, for ever. Blocking the handler would not do: that
+/// notify arrives after the handler has returned. So what the file holds is
+/// remembered, and a switch resting there has nothing to save.
+pub fn on_switched(row: &adw::SwitchRow, save: impl Fn(&adw::SwitchRow, bool) -> bool + 'static) {
+    let saved = std::cell::Cell::new(row.is_active());
+    row.connect_active_notify(move |row| {
+        let on = row.is_active();
+        if on == saved.get() {
+            return;
+        }
+        if save(row, on) {
+            saved.set(on);
+        } else {
+            row.set_active(saved.get());
+        }
+    });
+}
+
 /// One declared field as one row.
 ///
 /// Every arm saves through [`preferences::Store::set`], which re-checks the
@@ -229,12 +250,7 @@ fn build_row(
         Field::Bool { .. } => {
             let row = adw::SwitchRow::builder().title(&field.title).active(value.as_bool().unwrap_or(false)).build();
             decorate(&row, field);
-            row.connect_active_notify(move |row| {
-                let on = row.is_active();
-                if !save(serde_json::Value::Bool(on)) {
-                    row.set_active(!on);
-                }
-            });
+            on_switched(&row, move |_, on| save(serde_json::Value::Bool(on)));
             row.upcast()
         }
         Field::Int { step, .. } => {
@@ -351,6 +367,45 @@ mod tests {
         });
         cordial_plugins::manifest::parse(&manifest.to_string(), Path::new("/plugins/fabricated"))
             .expect("the fabricated manifest should parse")
+    }
+
+    /// A save that fails puts the switch back and stops. It used to save the
+    /// reverted position too, fail again and flip it again without end, so the
+    /// count below makes the directory writable after ten flips: without that
+    /// the old code hangs here instead of failing.
+    #[test]
+    #[ignore = "needs a display; run alone with --ignored"]
+    fn a_switch_that_cannot_be_saved_goes_back_and_stops_there() {
+        use std::os::unix::fs::PermissionsExt;
+
+        adw::init().unwrap();
+        let fields = plugin_with(serde_json::to_value(fabricated()).unwrap()).manifest.preferences;
+        let dir = std::env::temp_dir().join(format!("cordial-prefs-readonly-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let chmod = |dir: &Path, mode| std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        chmod(&dir, 0o500);
+
+        let loud = fields.iter().find(|f| f.key == "loud").unwrap();
+        let store = preferences::Store::new(&dir);
+        let row = build_row(loud, &serde_json::json!(true), &store, "fabricated", &fields);
+        let row = row.downcast::<adw::SwitchRow>().unwrap();
+        let flips = std::rc::Rc::new(std::cell::Cell::new(0));
+        row.connect_active_notify({
+            let (flips, dir) = (flips.clone(), dir.clone());
+            move |_| {
+                flips.set(flips.get() + 1);
+                if flips.get() == 10 {
+                    chmod(&dir, 0o700);
+                }
+            }
+        });
+
+        row.set_active(false);
+        assert_eq!(flips.get(), 2, "the press and the revert, and nothing after them");
+        assert!(row.is_active(), "the switch must rest where the file says");
+
+        chmod(&dir, 0o700);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Build the real widgets for the fabricated schema, on a real display.
