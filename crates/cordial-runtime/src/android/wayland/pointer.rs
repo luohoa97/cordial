@@ -366,7 +366,7 @@ unsafe extern "C" fn pointer_button(
         return;
     }
     // Hyprland's release for a button held under a lock it is just activating: set
-    // aside until the `leave` that follows says whose it was. See
+    // aside until the `leave` or frame that follows says whose it was. See
     // [`DragHold`](super::drag_hold::DragHold).
     if state == 0 {
         let pending = !w.locked_pointer.lock().unwrap_or_else(|e| e.into_inner()).is_null() && !LOCK.active();
@@ -469,8 +469,8 @@ unsafe extern "C" fn watch_frame(_: *mut c_void, _: *mut c_void) {
     if released != 0 {
         if super::input::trace_mouse() {
             tracing::trace!(target: "input::mouse",
-                "pointer lock: a frame with no event in it while a camera button is \
-                 held for the lock ({released}); that is the physical release, ending the drag"
+                "pointer lock: a frame says the camera button came up ({released}); \
+                 ending the drag"
             );
         }
         w.release_buttons(released);

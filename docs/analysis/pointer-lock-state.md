@@ -124,10 +124,9 @@ all the writing. They are what would break if a second thread ever wrote.
   `log-platform.md` left open whether a real compositor does this. The total stays
   right and one report late. The engine's cursor uses `x`, so nothing visible is
   known to follow from it.
-- **A quick right click on Hyprland 0.56 is sometimes left held.** The real release
-  and the `leave` caused by the lock can arrive in one pump, and `DragHold` then
-  takes the release for one Hyprland invented. The camera stays held until the next
-  click. In `tools/hyprland-drag-e2e.py`, "a quick right click, five times" failed
-  in 2 of 13 runs before the state moved and 3 of 13 after. That GTK's dispatch and
-  `read_display` in the same pump supply the two halves is `INFERRED`. Hyprland 0.57
-  locks the canvas, sends no `leave`, and passed 6 of 6.
+- **A quick right click on Hyprland 0.56 was sometimes left held.** Fixed on
+  2026-12-22. The real release and the `leave` caused by the lock arrived in one
+  batch and `DragHold` took the release for one Hyprland invented. A real release
+  is closed by a `wl_pointer.frame` before the `leave` and an invented one is not;
+  see the last update in
+  [ADR-060](../adr/ADR-060-hyprland-takes-the-camera-button-when-the-lock-activates.md).
