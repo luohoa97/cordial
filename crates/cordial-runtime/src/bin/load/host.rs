@@ -39,6 +39,22 @@ impl Held {
     }
 }
 
+/// Hand a flag layer's `CordialDeviceProfile` to `native/init_params.cpp`, which
+/// reads only the environment.
+///
+/// `set_var` is sound only while this is the only thread, so this runs before
+/// [`prepare`], which starts the first one. After [`Held::take`], because
+/// reading the layers may move a legacy `flags.json` within the claimed profile.
+pub(crate) fn export_device_profile() {
+    use cordial_runtime::flags;
+    let env = std::env::var_os(flags::DEVICE_PROFILE_ENV);
+    let resolved = flags::resolve(flags::collect());
+    if let Some((profile, source)) = flags::device_profile_to_export(env.as_deref(), &resolved) {
+        std::env::set_var(flags::DEVICE_PROFILE_ENV, profile.label());
+        tracing::info!(target: "flags", "device profile {} from {}", profile.label(), source.describe());
+    }
+}
+
 /// Everything the host side has to have in place before the engine is loaded:
 /// the network gate, the APK's assets and overlays, and the run directory.
 pub(crate) fn prepare(opt: &mut Options) -> Result<(), ExitCode> {
