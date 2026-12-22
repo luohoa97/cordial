@@ -126,8 +126,8 @@ keyboard and a virtual pointer inside a nested compositor and *keep* them:
 `wlrctl` and `swaymsg seat - cursor` both create the device and exit in the same
 breath, and the compositor has not acted on it yet. It matters for more than
 reliability -- a headless seat with no device reports `capabilities: 0`, and
-Cordial reads seat capabilities once at `open()`, so under `cage` it never binds
-its own `wl_keyboard` at all and the guard that stops GDK and Cordial both
+Cordial binds its own `wl_keyboard` only once the seat has a keyboard, so under
+`cage`, whose seat never gains one, the guard that stops GDK and Cordial both
 inserting a character never runs. `tools/text-input-e2e.py` is the worked
 example; it asserts on `cordial_textbox` and fails rather than warns.
 

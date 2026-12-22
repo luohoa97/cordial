@@ -193,12 +193,11 @@ trap 'python3 "$ROOT/tools/headless_compositor.py" stop --state "$STATE" >/dev/n
 # `CORDIAL_POLL_COALESCE_US=0: command not found` -- which this script then
 # scores as a freeze, because a client that never started never presents. That
 # turned a whole control arm into noise before anyone read the log.
-# **The virtual pointer has to exist before the client connects.** Cordial reads
-# the seat's capabilities once, when it binds the seat, and a headless seat with
-# no input device reports `capabilities: 0` -- so a pointer created afterwards is
-# one Cordial will never look at, and the whole nudge arm becomes a silent no-op
-# that reads exactly like a null result. It was written the other way round
-# first and produced one.
+# **The virtual pointer has to exist before the client connects.** A headless
+# seat with no input device reports `capabilities: 0`, and older builds never
+# look at a pointer created afterwards -- so when surveying one, the whole nudge
+# arm becomes a silent no-op that reads exactly like a null result. It was
+# written the other way round first and produced one.
 NUDGING=
 if [ "${NUDGE:-0}" = "1" ]; then
   HOLDER="${CORDIAL_HOLDER_BIN:-/tmp/cordial-wl-holders}/wl-pointer-holder"
