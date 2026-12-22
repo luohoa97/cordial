@@ -10,7 +10,7 @@ workspace = true
 
 [[bin]]
 name = "cordial-run"
-path = "src/bin/load.rs"
+path = "src/bin/load/main.rs"
 
 # Off by default for the same reason `cordial-shell/webview` is: it needs
 # `webkitgtk6.0-devel`, which an immutable host does not have. `webview.rs`'s
