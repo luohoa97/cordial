@@ -193,6 +193,25 @@ fn newer_identical_join_invalidates_previous_account_lookup() {
     shell.window.close();
 }
 
+#[test]
+#[ignore = "requires a GTK display; run alone"]
+fn pressing_play_during_a_lookup_stops_the_banner_saying_it_is_checking() {
+    // Given a lookup still in flight.
+    let (shell, launches, _root) = fallback_shell();
+    let task = shell
+        .queue_with_lookup("roblox-player:1+launchmode:play+gameinfo:FAKE+placelauncherurl:x".into(), |_| {
+            Some("browser-account".into())
+        })
+        .unwrap();
+    // When the user starts the launch themselves, and it then fails.
+    shell.join.invalidate_lookup("last-used");
+    glib::MainContext::default().block_on(task).unwrap();
+    // Then the banner offers the waiting link again.
+    assert_eq!(launches.get(), 0);
+    assert_eq!(shell.join.banner.title(), banner_line(&shell.join.peek().unwrap()));
+    shell.window.close();
+}
+
 pub(super) fn fallback_shell() -> (Shell, Rc<Cell<u32>>, tempfile::TempDir) {
     adw::init().unwrap();
     let root = tempfile::tempdir().unwrap();

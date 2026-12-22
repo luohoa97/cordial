@@ -295,8 +295,8 @@ pub fn build(
 
     // The primary menu, rightmost. **Settings is in this menu, not a gear
     // button beside it**: the GNOME HIG makes Preferences a primary-menu item,
-    // and a first run does not need the header bar, since the chooser has its
-    // own Download button.
+    // and a first run does not need the header bar, since the first-run screen
+    // has its own Download button.
     let primary_menu = gtk::gio::Menu::new();
     // The bare trailing `::` is not a typo and not a bare action name: this
     // action takes a string, and everything after `::` is its target, so an
@@ -425,7 +425,7 @@ pub fn build(
         if !window_for_settings.is_maximized() && !window_for_settings.is_fullscreen() {
             let (w, h) = (window_for_settings.default_width(), window_for_settings.default_height());
             if w < settings::CONTENT_WIDTH || h < settings::CONTENT_HEIGHT {
-                window_for_settings.set_default_size(w.max(DEFAULT_WIDTH), h.max(DEFAULT_HEIGHT));
+                window_for_settings.set_default_size(w.max(SETTINGS_WIDTH), h.max(DEFAULT_HEIGHT));
             }
         }
         // An `AdwDialog` is presented against a parent *widget*, not shown as
@@ -485,10 +485,9 @@ pub fn build(
     // cannot be seen without a launch that fails, and a launch cannot be
     // started without pressing something. AGENTS.md rules out synthesising the
     // press, and under ADR-011's Wayland there is nothing to send it to. So
-    // this is the same call the chooser row makes -- `activate_roblox`, with
-    // the same window, toasts, config and pending join -- reachable by name.
-    // Not a second launch path: a seam that went somewhere else would prove
-    // nothing about the button.
+    // the press is this action, reachable by name: the Play button activates it
+    // too. Not a second launch path: a seam that went somewhere else would
+    // prove nothing about the button.
     let launch_action = gtk::gio::SimpleAction::new("launch", None);
     {
         let window = window.clone();
@@ -806,6 +805,10 @@ const SIZE_SAVE_DEBOUNCE: Duration = Duration::from_millis(400);
 /// first run the size is remembered per profile.
 const DEFAULT_WIDTH: i32 = 1024;
 const DEFAULT_HEIGHT: i32 = 800;
+
+/// What a narrower launcher grows to when Settings opens: the 640 it asks for,
+/// and room around it. Not the default width, which is for the page.
+const SETTINGS_WIDTH: i32 = 760;
 
 /// What size to open the window at, given what was saved for the profile it
 /// is about to run. Pure and separate from the GTK call that uses it, the same

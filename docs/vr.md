@@ -84,7 +84,7 @@ flatpak run --command=wivrn-server io.github.wivrn.wivrn --no-manage-active-runt
 
 ### Press Play in VR
 
-**Settings → VR → Play in VR**, at the top of the page. If it is greyed, the line under it says what is missing: no Quest build imported yet, no OpenXR runtime found, or WiVRn's server not running. The launcher itself only has Play and Join, which start the ordinary client. Why: [ADR-053](adr/ADR-053-vr-is-a-mode-of-the-android-runtime.md).
+**Settings → VR → Play in VR**, at the top of the page. If it is greyed, the line under it says what is missing: no Quest build imported yet, no OpenXR runtime found, or WiVRn's server not running. The launcher has no VR button of its own: its Play starts a VR session only with the runtime chosen as above. Why: [ADR-053](adr/ADR-053-vr-is-a-mode-of-the-android-runtime.md).
 
 <!-- /steps -->
 

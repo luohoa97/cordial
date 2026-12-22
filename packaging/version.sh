@@ -46,8 +46,9 @@
 #   CORDIAL_VERSION    the tag alone, e.g. 0.7.0
 #   CORDIAL_COMMITS    commits since that tag; 0 at an exact tag
 #   CORDIAL_SHORTHASH  the abbreviated commit, e.g. cbd53e5
-#   CORDIAL_GIT_SHA    the same, and empty at an exact tag: a release shows no
-#                      commit, and the launcher calls a build with one Nightly
+#   CORDIAL_GIT_SHA    the same, and empty at a clean exact tag: a release
+#                      shows no commit, and the launcher calls a build with one
+#                      Nightly. An edited tree adds -dirty, as build.rs does
 set -euo pipefail
 
 describe=$(git describe --tags --long --abbrev=7)
@@ -68,5 +69,10 @@ printf 'CORDIAL_DESCRIBE=%s\n' "${describe#v}"
 printf 'CORDIAL_VERSION=%s\n' "$version"
 printf 'CORDIAL_COMMITS=%s\n' "$commits"
 printf 'CORDIAL_SHORTHASH=%s\n' "$shorthash"
-[ "$commits" = 0 ] && sha= || sha=$shorthash
+sha=$shorthash
+if [ -n "$(git status --porcelain --untracked-files=no --ignore-submodules=dirty)" ]; then
+    sha=$sha-dirty
+elif [ "$commits" = 0 ]; then
+    sha=
+fi
 printf 'CORDIAL_GIT_SHA=%s\n' "$sha"

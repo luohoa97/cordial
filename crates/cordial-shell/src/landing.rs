@@ -102,9 +102,11 @@ impl Layout {
         let art_open = (art_closed + 290.0 * scale).max(side + bar_w + 36.0);
 
         let round = |r: Rect| (r.0.round(), r.1.round(), r.2.round(), r.3.round());
+        // Whole pixels throughout: text drawn between two of them left rows of
+        // itself behind on the background as it slid.
         Layout {
-            art: (mix(art_closed, art_open), 16.0 * scale, (1080.0 * scale).round(), (1080.0 * scale).round()),
-            text: (side, buttons - 33.0 - 120.0 * t),
+            art: round((mix(art_closed, art_open), 16.0 * scale, 1080.0 * scale, 1080.0 * scale)),
+            text: (side, (buttons - 33.0 - 120.0 * t).round()),
             field: round((mix(join_x, side), mix(buttons, bar_y), mix(join, bar_w), mix(BUTTON_HEIGHT, FIELD_HEIGHT))),
             go: round((
                 mix(side, side + bar_w - go_open - 8.0),
@@ -242,6 +244,16 @@ fn draw_art(cr: &cairo::Context, size: f64) -> Result<(), cairo::Error> {
     cr.paint()
 }
 
+fn logo_texture(pixels: i32) -> Result<gdk::Texture, Box<dyn std::error::Error>> {
+    let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, pixels, pixels)?;
+    draw_art(&cairo::Context::new(&surface)?, f64::from(pixels))?;
+    let stride = surface.stride() as usize;
+    let bytes = glib::Bytes::from(&*surface.data()?);
+    // Cairo's ARGB32 is a native-endian word, which this names on both x86-64
+    // and ARM64.
+    Ok(gdk::MemoryTexture::new(pixels, pixels, gdk::MemoryFormat::B8g8r8a8Premultiplied, &bytes, stride).upcast())
+}
+
 /// The page's own icons, on a 16 pixel grid.
 ///
 /// Not themed ones: Breeze and Adwaita draw the same names so differently that
@@ -300,7 +312,7 @@ fn glyph(which: Glyph) -> gtk::DrawingArea {
 }
 
 struct Parts {
-    art: gtk::DrawingArea,
+    art: adw::Bin,
     text: gtk::Box,
     title: gtk::Label,
     roblox: gtk::Label,
@@ -323,6 +335,8 @@ mod imp {
         pub(super) open: Cell<bool>,
         /// Kept only because a dropped monitor stops watching.
         pub(super) builds: RefCell<Option<gio::FileMonitor>>,
+        /// The logo, and how many pixels across it was drawn.
+        pub(super) logo: RefCell<Option<(i32, gdk::Texture)>>,
     }
 
     #[glib::object_subclass]
@@ -340,12 +354,48 @@ mod imp {
         }
     }
 
+    impl Page {
+        /// The logo at `size`, drawn again only when that or the scale changes.
+        ///
+        /// A texture and not a `GtkDrawingArea`, whose cairo drawing GSK repeats
+        /// on the CPU for every frame of the bar sliding.
+        fn logo(&self, size: f64) -> Option<gdk::Texture> {
+            let scale = self.obj().native().and_then(|n| n.surface()).map_or(1.0, |s| s.scale());
+            let pixels = (size * scale).ceil() as i32;
+            if let Some((_, texture)) = self.logo.borrow().as_ref().filter(|(drawn, _)| *drawn == pixels) {
+                return Some(texture.clone());
+            }
+            let texture = match super::logo_texture(pixels) {
+                Ok(texture) => texture,
+                Err(e) => {
+                    tracing::debug!(target: "window", "could not draw the logo: {e}");
+                    return None;
+                }
+            };
+            *self.logo.borrow_mut() = Some((pixels, texture.clone()));
+            Some(texture)
+        }
+    }
+
     impl WidgetImpl for Page {
+        fn snapshot(&self, snapshot: &gtk::Snapshot) {
+            if let Some(at) = self.parts.get().and_then(|p| p.art.compute_bounds(&*self.obj())) {
+                if let Some(logo) = self.logo(f64::from(at.width())) {
+                    snapshot.append_texture(&logo, &at);
+                }
+            }
+            self.parent_snapshot(snapshot);
+        }
+
         fn measure(&self, orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
             let text = self.parts.get().map_or(0, |p| p.text.measure(orientation, -1).0);
             // The sides and foot of the smallest layout, and the buttons.
             let (least, wanted) = match orientation {
-                gtk::Orientation::Horizontal => (text.max(272) + 48, 1024),
+                gtk::Orientation::Horizontal => {
+                    let wants = |w: &gtk::Button, least: i32| w.measure(orientation, -1).1.max(least);
+                    let buttons = self.parts.get().map_or(0, |p| wants(&p.go, 130) + 12 + wants(&p.join, 112));
+                    (text.max(buttons) + 48, 1024)
+                }
                 _ => (text + 33 + BUTTON_HEIGHT as i32 + 24 + 12, 754),
             };
             (least, wanted.max(least), -1, -1)
@@ -361,10 +411,14 @@ mod imp {
                 wants(p.go.upcast_ref()),
                 wants(p.join.upcast_ref()),
             );
+            // Mirrored here for right to left. GTK mirrors margins and labels
+            // but not an allocation of one's own, so Play covered the text.
+            let rtl = self.obj().direction() == gtk::TextDirection::Rtl;
             let put = |child: &gtk::Widget, (x, y, w, h): Rect| {
                 let (least_w, ..) = child.measure(gtk::Orientation::Horizontal, -1);
                 let w = (w as i32).max(least_w);
                 let (least_h, ..) = child.measure(gtk::Orientation::Vertical, w);
+                let x = if rtl { f64::from(width - w) - x } else { x };
                 let to = gsk::Transform::new().translate(&graphene::Point::new(x as f32, y as f32));
                 child.allocate(w, (h as i32).max(least_h), -1, Some(to));
             };
@@ -401,16 +455,13 @@ impl Page {
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
 
-        let art = gtk::DrawingArea::builder()
+        // Empty: it holds the logo's place and the window's colour, and the page
+        // draws the logo there itself.
+        let art = adw::Bin::builder()
             .can_target(false)
             .css_classes(["landing-art"])
             .accessible_role(gtk::AccessibleRole::Presentation)
             .build();
-        art.set_draw_func(|_, cr, width, _| {
-            if let Err(e) = draw_art(cr, f64::from(width)) {
-                tracing::debug!(target: "window", "could not draw the logo: {e}");
-            }
-        });
 
         let label = |text: &str, class: &str| {
             gtk::Label::builder()
@@ -469,6 +520,8 @@ impl Page {
             .css_classes(["landing-entry"])
             .build();
         entry.update_property(&[gtk::accessible::Property::Label("Link or place ID")]);
+        // The bar starts closed, and `set_open` only speaks up on a change.
+        entry.update_state(&[gtk::accessible::State::Hidden(true)]);
         let field = gtk::Overlay::builder()
             .child(&gtk::Box::new(gtk::Orientation::Horizontal, 0))
             .overflow(gtk::Overflow::Hidden)
@@ -719,7 +772,13 @@ impl Page {
                     | gdk::ModifierType::ALT_MASK
                     | gdk::ModifierType::SUPER_MASK
                     | gdk::ModifierType::META_MASK);
-            if held == gdk::ModifierType::CONTROL_MASK && matches!(key, gdk::Key::v | gdk::Key::V) {
+            // Matched the way GTK matches its own shortcuts, so Ctrl+V is still
+            // Ctrl+V on a Cyrillic or Greek layout.
+            let event = keys.current_event().and_then(|event| event.downcast::<gdk::KeyEvent>().ok());
+            let paste = event.is_some_and(|event| {
+                event.matches(gdk::Key::v, gdk::ModifierType::CONTROL_MASK) != gdk::KeyMatch::None
+            });
+            if paste {
                 page.expand("");
                 entry.emit_paste_clipboard();
                 return glib::Propagation::Stop;
@@ -748,18 +807,28 @@ fn describe_join(text: &str, pasted: &Pasted) -> (String, &'static str) {
 
 /// The third line: which Roblox Play starts, and when Cordial got it.
 fn roblox_line(config: &ShellConfig) -> String {
-    if crate::launch::effective_runtime(config.game_runtime.as_deref()) == Some("rosemary") {
-        return match cordial_update::rosemary::current_version(&cordial_update::rosemary::root()) {
-            Some(v) => format!("Rosemary {v}"),
-            None => "Rosemary".into(),
-        };
-    }
-    if crate::install::override_apk().is_some() {
-        return "Roblox from CORDIAL_APK".into();
+    // Decided in the order `window.rs` decides what to launch.
+    let vr = config.game_runtime.as_deref() == Some(crate::runtime_versions::ANDROID_VR_ID);
+    if !vr {
+        if crate::launch::effective_runtime(config.game_runtime.as_deref()) == Some("rosemary") {
+            return match cordial_update::rosemary::current_version(&cordial_update::rosemary::root()) {
+                Some(v) => format!("Rosemary {v}"),
+                None => "Rosemary".into(),
+            };
+        }
+        if crate::install::override_apk().is_some() {
+            return "Roblox from CORDIAL_APK".into();
+        }
     }
     let dir: Option<PathBuf> = profile::dir(&config.profile).ok();
-    let Some(entry) = crate::install::selected(dir.as_deref()) else {
-        return "Roblox is not downloaded yet".into();
+    let entry = if vr { cordial_update::quest::current() } else { crate::install::selected(dir.as_deref()) };
+    let Some(entry) = entry else {
+        // A pin to a build that is gone is not an empty store.
+        return match dir.as_deref().and_then(profile::pinned_version) {
+            _ if vr => "No Quest build imported yet".into(),
+            Some(pin) => format!("Roblox {pin} is not downloaded"),
+            None => "Roblox is not downloaded yet".into(),
+        };
     };
     // When Cordial filed it, not when Roblox built it: every entry in the
     // archive is dated 1981.

@@ -1758,7 +1758,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Everything the chooser row does, minus the click.
+    /// Everything Play does, minus the click.
     ///
     /// `#[ignore]` because it starts the real 115 MB engine and needs a Roblox
     /// build, neither of which belongs in `cargo test --workspace`. It exists

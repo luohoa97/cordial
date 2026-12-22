@@ -66,6 +66,9 @@ impl PendingJoin {
 
     pub(super) fn invalidate_lookup(&self, selected_profile: &str) {
         if let Some(url) = self.peek() {
+            // The lookup's answer is dropped from here on, so a banner still
+            // saying it is checking would say so for good after a failed launch.
+            self.banner.set_title(&banner_line(&url));
             *self.url.borrow_mut() = Some(Rc::new(url));
         }
         if self.profile_match.borrow().as_ref().is_some_and(|profile_match| profile_match.name() != selected_profile) {
