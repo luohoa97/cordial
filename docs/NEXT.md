@@ -1658,8 +1658,7 @@ smoke test passes. That failure shape is worse than the bug it fixes.
 
 **The web view's paths and TLS were fixed 2026-12-21** (ADR-032). Still open:
 Ubuntu 24.04's AppArmor restriction on user namespaces probably blocks it
-(`INFERRED`); a Fedora upgraded to 44 can lack the CA path; no image built by the
-changed script has been run; and Roblox's sign-in has not been tried.
+(`INFERRED`); a Fedora upgraded to 44 can lack the CA path; and Roblox's sign-in has not been tried.
 
 **NixOS is a separate thing and was misdiagnosed in public.** An AppImage fails
 there because there is no FHS -- no `/lib64/ld-linux-x86-64.so.2` for the
