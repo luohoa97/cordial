@@ -112,7 +112,8 @@ pub fn server(address: &str) {
     let address = address.to_owned();
     std::thread::spawn(move || {
         let (place, ping) = server_place::locate(&address);
-        tracing::info!(target: "game", "server place {}, ping {ping:?}", place.unwrap_or("not known"));
+        let shown = ping.map_or_else(|| "not known".to_owned(), |ping| format!("{} ms", ping.as_millis()));
+        tracing::info!(target: "game", "server place {}, ping {shown}", place.unwrap_or("not known"));
         if let Some(session) = now().session.as_mut().filter(|session| session.address == address) {
             session.game.server = place.map(str::to_owned);
             session.game.ping_ms = ping.map(|ping| ping.as_millis().max(1) as u32);
