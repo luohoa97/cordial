@@ -29,8 +29,9 @@ use crate::shell_config::ShellConfig;
 /// How long the bar takes to open. The CSS below repeats it for the corners.
 const MOTION_MS: u32 = 300;
 
-/// How long the typing has to pause before the search is asked.
-const PAUSE: Duration = Duration::from_millis(200);
+/// How long the typing has to pause before the search is asked. Roblox takes four
+/// searches a second and refuses the rest, and 200 ms was five.
+const PAUSE: Duration = Duration::from_millis(300);
 
 /// Points rather than pixels, so the desktop's text scaling reaches them. The
 /// name is the exception: it can be read at any setting, and at twice the size

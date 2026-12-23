@@ -11,8 +11,9 @@ documented, so it can change or stop without notice.
 
 ## Decision
 
-1. **Text that is not a link or a place ID is a search**, 200 ms after the last
-   key. A chosen row hands its place ID to `win.join`, the same action a pasted
+1. **Text that is not a link or a place ID is a search**, 300 ms after the last
+   key: Roblox answers four searches a second (`x-ratelimit-limit: 4, 4;w=1`,
+   2026-12-22). A chosen row hands its place ID to `win.join`, the same action a pasted
    link goes through, so there is still one launch path.
 2. **Links and place IDs never depend on it.** `deep_link::from_pasted` reads
    them first and makes no request. When the search does not answer, the page
