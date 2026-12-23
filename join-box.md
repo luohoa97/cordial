@@ -46,8 +46,9 @@ When the profile is signed in, the launcher shows its logo in 3D and your Roblox
 - Roblox only gives the character's 3D model to somebody signed in. So the launcher sends your saved login to one address, `thumbnails.roblox.com`, when it has no copy of your character yet or you changed it, at most once every ten minutes (up to four tries while Roblox prepares the model). The copy is kept in `~/.cache/cordial/character` and is deleted with the profile.
 - When it starts, the launcher also asks Roblox for the public picture of your character, without your account, to see whether it changed. A new look shows up the next time you start the launcher, another account as soon as you close the game you signed in with.
 - A profile that requires a VPN asks for nothing while its check does not pass, and the logo stays flat.
+- On [Frostbite](/launch-wrapper#frostbite) days the 3D logo has winter colours, and your character rides in a sleigh on it, also in 3D. The same login request is used for that.
 - The character stands still while a game runs and while the bar is open.
-- The logo stays flat without a graphics card that can draw it quickly, in a small window, in power saver mode, when your desktop's animations are off, in right-to-left languages and on [Frostbite](/launch-wrapper#frostbite) days. A graphics card that was too slow, or whose driver crashed the launcher twice in a row while the logo was first drawn, is tried again after a Cordial update.
+- The logo stays flat without a graphics card that can draw it quickly, in a small window, in power saver mode, when your desktop's animations are off and in right-to-left languages. A graphics card that was too slow, or whose driver crashed the launcher twice in a row while the logo was first drawn, is tried again after a Cordial update.
 
 Why: [ADR-084](/adr/ADR-084-the-logo-is-drawn-in-3d-with-the-players-character).
 

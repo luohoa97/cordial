@@ -26,41 +26,28 @@ The page (`crates/cordial-shell/src/landing.rs`) is the name, what is installed,
    and `--diagnostics` keep the full string that AGENTS.md asks reports to quote.
 4. **The date is when Cordial filed the build.** Entries in Roblox's archive are
    dated 1981, and nothing else on disk says when a build came out.
-5. **The name is on a blob of paint, and the paint goes round with the months.**
-   The month is the local one, read when the page is made:
+5. **The page is matte and wears Adwaita's own colours**, since 2026-12-23. The
+   name is plain text on the window, Play is a `suggested-action` button in the
+   system accent, and Join, the search field and the game cards use Adwaita's
+   named colours and corner sizes. Light, dark and every accent follow from that
+   with no colours of our own. The solid logo (ADR-084) is lit but reflects nothing.
 
-   | Months | Light | Dark |
-   |---|---|---|
-   | January, March, May, July, September, November | flat blob in the system accent | flat lump in the system accent |
-   | February, June, October | the same blob in teal | the same lump in sage |
-   | April, August, December | glossy dark green | glossy dark green |
+   In 0.37.0 the name was on a blob of paint that changed with the month: the
+   accent, teal or sage, and a glossy green in April, August and December. It
+   needed three rendered pictures and its own contrast rules, and next to
+   libadwaita's header bar and dialogs it looked like another application.
+   `CORDIAL_MONTH`, which only chose the paint, is gone with it.
 
-   The title was the system accent before. On the paint it is not any more: every
-   look brings its own lettering, Play and Join, because an accent chosen by
-   somebody else cannot be read on a green chosen by us. Every other month the
-   paint itself is the accent instead, moved only as far as its dark lettering
-   needs. Adwaita's `@accent_color` is readable too, and turns every accent into
-   a pastel. Seven of GNOME's nine accents barely move; purple and
-   red get lighter. A test holds all nine to 4.5:1 with the paint's shading
-   counted in. Orange, red and yellow sit close to the orange logo and are left
-   so: it is the colour somebody chose.
-   `CORDIAL_MONTH=1` to `CORDIAL_MONTH=12` shows any month.
-
-   The paint follows the text and not the other way round. It is pulled at most
-   a quarter further one way than the other, then grows both ways, and the logo
-   makes room for it. In a window too small for all of it, it runs off the edge.
-
-   The title is sized in pixels where everything else follows the desktop's text
-   size: 64 pixels can be read at any setting, and at twice that it did not fit.
-
-   The three pictures in `crates/cordial-shell/src/landing/` are our own, modelled
-   as height fields and rendered in Blender at twice their size. The two flat
-   ones are grey, so that one file serves every colour.
-6. **The logo, the page's icons and the header bar's two are drawn in code.** A
-   dot on the download icon is what says a newer Roblox build is waiting, where
-   two different themed icons said it before. A themed icon looks
-   different on Breeze and Adwaita, and the application icon looked up by name is
-   a page of "missing image" when Cordial runs from a build directory.
+   The logo makes room for the text. The title is sized in pixels where
+   everything else follows the desktop's text size: 64 pixels can be read at any
+   setting, and at twice that it did not fit.
+6. **The logo, the page's icons and the main menu's are drawn in code.** The
+   Roblox build button is the exception: it was drawn too, as a download arrow
+   with a dot, in 0.37.0, and went back to the desktop's package icon because
+   that was preferred. Its other themed icon says a newer build is waiting.
+   Elsewhere a themed icon looks different on Breeze and Adwaita, and the
+   application icon looked up by name is a page of "missing image" when Cordial
+   runs from a build directory.
 
 `chooser.rs` and its `EntrySource` trait are gone. It was the place where
 plugin-contributed entries would arrive (ADR-002) and nothing ever did; the
