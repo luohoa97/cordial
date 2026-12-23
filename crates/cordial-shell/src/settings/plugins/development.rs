@@ -246,7 +246,7 @@ fn confirm_remove_dev_folder(
     let group = group.clone();
     let row = row.clone();
     let dir = dir.to_string();
-    alert.connect_response(None, move |alert, response| {
+    alert.connect_response(None, move |_, response| {
         if response == "remove" {
             let mut next = config.borrow().unpacked_plugins.clone();
             // Already gone from the list (removed from a second window, or the
@@ -273,7 +273,6 @@ fn confirm_remove_dev_folder(
                 }
             }
         }
-        alert.close();
     });
     alert.present(Some(window));
 }
