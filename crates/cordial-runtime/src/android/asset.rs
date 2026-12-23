@@ -14,7 +14,7 @@
 //! own, without Cordial ever writing into the APK or anything extracted from it.
 
 use crate::ffi_util::{borrow_request, drop_handle, handle_mut, handle_ref, into_handle, store_out, write_response};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::{c_char, c_int, c_void};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -441,6 +441,9 @@ fn walk_root(root: &Path) -> Vec<(String, PathBuf)> {
     };
     let mut out = Vec::new();
     let mut stack = vec![root.clone()];
+    // Each directory once. A link back to a parent was otherwise walked for
+    // ever, with `out` growing all the while.
+    let mut seen = HashSet::from([root.clone()]);
     while let Some(dir) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
@@ -460,7 +463,9 @@ fn walk_root(root: &Path) -> Vec<(String, PathBuf)> {
                 continue;
             }
             if real.is_dir() {
-                stack.push(real);
+                if seen.insert(real.clone()) {
+                    stack.push(real);
+                }
                 continue;
             }
             let Ok(rel) = real.strip_prefix(&root) else {
@@ -1385,6 +1390,19 @@ mod overlay_tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_link_back_to_a_parent_does_not_walk_for_ever() {
+        let dir = scratch("link-loop");
+        write(&dir, "content/a.txt", b"a");
+        std::os::unix::fs::symlink("..", dir.join("content/back")).unwrap();
+        let (done, walked) = std::sync::mpsc::channel();
+        let root = dir.clone();
+        std::thread::spawn(move || done.send(walk_root(&root)));
+        let found = walked.recv_timeout(std::time::Duration::from_secs(2)).expect("the walk never ended");
+        let names: Vec<&str> = found.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["content/a.txt"]);
     }
 
     // ------------------------------------------------- extraction and the zip
