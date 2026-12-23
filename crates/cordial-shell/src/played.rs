@@ -130,6 +130,8 @@ mod imp {
         /// When it was last moved by hand.
         pub(super) moved: Cell<Option<Instant>>,
         pub(super) away: Cell<bool>,
+        /// Goes back and forth with every drawing.
+        drawn: Cell<bool>,
         /// By universe, so a finished session does not ask for them all again.
         pub(super) icons: RefCell<HashMap<u64, gdk::Texture>>,
         /// What Roblox last said about the games, by universe.
@@ -216,6 +218,13 @@ mod imp {
             }
             let (size, gap) = (6.0_f32, 8.0_f32);
             let (width, height) = (self.obj().width() as f32, self.obj().height() as f32);
+            // GTK 4.24 draws only what changed, and a turned card it draws a part of
+            // has the rest smeared: a new number of players did that to the names
+            // beside it. A colour nobody sees, another one each time, over all of
+            // them makes it draw them whole.
+            let shade = f32::from(u8::from(self.drawn.replace(!self.drawn.get())));
+            let whole = graphene::Rect::new(0.0, 0.0, width, height).inset_r(-24.0, -24.0);
+            snapshot.append_color(&gdk::RGBA::new(shade, shade, shade, 0.0), &whole);
             let left = (width - n as f32 * (size + gap) + gap) / 2.0;
             let front = self.obj().front();
             for i in 0..n {
