@@ -261,20 +261,40 @@ this `pacman.conf` stanza have not been run; the `SigLevel` line comes from
 
 ### Nix
 
-The flake builds a package for x86-64 Linux. From a checkout:
+The flake provides a package for x86-64 Linux and needs Nix 2.27 or newer. To run it without installing:
 
 ```bash
-nix build '.?submodules=1#cordial'
+nix run 'git+https://github.com/luohoa97/cordial'
 ```
 
-The submodules need `?submodules=1`; flakes do not fetch them otherwise. **It has
-never been launched into a game.** What has been run: the package builds, and
-`cordial --help` and `cordial --diagnostics` run from the output.
-`cordial --diagnostics` reports `Install unknown`, because nothing recognises a
-`/nix/store` path yet. The remote form,
-`nix run "github:luohoa97/cordial?submodules=1"`, is **INFERRED** from the local
-build and has not been tried. More in
-[CONTRIBUTING.md](../CONTRIBUTING.md#or-use-the-flake).
+Use `git+https`, not `github:`, which [cannot fetch submodules](https://github.com/NixOS/nix/issues/14982).
+
+To install it system-wide on NixOS, add the flake to your inputs and put the package in `environment.systemPackages`, for example:
+
+```nix
+{
+  inputs = {
+    nixpkgs.url = "https://channels.nixos.org/nixos-unstable/nixexprs.tar.zst";
+
+    cordial = {
+      url = "git+https://github.com/luohoa97/cordial";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
+
+  outputs = { nixpkgs, cordial, ... }: {
+    nixosConfigurations.myhost = nixpkgs.lib.nixosSystem {
+      modules = [
+        {
+          environment.systemPackages = [ cordial.packages.x86_64-linux.default ];
+        }
+      ];
+    };
+  };
+}
+```
+
+Games launch on both Cordial (android) and Cordial (rosemary) on NixOS. The Rosemary AppImage carries its own glibc, so it doesn't require `nix-ld`.
 
 ### From source
 

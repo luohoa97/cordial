@@ -111,8 +111,9 @@ rustPlatform.buildRustPackage.override { stdenv = clangStdenv; } (finalAttrs: {
   '';
 
   postInstall = ''
-    # Fails the build if the webview features did not take.
-    readelf -d "$out/bin/cordial-run" | grep -qi webkit
+    # Fails the build if the webview features did not take. Not `grep -q`,
+    # which can kill readelf mid-write and fail a good build under `pipefail`.
+    readelf -d "$out/bin/cordial-run" | grep -i webkit >/dev/null
 
     ln -s cordial-shell "$out/bin/cordial"
 

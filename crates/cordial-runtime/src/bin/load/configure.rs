@@ -149,6 +149,32 @@ pub(crate) fn create_directory_tree(dirs: &EngineDirs) {
     }
 }
 
+/// Delete the memory profiler files earlier launches left, 100 KB each.
+///
+/// `memProfStorage<pid>.json` is the last launch's, which the engine reports on and
+/// deletes. While its Lua app comes up twice it does that twice over, and the second
+/// pass truncates the file under the first one's mapping: a write before it is
+/// extended again is a `SIGBUS`, which is how a relaunch crashed. With none left it
+/// has nothing to map. What that costs is the engine's report on the last session's
+/// memory. `_memProfStorage<pid>.json` is from builds before 0.36.0, which had not
+/// told the engine its site; it never looks at those.
+///
+/// Call it with the profile claimed (ADR-012) and before the engine is loaded, or
+/// one of these is a live client's: the engine maps its own as soon as it runs, and
+/// looks for the others milliseconds later.
+pub(crate) fn remove_old_profiler_files(local_storage: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(local_storage) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let pid = name
+            .to_str()
+            .and_then(|n| n.strip_prefix('_').unwrap_or(n).strip_prefix("memProfStorage")?.strip_suffix(".json"));
+        if pid.is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// The engine's version from its own binary, empty when it cannot be read.
 pub(crate) fn read_engine_version(opt: &Options) -> String {
     let engine_ver = engine_version(&opt.lib_dir).unwrap_or_default();
@@ -487,4 +513,33 @@ pub(crate) fn fire_activity_lifecycle(lib: linker::Library) {
         }
     }
     tracing::debug!(target: "startup", "activity lifecycle: {fired}/9 fired");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_earlier_launches_profiler_files_are_deleted() {
+        let dir = std::env::temp_dir().join(format!("cordial-orphaned-profiler-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let kept = [
+            "_appStorage.json",
+            "_memProfStorage.json",
+            "_memProfStorage1x.json",
+            "appStorage.json",
+            "memProfStorage.json",
+        ];
+        for name in kept.iter().chain(&["_memProfStorage7.json", "memProfStorage7.json", "memProfStorage1234567.json"])
+        {
+            std::fs::write(dir.join(name), "x").unwrap();
+        }
+        remove_old_profiler_files(&dir);
+        let mut left: Vec<_> =
+            std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        assert_eq!(left, kept);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

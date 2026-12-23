@@ -484,6 +484,7 @@ pub fn spawn(build: &Build, claim: Claim, request: LaunchRequest<'_>) -> Result<
 
     apply_layers(&mut command, &config, profile_name);
     apply_detailed_log(&mut command);
+    cordial_shell::gtk_renderer::keep_from_game(&mut command);
     extras.apply_env(&mut command);
 
     // Piped rather than inherited, and echoed straight back out by `pump`, so
@@ -775,6 +776,7 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
     }
     // Last, so a user's `ROSEMARY_MENU=...` beats the defaults above.
     apply_detailed_log(&mut command);
+    cordial_shell::gtk_renderer::keep_from_game(&mut command);
     extras.apply_env(&mut command);
     claim.hand_to(&mut command);
     if !detached {
