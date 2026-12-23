@@ -21,12 +21,12 @@ Why: [ADR-082](adr/ADR-082-the-launcher-searches-games.md).
 
 The launcher shows a card for each of the last eight games you played on the selected profile. Click the front card to join that game again, or a card behind it to bring it to the front. With the keyboard, Tab to the card, then use the Left and Right arrows and Enter. The cards move on by themselves every twelve seconds, but not under the pointer or the keyboard focus, for 20 seconds after you moved them, or behind a running game. The cards are hidden while the bar is open and when the window is too small for them.
 
-Each card shows how long you have played the game, when you last did, and the ping and FPS of that session. Hold the pointer over it for the rest:
+Each card shows how long you have played the game, when you last did, and the ping and FPS of that session. Hold the pointer over it for the rest, such as where the server was (left out when Cordial cannot place it):
 
 | On the card | What it is |
 |---|---|
 | Played | Your time in every session together, and when you last played. |
-| Place and ms | Where the server was, left out when Cordial cannot place it, and the time to a Roblox machine near it. That is not exactly the ping the game shows. |
+| ms | The time to a Roblox machine near the server. That is not exactly the ping the game shows. |
 | Playing, on the picture | How many people are in the game now. |
 | Updated, on the picture | Roblox lists an update to the game since you last played. It can be a small one. |
 | FPS | The average over the whole session, without the loading, the time you touched nothing and the time the window was hidden. "1% lows" means 99 of 100 frames were at least that fast. |
