@@ -38,7 +38,9 @@ pub(crate) fn start(up: &Bringup) -> String {
     // machinery `nativeAppBridgeV2InitWithParams` has just built, and have to be
     // called before `StartLuaAppDM`, where Android asks for a pending link.
     if let Some(url) = &opt.join_url {
-        let outcome = cordial_runtime::deeplink::deliver(lib, url);
+        // Without GameActivity there is no `initEngine_` to start the app again.
+        let app_starts = if opt.app_bridge { 0 } else { cordial_runtime::deeplink::AGDK_APP_STARTS };
+        let outcome = cordial_runtime::deeplink::deliver(lib, url, app_starts);
         tracing::info!(target: "deeplink", "outcome: {outcome:?}");
     }
 

@@ -375,6 +375,55 @@ path shown above not to join. That case and a desktop `roblox-player:` link carr
 through this path are **INFERRED**; only `--place-id` on a signed-in profile was
 run.
 
+### 6.5 The app starts twice, and only the second one keeps a link
+
+A launch through GameActivity starts the Lua app twice: Cordial's
+`nativeAppBridgeStartLuaAppDM`, then the engine's own `initEngine_` →
+`startLuaApp_`, which tears the first app down. Each start loads place 0
+(`game loaded: place 0`). All 83 launch logs on one machine had both.
+
+Usually the first app is replaced before it signs in. On a slow start it reaches
+Home and reports `DID_LOG_IN` first, and until 2026-12-23 the held link was
+published to it. The failed launch, Roblox 2.749.0.1427:
+
+```text
+19.999 [roblox] game loaded: place 0
+20.263 [roblox] app ready: Home
+20.463 [deeplink] signed in; published Game.launch for the place (#151)
+22.144 [roblox] game loaded: place 0
+22.246 [roblox] app ready: Home
+```
+
+The other outcome is a hang: the client stops at two presents, and the engine's
+log ends with the first app's join being torn down:
+
+```text
+2.905 (messageBus callback): ... experience-launch request.
+3.152 setStage: (stage:UGCGame)
+3.276 initEngine_:
+3.282 Forcing finalize experience coordinator with state 1
+3.282 UgcExperienceController: stop: begin (blocking=true dataModel=0x7f87e7f00498)
+```
+
+In the 50 earlier logs that published a link, the 44 published after the second
+load all joined, and of the 6 published between the two, 4 did not. The other 2
+survived the restart, so publishing again would have joined twice.
+
+The link now goes out once, at the first `DID_LOG_IN` after the second load. An
+engine that starts its app once gets it 20 s after signing in, seen only with the
+late post switched off (`CORDIAL_LATE_POST_MS=off`).
+Leaving a game loads place 0 too, so that load is no sign that a link
+was lost. Signed-in launches with `--place-id 1818`, 12 pairs of them interleaved:
+
+| flag cache | first app signed in before it was replaced | before | after |
+|---|---|---|---|
+| none | yes | 0 of 4 joined (2 on Home, 2 hung) | 9 of 9 |
+| none | no | 21 of 21 | 16 of 16 |
+| valid | no | 11 of 11 | 6 of 6 |
+
+Under `--app-bridge` there is no `initEngine_`, and the first sign-in
+is enough.
+
 ## 7. Verified, inferred, and not established
 
 **Verified by running, this session:**
