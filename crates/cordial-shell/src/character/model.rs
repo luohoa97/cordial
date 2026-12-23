@@ -71,7 +71,7 @@ pub fn unpacked(bytes: Vec<u8>) -> Option<Vec<u8>> {
 /// `None` for anything that is not a character that can be drawn. Blocking.
 pub fn read(files: &Files) -> Option<Avatar> {
     // Made here, in a worker, and not by the renderer on the main thread.
-    super::look::logo();
+    super::logo::logo();
     let materials = materials(std::str::from_utf8(&files.mtl).ok()?)?;
     let mut parts = parts(std::str::from_utf8(&files.obj).ok()?, &materials)?;
 

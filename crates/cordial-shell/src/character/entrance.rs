@@ -6,7 +6,8 @@
 //! seam. Lengths are studs, angles degrees.
 
 use super::look::{FAR, FOOT, SEAT, STUD};
-use super::rig::{Air, Vec3};
+use super::math::Vec3;
+use super::rig::Air;
 
 /// Seconds the depth takes, and the part of them spent gaining speed, and again
 /// losing it.
@@ -32,21 +33,28 @@ const INTO: f64 = 0.36;
 #[derive(Debug, Clone, Copy)]
 pub struct State {
     /// How far the logo's sides have come out of the flat one, 0 to 1.
-    pub grown: f64,
+    pub extrusion: f64,
     /// Whether the character is there at all.
     pub body: bool,
     /// How strong the character's shadow is, and how wide its edge.
-    pub there: f64,
-    pub soft: f64,
+    pub shadow_strength: f64,
+    pub shadow_blur: f64,
     /// The way from the seat.
     pub drop: Vec3,
     pub air: Air,
 }
 
 pub fn state(t: f64) -> State {
-    let grown = even(t / GROW, RAMP);
+    let extrusion = even(t / GROW, RAMP);
     if t >= ENTRANCE {
-        return State { grown, body: true, there: 1.0, soft: 0.0, drop: [0.0; 3], air: Air::default() };
+        return State {
+            extrusion,
+            body: true,
+            shadow_strength: 1.0,
+            shadow_blur: 0.0,
+            drop: [0.0; 3],
+            air: Air::default(),
+        };
     }
     let high = fall(t);
     // 1 in the air, 0 on the ledge.
@@ -57,10 +65,10 @@ pub fn state(t: f64) -> State {
     let aside = (FOOT[0] - SEAT[0]) / FAR * ahead;
     let up = ((SEAT[1] - FOOT[1]) / FAR - high * STUD / FAR) * ahead;
     State {
-        grown,
+        extrusion,
         body: t >= START,
-        there: ease((t - START - 0.1) / (TOUCH - START - 0.1)),
-        soft: 0.9 * ease(high / 9.0),
+        shadow_strength: ease((t - START - 0.1) / (TOUCH - START - 0.1)),
+        shadow_blur: 0.9 * ease(high / 9.0),
         drop: [aside, high + up, ahead],
         air: Air {
             hang: [-0.03, 0.03].map(|d| down(-0.36 + d, d)),
@@ -116,7 +124,7 @@ mod tests {
 
     fn numbers(s: &State) -> Vec<f64> {
         let Air { hang, kick, arm, chest, head, level, give } = s.air;
-        let one = [s.grown, f64::from(u8::from(s.body)), s.there, s.soft];
+        let one = [s.extrusion, f64::from(u8::from(s.body)), s.shadow_strength, s.shadow_blur];
         [&one[..], &s.drop, &hang, &kick, &arm, &[chest, head, level, give]].concat()
     }
 
@@ -136,7 +144,7 @@ mod tests {
     #[test]
     fn it_starts_flat_and_alone_and_ends_in_the_loop() {
         let first = state(0.0);
-        assert!(first.grown == 0.0 && !first.body);
+        assert!(first.extrusion == 0.0 && !first.body);
         let (last, looping) = (numbers(&state(ENTRANCE - 1e-6)), numbers(&state(ENTRANCE)));
         assert!(last.iter().zip(&looping).all(|(a, b)| (a - b).abs() < 1e-6), "{last:?}");
     }

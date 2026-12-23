@@ -2,7 +2,7 @@
 //! map, then the picture with four samples a pixel.
 //!
 //! Every method wants the context the renderer was made in to be current. What
-//! the picture looks like is in `look.rs`.
+//! the picture looks like is in `look.rs`, `logo.rs` and `shaders/`.
 
 use std::ffi::{c_int, c_void};
 use std::ptr::null;
@@ -13,15 +13,26 @@ use libadwaita::prelude::*;
 use crate::branding::Brand;
 
 use super::gl::{self, Gl};
+use super::math::{self, Mat};
 use super::model::{Avatar, Corner, Part, Picture};
-use super::rig::{self, Mat, Rig};
-use super::{entrance, look};
+use super::rig::{self, Rig};
+use super::{entrance, logo, look};
 
 /// Samples a pixel. Every driver with OpenGL ES 3.0 has four.
 const SAMPLES: c_int = 4;
 
+// `Renderer::new` puts the `#version` line and `look::constants` in front.
+const VERTEX: &str = include_str!("shaders/vertex.glsl");
+const SHARED: &str = include_str!("shaders/shared.glsl");
+const LOGO: &str = include_str!("shaders/logo.glsl");
+const SKIN: &str = include_str!("shaders/skin.glsl");
+const BACKDROP_VERTEX: &str = include_str!("shaders/backdrop_vertex.glsl");
+const BACKDROP: &str = include_str!("shaders/backdrop.glsl");
+/// For the shadow map, which only wants the depth.
+const NOTHING: &str = "void main() {}";
+
 /// A part of the character.
-struct Thing {
+struct Mesh {
     part: usize,
     array: u32,
     corners: c_int,
@@ -36,10 +47,10 @@ struct Program {
     model: c_int,
     sun: c_int,
     own: c_int,
-    grown: c_int,
-    there: c_int,
-    soft: c_int,
-    rounded: c_int,
+    extrusion: c_int,
+    shadow_strength: c_int,
+    shadow_blur: c_int,
+    bevel_px: c_int,
     drift: c_int,
     low: c_int,
     high: c_int,
@@ -57,11 +68,11 @@ struct Canvas {
 /// What the programs are told of one frame.
 struct Frame {
     sun: Mat,
-    grown: f64,
-    there: f64,
-    soft: f64,
+    extrusion: f64,
+    shadow_strength: f64,
+    shadow_blur: f64,
     /// The front edge's radius in device pixels.
-    rounded: f64,
+    bevel_px: f64,
     drift: (f64, f64),
     low: [[f32; 4]; rig::CAPSULES],
     high: [[f32; 4]; rig::CAPSULES],
@@ -72,13 +83,13 @@ struct Frame {
 pub struct Renderer {
     gl: Gl,
     rig: Rig,
-    skin: Program,
-    stand: Program,
-    page: Program,
-    cast: Program,
-    things: Vec<Thing>,
+    skin_program: Program,
+    logo_program: Program,
+    backdrop_program: Program,
+    shadow_program: Program,
+    meshes: Vec<Mesh>,
     logo: (u32, c_int),
-    sheet: u32,
+    backdrop: u32,
     shadows: (u32, u32),
     canvas: Canvas,
     arrays: Vec<u32>,
@@ -123,10 +134,10 @@ impl Renderer {
             "#version 330 core\n"
         };
         let version = [version, &look::constants()].concat();
-        let skin = program(&gl, &version, look::VERTEX, &[look::SHARED, look::SKIN].concat())?;
-        let stand = program(&gl, &version, look::VERTEX, &[look::SHARED, look::STAND].concat())?;
-        let page = program(&gl, &version, look::BEHIND, look::PAGE)?;
-        let cast = program(&gl, &version, look::VERTEX, look::NOTHING)?;
+        let skin_program = program(&gl, &version, VERTEX, &[SHARED, SKIN].concat())?;
+        let logo_program = program(&gl, &version, VERTEX, &[SHARED, LOGO].concat())?;
+        let backdrop_program = program(&gl, &version, BACKDROP_VERTEX, BACKDROP)?;
+        let shadow_program = program(&gl, &version, VERTEX, NOTHING)?;
         let (mut arrays, mut buffers) = (Vec::new(), Vec::new());
         let mut upload = |corners: &[Corner], order: &[u16]| {
             let (array, made) = upload(&gl, corners, order);
@@ -134,41 +145,41 @@ impl Renderer {
             buffers.extend(made);
             array
         };
-        let solid = look::logo();
+        let solid = logo::logo();
         let logo = (upload(&solid.corners, &solid.order), solid.order.len() as c_int);
-        let sheet = upload(&look::sheet(), &[]);
+        let backdrop = upload(&look::backdrop(), &[]);
         let textures: Vec<u32> = avatar.pictures.iter().map(|p| picture(&gl, p)).collect();
-        let thing = |(part, p): (usize, &Part)| {
+        let mesh = |(part, p): (usize, &Part)| {
             let texture = *textures.get(p.picture?)?;
             let (array, corners) = (upload(&p.corners, &[]), p.corners.len() as c_int);
-            Some(Thing { part, array, corners, texture, own: avatar.rig.own(part) })
+            Some(Mesh { part, array, corners, texture, own: avatar.rig.own(part) })
         };
-        let things = avatar.parts.iter().enumerate().filter_map(thing).collect();
+        let meshes = avatar.parts.iter().enumerate().filter_map(mesh).collect();
         let shadows = shadow_map(&gl);
-        let [light, eye] = [rig::unit(look::LIGHT), look::eye()].map(|v| v.map(|c| c as f32));
+        let [light, eye] = [math::unit(look::LIGHT), look::eye()].map(|v| v.map(|c| c as f32));
         // SAFETY: the context is current, the programs are its own, and there are
         // three colours of three.
         unsafe {
-            for program in [&skin, &stand] {
+            for program in [&skin_program, &logo_program] {
                 gl.glUseProgram(program.id);
                 gl.glUniform3f(uniform(&gl, program.id, "light"), light[0], light[1], light[2]);
                 gl.glUniform3f(uniform(&gl, program.id, "eye"), eye[0], eye[1], eye[2]);
                 gl.glUniform1i(uniform(&gl, program.id, "skin"), 0);
                 gl.glUniform1i(uniform(&gl, program.id, "shade"), 1);
             }
-            gl.glUniform3fv(uniform(&gl, stand.id, "stops"), 3, look::stops(brand).as_ptr());
+            gl.glUniform3fv(uniform(&gl, logo_program.id, "stops"), 3, look::stops(brand).as_ptr());
         }
         let (rig, canvas) = (avatar.rig.clone(), Canvas::default());
         let made = Renderer {
             gl,
             rig,
-            skin,
-            stand,
-            page,
-            cast,
-            things,
+            skin_program,
+            logo_program,
+            backdrop_program,
+            shadow_program,
+            meshes,
             logo,
-            sheet,
+            backdrop,
             shadows,
             canvas,
             arrays,
@@ -179,14 +190,14 @@ impl Renderer {
         Ok(made)
     }
 
-    fn frame(&self, t: f64, rounded: f64) -> Frame {
+    fn frame(&self, t: f64, bevel_px: f64) -> Frame {
         let now = entrance::state(t);
         let mut frame = Frame {
             sun: look::sun(now.drop),
-            grown: now.grown,
-            there: 0.0,
-            soft: now.soft / (2.0 * look::REACH),
-            rounded,
+            extrusion: now.extrusion,
+            shadow_strength: 0.0,
+            shadow_blur: now.shadow_blur / (2.0 * look::REACH),
+            bevel_px,
             // The studio sways a little, or the coat would look painted on.
             drift: ((std::f64::consts::TAU * t.max(0.0) / rig::LENGTH).sin() * 2.5).to_radians().sin_cos(),
             // Far away and with no thickness.
@@ -196,10 +207,10 @@ impl Renderer {
         };
         if now.body {
             let seat = look::seat(now.drop);
-            frame.there = now.there;
-            frame.parts = self.rig.pose(t.max(0.0), &now.air).iter().map(|m| rig::mul(&seat, m)).collect();
+            frame.shadow_strength = now.shadow_strength;
+            frame.parts = self.rig.pose(t.max(0.0), &now.air).iter().map(|m| math::mul(&seat, m)).collect();
             for c in self.rig.capsules() {
-                let [[x, y, z], [a, b, d]] = c.ends.map(|p| rig::at(&frame.parts[c.part], p));
+                let [[x, y, z], [a, b, d]] = c.ends.map(|p| math::at(&frame.parts[c.part], p));
                 frame.low[c.slot] = [x, y, z, c.radius * look::SIZE].map(|v| v as f32);
                 frame.high[c.slot] = [a, b, d, 0.0].map(|v| v as f32);
             }
@@ -214,7 +225,7 @@ impl Renderer {
     /// height of the page that is shown, in the pixels of the 1024x754 page, and
     /// `size` the framebuffer's.
     pub fn draw(&mut self, t: f64, region: [f64; 4], size: (c_int, c_int)) -> Result<(), String> {
-        let frame = self.frame(t, look::ROUND * f64::from(size.0) / region[2]);
+        let frame = self.frame(t, logo::ROUND * f64::from(size.0) / region[2]);
         let view = look::view(region);
         let gl = &self.gl;
         let mut into = 0;
@@ -230,7 +241,7 @@ impl Renderer {
             gl.glBindFramebuffer(gl::FRAMEBUFFER, self.shadows.0);
             gl.glViewport(0, 0, look::SHADOWS, look::SHADOWS);
             gl.glClear(gl::DEPTH_BUFFER_BIT);
-            self.person(&self.cast, &frame.sun, &frame);
+            self.draw_character(&self.shadow_program, &frame.sun, &frame);
 
             gl.glActiveTexture(gl::TEXTURE1);
             gl.glBindTexture(gl::TEXTURE_2D, self.shadows.1);
@@ -238,18 +249,18 @@ impl Renderer {
             gl.glViewport(0, 0, size.0, size.1);
             gl.glClearColor(0.0, 0.0, 0.0, 0.0);
             gl.glClear(gl::COLOR_BUFFER_BIT | gl::DEPTH_BUFFER_BIT);
-            self.person(&self.skin, &view, &frame);
+            self.draw_character(&self.skin_program, &view, &frame);
 
-            self.begin(&self.stand, &view, &frame);
+            self.begin(&self.logo_program, &view, &frame);
             // Never 0, or what faces the viewer would have no normal.
-            let mut flat = rig::UNMOVED;
-            flat[2][2] = frame.grown.max(1e-3);
-            gl.glUniformMatrix4fv(self.stand.model, 1, 1, floats(&flat).as_ptr());
+            let mut flat = math::UNMOVED;
+            flat[2][2] = frame.extrusion.max(1e-3);
+            gl.glUniformMatrix4fv(self.logo_program.model, 1, 1, floats(&flat).as_ptr());
             gl.glBindVertexArray(self.logo.0);
             gl.glDrawElements(gl::TRIANGLES, self.logo.1, gl::UNSIGNED_SHORT, null());
 
-            self.begin(&self.page, &view, &frame);
-            gl.glBindVertexArray(self.sheet);
+            self.begin(&self.backdrop_program, &view, &frame);
+            gl.glBindVertexArray(self.backdrop);
             gl.glDrawArrays(gl::TRIANGLE_STRIP, 0, 4);
             gl.glBindVertexArray(0);
 
@@ -272,10 +283,10 @@ impl Renderer {
             gl.glUseProgram(program.id);
             gl.glUniformMatrix4fv(program.view, 1, 1, floats(view).as_ptr());
             gl.glUniformMatrix4fv(program.sun, 1, 1, floats(&frame.sun).as_ptr());
-            gl.glUniform1f(program.grown, frame.grown as f32);
-            gl.glUniform1f(program.there, frame.there as f32);
-            gl.glUniform1f(program.soft, frame.soft as f32);
-            gl.glUniform1f(program.rounded, frame.rounded as f32);
+            gl.glUniform1f(program.extrusion, frame.extrusion as f32);
+            gl.glUniform1f(program.shadow_strength, frame.shadow_strength as f32);
+            gl.glUniform1f(program.shadow_blur, frame.shadow_blur as f32);
+            gl.glUniform1f(program.bevel_px, frame.bevel_px as f32);
             gl.glUniform2f(program.drift, frame.drift.1 as f32, frame.drift.0 as f32);
             gl.glUniform4fv(program.low, count, frame.low.as_ptr().cast());
             gl.glUniform4fv(program.high, count, frame.high.as_ptr().cast());
@@ -284,20 +295,20 @@ impl Renderer {
 
     /// # Safety
     /// The context has to be current, with the framebuffer to draw into bound.
-    unsafe fn person(&self, program: &Program, view: &Mat, frame: &Frame) {
+    unsafe fn draw_character(&self, program: &Program, view: &Mat, frame: &Frame) {
         let gl = &self.gl;
         // SAFETY: as in `begin`, and the arrays hold as many corners as were
         // uploaded.
         unsafe {
             self.begin(program, view, frame);
             gl.glActiveTexture(gl::TEXTURE0);
-            for thing in &self.things {
-                let Some(at) = frame.parts.get(thing.part) else { continue };
+            for mesh in &self.meshes {
+                let Some(at) = frame.parts.get(mesh.part) else { continue };
                 gl.glUniformMatrix4fv(program.model, 1, 1, floats(at).as_ptr());
-                gl.glUniform1i(program.own, thing.own);
-                gl.glBindTexture(gl::TEXTURE_2D, thing.texture);
-                gl.glBindVertexArray(thing.array);
-                gl.glDrawArrays(gl::TRIANGLES, 0, thing.corners);
+                gl.glUniform1i(program.own, mesh.own);
+                gl.glBindTexture(gl::TEXTURE_2D, mesh.texture);
+                gl.glBindVertexArray(mesh.array);
+                gl.glDrawArrays(gl::TRIANGLES, 0, mesh.corners);
             }
         }
     }
@@ -328,7 +339,7 @@ impl Renderer {
             gl.glDeleteBuffers(self.buffers.len() as c_int, self.buffers.as_ptr());
             gl.glDeleteTextures(textures.len() as c_int, textures.as_ptr());
             gl.glDeleteFramebuffers(1, &self.shadows.0);
-            for program in [&self.skin, &self.stand, &self.page, &self.cast] {
+            for program in [&self.skin_program, &self.logo_program, &self.backdrop_program, &self.shadow_program] {
                 gl.glDeleteProgram(program.id);
             }
         }
@@ -372,10 +383,10 @@ fn program(gl: &Gl, version: &str, vertex: &str, fragment: &str) -> Result<Progr
             model: at("model"),
             sun: at("sun"),
             own: at("own"),
-            grown: at("grown"),
-            there: at("there"),
-            soft: at("soft"),
-            rounded: at("rounded"),
+            extrusion: at("extrusion"),
+            shadow_strength: at("shadow_strength"),
+            shadow_blur: at("shadow_blur"),
+            bevel_px: at("bevel_px"),
             drift: at("drift"),
             low: at("low"),
             high: at("high"),

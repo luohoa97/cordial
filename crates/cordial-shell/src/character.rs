@@ -7,7 +7,9 @@
 mod entrance;
 mod fetch;
 mod gl;
+mod logo;
 mod look;
+mod math;
 mod model;
 mod render;
 mod rig;

@@ -9,12 +9,7 @@
 //! the character sits on.
 
 use super::look::SLOPE;
-
-pub type Vec3 = [f64; 3];
-/// Rows of columns, applied to a column vector.
-pub type Mat = [[f64; 4]; 4];
-
-pub const UNMOVED: Mat = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
+use super::math::*;
 
 /// The corners of a part's box, as in Roblox's file: y up, the front is -z.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -67,88 +62,24 @@ pub const CAPSULES: usize = 9;
 
 impl Capsule {
     fn new(part: usize, slot: usize, Bounds { low, high }: Bounds) -> Capsule {
-        let sides = add(high, low, -1.0);
+        let sides = add_scaled(high, low, -1.0);
         let long = (1..3).fold(0, |k, i| if sides[i] > sides[k] { i } else { k });
         let radius = (sides[(long + 1) % 3] + sides[(long + 2) % 3]) / 4.0;
-        let middle = add(low, high, 1.0).map(|c| c / 2.0);
+        let middle = add_scaled(low, high, 1.0).map(|c| c / 2.0);
         let mut half = [0.0; 3];
         half[long] = (sides[long] / 2.0 - radius).max(0.01);
-        Capsule { part, slot, ends: [-1.0, 1.0].map(|k| add(middle, half, k)), radius }
+        Capsule { part, slot, ends: [-1.0, 1.0].map(|k| add_scaled(middle, half, k)), radius }
     }
-}
-
-pub fn mul(a: &Mat, b: &Mat) -> Mat {
-    std::array::from_fn(|i| std::array::from_fn(|j| (0..4).map(|k| a[i][k] * b[k][j]).sum()))
-}
-
-pub fn product(all: &[Mat]) -> Mat {
-    all.iter().fold(UNMOVED, |r, m| mul(&r, m))
-}
-
-pub fn at(m: &Mat, p: Vec3) -> Vec3 {
-    std::array::from_fn(|i| (0..3).map(|k| m[i][k] * p[k]).sum::<f64>() + m[i][3])
-}
-
-pub fn shift([x, y, z]: Vec3) -> Mat {
-    [[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, y], [0.0, 0.0, 1.0, z], [0.0, 0.0, 0.0, 1.0]]
-}
-
-/// Degrees. Positive tips the top towards the viewer.
-pub fn rx(a: f64) -> Mat {
-    let (s, c) = a.to_radians().sin_cos();
-    [[1.0, 0.0, 0.0, 0.0], [0.0, c, -s, 0.0], [0.0, s, c, 0.0], [0.0, 0.0, 0.0, 1.0]]
-}
-
-/// Degrees. Positive turns the face to the picture's right.
-pub fn ry(a: f64) -> Mat {
-    let (s, c) = a.to_radians().sin_cos();
-    [[c, 0.0, s, 0.0], [0.0, 1.0, 0.0, 0.0], [-s, 0.0, c, 0.0], [0.0, 0.0, 0.0, 1.0]]
-}
-
-/// Degrees. Positive tips the top to the picture's left.
-fn rz(a: f64) -> Mat {
-    let (s, c) = a.to_radians().sin_cos();
-    [[c, -s, 0.0, 0.0], [s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
-}
-
-/// Turn by `turn`, with the rest point `rest` landing on `on`.
-fn pin(turn: &Mat, rest: Vec3, on: Vec3) -> Mat {
-    product(&[shift(on), *turn, shift(rest.map(|c| -c))])
-}
-
-pub fn add(a: Vec3, b: Vec3, k: f64) -> Vec3 {
-    std::array::from_fn(|i| a[i] + b[i] * k)
-}
-
-fn dot(a: Vec3, b: Vec3) -> f64 {
-    a.iter().zip(b).map(|(x, y)| x * y).sum()
-}
-
-pub fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-}
-
-fn size(a: Vec3) -> f64 {
-    dot(a, a).sqrt()
-}
-
-pub fn unit(a: Vec3) -> Vec3 {
-    let n = size(a);
-    a.map(|x| x / if n == 0.0 { 1.0 } else { n })
 }
 
 /// The turn that points a hanging limb along `along`, its front as near `front`
 /// as it can.
 fn frame(along: Vec3, front: Vec3) -> Mat {
     let y = unit(along.map(|c| -c));
-    let z = unit(add(front, y, -dot(front, y)));
+    let z = unit(add_scaled(front, y, -dot(front, y)));
     let x = cross(y, z);
     let row = |i: usize| [x[i], y[i], z[i], 0.0];
     [row(0), row(1), row(2), [0.0, 0.0, 0.0, 1.0]]
-}
-
-fn transposed(m: &Mat) -> Mat {
-    std::array::from_fn(|i| std::array::from_fn(|j| m[j][i]))
 }
 
 /// A limb's joints: its start, its knee or elbow, its end. The old bodies' limbs
@@ -160,8 +91,8 @@ type Joints = (Vec3, Option<Vec3>, Vec3);
 /// approached, or a moving elbow snaps as the arm gets straight.
 fn aim((a, b, c): Joints, start: Vec3, target: Vec3, bend: Vec3, give: f64) -> Joints {
     let Some(b) = b else { return (start, None, target) };
-    let (up, low) = (size(add(a, b, -1.0)), size(add(b, c, -1.0)));
-    let d = add(target, start, -1.0);
+    let (up, low) = (size(add_scaled(a, b, -1.0)), size(add_scaled(b, c, -1.0)));
+    let d = add_scaled(target, start, -1.0);
     let (far, near) = (up + low, (up + low) * (1.0 - give));
     let mut n = size(d);
     if give > 1e-4 && n > near {
@@ -171,10 +102,10 @@ fn aim((a, b, c): Joints, start: Vec3, target: Vec3, bend: Vec3, give: f64) -> J
     // would panic.
     let n = n.min(far - 1e-3).max((up - low).abs() + 1e-3);
     let d = unit(d);
-    let side = unit(add(bend, d, -dot(bend, d)));
+    let side = unit(add_scaled(bend, d, -dot(bend, d)));
     let along = (up * up - low * low + n * n) / (2.0 * n);
-    let joint = add(add(start, d, along), side, (up * up - along * along).max(0.0).sqrt());
-    (start, Some(joint), add(start, d, n))
+    let joint = add_scaled(add_scaled(start, d, along), side, (up * up - along * along).max(0.0).sqrt());
+    (start, Some(joint), add_scaled(start, d, n))
 }
 
 fn wave(t: f64, period: f64, phase: f64) -> f64 {
@@ -235,7 +166,7 @@ impl Rig {
                 high: [-low[0], high[1] - ground, -low[2]],
             })
             .collect();
-        let middle: Vec<Vec3> = turned.iter().map(|b| add(b.low, b.high, 1.0).map(|c| c / 2.0)).collect();
+        let middle: Vec<Vec3> = turned.iter().map(|b| add_scaled(b.low, b.high, 1.0).map(|c| c / 2.0)).collect();
         let body: Vec<usize> = (0..parts.len()).filter(|&n| parts[n].0.starts_with("Player")).collect();
         let jointed = match body.len() {
             6 => false,
@@ -306,7 +237,7 @@ impl Rig {
         let distance = |role: usize, n: usize| {
             let (Bounds { low, high }, p) = (boxes[role], middle[n]);
             let gap = size(std::array::from_fn(|i| (low[i] - p[i]).max(0.0).max(p[i] - high[i])));
-            let to_middle = part[role].map_or(f64::MAX, |q| size(add(middle[q], p, -1.0)));
+            let to_middle = part[role].map_or(f64::MAX, |q| size(add_scaled(middle[q], p, -1.0)));
             (gap + if role <= CHEST { 0.0 } else { 0.3 }, to_middle)
         };
         let nearest = |n: usize| {
@@ -424,19 +355,19 @@ impl Rig {
             let mut target = if go > 0.0 {
                 let wag = wave(t, 0.8, 0.0) * bump(t, 17.7, 18.1, 20.3, 20.8);
                 let up = if new { [-0.42 + 0.26 * wag, 1.2, 0.35] } else { [-0.6 + 0.25 * wag, 1.35, 0.1] };
-                let up = add(shoulder, facing(up), 1.0);
+                let up = add_scaled(shoulder, facing(up), 1.0);
                 // The way up goes out to the side.
-                let out = add(shoulder, facing([-1.3, 0.0, 0.6]), 1.0);
-                add(add(rim.map(|c| c * (1.0 - go).powi(2)), out, 2.0 * go * (1.0 - go)), up, go * go)
+                let out = add_scaled(shoulder, facing([-1.3, 0.0, 0.6]), 1.0);
+                add_scaled(add_scaled(rim.map(|c| c * (1.0 - go).powi(2)), out, 2.0 * go * (1.0 - go)), up, go * go)
             } else {
                 rim
             };
             let f = air.arm[side];
             if f > 0.0 {
                 // Round the shoulder and not past it.
-                let (p, q) = (add(target, shoulder, -1.0), facing(HELD[usize::from(new)][side]));
-                let way = unit(add(p.map(|c| c * (1.0 - f)), q, f));
-                target = add(shoulder, way, size(p) * (1.0 - f) + size(q) * f);
+                let (p, q) = (add_scaled(target, shoulder, -1.0), facing(HELD[usize::from(new)][side]));
+                let way = unit(add_scaled(p.map(|c| c * (1.0 - f)), q, f));
+                target = add_scaled(shoulder, way, size(p) * (1.0 - f) + size(q) * f);
             }
             let bend = facing([s * 0.6, -0.5 * go, go - 1.0]);
             let joints = aim(self.joints[ARM][side], shoulder, target, bend, air.give);
@@ -450,8 +381,8 @@ impl Rig {
         let from = self.joints[ARM][side];
         // Out of the resting frame, whose inverse is its transpose, into the new.
         let turn = |u: Vec3, v: Vec3, x: Vec3, y: Vec3| {
-            let resting = frame(add(v, u, -1.0), [0.0, 0.0, 1.0]);
-            mul(&frame(add(y, x, -1.0), front), &transposed(&resting))
+            let resting = frame(add_scaled(v, u, -1.0), [0.0, 0.0, 1.0]);
+            mul(&frame(add_scaled(y, x, -1.0), front), &transposed(&resting))
         };
         let [a, b, c] = [0, 1, 2].map(|piece| limb(ARM, side, piece));
         match (from.1, to.1) {
@@ -512,7 +443,7 @@ mod tests {
                     for (n, (name, b)) in parts.iter().enumerate() {
                         for (k, p) in [b.low, b.high, [b.high[0], b.low[1], b.low[2]]].into_iter().enumerate() {
                             let (got, want) = (at(&moved[n], p), point(&expected[1][n][k]));
-                            let off = size(add(got, want, -1.0));
+                            let off = size(add_scaled(got, want, -1.0));
                             assert!(off < 2e-4, "{} {name} {t}: {got:?} and not {want:?}", body["name"]);
                         }
                     }
@@ -552,9 +483,9 @@ mod tests {
             for squeeze in [0.0, 1e-9, 1e4] {
                 let mut parts = body(count);
                 for (_, b) in &mut parts {
-                    let middle = add(b.low, b.high, 1.0).map(|c| c / 2.0);
-                    let half = add(b.high, middle, -1.0).map(|c| c * squeeze);
-                    *b = Bounds { low: add(middle, half, -1.0), high: add(middle, half, 1.0) };
+                    let middle = add_scaled(b.low, b.high, 1.0).map(|c| c / 2.0);
+                    let half = add_scaled(b.high, middle, -1.0).map(|c| c * squeeze);
+                    *b = Bounds { low: add_scaled(middle, half, -1.0), high: add_scaled(middle, half, 1.0) };
                 }
                 let rig = rig(&parts).unwrap();
                 for t in [2.4, 5.0, 19.0] {
