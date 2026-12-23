@@ -11,9 +11,9 @@
 
 use std::io::Write;
 
-use tracing_subscriber::filter::LevelFilter;
+use tracing_subscriber::filter::{filter_fn, LevelFilter};
 use tracing_subscriber::fmt::{format::Writer, time::FormatTime};
-use tracing_subscriber::EnvFilter;
+use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
 /// The filter when `CORDIAL_LOG` is unset. `engine=debug` keeps the engine's
 /// DEBUG lines, which `liblog`'s default printed: two of them are the proof
@@ -152,6 +152,16 @@ fn filter_spec(wanted: &str) -> String {
     }
 }
 
+/// What no filter turns on. At trace the HTTP client writes out every request as
+/// it was sent, with the saved login in it, and whole addresses, with what
+/// somebody searched for. Its DEBUG lines leave both out.
+///
+/// Not a directive added to the filter: a longer target in `CORDIAL_LOG` would
+/// win over that.
+fn may_log(line: &tracing::Metadata<'_>) -> bool {
+    *line.level() != tracing::Level::TRACE || !line.target().starts_with("ureq")
+}
+
 /// The filter in force, for the line each program logs about itself first.
 static ACTIVE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
@@ -204,7 +214,7 @@ pub fn init(warn_removed: bool) {
         .with_ansi(ansi)
         .with_filter_reloading();
     let handle = subscriber.reload_handle();
-    if subscriber.try_init().is_err() {
+    if subscriber.finish().with(filter_fn(may_log)).try_init().is_err() {
         return;
     }
     let _ = RELOAD.set(Box::new(move |filter| handle.reload(filter).map_err(|e| e.to_string())));

@@ -14,3 +14,7 @@ libc = "0.2"
 tracing = "0.1"
 # `tracing-log` bridges the `log` records ureq and rustls emit.
 tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "env-filter", "ansi", "tracing-log"] }
+
+[dev-dependencies]
+# What `tests/http_secrets.rs` checks the log of. The workspace has it anyway.
+ureq = "3.3.0"
