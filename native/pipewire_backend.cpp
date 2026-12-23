@@ -181,7 +181,103 @@ struct Session {
     int pending_seq = -1;
     bool sync_done = false;
     bool sync_failed = false;
+
+    /// The server this connection was to has gone. `retry` is armed until a
+    /// new core has answered. All three are touched with the loop locked only.
+    bool lost = false;
+    bool connecting = false;
+    spa_source* retry = nullptr;
 };
+
+/// What it takes to connect a stream a second time. The `pw_stream` itself
+/// outlives the server it was on, with its properties and listeners, so only
+/// the arguments of `pw_stream_connect` need keeping.
+struct LiveStream {
+    pw_stream* stream = nullptr;
+    spa_direction direction = SPA_DIRECTION_OUTPUT;
+    spa_audio_info_raw format{};
+    bool active = true;
+};
+
+int connect_stream(LiveStream* live) {
+    uint8_t pod_buffer[1024];
+    spa_pod_builder builder = SPA_POD_BUILDER_INIT(pod_buffer, sizeof pod_buffer);
+    const spa_pod* params[1];
+    params[0] = spa_format_audio_raw_build(&builder, SPA_PARAM_EnumFormat, &live->format);
+    uint32_t flags = PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS;
+    if (!live->active) flags |= PW_STREAM_FLAG_INACTIVE;
+    return g_lib.stream_connect(live->stream, live->direction, PW_ID_ANY,
+                                static_cast<pw_stream_flags>(flags), params, 1);
+}
+
+/// Defined beside the registry of live streams. Called on the loop thread.
+void reconnect_live_streams();
+
+/// `value` null disarms.
+void set_retry(Session* s, timespec* value) {
+    pw_loop_update_timer(g_lib.thread_loop_get_loop(s->loop), s->retry, value, value, false);
+}
+
+const pw_core_events& core_events() {
+    static const pw_core_events events = [] {
+        pw_core_events e{};
+        e.version = PW_VERSION_CORE_EVENTS;
+        e.done = [](void* data, uint32_t id, int seq) {
+            auto* s = static_cast<Session*>(data);
+            if (id != PW_ID_CORE || seq != s->pending_seq) return;
+            s->sync_done = true;
+            if (s->lost) {
+                s->lost = false;
+                s->connecting = false;
+                set_retry(s, nullptr);
+                reconnect_live_streams();
+            }
+            g_lib.thread_loop_signal(s->loop, false);
+        };
+        e.error = [](void* data, uint32_t id, int, int res, const char* message) {
+            auto* s = static_cast<Session*>(data);
+            s->sync_failed = true;
+            if (id == PW_ID_CORE) s->connecting = false;
+            // A broken pipe on the core is the server going away, restarted or
+            // for good. Every stream has its own connection and lost it at the
+            // same time, but without a word, so this one speaks for all of them.
+            if (id == PW_ID_CORE && (res == -EPIPE || res == -ECONNRESET) && s->retry) {
+                if (!s->lost) {
+                    s->lost = true;
+                    timespec second{1, 0};
+                    set_retry(s, &second);
+                    cordial_logf(CORDIAL_LOG_WARN, "audio",
+                        "lost the connection to PipeWire; no sound until it is back. "
+                        "Asking for it once a second.");
+                }
+            } else {
+                cordial_logf(CORDIAL_LOG_ERROR, "audio",
+                    "PipeWire core reported an error "
+                    "(id=%u res=%d %s).", id, res, message ? message : "");
+            }
+            g_lib.thread_loop_signal(s->loop, false);
+        };
+        return e;
+    }();
+    return events;
+}
+
+/// On the loop thread, once a second while the server is away. Nothing here
+/// waits: `done` above finishes the job when the new core answers, which with
+/// systemd holding the socket may be well after `context_connect` returned.
+void retry_session(void* data, uint64_t) {
+    auto* s = static_cast<Session*>(data);
+    if (!s->lost || s->connecting) return;
+    pw_core* core = g_lib.context_connect(s->context, nullptr, 0);
+    if (!core) return;
+    // The old core goes only once there is another, so `core` is never null.
+    spa_hook_remove(&s->core_listener);
+    g_lib.core_disconnect(s->core);
+    s->core = core;
+    s->connecting = true;
+    pw_core_add_listener(core, &s->core_listener, &core_events(), s);
+    s->pending_seq = pw_core_sync(core, PW_ID_CORE, 0);
+}
 
 /// Blocks until the server has answered a `pw_core_sync`, i.e. until every
 /// request issued before it has been processed and every event it produced
@@ -193,6 +289,8 @@ struct Session {
 /// "report what was gathered so far" rather than retrying — a wedged daemon
 /// does not become unwedged by being asked twice.
 bool round_trip(Session* s) {
+    // Nothing would answer, and `pending_seq` belongs to the reconnect.
+    if (s->lost) return false;
     s->sync_done = false;
     s->sync_failed = false;
     s->pending_seq = pw_core_sync(s->core, PW_ID_CORE, 0);
@@ -277,27 +375,9 @@ Session* connect_session(bool first_attempt) {
     session->context = context;
     session->core = core;
 
-    static pw_core_events core_events = [] {
-        pw_core_events e{};
-        e.version = PW_VERSION_CORE_EVENTS;
-        e.done = [](void* data, uint32_t id, int seq) {
-            auto* s = static_cast<Session*>(data);
-            if (id == PW_ID_CORE && seq == s->pending_seq) {
-                s->sync_done = true;
-                g_lib.thread_loop_signal(s->loop, false);
-            }
-        };
-        e.error = [](void* data, uint32_t id, int, int res, const char* message) {
-            auto* s = static_cast<Session*>(data);
-            cordial_logf(CORDIAL_LOG_ERROR, "audio",
-                "PipeWire core reported an error "
-                "(id=%u res=%d %s).", id, res, message ? message : "");
-            s->sync_failed = true;
-            g_lib.thread_loop_signal(s->loop, false);
-        };
-        return e;
-    }();
-    pw_core_add_listener(core, &session->core_listener, &core_events, session);
+    session->retry =
+        pw_loop_add_timer(g_lib.thread_loop_get_loop(loop), &retry_session, session);
+    pw_core_add_listener(core, &session->core_listener, &core_events(), session);
 
     bool reachable = round_trip(session);
 
@@ -312,7 +392,8 @@ Session* connect_session(bool first_attempt) {
         }
         g_lib.thread_loop_lock(loop);
         spa_hook_remove(&session->core_listener);
-        g_lib.core_disconnect(core);
+        pw_loop_destroy_source(g_lib.thread_loop_get_loop(loop), session->retry);
+        g_lib.core_disconnect(session->core);
         g_lib.context_destroy(context);
         g_lib.thread_loop_unlock(loop);
         g_lib.thread_loop_stop(loop);
@@ -475,8 +556,7 @@ bool trace_audio_enabled() {
 
 } // namespace
 
-struct PlaybackStream::Impl {
-    pw_stream* stream = nullptr;
+struct PlaybackStream::Impl : LiveStream {
     uint32_t bytes_per_frame = 0;
     uint32_t max_pending = 2;
 
@@ -637,6 +717,11 @@ std::vector<DeviceInfo> enumerate_devices() {
     RegistryScan scan;
 
     g_lib.thread_loop_lock(session->loop);
+
+    if (session->lost) {
+        g_lib.thread_loop_unlock(session->loop);
+        return {};
+    }
 
     pw_registry* registry = pw_core_get_registry(session->core, PW_VERSION_REGISTRY, 0);
     if (!registry) {
@@ -842,18 +927,18 @@ namespace {
 /// lock first and this mutex briefly inside it. Nothing ever waits for the loop
 /// while holding this mutex, so there is no cycle to form.
 std::mutex g_live_mutex;
-std::vector<pw_stream*> g_live_streams;
+std::vector<LiveStream*> g_live_streams;
 /// The capture side's own list, kept apart from the playback one so a sink
 /// change can still never reach a microphone and a microphone change can never
 /// move playback. Same mutex and the same lock order.
-std::vector<pw_stream*> g_live_capture_streams;
+std::vector<LiveStream*> g_live_capture_streams;
 
-void register_live_stream(pw_stream* stream) {
+void register_live_stream(LiveStream* stream) {
     std::lock_guard<std::mutex> lock(g_live_mutex);
     g_live_streams.push_back(stream);
 }
 
-void unregister_live_stream(pw_stream* stream) {
+void unregister_live_stream(LiveStream* stream) {
     std::lock_guard<std::mutex> lock(g_live_mutex);
     for (size_t i = 0; i < g_live_streams.size(); ++i) {
         if (g_live_streams[i] == stream) {
@@ -863,12 +948,12 @@ void unregister_live_stream(pw_stream* stream) {
     }
 }
 
-void register_live_capture(pw_stream* stream) {
+void register_live_capture(LiveStream* stream) {
     std::lock_guard<std::mutex> lock(g_live_mutex);
     g_live_capture_streams.push_back(stream);
 }
 
-void unregister_live_capture(pw_stream* stream) {
+void unregister_live_capture(LiveStream* stream) {
     std::lock_guard<std::mutex> lock(g_live_mutex);
     for (size_t i = 0; i < g_live_capture_streams.size(); ++i) {
         if (g_live_capture_streams[i] == stream) {
@@ -877,6 +962,34 @@ void unregister_live_capture(pw_stream* stream) {
             return;
         }
     }
+}
+
+/// Connects every live stream again, after the server came back. On the loop
+/// thread, so no stream in either list can be destroyed underneath it: `close`
+/// needs the loop for that. The microphone is included because the engine
+/// opened it and has not stopped it.
+void reconnect_live_streams() {
+    std::vector<LiveStream*> streams;
+    {
+        std::lock_guard<std::mutex> lock(g_live_mutex);
+        streams = g_live_streams;
+        streams.insert(streams.end(), g_live_capture_streams.begin(),
+                       g_live_capture_streams.end());
+    }
+    size_t connected = 0;
+    for (LiveStream* live : streams) {
+        g_lib.stream_disconnect(live->stream);
+        const int rc = connect_stream(live);
+        if (rc < 0) {
+            cordial_logf(CORDIAL_LOG_ERROR, "audio",
+                "PipeWire is back but a stream would not connect to it (%s).",
+                spa_strerror(rc));
+            continue;
+        }
+        ++connected;
+    }
+    cordial_logf(CORDIAL_LOG_INFO, "audio",
+        "PipeWire is back; reconnected %zu of %zu stream(s).", connected, streams.size());
 }
 
 /// Finds the `default` metadata object's id. Needs the loop locked.
@@ -962,7 +1075,9 @@ OutputSwitch retarget_streams_impl(const std::string& requested, bool capture) {
     std::vector<pw_stream*> streams;
     {
         std::lock_guard<std::mutex> lock(g_live_mutex);
-        streams = capture ? g_live_capture_streams : g_live_streams;
+        for (const LiveStream* live : capture ? g_live_capture_streams : g_live_streams) {
+            streams.push_back(live->stream);
+        }
     }
 
     pw_registry* registry = pw_core_get_registry(session->core, PW_VERSION_REGISTRY, 0);
@@ -1029,8 +1144,7 @@ OutputSwitch retarget_streams_impl(const std::string& requested, bool capture) {
 /// The AAudio bridge's stream: PipeWire pulls, we pull the engine, in the
 /// same call on the same thread. See the class comment in the header for why
 /// this has no queue and no mutex where `PlaybackStream` has both.
-struct CallbackStream::Impl {
-    pw_stream* stream = nullptr;
+struct CallbackStream::Impl : LiveStream {
     Session* session = nullptr;
 
     CallbackStream::FillCallback fill = nullptr;
@@ -1130,6 +1244,15 @@ struct CallbackStream::Impl {
         // zero to an engine that lays its mixer out against the answer.
         if (raw.rate == 0 || raw.channels == 0) return;
 
+        // Offered back as it is if the server restarts, so that the rate and
+        // channel count the engine read off this stream stay true.
+        self->format = raw;
+        // The usual answer after a reconnect. The engine may be reading these from
+        // its own thread by then, so they are left alone unless they changed.
+        if (self->negotiated.load(std::memory_order_relaxed) && self->rate == raw.rate &&
+            self->channels == raw.channels && self->sample_bits == bits && self->is_float == is_float) {
+            return;
+        }
         self->rate = raw.rate;
         self->channels = raw.channels;
         self->sample_bits = bits;
@@ -1241,14 +1364,8 @@ bool CallbackStream::open(uint32_t sample_bits, bool is_float, const char* node_
     // already running at. That is the whole of "no resampling on either
     // side", and it is only available because this engine build looks up no
     // AAudioStreamBuilder_setSampleRate to disagree with it.
-    uint8_t pod_buffer[1024];
-    spa_pod_builder builder = SPA_POD_BUILDER_INIT(pod_buffer, sizeof pod_buffer);
-    spa_audio_info_raw info{};
-    info.format = wanted;
-    info.rate = 0;
-    info.channels = 0;
-    const spa_pod* params[1];
-    params[0] = spa_format_audio_raw_build(&builder, SPA_PARAM_EnumFormat, &info);
+    impl_->format = {};
+    impl_->format.format = wanted;
 
     // Connected *active*, unlike `PlaybackStream`. Nothing is audible until
     // `set_running(true)`, because `process` writes silence until then; what
@@ -1256,10 +1373,7 @@ bool CallbackStream::open(uint32_t sample_bits, bool is_float, const char* node_
     // so `open` can return measured values for rate, channels and burst
     // instead of placeholders its caller would go on to report to the engine
     // as fact.
-    int rc = g_lib.stream_connect(
-        impl_->stream, SPA_DIRECTION_OUTPUT, PW_ID_ANY,
-        static_cast<pw_stream_flags>(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS),
-        params, 1);
+    int rc = connect_stream(impl_);
 
     if (rc < 0) {
         cordial_logf(CORDIAL_LOG_ERROR, "audio",
@@ -1303,7 +1417,7 @@ bool CallbackStream::open(uint32_t sample_bits, bool is_float, const char* node_
     g_lib.thread_loop_unlock(session->loop);
 
     // After the unlock, for the lock order the registry's comment sets out.
-    register_live_stream(impl_->stream);
+    register_live_stream(impl_);
     // A change of sink that landed while this stream was connecting went
     // looking for streams and did not find this one. Ask again if the choice
     // moved from what this stream was opened with.
@@ -1318,7 +1432,7 @@ void CallbackStream::close() {
     if (!impl_ || !impl_->stream) return;
     impl_->running.store(false, std::memory_order_relaxed);
     Session* session = impl_->session;
-    unregister_live_stream(impl_->stream);
+    unregister_live_stream(impl_);
     if (session) {
         // The loop lock is the only lock this class ever takes, and it is
         // never held while anything else is. `process` runs on this same loop
@@ -1367,8 +1481,7 @@ std::atomic<uint32_t> g_open_capture_streams{0};
 
 uint32_t active_capture_streams() { return g_open_capture_streams.load(); }
 
-struct CaptureStream::Impl {
-    pw_stream* stream = nullptr;
+struct CaptureStream::Impl : LiveStream {
     uint32_t bytes_per_frame = 0;
     std::atomic<bool> failed{false};
 
@@ -1508,8 +1621,6 @@ bool CaptureStream::open(uint32_t rate_hz, uint32_t channels, const std::string&
         return false;
     }
 
-    uint8_t pod_buffer[1024];
-    spa_pod_builder builder = SPA_POD_BUILDER_INIT(pod_buffer, sizeof pod_buffer);
     spa_audio_info_raw info{};
     // S16 native-endian, because that is the only thing either caller wants:
     // android.media.AudioRecord's ENCODING_PCM_16BIT and WebRTC's voice
@@ -1526,17 +1637,14 @@ bool CaptureStream::open(uint32_t rate_hz, uint32_t channels, const std::string&
         info.flags |= SPA_AUDIO_FLAG_UNPOSITIONED;
     }
 
-    const spa_pod* params[1];
-    params[0] = spa_format_audio_raw_build(&builder, SPA_PARAM_EnumFormat, &info);
+    impl_->format = info;
+    impl_->direction = SPA_DIRECTION_INPUT;
 
     // Connected active, unlike playback: there is no separate "start" step on
     // this path. `open` is only ever reached from the engine asking to record,
     // so an inactive capture stream would be a microphone held open doing
     // nothing — precisely the state this class exists to make impossible.
-    int rc = g_lib.stream_connect(
-        impl_->stream, SPA_DIRECTION_INPUT, PW_ID_ANY,
-        static_cast<pw_stream_flags>(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS),
-        params, 1);
+    int rc = connect_stream(impl_);
 
     g_lib.thread_loop_unlock(session->loop);
 
@@ -1553,7 +1661,7 @@ bool CaptureStream::open(uint32_t rate_hz, uint32_t channels, const std::string&
 
     g_open_capture_streams.fetch_add(1);
     // After the unlock, for the lock order the registry's comment sets out.
-    register_live_capture(impl_->stream);
+    register_live_capture(impl_);
     cordial_logf(CORDIAL_LOG_INFO, "audio",
         "microphone opened: %u Hz, %u channel(s), source '%s'. "
         "%u capture stream(s) now open.",
@@ -1573,7 +1681,7 @@ bool CaptureStream::open(uint32_t rate_hz, uint32_t channels, const std::string&
 
 void CaptureStream::close() {
     if (!impl_ || !impl_->stream) return;
-    unregister_live_capture(impl_->stream);
+    unregister_live_capture(impl_);
     Session* session = get_session();
     if (session) {
         g_lib.thread_loop_lock(session->loop);
@@ -1685,8 +1793,6 @@ bool PlaybackStream::open(uint32_t rate_hz, uint32_t channels, uint32_t bits_per
         return false;
     }
 
-    uint8_t pod_buffer[1024];
-    spa_pod_builder builder = SPA_POD_BUILDER_INIT(pod_buffer, sizeof pod_buffer);
     spa_audio_info_raw info{};
     info.format = format;
     info.channels = channels;
@@ -1700,17 +1806,13 @@ bool PlaybackStream::open(uint32_t rate_hz, uint32_t channels, uint32_t bits_per
         info.flags |= SPA_AUDIO_FLAG_UNPOSITIONED;
     }
 
-    const spa_pod* params[1];
-    params[0] = spa_format_audio_raw_build(&builder, SPA_PARAM_EnumFormat, &info);
+    impl_->format = info;
+    impl_->active = false;
 
     // Connected inactive: Realize brings the resource into existence, but
     // playback only starts once SLPlayItf::SetPlayState asks for
     // SL_PLAYSTATE_PLAYING, same as the object model's own state machine.
-    int rc = g_lib.stream_connect(
-        impl_->stream, SPA_DIRECTION_OUTPUT, PW_ID_ANY,
-        static_cast<pw_stream_flags>(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS |
-                                      PW_STREAM_FLAG_INACTIVE),
-        params, 1);
+    int rc = connect_stream(impl_);
 
     g_lib.thread_loop_unlock(session->loop);
 
@@ -1725,7 +1827,7 @@ bool PlaybackStream::open(uint32_t rate_hz, uint32_t channels, uint32_t bits_per
         return false;
     }
 
-    register_live_stream(impl_->stream);
+    register_live_stream(impl_);
     // See the same lines in `CallbackStream::open`.
     const std::string wanted = configured_output_device();
     if (wanted != target_node_name) retarget_live_streams(wanted);
@@ -1734,7 +1836,7 @@ bool PlaybackStream::open(uint32_t rate_hz, uint32_t channels, uint32_t bits_per
 
 void PlaybackStream::close() {
     if (!impl_->stream) return;
-    unregister_live_stream(impl_->stream);
+    unregister_live_stream(impl_);
     Session* session = get_session();
     if (session) {
         g_lib.thread_loop_lock(session->loop);
@@ -1769,6 +1871,7 @@ void PlaybackStream::set_active(bool active) {
     Session* session = get_session();
     if (!session) return;
     g_lib.thread_loop_lock(session->loop);
+    impl_->active = active;
     g_lib.stream_set_active(impl_->stream, active);
     g_lib.thread_loop_unlock(session->loop);
 }

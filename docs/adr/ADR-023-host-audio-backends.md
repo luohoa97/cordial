@@ -220,6 +220,32 @@ Everything from `open()` onwards is **`INFERRED`** and labelled as such here
 rather than in a commit message nobody will find. The first person with a real
 OSS device is the test.
 
+## A restarted server is reconnected, and the engine is not told
+
+Added 2026-12-23. Restarting PipeWire or PulseAudio under a running game left it
+silent until Cordial was restarted: each stream's connection died without the
+stream saying so, and nothing connected again.
+
+The backends now reconnect by themselves. On PipeWire the shared core's broken
+pipe arms a once-a-second timer on the loop thread, and once a new core has
+answered, every live `pw_stream`, playback and microphone, is connected again in
+the format it had. A
+PulseAudio stream owns its context, so it does the same for itself on its
+mainloop. The engine's stream objects, callbacks, rate and channel count stay as
+they were. It sees callbacks stop and later resume.
+
+**Reporting `AAUDIO_ERROR_DISCONNECTED` for output was rejected**, although it is
+what Android does. It needs the engine to reopen the stream, and what FMOD does
+on that error here is unmeasured: a signed-out client opens no audio stream. A
+reopen that fails is also the one-way door above, so the error could not be
+sent before the server was back, and that is most of the work of reconnecting.
+
+`tools/audio-restart-e2e.py` is the check, against a private PipeWire and
+`pipewire-pulse` with null devices. **`INFERRED`:** the real PulseAudio daemon,
+and hardware that takes long to reappear. ALSA and OSS are unchanged, and ALSA
+routed through a sound server's plugin will still go quiet. A stream the engine
+tries to open while the server is down still fails.
+
 ## What would change this
 
 A measurement showing PipeWire's ALSA plugin or `pipewire-pulse` failing for

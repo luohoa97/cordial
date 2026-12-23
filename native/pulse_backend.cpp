@@ -38,6 +38,7 @@
 
 #include <dlfcn.h>
 #include <pulse/pulseaudio.h>
+#include <sys/time.h>
 
 namespace cordial::audio {
 namespace {
@@ -154,7 +155,8 @@ public:
     bool open(uint32_t sample_bits, bool is_float, const char* node_description,
               const char* target_node_name, FillCallback cb, void* user) override;
     void close() override;
-    bool is_open() const override { return stream_ != nullptr; }
+    // Not `stream_`, which the mainloop thread replaces after a server restart.
+    bool is_open() const override { return open_.load(); }
 
     void set_running(bool running) override { running_.store(running, std::memory_order_relaxed); }
     bool is_running() const override { return running_.load(std::memory_order_relaxed); }
@@ -170,10 +172,26 @@ private:
     static void on_context_state(pa_context*, void* self);
     static void on_stream_state(pa_stream*, void* self);
     static void on_write(pa_stream*, size_t bytes, void* self);
+    static void on_retry(pa_mainloop_api*, pa_time_event*, const timeval*, void* self);
+
+    // The first three need the mainloop locked, which its own callbacks have.
+    bool connect_context();
+    bool connect_stream();
+    void drop_connection();
+    void retry_later();
 
     pa_threaded_mainloop* loop_ = nullptr;
     pa_context* context_ = nullptr;
     pa_stream* stream_ = nullptr;
+    /// Armed while the server is away and no attempt is in flight.
+    pa_time_event* retry_ = nullptr;
+    /// Mainloop thread only, and only so that an outage is logged once.
+    bool lost_ = false;
+    /// Set once `open` has succeeded: from then on a failure is retried.
+    std::atomic<bool> open_{false};
+    /// Kept to connect a second time.
+    std::string description_;
+    std::string sink_;
 
     FillCallback fill_ = nullptr;
     void* user_ = nullptr;
@@ -188,14 +206,111 @@ private:
     std::atomic<bool> running_{false};
 };
 
-void PulseStream::on_context_state(pa_context*, void* self) {
+void PulseStream::on_context_state(pa_context* context, void* self) {
     auto* s = static_cast<PulseStream*>(self);
-    pulse()->mainloop_signal(s->loop_, 0);
+    const Pulse* pa = pulse();
+    if (s->open_.load()) {
+        const pa_context_state_t st = pa->context_get_state(context);
+        if (st == PA_CONTEXT_READY) {
+            if (!s->connect_stream()) s->retry_later();
+        } else if (!PA_CONTEXT_IS_GOOD(st)) {
+            s->retry_later();
+        }
+    }
+    pa->mainloop_signal(s->loop_, 0);
 }
 
-void PulseStream::on_stream_state(pa_stream*, void* self) {
+void PulseStream::on_stream_state(pa_stream* stream, void* self) {
     auto* s = static_cast<PulseStream*>(self);
-    pulse()->mainloop_signal(s->loop_, 0);
+    const Pulse* pa = pulse();
+    if (s->open_.load()) {
+        const pa_stream_state_t st = pa->stream_get_state(stream);
+        if (st == PA_STREAM_READY) {
+            s->lost_ = false;
+            cordial_logf(CORDIAL_LOG_INFO, "audio", "PulseAudio is back; stream reconnected.");
+        } else if (!PA_STREAM_IS_GOOD(st)) {
+            s->retry_later();
+        }
+    }
+    pa->mainloop_signal(s->loop_, 0);
+}
+
+/// One attempt a second, on the mainloop thread, for as long as it takes. A
+/// server that was restarted or has gone takes the context with it, so the
+/// whole connection is made again rather than the stream alone.
+void PulseStream::retry_later() {
+    if (retry_) return;
+    if (!lost_) {
+        lost_ = true;
+        cordial_logf(CORDIAL_LOG_WARN, "audio",
+            "lost the connection to PulseAudio; no sound until it is back. "
+            "Asking for it once a second.");
+    }
+    timeval when;
+    gettimeofday(&when, nullptr);
+    ++when.tv_sec;
+    pa_mainloop_api* api = pulse()->mainloop_get_api(loop_);
+    retry_ = api->time_new(api, &when, &PulseStream::on_retry, this);
+}
+
+void PulseStream::on_retry(pa_mainloop_api* api, pa_time_event* event, const timeval*,
+                           void* self) {
+    auto* s = static_cast<PulseStream*>(self);
+    api->time_free(event);
+    s->retry_ = nullptr;
+    s->drop_connection();
+    if (!s->connect_context()) s->retry_later();
+}
+
+void PulseStream::drop_connection() {
+    const Pulse* pa = pulse();
+    if (stream_) {
+        pa->stream_set_state_callback(stream_, nullptr, nullptr);
+        pa->stream_set_write_callback(stream_, nullptr, nullptr);
+        pa->stream_disconnect(stream_);
+        pa->stream_unref(stream_);
+        stream_ = nullptr;
+    }
+    if (context_) {
+        pa->context_set_state_callback(context_, nullptr, nullptr);
+        pa->context_disconnect(context_);
+        pa->context_unref(context_);
+        context_ = nullptr;
+    }
+}
+
+bool PulseStream::connect_context() {
+    const Pulse* pa = pulse();
+    context_ = pa->context_new(pa->mainloop_get_api(loop_), description_.c_str());
+    if (!context_) return false;
+    pa->context_set_state_callback(context_, &PulseStream::on_context_state, this);
+    return pa->context_connect(context_, nullptr, PA_CONTEXT_NOAUTOSPAWN, nullptr) >= 0;
+}
+
+bool PulseStream::connect_stream() {
+    const Pulse* pa = pulse();
+    const pa_sample_spec spec{PA_SAMPLE_FLOAT32LE, rate_, static_cast<uint8_t>(channels_)};
+    stream_ = pa->stream_new(context_, "Roblox", &spec, nullptr);
+    if (!stream_) return false;
+    pa->stream_set_state_callback(stream_, &PulseStream::on_stream_state, this);
+    pa->stream_set_write_callback(stream_, &PulseStream::on_write, this);
+
+    // `nullptr` for the sink means "follow the server's default", and, like
+    // PipeWire's empty target, it keeps following it when the default changes.
+    // That property is the reason `CORDIAL_AUDIO_SINK` means what it does, and
+    // it is the one property ADR-023 records as surviving into this backend and
+    // no further: ALSA resolves `default` once and never moves a live stream.
+    const char* sink = sink_.empty() ? nullptr : sink_.c_str();
+    // Passed no buffer attributes the server picks the target, about two seconds
+    // by <pulse/def.h>, and this stream keeps it full, so every sound is late. On
+    // `pipewire-pulse` a tone took 0.3 s to come out, and 0.1 s with these.
+    // `PULSE_LATENCY_MSEC` overrides the figure.
+    pa_buffer_attr want{};
+    want.maxlength = want.prebuf = want.fragsize = static_cast<uint32_t>(-1);
+    want.minreq = 1024 * frame_bytes_;
+    want.tlength = 3 * want.minreq;
+    return pa->stream_connect_playback(stream_, sink, &want, PA_STREAM_ADJUST_LATENCY, nullptr,
+                                       nullptr) >= 0;
 }
 
 /// PulseAudio saying "there is room for `bytes`". The pull side of the seam.
@@ -269,20 +384,14 @@ bool PulseStream::open(uint32_t, bool, const char* node_description,
     channels_ = spec.channels;
     frame_bytes_ = sizeof(float) * spec.channels;
 
+    description_ = node_description ? node_description : "Cordial";
+    sink_ = target_node_name ? target_node_name : "";
+
     loop_ = pa->mainloop_new();
     if (!loop_) return false;
-    context_ = pa->context_new(pa->mainloop_get_api(loop_),
-                               node_description ? node_description : "Cordial");
-    if (!context_) { close(); return false; }
 
-    pa->context_set_state_callback(context_, &PulseStream::on_context_state, this);
     pa->mainloop_lock(loop_);
-    if (pa->mainloop_start(loop_) < 0) {
-        pa->mainloop_unlock(loop_);
-        close();
-        return false;
-    }
-    if (pa->context_connect(context_, nullptr, PA_CONTEXT_NOAUTOSPAWN, nullptr) < 0) {
+    if (pa->mainloop_start(loop_) < 0 || !connect_context()) {
         pa->mainloop_unlock(loop_);
         close();
         return false;
@@ -301,27 +410,7 @@ bool PulseStream::open(uint32_t, bool, const char* node_description,
         pa->mainloop_wait(loop_);
     }
 
-    stream_ = pa->stream_new(context_, "Roblox", &spec, nullptr);
-    if (!stream_) { pa->mainloop_unlock(loop_); close(); return false; }
-    pa->stream_set_state_callback(stream_, &PulseStream::on_stream_state, this);
-    pa->stream_set_write_callback(stream_, &PulseStream::on_write, this);
-
-    // `nullptr` for the sink means "follow the server's default", and — like
-    // PipeWire's empty target — it keeps following it when the default changes.
-    // That property is the reason `CORDIAL_AUDIO_SINK` means what it does, and
-    // it is the one property ADR-023 records as surviving into this backend and
-    // no further: ALSA resolves `default` once and never moves a live stream.
-    const char* sink = (target_node_name && target_node_name[0]) ? target_node_name : nullptr;
-    // Passed no buffer attributes the server picks the target, about two seconds
-    // by <pulse/def.h>, and this stream keeps it full, so every sound is late. On
-    // `pipewire-pulse` a tone took 0.3 s to come out, and 0.1 s with these.
-    // `PULSE_LATENCY_MSEC` overrides the figure.
-    pa_buffer_attr want{};
-    want.maxlength = want.prebuf = want.fragsize = static_cast<uint32_t>(-1);
-    want.minreq = 1024 * frame_bytes_;
-    want.tlength = 3 * want.minreq;
-    if (pa->stream_connect_playback(stream_, sink, &want, PA_STREAM_ADJUST_LATENCY, nullptr,
-                                    nullptr) < 0) {
+    if (!connect_stream()) {
         pa->mainloop_unlock(loop_);
         close();
         return false;
@@ -345,34 +434,31 @@ bool PulseStream::open(uint32_t, bool, const char* node_description,
             burst_.store(attr->minreq / frame_bytes_, std::memory_order_relaxed);
         }
     }
+    open_.store(true);
     pa->mainloop_unlock(loop_);
 
     cordial_logf(CORDIAL_LOG_INFO, "audio",
         "opened %u Hz, %u channel(s), PCM_FLOAT, %u frames per burst, "
         "on %s.", rate_, channels_, burst_.load(std::memory_order_relaxed),
-        sink ? sink : "the server's default sink");
+        sink_.empty() ? "the server's default sink" : sink_.c_str());
     return true;
 }
 
 void PulseStream::close() {
     const Pulse* pa = pulse();
-    if (!pa) { stream_ = nullptr; context_ = nullptr; loop_ = nullptr; return; }
+    if (!pa) return;
     running_.store(false, std::memory_order_relaxed);
+    // Before anything is disconnected, so that no callback arranges a retry.
+    open_.store(false);
     if (loop_) pa->mainloop_stop(loop_);
-    if (stream_) {
-        pa->stream_disconnect(stream_);
-        pa->stream_unref(stream_);
-        stream_ = nullptr;
-    }
-    if (context_) {
-        pa->context_disconnect(context_);
-        pa->context_unref(context_);
-        context_ = nullptr;
-    }
+    drop_connection();
     if (loop_) {
+        // Frees a pending retry with it.
         pa->mainloop_free(loop_);
         loop_ = nullptr;
+        retry_ = nullptr;
     }
+    lost_ = false;
     fill_ = nullptr;
     user_ = nullptr;
 }
