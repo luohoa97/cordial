@@ -1055,7 +1055,8 @@ fn dim(text: &str) -> gtk::Label {
 /// A link is never sent to the search: it may carry a private server's code.
 fn is_link(text: &str) -> bool {
     let text = text.to_ascii_lowercase();
-    ["://", "roblox.com", "roblox:", "roblox-player:", "www.", "linkcode"].iter().any(|part| text.contains(part))
+    // "blox.com" for ro.blox.com, which the Roblox app's share links use.
+    ["://", "blox.com", "roblox:", "roblox-player:", "www.", "linkcode", "code="].iter().any(|part| text.contains(part))
         || text.len() > 200
 }
 
@@ -1217,6 +1218,8 @@ mod tests {
             "roblox.com/games/920587237/x?privateServerLinkCode=a b",
             "join me: https://www.roblox.com/games/1818/x?privateServerLinkCode=1",
             "920587237/x?privateServerLinkCode=1",
+            "ro.blox.com/Ebh5?pid=share",
+            "share?code=abc&type=Server",
             "roblox-player:1+launchmode:play+gameinfo:secret and more",
         ] {
             assert!(is_link(link), "{link}");
