@@ -394,7 +394,8 @@ impl WaylandWindow {
     ///
     /// A lock activates only on a surface the compositor thinks has the pointer, and
     /// compositors disagree about which that is. KWin activates one on a subsurface and
-    /// still lets the cursor leave it (KDE bug 463088). Hyprland up to 0.56 answers
+    /// still lets the cursor leave it (KDE bug 463088). sway activates one only on the
+    /// surface with keyboard focus, which is the toplevel (#413). Hyprland up to 0.56 answers
     /// only on the toplevel, and from 0.57 only on the canvas; the version cannot be
     /// read from inside a Flatpak, so it starts on the canvas and
     /// [`lock_wants_the_other_surface`](WaylandWindow::lock_wants_the_other_surface)
@@ -408,10 +409,15 @@ impl WaylandWindow {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         *ON.get_or_init(|| {
             let var = |name: &str| std::env::var(name).unwrap_or_default();
+            let mut desktop = var("XDG_CURRENT_DESKTOP");
+            // sway does not set it. Started from a console, its socket is the only sign.
+            if desktop.is_empty() && std::env::var_os("SWAYSOCK").is_some() {
+                desktop = "sway".into();
+            }
             // The decision is shared with Rosemary's host, so the two cannot drift.
             cordial_window_policy::lock_on_toplevel(
                 &var("CORDIAL_POINTER_LOCK_SURFACE"),
-                &var("XDG_CURRENT_DESKTOP"),
+                &desktop,
                 &var("XDG_SESSION_DESKTOP"),
             )
         }) ^ LOCK.surface_switched()

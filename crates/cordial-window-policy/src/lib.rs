@@ -10,8 +10,9 @@
 /// Which surface a pointer lock should be requested on.
 ///
 /// A lock on the canvas subsurface is the default, but KWin only behaves with
-/// one on the toplevel, so it picks that. `chosen` is the user's override
-/// (`toplevel` or `canvas`). Returns true for the toplevel.
+/// one on the toplevel, and sway activates one only on the surface with keyboard
+/// focus, which is always the toplevel, so both get that. `chosen` is the user's
+/// override (`toplevel` or `canvas`). Returns true for the toplevel.
 ///
 /// Hyprland changed sides in 0.57 and is not decided here: the Android window
 /// starts on the canvas and tries the toplevel when nothing answers (ADR-060).
@@ -25,7 +26,7 @@ pub fn lock_on_toplevel(chosen: &str, desktop: &str, session: &str) -> bool {
         let (d, s) = (desktop.to_ascii_lowercase(), session.to_ascii_lowercase());
         d.contains(what) || s.contains(what)
     };
-    named("kde") || named("plasma")
+    named("kde") || named("plasma") || named("sway")
 }
 
 /// How much of a monitor to leave for whatever else is on it.
@@ -139,6 +140,8 @@ mod tests {
     fn the_lock_surface_follows_the_desktop_unless_overruled() {
         assert!(lock_on_toplevel("", "KDE", ""));
         assert!(lock_on_toplevel("", "", "plasma"));
+        assert!(lock_on_toplevel("", "sway:wlroots", ""));
+        assert!(!lock_on_toplevel("", "labwc:wlroots", ""));
         assert!(!lock_on_toplevel("", "Hyprland", "hyprland"));
         assert!(!lock_on_toplevel("", "GNOME", "gnome"));
         assert!(lock_on_toplevel("toplevel", "GNOME", ""));
