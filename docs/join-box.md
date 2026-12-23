@@ -19,7 +19,7 @@ Why: [ADR-082](adr/ADR-082-the-launcher-searches-games.md).
 
 ## Games you played
 
-The launcher shows a card for each of the last eight games you played on the selected profile. Click the front card to join that game again, or a card behind it to bring it to the front. With the keyboard, Tab to the card, then use the Left and Right arrows and Enter. The cards move on by themselves every six seconds, but not under the pointer or the keyboard focus, for 20 seconds after you moved them, or behind a running game. The cards are hidden while the bar is open and when the window is too small for them.
+The launcher shows a card for each of the last eight games you played on the selected profile. Click the front card to join that game again, or a card behind it to bring it to the front. With the keyboard, Tab to the card, then use the Left and Right arrows and Enter. The cards move on by themselves every twelve seconds, but not under the pointer or the keyboard focus, for 20 seconds after you moved them, or behind a running game. The cards are hidden while the bar is open and when the window is too small for them.
 
 Each card shows how long you have played the game, when you last did, and the ping and FPS of that session. Hold the pointer over it for the rest:
 
