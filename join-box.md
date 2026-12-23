@@ -47,7 +47,7 @@ When the profile is signed in, the launcher shows its logo in 3D and your Roblox
 - When it starts, the launcher also asks Roblox for the public picture of your character, without your account, to see whether it changed. A new look shows up the next time you start the launcher, another account as soon as you close the game you signed in with.
 - A profile that requires a VPN asks for nothing while its check does not pass, and the logo stays flat.
 - The character stands still while a game runs and while the bar is open.
-- The logo stays flat without a graphics card that can draw it quickly, in a small window, in power saver mode, when your desktop's animations are off, in right-to-left languages and on [Frostbite](/launch-wrapper#frostbite) days. A graphics card that was too slow is tried again after a Cordial update.
+- The logo stays flat without a graphics card that can draw it quickly, in a small window, in power saver mode, when your desktop's animations are off, in right-to-left languages and on [Frostbite](/launch-wrapper#frostbite) days. A graphics card that was too slow, or whose driver crashed the launcher twice in a row while the logo was first drawn, is tried again after a Cordial update.
 
 Why: [ADR-084](/adr/ADR-084-the-logo-is-drawn-in-3d-with-the-players-character).
 
