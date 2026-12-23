@@ -114,7 +114,8 @@ The rest of the list in the
   MAILBOX presented 59.9 a second on a 240 Hz output at the engine's default
   target. Unverified on hybrid laptops and on 535/550; see
   [NVIDIA graphics](/nvidia).
-- **Real ARM64 hardware.** See [Architectures](/multiarch).
+- **ARM64 by us.** Users have run it on a Raspberry Pi 5 and a Nintendo Switch;
+  see [Architectures](/multiarch).
 - **The AppImage's web view on a machine without WebKitGTK**, and on anything but
   Fedora. See [Installing Cordial](/install).
 

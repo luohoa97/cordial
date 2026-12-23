@@ -82,6 +82,16 @@ session cookie included.
   stamped RFC 3339 with milliseconds and offset, and passed through
   `Redactor::redact_line` before the write, without the learning pass, since a
   file in the user's home is one they will attach without reading.
+- **Amended 2026-12-22: what a session file keeps.** Each program's first
+  line names its version, commit and log filter, and the client's names the
+  Roblox build. A client's lines carry `[game N]`, since two games can share
+  the file. A line that repeats back to back is written once and counted. The
+  first 256 KiB of a rolled file is kept as `.log.start`, and the archive
+  carries the start as well as the last 2 MiB. The newest ten sessions are
+  always kept, and older ones for a week or up to 200 MiB in all: four launches
+  within a minute had used four of the ten slots.
+- **Session lines are recognised by target** (`cookies`, `identity`), not only
+  by the `[cookies]` marker in the message. Six calls had no marker.
 - **Redaction happens at export, over all sources at once**, so an id first
   seen on the engine's join line is the same `<user-id-1>` everywhere. Rules
   are in the module header: session and chat lines, learned ids and names,
