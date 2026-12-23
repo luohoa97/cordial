@@ -164,3 +164,31 @@ cairo against 18% on Vulkan (one run each).
 
 INFERRED: that the fault is the driver's rather than GTK's, that other driver
 series crash the same way (only 620.70.06 was seen), and that NVK does not.
+
+## The launcher is on OpenGL (2026-12-23)
+
+The launcher is a process of its own, without the engine, so none of the above
+happens there. Its 3D logo (ADR-084) is an OpenGL picture, and GTK's Vulkan
+renderer has to bring each frame of it over.
+
+Measured with the real launcher at 1024x800, an RX 6800 XT, GTK 4.24.2 and a
+private KWin, twice each, per second:
+
+| | Vulkan | OpenGL |
+|---|---|---|
+| Processor, character moving | 44.5 and 37.6 ms | 23.6 and 20.3 ms |
+| Graphics card, character moving | 21.4 and 22.4 ms | 10.9 and 13.9 ms |
+| Processor, bar opening and closing | 47.1 and 44.8 ms | 43.3 and 41.7 ms |
+| Processor, flat logo | 0.4 and 0.3 ms | 0.3 and 0.3 ms |
+| Memory (PSS) | 131 to 136 MB | 150 to 154 MB |
+
+It costs about 100 ms more of the processor's time at the start and 19 MB. The text
+and the buttons are the same to 1 of 255.
+
+So `gtk_renderer::choose_for_launcher` sets `GSK_RENDERER=ngl` in the launcher, and
+`keep_from_game` takes it out of what the game inherits, or the failure this ADR is
+about would be back. A value the user set is left alone, in both. So are GTK before 4.16,
+which does not choose Vulkan by itself, and a machine with NVIDIA's own driver,
+where neither was measured. A browser opened from the launcher does inherit it.
+
+Not measured: Intel graphics.

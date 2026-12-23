@@ -387,7 +387,7 @@ pub fn gpu(env: &Env, inputs: &Inputs) -> Vec<Check> {
             Some(answer) => answer.clone(),
             None => Err(Failure::NoLoader),
         };
-        let decision = gtk_renderer::decide(std::env::var(gtk_renderer::ENV).ok().as_deref(), &answer);
+        let decision = gtk_renderer::decide(gtk_renderer::user_choice().as_deref(), &answer);
         if let Some((why, cost)) = decision.cairo() {
             out.push(check(
                 Level::Info,

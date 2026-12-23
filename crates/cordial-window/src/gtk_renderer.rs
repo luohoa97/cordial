@@ -16,6 +16,8 @@
 //! The probe starts in `cordial-run`'s `main` and [`settle`] collects it, so a
 //! healthy machine pays no startup latency. A user's own `GSK_RENDERER` skips it.
 
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -141,8 +143,40 @@ pub fn begin() {
     *slot = Some(std::thread::spawn(|| vulkan_probe::probe(PROBE_LIMIT)));
 }
 
-fn user_choice() -> Option<String> {
-    std::env::var(ENV).ok().filter(|v| !v.trim().is_empty())
+/// The user's own `GSK_RENDERER`, and not the launcher's.
+pub fn user_choice() -> Option<String> {
+    std::env::var(ENV).ok().filter(|v| !v.trim().is_empty() && !FOR_LAUNCHER.load(Ordering::Relaxed))
+}
+
+/// Whether [`choose_for_launcher`] set the variable.
+static FOR_LAUNCHER: AtomicBool = AtomicBool::new(false);
+
+/// Have GTK draw the launcher with OpenGL. Before any thread exists, because it
+/// sets a variable.
+///
+/// The 3D logo is an OpenGL picture, and GTK's Vulkan renderer takes twice the
+/// time to show one (ADR-047). Only for the launcher: beside the engine this
+/// renderer is what stopped presenting, so [`keep_from_game`] has to follow.
+pub fn choose_for_launcher() {
+    let gtk = (gtk4::major_version(), gtk4::minor_version());
+    if user_choice().is_none() && opengl_is_better(gtk, crate::nvidia::host_driver_version().is_some()) {
+        // GTK before 4.18 has an older renderer under the name `gl`.
+        std::env::set_var(ENV, "ngl");
+        FOR_LAUNCHER.store(true, Ordering::Relaxed);
+    }
+}
+
+/// GTK before 4.16 does not choose Vulkan by itself. NVIDIA's driver is left as it
+/// was: it has not been tried there.
+fn opengl_is_better(gtk: (u32, u32), nvidias_driver: bool) -> bool {
+    gtk >= (4, 16) && !nvidias_driver
+}
+
+/// Take the launcher's choice out of what a game inherits. The user's own stays.
+pub fn keep_from_game(command: &mut Command) {
+    if FOR_LAUNCHER.load(Ordering::Relaxed) {
+        command.env_remove(ENV);
+    }
 }
 
 /// Collect the probe and set `GSK_RENDERER` if it says to. Must run before
@@ -313,6 +347,28 @@ mod tests {
         for probed in &outcomes {
             assert_eq!(decide(Some("ngl"), probed), Decision::KeepUsers("ngl".into()), "{probed:?}");
         }
+    }
+
+    #[test]
+    fn the_launcher_uses_opengl_where_gtk_would_use_vulkan_and_not_on_nvidia() {
+        assert!(opengl_is_better((4, 16), false) && opengl_is_better((4, 24), false));
+        assert!(!opengl_is_better((4, 14), false));
+        assert!(!opengl_is_better((4, 24), true));
+    }
+
+    #[test]
+    fn a_game_does_not_inherit_the_launchers_renderer() {
+        let removed = || {
+            let mut command = Command::new("true");
+            keep_from_game(&mut command);
+            let removed = command.get_envs().any(|(name, value)| name == ENV && value.is_none());
+            removed
+        };
+        assert!(!removed(), "the user's own stays");
+        FOR_LAUNCHER.store(true, Ordering::Relaxed);
+        let ours = removed();
+        FOR_LAUNCHER.store(false, Ordering::Relaxed);
+        assert!(ours);
     }
 
     #[test]

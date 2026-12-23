@@ -204,6 +204,7 @@ fn main() -> libadwaita::glib::ExitCode {
     if let Some(brand) = launch_wrapper::brand(&config) {
         std::env::set_var(cordial_shell::branding::BRAND_ENV, brand);
     }
+    cordial_shell::gtk_renderer::choose_for_launcher();
     let instance = command_line.is_instance();
     cli::install(command_line);
 
