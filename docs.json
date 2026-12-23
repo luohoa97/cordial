@@ -70,6 +70,7 @@
       {
         "group": "Releases",
         "pages": [
+          "releases/v0.37.1",
           "releases/v0.37.0",
           "releases/v0.36.2",
           "releases/v0.36.1",
