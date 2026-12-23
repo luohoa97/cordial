@@ -1,4 +1,4 @@
-# ADR-083: Where the game server is comes from a table Cordial ships
+# ADR-083: The launcher shows the games played, and places their servers from a shipped table
 
 **Status:** accepted, 2026-12-22
 
@@ -8,6 +8,9 @@ The engine logs the address of the server it joins, and `game_log` reads it.
 People choose servers by distance, and Roblox does not say where one is.
 `cordial_plugins::state` had ruled a location out, because it meant sending the
 address to a geolocation service.
+
+The launcher's page (ADR-081) also had nothing on it about the games somebody
+plays, and nothing said how well the last one ran.
 
 ## Decision
 
@@ -21,21 +24,41 @@ address to a geolocation service.
    São Paulo.
 3. **A range is listed only when a second source agrees.** DB-IP was wrong or
    unsupported for several, below. No location is better than a wrong one.
-4. **The distance is a TCP connection** to `.3` port 443 in the same range, the
+4. **The ping is a TCP connection** to `.3` port 443 in the same range, the
    quickest of three, or to another range at the same place when that one is
    silent. Game servers answer neither ping nor TCP. It says "about", since the
    game's own ping is to another machine and includes the server's frame.
-5. **Whichever is known is shown, and nothing when neither is.**
-6. **It is a popover on the game window.** That is a surface above the engine's,
-   so the canvas stays where it is (ADR-047). It has an empty input region and no
-   grab, so it takes no click, key or pointer lock.
+5. **What is not known is left out.** A server that was measured and is not in
+   the table shows its ping alone.
+6. **It is shown in the launcher and never in the game.** The page has a card for
+   each of the last eight games: the total time played and the day of the last
+   session, then that session's server, ping, average FPS and 1% lows. Search results show only the time played. A card joins
+   its game through `win.join`, like a pasted place ID.
+7. **The history is one file in the profile**, `play-history.json`. It is per
+   account, is deleted with the profile, and has its own Clear in Settings.
+   Nothing sends it anywhere and plugins cannot read it. The launcher asks Roblox
+   about the games on the cards, without the account, and a profile that
+   requires a VPN asks nothing until its check passes (ADR-016). It asks for the
+   icons, the names now, the players now and the day of the last update, again
+   every five minutes while its window is in front.
+8. **The client writes it**, since only the client knows when a game starts and
+   how it ran. It saves when a game is left, when the run ends and every minute,
+   because closing the window in a game never reports leaving. A crash loses a
+   minute at most.
+9. **FPS is counted over the whole session**, from ten seconds after the join so
+   that loading is not in it. "1% lows" is the rate that 99 of 100 frames kept up
+   with. The engine drops to one frame a second when nobody touches anything;
+   those frames are in neither number.
 
-   Hyprland 0.56.2 and 0.57.2 are the exception: a click on the note is lost for
-   the four seconds it is up. 0.57.2 tests a window popup's box and never its input
-   region (`CPopup::at`), so no region helps. A click beside it, and a pointer
-   already locked, are not affected. Hyprland's main branch tests the region
-   (`CPopup::surfaceAt`); that it fixes this is `INFERRED` from its source.
-   Nothing works around it here.
+10. **The icons are kept in the cache folder**, `game-icons/<profile>`, and asked
+    for again after a week. They show what was played, so clearing the history or
+    deleting the profile deletes them, and an icon goes when its game leaves the
+    cards.
+11. **"Updated" means only that Roblox dates an update after the last session.**
+    It does not document what counts as one, so the card does not say more.
+12. **Frostbite's sleigh carries the player's own character.** The picture is
+    public and asked for by the saved user ID, without the account and under the
+    same VPN rule. The sleigh is Cordial's own art, rendered by `tools/sleigh`.
 
 Plugins still get only the address. A guess that goes out of date is not
 something to build on.
@@ -58,12 +81,6 @@ DB-IP gives "Sterling, Virginia" for every address Roblox owns and does not
 announce, so that answer alone means nothing. The Virginia ranges are listed
 because the other source names Ashburn.
 
-The note was clicked with a virtual pointer, windowed and fullscreen, and the
-engine's own log read for the press and release. KWin and sway pass both. Hyprland
-0.57.2 loses both and 0.56.2 the windowed one (fullscreen was not tried there),
-and clicks work again when the note goes. The same spot without a note passes on
-all four.
-
 Not established: that every listed range is right. Two databases can share a
 mistake. Roblox can also move a range, and nothing here would notice.
 
@@ -73,3 +90,17 @@ Compare DB-IP's current City Lite with
 `https://stat.ripe.net/data/maxmind-geo-lite/data.json?resource=128.116.x.0/24`,
 and time a connection to `128.116.x.3:443`. A time shorter than light needs to
 the claimed place and back, or far longer than its neighbours', settles it.
+
+## Changed before it shipped
+
+The place and ping were first a popover over the game for four seconds after a
+join. That was the wrong place for them. Two things it established, for whoever
+wants to put something over the game: a popover is a surface above the engine's,
+so the canvas can stay where it is (ADR-047), and Hyprland up to 0.57.2 ignores a
+window popup's input region, so a click on one never reaches the game there.
+
+## Not covered
+
+- Cordial (rosemary) writes no history. It has not been shown that the macOS
+  client's log reaches Cordial with a join in it.
+- FPS is counted where Vulkan presents, so a session on OpenGL ES has none.

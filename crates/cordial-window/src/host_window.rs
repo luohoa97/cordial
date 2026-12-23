@@ -230,8 +230,6 @@ pub struct HostWindow {
     /// header bar's height never has to be assumed anywhere.
     content: gtk::Widget,
     text_layer: gtk::Fixed,
-    /// The line [`Self::show_note`] has up, if any.
-    note: std::rc::Rc<std::cell::RefCell<Option<gtk::Popover>>>,
     /// The editor itself: a real editable GTK widget, not a picture of one.
     ///
     /// It was a `GtkLabel` mirroring a buffer Cordial owned, with a caret
@@ -791,10 +789,6 @@ impl HostWindow {
                  border: none; \
                  box-shadow: none; \
              } \
-             popover.cordial-note > contents { \
-                 border-radius: 22px; \
-                 padding: 11px 22px; \
-             } \
              .cordial-text-fallback { \
                  background-color: rgba(28, 28, 30, 0.94); \
                  color: #ffffff; \
@@ -848,15 +842,6 @@ impl HostWindow {
         let anchor = install_visibility_anchor(&toolbar);
         let overlay = gtk::Overlay::new();
         overlay.set_child(Some(content));
-        // A popover has to be taken off its parent before that goes, or GTK
-        // complains about a widget finalised with a child left in it.
-        let note: std::rc::Rc<std::cell::RefCell<Option<gtk::Popover>>> = Default::default();
-        let left = note.clone();
-        content.as_ref().connect_destroy(move |_| {
-            if let Some(note) = left.borrow_mut().take() {
-                note.unparent();
-            }
-        });
         let text_layer = gtk::Fixed::new();
         // **Off unless an editor is up, and this is not a tidiness setting.**
         // A `GtkFixed` is picked over its whole allocation, so a targetable one
@@ -1020,7 +1005,6 @@ impl HostWindow {
             toolbar,
             content: content.as_ref().clone(),
             text_layer,
-            note,
             editor,
             editor_css,
             title_bar: std::rc::Rc::new(std::cell::Cell::new(crate::title_bar::TitleBar::Default)),
@@ -2130,52 +2114,6 @@ impl HostWindow {
     /// drawn. Without this a moved engine surface stays at its old position.
     pub fn queue_commit(&self) {
         self.window.queue_draw();
-    }
-
-    /// Show one line near the top of the game for a few seconds.
-    ///
-    /// A popover, because it is a surface of its own above this window's. A
-    /// widget in this window is under the engine's canvas, and showing one means
-    /// lowering that (ADR-047). It takes no focus and no input, so the game keeps
-    /// the keyboard, a locked pointer and every click.
-    pub fn show_note(&self, text: &str) {
-        self.hide_note();
-        let label = gtk::Label::builder().label(text).accessible_role(gtk::AccessibleRole::Status).build();
-        let note = gtk::Popover::builder()
-            .child(&label)
-            .autohide(false)
-            .has_arrow(false)
-            .can_focus(false)
-            .can_target(false)
-            .position(gtk::PositionType::Bottom)
-            .css_classes(["cordial-note"])
-            .build();
-        note.set_parent(&self.content);
-        note.set_pointing_to(Some(&gtk::gdk::Rectangle::new(self.content.width() / 2, 16, 1, 1)));
-        note.connect_map(|note| {
-            // At each layout, after GTK's own handler: that writes the whole
-            // popover into the region and undid one set only here.
-            if let Some(surface) = note.surface() {
-                surface.connect_layout(|surface, _, _| {
-                    surface.set_input_region(Some(&gtk::cairo::Region::create()));
-                });
-            }
-        });
-        note.popup();
-        *self.note.borrow_mut() = Some(note.clone());
-        let current = self.note.clone();
-        glib::timeout_add_local_once(Duration::from_secs(4), move || {
-            if current.borrow().as_ref() == Some(&note) {
-                current.borrow_mut().take();
-                note.unparent();
-            }
-        });
-    }
-
-    fn hide_note(&self) {
-        if let Some(note) = self.note.borrow_mut().take() {
-            note.unparent();
-        }
     }
 
     /// Fullscreen the window from code, so the configure path and the swapchain

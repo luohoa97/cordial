@@ -300,6 +300,7 @@ fn resolve_game_in_background(universe_id: u64) {
         let details = crate::roblox_api::resolve_game(universe_id);
         if let Some(d) = &details {
             tracing::info!(target: "game", "{} by {}", d.name, d.creator);
+            crate::play_session::named(universe_id, d);
         }
         *DEFAULTS.lock().unwrap_or_else(|e| e.into_inner()) = details;
         // The join already published a presence without any of this; this is
@@ -379,6 +380,7 @@ pub fn poll() {
     let mut guard = WATCHER.lock().unwrap_or_else(|e| e.into_inner());
     let watcher = guard.get_or_insert_with(|| Watcher::new(logs_dir()));
 
+    crate::play_session::tick();
     for event in watcher.poll() {
         match event {
             // Not a game event. Handed to the worker that owns the re-apply,
@@ -411,6 +413,7 @@ pub fn poll() {
                 // so the snapshot it can ask for and the event it hears are one
                 // thing seen twice (ADR-055).
                 crate::control::game_joined(&session_state());
+                crate::play_session::joined(universe_id, place_id);
                 crate::plugin_host::publish_core(cordial_plugins::core_events::GAME_PRESENCE, presence_payload());
                 resolve_game_in_background(universe_id);
             }
@@ -428,7 +431,7 @@ pub fn poll() {
             }
             Event::Server { address, port } => {
                 tracing::info!(target: "game", "server {address}:{port}");
-                crate::server_place::announce(&address);
+                crate::play_session::server(&address);
                 STATE.lock().unwrap_or_else(|e| e.into_inner()).server_address = Some(address);
             }
             Event::Left => {
@@ -442,6 +445,7 @@ pub fn poll() {
                 *DEFAULTS.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 STATE.lock().unwrap_or_else(|e| e.into_inner()).left();
                 crate::control::game_left();
+                crate::play_session::end();
                 crate::plugin_host::publish_core(cordial_plugins::core_events::GAME_PRESENCE, serde_json::json!({}));
                 if close_on_leave() {
                     // Through the same door the window's close button uses,

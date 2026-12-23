@@ -10,7 +10,7 @@
 //! - **Username and display name.** Only the numeric user id is logged; a name would need a
 //!   request to `users.roblox.com` on the player's behalf. An always-`null` field would read as
 //!   "not playing".
-//! - **A server location.** Cordial shows one from a table it ships
+//! - **A server location.** The launcher shows one from a table Cordial ships
 //!   (`cordial_runtime::server_place`, ADR-083), which knows only some of Roblox's ranges and goes
 //!   out of date. A plugin gets [`SessionState::server_address`] and not a guess about it.
 //! - **Anything the engine did not say** (frame rate, memory, player list), which needs engine

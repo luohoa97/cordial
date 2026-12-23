@@ -74,6 +74,7 @@ pub mod log_ffi;
 pub mod mimalloc_lib;
 pub mod old_cpu;
 pub mod permissions;
+pub mod play_session;
 pub mod plugin_host;
 pub mod profile;
 pub mod refresh;

@@ -19,8 +19,8 @@
 #![allow(unsafe_code)]
 
 pub use cordial_host_core::{
-    branding, gamescope, network, nvidia, profile, secrets, stacking_gate, startup_watch, title_bar, version,
-    vulkan_probe,
+    branding, gamescope, network, nvidia, play_history, profile, secrets, stacking_gate, startup_watch, title_bar,
+    version, vulkan_probe,
 };
 #[cfg(feature = "webview")]
 pub use cordial_window::webview;

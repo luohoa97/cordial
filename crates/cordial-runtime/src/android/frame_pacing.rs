@@ -7,8 +7,8 @@
 //! complained about.
 //!
 //! Deliberately cheap, because it runs on the engine's render thread inside
-//! `vkQueuePresentKHR`: one monotonic clock read and two relaxed atomic stores per
-//! frame, no allocation, no lock.
+//! `vkQueuePresentKHR`: one monotonic clock read and a few relaxed atomic
+//! operations per frame, no allocation, no lock.
 
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
@@ -96,6 +96,73 @@ pub fn take_hitches() -> Option<String> {
     (HEAD.load(Ordering::Relaxed) > 0).then(|| HITCHES.take())
 }
 
+/// How a whole game ran, for the play history. [`INTERVALS_US`] is its last few
+/// seconds.
+static SESSION: Session = Session::new();
+
+/// Long enough for the hitches of a game loading to be over.
+const SETTLE_NS: u64 = 10_000_000_000;
+
+struct Session {
+    /// Frames before this are not counted. Outside a game none is.
+    from_ns: AtomicU64,
+    total_us: AtomicU64,
+    /// How many frames took this many tenths of a millisecond. The last one also
+    /// has every slower frame.
+    frames: [AtomicU32; 2500],
+}
+
+impl Session {
+    const fn new() -> Self {
+        Session {
+            from_ns: AtomicU64::new(u64::MAX),
+            total_us: AtomicU64::new(0),
+            frames: [const { AtomicU32::new(0) }; 2500],
+        }
+    }
+
+    fn restart(&self, from_ns: u64) {
+        self.from_ns.store(u64::MAX, Ordering::Relaxed);
+        self.total_us.store(0, Ordering::Relaxed);
+        self.frames.iter().for_each(|n| n.store(0, Ordering::Relaxed));
+        self.from_ns.store(from_ns, Ordering::Relaxed);
+    }
+
+    fn note(&self, now_ns: u64, us: u32, active: impl FnOnce() -> bool) {
+        if now_ns < self.from_ns.load(Ordering::Relaxed) || (us >= IDLE_GAP_US && !active()) {
+            return;
+        }
+        self.total_us.fetch_add(u64::from(us), Ordering::Relaxed);
+        self.frames[(us as usize / 100).min(self.frames.len() - 1)].fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn fps(&self) -> Option<(u32, u32)> {
+        let frames: Vec<u64> = self.frames.iter().map(|n| n.load(Ordering::Relaxed).into()).collect();
+        let (n, total_us) = (frames.iter().sum::<u64>(), self.total_us.load(Ordering::Relaxed));
+        if n < 300 || total_us == 0 {
+            return None;
+        }
+        let mut slower = 0;
+        let low = frames.iter().rposition(|count| {
+            slower += count;
+            slower * 100 >= n
+        })?;
+        Some(((n as f64 * 1e6 / total_us as f64).round() as u32, (1e4 / (low as f64 + 0.5)).round() as u32))
+    }
+}
+
+/// A game was joined: count its frames from here.
+pub fn count_session() {
+    SESSION.restart(now_ns() + SETTLE_NS);
+}
+
+/// The average rate of the game being played and its 1% low, the rate that 99 of
+/// 100 frames kept up with. Frames the engine held back because nobody touched
+/// anything are in neither. `None` for a few seconds of play, and on GLES.
+pub fn session_fps() -> Option<(u32, u32)> {
+    SESSION.fps()
+}
+
 fn now_ns() -> u64 {
     static BASE: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     let base = BASE.get_or_init(std::time::Instant::now);
@@ -115,11 +182,11 @@ pub fn record_present() {
     let us = ((now - last) / 1_000).min(u32::MAX as u64) as u32;
     let slot = HEAD.fetch_add(1, Ordering::Relaxed) & (RING - 1);
     INTERVALS_US[slot].store(us, Ordering::Relaxed);
-    HITCHES.note(us, || {
-        // Input just before the gap or during it. The throttle engages some time
-        // after the last mouse move, so its first gap starts later than this.
-        super::input::recently_active(std::time::Duration::from_micros(u64::from(us) + 250_000))
-    });
+    // Input just before the gap or during it. The throttle engages some time
+    // after the last mouse move, so its first gap starts later than this.
+    let active = || super::input::recently_active(std::time::Duration::from_micros(u64::from(us) + 250_000));
+    HITCHES.note(us, active);
+    SESSION.note(now, us, active);
 }
 
 /// The distribution of the last few seconds of frame intervals.
@@ -161,6 +228,30 @@ pub fn summary() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_is_averaged_without_its_loading_or_idle_frames() {
+        let s = Session::new();
+        s.note(5, 16_667, || true);
+        s.restart(100);
+        s.note(99, 400_000, || true);
+        for _ in 0..299 {
+            s.note(100, 10_000, || true);
+        }
+        assert_eq!(s.fps(), None, "too few to say anything");
+        for _ in 0..690 {
+            s.note(100, 10_000, || true);
+        }
+        s.note(100, 1_000_000, || false);
+        assert_eq!(s.fps(), Some((100, 100)));
+        // Eleven of a thousand, so the 1% low is theirs and the average hardly moves.
+        for _ in 0..11 {
+            s.note(100, 40_000, || true);
+        }
+        assert_eq!(s.fps(), Some((97, 25)));
+        s.restart(100);
+        assert_eq!(s.fps(), None);
+    }
 
     #[test]
     fn hitches_are_counted_once_and_idle_frames_are_not_hitches() {

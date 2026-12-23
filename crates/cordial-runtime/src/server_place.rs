@@ -1,4 +1,4 @@
-//! Where the game server is, and about how far, said once after a join.
+//! Where the game server is, and about how far.
 //!
 //! Nobody is asked where an address is: the table below is compiled in
 //! (ADR-083). The estimate is a TCP connection to Roblox's own machine in the
@@ -69,27 +69,13 @@ fn connect_time(range: u8) -> Option<Duration> {
     Some(best)
 }
 
-/// Whichever of the two is known. "About", because the game's own ping is to
-/// another machine at the site and includes the server's frame.
-fn line(place: Option<&str>, distance: Option<Duration>) -> Option<String> {
-    let about = distance.map(|d| format!("about {} ms", d.as_millis().max(1)));
-    match (place, about) {
-        (Some(place), Some(about)) => Some(format!("Connected to {place}  ·  {about}")),
-        (Some(place), None) => Some(format!("Connected to {place}")),
-        (None, Some(about)) => Some(format!("Connected  ·  {about}")),
-        (None, None) => None,
-    }
-}
-
-/// Show it over the game. Returns at once; the measuring is on its own thread.
-pub fn announce(address: &str) {
-    let Some(range) = range(address) else { return };
-    std::thread::spawn(move || {
-        if let Some(line) = line(place(range), distance(range)) {
-            tracing::info!(target: "game", "{line}");
-            crate::android::wayland::show_note(line);
-        }
-    });
+/// Where `address` is and how far, whichever of the two is known. Takes seconds
+/// when nothing answers.
+///
+/// Say "about" with the time: the game's own ping is to another machine at the
+/// site and includes the server's frame.
+pub fn locate(address: &str) -> (Option<&'static str>, Option<Duration>) {
+    range(address).map_or((None, None), |range| (place(range), distance(range)))
 }
 
 #[cfg(test)]
@@ -115,14 +101,5 @@ mod tests {
         for doubtful in [2, 14, 33, 47, 55, 64, 95] {
             assert_eq!(place(doubtful), None, "{doubtful}");
         }
-    }
-
-    #[test]
-    fn what_is_not_known_is_left_out() {
-        let near = Some(Duration::from_millis(60));
-        assert_eq!(line(Some("Seattle, US"), near).as_deref(), Some("Connected to Seattle, US  ·  about 60 ms"));
-        assert_eq!(line(Some("Seattle, US"), None).as_deref(), Some("Connected to Seattle, US"));
-        assert_eq!(line(None, near).as_deref(), Some("Connected  ·  about 60 ms"));
-        assert_eq!(line(None, None), None);
     }
 }

@@ -21,7 +21,8 @@ documented, so it can change or stop without notice.
    cannot read. It may carry a private server's code, which is all it takes to
    get in. The query stays out of the log too.
 4. **The search is signed out.** It carries no cookie and a new session ID each
-   time. Roblox sees the text and the machine's address.
+   time. Roblox sees the text and the machine's address. One request after it is
+   signed in, decision 10.
 5. **A profile that requires a VPN sends nothing until its check passes**
    (ADR-016). The check runs before every search, since a connection can drop.
 6. **Two rounds.** The search answers with names, votes and player counts, and
@@ -29,11 +30,43 @@ documented, so it can change or stop without notice.
    `thumbnails.roblox.com`, and the rows are shown before they arrive.
 7. **Return waits for the answer.** While a search is running the old rows are
    dimmed and nothing is selected, so a fast Return cannot join a game found for
-   an earlier word.
+   an earlier word. A played game that matches is the exception, below.
+8. **Played games come first, at once.** Up to three games from the play history
+   whose name has every typed word at the beginning of a word are shown before
+   Roblox answers, and also when it does not. They match what is typed now, so
+   Return may join them. When the answer comes they stay where they are and it
+   goes under them, or Return would mean another game a moment later. Matching
+   makes no request.
+9. **Connections are kept for 15 seconds** after a request
+   (`cordial_update::http`), so one search after another does not begin with a
+   new one. A profile that requires a VPN gets new ones after each check: one
+   opened before the VPN was up would go around it. ureq 3.3.0 has a limit of
+   its own on idle connections that never applies, so this one is Cordial's.
+10. **Games that cannot be played are folded away under the results**, with the
+    reason, and are not joined from there. They are not left out: somebody who
+    looks for a game should see that it exists and why it is not above. Only
+    those that would have been among the results are listed.
+
+    Roblox says so only to an account (`GuestProhibited` otherwise), so the
+    profile's saved session goes to `games.roblox.com`, and nowhere else, with the
+    IDs of up to twelve games found. The typed text is not in it. Signed out, or
+    without an answer in two seconds for each request, all games stay in the
+    results. An answer is kept for ten minutes, so typing on asks only for new
+    games. Paid games stay in the results, since they can be bought, and so do
+    played ones, which are there before the answer (decision 8).
+
+    Roblox judges the device by the User-Agent. Of 454 games on 2026-12-22 it
+    refused 5 to Cordial's own name, 4 of them made for phones, and 12 to the same
+    name with "Android" added, among them Phantom Forces, which runs here. Only
+    the console edition was refused to both, and only that counts: a row too many
+    is better than hiding a game that works. What the client itself is taken for
+    when it joins is not established.
 
 Advertised games in the answer are left out. Roblox's order is kept otherwise.
 
-## Not decided
+## Changed later
 
-A list of recently played games. Cordial keeps no play history, and whether it
-should is a separate question.
+This said that Cordial keeps no play history. It does since
+[ADR-083](ADR-083-the-server-is-placed-from-a-shipped-table.md), decision 7. A
+result that is in it also shows how long it has been played on this profile. The
+history is not sent with the search.

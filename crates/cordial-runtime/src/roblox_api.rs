@@ -30,6 +30,8 @@ use std::sync::Mutex;
 pub struct GameDetails {
     pub name: String,
     pub creator: String,
+    /// The place the game starts in.
+    pub root_place: Option<u64>,
 }
 
 /// Resolved answers, kept for the life of the process.
@@ -114,6 +116,7 @@ pub fn game_details(universe_id: u64) -> Option<GameDetails> {
                 .and_then(|n| n.as_str())
                 .unwrap_or_default()
                 .to_string(),
+            root_place: entry.get("rootPlaceId").and_then(|id| id.as_u64()),
         })
     });
     with_cache(|c| c.details.insert(universe_id, resolved.clone()));

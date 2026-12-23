@@ -14,6 +14,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use cordial_shell::branding::{self, Brand};
+use cordial_shell::play_history::{self, Played};
 use cordial_shell::{profile, version};
 use cordial_update::store;
 use libadwaita as adw;
@@ -24,10 +25,15 @@ use libadwaita::subclass::prelude::*;
 
 use crate::deep_link::{self, Pasted};
 use crate::game_search::{self, Failed, Game};
+use crate::played::{self, Slideshow};
 use crate::shell_config::ShellConfig;
+use crate::sleigh::{self, Sleigh};
 
 /// How long the bar takes to open. The CSS below repeats it for the corners.
 const MOTION_MS: u32 = 300;
+
+/// The most played games above what the search finds.
+const MOST_PLAYED: usize = 3;
 
 /// How long the typing has to pause before the search is asked.
 const PAUSE: Duration = Duration::from_millis(200);
@@ -71,7 +77,16 @@ button.landing-go:hover { opacity: .9; }
 button.landing-go.idle { opacity: .5; }
 .landing-place { min-width: 44px; min-height: 44px; border-radius: 9px; background: alpha(@window_fg_color, .08); }
 .landing-dim { font-size: 9.75pt; font-weight: 400; opacity: .72; }
+.landing-more { margin-top: 8px; }
+.landing-more title { margin-left: 10px; font-size: 9pt; opacity: .6; }
+.landing-more title:hover { opacity: 1; }
+.landing-more title > expander { margin-right: 6px; }
+/* Dimmed, but the reason has to be readable. */
+.landing-more button:disabled { filter: none; opacity: .7; }
 ";
+
+/// Between the games played before and whatever is next to them.
+const AROUND: f64 = 24.0;
 
 const BUTTON_HEIGHT: f64 = 46.0;
 const FIELD_HEIGHT: f64 = 62.0;
@@ -127,6 +142,32 @@ impl Layout {
             )),
             result: (side, bar_y + FIELD_HEIGHT + 12.0, bar_w, (h - bar_y - FIELD_HEIGHT - 24.0).max(0.0)),
         }
+    }
+
+    /// Where the games played before go with the bar closed: in the middle of
+    /// what is empty above the text and left of the logo. `None` when that is
+    /// less than `least`, and never wider than `most`.
+    fn played(&self, text_h: f64, least: f64, most: f64, height: f64, rtl: bool) -> Option<Rect> {
+        let room = self.text.1 - text_h - 2.0 * AROUND - height;
+        if room < 0.0 {
+            return None;
+        }
+        let y = (AROUND + room / 2.0).round();
+        let width = (self.logo_edge(y + height, rtl) - AROUND - self.text.0).min(most);
+        (width >= least).then_some((self.text.0, y, width.floor(), height))
+    }
+
+    /// The left edge of the logo's own shape at `y`, a leaning line inside its
+    /// square: a fifth of the way in at the top and hardly at all lower down.
+    ///
+    /// Right to left the logo changes sides and is not turned round, so what is
+    /// next to the cards is its other edge, which is at its widest near the top.
+    fn logo_edge(&self, y: f64, rtl: bool) -> f64 {
+        if rtl {
+            return self.art.0 + self.art.2 * 0.026;
+        }
+        let down = ((y - self.art.1) / self.art.3).clamp(0.027, 0.794);
+        self.art.0 + self.art.2 * (0.204 - (down - 0.027) * 0.231)
     }
 }
 
@@ -367,6 +408,7 @@ pub fn glyph(which: Glyph) -> gtk::DrawingArea {
 struct Parts {
     art: adw::Bin,
     text: gtk::Box,
+    played: Slideshow,
     title: gtk::Label,
     roblox: gtk::Label,
     field: gtk::Overlay,
@@ -390,12 +432,24 @@ mod imp {
         pub(super) open: Cell<bool>,
         /// Kept only because a dropped monitor stops watching.
         pub(super) builds: RefCell<Option<gio::FileMonitor>>,
+        /// The profile's play history, its file being watched, and which file.
+        pub(super) history: RefCell<Vec<Played>>,
+        pub(super) watched: RefCell<Option<(PathBuf, gio::FileMonitor)>>,
         /// The logo, and how many pixels across it was drawn.
         pub(super) logo: RefCell<Option<(i32, gdk::Texture)>>,
+        /// Only with Frostbite, and the logo's left edge with the bar closed.
+        pub(super) sleigh: RefCell<Option<Sleigh>>,
+        pub(super) logo_closed: Cell<f32>,
+        /// The row of each of `games`, in the same order.
+        pub(super) shown: RefCell<Vec<gtk::Button>>,
+        /// The profile whose character was asked for.
+        pub(super) rider_of: RefCell<Option<PathBuf>>,
         pub(super) config: std::cell::OnceCell<Rc<RefCell<ShellConfig>>>,
         /// The rows under the bar, each with what joining it gives `win.join`.
         pub(super) found: RefCell<Vec<(gtk::Button, String)>>,
         pub(super) selected: Cell<Option<usize>>,
+        /// The games in the rows, kept while the next answer is on its way.
+        pub(super) games: RefCell<Vec<Game>>,
         /// Counts edits, so an answer to an older one is dropped.
         pub(super) edit: Cell<u64>,
     }
@@ -444,6 +498,9 @@ mod imp {
                 if let Some(logo) = self.logo(f64::from(at.width())) {
                     snapshot.append_texture(&logo, &at);
                 }
+                if let Some(sleigh) = &*self.sleigh.borrow() {
+                    sleigh.draw(snapshot, &at, self.logo_closed.get(), self.obj().width() as f32);
+                }
             }
             self.parent_snapshot(snapshot);
         }
@@ -465,13 +522,11 @@ mod imp {
         fn size_allocate(&self, width: i32, height: i32, _baseline: i32) {
             let Some(p) = self.parts.get() else { return };
             let wants = |w: &gtk::Widget| f64::from(w.measure(gtk::Orientation::Horizontal, -1).1);
-            let at = Layout::at(
-                f64::from(width),
-                f64::from(height),
-                self.t.get(),
-                wants(p.go.upcast_ref()),
-                wants(p.join.upcast_ref()),
-            );
+            let (go, join) = (wants(p.go.upcast_ref()), wants(p.join.upcast_ref()));
+            let at = |t| Layout::at(f64::from(width), f64::from(height), t, go, join);
+            // Placed as if the bar were closed: it fades and does not move.
+            let shut = at(0.0);
+            let at = at(self.t.get());
             // Mirrored here for right to left. GTK mirrors margins and labels
             // but not an allocation of one's own, so Play covered the text.
             let rtl = self.obj().direction() == gtk::TextDirection::Rtl;
@@ -484,9 +539,19 @@ mod imp {
                 child.allocate(w, (h as i32).max(least_h), -1, Some(to));
             };
             put(p.art.upcast_ref(), at.art);
+            let closed = if rtl { f64::from(width) - shut.art.2 - shut.art.0 } else { shut.art.0 };
+            self.logo_closed.set(closed as f32);
             let text_w = wants(p.text.upcast_ref()).min(f64::from(width) - 2.0 * at.text.0);
             let text_h = f64::from(p.text.measure(gtk::Orientation::Vertical, text_w as i32).1);
             put(p.text.upcast_ref(), (at.text.0, at.text.1 - text_h, text_w, text_h));
+            let (least, most, ..) = p.played.measure(gtk::Orientation::Horizontal, -1);
+            let tall = p.played.measure(gtk::Orientation::Vertical, -1).1;
+            let played = shut.played(text_h, least.into(), most.into(), tall.into(), rtl);
+            let played = played.filter(|_| !p.played.is_empty());
+            p.played.set_child_visible(played.is_some());
+            if let Some(played) = played {
+                put(p.played.upcast_ref(), played);
+            }
             put(p.field.upcast_ref(), at.field);
             put(p.go.upcast_ref(), at.go);
             put(p.result.upcast_ref(), at.result);
@@ -510,7 +575,7 @@ impl Page {
         page.set_overflow(gtk::Overflow::Hidden);
 
         let css = gtk::CssProvider::new();
-        css.load_from_string(CSS);
+        css.load_from_string(&[CSS, played::CSS].concat());
         gtk::style_context_add_provider_for_display(
             &WidgetExt::display(&page),
             &css,
@@ -602,11 +667,16 @@ impl Page {
             .child(&rows)
             .hscrollbar_policy(gtk::PolicyType::Never)
             .can_target(false)
+            // Or it is a stop for Tab that nobody can see.
+            .can_focus(false)
             .css_classes(["landing-result"])
             .build();
 
+        let played = Slideshow::new();
         // In this order, so Play is drawn over the field it slides into.
-        for child in [art.upcast_ref::<gtk::Widget>(), text.upcast_ref(), result.upcast_ref(), field.upcast_ref()] {
+        let children: [&gtk::Widget; 5] =
+            [art.upcast_ref(), text.upcast_ref(), played.upcast_ref(), result.upcast_ref(), field.upcast_ref()];
+        for child in children {
             child.set_parent(&page);
         }
         go.set_parent(&page);
@@ -640,8 +710,17 @@ impl Page {
         let motion = adw::TimedAnimation::new(&page, 0.0, 1.0, MOTION_MS, target);
         motion.set_easing(adw::Easing::EaseOutQuart);
         let _ = page.imp().motion.set(motion);
-        let _ =
-            page.imp().parts.set(Parts { art, text, title, roblox, field, join, entry, go, go_label, result, rows });
+        let parts = Parts { art, text, played, title, roblox, field, join, entry, go, go_label, result, rows };
+        let _ = page.imp().parts.set(parts);
+
+        let click = gtk::GestureClick::new();
+        let weak = page.downgrade();
+        click.connect_released(move |_, _, x, y| {
+            if let Some(page) = weak.upgrade().filter(|page| page.imp().open.get() && !page.is_on_bar(x, y)) {
+                page.collapse();
+            }
+        });
+        page.add_controller(click);
 
         // The accent and light or dark can both change while this is open.
         page.connect_map(|page| page.colour_title());
@@ -676,9 +755,68 @@ impl Page {
         p.title.set_attributes(Some(&attributes));
     }
 
-    /// Say which Roblox Play starts, now and whenever the store changes.
+    /// Say which Roblox Play starts, now and whenever the store changes, and
+    /// show what the profile has played.
     pub fn describe(&self) {
         self.parts().roblox.set_text(&roblox_line(&self.config().borrow()));
+        self.show_history();
+        if branding::current() == Brand::Frostbite {
+            self.show_sleigh();
+        }
+    }
+
+    fn show_sleigh(&self) {
+        let Ok(dir) = profile::dir(&self.config().borrow().profile) else { return };
+        if self.imp().rider_of.replace(Some(dir.clone())).as_ref() == Some(&dir) {
+            return;
+        }
+        match Sleigh::new() {
+            Ok(sleigh) => self.imp().sleigh.replace(Some(sleigh)),
+            Err(e) => return tracing::debug!(target: "window", "could not draw the sleigh: {e}"),
+        };
+        self.queue_draw();
+        let weak = self.downgrade();
+        glib::spawn_future_local(async move {
+            let asked = dir.clone();
+            let Ok(Some(rider)) = gio::spawn_blocking(move || sleigh::rider(&asked)).await else { return };
+            // Another profile may have been chosen while Roblox answered.
+            let Some(page) = weak.upgrade().filter(|page| page.imp().rider_of.borrow().as_ref() == Some(&dir)) else {
+                return;
+            };
+            if let Some(sleigh) = page.imp().sleigh.borrow_mut().as_mut() {
+                sleigh.rider = Some(rider);
+            }
+            page.queue_draw();
+        });
+    }
+
+    fn show_history(&self) {
+        let Ok(dir) = profile::dir(&self.config().borrow().profile) else { return };
+        let games = play_history::load(&dir).unwrap_or_else(|e| {
+            tracing::warn!(target: "window", "could not read the play history: {e}");
+            Vec::new()
+        });
+        self.parts().played.show(&games, &dir);
+        self.imp().history.replace(games);
+        self.queue_allocate();
+
+        // A client writes it while the launcher is open, and Settings clears it.
+        let path = play_history::path_in(&dir);
+        if self.imp().watched.borrow().as_ref().is_some_and(|(watched, _)| *watched == path) {
+            return;
+        }
+        let file = gio::File::for_path(&path);
+        let monitor = match file.monitor_file(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE) {
+            Ok(monitor) => monitor,
+            Err(e) => return tracing::debug!(target: "window", "not watching the play history: {e}"),
+        };
+        let weak = self.downgrade();
+        monitor.connect_changed(move |_, _, _, _| {
+            if let Some(page) = weak.upgrade() {
+                page.show_history();
+            }
+        });
+        self.imp().watched.replace(Some((path, monitor)));
     }
 
     fn config(&self) -> &Rc<RefCell<ShellConfig>> {
@@ -718,6 +856,18 @@ impl Page {
         p.go.grab_focus();
     }
 
+    /// Whether a point is on the bar or in what was found, also between two
+    /// rows. Below the last row it is not, though the list reaches further.
+    fn is_on_bar(&self, x: f64, y: f64) -> bool {
+        let p = self.parts();
+        let (x, y) = (x as f32, y as f32);
+        let on = |bounds: &graphene::Rect| bounds.contains_point(&graphene::Point::new(x, y));
+        let rows_end =
+            p.rows.last_child().and_then(|row| row.compute_bounds(self)).map_or(0.0, |row| row.y() + row.height());
+        p.field.compute_bounds(self).is_some_and(|field| on(&field))
+            || p.result.compute_bounds(self).is_some_and(|list| on(&list) && y <= rows_end)
+    }
+
     fn set_open(&self, open: bool) {
         let imp = self.imp();
         if imp.open.replace(open) == open {
@@ -732,6 +882,8 @@ impl Page {
         p.entry.set_can_focus(open);
         p.entry.update_state(&[gtk::accessible::State::Hidden(!open)]);
         p.result.set_can_target(open);
+        p.result.set_can_focus(open);
+        p.played.put_away(open);
         if open {
             self.add_css_class("open");
         } else {
@@ -783,14 +935,28 @@ impl Page {
         } else if let Ok(pasted) = deep_link::from_pasted(text) {
             let (name, about) = describe_join(text, &pasted);
             self.clear_rows();
-            self.add_row(Some(glyph(Glyph::Link).upcast()), &name, &dim(about), None, text.to_owned());
+            let content = row_content(Some(glyph(Glyph::Link).upcast()), &name, &dim(about), None);
+            self.add_row(&p.rows, &content, Some(text.to_owned()));
             self.select(Some(0));
         } else if is_link(text) {
             self.say("Not a Roblox game link or a place ID");
         } else {
             // What the last search found stays, dimmed, until this one answers.
-            p.rows.add_css_class("waiting");
-            self.select(None);
+            // Played games that match are there at once, on top.
+            let played = self.played(text);
+            if played.is_empty() {
+                p.rows.add_css_class("waiting");
+                self.select(None);
+            } else {
+                let old = self.imp().games.take();
+                self.show_games(&played, 0);
+                let old = old
+                    .into_iter()
+                    .filter(|old| old.unavailable.is_none() && played.iter().all(|game| game.universe != old.universe));
+                let old: Vec<Game> = old.take(game_search::MOST - played.len()).collect();
+                old.iter().for_each(|game| self.add_game(&p.rows, game, false));
+                self.imp().games.borrow_mut().extend(old);
+            }
             let (weak, query) = (self.downgrade(), text.to_owned());
             glib::timeout_add_local_once(PAUSE, move || {
                 if let Some(page) = weak.upgrade().filter(|page| page.imp().edit.get() == edit) {
@@ -807,64 +973,145 @@ impl Page {
         let weak = self.downgrade();
         let current = move || weak.upgrade().filter(|page| page.imp().edit.get() == edit);
         glib::spawn_future_local(async move {
+            let typed = query.clone();
             let answer = gio::spawn_blocking(move || game_search::search(&query, &dir)).await;
             let Some(page) = current() else { return };
+            let (played, selected) = (page.played(&typed), page.imp().selected.get().unwrap_or(0));
             let games = match answer {
-                Ok(Ok(games)) if games.is_empty() => return page.say("No games found"),
-                Ok(Ok(games)) => games,
-                Ok(Err(Failed::Vpn)) => {
-                    return page.say("This profile's VPN check did not pass, so nothing was searched")
-                }
-                Ok(Err(Failed::NoAnswer)) | Err(_) => {
-                    return page.say("Roblox's search did not answer. A game link or place ID still works")
+                Ok(Ok(games)) => game_search::merge(played, games),
+                failed => {
+                    page.show_games(&played, selected);
+                    return page.note(match failed {
+                        Ok(Err(Failed::Vpn)) => "This profile's VPN check did not pass, so nothing was searched",
+                        _ => "Roblox's search did not answer. A game link or place ID still works",
+                    });
                 }
             };
-            page.show_games(&games, 0);
+            if games.is_empty() {
+                return page.say("No games found");
+            }
+            page.show_games(&games, selected);
             drop(page);
             let Ok(games) = gio::spawn_blocking(move || game_search::decorate(games)).await else { return };
             if let Some(page) = current() {
-                page.show_games(&games, page.imp().selected.get().unwrap_or(0));
+                page.complete(&games);
             }
         });
     }
 
+    /// The games played on this profile that `query` could mean, the last one
+    /// first. Nothing is asked for them.
+    fn played(&self, query: &str) -> Vec<Game> {
+        let cards = &self.parts().played;
+        let history = self.imp().history.borrow();
+        let named = history.iter().map(|played| (played, cards.name(played)));
+        named
+            .filter(|(_, name)| game_search::matches(query, name))
+            .map(|(played, name)| Game {
+                universe: played.universe,
+                place: played.place,
+                name,
+                creator: played.creator.clone(),
+                icon: cards.icon(played.universe),
+                ..Default::default()
+            })
+            .take(MOST_PLAYED)
+            .collect()
+    }
+
     fn show_games(&self, games: &[Game], selected: usize) {
         self.clear_rows();
-        for game in games {
-            let icon = game.icon.as_ref().map(|icon| {
-                let image = gtk::Image::from_paintable(Some(icon));
-                image.set_pixel_size(44);
-                image.set_accessible_role(gtk::AccessibleRole::Presentation);
-                image.upcast()
-            });
-            let about = gtk::Box::builder().spacing(5).css_classes(["landing-dim"]).build();
-            if !game.creator.is_empty() {
-                let creator = gtk::Label::new(Some(&game.creator));
-                creator.set_ellipsize(pango::EllipsizeMode::End);
-                about.append(&creator);
-            }
-            if game.verified {
-                let badge = glyph(Glyph::Verified);
-                badge.set_content_width(12);
-                badge.set_content_height(12);
-                badge.set_accessible_role(gtk::AccessibleRole::Img);
-                badge.update_property(&[gtk::accessible::Property::Label("Verified")]);
-                about.append(&badge);
-            }
-            if let Some(liked) = game.liked {
-                let dot = if game.creator.is_empty() { "" } else { "·  " };
-                about.append(&gtk::Label::new(Some(&format!("{dot}{liked}% liked"))));
-            }
-            let playing = format!("{} playing", game_search::grouped(game.players));
-            self.add_row(icon, &game.name, &about, Some(&playing), game.place.to_string());
+        let (others, playable): (Vec<_>, Vec<_>) = games.iter().partition(|game| game.unavailable.is_some());
+        let rows = &self.parts().rows;
+        playable.iter().for_each(|game| self.add_game(rows, game, true));
+        if !others.is_empty() {
+            rows.append(&self.unavailable(&others));
         }
-        self.select(Some(selected));
+        self.imp().games.replace(games.to_vec());
+        self.select((!playable.is_empty()).then_some(selected));
         self.show_whether_it_goes();
+    }
+
+    /// The rows of [`Self::show_games`] again, now with creators and icons. In the
+    /// same buttons: a click while they were replaced was lost, about one in 18.
+    fn complete(&self, games: &[Game]) {
+        for (row, game) in self.imp().shown.borrow().iter().zip(games) {
+            row.set_child(Some(&self.about_game(game)));
+        }
+        self.imp().games.replace(games.to_vec());
+    }
+
+    /// The games that cannot be played, folded away until somebody wonders where
+    /// one is.
+    fn unavailable(&self, games: &[&Game]) -> gtk::Expander {
+        let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).margin_top(4).build();
+        games.iter().for_each(|game| self.add_game(&list, game, false));
+        let more = gtk::Expander::builder()
+            .label(format!("{} not available", games.len()))
+            .child(&list)
+            .css_classes(["landing-more"])
+            .build();
+        // It only knows Space, and Return would join the selected game.
+        let keys = gtk::ShortcutController::new();
+        keys.add_shortcut(gtk::Shortcut::new(
+            gtk::ShortcutTrigger::parse_string("Return|KP_Enter"),
+            gtk::ShortcutAction::parse_string("activate"),
+        ));
+        more.add_controller(keys);
+        more
+    }
+
+    /// `current` is whether it is for what is typed now. If not, it is only there
+    /// to be looked at.
+    fn add_game(&self, into: &gtk::Box, game: &Game, current: bool) {
+        self.add_row(into, &self.about_game(game), current.then(|| game.place.to_string()));
+    }
+
+    fn about_game(&self, game: &Game) -> gtk::Box {
+        let icon = game.icon.as_ref().map(|icon| {
+            let image = gtk::Image::from_paintable(Some(icon));
+            image.set_pixel_size(44);
+            image.set_accessible_role(gtk::AccessibleRole::Presentation);
+            image.upcast()
+        });
+        let about = gtk::Box::builder().spacing(5).css_classes(["landing-dim"]).build();
+        if !game.creator.is_empty() {
+            let creator = gtk::Label::new(Some(&game.creator));
+            creator.set_ellipsize(pango::EllipsizeMode::End);
+            about.append(&creator);
+        }
+        if game.verified {
+            let badge = glyph(Glyph::Verified);
+            badge.set_content_width(12);
+            badge.set_content_height(12);
+            badge.set_accessible_role(gtk::AccessibleRole::Img);
+            badge.update_property(&[gtk::accessible::Property::Label("Verified")]);
+            about.append(&badge);
+        }
+        if let Some(liked) = game.liked {
+            let dot = if game.creator.is_empty() { "" } else { "·  " };
+            about.append(&gtk::Label::new(Some(&format!("{dot}{liked}% liked"))));
+        }
+        if let Some(seconds) = self.seconds_played(game.universe) {
+            let dot = if about.first_child().is_none() { "" } else { "·  " };
+            about.append(&gtk::Label::new(Some(&format!("{dot}{} played", play_history::time_played(seconds)))));
+        }
+        let side = game.unavailable.map(str::to_owned).or_else(|| game.players.map(played::playing));
+        row_content(icon, &game.name, &about, side.as_deref())
+    }
+
+    fn seconds_played(&self, universe: u64) -> Option<u64> {
+        self.imp().history.borrow().iter().find(|game| game.universe == universe).map(|game| game.seconds)
     }
 
     /// One line where the rows would be.
     fn say(&self, what: &str) {
         self.clear_rows();
+        self.note(what);
+    }
+
+    /// The same under the rows that are there.
+    fn note(&self, what: &str) {
         let note = dim(what);
         note.set_wrap(true);
         note.set_margin_start(10);
@@ -877,42 +1124,21 @@ impl Page {
         let p = self.parts();
         self.select(None);
         self.imp().found.borrow_mut().clear();
+        self.imp().games.take();
+        self.imp().shown.take();
         p.rows.remove_css_class("waiting");
         while let Some(old) = p.rows.first_child() {
             p.rows.remove(&old);
         }
     }
 
-    /// `join` is what the row hands `win.join`.
-    fn add_row(
-        &self,
-        icon: Option<gtk::Widget>,
-        name: &str,
-        about: &impl IsA<gtk::Widget>,
-        side: Option<&str>,
-        join: String,
-    ) {
-        let place = gtk::CenterBox::builder()
-            .valign(gtk::Align::Center)
-            .overflow(gtk::Overflow::Hidden)
-            .css_classes(["landing-place"])
-            .build();
-        place.set_center_widget(icon.as_ref());
-        let name = gtk::Label::builder().label(name).xalign(0.0).ellipsize(pango::EllipsizeMode::End).build();
-        let lines = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .valign(gtk::Align::Center)
-            .hexpand(true)
-            .build();
-        lines.append(&name);
-        lines.append(about);
-        let content = gtk::Box::builder().spacing(15).build();
-        content.append(&place);
-        content.append(&lines);
-        if let Some(side) = side {
-            content.append(&dim(side));
-        }
-        let row = gtk::Button::builder().child(&content).css_classes(["flat"]).build();
+    /// `join` is what the row hands `win.join`. Without it nothing can be done
+    /// with the row.
+    fn add_row(&self, into: &gtk::Box, content: &gtk::Box, join: Option<String>) {
+        let row = gtk::Button::builder().child(content).css_classes(["flat"]).sensitive(join.is_some()).build();
+        into.append(&row);
+        self.imp().shown.borrow_mut().push(row.clone());
+        let Some(join) = join else { return };
         let at = self.imp().found.borrow().len();
         let weak = self.downgrade();
         row.connect_clicked(move |_| {
@@ -931,7 +1157,6 @@ impl Page {
             }
         });
         row.add_controller(motion);
-        self.parts().rows.append(&row);
         self.imp().found.borrow_mut().push((row, join));
     }
 
@@ -1033,6 +1258,27 @@ impl Page {
         });
         window.add_controller(keys);
     }
+}
+
+fn row_content(icon: Option<gtk::Widget>, name: &str, about: &impl IsA<gtk::Widget>, side: Option<&str>) -> gtk::Box {
+    let place = gtk::CenterBox::builder()
+        .valign(gtk::Align::Center)
+        .overflow(gtk::Overflow::Hidden)
+        .css_classes(["landing-place"])
+        .build();
+    place.set_center_widget(icon.as_ref());
+    let name = gtk::Label::builder().label(name).xalign(0.0).ellipsize(pango::EllipsizeMode::End).build();
+    let lines =
+        gtk::Box::builder().orientation(gtk::Orientation::Vertical).valign(gtk::Align::Center).hexpand(true).build();
+    lines.append(&name);
+    lines.append(about);
+    let content = gtk::Box::builder().spacing(15).build();
+    content.append(&place);
+    content.append(&lines);
+    if let Some(side) = side {
+        content.append(&dim(side));
+    }
+    content
 }
 
 fn dim(text: &str) -> gtk::Label {
@@ -1148,6 +1394,14 @@ mod tests {
     }
 
     #[test]
+    fn the_cards_fit_the_designed_size_and_not_a_small_one() {
+        let at = |w, h| Layout::at(w, h, 0.0, 0.0, 0.0).played(150.0, 300.0, 430.0, 210.0, false);
+        assert!(at(1024.0, 754.0).is_some());
+        assert_eq!(at(480.0, 754.0), None);
+        assert_eq!(at(1024.0, 480.0), None);
+    }
+
+    #[test]
     fn nothing_overlaps_or_leaves_the_page_at_any_size() {
         for w in (320..2600).step_by(40) {
             for h in (300..1500).step_by(50) {
@@ -1161,6 +1415,15 @@ mod tests {
                 assert!(open.field.0 + open.field.2 <= w, "{w}x{h}");
                 assert!(open.go.0 >= open.field.0 && open.go.0 + open.go.2 <= open.field.0 + open.field.2);
                 assert!(open.art.0 >= open.field.0 + open.field.2, "{w}x{h}");
+                // The cards, with the text at its usual height and at twice it.
+                for (text_h, rtl) in [(150.0, false), (300.0, false), (150.0, true)] {
+                    let Some(cards) = shut.played(text_h, 300.0, 430.0, 210.0, rtl) else { continue };
+                    assert!(cards.1 >= AROUND && cards.1 + cards.3 + AROUND <= shut.text.1 - text_h, "{w}x{h}");
+                    assert!((300.0..=430.0).contains(&cards.2), "{w}x{h}");
+                    // The logo leans away to the right going up, so its edge at
+                    // the foot of the cards is the nearest it comes.
+                    assert!(cards.0 + cards.2 + AROUND <= shut.logo_edge(cards.1 + cards.3, rtl), "{w}x{h}");
+                }
             }
         }
     }

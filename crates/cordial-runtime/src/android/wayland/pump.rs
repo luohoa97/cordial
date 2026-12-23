@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::drag_hold::CAMERA_BUTTONS;
 use super::lock_state::LOCK;
-use super::placement::{take_pending_note, take_pending_title_bar, INSTR_QUEUE_COMMITS, INSTR_SET_POSITIONS};
+use super::placement::{take_pending_title_bar, INSTR_QUEUE_COMMITS, INSTR_SET_POSITIONS};
 use super::protocol::WlInterface;
 use super::{current, WaylandWindow};
 
@@ -141,9 +141,6 @@ impl WaylandWindow {
         let _phases = PumpPhases { started: pump_started, gtk_ms };
         if self.host.0.wl_surface().is_none() {
             return;
-        }
-        if let Some(text) = take_pending_note() {
-            self.host.0.show_note(&text);
         }
         *self.focused_seen.lock().unwrap_or_else(|e| e.into_inner()) = self.host.0.focused();
         self.sync_canvas_geometry();

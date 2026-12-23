@@ -120,6 +120,12 @@ pub(super) fn matching_profile_with(
     matches.next().is_none().then_some(first)
 }
 
+/// The session this profile is signed in with, without changing it.
+pub(super) fn session(profile_dir: &Path, store: Store) -> Option<SessionCookie> {
+    let kind = Kind::Cookies;
+    session_from_store(&secrets::snapshot(SnapshotRequest { store, profile_dir, kind, max_bytes: MAX_COOKIE_BYTES })?)
+}
+
 #[cfg(test)]
 pub(crate) fn snapshot_for_test(name: &str, profile_dir: &Path, store: Store) -> Option<ProfileMatch> {
     Some(ProfileMatch {
