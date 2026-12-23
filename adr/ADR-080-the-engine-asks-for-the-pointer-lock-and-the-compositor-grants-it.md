@@ -55,6 +55,7 @@ The surface depends on the compositor:
 | Compositor | Surface | Why |
 |---|---|---|
 | KWin | toplevel | it activates a lock on a subsurface and still lets the cursor leave it (KDE bug 463088) |
+| sway | toplevel | it activates a lock only on the surface with keyboard focus, and never answers for the canvas (#413, sway 1.12) |
 | Hyprland up to 0.56 | toplevel | it never answers for a subsurface |
 | Hyprland 0.57 | canvas | it never answers for the toplevel (ADR-060) |
 | others | canvas | that surface has the pointer |
