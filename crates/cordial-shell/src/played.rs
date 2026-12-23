@@ -99,6 +99,11 @@ fn slot(away: f64, spread: f64) -> Slot {
     }
 }
 
+/// What a card is built from once. The rest of a game is only text on it.
+fn identity(game: &Played) -> (u64, u64, &str) {
+    (game.universe, game.place, &game.creator)
+}
+
 struct Card {
     button: gtk::Button,
     art: gtk::Image,
@@ -341,8 +346,15 @@ impl Slideshow {
     pub fn show(&self, games: &[Played], profile_dir: &Path) {
         let imp = self.imp();
         let games = &games[..games.len().min(MOST)];
-        if imp.cards.borrow().iter().map(|card| &card.game).eq(games) {
-            return;
+        // A client saves every minute. Only the numbers change then, and the card
+        // under somebody's pointer must not become another game for that.
+        let same = *imp.profile_dir.borrow() == *profile_dir
+            && imp.cards.borrow().iter().map(|card| identity(&card.game)).eq(games.iter().map(identity));
+        if same {
+            for (card, game) in imp.cards.borrow_mut().iter_mut().zip(games) {
+                card.game.clone_from(game);
+            }
+            return self.show_now();
         }
         let focused = self.has_focus_inside();
         if let Some(motion) = imp.motion.get() {
@@ -735,6 +747,27 @@ mod tests {
         assert_eq!(offset(4, 0.0, 5), -1.0);
         assert_eq!(offset(0, 14.0, 5), 1.0);
         assert_eq!([offset(1, 0.0, 2), offset(0, 1.0, 2)], [1.0, -1.0]);
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run alone with isolated XDG directories"]
+    fn a_save_changes_the_cards_and_does_not_move_them() {
+        use cordial_shell::network::{save, Mode, NetworkConfig};
+        adw::init().unwrap();
+        // Two profiles whose check fails, so nothing is asked for.
+        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let refuses = NetworkConfig { mode: Mode::VpnRequired, check: vec!["false".into()] };
+        dirs.iter().for_each(|dir| save(dir.path(), &refuses).unwrap());
+        let games =
+            |seconds| [1, 2, 3].map(|universe| Played { universe, place: universe, seconds, ..Default::default() });
+        let show = Slideshow::new();
+        show.show(&games(3600), dirs[0].path());
+        show.step(1.0);
+        show.show(&games(7200), dirs[0].path());
+        assert_eq!((show.front(), show.imp().cards.borrow()[1].stats[0].text().as_str()), (1, "2 h"));
+        // Another profile starts at its own last game.
+        show.show(&games(7200), dirs[1].path());
+        assert_eq!(show.front(), 0);
     }
 
     #[test]
