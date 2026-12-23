@@ -47,7 +47,7 @@ const manifest = {
   // them, and edit the body once to write the thread marker in. It never reads
   // code, never touches pull requests, and has no business with either.
   default_permissions: { issues: "write", metadata: "read" },
-  default_events: ["issue_comment"],
+  default_events: ["issue_comment", "issues"],
   description:
     "Files Cordial issues from Discord, so people without a GitHub account can report properly.",
 };

@@ -101,7 +101,12 @@ export class Discord {
     // they are in the first message rather than a second one below it -- a
     // forum post's starter message takes components when it is created with
     // the thread, and a text-channel thread's is posted here anyway.
-    const message = { components: opening, flags: IS_COMPONENTS_V2 };
+    // The title in it is anybody's text, so it may not ping, as in `postComponents`.
+    const message = {
+      components: opening,
+      flags: IS_COMPONENTS_V2,
+      allowed_mentions: { parse: [] },
+    };
     try {
       const forum = await this.#call("POST", `/channels/${channelId}/threads`, {
         name,
