@@ -11,7 +11,7 @@ Plugins are TypeScript run under [Deno](https://deno.com) ([ADR-008](/adr/ADR-00
 
 Where there is no `deno` on `PATH`, **Settings → Plugins** shows a row offering to download it. The row is absent when you already have one, and a `deno` on `PATH` is always used in preference to the downloaded one.
 
-- It is a pinned Deno release, about 39 MB, downloaded once.
+- It is a pinned Deno release, about 39 MB. When a Cordial update pins a newer one, the row comes back and plugins wait until you download it again (0.37.2 is the first to do this).
 - Its checksum is written into Cordial's source and verified before the file is put in place.
 - It lands under Cordial's own data directory, not anywhere system-wide.
 
