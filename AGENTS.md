@@ -260,9 +260,10 @@ the input rate beside it.
 ## Say which build you are talking about
 
 Quote the full window title, `Cordial <version> (<commit>[-dirty])`, or better
-the block from `cordial --diagnostics`, in any report. `-dirty` means built from
-a tree with uncommitted changes. `Cargo.toml` is the version, and CI refuses a
-tag that disagrees with it (`crates/cordial-host-core/src/version.rs`).
+the block from `cordial --diagnostics`, in any report. A release build has no
+commit in it, except that a stable Flatpak may. `-dirty` means built from a tree
+with uncommitted changes. `Cargo.toml` is the version, and CI refuses a tag that
+disagrees with it (`crates/cordial-host-core/src/version.rs`).
 
 ## Ask a debugger before you theorise
 

@@ -10,6 +10,7 @@ use cordial_shell::secrets::Store;
 pub(crate) use profile::ProfileMatch;
 pub use ticket::LaunchTicket;
 use transport::AccountId;
+pub(crate) use transport::Playability;
 
 /// An unreadable profile cannot establish an account match. Duplicate accounts
 /// deliberately leave the choice to the user instead of choosing by directory order.
@@ -19,10 +20,26 @@ pub(crate) fn matching_profile(root: &Path, account: AccountId, store: Store) ->
 
 pub(crate) fn resolve(ticket: LaunchTicket) -> Option<ProfileMatch> {
     let account = transport::lookup(&ticket)?;
-    let root = cordial_shell::profile::root();
-    // Asked every time: Settings can change the answer while this process runs.
-    let store = cordial_shell::secrets::configured(&root.join("*/cookies"));
-    matching_profile(&root, account, store)
+    matching_profile(&cordial_shell::profile::root(), account, store())
+}
+
+/// The user ID this profile is signed in as, or `None` when nobody is. Nothing is
+/// sent. Blocking.
+pub(crate) fn user(profile_dir: &Path) -> Option<u64> {
+    profile::account(profile_dir, store()).map(|account| account.0.get())
+}
+
+/// Whether this profile's account can play `universes`, or `None`: signed out, or
+/// Roblox did not say. Blocking, and the caller checks the profile's VPN first
+/// (ADR-016).
+pub(crate) fn playability(profile_dir: &Path, universes: &[u64]) -> Option<Vec<Playability>> {
+    transport::playability(&profile::session(profile_dir, store())?, universes)
+}
+
+/// Where this launcher's profiles keep their sign-ins. Asked every time: Settings
+/// can change the answer while this process runs.
+fn store() -> Store {
+    cordial_shell::secrets::configured(&cordial_shell::profile::root().join("*/cookies"))
 }
 
 #[cfg(test)]

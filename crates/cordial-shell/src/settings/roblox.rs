@@ -489,9 +489,54 @@ You stay signed in, and your plugins and what you allowed them to do are untouch
         });
     }
     data_group.add(&clear_row);
+    if let Some(dir) = profile_dir {
+        data_group.add(&history_row(parent.as_ref(), dir, &profile_name));
+    }
     page.add(&data_group);
 
     page
+}
+
+/// Clears what the launcher's cards and search rows show. Works while a client
+/// runs: the client reads the file again before it adds to it.
+fn history_row(window: &gtk::Window, dir: std::path::PathBuf, profile: &str) -> adw::ActionRow {
+    use cordial_shell::play_history;
+
+    let none = format!("Nothing played on the {profile} profile yet.");
+    let games = play_history::load(&dir).map_or(1, |games| games.len());
+    let row = adw::ActionRow::builder()
+        .title("Clear play history")
+        .subtitle(match games {
+            0 => none.clone(),
+            1 => "One game, with your time in it. It is only on this computer.".into(),
+            n => format!("{n} games, with your time in each. It is only on this computer."),
+        })
+        .subtitle_lines(2)
+        .build();
+    let clear = gtk::Button::builder().label("Clear").valign(gtk::Align::Center).sensitive(games > 0).build();
+    clear.add_css_class("destructive-action");
+    row.add_suffix(&clear);
+    let (window, shown) = (window.clone(), row.clone());
+    clear.connect_clicked(move |clear| {
+        let dialog = adw::AlertDialog::builder()
+            .heading("Clear play history?")
+            .body("The games you played on this profile, your time in them and how they ran are deleted. This cannot be undone.")
+            .default_response("cancel")
+            .close_response("cancel")
+            .build();
+        dialog.add_responses(&[("cancel", "Cancel"), ("clear", "Clear")]);
+        dialog.set_response_appearance("clear", adw::ResponseAppearance::Destructive);
+        let (dir, none, row, clear) = (dir.clone(), none.clone(), shown.clone(), clear.clone());
+        dialog.connect_response(Some("clear"), move |_, _| match play_history::clear(&dir) {
+            Ok(()) => {
+                row.set_subtitle(&none);
+                clear.set_sensitive(false);
+            }
+            Err(e) => row.set_subtitle(&format!("Could not clear it: {e}")),
+        });
+        dialog.present(Some(&window));
+    });
+    row
 }
 
 #[cfg(test)]

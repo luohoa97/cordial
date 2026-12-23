@@ -1350,6 +1350,8 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
     INPUT_PUMP_WAITING.store(false, Ordering::Release);
     INPUT_PUMP_WAKE_FD.store(-1, Ordering::Release);
     crate::cookies::flush("teardown");
+    // Closing the window in a game ends the run without the engine leaving it.
+    crate::play_session::finish();
     if let Some(handle) = game_activity_handle {
         teardown(handle);
     }

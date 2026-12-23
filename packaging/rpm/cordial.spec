@@ -215,7 +215,8 @@ export CC=clang CXX=clang++
 # Derived from %%{describe}, which make-srpm.sh already substitutes, rather
 # than a %%{shorthash} macro -- there is no such macro, and rpm would have
 # shipped the literal text. `0.6.0-108-g9d9c980` -> `9d9c980`.
-export CORDIAL_GIT_SHA=$(printf %s %{describe} | sed "s/.*-g//")
+# Empty at an exact tag, `0.36.2-0-g9d9c980`, as packaging/version.sh has it.
+export CORDIAL_GIT_SHA=$(printf %s %{describe} | sed "s/.*-0-g.*//; s/.*-g//")
 
 # Both crates' `webview` features, and one without the other is the trap. The
 # shell holds the WebKit window and cordial-runtime holds the presenter that

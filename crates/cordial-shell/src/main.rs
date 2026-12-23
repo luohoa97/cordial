@@ -1,7 +1,7 @@
 //! `cordial-shell` — the core shell binary.
 //!
 //! [ADR-002](../../../docs/adr/ADR-002-core-shell-and-ui-handoff.md) draws the
-//! line: core owns a window, the chooser that paints at T1, and a settings
+//! line: core owns a window, the page that paints at T1, and a settings
 //! fallback; richer surfaces belong to the UI plugin that takes over at T3.
 //! This binary does not link the engine or the runtime. See `window.rs` for the
 //! seam where the engine's Wayland surface would be embedded.
@@ -18,7 +18,6 @@
 #![allow(unsafe_code)]
 
 mod browser_account;
-mod chooser;
 mod cli;
 mod crash;
 mod deep_link;
@@ -26,13 +25,16 @@ mod diagnostics;
 mod doctor_run;
 mod download_progress;
 mod flag_import;
+mod game_search;
 mod install;
 mod instructions;
+mod landing;
 mod launch;
 mod launch_wrapper;
 mod live;
 mod migration;
 mod multi_instance_warning;
+mod played;
 mod profile_switcher;
 mod quest_wizard;
 mod report;
@@ -42,6 +44,7 @@ mod runtime_update;
 mod runtime_versions;
 mod settings;
 mod shell_config;
+mod sleigh;
 mod updater;
 mod vr_settings;
 mod window;
@@ -192,6 +195,13 @@ fn main() -> libadwaita::glib::ExitCode {
     // to it and never clears it), and before any thread exists to race it.
     if command_line.fullscreen {
         std::env::set_var("CORDIAL_FULLSCREEN", "1");
+    }
+    // Here for the same reason, and before anything asks which brand it is. The
+    // variables in Settings reach the game only, and the joke is mostly here.
+    let config = shell_config::load(&shell_config::path());
+    let config = shell_config::with_overrides(&config, &command_line.settings).unwrap_or(config);
+    if let Some(brand) = launch_wrapper::brand(&config) {
+        std::env::set_var(cordial_shell::branding::BRAND_ENV, brand);
     }
     let instance = command_line.is_instance();
     cli::install(command_line);

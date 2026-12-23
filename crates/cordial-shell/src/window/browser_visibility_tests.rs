@@ -67,6 +67,42 @@ fn shell_construction_stays_hidden_until_explicitly_opened() {
 
 #[test]
 #[ignore = "requires a GTK display; run alone with isolated XDG directories"]
+fn return_in_settings_does_not_press_play() {
+    // Given the launcher with Settings open, which is a dialog inside its window.
+    adw::init().unwrap();
+    let app = adw::Application::builder()
+        .application_id("org.cordial.ReturnInSettingsTest")
+        .flags(adw::gtk::gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    app.register(None::<&adw::gtk::gio::Cancellable>).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let config = Rc::new(RefCell::new(ShellConfig::default()));
+    let shell = super::super::build(&app, config, Rc::new(root.path().join("shell.json")), false);
+    shell.present();
+    shell.window.activate_action("win.settings", Some(&"".to_variant())).unwrap();
+    // The focus moves into it, and a button presses, a moment later.
+    let wait = |ms| glib::MainContext::default().block_on(glib::timeout_future(std::time::Duration::from_millis(ms)));
+    wait(500);
+    assert!(shell.window.visible_dialog().is_some());
+    let launches = Rc::new(Cell::new(0));
+    let launch = adw::gtk::gio::SimpleAction::new("launch", None);
+    launch.connect_activate({
+        let launches = launches.clone();
+        move |_, _| launches.set(launches.get() + 1)
+    });
+    let actions = adw::gtk::gio::SimpleActionGroup::new();
+    actions.add_action(&launch);
+    shell.window.insert_action_group("win", Some(&actions));
+    // When Return reaches the window, as it does from a row with no use for it.
+    shell.window.emit_activate_default();
+    wait(500);
+    // Then Roblox does not start behind Settings.
+    assert_eq!(launches.get(), 0);
+    shell.window.close();
+}
+
+#[test]
+#[ignore = "requires a GTK display; run alone with isolated XDG directories"]
 fn failed_hidden_launch_reveals_recovery_ui() {
     // Given a hidden shell whose selected APK no longer exists.
     let (shell, launches, root) = super::tests::fallback_shell();

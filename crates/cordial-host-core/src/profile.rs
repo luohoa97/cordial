@@ -905,6 +905,10 @@ pub fn remove_with(
         crate::secrets::erase(store, &dir, kind)
             .map_err(|e| RemoveError::Erase(format!("could not erase the saved {}: {e}", kind.name())))?;
     }
+    // Outside the profile, and it shows what was played on it.
+    if let Err(e) = crate::play_history::clear(&dir) {
+        return Err(RemoveError::Delete(format!("could not delete the play history: {e}")));
+    }
     let aside = dir.with_file_name(format!(".{name}.removing"));
     let _ = std::fs::remove_dir_all(&aside);
     std::fs::rename(&dir, &aside)

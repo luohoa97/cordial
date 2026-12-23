@@ -9,9 +9,10 @@ what the history contains and hiding it would make the rest less trustworthy.
 
 The window title is `Cordial <version> (<commit>)` -- the version from
 `Cargo.toml`, the commit from `git rev-parse --short=9`, stamped at compile
-time by `crates/cordial-shell/build.rs`. A release reads `Cordial 0.14.0
-(c572124a1)`; a build from a source drop with no git reads `Cordial 0.14.0`,
-and `-dirty` on the commit means the tree had uncommitted changes.
+time by `crates/cordial-host-core/build.rs`. A release reads `Cordial 0.14.0`,
+as does a build from a source drop with no git; a build past a release reads
+`Cordial 0.14.0 (c572124a1)`, and `-dirty` on the commit means the tree had
+uncommitted changes. A stable Flatpak may show a commit too.
 
 **This used to say `git describe --tags`, and that was wrong** -- it made the
 version and the commit two spellings of one fact when they are two facts, and

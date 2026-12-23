@@ -45,7 +45,7 @@ pub(in crate::settings) fn add_developer_group(
             "Load a plugin from the folder you are writing it in. It is listed under Installed, \
              marked Development, and reloads as you edit. It is granted nothing until you \
              grant it, like any other. Adding or removing a folder takes effect the next time \
-             you press Roblox.",
+             you press Play.",
         )
         .build();
     govern(master, &group);
@@ -114,7 +114,7 @@ pub(in crate::settings) fn add_developer_group(
                     installed_group.add(&row);
                 }
                 add_row.set_subtitle(&format!(
-                    "Added {text}. It is under Installed now and loads the next time you press Roblox."
+                    "Added {text}. It is under Installed now and loads the next time you press Play."
                 ));
                 add_row.set_subtitle_lines(3);
             });
@@ -232,7 +232,7 @@ fn confirm_remove_dev_folder(
         .body(format!(
             "Cordial forgets this folder. The folder itself and everything in it is kept:\n\n{dir}\n\n\
              What you allowed the plugin to do stays on this profile. A game that is already \
-             running keeps the plugin until you quit it; it is gone the next time you press Roblox."
+             running keeps the plugin until you quit it; it is gone the next time you press Play."
         ))
         .build();
     alert.add_response("cancel", "Cancel");

@@ -1,4 +1,5 @@
 use super::LaunchTicket;
+use cordial_update::http::USER_AGENT;
 use std::time::Duration;
 
 struct Endpoints<'a> {
@@ -77,6 +78,59 @@ fn authenticated_with_agent(agent: &ureq::Agent, cookie: &SessionCookie, endpoin
     }
     let text = response.body_mut().with_config().limit(16 * 1024).read_to_string().ok()?;
     serde_json::from_str::<AuthenticatedUser>(&text).ok().map(|user| user.id)
+}
+
+/// Whether this account can play a game, in Roblox's own word.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Playability {
+    pub(crate) universe_id: u64,
+    #[serde(rename = "playabilityStatus")]
+    pub(crate) status: String,
+    pub(crate) is_playable: bool,
+}
+
+/// What Roblox says about `universes` for this account, or `None`.
+///
+/// It judges the device by the User-Agent. For a computer it refuses the games
+/// made for phones, and for Android it refuses Phantom Forces, which does run
+/// here. Which of the two the client is taken for in a game is not established,
+/// so a game refused as one is asked for as the other (ADR-082).
+pub(super) fn playability(cookie: &SessionCookie, universes: &[u64]) -> Option<Vec<Playability>> {
+    playability_at(cookie, universes, "https://games.roblox.com/v1/games/multiget-playability-status")
+}
+
+fn playability_at(cookie: &SessionCookie, universes: &[u64], endpoint: &str) -> Option<Vec<Playability>> {
+    let mut games = playability_as(USER_AGENT, cookie, universes, endpoint)?;
+    let restricted = |game: &Playability| game.status == "DeviceRestricted";
+    let again: Vec<u64> = games.iter().filter(|game| restricted(game)).map(|game| game.universe_id).collect();
+    if !again.is_empty() {
+        let android = USER_AGENT.replace("Linux", "Linux; Android");
+        games.retain(|game| !restricted(game));
+        games.append(&mut playability_as(&android, cookie, &again, endpoint)?);
+    }
+    Some(games)
+}
+
+fn playability_as(device: &str, cookie: &SessionCookie, universes: &[u64], endpoint: &str) -> Option<Vec<Playability>> {
+    let ids = universes.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
+    let mut response = agent()
+        .get(format!("{endpoint}?universeIds={ids}"))
+        .config()
+        // The search results wait for this.
+        .timeout_global(Some(Duration::from_secs(2)))
+        .build()
+        .header("User-Agent", device)
+        .header("Cookie", &cookie.0)
+        .call()
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let text = response.body_mut().with_config().limit(64 * 1024).read_to_string().ok()?;
+    let games: Vec<Playability> = serde_json::from_str(&text).ok()?;
+    // An expired session is answered like a guest's, and that says nothing.
+    games.iter().all(|game| game.status != "GuestProhibited").then_some(games)
 }
 
 fn agent() -> ureq::Agent {

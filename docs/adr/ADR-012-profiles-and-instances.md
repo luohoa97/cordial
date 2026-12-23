@@ -486,7 +486,8 @@ menu button at the start of the header bar. It is labelled with the profile the
 next launch will use; its menu lists the profiles as radio items, then "New
 Profile…" and "Delete Profile…". The window body is the Roblox button alone, with
 a caption beneath it that is empty and hidden unless the profile is uncreated,
-held by another window, or pinned (ADR-033).
+held by another window, or pinned (ADR-033). *(Since 2026-12-22 the body is Play
+and Join, and the caption is above them: [ADR-081](ADR-081-the-launcher-is-play-and-join.md).)*
 
 This reverses the reasoning two sections up for placing it beside the button.
 The avatar's fault was its shape and its corner, not the header bar: a titled
