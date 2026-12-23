@@ -121,7 +121,25 @@ mod imp {
     }
 
     impl ObjectImpl for Shelf {}
-    impl WidgetImpl for Shelf {}
+    impl WidgetImpl for Shelf {
+        /// GTK 4.24 takes Tab through a row from left to right also where that is its
+        /// end, and right to left it came to the oldest game first.
+        fn focus(&self, direction: gtk::DirectionType) -> bool {
+            let forward = match direction {
+                gtk::DirectionType::TabForward => true,
+                gtk::DirectionType::TabBackward => false,
+                _ => return self.parent_focus(direction),
+            };
+            let cards = self.cards.borrow();
+            let next = match cards.iter().position(|card| card.button.is_focus()) {
+                Some(i) => i.checked_add_signed(if forward { 1 } else { -1 }),
+                None => Some(if forward { 0 } else { cards.len().saturating_sub(1) }),
+            };
+            let next = next.and_then(|i| cards.get(i)).map(|card| card.button.clone());
+            drop(cards);
+            next.is_some_and(|next| next.grab_focus())
+        }
+    }
     impl BoxImpl for Shelf {}
 }
 
@@ -538,6 +556,34 @@ mod tests {
         assert_ne!(button(), before);
         shelf.show(&[], dirs[1].path());
         assert!(shelf.is_empty() && shelf.imp().row.first_child().is_none());
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run alone with isolated XDG directories"]
+    fn tab_goes_from_the_last_game_to_the_oldest_in_either_direction() {
+        use cordial_shell::network::{save, Mode, NetworkConfig};
+        adw::init().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        save(dir.path(), &NetworkConfig { mode: Mode::VpnRequired, check: vec!["false".into()] }).unwrap();
+        for direction in [gtk::TextDirection::Ltr, gtk::TextDirection::Rtl] {
+            gtk::Widget::set_default_direction(direction);
+            let shelf = Shelf::new();
+            shelf.show(&[1, 2, 3].map(|universe| Played { universe, ..Default::default() }), dir.path());
+            let window = gtk::Window::builder().child(&shelf).build();
+            window.present();
+            while !shelf.is_mapped() || shelf.width() == 0 {
+                glib::MainContext::default().iteration(true);
+            }
+            let at = || shelf.imp().cards.borrow().iter().position(|card| card.button.is_focus());
+            gtk::prelude::GtkWindowExt::set_focus(&window, gtk::Widget::NONE);
+            let mut order = Vec::new();
+            for step in [[gtk::DirectionType::TabForward; 4], [gtk::DirectionType::TabBackward; 4]].concat() {
+                order.push(shelf.child_focus(step).then(at).flatten());
+            }
+            let expected = [Some(0), Some(1), Some(2), None, Some(1), Some(0), None, None];
+            assert_eq!(order, expected, "{direction:?}");
+            window.destroy();
+        }
     }
 
     #[test]
