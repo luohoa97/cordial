@@ -16,6 +16,7 @@
 //! The probe starts in `cordial-run`'s `main` and [`settle`] collects it, so a
 //! healthy machine pays no startup latency. A user's own `GSK_RENDERER` skips it.
 
+use std::process::Command;
 use std::sync::Mutex;
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -141,8 +142,67 @@ pub fn begin() {
     *slot = Some(std::thread::spawn(|| vulkan_probe::probe(PROBE_LIMIT)));
 }
 
-fn user_choice() -> Option<String> {
-    std::env::var(ENV).ok().filter(|v| !v.trim().is_empty())
+/// The user's own `GSK_RENDERER`, and not the launcher's.
+pub fn user_choice() -> Option<String> {
+    std::env::var(ENV).ok().filter(|v| !v.trim().is_empty() && !is_launchers(Some(v), marked()))
+}
+
+/// Set beside [`ENV`] when the launcher chose it. A variable and not a flag in
+/// this process: a browser opened from the launcher inherits both, and so does
+/// the Cordial that browser starts for a Play on the website, which would take
+/// the renderer for the user's own and hand it to the game.
+const MARK: &str = "CORDIAL_LAUNCHER_RENDERER";
+
+fn marked() -> bool {
+    std::env::var_os(MARK).is_some()
+}
+
+/// Whether this value is the launcher's. Another one beside the mark was set later,
+/// by the user.
+fn is_launchers(renderer: Option<&str>, marked: bool) -> bool {
+    marked && matches!(renderer, Some("gl" | "ngl"))
+}
+
+/// GTK 4.20 calls it `gl` and warns about `ngl` on every start. In 4.18 it is the
+/// other way round, and before that `gl` was an older renderer.
+fn opengl(gtk: (u32, u32)) -> &'static str {
+    if gtk >= (4, 20) {
+        "gl"
+    } else {
+        "ngl"
+    }
+}
+
+/// Have GTK draw the launcher with OpenGL. Before any thread exists, because it
+/// sets a variable.
+///
+/// The 3D logo is an OpenGL picture, and GTK's Vulkan renderer takes twice the
+/// time to show one (ADR-047). Only for the launcher: beside the engine this
+/// renderer is what stopped presenting, so [`keep_from_game`] has to follow.
+pub fn choose_for_launcher() {
+    let gtk = (gtk4::major_version(), gtk4::minor_version());
+    if user_choice().is_none() && opengl_is_better(gtk, crate::nvidia::host_driver_version().is_some()) {
+        std::env::set_var(ENV, opengl(gtk));
+        std::env::set_var(MARK, "1");
+    }
+}
+
+/// GTK before 4.16 does not choose Vulkan by itself. NVIDIA's driver is left as it
+/// was: it has not been tried there.
+fn opengl_is_better(gtk: (u32, u32), nvidias_driver: bool) -> bool {
+    gtk >= (4, 16) && !nvidias_driver
+}
+
+/// Take the launcher's choice out of what a game inherits. The user's own stays.
+pub fn keep_from_game(command: &mut Command) {
+    keep_out(command, is_launchers(std::env::var(ENV).ok().as_deref(), marked()));
+}
+
+fn keep_out(command: &mut Command, launchers: bool) {
+    command.env_remove(MARK);
+    if launchers {
+        command.env_remove(ENV);
+    }
 }
 
 /// Collect the probe and set `GSK_RENDERER` if it says to. Must run before
@@ -313,6 +373,27 @@ mod tests {
         for probed in &outcomes {
             assert_eq!(decide(Some("ngl"), probed), Decision::KeepUsers("ngl".into()), "{probed:?}");
         }
+    }
+
+    #[test]
+    fn the_launcher_uses_opengl_where_gtk_would_use_vulkan_and_not_on_nvidia() {
+        assert!(opengl_is_better((4, 16), false) && opengl_is_better((4, 24), false));
+        assert!(!opengl_is_better((4, 14), false));
+        assert!(!opengl_is_better((4, 24), true));
+        assert_eq!((opengl((4, 18)), opengl((4, 20))), ("ngl", "gl"));
+    }
+
+    #[test]
+    fn a_game_does_not_inherit_the_launchers_renderer() {
+        let removed = |renderer, marked| {
+            let mut command = Command::new("true");
+            keep_out(&mut command, is_launchers(renderer, marked));
+            let removed = command.get_envs().any(|(name, value)| name == ENV && value.is_none());
+            removed
+        };
+        assert!(removed(Some("ngl"), true) && removed(Some("gl"), true));
+        assert!(!removed(Some("ngl"), false), "the user's own stays");
+        assert!(!removed(Some("vulkan"), true), "and so does one set after the launcher's");
     }
 
     #[test]
