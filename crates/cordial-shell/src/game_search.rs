@@ -243,33 +243,40 @@ fn one_line(name: &str) -> String {
     name.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Fill in who made each game and its icon. What does not arrive stays empty, and
-/// nothing is asked for a game that is known.
+/// Find out who made each game and get its icon, and hand all of them to `show`
+/// again each time something arrives, so that a slow picture holds back nothing
+/// else. Nothing is asked for a game that is known.
 ///
 /// Only right after a [`search`], whose VPN check is the one for this too.
-pub fn decorate(games: Vec<Game>) -> Vec<Game> {
-    decorate_with(games, &KEPT, &fetch)
+pub fn decorate(games: Vec<Game>, show: impl Fn(Vec<Game>) + Sync) {
+    decorate_with(games, &KEPT, &fetch, &show);
 }
 
-fn decorate_with(mut games: Vec<Game>, kept: &Mutex<Kept>, fetch: Fetch) -> Vec<Game> {
+fn decorate_with(games: Vec<Game>, kept: &Mutex<Kept>, fetch: Fetch, show: &(dyn Fn(Vec<Game>) + Sync)) {
     let lacking = |lacks: fn(&Game) -> bool| -> Vec<u64> {
         games.iter().filter(|game| lacks(game)).map(|game| game.universe).collect()
     };
     let nameless = lacking(|game| game.creator.is_empty());
     let plain = lacking(|game| game.icon.is_none());
+    let arrived = |learn: &dyn Fn(&mut Kept)| {
+        let mut games = games.clone();
+        // Shown under the lock, or an earlier state could come after a later one.
+        let mut kept = lock(kept);
+        learn(&mut kept);
+        kept.fill(&mut games);
+        show(games);
+    };
     std::thread::scope(|scope| {
         scope.spawn(|| {
             let found = details(&nameless, fetch);
-            let mut kept = lock(kept);
-            found.into_iter().for_each(|(universe, details)| kept.keep_creator(universe, details));
+            if !found.is_empty() {
+                arrived(&|kept| found.iter().for_each(|(&universe, about)| kept.keep_creator(universe, about.clone())));
+            }
         });
         icons(&plain, 150, fetch, &|universes, icon| {
-            let mut kept = lock(kept);
-            universes.iter().for_each(|&universe| keep(&mut kept.icons, universe, icon.clone()));
+            arrived(&|kept| universes.iter().for_each(|&universe| keep(&mut kept.icons, universe, icon.clone())));
         });
     });
-    lock(kept).fill(&mut games);
-    games
 }
 
 fn details(universes: &[u64], fetch: Fetch) -> HashMap<u64, Details> {
@@ -352,6 +359,7 @@ mod tests {
     use libadwaita::prelude::*;
     use serde_json::json;
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    use std::sync::mpsc;
 
     fn found(universe: u64, place: u64, up: u64, down: u64) -> Value {
         json!({ "contentGroupType": "Game", "contents": [{
@@ -438,7 +446,9 @@ mod tests {
             self.finds = finds.to_vec();
             let now = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
             let games = find(query, kept, now, &|url| self.answer(url)).unwrap_or_default();
-            let games = decorate_with(games, kept, &|url| self.answer(url));
+            let last = Mutex::new(games.clone());
+            decorate_with(games, kept, &|url| self.answer(url), &|games| *last.lock().unwrap() = games);
+            let games = last.into_inner().unwrap();
             let mut asked = std::mem::take(self.asked.get_mut().unwrap());
             asked.sort();
             (games, asked)
@@ -489,6 +499,31 @@ mod tests {
             let asked = roblox.after("a", &[1], 100, &kept).1;
             assert!(asked.iter().any(|what| what.starts_with(broken)), "{broken}: {asked:?}");
         }
+    }
+
+    #[test]
+    fn a_slow_picture_holds_back_nothing_else() {
+        let (mut roblox, kept) = (Roblox::default(), Mutex::new(Kept::new()));
+        roblox.finds = vec![1, 2];
+        let games = find("a", &kept, SystemTime::now(), &|url| roblox.answer(url)).unwrap();
+        let (tell, told) = mpsc::channel();
+        let (told, seen) = (Mutex::new(told), Mutex::new(Vec::new()));
+        // Picture 1 does not come before everything else is on the page.
+        let slow = |url: &str| {
+            if url.ends_with("/1") {
+                let next = || told.lock().unwrap().recv_timeout(Duration::from_secs(5));
+                while next().is_ok_and(|shown| shown != (true, true)) {}
+            }
+            roblox.answer(url)
+        };
+        decorate_with(games, &kept, &slow, &|games| {
+            let _ = tell.send((games.iter().all(|game| !game.creator.is_empty()), games[1].icon.is_some()));
+            seen.lock().unwrap().push(games);
+        });
+        let seen = seen.into_inner().unwrap();
+        assert_eq!(seen.len(), 3);
+        assert!(seen[1].iter().all(|game| !game.creator.is_empty()) && seen[1][0].icon.is_none());
+        assert!(seen[2].iter().all(|game| game.icon.is_some()));
     }
 
     #[test]

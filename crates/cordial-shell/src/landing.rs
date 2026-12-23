@@ -832,11 +832,17 @@ impl Page {
                 }
             };
             page.show_games(&games, 0);
-            drop(page);
-            let Ok(games) = gio::spawn_blocking(move || game_search::decorate(games)).await else { return };
-            if let Some(page) = current() {
-                page.complete(&games);
-            }
+            let weak = glib::SendWeakRef::from(page.downgrade());
+            gio::spawn_blocking(move || {
+                game_search::decorate(games, |games| {
+                    let weak = weak.clone();
+                    glib::idle_add_once(move || {
+                        if let Some(page) = weak.upgrade().filter(|page| page.imp().edit.get() == edit) {
+                            page.complete(&games);
+                        }
+                    });
+                })
+            });
         });
     }
 
@@ -847,8 +853,9 @@ impl Page {
         self.show_whether_it_goes();
     }
 
-    /// The rows of [`Self::show_games`] again, now with creators and icons. In the
-    /// same buttons: a click while they were replaced was lost, about one in 18.
+    /// The rows of [`Self::show_games`] again, each time with more creators and
+    /// icons. In the same buttons: a click while they were replaced was lost, about
+    /// one in 18.
     fn complete(&self, games: &[Game]) {
         for ((row, _), game) in self.imp().found.borrow().iter().zip(games) {
             row.set_child(Some(&self.about_game(game)));

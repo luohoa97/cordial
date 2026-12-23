@@ -28,7 +28,8 @@ documented, so it can change or stop without notice.
 6. **Two rounds.** The search answers with names, votes and player counts. It
    names the creator of the first game only, as a rule (11 of 14 answers), and
    leaves the rest empty. Those creators and the icons come from `games.roblox.com` and
-   `thumbnails.roblox.com`, and the rows are shown before they arrive.
+   `thumbnails.roblox.com`, and the rows are shown before they arrive. Each one
+   appears when it comes, so a slow icon holds back nothing else.
 7. **Return waits for the answer.** While a search is running the old rows are
    dimmed and nothing is selected, so a fast Return cannot join a game found for
    an earlier word.
