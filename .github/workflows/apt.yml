@@ -7,7 +7,7 @@
 # the second one is not attempted here.
 #
 # Why this file does not build a .deb: the "Native packages" workflow
-# (release.yml) already does, in its `deb` job, inside ubuntu:25.10 -- which is
+# (release.yml) already does, in its `deb` job, inside ubuntu:24.04 -- which is
 # where that job has been shown to build, though no longer the only container
 # that could: the gtk4 floor came down to 4.12 in ADR-032 and the LTS now
 # clears it (see that file's own comment on why the base has not moved

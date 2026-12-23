@@ -155,6 +155,7 @@ impl Watcher {
         // still the join this session is in, and replaying a `Left` from
         // before Cordial was watching cannot happen, because the file is this
         // session's.
+        tracing::info!(target: "engine", "the engine's own log is {}", newest.display());
         self.current = Some((newest, 0));
         self.partial.clear();
     }

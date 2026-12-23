@@ -153,7 +153,7 @@ impl BuiltinConsent {
         let dir = dir.clone();
         dialog.connect_response(None, move |dialog, response| {
             if response == "allow" {
-                // Each row's own `connect_active_notify` already does exactly
+                // Each row's own `on_switched` handler already does exactly
                 // what accepting means -- write the grant, clear any stale
                 // denial, refresh the summary -- so flipping the switch is the
                 // grant, not a shortcut around it.

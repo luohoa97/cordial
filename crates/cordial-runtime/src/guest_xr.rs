@@ -340,13 +340,21 @@ fn handler(_rt: &Arc<Runtime>, name: &'static str, host: usize) -> Handler {
                 if let Some(obs) = &logged {
                     obs(&vals, r);
                 }
-                if said.lock().unwrap().insert(r) && !after.quiet_success || r < 0 && said.lock().unwrap().len() < 8 {
+                if worth_saying(&mut said.lock().unwrap(), r, after.quiet_success) {
                     say(format!("{name} -> {}", result_name(r)));
                 }
                 Ok(())
             })
         }
     }
+}
+
+/// Whether a result is new enough to log. Once per code, errors included: a
+/// call that fails every frame wrote some 500 lines a second, and a saved log
+/// keeps only its end, so a headset report lost the eye placement it was asked
+/// for (issue 154).
+fn worth_saying(said: &mut BTreeSet<i32>, r: i32, quiet_success: bool) -> bool {
+    said.insert(r) && (r < 0 || !quiet_success)
 }
 
 type Observe = Box<dyn Fn(&[u64], i32) + Send + Sync>;
@@ -1599,61 +1607,10 @@ fn say_once(s: String) {
 }
 
 fn result_name(r: i32) -> String {
-    let n = match r {
-        0 => "XR_SUCCESS",
-        1 => "XR_TIMEOUT_EXPIRED",
-        3 => "XR_SESSION_LOSS_PENDING",
-        4 => "XR_EVENT_UNAVAILABLE",
-        7 => "XR_SPACE_BOUNDS_UNAVAILABLE",
-        8 => "XR_SESSION_NOT_FOCUSED",
-        9 => "XR_FRAME_DISCARDED",
-        -1 => "XR_ERROR_VALIDATION_FAILURE",
-        -2 => "XR_ERROR_RUNTIME_FAILURE",
-        -3 => "XR_ERROR_OUT_OF_MEMORY",
-        -4 => "XR_ERROR_API_VERSION_UNSUPPORTED",
-        -6 => "XR_ERROR_INITIALIZATION_FAILED",
-        -7 => "XR_ERROR_FUNCTION_UNSUPPORTED",
-        -8 => "XR_ERROR_FEATURE_UNSUPPORTED",
-        -9 => "XR_ERROR_EXTENSION_NOT_PRESENT",
-        -10 => "XR_ERROR_LIMIT_REACHED",
-        -11 => "XR_ERROR_SIZE_INSUFFICIENT",
-        -12 => "XR_ERROR_HANDLE_INVALID",
-        -13 => "XR_ERROR_INSTANCE_LOST",
-        -14 => "XR_ERROR_SESSION_RUNNING",
-        -16 => "XR_ERROR_SESSION_NOT_RUNNING",
-        -17 => "XR_ERROR_SESSION_LOST",
-        -18 => "XR_ERROR_SYSTEM_INVALID",
-        -19 => "XR_ERROR_PATH_INVALID",
-        -20 => "XR_ERROR_PATH_COUNT_EXCEEDED",
-        -21 => "XR_ERROR_PATH_FORMAT_INVALID",
-        -22 => "XR_ERROR_PATH_UNSUPPORTED",
-        -23 => "XR_ERROR_LAYER_INVALID",
-        -24 => "XR_ERROR_LAYER_LIMIT_EXCEEDED",
-        -25 => "XR_ERROR_SWAPCHAIN_RECT_INVALID",
-        -26 => "XR_ERROR_SWAPCHAIN_FORMAT_UNSUPPORTED",
-        -27 => "XR_ERROR_ACTION_TYPE_MISMATCH",
-        -28 => "XR_ERROR_SESSION_NOT_READY",
-        -29 => "XR_ERROR_SESSION_NOT_STOPPING",
-        -30 => "XR_ERROR_TIME_INVALID",
-        -31 => "XR_ERROR_REFERENCE_SPACE_UNSUPPORTED",
-        -35 => "XR_ERROR_ACTIONSET_NOT_ATTACHED",
-        -36 => "XR_ERROR_ACTIONSETS_ALREADY_ATTACHED",
-        -37 => "XR_ERROR_LOCALIZED_NAME_DUPLICATED",
-        -38 => "XR_ERROR_LOCALIZED_NAME_INVALID",
-        -39 => "XR_ERROR_GRAPHICS_REQUIREMENTS_CALL_MISSING",
-        -40 => "XR_ERROR_RUNTIME_UNAVAILABLE",
-        -46 => "XR_ERROR_GRAPHICS_DEVICE_INVALID",
-        -47 => "XR_ERROR_POSE_INVALID",
-        -48 => "XR_ERROR_INDEX_OUT_OF_RANGE",
-        -49 => "XR_ERROR_VIEW_CONFIGURATION_TYPE_UNSUPPORTED",
-        -50 => "XR_ERROR_ENVIRONMENT_BLEND_MODE_UNSUPPORTED",
-        -51 => "XR_ERROR_RUNTIME_UNAVAILABLE",
-        -52 => "XR_ERROR_API_LAYER_NOT_PRESENT",
-        -53 => "XR_ERROR_CALL_ORDER_INVALID",
-        -1_000_101_000 => "XR_ERROR_DISPLAY_REFRESH_RATE_UNSUPPORTED_FB",
-        _ => return format!("XrResult {r}"),
-    };
-    n.to_owned()
+    match table::RESULTS.binary_search_by_key(&r, |e| e.0) {
+        Ok(i) => table::RESULTS[i].1.to_owned(),
+        Err(_) => format!("XrResult {r}"),
+    }
 }
 
 #[cfg(test)]
@@ -1770,6 +1727,15 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn a_failure_that_repeats_is_said_once() {
+        let mut said = BTreeSet::new();
+        assert!(worth_saying(&mut said, -2, false));
+        assert!(!worth_saying(&mut said, -2, false));
+        assert!(worth_saying(&mut said, -12, true));
+        assert!(!worth_saying(&mut said, 0, true));
+    }
+
     /// The OpenXR half of design §3.2's gate: every struct and union
     /// `openxr.h` and `openxr_platform.h` declare with the Android and Vulkan
     /// parts on, as the Quest engine's compiler lays them out and as the
@@ -1846,6 +1812,25 @@ mod tests {
         assert_eq!(offset_of.get("XrApplicationInfo, apiVersion"), Some(&264));
         assert_eq!(type_size(2).map(|t| t.0), Some("XrExtensionProperties"));
         assert_eq!(offset_of.get("XrExtensionProperties, extensionName"), Some(&16));
+    }
+
+    /// The names were once typed by hand and thirteen were wrong, so a log said
+    /// `XR_ERROR_LOCALIZED_NAME_INVALID` for a graphics device the runtime refused.
+    #[test]
+    fn results_are_named_as_the_headers_name_them() {
+        for (r, name) in [
+            (0, "XR_SUCCESS"),
+            (-12, "XR_ERROR_HANDLE_INVALID"),
+            (-38, "XR_ERROR_GRAPHICS_DEVICE_INVALID"),
+            (-39, "XR_ERROR_POSE_INVALID"),
+            (-50, "XR_ERROR_GRAPHICS_REQUIREMENTS_CALL_MISSING"),
+            (-51, "XR_ERROR_RUNTIME_UNAVAILABLE"),
+            (-1_000_101_000, "XR_ERROR_DISPLAY_REFRESH_RATE_UNSUPPORTED_FB"),
+            (-53, "XrResult -53"),
+        ] {
+            assert_eq!(result_name(r), name);
+        }
+        assert!(table::RESULTS.windows(2).all(|w| w[0].0 < w[1].0), "result table not sorted and unique");
     }
 
     /// Everything the bridge reads by name is generated, and the callback

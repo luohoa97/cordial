@@ -21,6 +21,10 @@ use tracing_subscriber::EnvFilter;
 /// `native/liblog.cpp`).
 pub const DEFAULT_FILTER: &str = "info,engine=debug";
 
+/// What "Record a detailed log" asks for: every step Cordial takes, and none
+/// of the traces, which record input. The libraries stay at INFO.
+pub const DETAILED_FILTER: &str = "debug,zbus=info,ureq=info,rustls=info";
+
 /// Variables ADR-075 removed, and the filter that does their job now.
 const REMOVED: &[(&str, &str)] = &[
     ("CORDIAL_TRACE_TEXT", "input::text=trace"),
@@ -98,6 +102,40 @@ impl FormatTime for LocalClock {
     }
 }
 
+/// Stderr that never reports a failed write.
+///
+/// A client's stderr is a pipe the launcher reads, and a launcher that crashed
+/// or was killed leaves it broken. `tracing-subscriber` answers a failed write
+/// with `eprintln!`, which panics on the same pipe, and the game aborted at its
+/// next log line. Closing the launcher's window is not this case: ADR-031 holds
+/// the launcher open while a client runs.
+struct Stderr;
+
+impl Write for Stderr {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if let Err(e) = std::io::stderr().write_all(buf) {
+            if e.kind() == std::io::ErrorKind::BrokenPipe {
+                discard_stderr();
+            }
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Point stderr at `/dev/null`, for the prints that do not come through the
+/// subscriber (`stubs.rs` and the like) and would panic on the broken pipe.
+fn discard_stderr() {
+    use std::os::fd::AsRawFd;
+    if let Ok(null) = std::fs::OpenOptions::new().write(true).open("/dev/null") {
+        // SAFETY: both descriptors are open, and nothing owns fd 2.
+        unsafe { libc::dup2(null.as_raw_fd(), libc::STDERR_FILENO) };
+    }
+}
+
 /// The filter `CORDIAL_LOG=wanted` means.
 ///
 /// Directives that only name targets are added to [`DEFAULT_FILTER`], so
@@ -114,6 +152,32 @@ fn filter_spec(wanted: &str) -> String {
     }
 }
 
+/// The filter in force, for the line each program logs about itself first.
+static ACTIVE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// The filter in force, as `CORDIAL_LOG` would spell it. Empty before [`init`].
+pub fn active_filter() -> String {
+    ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+type Reload = Box<dyn Fn(EnvFilter) -> Result<(), String> + Send + Sync>;
+static RELOAD: std::sync::OnceLock<Reload> = std::sync::OnceLock::new();
+
+/// Change the filter of this running process. `wanted` means what it would in
+/// `CORDIAL_LOG`, and replaces that rather than adding to it; empty goes back
+/// to [`DEFAULT_FILTER`].
+///
+/// `linker::*`, `param_reads` and `audio` at trace are the exception: they
+/// decide at startup what to install, so only `CORDIAL_LOG` turns them on.
+pub fn set_filter(wanted: &str) -> Result<(), String> {
+    let spec = if wanted.trim().is_empty() { DEFAULT_FILTER.to_string() } else { filter_spec(wanted) };
+    let filter = EnvFilter::try_new(&spec).map_err(|e| e.to_string())?;
+    RELOAD.get().ok_or("logging has not started")?(filter)?;
+    tracing::info!(target: "cordial", "the log filter is now {spec}");
+    *ACTIVE.lock().unwrap_or_else(|e| e.into_inner()) = spec;
+    Ok(())
+}
+
 /// Install the subscriber, reading `CORDIAL_LOG`. Call once, before anything
 /// logs; a second call does nothing. In the launcher, call it after
 /// `session_log::install`, so colour is decided on the teed stream and no
@@ -124,22 +188,27 @@ fn filter_spec(wanted: &str) -> String {
 /// so both saying it printed every warning twice.
 pub fn init(warn_removed: bool) {
     let wanted = std::env::var("CORDIAL_LOG").ok().filter(|v| !v.trim().is_empty());
-    let (filter, bad) = match wanted.as_deref().map(|w| EnvFilter::try_new(filter_spec(w))) {
-        Some(Ok(filter)) => (filter, None),
-        Some(Err(e)) => (EnvFilter::new(DEFAULT_FILTER), Some(e)),
-        None => (EnvFilter::new(DEFAULT_FILTER), None),
+    let mut spec = wanted.as_deref().map_or_else(|| DEFAULT_FILTER.to_string(), filter_spec);
+    let (filter, bad) = match EnvFilter::try_new(&spec) {
+        Ok(filter) => (filter, None),
+        Err(e) => {
+            spec = DEFAULT_FILTER.to_string();
+            (EnvFilter::new(DEFAULT_FILTER), Some(e))
+        }
     };
     let ansi = std::io::IsTerminal::is_terminal(&std::io::stderr());
-    let installed = tracing_subscriber::fmt()
+    let subscriber = tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_timer(LocalClock)
-        .with_writer(std::io::stderr)
+        .with_writer(|| Stderr)
         .with_ansi(ansi)
-        .try_init()
-        .is_ok();
-    if !installed {
+        .with_filter_reloading();
+    let handle = subscriber.reload_handle();
+    if subscriber.try_init().is_err() {
         return;
     }
+    let _ = RELOAD.set(Box::new(move |filter| handle.reload(filter).map_err(|e| e.to_string())));
+    *ACTIVE.lock().unwrap_or_else(|e| e.into_inner()) = spec;
     backtrace_on_panic();
     if let Some(e) = bad {
         tracing::warn!(target: "cordial", "CORDIAL_LOG is not a valid filter ({e}); using {DEFAULT_FILTER}");
@@ -210,6 +279,7 @@ mod tests {
 
     #[test]
     fn every_replacement_filter_parses() {
+        assert!(EnvFilter::try_new(DETAILED_FILTER).is_ok());
         for (old, new) in REMOVED {
             let new = new.replace("<level>", "debug");
             assert!(EnvFilter::try_new(&new).is_ok(), "{old} -> {new}");
