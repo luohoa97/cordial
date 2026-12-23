@@ -714,8 +714,8 @@ mod imp {
         /// on the CPU for every frame of the bar sliding.
         ///
         /// Drawing it takes 9 ms at 1080 pixels and 30 ms at twice that, too long for
-        /// every step of a window being resized. Those show the last one stretched
-        /// by a few pixels until [`REDRAW`] is over.
+        /// every step of a window being resized. Those show the last one stretched by up to
+        /// 5% until [`REDRAW`] is over.
         pub(super) fn logo(&self, size: f64) -> Option<gdk::Texture> {
             let scale = self.obj().native().and_then(|n| n.surface()).map_or(1.0, |s| s.scale());
             let pixels = (size * scale).ceil() as i32;

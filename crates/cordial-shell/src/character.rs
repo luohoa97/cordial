@@ -221,6 +221,9 @@ mod imp {
         pub(super) held: Cell<bool>,
         pub(super) busy: OnceCell<Box<dyn Fn() -> bool>>,
         pub(super) verdict: RefCell<Verdict>,
+        /// The graphics card was too slow for the better light. Kept here, because
+        /// the next character gets a new renderer.
+        plain: Cell<bool>,
         /// When a frame was last timed.
         timed: Cell<Option<Instant>>,
         /// While the first frames are drawn.
@@ -340,7 +343,11 @@ mod imp {
                     usable(context)?;
                     let avatar = self.avatar.borrow();
                     let avatar = avatar.as_ref().ok_or("nobody to draw")?;
-                    none.insert(Renderer::new(context, avatar, branding::current())?)
+                    let made = none.insert(Renderer::new(context, avatar, branding::current())?);
+                    if self.plain.get() {
+                        made.cheapen();
+                    }
+                    made
                 }
             };
             let started = Instant::now();
@@ -355,6 +362,7 @@ mod imp {
             verdict.take(started.elapsed()).or_else(|why| {
                 // A plainer character before none, and it is timed anew.
                 if renderer.cheapen() {
+                    self.plain.set(true);
                     *verdict = if trial { Verdict::default() } else { Verdict::Good { slow: 0 } };
                     return Ok(());
                 }
@@ -651,7 +659,12 @@ mod tests {
         view.imp().verdict.replace(Verdict::Timing(vec![Duration::from_secs(1); TRIED - 1]));
         view.show_avatar(somebody());
         until(&|| left_out() == Some(true));
-        assert!(!view.imp().renderer.borrow_mut().as_mut().unwrap().cheapen(), "it was not made plainer");
+        let is_plain = || !view.imp().renderer.borrow_mut().as_mut().unwrap().cheapen();
+        assert!(is_plain(), "it was not made plainer");
+        // Nor is the next one tried with the light that was too slow.
+        view.show_avatar(somebody());
+        until(&|| view.imp().renderer.borrow().is_some() && left_out() == Some(true));
+        assert!(is_plain(), "the next character is not plainer");
 
         view.imp().give_up("a test");
         until(&|| left_out() == Some(false));
