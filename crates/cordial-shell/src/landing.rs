@@ -444,6 +444,8 @@ mod imp {
         pub(super) shown: RefCell<Vec<gtk::Button>>,
         /// The profile whose character was asked for.
         pub(super) rider_of: RefCell<Option<PathBuf>>,
+        /// Who that turned out to be.
+        pub(super) user: Cell<Option<u64>>,
         pub(super) config: std::cell::OnceCell<Rc<RefCell<ShellConfig>>>,
         /// The rows under the bar, each with what joining it gives `win.join`.
         pub(super) found: RefCell<Vec<(gtk::Button, String)>>,
@@ -765,11 +767,26 @@ impl Page {
         }
     }
 
+    /// Show another character if there is one now. Signing in only happens in a
+    /// game, so this is called when one has closed.
+    pub fn look_again(&self) {
+        let Ok(dir) = profile::dir(&self.config().borrow().profile) else { return };
+        let weak = self.downgrade();
+        glib::spawn_future_local(async move {
+            let Ok(Some(user)) = gio::spawn_blocking(move || sleigh::user(&dir)).await else { return };
+            if let Some(page) = weak.upgrade().filter(|page| page.imp().user.get() != Some(user)) {
+                page.imp().rider_of.take();
+                page.describe();
+            }
+        });
+    }
+
     fn show_sleigh(&self) {
         let Ok(dir) = profile::dir(&self.config().borrow().profile) else { return };
         if self.imp().rider_of.replace(Some(dir.clone())).as_ref() == Some(&dir) {
             return;
         }
+        self.imp().user.set(None);
         match Sleigh::new() {
             Ok(sleigh) => self.imp().sleigh.replace(Some(sleigh)),
             Err(e) => return tracing::debug!(target: "window", "could not draw the sleigh: {e}"),
@@ -778,13 +795,17 @@ impl Page {
         let weak = self.downgrade();
         glib::spawn_future_local(async move {
             let asked = dir.clone();
-            let rider = gio::spawn_blocking(move || sleigh::rider(&asked)).await;
+            let rider = gio::spawn_blocking(move || {
+                let user = sleigh::user(&asked)?;
+                Some((user, sleigh::rider(user)?))
+            });
+            let rider = rider.await;
             // Another profile may have been chosen while Roblox answered.
             let Some(page) = weak.upgrade().filter(|page| page.imp().rider_of.borrow().as_ref() == Some(&dir)) else {
                 return;
             };
-            // Asked again next time: somebody may sign in, or a VPN come up.
-            let Ok(Some(rider)) = rider else { return drop(page.imp().rider_of.take()) };
+            let Ok(Some((user, rider))) = rider else { return };
+            page.imp().user.set(Some(user));
             if let Some(sleigh) = page.imp().sleigh.borrow_mut().as_mut() {
                 sleigh.rider = Some(rider);
             }
@@ -815,8 +836,7 @@ impl Page {
         let weak = self.downgrade();
         monitor.connect_changed(move |_, _, _, _| {
             if let Some(page) = weak.upgrade() {
-                // All of it: the first game played may be the first sign-in too.
-                page.describe();
+                page.show_history();
             }
         });
         self.imp().watched.replace(Some((path, monitor)));
@@ -903,14 +923,12 @@ impl Page {
     /// Play, or join the selected row. An empty bar is not a refusal: Return
     /// there means the same as Return with the bar closed.
     fn go(&self) {
-        let imp = self.imp();
         let typed = self.parts().entry.text().to_string();
         if typed.trim().is_empty() {
             let _ = self.activate_action("win.launch", None);
             return;
         }
-        let row = imp.selected.get().and_then(|i| imp.found.borrow().get(i).map(|(_, join)| join.clone()));
-        let text = match row {
+        let text = match self.selected() {
             Some(join) => join,
             // `win.join` says what is wrong with it.
             None if is_link(&typed) => typed,
@@ -952,7 +970,7 @@ impl Page {
                 self.select(None);
             } else {
                 let old = self.imp().games.take();
-                self.show_games(&played, 0);
+                self.show_games(&played, None);
                 let old = old
                     .into_iter()
                     .filter(|old| old.unavailable.is_none() && played.iter().all(|game| game.universe != old.universe));
@@ -979,11 +997,11 @@ impl Page {
             let typed = query.clone();
             let answer = gio::spawn_blocking(move || game_search::search(&query, &dir)).await;
             let Some(page) = current() else { return };
-            let (played, selected) = (page.played(&typed), page.imp().selected.get().unwrap_or(0));
+            let (played, selected) = (page.played(&typed), page.selected());
             let games = match answer {
                 Ok(Ok(games)) => game_search::merge(played, games),
                 failed => {
-                    page.show_games(&played, selected);
+                    page.show_games(&played, selected.as_deref());
                     return page.note(match failed {
                         Ok(Err(Failed::Vpn)) => "This profile's VPN check did not pass, so nothing was searched",
                         _ => "Roblox's search did not answer. A game link or place ID still works",
@@ -993,7 +1011,7 @@ impl Page {
             if games.is_empty() {
                 return page.say("No games found");
             }
-            page.show_games(&games, selected);
+            page.show_games(&games, selected.as_deref());
             drop(page);
             let Ok(games) = gio::spawn_blocking(move || game_search::decorate(games)).await else { return };
             if let Some(page) = current() {
@@ -1022,7 +1040,14 @@ impl Page {
             .collect()
     }
 
-    fn show_games(&self, games: &[Game], selected: usize) {
+    /// What joining the selected row gives `win.join`.
+    fn selected(&self) -> Option<String> {
+        let imp = self.imp();
+        imp.selected.get().and_then(|i| imp.found.borrow().get(i).map(|(_, join)| join.clone()))
+    }
+
+    /// The row that joins `selected` stays selected, wherever it is now.
+    fn show_games(&self, games: &[Game], selected: Option<&str>) {
         self.clear_rows();
         let (others, playable): (Vec<_>, Vec<_>) = games.iter().partition(|game| game.unavailable.is_some());
         let rows = &self.parts().rows;
@@ -1031,7 +1056,8 @@ impl Page {
             rows.append(&self.unavailable(&others));
         }
         self.imp().games.replace(games.to_vec());
-        self.select((!playable.is_empty()).then_some(selected));
+        let kept = playable.iter().position(|game| Some(game.place.to_string().as_str()) == selected);
+        self.select((!playable.is_empty()).then_some(kept.unwrap_or(0)));
         self.show_whether_it_goes();
     }
 

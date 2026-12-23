@@ -90,12 +90,10 @@ fn within(whole: &graphene::Rect, [x, y, w, h]: [f32; 4]) -> graphene::Rect {
     graphene::Rect::new(whole.x() + x * width, whole.y() + y * height, w * width, h * height)
 }
 
-/// Roblox's picture of whoever is signed in on this profile, or `None`.
-///
-/// Asked for by the saved user ID and without the account: these pictures are
-/// public. A profile that requires a VPN asks for nothing until its check passes
-/// (ADR-016). Blocking.
-pub fn rider(profile_dir: &Path) -> Option<gdk::Texture> {
+/// Whose character to ask Roblox for, or `None` when nobody is signed in on this
+/// profile or it may not ask now: one that requires a VPN asks for nothing until
+/// its check passes (ADR-016). Blocking.
+pub fn user(profile_dir: &Path) -> Option<u64> {
     if !game_search::allowed(profile_dir) {
         return None;
     }
@@ -105,7 +103,12 @@ pub fn rider(profile_dir: &Path) -> Option<gdk::Texture> {
         kind: Kind::Identity,
         max_bytes: 16 * 1024,
     })?;
-    let user = user_id(&identity)?;
+    user_id(&identity)
+}
+
+/// Roblox's picture of [`user`], or `None`. Asked for without the account: these
+/// pictures are public. Blocking.
+pub fn rider(user: u64) -> Option<gdk::Texture> {
     let asked = format!(
         "https://thumbnails.roblox.com/v1/users/avatar?userIds={user}&size=720x720&format=Png&isCircular=false"
     );

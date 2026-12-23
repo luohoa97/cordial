@@ -630,7 +630,14 @@ pub fn build(
         });
     }
 
+    let closed_action = gtk::gio::SimpleAction::new("game-closed", None);
+    {
+        let page = page.clone();
+        closed_action.connect_activate(move |_, _| page.look_again());
+    }
+
     let actions = gtk::gio::SimpleActionGroup::new();
+    actions.add_action(&closed_action);
     actions.add_action(&about_action);
     actions.add_action(&report_action);
     actions.add_action(&launch_action);
@@ -1370,6 +1377,7 @@ fn start_attempt(
         if window.application().is_none() {
             return;
         }
+        let _ = WidgetExt::activate_action(&window, "win.game-closed", None);
         // A client the shell stopped because it froze at startup (#92) is not a
         // crash and not a clean exit, and showing either would hide what
         // happened. It is reaped by now, so the profile's lock went with it and
