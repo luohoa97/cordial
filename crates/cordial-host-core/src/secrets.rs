@@ -30,6 +30,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
+mod choice;
 mod file;
 mod keyring;
 mod migration;
@@ -41,6 +42,8 @@ mod tests;
 use file::{read_bounded, read_file, shred, write_private, BoundedRead};
 use keyring::{ask, encode_keyring, read_keyring, Ask};
 use migration::adopt_file;
+
+pub use choice::{change, overridden, saved, Choice};
 
 const SERVICE: &str = "org.freedesktop.secrets";
 const SERVICE_PATH: &str = "/org/freedesktop/secrets";
@@ -141,7 +144,13 @@ pub struct SnapshotRequest<'a> {
     pub max_bytes: usize,
 }
 
-/// The setting, as an environment variable.
+/// The schema and file of the engine's own secure values (`local_storage.rs` in
+/// the client). Here because moving a session between stores has to take them
+/// along.
+pub const LOCAL_STORAGE_SCHEMA: &str = "org.cordial.LocalStorageSecureValue";
+pub const LOCAL_STORAGE_FILE: &str = "local-storage-secrets.json";
+
+/// The setting, as an environment variable, which beats the one Settings saves.
 ///
 /// `auto` (the default) prefers the service and falls back to the file. `keyring`
 /// refuses the fallback. `file` skips the service outright, which is also how
@@ -154,10 +163,11 @@ pub const SETTING: &str = "CORDIAL_SECRET_STORE";
 
 /// Resolve the configured store and announce the result.
 ///
-/// Entry points latch this result because it is a fact about the process and
-/// the announcement must not repeat on every flush or browser request.
+/// The client latches this result because it is a fact about the process and
+/// the announcement must not repeat on every flush. The launcher does not: it
+/// can change the choice while it runs.
 pub fn configured(fallback_file: &Path) -> Store {
-    let requested = std::env::var(SETTING).unwrap_or_default();
+    let requested = overridden().unwrap_or_else(|| saved().as_str().to_string());
     let (store, line) = decide(&requested, fallback_file, usable);
     // Asked for the keyring and not given it, so nothing will be saved.
     if matches!(store, Store::None) {
@@ -181,7 +191,10 @@ fn decide(requested: &str, fallback_file: &Path, probe: impl FnOnce() -> Result<
     match requested {
         "file" => (
             Store::File,
-            format!("{SETTING}=file: the session is kept in plaintext at {}, by request", fallback_file.display()),
+            format!(
+                "the session is kept in plaintext at {}, by request ({SETTING} or Settings)",
+                fallback_file.display()
+            ),
         ),
         "keyring" | "auto" | "" => match probe() {
             Ok(()) => (
@@ -193,8 +206,8 @@ fn decide(requested: &str, fallback_file: &Path, probe: impl FnOnce() -> Result<
             Err(why) if requested == "keyring" => (
                 Store::None,
                 format!(
-                    "{SETTING}=keyring, and {why}. This session will not be saved; \
-                     you will sign in again next launch."
+                    "the keyring was asked for ({SETTING} or Settings), and {why}. This session \
+                     will not be saved; you will sign in again next launch."
                 ),
             ),
             Err(why) => (

@@ -5,7 +5,6 @@ mod ticket;
 mod transport;
 
 use std::path::Path;
-use std::sync::OnceLock;
 
 use cordial_shell::secrets::Store;
 pub(crate) use profile::ProfileMatch;
@@ -21,8 +20,8 @@ pub(crate) fn matching_profile(root: &Path, account: AccountId, store: Store) ->
 pub(crate) fn resolve(ticket: LaunchTicket) -> Option<ProfileMatch> {
     let account = transport::lookup(&ticket)?;
     let root = cordial_shell::profile::root();
-    static STORE: OnceLock<Store> = OnceLock::new();
-    let store = *STORE.get_or_init(|| cordial_shell::secrets::configured(&root.join("*/cookies")));
+    // Asked every time: Settings can change the answer while this process runs.
+    let store = cordial_shell::secrets::configured(&root.join("*/cookies"));
     matching_profile(&root, account, store)
 }
 
