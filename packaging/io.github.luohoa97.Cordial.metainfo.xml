@@ -78,6 +78,14 @@
       and is not this change. AppStream shows the newest entry as "what's new",
       so the important one is the top.
     -->
+    <release version="0.37.1" date="2026-12-23">
+      <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.37.1</url>
+      <description>
+        <p>
+          The launcher has a calmer, matte look, and on Frostbite days your character rides in the sleigh in 3D. One cause of crashes while Roblox starts is gone, the game cards no longer show smeared text, and closed web windows no longer keep running.
+        </p>
+      </description>
+    </release>
     <release version="0.37.0" date="2026-12-23">
       <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.37.0</url>
       <description>
