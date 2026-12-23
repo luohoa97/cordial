@@ -196,7 +196,7 @@ dev *args:
             --in)    env="${2:-}"; shift 2 ;;
             --in=*)  env="${1#*=}"; shift ;;
             # Start playing straight away, so a harness or an agent gets a
-            # running client without a human pressing Roblox. Goes through the
+            # running client without a human pressing Play. Goes through the
             # window's own `win.launch` action, which is the same thing the
             # button does.
             --play)  export CORDIAL_AUTOSTART=1; shift ;;

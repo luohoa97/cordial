@@ -26,7 +26,7 @@ which runs Roblox's macOS client, is experimental, x86-64 only and opt-in; see
 | Engine content store | Works | `RbxStorage` is a real SQLite database; cache hits rise across launches, so assets are not refetched every session |
 | Clean shutdown | Works | Full pause, stop and destroy sequence, seen in the engine's own log |
 | Signing in | Works | Through Quick Sign-in, a code flow that needs no typing. A password followed by a two-step code stalled on the verification window ([#83](https://github.com/luohoa97/cordial/issues/83)); the window now gets the app's native bridge, `INFERRED` to fix it and not yet seen with a real code ([ADR-063](adr/ADR-063-sign-in-challenge-windows-get-the-native-bridge.md)) |
-| Staying signed in | Works | Cookies and identity are kept in the desktop keyring, not a file |
+| Staying signed in | Works | Cookies and identity are kept in the desktop keyring, not a file. Settings → Roblox → Saved sign-in chooses: Automatic (a private file where there is no usable keyring), Keyring only, or File only, and moves what is saved. Close Roblox first. Cordial (rosemary) keeps its own copy inside the profile, which this does not move |
 | Profiles | Works | A menu in the header bar; creates and deletes one, and marks a profile another window holds |
 | Two accounts at once | Works | Two profiles, two instances, side by side; budget about 1.5 GB of memory each ([ADR-012](adr/ADR-012-profiles-and-instances.md)) |
 | Keyboard in an experience | Works | WASD, space, the lot |
@@ -71,8 +71,8 @@ From the [0.23.2 release notes](releases/v0.23.2.md), the newest list:
   start by itself** ([#92](https://github.com/luohoa97/cordial/issues/92)). When
   the client's log shows it has stopped part-way through starting, Cordial
   stops it, says "Roblox got stuck starting. Restarting it (2 of 3).", and
-  starts it again, at most twice per press of Roblox. If all three freeze, it
-  says so instead of showing a spinner; pressing Roblox again usually works.
+  starts it again, at most twice per press of Play. If all three freeze, it
+  says so instead of showing a spinner; pressing Play again usually works.
   `CORDIAL_NO_FREEZE_RESTART=1` turns the restart off. Not yet seen to recover
   a real freeze: it has only been run against a recorded freeze log, not against
   a live one.
@@ -94,7 +94,7 @@ From the [0.23.2 release notes](releases/v0.23.2.md), the newest list:
 - **Some games show the mobile (touch) interface**, also when a keyboard and
   mouse are in use ([#152](https://github.com/luohoa97/cordial/issues/152)). It
   happens on a machine with a touchscreen, because Roblox is told about the
-  screen. Fixed on `main` after 0.36.2: games are no longer told when there is
+  screen. Fixed in 0.37.0: games are no longer told when there is
   also a keyboard and mouse. To play with your fingers on such a machine, set
   **Settings > General > Report touchscreen** to Always, or some
   games show no thumbstick. On 0.36.2 and older, start Cordial with
@@ -114,7 +114,8 @@ The rest of the list in the
   MAILBOX presented 59.9 a second on a 240 Hz output at the engine's default
   target. Unverified on hybrid laptops and on 535/550; see
   [NVIDIA graphics](nvidia.md).
-- **Real ARM64 hardware.** See [Architectures](multiarch.md).
+- **ARM64 by us.** Users have run it on a Raspberry Pi 5 and a Nintendo Switch;
+  see [Architectures](multiarch.md).
 - **The AppImage's web view on a machine without WebKitGTK**, and on anything but
   Fedora. See [Installing Cordial](install.md).
 

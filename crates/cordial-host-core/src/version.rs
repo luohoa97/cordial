@@ -17,7 +17,17 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// the full string in any report for exactly that reason: a build made from a
 /// working tree several agents were editing is otherwise indistinguishable from
 /// a committed one.
-pub const GIT_SHA: Option<&str> = option_env!("CORDIAL_GIT_SHA");
+pub const GIT_SHA: Option<&str> = commit_from(option_env!("CORDIAL_GIT_SHA"));
+
+/// An empty stamp is no commit. The packaging scripts export one at a release
+/// tag, and cargo hands its own environment to rustc, so `option_env!` sees
+/// `Some("")` there whatever `build.rs` does: "0.37.0 ()", and Nightly.
+const fn commit_from(stamp: Option<&str>) -> Option<&str> {
+    match stamp {
+        Some(sha) if !sha.is_empty() => Some(sha),
+        _ => None,
+    }
+}
 
 /// What this is, under what licence, and where it came from.
 ///
@@ -40,6 +50,42 @@ pub fn full() -> String {
         Some(sha) => format!("{VERSION} ({sha})"),
         None => VERSION.to_string(),
     }
+}
+
+/// Whether this is a release or something built after one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Channel {
+    Stable,
+    Nightly,
+}
+
+impl Channel {
+    pub fn name(self) -> &'static str {
+        match self {
+            Channel::Stable => "Stable",
+            Channel::Nightly => "Nightly",
+        }
+    }
+}
+
+/// [`channel`] over explicit inputs. A release carries no commit (`build.rs`,
+/// `packaging/version.sh`), so having one means the build is past a tag.
+///
+/// **A Flatpak goes by its branch instead.** One build of a commit can be
+/// published as `master` and as `stable`, and the tag that makes it stable may
+/// be pushed after the build started, so the binary cannot know.
+pub fn channel_from(sha: Option<&str>, flatpak_info: Option<&str>) -> Channel {
+    let branch = flatpak_info.and_then(|info| info.lines().find_map(|l| l.trim().strip_prefix("branch=")));
+    let stable = branch.map_or(sha.is_none(), |b| b == "stable");
+    if stable {
+        Channel::Stable
+    } else {
+        Channel::Nightly
+    }
+}
+
+pub fn channel() -> Channel {
+    channel_from(GIT_SHA, std::fs::read_to_string("/.flatpak-info").ok().as_deref())
 }
 
 /// The repository the project's own releases are built from.
@@ -154,6 +200,24 @@ mod tests {
             }
             None => assert_eq!(text, VERSION),
         }
+    }
+
+    #[test]
+    fn an_empty_stamp_is_a_release() {
+        assert_eq!(commit_from(Some("")), None);
+        assert_eq!(commit_from(None), None);
+        assert_eq!(commit_from(Some("0fdbb44a1")), Some("0fdbb44a1"));
+        assert_eq!(channel_from(commit_from(Some("")), None), Channel::Stable);
+    }
+
+    #[test]
+    fn a_commit_means_nightly_and_a_flatpak_goes_by_its_branch() {
+        assert_eq!(channel_from(None, None), Channel::Stable);
+        assert_eq!(channel_from(Some("0fdbb44a1"), None), Channel::Nightly);
+        let info = |branch: &str| format!("[Application]\nname=x\n\n[Instance]\nbranch={branch}\narch=x86_64\n");
+        assert_eq!(channel_from(Some("0fdbb44a1"), Some(&info("stable"))), Channel::Stable);
+        assert_eq!(channel_from(None, Some(&info("master"))), Channel::Nightly);
+        assert_eq!(channel_from(None, Some("[Instance]\n")), Channel::Stable);
     }
 
     #[test]

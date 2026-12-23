@@ -78,6 +78,14 @@
       and is not this change. AppStream shows the newest entry as "what's new",
       so the important one is the top.
     -->
+    <release version="0.37.0" date="2026-12-23">
+      <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.37.0</url>
+      <description>
+        <p>
+          The launcher has a new front page: search for games, join by link, and go back to the last eight games you played, with your own character on the logo. Roblox draws at full resolution on high-resolution Wayland displays, games stop showing phone controls when you have a touchscreen and also a keyboard and mouse, VR starts and joins games again with newer Quest builds, a keyboard or mouse plugged in late works, and the game window has its close button on Hyprland again.
+        </p>
+      </description>
+    </release>
     <release version="0.36.2" date="2026-12-21">
       <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.36.2</url>
       <description>

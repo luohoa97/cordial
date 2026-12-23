@@ -550,10 +550,13 @@ pub enum Outcome {
 /// restored sign-in the shell judges a cold-start publish before `DID_LOG_IN` and
 /// drops it (#151). A second publish would produce a second `Game.launch`.
 ///
+/// `app_starts` is how many times this launch starts the Lua app: see
+/// [`AGDK_APP_STARTS`].
+///
 /// Everything below [`translate`] works on the translated link, so a desktop
 /// link's ticket never crosses into the engine at all and there is one link in
 /// play.
-pub fn deliver(lib: linker::Library, url: &JoinUrl) -> Outcome {
+pub fn deliver(lib: linker::Library, url: &JoinUrl, app_starts: u32) -> Outcome {
     tracing::info!(target: "deeplink", "delivering {}", url.describe());
 
     // `CORDIAL_DEEPLINK_NO_TRANSLATE=1` is the control for the translation, the
@@ -672,7 +675,7 @@ pub fn deliver(lib: linker::Library, url: &JoinUrl) -> Outcome {
     }
 
     if hold {
-        arm(lib, url, Stage::AwaitingSignIn);
+        arm(lib, url, Stage::AwaitingSignIn { app_starts });
         tracing::info!(
             target: "deeplink",
             "held until the app shell has signed in; it is published then (#151)"
@@ -705,19 +708,49 @@ static ARMED: std::sync::Mutex<Option<(linker::Library, JoinUrl, Stage)>> = std:
 /// reported a pass later, so the `Game.launch` it may produce has landed first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stage {
-    AwaitingSignIn,
+    AwaitingSignIn { app_starts: u32 },
     Published,
 }
 
-/// Set by the engine's `DID_LOG_IN`, read by the looper thread. A restored
-/// session reports one too, a few hundred milliseconds after the shell is up,
-/// and that late arrival is the whole of #151.
-static SIGNED_IN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// How many times a launch through GameActivity starts the Lua app: Cordial's
+/// `nativeAppBridgeStartLuaAppDM` is the first, and the engine's own
+/// `initEngine_`, once its flags are in, tears that app down for the second.
+/// All 83 launch logs read for this had both.
+///
+/// A slow start lets the first app reach Home and sign in, and a link published
+/// to that one starts a join the teardown then runs into: the user is left on
+/// Home, or the client hangs (docs/analysis/deep-links.md §6.5).
+pub const AGDK_APP_STARTS: u32 = 2;
+
+/// How long after a sign-in to wait for the app start that has not come. A build
+/// that starts its app once would otherwise never be given the link.
+const LAST_START_WITHIN: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// The engine's latest `DID_LOG_IN`. A restored session reports one too, a few
+/// hundred milliseconds after the shell is up, and that late arrival is the
+/// whole of #151. Each start of the app reports its own.
+#[derive(Clone, Copy)]
+struct SignIn {
+    /// How many times the app had started by then.
+    app_loads: u32,
+    /// When the first sign-in of this launch came.
+    since: std::time::Instant,
+}
+
+static SIGN_IN: std::sync::Mutex<Option<SignIn>> = std::sync::Mutex::new(None);
 
 /// Called from [`crate::identity::observe_login`] on the engine's own thread,
-/// so like [`on_app_ready`] it only raises a flag.
+/// so like [`on_app_ready`] it only leaves a note.
 pub fn note_sign_in() {
-    SIGNED_IN.store(true, std::sync::atomic::Ordering::Release);
+    let app_loads = linker::game_activity::app_loads();
+    let mut last = SIGN_IN.lock().expect("no other thread panics holding this");
+    let since = last.map_or_else(std::time::Instant::now, |s| s.since);
+    *last = Some(SignIn { app_loads, since });
+}
+
+/// Whether the app that is up now is signed in and is the one that stays.
+fn link_is_due(sign_in: Option<SignIn>, app_starts: u32, now: std::time::Instant) -> bool {
+    sign_in.is_some_and(|s| s.app_loads >= app_starts || now.duration_since(s.since) >= LAST_START_WITHIN)
 }
 
 /// Said once, so a profile that is not signed in at all says why it is still
@@ -753,9 +786,10 @@ pub fn tick() {
     let taken = ARMED.lock().expect("no other thread panics holding this").take();
     let Some((lib, url, stage)) = taken else { return };
 
-    if stage == Stage::AwaitingSignIn {
-        if !SIGNED_IN.load(std::sync::atomic::Ordering::Acquire) {
-            if !SAID_WAITING.swap(true, std::sync::atomic::Ordering::Relaxed) {
+    if let Stage::AwaitingSignIn { app_starts } = stage {
+        let sign_in = *SIGN_IN.lock().expect("no other thread panics holding this");
+        if !link_is_due(sign_in, app_starts, std::time::Instant::now()) {
+            if sign_in.is_none() && !SAID_WAITING.swap(true, std::sync::atomic::Ordering::Relaxed) {
                 tracing::info!(
                     target: "deeplink",
                     "the app shell is up and not yet signed in; the link waits for \
@@ -763,6 +797,11 @@ pub fn tick() {
                 );
             }
             *ARMED.lock().expect("no other thread panics holding this") = Some((lib, url, stage));
+            return;
+        }
+        // Only after the long wait can the user have picked a game first.
+        if linker::game_activity::last_place() != 0 {
+            tracing::info!(target: "deeplink", "a game was started while the link waited; the link is dropped");
             return;
         }
         // `Game.launch` itself, not `Linking.detectURL` again. Measured on
@@ -1209,6 +1248,44 @@ fn probe(lib: linker::Library) {
 
 #[cfg(test)]
 mod tests {
+
+    /// Replays a launch's app loads (`L`) and sign-ins (`S`), 100 ms apart, and
+    /// returns how many events had happened when the link went out.
+    fn published_after(app_starts: u32, events: &str) -> Option<usize> {
+        let start = std::time::Instant::now();
+        let (mut app_loads, mut sign_in) = (0, None::<SignIn>);
+        for (i, event) in events.chars().enumerate() {
+            let now = start + std::time::Duration::from_millis(100) * i as u32;
+            match event {
+                'L' => app_loads += 1,
+                _ => sign_in = Some(SignIn { app_loads, since: sign_in.map_or(now, |s| s.since) }),
+            }
+            if link_is_due(sign_in, app_starts, now) {
+                return Some(i + 1);
+            }
+        }
+        None
+    }
+
+    /// A slow start: the first app signs in before the engine replaces it. The
+    /// launch that stayed on Home published to that one.
+    #[test]
+    fn a_link_waits_for_the_app_that_stays() {
+        assert_eq!(published_after(AGDK_APP_STARTS, "LSLS"), Some(4), "the app that signed in first was replaced");
+        assert_eq!(published_after(AGDK_APP_STARTS, "LLS"), Some(3), "the ordinary launch is not held longer");
+        assert_eq!(published_after(AGDK_APP_STARTS, "LSL"), None, "the second app has not signed in yet");
+        assert_eq!(published_after(0, "LS"), Some(2), "the Quest build starts its app once");
+    }
+
+    /// An engine that starts its app once still gets the link, late.
+    #[test]
+    fn a_second_start_that_never_comes_does_not_keep_the_link() {
+        let since = std::time::Instant::now();
+        let sign_in = Some(SignIn { app_loads: 1, since });
+        assert!(!link_is_due(sign_in, AGDK_APP_STARTS, since + LAST_START_WITHIN / 2));
+        assert!(link_is_due(sign_in, AGDK_APP_STARTS, since + LAST_START_WITHIN));
+        assert!(!link_is_due(None, AGDK_APP_STARTS, since + LAST_START_WITHIN), "never before a sign-in");
+    }
 
     /// A private server's Join carries its access code into the link the
     /// engine gets, and that link passes the same validation every launch

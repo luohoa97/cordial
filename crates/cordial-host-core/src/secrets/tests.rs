@@ -1,3 +1,4 @@
+use super::choice::change_with;
 use super::*;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -243,4 +244,76 @@ fn a_plaintext_store_is_adopted_and_destroyed() {
     assert!(!file_left, "and the plaintext file must be gone");
     assert_eq!(next.as_deref(), Some(body), "the next launch must read it from the service");
     erase(Store::Keyring, dir, Kind::Cookies).unwrap();
+}
+
+#[test]
+fn keyring_only_without_a_keyring_is_signed_out_and_the_file_is_left_alone() {
+    let config = tempfile::tempdir().unwrap();
+    let profile = tempfile::tempdir().unwrap();
+    let setting = config.path().join("cordial/secret-store");
+    let dirs = [profile.path().to_path_buf()];
+    save(Store::File, profile.path(), Kind::Cookies, "kept").unwrap();
+
+    change_with(Choice::Keyring, Choice::Automatic, &setting, &dirs, locked).unwrap();
+
+    assert_eq!(std::fs::read_to_string(&setting).unwrap(), "keyring");
+    assert_eq!(decide("keyring", profile.path(), locked).0, Store::None);
+    assert_eq!(load(Store::None, profile.path(), Kind::Cookies), None);
+    assert_eq!(std::fs::read_to_string(profile.path().join("cookies")).unwrap(), "kept");
+    // And back to Automatic is the absence of the file.
+    change_with(Choice::Automatic, Choice::Keyring, &setting, &dirs, locked).unwrap();
+    assert!(!setting.exists());
+}
+
+#[test]
+fn changing_the_store_moves_every_value_and_a_failure_moves_none() {
+    let _turn = live_service();
+    if let Err(why) = usable() {
+        println!("skipped: {why}");
+        return;
+    }
+    let config = tempfile::tempdir().unwrap();
+    let profile = tempfile::tempdir().unwrap();
+    let dir = profile.path();
+    let dirs = [dir.to_path_buf()];
+    let setting = config.path().join("secret-store");
+    let _cookies = KeyringCleanup { dir, kind: Kind::Cookies };
+    let _identity = KeyringCleanup { dir, kind: Kind::Identity };
+    let cookies = "# cordial test\nroblox.com\tCORDIALTEST=move-me\n";
+    let local = r#"{"1":{"TestKey":"not-a-token=a\nb"}}"#;
+    save(Store::File, dir, Kind::Cookies, cookies).unwrap();
+    save(Store::File, dir, Kind::Identity, "{}").unwrap();
+
+    // Something that cannot be moved: nothing is deleted or saved.
+    std::fs::write(dir.join(LOCAL_STORAGE_FILE), "not json").unwrap();
+    let refused = change_with(Choice::Keyring, Choice::File, &setting, &dirs, usable);
+    if service_timed_out() {
+        return;
+    }
+    assert!(refused.is_err());
+    assert!(dir.join("cookies").exists() && !setting.exists());
+
+    std::fs::write(dir.join(LOCAL_STORAGE_FILE), local).unwrap();
+    let to_keyring = change_with(Choice::Keyring, Choice::File, &setting, &dirs, usable);
+    if service_timed_out() {
+        return;
+    }
+    to_keyring.unwrap();
+    for name in ["cookies", "identity", LOCAL_STORAGE_FILE] {
+        assert!(!dir.join(name).exists(), "{name} left behind");
+    }
+    assert_eq!(load(Store::Keyring, dir, Kind::Cookies).as_deref(), Some(cookies));
+
+    let to_file = change_with(Choice::File, Choice::Keyring, &setting, &dirs, usable);
+    if service_timed_out() {
+        return;
+    }
+    to_file.unwrap();
+    assert_eq!(std::fs::read_to_string(&setting).unwrap(), "file");
+    assert_eq!(std::fs::read_to_string(dir.join("cookies")).unwrap(), cookies);
+    assert_eq!(std::fs::read_to_string(dir.join("identity")).unwrap(), "{}");
+    assert_eq!(std::fs::read_to_string(dir.join(LOCAL_STORAGE_FILE)).unwrap(), local);
+    // Asked of the service itself: `load` would adopt the file straight back.
+    let left = read_keyring(&attributes(dir, Kind::Cookies));
+    assert_eq!(left, Ok(None), "the old copy is deleted");
 }

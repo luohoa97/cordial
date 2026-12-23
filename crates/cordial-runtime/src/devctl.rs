@@ -351,6 +351,19 @@ fn handle(line: &str) -> String {
             None => "err natives <java/class/Name>".into(),
         },
         "loopers" => loopers_line(),
+        // `logfilter [filter|default]`: say or change what this client logs,
+        // for a bug that would not survive a restart with `CORDIAL_LOG` set.
+        "logfilter" => {
+            let changed = match it.next() {
+                None => Ok(()),
+                Some("default") => cordial_log::set_filter(""),
+                Some(filter) => cordial_log::set_filter(filter),
+            };
+            match changed {
+                Ok(()) => format!("ok logfilter {}", cordial_log::active_filter()),
+                Err(e) => format!("err logfilter: {e}"),
+            }
+        }
         // `leavegame` -- what Android's Java calls when the player leaves a
         // game, so leaving can be tested without a hand on the Leave button.
         "leavegame" => match crate::game_launch::request_leave() {

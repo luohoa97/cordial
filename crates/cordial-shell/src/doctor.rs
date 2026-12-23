@@ -867,15 +867,20 @@ fn bus_has(bus: &zbus::blocking::Connection, name: &str) -> bool {
 }
 
 pub fn keyring(bus: Option<&zbus::blocking::Connection>) -> Check {
+    let requested = crate::secrets::requested();
     match bus {
         None => check(
             Level::Warn,
             "no D-Bus session bus",
-            "Your sign-in will be kept in a plain file, and notifications and GameMode will not work. \
-             Run Cordial from inside your desktop session.",
+            format!(
+                "Your sign-in will {}, and notifications and GameMode will not work. \
+                 Run Cordial from inside your desktop session.",
+                if requested == "keyring" { "not be saved" } else { "be kept in a plain file" }
+            ),
         ),
-        Some(bus) if bus_has(bus, "org.freedesktop.secrets") => {
-            keyring_check(&std::env::var(crate::secrets::SETTING).unwrap_or_default(), crate::secrets::usable)
+        // Only Automatic falls back to a file when there is no keyring.
+        Some(bus) if requested != "auto" || bus_has(bus, "org.freedesktop.secrets") => {
+            keyring_check(&requested, crate::secrets::usable)
         }
         Some(_) => check(
             Level::Warn,
@@ -894,7 +899,7 @@ fn keyring_check(requested: &str, usable: impl FnOnce() -> Result<(), String>) -
     if !matches!(requested, "" | "auto" | "keyring") {
         return check(
             Level::Info,
-            "your sign-in is kept in a plain file, because CORDIAL_SECRET_STORE asks for that",
+            "your sign-in is kept in a plain file, as chosen in Settings or with CORDIAL_SECRET_STORE",
             "",
         );
     }
@@ -902,7 +907,8 @@ fn keyring_check(requested: &str, usable: impl FnOnce() -> Result<(), String>) -
         return check(Level::Ok, "a keyring (Secret Service) is available for your sign-in", "");
     };
     let until = if requested == "keyring" {
-        "CORDIAL_SECRET_STORE=keyring, so your sign-in is not saved until the keyring can be used."
+        "Keyring only is chosen (Settings or CORDIAL_SECRET_STORE), so your sign-in is not saved until \
+         the keyring can be used."
     } else {
         "Your sign-in is kept in a 0600 file in the profile until the keyring can be used."
     };
@@ -1626,7 +1632,12 @@ mod tests {
         assert!(strict.fix.contains("not saved") && !strict.fix.contains("0600"), "{strict:?}");
         assert_eq!(keyring_check("auto", || Ok(())).level, Level::Ok);
         // Asked for the file: say so, and do not ask the bus anything.
-        assert_eq!(keyring_check("file", || panic!("probed")).level, Level::Info);
+        let file = keyring_check("file", || panic!("probed"));
+        assert_eq!(file.level, Level::Info);
+        // Either can have asked for it, so neither is blamed alone.
+        for said in [&file.what, &strict.fix] {
+            assert!(said.contains("Settings") && said.contains("CORDIAL_SECRET_STORE"), "{said}");
+        }
     }
 
     #[test]

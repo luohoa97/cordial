@@ -13,8 +13,8 @@
 //!
 //! What is removed, in the order applied to each line:
 //!
-//! - lines about the saved session (`[cookies]`, `[identity]`) and the text of
-//!   chat channels (`[FLog::...Chat...]`) are replaced by a marker;
+//! - lines about the saved session (targets `cookies` and `identity`, or those
+//!   words in brackets) and the text of chat channels (`[FLog::...Chat...]`) are replaced by a marker;
 //! - ids and names already learned, wherever they appear; the home directory
 //!   as `~`; `/home/<name>` as `/home/<user>`; profile names under
 //!   `instances/`, which are routinely the account's name;
@@ -40,6 +40,9 @@ use crate::profile::Build;
 /// The most of one log kept, from its end. A log from a long game can run to
 /// tens of megabytes and the interesting part is the tail.
 const LOG_BYTES: u64 = 2 * 1024 * 1024;
+/// How much of the beginning of a session file is kept as well. It names the
+/// versions, the graphics card and the settings of the run.
+pub(crate) const START_BYTES: u64 = 256 * 1024;
 /// How many engine logs per build.
 const ENGINE_LOGS: usize = 2;
 /// How many launcher session files: this one and the one before, because a
@@ -47,6 +50,27 @@ const ENGINE_LOGS: usize = 2;
 const SESSION_LOGS: usize = 2;
 
 const SESSION_MARKER: &str = "    (a line about the saved session was left out)";
+
+/// Whether a line is about the saved session, and so never shown or kept.
+///
+/// By target, so that a new line in those modules is covered without anybody
+/// remembering to mark it. The bracketed markers are for what has no target:
+/// the arm64 guest path's prints and logs older than ADR-075.
+pub fn is_session_line(line: &str) -> bool {
+    if line.contains("[cookies]") || line.contains("[identity]") {
+        return true;
+    }
+    let mut words = line.split_whitespace().peekable();
+    words.next_if(|w| crate::session_log::already_stamped(w));
+    if words.next_if_eq(&"[game").is_some() {
+        words.next();
+    }
+    if !words.next().is_some_and(|level| ["TRACE", "DEBUG", "INFO", "WARN", "ERROR"].contains(&level)) {
+        return false;
+    }
+    let target = words.next().and_then(|w| w.strip_suffix(':')).unwrap_or("");
+    matches!(target.split("::").next(), Some("cookies" | "identity"))
+}
 
 /// Names that are words rather than accounts. A user called `user` would be
 /// replaced everywhere the word occurs, and these would mangle ordinary lines.
@@ -351,7 +375,7 @@ impl Redactor {
     /// source before redacting any of them.
     pub fn learn(&mut self, text: &str) {
         for line in text.lines() {
-            if line.contains("[cookies]") || line.contains("[identity]") {
+            if is_session_line(line) {
                 continue;
             }
             for hit in keyed_hits(line) {
@@ -409,7 +433,7 @@ impl Redactor {
 
     /// Redact one line.
     pub fn redact_line(&self, line: &str) -> String {
-        if line.contains("[cookies]") || line.contains("[identity]") {
+        if is_session_line(line) {
             return SESSION_MARKER.to_string();
         }
         if let Some(prefix) = chat_prefix(line) {
@@ -550,7 +574,7 @@ fn engine_logs(profile_dir: &Path) -> Vec<LogFile> {
     let mut engine = Vec::new();
     for (label, paths) in found {
         for path in paths {
-            let Ok((text, cut)) = read_tail(&path) else { continue };
+            let Ok((text, cut)) = read_tail(&path, LOG_BYTES) else { continue };
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("engine.log").to_string();
             engine.push(LogFile { label, name, text, cut });
         }
@@ -558,16 +582,44 @@ fn engine_logs(profile_dir: &Path) -> Vec<LogFile> {
     engine
 }
 
-/// The last [`LOG_BYTES`] of a file, from a line boundary.
-fn read_tail(path: &Path) -> std::io::Result<(String, bool)> {
+/// A session file's beginning and its last [`LOG_BYTES`], reaching into the
+/// rolled files `session_log` leaves beside a long one.
+pub(crate) fn read_session(path: &Path) -> std::io::Result<String> {
+    let (mut tail, mut cut) = read_tail(path, LOG_BYTES)?;
+    let room = LOG_BYTES.saturating_sub(tail.len() as u64);
+    if !cut && room > 0 {
+        if let Ok((older, older_cut)) = read_tail(&path.with_extension("log.1"), room) {
+            tail.insert_str(0, &older);
+            cut = older_cut;
+        }
+    }
+    if !cut {
+        return Ok(tail);
+    }
+    let kept = path.with_extension("log.start");
+    let (from, most) = if kept.exists() {
+        (kept.as_path(), START_BYTES)
+    } else {
+        // Not rolled yet: stop where the tail begins.
+        (path, START_BYTES.min(std::fs::metadata(path)?.len().saturating_sub(LOG_BYTES)))
+    };
+    let mut start = Vec::new();
+    std::fs::File::open(from)?.take(most).read_to_end(&mut start)?;
+    let start = String::from_utf8_lossy(&start);
+    let start = &start[..start.rfind('\n').map_or(0, |nl| nl + 1)];
+    Ok(format!("{start}(the middle of this log was left out)\n{tail}"))
+}
+
+/// The last `most` bytes of a file, from a line boundary.
+fn read_tail(path: &Path, most: u64) -> std::io::Result<(String, bool)> {
     let mut file = std::fs::File::open(path)?;
     let len = file.metadata()?.len();
-    let cut = len > LOG_BYTES;
+    let cut = len > most;
     if cut {
-        file.seek(SeekFrom::Start(len - LOG_BYTES))?;
+        file.seek(SeekFrom::Start(len - most))?;
     }
     let mut bytes = Vec::new();
-    file.take(LOG_BYTES).read_to_end(&mut bytes)?;
+    file.take(most).read_to_end(&mut bytes)?;
     let mut text = String::from_utf8_lossy(&bytes).into_owned();
     if cut {
         if let Some(nl) = text.find('\n') {
@@ -625,8 +677,7 @@ pub fn entries(inputs: &Inputs) -> Vec<Entry> {
     let mut launcher_listed = Vec::new();
     for log in &inputs.launcher {
         let name = format!("launcher/{}", safe_name(&log.name));
-        let note = if log.cut { "(the start of this log was cut to its last 2 MiB)\n" } else { "" };
-        add(&name, format!("{note}{}", redactor.redact(&log.text)));
+        add(&name, redactor.redact(&log.text));
         launcher_listed.push(name);
     }
 
@@ -746,9 +797,9 @@ pub fn gather(profile: &str, diagnostics: String) -> Inputs {
     let mut launcher = Vec::new();
     if let Some(dir) = crate::session_log::logs_dir() {
         for path in crate::session_log::session_files(&dir).into_iter().take(SESSION_LOGS) {
-            let Ok((text, cut)) = read_tail(&path) else { continue };
+            let Ok(text) = read_session(&path) else { continue };
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("cordial.log").to_string();
-            launcher.push(LogFile { label: "launcher", name, text, cut });
+            launcher.push(LogFile { label: "launcher", name, text, cut: false });
         }
     }
     Inputs {

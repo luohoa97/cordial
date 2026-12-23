@@ -92,6 +92,13 @@ pub fn dir(name: &str) -> Result<PathBuf, String> {
     Ok(root().join(name))
 }
 
+/// Where the launcher keeps the 3D character of the account signed in on this
+/// profile. It is the account's, so it is per profile and goes with it.
+pub fn character_dir(profile_dir: &Path) -> PathBuf {
+    let profile = profile_dir.file_name().unwrap_or("unnamed".as_ref());
+    cordial_update::install::cache_root().join("character").join(profile)
+}
+
 /// Profiles that exist, for the settings surface to offer.
 pub fn list() -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(root()) else {
@@ -632,12 +639,18 @@ pub fn engine_data_bytes(profile_dir: &Path) -> u64 {
 
 /// Delete `<profile>/data`, returning what it freed.
 ///
+/// Takes the profile's claim itself and holds it until it is done: a client can
+/// start while the question "clear it?" is on the screen, and it must not lose
+/// its storage while it runs.
+///
 /// **Renamed aside first, then deleted.** A half-removed `data/` is worse than
 /// either state -- the engine would find some of its files and not others, and
 /// this project has spent a day on a bug that presents as exactly that kind of
 /// inconsistency. The rename is atomic within the profile, so an interrupted
 /// call leaves either the old directory or none, never half of one.
-pub fn clear_engine_data(profile_dir: &Path) -> Result<u64, String> {
+pub fn clear_engine_data(name: &str) -> Result<u64, String> {
+    let claim = acquire(name).map_err(|e| e.to_string())?;
+    let profile_dir = claim.profile_dir();
     let freed = engine_data_bytes(profile_dir);
     // Always the profile's own prefix, never `ROSEMARY_PREFIX`: that variable
     // can point at a prefix shared with something else, which is not this
@@ -905,6 +918,16 @@ pub fn remove_with(
         crate::secrets::erase(store, &dir, kind)
             .map_err(|e| RemoveError::Erase(format!("could not erase the saved {}: {e}", kind.name())))?;
     }
+    // Outside the profile, and it shows what was played on it.
+    if let Err(e) = crate::play_history::clear(&dir) {
+        return Err(RemoveError::Delete(format!("could not delete the play history: {e}")));
+    }
+    match std::fs::remove_dir_all(character_dir(&dir)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(RemoveError::Delete(format!("could not delete the kept character: {e}")));
+        }
+        _ => {}
+    }
     let aside = dir.with_file_name(format!(".{name}.removing"));
     let _ = std::fs::remove_dir_all(&aside);
     std::fs::rename(&dir, &aside)
@@ -1037,6 +1060,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();
         std::env::set_var("CORDIAL_PROFILE_ROOT", &p);
+        // Beside it, since everything inside is a profile. Deleting one deletes
+        // from the cache too, and that must not be the user's own.
+        let cache = p.with_extension("cache");
+        let _ = std::fs::remove_dir_all(&cache);
+        std::env::set_var("XDG_CACHE_HOME", &cache);
         (p, guard)
     }
 
@@ -1061,10 +1089,16 @@ mod tests {
         std::fs::write(dir.join("identity"), "who").unwrap();
         std::fs::create_dir_all(dir.join("data/files")).unwrap();
         std::fs::write(dir.join("data/files/x"), "y").unwrap();
+        let characters = ["gone", "kept"].map(|name| character_dir(&root.join(name)));
+        for character in &characters {
+            std::fs::create_dir_all(character).unwrap();
+            std::fs::write(character.join("avatar"), "who").unwrap();
+        }
 
         assert_eq!(remove_with("gone", file_store).unwrap(), Removed::default());
 
         assert!(!dir.exists(), "the directory must be gone");
+        assert_eq!(characters.map(|c| c.exists()), [false, true], "and its character in the cache");
         assert_eq!(list(), vec!["kept".to_string()], "only the named profile goes");
         assert!(!root.join(".gone.removing").exists(), "no half-deleted directory is left behind");
     }
@@ -1692,7 +1726,7 @@ mod tests {
             std::fs::write(profile.join(kept), "keep").unwrap();
         }
 
-        assert_eq!(clear_engine_data(&profile), Ok(120));
+        assert_eq!(clear_engine_data("p"), Ok(120));
 
         for gone in ["data", "data.clearing", "rosemary/prefix", "rosemary-prefix.clearing"] {
             assert!(!profile.join(gone).exists(), "{gone} must be gone");
@@ -1700,7 +1734,16 @@ mod tests {
         for kept in ["cookies", "flags.json", "rosemary/other/c"] {
             assert_eq!(std::fs::read_to_string(profile.join(kept)).unwrap(), "keep", "{kept}");
         }
-        assert_eq!(clear_engine_data(&profile), Ok(0), "nothing stored is not a failure");
+        assert_eq!(clear_engine_data("new"), Ok(0), "nothing stored is not a failure");
+    }
+
+    #[test]
+    fn stored_data_is_not_cleared_under_a_client_that_has_the_profile() {
+        let (root, _g) = scratch("clear-held");
+        std::fs::create_dir_all(root.join("p/data")).unwrap();
+        let _client = acquire("p").unwrap();
+        assert!(clear_engine_data("p").unwrap_err().contains("already open"));
+        assert!(root.join("p/data").exists());
     }
 
     /// The button says "this profile's data". A prefix shared through
@@ -1719,7 +1762,7 @@ mod tests {
 
         let previous = std::env::var_os("ROSEMARY_PREFIX");
         std::env::set_var("ROSEMARY_PREFIX", &shared);
-        let cleared = clear_engine_data(&profile);
+        let cleared = clear_engine_data("p");
         match previous {
             Some(v) => std::env::set_var("ROSEMARY_PREFIX", v),
             None => std::env::remove_var("ROSEMARY_PREFIX"),

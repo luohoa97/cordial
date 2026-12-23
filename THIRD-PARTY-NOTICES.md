@@ -240,6 +240,19 @@ compiled only by the OpenXR layout test, not into any binary.
 
 ---
 
+## DB-IP City Lite — CC BY 4.0
+
+[IP Geolocation by DB-IP](https://db-ip.com). The locations of Roblox's address
+ranges in `crates/cordial-runtime/src/server_place.rs` are taken from the
+2026-12 release of the free DB-IP City Lite database, licensed under the
+[Creative Commons Attribution 4.0 International License](https://creativecommons.org/licenses/by/4.0/).
+Changed: only Roblox's ranges are kept, those a second source contradicted are
+left out, and some places are named by region instead of town
+([ADR-083](docs/adr/ADR-083-the-server-is-placed-from-a-shipped-table.md)).
+The database itself is not included.
+
+---
+
 ## What is *not* here
 
 **Roblox.** Cordial contains no Roblox code, APK, asset or decompiled material,

@@ -9,6 +9,7 @@ the host's own loader, which needs every command's C signature -- the same
 shape as gen-guest-vk.py, and generated the same way:
 
 * every command's argument and return types;
+* the name of every XrResult the headers declare, for the log;
 * every struct member that holds a function pointer the host would call
   (a PFN_ member): the debug-utils callback, and XR_KHR_vulkan_enable2's
   pfnGetInstanceProcAddr, which is a guest stub the runtime must never be
@@ -278,6 +279,11 @@ def main():
     if missing:
         sys.exit(f"gen-guest-xr: the headers declare structs xr.xml does not: {missing[:10]}")
 
+    # Read from the headers, where the extensions' values are already worked out.
+    # An alias is written as another name, not a number, so it is left out.
+    body = re.search(r"typedef enum XrResult \{(.*?)\} XrResult;", pre, re.S).group(1)
+    results = sorted((int(v), n) for n, v in re.findall(r"(XR_\w+)\s*=\s*(-?\d+)\s*,", body))
+
     rows, refused = [], []
     for name in sorted(reg.commands):
         if name not in pfns:
@@ -380,6 +386,13 @@ def main():
     o.append(f"pub(crate) static REFUSED: [(&str, &str); {len(refused)}] = [")
     for n, why in refused:
         o.append(f'    ("{n}", "{why}"),')
+    o.append("];")
+    o.append("")
+    o.append("/// Every XrResult, by value.")
+    o.append("#[rustfmt::skip]")
+    o.append(f"pub(crate) static RESULTS: [(i32, &str); {len(results)}] = [")
+    for v, n in results:
+        o.append(f'    ({v}, "{n}"),')
     o.append("];")
     o.append("")
     o.append("/// Callback types the host may call, as it will call them.")

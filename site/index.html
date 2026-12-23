@@ -208,7 +208,7 @@ flatpak install cordial io.github.luohoa97.Cordial</code></pre>
 </div>
 
 <script>
-// Frostbite: the same page wearing the inverted palette, on two days a year.
+// Frostbite: the same page wearing the inverted palette, for Christmas and April Fools'.
 //
 // Client-side and hardcoded on purpose. The page is static and the switch is
 // a date comparison, so there is nothing to build, nothing to schedule and
@@ -216,7 +216,7 @@ flatpak install cordial io.github.luohoa97.Cordial</code></pre>
 // Cordial, which is the correct fallback for a joke.
 //
 // Nothing polls. This runs once on load and never again: a timer for
-// something that changes twice a year would be a wakeup for no observable
+// something that changes a few times a year would be a wakeup for no observable
 // benefit, and a visitor who leaves the tab open across midnight seeing the
 // old name is not a bug worth a setInterval.
 //
@@ -231,7 +231,7 @@ flatpak install cordial io.github.luohoa97.Cordial</code></pre>
   var forced = /[?&]brand=frostbite\b/i.test(location.search);
   var now = new Date();                       // local time: the visitor's calendar
   var m = now.getMonth() + 1, d = now.getDate();
-  var frostbite = forced || (m === 4 && d === 1) || (m === 12 && d === 21);
+  var frostbite = forced || (m === 4 && d === 1) || (m === 12 && d >= 21 && d <= 25);
   if (!frostbite) return;
 
   document.title = document.title.replace(/^Cordial/, 'Frostbite');

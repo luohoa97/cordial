@@ -74,7 +74,7 @@ impl WindowState {
 /// are decided once here and a typo cannot invent a third window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Which {
-    /// The launcher: the chooser, the profile row and the Roblox button.
+    /// The launcher: the profile menu, Play and Join.
     Launcher,
     /// The window Roblox itself draws into (`android::wayland`).
     Game,

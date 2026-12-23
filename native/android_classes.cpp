@@ -16,14 +16,17 @@
 #include "host_locale.h"
 #include "cordial_log.h"
 
+#include <cerrno>
 #include <cstdio>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <atomic>
 #include <chrono>
 #include <cctype>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -303,6 +306,20 @@ extern "C" void cordial_note_game_loaded(long long place_id) {
 
 extern "C" unsigned cordial_games_loaded(void) {
     return g_games_loaded.load(std::memory_order_acquire);
+}
+
+/// How many times the app shell's own DataModel (place 0) has loaded, once per
+/// start of the Lua app. Bumped by `NativeHelper::onGameLoaded` alone, because
+/// the engine makes both callbacks for one load and this one has to be a count
+/// of starts. `deeplink.rs` holds a link until the last of them.
+static std::atomic<unsigned> g_app_loads{0};
+
+extern "C" void cordial_note_app_loaded(void) {
+    g_app_loads.fetch_add(1, std::memory_order_release);
+}
+
+extern "C" unsigned cordial_app_loads(void) {
+    return g_app_loads.load(std::memory_order_acquire);
 }
 
 /// How many times the engine has said an experience is starting, which is
@@ -742,8 +759,7 @@ bool identity_known() {
 /// same symptom, which is a landing page. It reports the *field*, and whether an
 /// identity was known at the time; a username or a user id never reaches it.
 void trace_identity(const char* field) {
-    static const bool on = cordial_log_enabled(CORDIAL_LOG_TRACE, "identity");
-    if (!on) return;
+    if (!cordial_log_enabled(CORDIAL_LOG_TRACE, "identity")) return;
     cordial_logf(CORDIAL_LOG_TRACE, "identity", "identity asked: %s (%s)", field,
             identity_known() ? "signed in" : "nobody");
 }
@@ -982,7 +998,10 @@ public:
             }
             return;
         }
-        cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "app bridge: %s %s", kind.c_str(), payload.c_str());
+        // Sized, not printed: which types carry a link, an account or typed text is
+        // not established, and "Record a detailed log" puts this line in a file
+        // people attach to issues.
+        cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "app bridge: %s <%zu bytes>", kind.c_str(), payload.size());
     }
 
     /// The one notification Cordial acts on rather than only prints.
@@ -1027,8 +1046,14 @@ public:
             }
             return;
         }
-        cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "datamodel notification: %s %s",
-                type ? type->c_str() : "(null)", payload.c_str());
+        // `APP_READY` names a screen. Any other payload is sized, for the reason
+        // `dispatchAppBridge` gives.
+        if (kind == "APP_READY") {
+            cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "datamodel notification: APP_READY %s", payload.c_str());
+        } else {
+            cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "datamodel notification: %s <%zu bytes>",
+                    type ? kind.c_str() : "(null)", payload.size());
+        }
 
         if (kind == "APP_READY") {
             {
@@ -1623,33 +1648,44 @@ public:
     }
 
     void load() {
-        FILE* f = fopen(path().c_str(), "re");
-        if (!f) return;
-        char line[8192];
-        while (fgets(line, sizeof line, f)) {
-            std::string s(line);
-            if (!s.empty() && s.back() == '\n') s.pop_back();
+        // `getline`, not a fixed buffer: a value is as long as the engine made
+        // it, and a split line loads as a cut value.
+        std::ifstream f(path());
+        for (std::string s; std::getline(f, s);) {
             auto a = s.find('\t');
             if (a == std::string::npos) continue;
             auto b = s.find('\t', a + 1);
             if (b == std::string::npos) continue;
             values[s.substr(a + 1, b - a - 1)] = unescape(s.substr(b + 1));
         }
-        fclose(f);
     }
 
     /// Written whole and renamed over the old file. A half-written preferences
     /// file would be indistinguishable from a corrupt one on the next launch,
     /// and this is the store an engine restart reads its own state back out of.
-    void save() {
-        std::string tmp = path() + ".tmp";
+    ///
+    /// Only a temporary file written in full may replace it: on a full disk the
+    /// unchecked version renamed an empty file over every preference.
+    bool save() {
+        const std::string target = path(), tmp = target + ".tmp";
         FILE* f = fopen(tmp.c_str(), "we");
-        if (!f) return;
-        for (auto& [k, v] : values) {
-            fprintf(f, "S\t%s\t%s\n", k.c_str(), escape(v).c_str());
+        bool ok = f != nullptr;
+        if (f) {
+            for (auto& [k, v] : values) {
+                fprintf(f, "S\t%s\t%s\n", k.c_str(), escape(v).c_str());
+            }
+            // What is still buffered fails only at `fclose`, what was already
+            // flushed only in `ferror`.
+            ok = !ferror(f);
+            ok = fclose(f) == 0 && ok;
+            ok = ok && rename(tmp.c_str(), target.c_str()) == 0;
         }
-        fclose(f);
-        rename(tmp.c_str(), path().c_str());
+        if (!ok) {
+            cordial_logf(CORDIAL_LOG_WARN, "prefs", "could not save %s: %s", target.c_str(),
+                         strerror(errno));
+            unlink(tmp.c_str());
+        }
+        return ok;
     }
 };
 
@@ -1699,27 +1735,26 @@ public:
         clear_all = true;
         return self(env);
     }
-    void flush() {
-        if (!owner) return;
+    /// The changes reach the in-memory store whether or not the disk takes
+    /// them, as on Android, so the next save writes them again.
+    bool flush() {
+        if (!owner) return false;
         std::lock_guard<std::mutex> g(owner->lock);
         if (clear_all) owner->values.clear();
         for (auto& k : removed) owner->values.erase(k);
         for (auto& [k, v] : staged) owner->values[k] = v;
-        owner->save();
         staged.clear();
         removed.clear();
         clear_all = false;
+        return owner->save();
     }
+    /// Android's `apply` reports no failure to its caller, so there is only the
+    /// log line `save` writes.
     void apply(ENV*) { flush(); }
     /// `commit` returns whether the write happened. It is written to disk
-    /// synchronously here, so `true` is the truth rather than optimism — but
-    /// only when there is a store behind it, which is why the null case says
-    /// false instead of pretending.
-    jboolean commitEditor(ENV*) {
-        if (!owner) return JNI_FALSE;
-        flush();
-        return JNI_TRUE;
-    }
+    /// synchronously here, so the answer is the write's own, and false when
+    /// there is no store behind the editor at all.
+    jboolean commitEditor(ENV*) { return flush() ? JNI_TRUE : JNI_FALSE; }
 
     static void Register(ENV* env) {
         env->GetClass<SharedPreferencesEditor>("android/content/SharedPreferences$Editor");
@@ -1812,6 +1847,21 @@ static std::shared_ptr<SharedPreferences> prefs_named(ENV*, const std::string& n
     p->load();
     registry[name] = p;
     return p;
+}
+
+/// Test hooks for cordial-linker-sys: one `commit()` through the shared store,
+/// and the length a value has when a fresh process would read it off disk.
+extern "C" int cordial_prefs_test_commit(const char* name, const char* key, const char* value) {
+    auto e = std::make_shared<SharedPreferencesEditor>();
+    e->owner = prefs_named(nullptr, name);
+    e->staged[key] = value;
+    return e->commitEditor(nullptr);
+}
+extern "C" size_t cordial_prefs_test_length_on_disk(const char* name, const char* key) {
+    SharedPreferences fresh;
+    fresh.name = name;
+    fresh.load();
+    return fresh.values[key].size();
 }
 
 /// `Context.getSharedPreferences(String, int)`.

@@ -212,7 +212,7 @@ it.
 
 ## Practical
 
-Besides Clang, `crates/cordial-shell` (the core shell — window, chooser,
+Besides Clang, `crates/cordial-shell` (the core shell — window, landing page,
 minimal settings; see [ADR-002](docs/adr/ADR-002-core-shell-and-ui-handoff.md)
 and [ADR-011](docs/adr/ADR-011-wayland-and-libadwaita.md)) needs GTK4 ≥ 4.10
 and libadwaita ≥ 1.4 development headers on `PKG_CONFIG_PATH`, because

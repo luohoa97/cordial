@@ -4,7 +4,7 @@
 //! [ADR-002](../../../docs/adr/ADR-002-core-shell-and-ui-handoff.md) gives core
 //! a shell, and [ADR-011](../../../docs/adr/ADR-011-wayland-and-libadwaita.md)
 //! makes it the same window as the engine's host: the shell fills the content
-//! slot with the chooser, `cordial-runtime` with the engine's Wayland
+//! slot with the landing page, `cordial-runtime` with the engine's Wayland
 //! subsurface.
 //!
 //! It stays deliberately thin. Settings, themes and plugin views belong to the

@@ -181,7 +181,7 @@ export CC=clang CXX=clang++
 # packager may not override it -- a release job that stamped its own would
 # be the second, disagreeing number this scheme exists to remove. The build
 # happens outside a git checkout here, so the commit has to be passed in.
-export CORDIAL_GIT_SHA="$CORDIAL_SHORTHASH"
+export CORDIAL_GIT_SHA
 
 # Both crates' `webview` features, never one alone -- see the identical
 # comment in packaging/rpm/cordial.spec's %build and packaging/deb/build-deb.sh
@@ -626,8 +626,19 @@ fi
 echo "==> appimagetool"
 outfile="$outdir/Cordial-${CORDIAL_DESCRIBE}-${appimage_arch}.AppImage"
 mkdir -p "$outdir"
+# Tells AppImage updaters where newer releases are. Tags only: any other build
+# would offer to "update" itself to the latest release, which may be older.
+update_args=()
+if [[ ${GITHUB_REF:-} == refs/tags/v* ]]; then
+    update_args=(-u "gh-releases-zsync|${GITHUB_REPOSITORY/\//|}|latest|Cordial-*-${appimage_arch}.AppImage.zsync")
+fi
 ARCH="$appimage_arch" "$tools_dir/appimagetool-${appimage_arch}.AppImage" \
-    --runtime-file "$tools_dir/runtime-${appimage_arch}" "$appdir" "$outfile"
+    --runtime-file "$tools_dir/runtime-${appimage_arch}" "${update_args[@]}" "$appdir" "$outfile"
+if [ "${#update_args[@]}" -gt 0 ]; then
+    # appimagetool writes this to the current directory, not beside the image,
+    # and only warns when zsyncmake is missing. This fails instead.
+    mv "${outfile##*/}.zsync" "$outdir/"
+fi
 
 chmod +x "$outfile"
 ls -lh "$outfile"

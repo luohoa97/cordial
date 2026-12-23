@@ -222,21 +222,30 @@ struct InputState {
     down_time_ms: i64,
     clock: std::time::Instant,
     /// Keys the engine has been told are down and not yet told are up, as
-    /// (Android keycode, X keycode). See the `FOCUS_OUT` arm.
-    held_keys: Vec<(i32, i32)>,
+    /// (X keycode, Android keycode it was pressed as, if it has one). See the
+    /// `FOCUS_OUT` arm.
+    held_keys: Vec<(i32, Option<i32>)>,
 }
 
-/// Record that `key` went down or up, so a focus loss can release whatever is
-/// still down. A repeat of a key already held is not held twice: auto-repeat
-/// sends KeyPress over and over, and one release per press would send the
-/// engine releases for a key it was only ever pressed once.
-fn track_held_key(held: &mut Vec<(i32, i32)>, down: bool, key: (i32, i32)) {
-    if down {
-        if !held.contains(&key) {
-            held.push(key);
+/// Record that the key at `x_keycode` went down or up, so a focus loss can
+/// release whatever is still down. A repeat of a key already held is not held
+/// twice: auto-repeat sends KeyPress over and over, and one release per press
+/// would send the engine releases for a key it was only ever pressed once.
+///
+/// A held key is the physical one and nothing else, because its keysym changes
+/// under a modifier or a layout switch: 1 pressed and Shift-1 released is one
+/// key. Returns the Android keycode it was pressed as, which is what its
+/// release has to name, or `android` for a key not already held.
+fn track_held_key(held: &mut Vec<(i32, Option<i32>)>, down: bool, x_keycode: i32, android: Option<i32>) -> Option<i32> {
+    match held.iter().position(|k| k.0 == x_keycode) {
+        Some(i) if !down => held.remove(i).1,
+        Some(i) => held[i].1,
+        None => {
+            if down {
+                held.push((x_keycode, android));
+            }
+            android
         }
-    } else {
-        held.retain(|k| *k != key);
     }
 }
 
@@ -263,8 +272,8 @@ fn is_autorepeat_pair(release: (c_ulong, c_uint), next: Option<(c_int, c_ulong, 
 /// and holds prompts correctly on it; X11 now matches that. The text path still
 /// sees every repeat, which is how holding a letter in a text box types it
 /// again.
-fn is_key_repeat(held: &[(i32, i32)], down: bool, key: (i32, i32)) -> bool {
-    down && held.contains(&key)
+fn is_key_repeat(held: &[(i32, Option<i32>)], down: bool, x_keycode: i32) -> bool {
+    down && held.iter().any(|k| k.0 == x_keycode)
 }
 
 /// X11 pointer capture state.
@@ -1618,31 +1627,31 @@ impl HostWindow {
         // is a simplification, not a faithful `downTime`, and is called out in
         // the report — it does not block a key reaching the engine, only the
         // precision of one timing field most UI code does not consult.
-        // Keys the Android keycode table covers. A keysym with no mapping — the
-        // shifted symbols, `@` among them — used to `return` here, which also
-        // skipped the text path below and silently dropped the character. Text
-        // does not need an Android keycode: `@` is a character whether or not
-        // AKEYCODE has a name for it, and an email address is unusable without
-        // it. So this is now a branch rather than an exit.
-        if let Some(keycode) = keysym_to_android(keysym) {
-            let repeat = {
-                let mut input = self.input.lock().unwrap_or_else(|e| e.into_inner());
-                let key = (keycode, ev.detail as i32);
-                let repeat = is_key_repeat(&input.held_keys, down, key);
-                track_held_key(&mut input.held_keys, down, key);
-                repeat
-            };
-            // A repeat of a key the engine already holds is not a second press.
-            // See `is_key_repeat`; the text path below still runs for it.
-            if !repeat {
-                deliver_key(handle, down, keycode, ev.detail as i32, meta, 0, unicode, now, now);
-                // The evdev code, not the Android keycode. X11 keycodes are evdev
-                // offset by 8 -- XKB reserves the low 8 for historical reasons every
-                // consumer has to undo. See `pass_key_event`.
-                pass_key_event(down, ev.detail as i32 - 8, meta);
-            }
-        } else {
+        // `deliver_key` wants an Android keycode and there is not one for every
+        // keysym: the shifted symbols, Cyrillic, Greek and Arabic letters, the
+        // numpad. `pass_key_event` wants only the evdev code, so every key
+        // reaches it, as on Wayland. Neither may `return`, or the text path
+        // below would drop the character.
+        let x_keycode = ev.detail as i32;
+        let mapped = keysym_to_android(keysym);
+        if mapped.is_none() {
             super::trace(format_args!("unmapped X11 keysym {keysym:#x}"));
+        }
+        let (repeat, keycode) = {
+            let mut input = self.input.lock().unwrap_or_else(|e| e.into_inner());
+            let repeat = is_key_repeat(&input.held_keys, down, x_keycode);
+            (repeat, track_held_key(&mut input.held_keys, down, x_keycode, mapped))
+        };
+        // A repeat of a key the engine already holds is not a second press.
+        // See `is_key_repeat`; the text path below still runs for it.
+        if !repeat {
+            if let Some(keycode) = keycode {
+                deliver_key(handle, down, keycode, x_keycode, meta, 0, unicode, now, now);
+            }
+            // The evdev code, not the Android keycode. X11 keycodes are evdev
+            // offset by 8 -- XKB reserves the low 8 for historical reasons every
+            // consumer has to undo. See `pass_key_event`.
+            pass_key_event(down, x_keycode - 8, meta);
         }
 
         // And the text path. Android text fields are edited by state, not by
@@ -1793,8 +1802,10 @@ impl HostWindow {
                     // not run under; a release for a key that is up is harmless.
                     if !stranded.is_empty() {
                         let now = self.now_ms();
-                        for (keycode, x_keycode) in stranded {
-                            deliver_key(handle, false, keycode, x_keycode, 0, 0, 0, now, now);
+                        for (x_keycode, keycode) in stranded {
+                            if let Some(keycode) = keycode {
+                                deliver_key(handle, false, keycode, x_keycode, 0, 0, 0, now, now);
+                            }
                             pass_key_event(false, x_keycode - 8, 0);
                         }
                         if super::input::trace_mouse() || super::input::trace_text() {
@@ -2091,14 +2102,30 @@ mod tests {
     #[test]
     fn held_keys_are_tracked_once_and_dropped_on_release() {
         let mut held = Vec::new();
-        track_held_key(&mut held, true, (51, 25));
-        track_held_key(&mut held, true, (51, 25)); // auto-repeat
-        track_held_key(&mut held, true, (47, 39));
-        assert_eq!(held, vec![(51, 25), (47, 39)]);
-        track_held_key(&mut held, false, (51, 25));
-        assert_eq!(held, vec![(47, 39)], "only the key that came up is forgotten");
-        track_held_key(&mut held, false, (99, 99)); // release for a key never seen
-        assert_eq!(held, vec![(47, 39)]);
+        track_held_key(&mut held, true, 25, Some(51));
+        track_held_key(&mut held, true, 25, Some(51)); // auto-repeat
+        track_held_key(&mut held, true, 39, Some(47));
+        assert_eq!(held, vec![(25, Some(51)), (39, Some(47))]);
+        track_held_key(&mut held, false, 25, Some(51));
+        assert_eq!(held, vec![(39, Some(47))], "only the key that came up is forgotten");
+        track_held_key(&mut held, false, 99, None); // release for a key never seen
+        assert_eq!(held, vec![(39, Some(47))]);
+    }
+
+    #[test]
+    fn a_keysym_that_changes_while_a_key_is_held_does_not_strand_it() {
+        // 1 down, Shift down, 1 up: the release reads `!`, which has no Android
+        // keycode, and still has to release what was pressed.
+        let mut held = Vec::new();
+        assert_eq!(track_held_key(&mut held, true, 10, Some(8)), Some(8));
+        assert_eq!(track_held_key(&mut held, false, 10, None), Some(8));
+        assert!(held.is_empty());
+        // And the other way round: pressed as `!`, released as 1.
+        assert_eq!(track_held_key(&mut held, true, 10, None), None);
+        assert_eq!(held, vec![(10, None)], "an unmapped key is held too, for FOCUS_OUT");
+        assert!(is_key_repeat(&held, true, 10));
+        assert_eq!(track_held_key(&mut held, false, 10, Some(8)), None);
+        assert!(held.is_empty());
     }
 
     #[test]
@@ -2119,11 +2146,11 @@ mod tests {
 
     #[test]
     fn only_a_press_of_a_key_already_held_is_a_repeat() {
-        let held = vec![(51, 25)];
-        assert!(is_key_repeat(&held, true, (51, 25)), "the second press of a held key");
-        assert!(!is_key_repeat(&held, true, (47, 39)), "a different key is a fresh press");
-        assert!(!is_key_repeat(&held, false, (51, 25)), "a release is never a repeat");
-        assert!(!is_key_repeat(&[], true, (51, 25)), "the first press is never a repeat");
+        let held = vec![(25, Some(51))];
+        assert!(is_key_repeat(&held, true, 25), "the second press of a held key");
+        assert!(!is_key_repeat(&held, true, 39), "a different key is a fresh press");
+        assert!(!is_key_repeat(&held, false, 25), "a release is never a repeat");
+        assert!(!is_key_repeat(&[], true, 25), "the first press is never a repeat");
     }
 
     #[test]

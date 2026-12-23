@@ -42,6 +42,9 @@ What it gives you, and why each one exists:
   that poll return. It is also how the engine's busy-poll was quantified: 9.7
   million polls a second at 99.7% of a core with the idle backoff off, 3,261 a
   second at 1.2% with it on, same frame rate.
+- **`cordial_log_filter`** changes what the running client logs, in `CORDIAL_LOG`
+  syntax, so an intermittent bug does not have to survive a restart to be
+  traced.
 - **`cordial_textbox`** is the only readback of typed text there is. The editor
   on a focused Roblox TextBox is a GTK widget, and `cordial_screenshot` reads
   the engine's swapchain, which cannot see one -- so before this verb existed,

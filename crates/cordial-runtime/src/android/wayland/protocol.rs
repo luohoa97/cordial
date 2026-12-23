@@ -223,6 +223,8 @@ pub(super) static RELATIVE_POINTER_MANAGER_INTERFACE: WlInterface = WlInterface 
 
 pub(super) const RELATIVE_POINTER_MANAGER_GET_RELATIVE_POINTER: u32 = 1;
 
+pub(super) const RELATIVE_POINTER_DESTROY: u32 = 0;
+
 static RELATIVE_POINTER_METHODS: [WlMessage; 1] =
     [WlMessage { name: c"destroy".as_ptr(), signature: c"".as_ptr(), types: NO_TYPES.0.as_ptr() }];
 static RELATIVE_POINTER_EVENTS: [WlMessage; 1] =

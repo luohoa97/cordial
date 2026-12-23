@@ -7,6 +7,7 @@
 //! `CORDIAL_STUB_ABORT=1` aborts on the first hit instead, for bisecting a
 //! specific failure.
 
+use std::io::Write;
 use std::sync::Mutex;
 
 include!(concat!(env!("OUT_DIR"), "/generated_stubs.rs"));
@@ -54,7 +55,9 @@ pub fn hit(index: usize) -> i64 {
         crate::unimplemented::record(crate::unimplemented::Kind::LibcStub, SYMBOLS[index].0);
     }
     if first && !quiet() {
-        eprintln!("[stub] {}", SYMBOLS[index].0);
+        // Not `eprintln!`, which panics if the launcher reading this pipe has died
+        // and no log line has yet swapped stderr for `/dev/null` (ADR-075).
+        let _ = writeln!(std::io::stderr(), "[stub] {}", SYMBOLS[index].0);
     }
     if abort_on_hit() {
         eprintln!("[stub] CORDIAL_STUB_ABORT set — aborting on {}", SYMBOLS[index].0);

@@ -8,6 +8,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+use cordial_shell::settings_table::{setting, SETTINGS};
 pub use cordial_shell::title_bar::TitleBar;
 
 /// What appearance Cordial itself should use.
@@ -598,6 +599,9 @@ pub struct ShellConfig {
     /// field's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub marketplace_public_key: Option<String>,
+    /// Whether the launcher's logo is a solid one with the player's character on
+    /// it (ADR-084). No `#[serde(default)]` here, for the reason at `gamepad`.
+    pub logo_3d: bool,
     /// Whether `multi_instance_warning` has already been shown and accepted.
     ///
     /// Per-user rather than per-profile, deliberately: the warning is about
@@ -650,6 +654,7 @@ impl Default for ShellConfig {
             game_runtime: None,
             rosemary_build: None,
             marketplace_public_key: None,
+            logo_3d: true,
             multi_instance_warning_seen: false,
         }
     }
@@ -730,10 +735,7 @@ fn unsaved() -> bool {
 
 /// The names `--set` accepts: every setting `shell.json` stores, as it spells it.
 pub fn setting_keys() -> Vec<String> {
-    match serde_json::to_value(ShellConfig::default()) {
-        Ok(serde_json::Value::Object(map)) => map.keys().cloned().collect(),
-        _ => Vec::new(),
-    }
+    SETTINGS.iter().map(|setting| setting.key.to_string()).collect()
 }
 
 /// `config` with one setting changed, from the text a person typed.
@@ -751,7 +753,8 @@ pub fn with_override(config: &ShellConfig, key: &str, raw: &str) -> Result<Shell
     if key == "profile" {
         return Err("the profile is chosen with --profile NAME, not --set".into());
     }
-    if !doc.contains_key(key) {
+    // Not `doc`: an optional setting that is not set has no key there.
+    if setting(key).is_none() {
         return Err(format!("{key:?} is not a setting; the settings are {}", setting_keys().join(", ")));
     }
     let candidates = [serde_json::from_str::<Value>(raw).ok(), Some(Value::String(raw.to_string()))];
@@ -827,6 +830,7 @@ pub(crate) fn every_setting_changed() -> ShellConfig {
         game_runtime: Some("rosemary".into()),
         rosemary_build: Some("version-0123".into()),
         marketplace_public_key: Some("key".into()),
+        logo_3d: false,
         multi_instance_warning_seen: true,
     }
 }
@@ -889,6 +893,15 @@ mod tests {
         assert!(e.contains("mangohud") && e.contains("present_mode"), "the valid names are listed: {e}");
         // The profile has a flag of its own, with its own validation.
         assert!(with_override(&base, "profile", "x").unwrap_err().contains("--profile"));
+    }
+
+    #[test]
+    fn an_optional_setting_that_is_not_set_yet_can_be_set() {
+        let base = ShellConfig::default();
+        assert_eq!(base.game_runtime, None);
+        let changed = with_override(&base, "game_runtime", "rosemary").unwrap();
+        assert_eq!(changed.game_runtime.as_deref(), Some("rosemary"));
+        assert!(setting_keys().iter().any(|key| key == "game_runtime"));
     }
 
     #[test]

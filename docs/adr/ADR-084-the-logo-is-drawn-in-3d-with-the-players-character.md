@@ -1,0 +1,73 @@
+# ADR-084: The launcher's logo is drawn in 3D with the player's character
+
+**Status:** accepted, 2026-12-22
+
+## Context
+
+On Frostbite days a sleigh carries Roblox's flat picture of the player (ADR-083,
+decision 12). That picture has one pose and one side. For the everyday logo the
+character was to come in, sit down and move, which needs its 3D model.
+
+Roblox gives the address of that model, `thumbnails.roblox.com/v1/users/avatar-3d`,
+only to somebody signed in.
+
+## Decision
+
+1. **The launcher draws it itself, with OpenGL**, in a `GtkGLArea` over the flat
+   logo (`cordial_shell::character`). No 3D library: GTK already brings the
+   functions, and it is one logo and one character. Nothing of Roblox's is
+   shipped. The model is fetched for the player it belongs to.
+2. **The saved login goes to that one address and nowhere else**, does not follow
+   a redirect, and is not logged. The files themselves are public and are fetched
+   without it, from `rbxcdn.com` only.
+3. **It is asked for as seldom as possible.** The model is kept in the cache
+   folder, `character/<profile>/avatar`. At each start the launcher asks for
+   Roblox's public picture of the player, without the account, and only a changed
+   one leads to a signed-in request. A round of those is up to four requests, 2, 4
+   and 8 seconds apart, because Roblox draws a changed character when somebody
+   asks. **The next round starts ten minutes after the last one at the earliest**,
+   over restarts and after a failure too: the time is the date of a file beside
+   the copy, and where that file cannot be written nothing is asked.
+4. **An old copy is better than none**, so it is shown when Roblox does not
+   answer. Another account on the same profile never gets it. Deleting the profile
+   deletes it.
+5. **A profile that requires a VPN asks nothing until its check passes**
+   (ADR-016), and then has no character either.
+6. **It must not cost anything where it would be slow.** The first twelve frames
+   are timed before anything is seen, on top of the same flat logo. If the middle
+   one of the last ten takes more than 12 ms, the logo stays flat and the driver's
+   name goes into `slow-3d-drivers` in the cache folder, where the next start finds
+   it. Cordial's version is written with it, so every update tries again: the name
+   OpenGL gives has no Mesa version in it. A driver that draws on the processor is
+   not tried at all. The driver is looked at before the character is asked for, so
+   the login is not sent for a logo that stays flat. Afterwards one frame is timed every half second, and six in a
+   row over 25 ms bring the flat logo back until Cordial starts again. That is not
+   written down: a larger window or another program can cause it.
+7. **It stands still when nobody looks**: behind a running game, and while the bar
+   is open. Afterwards it goes on where it stopped. Once the character sits, it is
+   drawn about 30 times a second.
+8. **It stays flat** right to left, where the page shows the logo's other side, in
+   a window that would cut the character off, in power saver mode, when the
+   desktop's animations are off, when nobody is signed in, and on Frostbite days.
+   Any error does the same, with one line in the debug log.
+9. **One switch turns it off**, `logo_3d`, on by default. It acts when Settings
+   closes, and off means that nothing is asked of Roblox for it either.
+10. **A driver that crashes is given up after two starts in a row.** While the
+    driver is looked at and the first twelve frames are drawn, a line with
+    Cordial's version stands in `unfinished-3d-starts` in the cache folder. A
+    crash leaves it there. Two of them, and the logo stays flat until Cordial is
+    updated, without OpenGL being started for it. Not one, because somebody may
+    have stopped the launcher just then. Twelve good frames delete the file. A
+    crash later than that is not noticed.
+
+## Evidence
+
+Measured on 2026-12-22 with a Ryzen 5 7600 and a Radeon RX 6800 XT, in a hidden
+sway at 60 Hz and 1024x800, over 20 seconds each: 5.8% of one core with the
+character moving, 0.35% with the bar open and 1.0% with the switch off, most of
+the last for the cards. In a test with the drawing left out and the clock kept it
+was 1.25%, so the rest is the frames. One frame took 0.4 to 1.1 ms. With llvmpipe
+one takes 32 to 74 ms, and the logo stayed flat.
+
+Not measured: a graphics card between those two. That 12 ms is the right limit is
+a guess.
