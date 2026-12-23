@@ -83,6 +83,12 @@ app and its screen-reader announcements were printed whole. `linker::*`, `param_
 and `audio` traces decide at startup what to install, so only `CORDIAL_LOG`
 turns them on.
 
+One thing is out of reach of every filter: the HTTP client's (`ureq`) lines at
+trace. They hold whole requests, with the saved login, and whole addresses. A
+filter that asks for them gets its DEBUG lines, which leave both out. It is a
+second filter behind `CORDIAL_LOG`'s and not a directive in it, because a longer
+target there would win.
+
 The old names are removed, not aliased. A variable that is still set does
 nothing, and `cordial-run` says so once at startup, naming the filter that
 replaces it. The launcher does not repeat it: it hands its environment to the

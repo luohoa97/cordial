@@ -1,9 +1,45 @@
 ---
-title: "Join from a link"
-description: "Paste a Roblox game link or a place ID into the launcher and join it."
+title: "Join a game from the launcher"
+description: "Search for a game in the launcher, paste a link or a place ID, or go back to a game you played."
 icon: "link"
 ---
-The launcher has a **Join a link or place ID** row under the Roblox button. Paste what you were sent, press Enter or the tick, and Cordial starts the selected profile on that place. It goes through the same launch as the Roblox button, so it works the same for Cordial (android) and Cordial (rosemary).
+Press **Join** in the launcher, or just start typing or paste (Ctrl+V) with the launcher in front. Type a game's name and pick a result with the arrow keys or the mouse, or put in a link you were sent. Press Enter, and Cordial starts the selected profile on that place. It goes through the same launch as **Play**, so it works the same for Cordial (android) and Cordial (rosemary). Esc clears the bar, then closes it; a click outside the bar and the results closes it at once; Enter in an empty bar is Play.
+
+## Search
+
+- Games you played on this profile come first, up to three, as soon as what you type matches the beginnings of words in their names. They also work when Roblox's search does not answer.
+- The other results are Roblox's own, without the advertised ones. There are up to six rows together.
+- When the profile is signed in, games you cannot play are under **not available**, below the results. Click it to see them and why: made for another device, private, or restricted by Roblox. For this the launcher sends Roblox the IDs of the games it found, with your saved login. When signed out, they are among the results. Paid games always are.
+- What you type is sent to Roblox while you type, without your account. Links, place IDs and anything that may be a private server's code (a run of 20 or more letters and digits) are not sent. What Roblox answered is kept in memory while Cordial is open, and not written anywhere.
+- A profile that requires a VPN searches only while its check passes. Choosing another profile stops the search and starts it again for that one.
+- Roblox does not document this search, so it can stop working. Links and place IDs do not depend on it.
+- A name made only of digits is read as a place ID.
+
+Why: [ADR-082](/adr/ADR-082-the-launcher-searches-games).
+
+## Games you played
+
+The launcher shows a card for each of the last eight games you played on the selected profile. Click the front card to join that game again, or a card behind it to bring it to the front. With the keyboard, Tab to the card, then use the Left and Right arrows and Enter. The cards move on by themselves every twelve seconds, but not under the pointer or the keyboard focus, for 20 seconds after you moved them, or behind a running game. The cards are hidden while the bar is open and when the window is too small for them.
+
+Each card shows how long you have played the game, when you last did, and the ping and FPS of that session. Hold the pointer over it for the rest:
+
+| On the card | What it is |
+|---|---|
+| Played | Your time in every session together, and when you last played. |
+| Place and ms | Where the server was, left out when Cordial cannot place it, and the time to a Roblox machine near it. That is not exactly the ping the game shows. |
+| Playing, on the picture | How many people are in the game now. |
+| Updated, on the picture | Roblox lists an update to the game since you last played. It can be a small one. |
+| FPS | The average over the whole session, without the loading, the time you touched nothing and the time the window was hidden. "1% lows" means 99 of 100 frames were at least that fast. |
+
+Search results also show how long you have played a game.
+
+- The history stays on this computer, in the profile's folder. To delete it and the pictures kept with it, go to Settings → Roblox → **Clear play history**. If a game is running, it is added again with the time played after that.
+- The launcher asks Roblox for the games' icons, names, players and last updates, without your account. A profile that requires a VPN asks only while its check passes.
+- Cordial (rosemary) does not record games yet, and there is no FPS with OpenGL ES.
+
+Why: [ADR-083](/adr/ADR-083-the-server-is-placed-from-a-shipped-table).
+
+## Links and place IDs
 
 | Paste | Joins |
 |---|---|

@@ -121,7 +121,8 @@ hands-on session is noted under "Not established" below.
    true; Sober's phone 2.737 profile reads false.
 
 7. **VR lives in Settings → VR, not on the launcher.** *(Revised 2026-10-04;
-   the earlier text is kept below.)* The launcher shows the Roblox button and
+   the earlier text is kept below. Since 2026-12-22 the launcher has Play and Join,
+   [ADR-081](/adr/ADR-081-the-launcher-is-play-and-join); VR stays in Settings.)* The launcher shows the Roblox button and
    nothing else, because the maintainer wants it kept to that one control. The
    page has a "Play in VR" row at the top whose button calls `win.launch-vr`,
    the same launch the launcher button used to make, and which is greyed with

@@ -24,10 +24,14 @@ The text is split into words the way a shell splits a line (spaces separate, `'s
 
 These are set by Cordial for correctness, so a setting that names one is rejected, in the row and again at launch if `shell.json` was edited by hand:
 
-- every name starting with `CORDIAL_` (the profile lock, secret store, session directory and each Settings switch)
+- every name starting with `CORDIAL_` (the profile lock, secret store, session directory and each Settings switch), except `CORDIAL_BRAND`
 - `HOME`, `PATH`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_RUNTIME_DIR`
 
 `LD_PRELOAD` and the driver switches are not refused.
+
+## Frostbite
+
+From 21 to 25 December and on 1 April, Cordial calls itself Frostbite, changes its colours and shows a sleigh in the launcher with your character in it, or Santa when nobody is signed in. The launcher asks Roblox for your character's picture by your user ID, without signing in. To have that on any day, put `CORDIAL_BRAND=frostbite` in **Environment variables** and restart the launcher. `CORDIAL_BRAND=cordial` turns it off on those days. For one run, start Cordial with `CORDIAL_BRAND=frostbite cordial` or `cordial --set launch_env=CORDIAL_BRAND=frostbite`; the second replaces your other variables for that run.
 
 ## GameMode needs no wrapper
 
