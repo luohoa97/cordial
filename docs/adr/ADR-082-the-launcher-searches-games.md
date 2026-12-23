@@ -33,6 +33,12 @@ documented, so it can change or stop without notice.
    dimmed and nothing is selected, so a fast Return cannot join a game found for
    an earlier word.
 
+8. **A request gets five seconds, and few get a second try.** An icon is asked
+   for again once, after an HTTP 503, which the image servers now and then answer
+   for no reason. A search that Roblox refuses with 429 is sent once more after
+   the pause it asks for (five seconds when this was written, and not at all over
+   ten), if the text is still the same.
+
 Advertised games in the answer are left out. Roblox's order is kept otherwise.
 
 ## Not decided

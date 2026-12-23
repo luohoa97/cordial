@@ -9,6 +9,7 @@
 //! refusing when they cannot be done, stays in `window.rs`.
 
 use std::cell::{Cell, RefCell};
+use std::future::Future;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -815,15 +816,18 @@ impl Page {
         let weak = self.downgrade();
         let current = move || weak.upgrade().filter(|page| page.imp().edit.get() == edit);
         glib::spawn_future_local(async move {
-            let answer = gio::spawn_blocking(move || game_search::search(&query, &dir)).await;
+            let ask = || {
+                let (query, dir) = (query.clone(), dir.clone());
+                let answer = gio::spawn_blocking(move || game_search::search(&query, &dir));
+                async { answer.await.unwrap_or(Err(Failed::NoAnswer)) }
+            };
+            let answer = patiently(ask, glib::timeout_future, || current().is_some()).await;
             let Some(page) = current() else { return };
             let games = match answer {
-                Ok(Ok(games)) if games.is_empty() => return page.say("No games found"),
-                Ok(Ok(games)) => games,
-                Ok(Err(Failed::Vpn)) => {
-                    return page.say("This profile's VPN check did not pass, so nothing was searched")
-                }
-                Ok(Err(Failed::NoAnswer)) | Err(_) => {
+                Ok(games) if games.is_empty() => return page.say("No games found"),
+                Ok(games) => games,
+                Err(Failed::Vpn) => return page.say("This profile's VPN check did not pass, so nothing was searched"),
+                Err(Failed::Busy(_) | Failed::NoAnswer) => {
                     return page.say("Roblox's search did not answer. A game link or place ID still works")
                 }
             };
@@ -1026,6 +1030,27 @@ impl Page {
     }
 }
 
+/// What `ask` says, asked once more when Roblox has had too many searches and
+/// `wanted` is still so after the pause it wants. The rows stay dimmed meanwhile.
+async fn patiently<A, P>(
+    ask: impl Fn() -> A,
+    pause: impl FnOnce(Duration) -> P,
+    wanted: impl FnOnce() -> bool,
+) -> Result<Vec<Game>, Failed>
+where
+    A: Future<Output = Result<Vec<Game>, Failed>>,
+    P: Future<Output = ()>,
+{
+    let answer = ask().await;
+    let Err(Failed::Busy(long)) = answer else { return answer };
+    pause(long).await;
+    if wanted() {
+        ask().await
+    } else {
+        answer
+    }
+}
+
 fn row_content(icon: Option<gtk::Widget>, name: &str, about: &impl IsA<gtk::Widget>, side: Option<&str>) -> gtk::Box {
     let place = gtk::CenterBox::builder()
         .valign(gtk::Align::Center)
@@ -1210,6 +1235,29 @@ mod tests {
         assert!(row.parent().is_some(), "a click that began on it would be lost");
         assert_eq!(page.imp().found.borrow()[0].0, row);
         assert_ne!(row.child(), before);
+    }
+
+    #[test]
+    fn a_refused_search_is_asked_once_more_and_only_for_what_is_still_typed() {
+        let busy = Err(Failed::Busy(Duration::from_secs(5)));
+        let run = |first: Result<Vec<Game>, Failed>, wanted| {
+            let (asked, paused) = (Cell::new(0), Cell::new(Duration::ZERO));
+            let ask = || {
+                asked.set(asked.get() + 1);
+                std::future::ready(first.clone())
+            };
+            let pause = |long| {
+                paused.set(long);
+                std::future::ready(())
+            };
+            let answer = glib::MainContext::new().block_on(patiently(ask, pause, || wanted));
+            assert_eq!(answer, first);
+            (asked.get(), paused.get().as_secs())
+        };
+        assert_eq!(run(busy.clone(), true), (2, 5));
+        assert_eq!(run(busy, false), (1, 5));
+        assert_eq!(run(Err(Failed::NoAnswer), true), (1, 0));
+        assert_eq!(run(Ok(Vec::new()), true), (1, 0));
     }
 
     #[test]

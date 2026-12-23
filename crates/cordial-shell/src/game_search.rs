@@ -7,14 +7,24 @@
 //! Blocking throughout: call it from a worker.
 
 use std::path::Path;
+use std::time::Duration;
 
 use cordial_shell::network;
-use cordial_update::{http, url_policy, Unreachable};
+use cordial_update::http::{self, Answer};
+use cordial_update::{url_policy, Unreachable};
 use libadwaita::gtk::{gdk, glib};
 use serde_json::Value;
 
 /// As many as the page has room for at its designed size.
 const MOST: usize = 6;
+
+/// How long one request may take. Somebody is looking at the rows, so not the 20
+/// seconds `cordial_update` gives a download page.
+const LIMIT: Duration = Duration::from_secs(5);
+
+/// The longest Roblox may ask to be left alone for the search to be tried again.
+/// It said five seconds on 2026-12-22. Trying sooner than it says is no use.
+const LONGEST_PAUSE: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Game {
@@ -35,7 +45,17 @@ pub struct Game {
 pub enum Failed {
     /// The profile requires a VPN and its check did not pass (ADR-016).
     Vpn,
+    /// Roblox has had too many searches from here, and takes the next one after
+    /// this long.
+    Busy(Duration),
     NoAnswer,
+}
+
+/// What sends a request. The tests have their own.
+type Fetch<'a> = &'a (dyn Fn(&str) -> Result<Answer, Unreachable> + Sync);
+
+fn fetch(url: &str) -> Result<Answer, Unreachable> {
+    http::get_within(url, LIMIT)
 }
 
 /// Whether this profile may ask Roblox for anything now (ADR-016). One that
@@ -49,32 +69,52 @@ pub fn allowed(profile_dir: &Path) -> bool {
     allowed
 }
 
-/// The games Roblox lists for `query`, without their creators and icons.
-///
-/// The query goes in the log no more than a pasted link does: an [`Unreachable`]
-/// prints the address it failed on, which has the query in it.
+/// The games Roblox lists for `query`, without most creators and the icons.
 pub fn search(query: &str, profile_dir: &Path) -> Result<Vec<Game>, Failed> {
     if !allowed(profile_dir) {
         return Err(Failed::Vpn);
     }
+    ask(query, &fetch)
+}
+
+/// The query goes in the log no more than a pasted link does: an [`Unreachable`]
+/// prints the address it failed on, which has the query in it.
+fn ask(query: &str, fetch: Fetch) -> Result<Vec<Game>, Failed> {
     let url = format!(
         "https://apis.roblox.com/search-api/omni-search?searchQuery={}&sessionId={}&pageType=all",
         percent_encoding::utf8_percent_encode(query, percent_encoding::NON_ALPHANUMERIC),
         // A new one each time, so searches are not tied together by it.
         glib::uuid_string_random(),
     );
-    match http::get_json(&url) {
-        Ok(answer) => Ok(parse(&answer)),
-        Err(e) => {
-            let why = match e {
-                Unreachable::Status { status, .. } => format!("HTTP {status}"),
-                Unreachable::Malformed { .. } => "an answer that is not JSON".into(),
-                _ => "nothing answered".into(),
-            };
-            tracing::warn!(target: "launch", "the game search failed: {why}");
-            Err(Failed::NoAnswer)
+    let (failed, why) = match fetch(&url) {
+        Ok(Answer { status: 200, body, .. }) => match serde_json::from_slice(&body) {
+            Ok(answer) => return Ok(parse(&answer)),
+            Err(_) => (Failed::NoAnswer, "an answer that is not JSON".into()),
+        },
+        Ok(Answer { status, retry_after, .. }) => {
+            let pause = retry_after.filter(|&pause| status == 429 && pause <= LONGEST_PAUSE);
+            (pause.map_or(Failed::NoAnswer, Failed::Busy), format!("HTTP {status}"))
         }
+        Err(_) => (Failed::NoAnswer, "nothing answered".into()),
+    };
+    tracing::warn!(target: "launch", "the game search failed: {why}");
+    Err(failed)
+}
+
+/// What `url` answers, or null.
+fn json(url: &str, fetch: Fetch) -> Value {
+    let answer = fetch(url).ok().filter(|answer| answer.status == 200);
+    answer.and_then(|answer| serde_json::from_slice(&answer.body).ok()).unwrap_or_default()
+}
+
+/// An icon's file. The image servers sometimes answer 503 and then do not. After
+/// anything else a second request is one more for the same answer.
+fn image(url: &str, fetch: Fetch) -> Option<Vec<u8>> {
+    let mut answer = fetch(url).ok()?;
+    if answer.status == 503 {
+        answer = fetch(url).ok()?;
     }
+    (answer.status == 200).then_some(answer.body)
 }
 
 fn parse(answer: &Value) -> Vec<Game> {
@@ -118,18 +158,13 @@ pub fn decorate(mut games: Vec<Game>) -> Vec<Game> {
          &returnPolicy=PlaceHolder&size=150x150&format=Jpeg&isCircular=false"
     );
     std::thread::scope(|scope| {
-        let details = scope.spawn(|| http::get_json(&details).unwrap_or_default());
-        let icons = http::get_json(&icons).unwrap_or_default();
+        let details = scope.spawn(|| json(&details, &fetch));
+        let icons = json(&icons, &fetch);
         let fetches: Vec<_> = games
             .iter()
             .map(|game| {
                 let url = icon_url(&icons, game.universe);
-                scope.spawn(move || {
-                    let url = url?;
-                    // The image servers sometimes answer 503 and then do not.
-                    let png = http::get_bytes(&url).or_else(|_| http::get_bytes(&url)).ok()?;
-                    gdk::Texture::from_bytes(&glib::Bytes::from_owned(png)).ok()
-                })
+                scope.spawn(move || gdk::Texture::from_bytes(&glib::Bytes::from_owned(image(&url?, &fetch)?)).ok())
             })
             .collect();
         let icons: Vec<_> = fetches.into_iter().map(|fetch| fetch.join().ok().flatten()).collect();
@@ -169,6 +204,7 @@ pub fn grouped(n: u64) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
     fn found(universe: u64, place: u64, up: u64, down: u64) -> Value {
         json!({ "contentGroupType": "Game", "contents": [{
@@ -233,6 +269,49 @@ mod tests {
             assert_eq!(icon_url(&icons(bad), 1), None, "{bad}");
         }
         assert_eq!(icon_url(&icons("https://tr.rbxcdn.com/x"), 2), None);
+    }
+
+    type Said = Result<Answer, Unreachable>;
+
+    fn says(status: u16, body: &[u8]) -> Said {
+        Ok(Answer { status, retry_after: None, body: body.to_vec() })
+    }
+
+    fn nothing() -> Said {
+        Err(Unreachable::Transport { url: String::new(), why: "it took too long".into() })
+    }
+
+    #[test]
+    fn an_icon_is_asked_for_again_only_after_503_and_once() {
+        /// What the server says each time, how often it is asked, and whether that gets an icon.
+        type Case = (&'static [fn() -> Said], usize, bool);
+        let cases: [Case; 6] = [
+            (&[|| says(200, b"icon")], 1, true),
+            (&[|| says(503, b""), || says(200, b"icon")], 2, true),
+            (&[|| says(503, b""), || says(503, b"")], 2, false),
+            (&[|| says(404, b"")], 1, false),
+            (&[|| says(429, b"")], 1, false),
+            (&[nothing], 1, false),
+        ];
+        for (i, (says, times, arrives)) in cases.into_iter().enumerate() {
+            let asked = AtomicUsize::new(0);
+            let icon = image("", &|_| says[asked.fetch_add(1, Relaxed).min(says.len() - 1)]());
+            assert_eq!((asked.into_inner(), icon.is_some()), (times, arrives), "case {i}");
+        }
+    }
+
+    #[test]
+    fn a_refusal_says_how_long_to_wait_only_when_that_is_short() {
+        let refused = |status, seconds: Option<u64>| {
+            let retry_after = seconds.map(Duration::from_secs);
+            ask("a", &|_| Ok(Answer { status, retry_after, body: Vec::new() })).unwrap_err()
+        };
+        assert_eq!(refused(429, Some(5)), Failed::Busy(Duration::from_secs(5)));
+        assert_eq!(refused(429, Some(3600)), Failed::NoAnswer);
+        assert_eq!(refused(429, None), Failed::NoAnswer);
+        assert_eq!(refused(503, Some(5)), Failed::NoAnswer);
+        assert_eq!(ask("a", &|_| nothing()), Err(Failed::NoAnswer));
+        assert_eq!(ask("a", &|_| says(200, b"<html>")), Err(Failed::NoAnswer));
     }
 
     #[test]
