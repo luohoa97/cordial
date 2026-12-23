@@ -40,11 +40,13 @@ The page (`crates/cordial-shell/src/landing.rs`) is the name, what is installed,
    The logo makes room for the text. The title is sized in pixels where
    everything else follows the desktop's text size: 64 pixels can be read at any
    setting, and at twice that it did not fit.
-6. **The logo, the page's icons and the header bar's two are drawn in code.** A
-   dot on the download icon is what says a newer Roblox build is waiting, where
-   two different themed icons said it before. A themed icon looks
-   different on Breeze and Adwaita, and the application icon looked up by name is
-   a page of "missing image" when Cordial runs from a build directory.
+6. **The logo, the page's icons and the main menu's are drawn in code.** The
+   Roblox build button is the exception: it was drawn too, as a download arrow
+   with a dot, in 0.37.0, and went back to the desktop's package icon because
+   that was preferred. Its other themed icon says a newer build is waiting.
+   Elsewhere a themed icon looks different on Breeze and Adwaita, and the
+   application icon looked up by name is a page of "missing image" when Cordial
+   runs from a build directory.
 
 `chooser.rs` and its `EntrySource` trait are gone. It was the place where
 plugin-contributed entries would arrive (ADR-002) and nothing ever did; the

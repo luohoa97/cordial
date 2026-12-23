@@ -248,7 +248,7 @@ fn logo_texture(pixels: i32) -> Result<gdk::Texture, Box<dyn std::error::Error>>
     Ok(gdk::MemoryTexture::new(pixels, pixels, gdk::MemoryFormat::B8g8r8a8Premultiplied, &bytes, stride).upcast())
 }
 
-/// The launcher's own icons, on a 16 pixel grid: the page's and the header bar's.
+/// The launcher's own icons, on a 16 pixel grid: the page's and the main menu's.
 ///
 /// Not themed ones: Breeze and Adwaita draw the same names so differently that
 /// the page would be a different design on each desktop.
@@ -260,10 +260,6 @@ pub enum Glyph {
     /// Roblox's badge for a creator it has checked.
     Verified,
     Menu,
-    /// The Roblox build.
-    Build,
-    /// The Roblox build, with a newer one waiting.
-    NewBuild,
 }
 
 pub fn glyph(which: Glyph) -> gtk::DrawingArea {
@@ -310,20 +306,6 @@ pub fn glyph(which: Glyph) -> gtk::DrawingArea {
                 for y in [4.0, 8.0, 12.0] {
                     cr.move_to(2.5, y);
                     cr.line_to(13.5, y);
-                }
-            }
-            Glyph::Build | Glyph::NewBuild => {
-                cr.move_to(8.0, 2.5);
-                cr.line_to(8.0, 10.0);
-                cr.move_to(5.0, 7.0);
-                cr.line_to(8.0, 10.0);
-                cr.line_to(11.0, 7.0);
-                cr.move_to(3.0, 13.0);
-                cr.line_to(13.0, 13.0);
-                if which == Glyph::NewBuild {
-                    let _ = cr.stroke();
-                    cr.arc(13.0, 3.0, 2.5, 0.0, std::f64::consts::TAU);
-                    let _ = cr.fill();
                 }
             }
             Glyph::Link => {

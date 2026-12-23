@@ -219,7 +219,7 @@ const PULSING: &str = "cordial-pulsing";
 /// Roblox build".
 ///
 /// Stateless on purpose: the bar is the button's child, so whoever finishes the
-/// download puts the icon back with `set_child`, GTK replaces the child, and
+/// download puts the icon back with `set_icon_name`, GTK replaces the child, and
 /// the pulse callback goes with the widget it was attached to. There is no
 /// second piece of state to forget to clear.
 pub fn show_on_button(button: &gtk::Button, step: Option<&Step>) {
