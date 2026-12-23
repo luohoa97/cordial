@@ -8,8 +8,8 @@ Press **Join** in the launcher, or just start typing or paste (Ctrl+V) with the 
 ## Search
 
 - The results are Roblox's own, up to six, without the advertised ones.
-- What you type is sent to Roblox while you type, without your account. Links and place IDs are not sent. What Roblox answered is kept in memory while Cordial is open, and not written anywhere.
-- A profile that requires a VPN searches only while its check passes.
+- What you type is sent to Roblox while you type, without your account. Links, place IDs and anything that may be a private server's code (a run of 20 or more letters and digits) are not sent. What Roblox answered is kept in memory while Cordial is open, and not written anywhere.
+- A profile that requires a VPN searches only while its check passes. Choosing another profile stops the search and starts it again for that one.
 - Roblox does not document this search, so it can stop working. Links and place IDs do not depend on it.
 - A name made only of digits is read as a place ID.
 
