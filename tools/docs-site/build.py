@@ -213,6 +213,9 @@ def components(lines, is_md):
 def main():
     out = sys.argv[1]
     if os.path.exists(out):
+        # Only an earlier build is replaced. `build.py docs` deleted the sources.
+        if os.path.samefile(out, DOCS) or os.listdir(out) and not os.path.exists(os.path.join(out, "docs.json")):
+            sys.exit(f"{out} is not an earlier build of the site; not deleting it")
         shutil.rmtree(out)
     os.makedirs(out)
     cfg = load_config()

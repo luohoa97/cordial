@@ -99,7 +99,7 @@ def main():
     os.makedirs(root + "/data")
     build = os.path.expanduser("~/.cache/cordial-agent-touch/build")
     os.makedirs(build, exist_ok=True)
-    builds = os.path.expanduser("~/.cache/cordial/builds")
+    builds = os.path.expanduser("~/.local/share/cordial/builds")
     if not os.path.isdir(builds) or not os.listdir(builds):
         sys.exit(f"FAIL: no extracted Roblox build under {builds}; start Cordial once so it fetches one")
     src = os.path.join(builds, sorted(os.listdir(builds))[-1])

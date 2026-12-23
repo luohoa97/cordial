@@ -144,8 +144,6 @@ class Case:
 
 def start_stack():
     """KWin (virtual) then Hyprland inside it. Returns the Hyprland display path."""
-    if os.path.exists(RT) and os.listdir(RT):
-        sys.exit(f"FAIL: {RT} is not empty; something else may be using it")
     os.makedirs(RT, mode=0o700, exist_ok=True)
     os.makedirs(OUT, exist_ok=True)
     conf = os.path.join(OUT, "hypr.lua")
@@ -198,15 +196,16 @@ def wait_for_output_and_keyboard(sig, timeout=10):
 
 
 def stop_stack():
-    for name, marker in (("Hyprland", f"{RT}"), ("kwin_wayland", "--socket kw")):
+    for name in ("Hyprland", "kwin_wayland"):
         for pid in subprocess.run(["pidof", name], capture_output=True, text=True).stdout.split():
             try:
-                argv = open(f"/proc/{pid}/cmdline").read().replace("\0", " ")
+                argv = open(f"/proc/{pid}/cmdline").read().split("\0")
             except OSError:
                 continue
             # Only ours: a Hyprland we started names our config, KWin our socket.
-            if (name == "Hyprland" and "hypr.lua" in argv and OUT in argv) or \
-               (name == "kwin_wayland" and marker in argv and "--virtual" in argv):
+            # Whole arguments: `--socket kwin-lab` is another test's.
+            if (name == "Hyprland" and os.path.join(OUT, "hypr.lua") in argv) or \
+               (name == "kwin_wayland" and "--virtual" in argv and "kw" in argv):
                 os.kill(int(pid), 15)
     time.sleep(1)
     shutil.rmtree(RT, ignore_errors=True)
@@ -230,6 +229,11 @@ def main():
     for path in (args.binary, lib, apk, f"{HOLDERS}/wl-pointer-holder"):
         if not os.path.exists(path):
             sys.exit(f"FAIL: missing {path}")
+
+    # Before the `try`: its `finally` stops the compositors and deletes RT, which
+    # here would be somebody else's.
+    if os.path.exists(RT) and os.listdir(RT):
+        sys.exit(f"FAIL: {RT} is not empty; something else may be using it")
 
     case = Case()
     client = ptr = None

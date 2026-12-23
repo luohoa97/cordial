@@ -40,16 +40,17 @@ jobs:
         with:
           node-version: 22
       - name: Build the site from docs/
-        run: python3 tools/docs-site/build.py site
+        # Not `site`, which is the website's own source.
+        run: python3 tools/docs-site/build.py "$RUNNER_TEMP/docs-site"
       - name: Validate
-        working-directory: site
+        working-directory: ${{ runner.temp }}/docs-site
         run: |
           npx -y mint@latest validate
           npx -y mint@latest broken-links
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: site
-          path: site
+          path: ${{ runner.temp }}/docs-site
 
   publish:
     needs: build

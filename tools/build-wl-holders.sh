@@ -11,7 +11,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${CORDIAL_HOLDER_BIN:-/tmp/cordial-wl-holders}"
 mkdir -p "$OUT"
 
-VK_XML=$(ls /usr/share/cargo/registry/wayland-protocols-misc-*/protocols/virtual-keyboard-unstable-v1.xml 2>/dev/null | tail -1)
+VK_XML=$(ls /usr/share/cargo/registry/wayland-protocols-misc-*/protocols/virtual-keyboard-unstable-v1.xml 2>/dev/null | tail -1) || true
 VP_XML=/usr/share/wlr-protocols/unstable/wlr-virtual-pointer-unstable-v1.xml
 
 [ -n "$VK_XML" ] || { echo "no virtual-keyboard XML: dnf install rust-wayland-protocols-misc-devel" >&2; exit 1; }

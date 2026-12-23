@@ -236,8 +236,8 @@ def main():
         print(f"== app ready: {ready}")
         time.sleep(10)
 
-        dev = Devctl(os.path.expanduser(
-            f"~/.local/share/cordial/profiles/{args.profile}/devctl.sock"))
+        data = env.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+        dev = Devctl(f"{data}/cordial/profiles/{args.profile}/devctl.sock")
         print(f"== {dev.send('info')}")
         run_cases(case, dev, kbd, ptr, args)
     finally:
