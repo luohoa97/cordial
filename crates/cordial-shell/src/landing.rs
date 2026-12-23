@@ -789,7 +789,8 @@ impl Page {
         } else if let Ok(pasted) = deep_link::from_pasted(text) {
             let (name, about) = describe_join(text, &pasted);
             self.clear_rows();
-            self.add_row(Some(glyph(Glyph::Link).upcast()), &name, &dim(about), None, text.to_owned());
+            let content = row_content(Some(glyph(Glyph::Link).upcast()), &name, &dim(about), None);
+            self.add_row(&content, text.to_owned());
             self.select(Some(0));
         } else if is_link(text) {
             self.say("Not a Roblox game link or a place ID");
@@ -829,43 +830,53 @@ impl Page {
             drop(page);
             let Ok(games) = gio::spawn_blocking(move || game_search::decorate(games)).await else { return };
             if let Some(page) = current() {
-                page.show_games(&games, page.imp().selected.get().unwrap_or(0));
+                page.complete(&games);
             }
         });
     }
 
     fn show_games(&self, games: &[Game], selected: usize) {
         self.clear_rows();
-        for game in games {
-            let icon = game.icon.as_ref().map(|icon| {
-                let image = gtk::Image::from_paintable(Some(icon));
-                image.set_pixel_size(44);
-                image.set_accessible_role(gtk::AccessibleRole::Presentation);
-                image.upcast()
-            });
-            let about = gtk::Box::builder().spacing(5).css_classes(["landing-dim"]).build();
-            if !game.creator.is_empty() {
-                let creator = gtk::Label::new(Some(&game.creator));
-                creator.set_ellipsize(pango::EllipsizeMode::End);
-                about.append(&creator);
-            }
-            if game.verified {
-                let badge = glyph(Glyph::Verified);
-                badge.set_content_width(12);
-                badge.set_content_height(12);
-                badge.set_accessible_role(gtk::AccessibleRole::Img);
-                badge.update_property(&[gtk::accessible::Property::Label("Verified")]);
-                about.append(&badge);
-            }
-            if let Some(liked) = game.liked {
-                let dot = if game.creator.is_empty() { "" } else { "·  " };
-                about.append(&gtk::Label::new(Some(&format!("{dot}{liked}% liked"))));
-            }
-            let playing = format!("{} playing", game_search::grouped(game.players));
-            self.add_row(icon, &game.name, &about, Some(&playing), game.place.to_string());
-        }
+        games.iter().for_each(|game| self.add_row(&self.about_game(game), game.place.to_string()));
         self.select(Some(selected));
         self.show_whether_it_goes();
+    }
+
+    /// The rows of [`Self::show_games`] again, now with creators and icons. In the
+    /// same buttons: a click while they were replaced was lost, about one in 18.
+    fn complete(&self, games: &[Game]) {
+        for ((row, _), game) in self.imp().found.borrow().iter().zip(games) {
+            row.set_child(Some(&self.about_game(game)));
+        }
+    }
+
+    fn about_game(&self, game: &Game) -> gtk::Box {
+        let icon = game.icon.as_ref().map(|icon| {
+            let image = gtk::Image::from_paintable(Some(icon));
+            image.set_pixel_size(44);
+            image.set_accessible_role(gtk::AccessibleRole::Presentation);
+            image.upcast()
+        });
+        let about = gtk::Box::builder().spacing(5).css_classes(["landing-dim"]).build();
+        if !game.creator.is_empty() {
+            let creator = gtk::Label::new(Some(&game.creator));
+            creator.set_ellipsize(pango::EllipsizeMode::End);
+            about.append(&creator);
+        }
+        if game.verified {
+            let badge = glyph(Glyph::Verified);
+            badge.set_content_width(12);
+            badge.set_content_height(12);
+            badge.set_accessible_role(gtk::AccessibleRole::Img);
+            badge.update_property(&[gtk::accessible::Property::Label("Verified")]);
+            about.append(&badge);
+        }
+        if let Some(liked) = game.liked {
+            let dot = if game.creator.is_empty() { "" } else { "·  " };
+            about.append(&gtk::Label::new(Some(&format!("{dot}{liked}% liked"))));
+        }
+        let playing = format!("{} playing", game_search::grouped(game.players));
+        row_content(icon, &game.name, &about, Some(&playing))
     }
 
     /// One line where the rows would be.
@@ -890,35 +901,8 @@ impl Page {
     }
 
     /// `join` is what the row hands `win.join`.
-    fn add_row(
-        &self,
-        icon: Option<gtk::Widget>,
-        name: &str,
-        about: &impl IsA<gtk::Widget>,
-        side: Option<&str>,
-        join: String,
-    ) {
-        let place = gtk::CenterBox::builder()
-            .valign(gtk::Align::Center)
-            .overflow(gtk::Overflow::Hidden)
-            .css_classes(["landing-place"])
-            .build();
-        place.set_center_widget(icon.as_ref());
-        let name = gtk::Label::builder().label(name).xalign(0.0).ellipsize(pango::EllipsizeMode::End).build();
-        let lines = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .valign(gtk::Align::Center)
-            .hexpand(true)
-            .build();
-        lines.append(&name);
-        lines.append(about);
-        let content = gtk::Box::builder().spacing(15).build();
-        content.append(&place);
-        content.append(&lines);
-        if let Some(side) = side {
-            content.append(&dim(side));
-        }
-        let row = gtk::Button::builder().child(&content).css_classes(["flat"]).build();
+    fn add_row(&self, content: &gtk::Box, join: String) {
+        let row = gtk::Button::builder().child(content).css_classes(["flat"]).build();
         let at = self.imp().found.borrow().len();
         let weak = self.downgrade();
         row.connect_clicked(move |_| {
@@ -1039,6 +1023,27 @@ impl Page {
         });
         window.add_controller(keys);
     }
+}
+
+fn row_content(icon: Option<gtk::Widget>, name: &str, about: &impl IsA<gtk::Widget>, side: Option<&str>) -> gtk::Box {
+    let place = gtk::CenterBox::builder()
+        .valign(gtk::Align::Center)
+        .overflow(gtk::Overflow::Hidden)
+        .css_classes(["landing-place"])
+        .build();
+    place.set_center_widget(icon.as_ref());
+    let name = gtk::Label::builder().label(name).xalign(0.0).ellipsize(pango::EllipsizeMode::End).build();
+    let lines =
+        gtk::Box::builder().orientation(gtk::Orientation::Vertical).valign(gtk::Align::Center).hexpand(true).build();
+    lines.append(&name);
+    lines.append(about);
+    let content = gtk::Box::builder().spacing(15).build();
+    content.append(&place);
+    content.append(&lines);
+    if let Some(side) = side {
+        content.append(&dim(side));
+    }
+    content
 }
 
 fn dim(text: &str) -> gtk::Label {
@@ -1175,6 +1180,34 @@ mod tests {
     fn the_roblox_line_is_short_and_dated_only_when_that_is_known() {
         assert_eq!(with_date("2.749.0.1427", Some("16 Dec 2026")), "Roblox 2.749  ·  updated 16 Dec 2026");
         assert_eq!(with_date("2.749.0.1427", None), "Roblox 2.749");
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run alone"]
+    fn a_row_stays_the_same_button_when_its_creator_arrives() {
+        adw::init().unwrap();
+        let page = Page::new(&gtk::Label::new(None), Rc::default());
+        // Closed, the list is not a stop for Tab.
+        assert!(!page.parts().result.can_focus());
+        let game = Game {
+            universe: 1,
+            place: 10,
+            name: "A game".into(),
+            players: 12,
+            liked: None,
+            creator: String::new(),
+            verified: false,
+            icon: None,
+        };
+        page.expand("a");
+        assert!(page.parts().result.can_focus());
+        page.show_games(std::slice::from_ref(&game), 0);
+        let row = page.imp().found.borrow()[0].0.clone();
+        let before = row.child();
+        page.complete(&[Game { creator: "Somebody".into(), ..game }]);
+        assert!(row.parent().is_some(), "a click that began on it would be lost");
+        assert_eq!(page.imp().found.borrow()[0].0, row);
+        assert_ne!(row.child(), before);
     }
 
     #[test]

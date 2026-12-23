@@ -17,7 +17,7 @@ const MOST: usize = 6;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Game {
-    universe: u64,
+    pub universe: u64,
     pub place: u64,
     pub name: String,
     pub players: u64,

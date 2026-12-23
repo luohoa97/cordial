@@ -99,7 +99,7 @@ run() {
     done
 }
 run cordial-shell src/lib.rs 'every_field_shape_actually_builds_a_widget'
-run cordial-shell src/main.rs '^(window::browser_|settings::tests::)'
+run cordial-shell src/main.rs '^(window::browser_|settings::tests::|landing::tests::)'
 run cordial-window tests/title_bar_window.rs .
 
 echo "$ran run, $failed failed"
