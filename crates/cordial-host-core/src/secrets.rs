@@ -43,7 +43,7 @@ use file::{read_bounded, read_file, shred, write_private, BoundedRead};
 use keyring::{ask, encode_keyring, read_keyring, Ask};
 use migration::adopt_file;
 
-pub use choice::{change, overridden, saved, Choice};
+pub use choice::{change, overridden, requested, saved, Choice};
 
 const SERVICE: &str = "org.freedesktop.secrets";
 const SERVICE_PATH: &str = "/org/freedesktop/secrets";
@@ -167,8 +167,7 @@ pub const SETTING: &str = "CORDIAL_SECRET_STORE";
 /// the announcement must not repeat on every flush. The launcher does not: it
 /// can change the choice while it runs.
 pub fn configured(fallback_file: &Path) -> Store {
-    let requested = overridden().unwrap_or_else(|| saved().as_str().to_string());
-    let (store, line) = decide(&requested, fallback_file, usable);
+    let (store, line) = decide(&requested(), fallback_file, usable);
     // Asked for the keyring and not given it, so nothing will be saved.
     if matches!(store, Store::None) {
         tracing::warn!(target: "secrets", "{line}");
@@ -255,7 +254,8 @@ pub fn load(store: Store, dir: &Path, kind: Kind) -> Option<String> {
                 tracing::warn!(
                     target: "secrets",
                     "{} is present in plaintext at {} and is being ignored, \
-                     because {SETTING}=keyring. Delete it if you no longer want it there.",
+                     because only the keyring was asked for ({SETTING} or Settings). \
+                     Delete it if you no longer want it there.",
                     kind.name(),
                     path.display()
                 );

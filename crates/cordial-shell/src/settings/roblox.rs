@@ -279,7 +279,7 @@ fn show_where_sign_in_is_kept(row: &adw::ComboRow) {
         // Off the GTK thread: a keyring that has to be started can take seconds.
         let line = gtk::gio::spawn_blocking(|| {
             let overridden = secrets::overridden();
-            let requested = overridden.clone().unwrap_or_else(|| secrets::saved().as_str().to_string());
+            let requested = secrets::requested();
             let keyring = if requested == "file" { Ok(()) } else { secrets::usable() };
             let line = where_sign_in_is_kept(&requested, keyring);
             match overridden {

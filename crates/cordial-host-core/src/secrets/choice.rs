@@ -44,6 +44,12 @@ pub fn overridden() -> Option<String> {
     std::env::var(SETTING).ok().filter(|v| !v.is_empty())
 }
 
+/// The word in force: [`overridden`], or what Settings saved. Everything that
+/// reports or uses the choice asks here, so none of them knows only half of it.
+pub fn requested() -> String {
+    overridden().unwrap_or_else(|| saved().as_str().to_string())
+}
+
 fn saved_path() -> Option<PathBuf> {
     std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
