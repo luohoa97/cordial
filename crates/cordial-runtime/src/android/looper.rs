@@ -1009,7 +1009,8 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
         // Unconditional for the same reason the stall detector is: this happens
         // when nobody was measuring. Two lines a minute.
         if heartbeat_at.elapsed() >= std::time::Duration::from_secs(30) {
-            let now = super::glcount::QUEUE_PRESENT.load(Ordering::Relaxed);
+            // An XR engine never presents, and its line said "nothing was drawn".
+            let now = super::glcount::QUEUE_PRESENT.load(Ordering::Relaxed) + xr_frames();
             let secs = heartbeat_at.elapsed().as_secs_f64();
             let drawn = now.saturating_sub(heartbeat_presents);
             tracing::info!(
@@ -1958,6 +1959,14 @@ pub fn overrides() -> Vec<(&'static str, *mut c_void)> {
         f!("ALooper_pollOnce", looper_poll_once),
         f!("ALooper_wake", looper_wake),
     ]
+}
+
+/// Frames given to an OpenXR runtime, which are not presents.
+fn xr_frames() -> u64 {
+    #[cfg(all(feature = "vr", target_arch = "x86_64"))]
+    return crate::guest_xr::END_FRAMES.load(Ordering::Relaxed);
+    #[cfg(not(all(feature = "vr", target_arch = "x86_64")))]
+    0
 }
 
 /// The periodic health line.

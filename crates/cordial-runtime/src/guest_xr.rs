@@ -52,6 +52,9 @@ mod table;
 #[path = "guest_xr_input.rs"]
 mod input;
 
+#[path = "guest_xr_views.rs"]
+mod views;
+
 const XR_SUCCESS: i32 = 0;
 const XR_ERROR_VALIDATION_FAILURE: i32 = -1;
 const XR_ERROR_FUNCTION_UNSUPPORTED: i32 = -7;
@@ -498,8 +501,51 @@ fn observer(name: &str) -> Observer {
                 say_once(format!("xrGetDisplayRefreshRateFB -> {} Hz", unsafe { *(v[1] as *const f32) }));
             }
         })),
+        "xrEnumerateViewConfigurationViews" => after(Box::new(|v, r| {
+            if r == XR_SUCCESS && v[4] != 0 && v[5] != 0 {
+                // SAFETY: the guest's count and XrViewConfigurationView array,
+                // just filled by the runtime.
+                let sizes = unsafe { view_config_text(*(v[4] as *const u32), v[5]) };
+                say_once(format!("the runtime recommends for each eye: {sizes}"));
+            }
+        })),
+        "xrCreateReferenceSpace" => after(Box::new(|v, r| {
+            if r == XR_SUCCESS && v[1] != 0 && v[2] != 0 {
+                let g = |m: &str| v[1] as usize + off("XrReferenceSpaceCreateInfo", m);
+                // SAFETY: the guest's XrReferenceSpaceCreateInfo and the handle
+                // just written.
+                let (ty, pose, h) = unsafe {
+                    (
+                        *(g("referenceSpaceType") as *const u32),
+                        std::ptr::read_unaligned(g("poseInReferenceSpace") as *const [f32; 7]),
+                        *(v[2] as *const u64),
+                    )
+                };
+                let name = match ty {
+                    1 => "VIEW",
+                    2 => "LOCAL",
+                    3 => "STAGE",
+                    1_000_426_000 => "LOCAL_FLOOR",
+                    _ => "other",
+                };
+                say(format!("xrCreateReferenceSpace {h:#x}: type {ty} ({name}), at {pose:?}"));
+            }
+        })),
+        "xrLocateViews" => {
+            let parallel = std::env::var_os("CORDIAL_XR_PARALLEL_VIEWS").is_some_and(|v| v != "0");
+            Observer {
+                before: None,
+                after: Some(Box::new(move |v, r| {
+                    if r == XR_SUCCESS && v[4] != 0 {
+                        // SAFETY: the guest's XrViewLocateInfo, count and XrView
+                        // array, the last two just written by the runtime.
+                        unsafe { views::located(v[1], *(v[4] as *const u32), v[5], parallel) };
+                    }
+                })),
+                quiet_success: true,
+            }
+        }
         "xrBeginFrame"
-        | "xrLocateViews"
         | "xrLocateSpace"
         | "xrSyncActions"
         | "xrGetActionStateBoolean"
@@ -1394,16 +1440,18 @@ fn monotonic_ns() -> u64 {
     T0.get_or_init(Instant::now).elapsed().as_nanos() as u64
 }
 
-/// Where a submitted view was drawn from and how wide it is, for a report of a
-/// double image (issue 154): the eyes should sit a pupil distance apart, with
-/// left and right angles that roughly mirror each other.
-fn view_text(pose: [f32; 7], fov: [f32; 4]) -> String {
-    let [qx, qy, qz, qw, x, y, z] = pose;
-    let [l, r, u, d] = fov.map(f32::to_degrees);
-    format!(
-        "at ({x:.4} {y:.4} {z:.4}) m, orientation ({qx:.4} {qy:.4} {qz:.4} {qw:.4}), \
-         fov left {l:.1} right {r:.1} up {u:.1} down {d:.1} deg"
-    )
+/// # Safety
+///
+/// `arr` holds `n` XrViewConfigurationView the runtime filled.
+unsafe fn view_config_text(n: u32, arr: u64) -> String {
+    // recommendedImageRectWidth and recommendedImageRectHeight at 16 and 24 of
+    // 40 bytes, held to the headers by `tests::layout_gate`.
+    let one = |i: usize| {
+        let at = arr as usize + i * 40;
+        // SAFETY: as the caller promises.
+        unsafe { format!("{}x{}", *((at + 16) as *const u32), *((at + 24) as *const u32)) }
+    };
+    (0..n as usize).map(one).collect::<Vec<_>>().join(", ")
 }
 
 /// Before `xrEndFrame`: count and time it, say the first frame's layers, and
@@ -1417,12 +1465,15 @@ fn view_text(pose: [f32; 7], fov: [f32; 4]) -> String {
 unsafe fn end_frame(info: u64) {
     let n = END_FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
     frame_log(monotonic_ns());
+    // An XR engine never presents, so without this the health line of a VR run
+    // said "nothing was drawn" and held no frame times.
+    crate::android::frame_pacing::record_present();
     if info == 0 {
         return;
     }
     let pending = crate::android::capture::pending();
     let mirror = crate::android::xr_mirror::enabled();
-    let say_it = n.is_power_of_two() && n <= 4096;
+    let say_it = n.is_power_of_two();
     if n > 1 && !pending && !mirror && !say_it {
         return;
     }
@@ -1431,6 +1482,8 @@ unsafe fn end_frame(info: u64) {
     let f = |m: &str| info as usize + off("XrFrameEndInfo", m);
     // SAFETY: as the caller promises, and the layer array it points at.
     let (count, layers) = unsafe { (*(f("layerCount") as *const u32), *(f("layers") as *const u64)) };
+    // SAFETY: as above.
+    let time = unsafe { *(f("displayTime") as *const i64) };
     let mut desc = Vec::new();
     for i in 0..count as usize {
         // SAFETY: `count` layer pointers.
@@ -1449,6 +1502,7 @@ unsafe fn end_frame(info: u64) {
         let (vc, views) = unsafe { (*(pl("viewCount") as *const u32), *(pl("views") as *const u64)) };
         let stride = type_size(48).map_or(96, |t| t.1);
         let mut vs = Vec::new();
+        let mut submitted = Vec::new();
         for v in 0..vc as usize {
             let sub = views as usize + v * stride + off("XrCompositionLayerProjectionView", "subImage");
             // SAFETY: a projection view's XrSwapchainSubImage.
@@ -1464,26 +1518,23 @@ unsafe fn end_frame(info: u64) {
                 left = Some((sc, idx, rect));
             }
             let at = |m: &str| views as usize + v * stride + off("XrCompositionLayerProjectionView", m);
-            // SAFETY: the view's XrFovf: four floats.
-            let fov = unsafe { std::ptr::read_unaligned(at("fov") as *const [f32; 4]) };
+            // SAFETY: the view's XrPosef and the XrFovf after it.
+            let view = unsafe { std::ptr::read_unaligned(at("pose") as *const views::View) };
             if v < 2 {
-                eyes[v] = Some((sc, idx, rect, fov));
+                eyes[v] = Some((sc, idx, rect, view.fov));
             }
             if say_it {
-                // SAFETY: the view's XrPosef: a quaternion x y z w, then a position x y z.
-                let pose = unsafe { std::ptr::read_unaligned(at("pose") as *const [f32; 7]) };
-                vs.push(format!(
-                    "swapchain {sc:#x} layer {idx} rect {},{} {}x{} {}",
-                    rect.0,
-                    rect.1,
-                    rect.2,
-                    rect.3,
-                    view_text(pose, fov)
-                ));
+                vs.push(format!("swapchain {sc:#x} layer {idx} rect {},{} {}x{}", rect.0, rect.1, rect.2, rect.3));
+                submitted.push(view);
             }
         }
         if say_it {
-            desc.push(format!("projection, {vc} views: {}", vs.join("; ")));
+            // SAFETY: the layer's XrSpace.
+            let space = unsafe { *(pl("space") as *const u64) };
+            let eyes = <&[views::View; 2]>::try_from(submitted.as_slice()).map_or(String::new(), |e| {
+                format!(" in space {space:#x}: {}; {}", views::pair_text(e), views::compared(time, space, e))
+            });
+            desc.push(format!("projection, {vc} views: {}{eyes}", vs.join("; ")));
         }
     }
     if left.is_some() && (pending || mirror) {
@@ -1497,7 +1548,11 @@ unsafe fn end_frame(info: u64) {
     }
     if say_it {
         let tid = crate::ffi_util::gettid();
-        say(format!("xrEndFrame #{n} on thread {tid}: {count} layers [{}]", desc.join(" | ")));
+        say(format!(
+            "xrEndFrame #{n} on thread {tid}, display period {:.2} ms: {count} layers [{}]",
+            LAST_PERIOD.load(Ordering::Relaxed) as f64 / 1e6,
+            desc.join(" | ")
+        ));
     }
 }
 
@@ -1657,7 +1712,14 @@ mod tests {
                 let (_, soff, _, _) = sec(shndx);
                 let bytes = &d[soff + value..soff + value + sz];
                 // The probe is uint64_t on every target, i686 included.
-                return bytes.chunks(8).map(|c| u64::from_le_bytes(c.try_into().unwrap())).collect();
+                return bytes
+                    .chunks(8)
+                    .map(|c| {
+                        let mut w = [0; 8];
+                        w[..c.len()].copy_from_slice(c);
+                        u64::from_le_bytes(w)
+                    })
+                    .collect();
             }
         }
         panic!("{sym} not in {}", path.display());
@@ -1810,6 +1872,27 @@ mod tests {
         // engineName and apiVersion.
         assert_eq!(offset_of.get("XrApplicationInfo, engineName"), Some(&132));
         assert_eq!(offset_of.get("XrApplicationInfo, apiVersion"), Some(&264));
+        // And those of `view_config_text` and `views`.
+        for (what, at) in [
+            ("XrViewConfigurationView, recommendedImageRectWidth", 16),
+            ("XrViewConfigurationView, recommendedImageRectHeight", 24),
+            ("XrViewLocateInfo, displayTime", views::LOCATE_TIME),
+            ("XrViewLocateInfo, space", views::LOCATE_SPACE),
+            ("XrView, pose", views::VIEW_POSE),
+            ("XrView, fov", views::VIEW_POSE + 28),
+            ("XrFovf, angleRight", 4),
+            ("XrFovf, angleUp", 8),
+            ("XrFovf, angleDown", 12),
+            ("XrPosef, position", 16),
+        ] {
+            assert_eq!(offset_of.get(what), Some(&at), "{what}");
+        }
+        assert_eq!(size_of.get("XrViewConfigurationView"), Some(&40));
+        assert_eq!(size_of.get("XrView"), Some(&views::VIEW_SIZE));
+        assert_eq!(
+            off("XrCompositionLayerProjectionView", "fov"),
+            off("XrCompositionLayerProjectionView", "pose") + 28
+        );
         assert_eq!(type_size(2).map(|t| t.0), Some("XrExtensionProperties"));
         assert_eq!(offset_of.get("XrExtensionProperties, extensionName"), Some(&16));
     }
@@ -1867,6 +1950,10 @@ mod tests {
             ("XrSwapchainImageVulkanKHR", "image"),
             ("XrFrameEndInfo", "layerCount"),
             ("XrFrameEndInfo", "layers"),
+            ("XrFrameEndInfo", "displayTime"),
+            ("XrCompositionLayerProjection", "space"),
+            ("XrReferenceSpaceCreateInfo", "referenceSpaceType"),
+            ("XrReferenceSpaceCreateInfo", "poseInReferenceSpace"),
             ("XrCompositionLayerProjection", "viewCount"),
             ("XrCompositionLayerProjection", "views"),
             ("XrCompositionLayerProjectionView", "subImage"),
@@ -2125,13 +2212,113 @@ mod tests {
         assert_eq!(call(destroy, &[inst]), XR_SUCCESS);
     }
 
+    /// Issue 154, one eye's picture higher than the other's: what the runtime
+    /// answers for each eye reaches an arm64 engine, and what the engine submits
+    /// reaches the runtime, bit for bit. The eyes differ in everything a Quest's
+    /// share. The control is a guest that gives both eyes the left's field of
+    /// view, which must be seen both here and by the log's comparison.
     #[test]
-    fn a_view_is_said_position_first_and_in_degrees() {
-        let quarter = std::f32::consts::FRAC_PI_4;
-        assert_eq!(
-            view_text([0.0, 0.5, 0.0, 1.0, -0.032, 1.6, 0.25], [-quarter, quarter / 2.0, quarter, -quarter]),
-            "at (-0.0320 1.6000 0.2500) m, orientation (0.0000 0.5000 0.0000 1.0000), \
-             fov left -45.0 right 22.5 up 45.0 down -45.0 deg"
-        );
+    fn each_eye_reaches_the_runtime_unchanged() {
+        use views::{odd_eyes, View};
+
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        struct Submitted {
+            time: i64,
+            space: u64,
+            eyes: [(u64, [i32; 4], u32, View); 2],
+        }
+        static GOT: Mutex<Option<Submitted>> = Mutex::new(None);
+        const SPACE: u64 = 0x5bace;
+        const TIME: i64 = 0x1234_5678_9abc;
+
+        extern "C" fn locate(s: u64, info: *const u64, _: *mut u64, cap: u32, n: *mut u32, out: *mut u8) -> i32 {
+            // SAFETY: the guest's XrViewLocateInfo, count and XrView array.
+            unsafe {
+                let asked = (s, *info.add(3) as i64, *info.add(4), cap);
+                assert_eq!(asked, (7, TIME, SPACE, 2));
+                n.write(2);
+                for (i, v) in odd_eyes().into_iter().enumerate() {
+                    out.add(i * views::VIEW_SIZE + views::VIEW_POSE).cast::<View>().write(v);
+                }
+            }
+            XR_SUCCESS
+        }
+        extern "C" fn end(_: u64, info: usize) -> i32 {
+            // SAFETY: the guest's XrFrameEndInfo and all it points at.
+            unsafe {
+                let layer = **((info + off("XrFrameEndInfo", "layers")) as *const *const usize);
+                let views = *((layer + off("XrCompositionLayerProjection", "views")) as *const usize);
+                let eye = |i: usize| {
+                    let v = views + i * 96;
+                    (
+                        *((v + 64) as *const u64),
+                        *((v + 72) as *const [i32; 4]),
+                        *((v + 88) as *const u32),
+                        *((v + 16) as *const View),
+                    )
+                };
+                *GOT.lock().unwrap() = Some(Submitted {
+                    time: *((info + off("XrFrameEndInfo", "displayTime")) as *const i64),
+                    space: *((layer + off("XrCompositionLayerProjection", "space")) as *const u64),
+                    eyes: [eye(0), eye(1)],
+                });
+            }
+            XR_SUCCESS
+        }
+
+        if let Some(why) = crate::guest_vk::layout_gate_cannot_compile() {
+            println!("skipped: {why}");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("cordial-xr-frame-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (src, obj) = (dir.join("frame.c"), dir.join("frame.o"));
+        std::fs::write(&src, include_str!("guest_xr_frame.c")).unwrap();
+        // No vectoriser and no stack guard: the function is taken out of the
+        // object on its own, so it may not need a relocation.
+        let out = Command::new("clang")
+            .args(["--target=aarch64-linux-android26", "-ffreestanding", "-nostdlibinc", "-std=c11", "-O1"])
+            .args(["-fno-vectorize", "-fno-slp-vectorize", "-fno-stack-protector", "-c", "-I"])
+            .arg(include_dirs().0)
+            .arg(&src)
+            .arg("-o")
+            .arg(&obj)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let code: Vec<u8> = elf_words(&obj, "cordial_xr_frame").into_iter().flat_map(u64::to_le_bytes).collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        let code = cordial_guest::Mapping::with_contents(&code, 0);
+
+        let rt = Runtime::new(cordial_guest::Options::default());
+        let stub = |name, host| rt.register(name, handler(&rt, name, host));
+        let locate = stub("xrLocateViews", locate as *const () as usize);
+        let end = stub("xrEndFrame", end as *const () as usize);
+        let frame = |one_fov: u64| {
+            let mut f = [0u64; 128];
+            f[..6].copy_from_slice(&[locate, end, 7, SPACE, TIME as u64, one_fov]);
+            let r = cordial_guest::guest_call(&rt, code.addr(), &[f.as_mut_ptr() as u64], &[]).unwrap().x0 as i32;
+            assert_eq!(r, XR_SUCCESS);
+            GOT.lock().unwrap().take().unwrap()
+        };
+
+        let eyes = odd_eyes();
+        let want = |views: [View; 2]| Submitted {
+            time: TIME,
+            space: SPACE,
+            eyes: [(0x5c, [0, 3, 2160, 2100], 0, views[0]), (0x5c, [8, 4, 2159, 2101], 1, views[1])],
+        };
+        let got = frame(0);
+        println!("runtime located:  {}", views::pair_text(&eyes));
+        println!("runtime received: {}", views::pair_text(&[got.eyes[0].3, got.eyes[1].3]));
+        assert_eq!(got, want(eyes));
+        assert_eq!(views::compared(TIME, SPACE, &eyes), "as the runtime located them");
+
+        let mixed = [eyes[0], View { fov: eyes[0].fov, ..eyes[1] }];
+        let got = frame(1);
+        assert_eq!(got, want(mixed));
+        assert_ne!(got, want(eyes), "the control");
+        assert!(views::compared(TIME, SPACE, &mixed).starts_with("NOT as located"));
+        assert!(views::compared(TIME + 1_000_000, SPACE, &eyes).starts_with("not located for this time"));
     }
 }
