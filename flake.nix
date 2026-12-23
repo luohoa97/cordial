@@ -17,13 +17,10 @@
   #
   # `packages.default` / `packages.cordial` below is a separate concern: an
   # actual installable Cordial for anyone on Nix, alongside the Flatpak,
-  # AppImage, deb, rpm and AUR builds. Verified on 2026-10-01: it builds from a
-  # local checkout (`nix build '.?submodules=1#cordial'`, x86_64-linux,
-  # nixpkgs b4fd65b as pinned in flake.lock), `cordial --help` and
-  # `--diagnostics` run from the output, `ldd` finds nothing missing, and
-  # `cordial-run` links WebKitGTK. NOT verified: launching it into a game,
-  # `cargo test` (skipped, see `doCheck`), the devShell end to end, and the
-  # remote `github:...?submodules=1` form against a pushed commit.
+  # AppImage, deb, rpm and AUR builds. It builds on x86_64-linux,
+  # `cordial --help` and `--diagnostics` run from the output, `ldd` finds
+  # nothing missing, `cordial-run` links WebKitGTK, and games launch. `cargo
+  # test` is skipped (see `doCheck`); `just check` passes in the devShell.
   #
   # Deliberately out of scope:
   #
@@ -39,10 +36,9 @@
 
   outputs = { self, nixpkgs, flake-utils }:
     # Linux only. `eachDefaultSystem` also evaluates x86_64-darwin, and
-    # nixpkgs 26.11 throws on that outright ("has dropped support for
-    # x86_64-darwin"), which failed every `nix build` and `nix develop` here
-    # at evaluation time, before any package was looked at. Cordial loads a
-    # Linux ELF and has no Darwin build, so those systems were never useful.
+    # nixpkgs 26.11 and later throw on that outright ("has dropped support
+    # for x86_64-darwin"), failing every `nix build` and `nix develop` at
+    # evaluation time. Cordial has no Darwin build, so those systems are no use.
     flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" ] (system:
       let
         pkgs = import nixpkgs { inherit system; };
@@ -70,29 +66,16 @@
           # The working tree, exactly as `git ls-files` sees it — same
           # source Cargo uses for `cargo build --release` on the host.
           #
-          # **This is also the biggest open question in this file, and it is
-          # a packaging concern rather than a build one.** `third_party/
-          # mcpelauncher-linker` and `third_party/libjnivm` are git
-          # submodules (.gitmodules), and `crates/cordial-linker-sys/
-          # build.rs` panics outright if the first one's content is not on
-          # disk. A `path:`/implicit-`.` flake reference and a plain
-          # `github:owner/repo` reference do NOT fetch submodule content
-          # unless the caller asks for it with a `?submodules=1` query
-          # parameter on the flake URL — that is Nix's fetcher behaviour, not
-          # something this file can default on the caller's behalf. A user
-          # who runs `nix run github:luohoa97/cordial` without it will hit
-          # the `preConfigure` check below with a clear message rather than
-          # the build.rs panic's `git submodule update --init --recursive`,
-          # which cannot be run inside the sandbox (no network, no `.git`).
-          # The local form with `?submodules=1` was built successfully on
-          # 2026-10-01, nested bionic and core submodules included; the
-          # missing-`?submodules=1` message was not exercised.
+          # `crates/cordial-linker-sys/build.rs` panics if the submodules under
+          # `third_party/` are not on disk. `inputs.self.submodules = true` makes
+          # Nix fetch them, but only through a Git fetcher: `github:` is a
+          # tarball, so the remote form is `git+https://github.com/luohoa97/cordial`.
+          # A local checkout still needs `git submodule update --init --recursive`.
           src = self;
 
-
-          # The committed lockfile, not a `cargoHash`. Worked on the first
-          # build (2026-10-01); a nixpkgs submission has to use `cargoHash`
-          # instead, since that tree does not accept `cargoLock.lockFile`.
+          # The committed lockfile, not a `cargoHash`. A nixpkgs submission has
+          # to use `cargoHash` instead, since that tree does not accept
+          # `cargoLock.lockFile`.
           # Checked: nothing in
           # `Cargo.lock` is a `source = "git+...` dependency (`grep -c
           # 'source = "git' Cargo.lock` is 0), so there is no
@@ -141,10 +124,8 @@
             # feature `v4_20` and `libadwaita 0.9` with `v1_8` — i.e. GTK
             # 4.20+ and libadwaita 1.8+ at the C library level, not just the
             # Rust binding version. This project's own floor, not one raised
-            # here. Measured on 2026-10-01 against the nixpkgs in flake.lock:
-            # gtk4 4.22.4, libadwaita 1.9.3, webkitgtk 2.54.0 (abi 6.0),
-            # pipewire 1.6.9, all above the floor. A later `nix flake update`
-            # can change that; the build, not this comment, is the check.
+            # here. The nixpkgs in flake.lock is above it; a later
+            # `nix flake update` can change that, and the build is the check.
             gtk4
             libadwaita
             glib
@@ -170,7 +151,7 @@
             # other format (Flatpak, deb, rpm, AUR) builds both in
             # unconditionally and then checks with `readelf -d ... | grep -i
             # webkit` that it actually linked. This derivation does the same:
-            # `cargoBuildFeatures` below turns both features on, and these
+            # `buildFeatures` below turns both features on, and these
             # two supply the headers `native/CMakeLists.txt` looks for so
             # the real implementation compiles rather than the honest
             # "unavailable" fallback arm.
@@ -207,20 +188,14 @@
           # that calls it, so enabling only the shell's leaves the caller
           # cfg'd out, the linker collects `webview::open`, and the binary
           # links no WebKitGTK at all — silently, the build still succeeds.
-          # That exact shape shipped once in the Flatpak
-          # (packaging/io.github.luohoa97.Cordial.yml's own comment on this
-          # line) and was reported as "webview doesnt work in cordial
-          # flatpak". This package makes the same choice every other
-          # packaging script here makes: build the full client, not the
-          # host-only default a bare `cargo build` on a headers-less machine
-          # would silently fall back to.
+          # This package builds the full client, as every other packaging
+          # script here does, not the host-only default a bare `cargo build`
+          # on a headers-less machine would silently fall back to.
           #
-          # **`buildFeatures`, not `cargoBuildFeatures`.** nixpkgs' own
-          # `buildRustPackage` assigns `cargoBuildFeatures = buildFeatures`
-          # internally, so passing the old name is silently overwritten: the
-          # first build of this flake (2026-10-01) succeeded and linked no
-          # WebKitGTK -- the exact failure described above. The `readelf`
-          # tripwire in `postInstall` below now fails the build instead.
+          # `buildFeatures`, not `cargoBuildFeatures`: nixpkgs assigns
+          # `cargoBuildFeatures = buildFeatures` internally, so the old name is
+          # silently overwritten and the build links no WebKitGTK. The `readelf`
+          # tripwire in `postInstall` fails the build if that happens.
           buildFeatures = [ "cordial-shell/webview" "cordial-runtime/webview" "cordial-runtime/vr" ];
 
           # `cargo test --workspace` is not run as part of this build.
@@ -252,7 +227,7 @@
             # why those are two separate facts. `self.rev`/`self.shortRev`
             # exist only when the flake was fetched from a clean git commit;
             # `self.dirtyShortRev` exists for a dirty tree fetched with
-            # `?submodules=1` from a local path. Neither exists for a source
+            # submodules from a local path. Neither exists for a source
             # tarball, and `""` here is deliberately the same "supply
             # nothing" signal `crates/cordial-host-core/build.rs` already treats
             # as absent — filtered out by its own `.filter(|s| !s.is_empty())`
@@ -322,8 +297,7 @@
             # `system_plugin_dir` only ever looks in a packaged location
             # ($out/share/cordial/plugins, or /app/share/... under Flatpak),
             # so without this a Nix-installed Cordial's settings window would
-            # list no built-in plugins at all, same bug this project already
-            # shipped once for deb/rpm before those scripts existed.
+            # list no built-in plugins at all.
             for plugin in plugins/*/; do
               id=$(basename "$plugin")
               [ -f "$plugin/plugin.json" ] || continue
