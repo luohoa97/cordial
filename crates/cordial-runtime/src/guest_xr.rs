@@ -843,7 +843,8 @@ fn vk_format_name(f: i64) -> &'static str {
         126 => "D32_SFLOAT",
         129 => "D24_UNORM_S8_UINT",
         130 => "D32_SFLOAT_S8_UINT",
-        100 => "R32G32B32A32_SFLOAT",
+        100 => "R32_SFLOAT",
+        109 => "R32G32B32A32_SFLOAT",
         _ => "?",
     }
 }
@@ -1052,6 +1053,7 @@ fn create_swapchain(host: usize) -> Handler {
         // SAFETY: the guest's XrSwapchainCreateInfo.
         let (asked, usage) = unsafe { (*((info as usize + fo) as *const i64), *((info as usize + uo) as *const u64)) };
         let twin = srgb_twin(asked).filter(|t| formats.as_ref().is_some_and(|fs| fs.contains(t)));
+        let left_as_asked = as_asked && twin.is_some();
         let twin = twin.filter(|_| !as_asked);
         // The window mirror blits out of the left eye, which needs
         // TRANSFER_SRC; the engine asks for COLOR_ATTACHMENT | SAMPLED, and
@@ -1103,7 +1105,7 @@ fn create_swapchain(host: usize) -> Handler {
                 vk_format_name(made),
                 result_name(r)
             ));
-        } else if as_asked && twin.is_some() {
+        } else if left_as_asked {
             say_once(format!(
                 "xrCreateSwapchain: CORDIAL_XR_SWAPCHAIN_AS_ASKED is set; VkFormat {asked} ({}) passed through",
                 vk_format_name(asked)

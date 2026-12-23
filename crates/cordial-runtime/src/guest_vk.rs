@@ -144,23 +144,26 @@ fn command(name: &'static str, host: usize, args: &'static [Ty], ret: Ret) -> Ha
 fn call(name: &'static str, host: usize, args: &'static [Ty], ret: Ret) -> Handler {
     let alloc = table::ALLOCATOR_ARG.iter().find(|(n, _)| *n == name).map(|&(_, i)| i);
     let chain = table::CHAIN_ARGS.iter().find(|(n, _, _, _)| *n == name).map(|&(_, i, _, arr)| (i, arr));
-    if let Some(at) = xr_image_arg(name) {
-        return Box::new(move |c| {
+    let xr_image = xr_image_arg(name);
+    let noted = xr_image.is_some() || matches!(name, "vkCreateImage" | "vkCreateSwapchainKHR");
+    // Beside the call and never instead of it: three of the commands noted here
+    // take a `pAllocator`, which used to reach the host untranslated.
+    let note = move |c: &cordial_guest::Call| {
+        if let Some(at) = xr_image {
             note_xr_image_use(name, c, at);
+        }
+        if noted {
             note_format(name, c);
-            c.host(host as *const c_void, args, ret)
-        });
-    }
-    if matches!(name, "vkCreateImage" | "vkCreateSwapchainKHR") {
-        return Box::new(move |c| {
-            note_format(name, c);
-            c.host(host as *const c_void, args, ret)
-        });
-    }
+        }
+    };
     if alloc.is_none() && chain.is_none() {
-        return Box::new(move |c| c.host(host as *const c_void, args, ret));
+        return Box::new(move |c| {
+            note(c);
+            c.host(host as *const c_void, args, ret)
+        });
     }
     Box::new(move |c| {
+        note(c);
         let mut vals = cordial_guest::collect(c, args);
         let mut keep: Vec<Box<[u64]>> = Vec::new();
         if let Some(i) = alloc {

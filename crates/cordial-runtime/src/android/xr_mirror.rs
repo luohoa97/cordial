@@ -290,10 +290,9 @@ struct Live {
 #[derive(Default)]
 struct State {
     window: Option<Window>,
-    /// A canvas size differing from the swapchain's, and since when; see
+    /// The swapchain size the canvas no longer has, and since when; see
     /// [`resize_due`].
-    pending: Option<((u32, u32), std::time::Instant)>,
-    last_resize: Option<std::time::Instant>,
+    stale: Option<((u32, u32), std::time::Instant)>,
     live: Option<Live>,
     /// Why the mirror stopped, said once. A window swapchain that cannot be
     /// written is a setup fact, not a per-frame event.
@@ -463,33 +462,26 @@ const OUT_OF_DATE: &str = "the window swapchain is out of date";
 /// A fallback, not the main path: the engine itself rebuilds its window
 /// swapchain on most resizes, from the surface extent `vulkan.rs` reports,
 /// and the log of a dragged resize showed it doing so at every step but one.
-/// So the mirror waits [`SETTLE`] for a size to hold, or [`MAX_LAG`] since its
-/// own last rebuild, before doing it itself; acting sooner would race the
-/// engine to the same swapchain.
+/// So the mirror does it only when one swapchain has been the wrong size for
+/// [`LAG`]; acting sooner would race the engine to the same swapchain.
 fn resize_due(s: &mut State, w: &Window) -> Option<(u32, u32)> {
-    const SETTLE: std::time::Duration = std::time::Duration::from_millis(500);
-    const MAX_LAG: std::time::Duration = std::time::Duration::from_millis(500);
+    const LAG: std::time::Duration = std::time::Duration::from_millis(500);
     let canvas = super::wayland::current().map(|c| c.geometry())?;
     let size = (canvas.0.max(1) as u32, canvas.1.max(1) as u32);
-    if size == (w.width, w.height) {
-        s.pending = None;
+    let made = (w.width, w.height);
+    if size == made {
+        s.stale = None;
         return None;
     }
-    let now = std::time::Instant::now();
-    let since = match s.pending {
-        Some((p, t)) if p == size => t,
-        _ => {
-            s.pending = Some((size, now));
-            now
-        }
+    let since = match s.stale {
+        Some((at, t)) if at == made => t,
+        _ => s.stale.insert((made, std::time::Instant::now())).1,
     };
-    let lagging = s.last_resize.is_none_or(|t| now.duration_since(t) >= MAX_LAG);
-    if now.duration_since(since) >= SETTLE || lagging && s.pending.is_some_and(|(_, t)| t != now) {
-        s.pending = None;
-        s.last_resize = Some(now);
-        return Some(size);
+    if since.elapsed() < LAG {
+        return None;
     }
-    None
+    s.stale = None;
+    Some(size)
 }
 
 fn setup(w: &Window, eye: &Eye) -> Result<Live, String> {
