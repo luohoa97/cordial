@@ -31,16 +31,21 @@ plays, and nothing said how well the last one ran.
    game's own ping is to another machine and includes the server's frame.
 5. **What is not known is left out.** A server that was measured and is not in
    the table shows its ping alone.
-6. **It is shown in the launcher and never in the game.** The page has a card for
-   each of the last eight games: the total time played and the day of the last
-   session, then that session's server, ping, average FPS and 1% lows. Search results show only the time played. A card joins
-   its game through `win.join`, like a pasted place ID.
+6. **It is shown in the launcher and never in the game.** The page has the last
+   eight games in a row along the bottom, each with its wide picture, the players
+   now, the total time played and the day of the last session. That session's
+   server, ping, average FPS and 1% lows are in the tooltip and read aloud. A small
+   window has only the last game (ADR-081, decision 7). Search results show only
+   the time played. A game is joined through `win.join`, like a pasted place ID.
+
+   Until 2026-12-23 they were cards that turned past, one in front. A row shows
+   several games at once, does not move by itself, and is GTK's own scrolling.
 7. **The history is one file in the profile**, `play-history.json`. It is per
    account, is deleted with the profile, and has its own Clear in Settings.
    Nothing sends it anywhere and plugins cannot read it. The launcher asks Roblox
-   about the games on the cards, without the account, and a profile that
+   about the games in the row, without the account, and a profile that
    requires a VPN asks nothing until its check passes (ADR-016). It asks for the
-   icons, the names now, the players now and the day of the last update, again
+   pictures, the names now, the players now and the day of the last update, again
    every five minutes while its window is in front.
 8. **The client writes it**, since only the client knows when a game starts and
    how it ran. It saves when a game is left, when the run ends and every minute,
@@ -52,10 +57,12 @@ plays, and nothing said how well the last one ran.
    those frames are in neither number. Nor is a gap of five seconds or more,
    which is a hidden window far more often than a freeze.
 
-10. **The icons are kept in the cache folder**, `game-icons/<profile>`, and asked
+10. **The pictures are kept in the cache folder**, `game-icons/<profile>`, and asked
     for again after a week. They show what was played, so clearing the history or
-    deleting the profile deletes them, and an icon goes when its game leaves the
-    cards.
+    deleting the profile deletes them, and one goes when its game leaves the
+    row. Only the wide picture is asked for. A small window, and a played game among
+    the search results, show the middle of it. Without one the place stays empty
+    and the name is under it.
 11. **"Updated" means only that Roblox dates an update after the last session.**
     It does not document what counts as one, so the card does not say more.
 12. **Frostbite's sleigh carries the player's own character.** The picture is
