@@ -584,7 +584,7 @@ fn engine_logs(profile_dir: &Path) -> Vec<LogFile> {
 
 /// A session file's beginning and its last [`LOG_BYTES`], reaching into the
 /// rolled files `session_log` leaves beside a long one.
-fn read_session(path: &Path) -> std::io::Result<String> {
+pub(crate) fn read_session(path: &Path) -> std::io::Result<String> {
     let (mut tail, mut cut) = read_tail(path, LOG_BYTES)?;
     let room = LOG_BYTES.saturating_sub(tail.len() as u64);
     if !cut && room > 0 {

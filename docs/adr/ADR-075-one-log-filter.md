@@ -75,7 +75,10 @@ The filter can change while a program runs (`cordial_log::set_filter`): the
 development socket's `logfilter`, which the MCP offers as `cordial_log_filter`,
 and the report screen's "Record a detailed log", which gives the next client
 `debug` with the libraries at INFO and lasts until the launcher closes. No
-trace is part of it, because traces record input. `linker::*`, `param_reads`
+trace is part of it, because traces record input. So a DEBUG line gives the
+size of anything the engine or a page hands over, not its content, unless the
+possible values are known: until 2026-12-22 the engine's notifications to the
+app and its screen-reader announcements were printed whole. `linker::*`, `param_reads`
 and `audio` traces decide at startup what to install, so only `CORDIAL_LOG`
 turns them on.
 
@@ -138,7 +141,9 @@ These still print directly, stamped by the launcher's pump, with no level:
   a stub can be reached from exactly there.
 - Output of commands that print and exit (`--help`, `--diagnostics`,
   `--doctor`, usage errors), and of the child of `cordial-session` or
-  `cordial-rosemary`, which is relayed as it came.
+  `cordial-rosemary`, which is relayed as it came. `cordial-session` marks a
+  relayed line `[runtime]` or `[runtime:err]` unless the runtime's own logger
+  wrote it.
 
 `CORDIAL_JNI_QUIET`, `CORDIAL_STUB_QUIET`, `CORDIAL_ANDROID_TRACE`,
 `CORDIAL_INSTR` and the guest's `CORDIAL_GUEST_*` switches are not folded in
