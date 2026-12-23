@@ -110,7 +110,7 @@ pub fn decorate(mut games: Vec<Game>) -> Vec<Game> {
     let details = format!("https://games.roblox.com/v1/games?universeIds={ids}");
     let icons = format!(
         "https://thumbnails.roblox.com/v1/games/icons?universeIds={ids}\
-         &returnPolicy=PlaceHolder&size=150x150&format=Png&isCircular=false"
+         &returnPolicy=PlaceHolder&size=150x150&format=Jpeg&isCircular=false"
     );
     std::thread::scope(|scope| {
         let details = scope.spawn(|| http::get_json(&details).unwrap_or_default());
