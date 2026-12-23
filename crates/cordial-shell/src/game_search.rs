@@ -153,6 +153,11 @@ pub fn search(query: &str, profile_dir: &Path) -> Result<Vec<Game>, Failed> {
     find(query, &KEPT, SystemTime::now(), &fetch)
 }
 
+/// Whether a [`search`] for `query` now would send nothing.
+pub fn is_kept(query: &str) -> bool {
+    lock(&KEPT).answer(&normal(query), SystemTime::now()).is_some()
+}
+
 fn find(query: &str, kept: &Mutex<Kept>, now: SystemTime, fetch: Fetch) -> Result<Vec<Game>, Failed> {
     let same = normal(query);
     let known = lock(kept).answer(&same, now);
@@ -612,6 +617,7 @@ mod tests {
         assert_eq!(search("anything", dir.path()), Err(Failed::Vpn));
         // Also when the answer is already here, which another profile does get.
         lock(&KEPT).answers.push(("anything".into(), SystemTime::now(), Vec::new()));
+        assert!(is_kept("Anything") && !is_kept("anything else"));
         assert_eq!(search("Anything", dir.path()), Err(Failed::Vpn));
         assert_eq!(search("Anything", tempfile::tempdir().unwrap().path()), Ok(Vec::new()));
     }

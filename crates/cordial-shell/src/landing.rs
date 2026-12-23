@@ -801,7 +801,9 @@ impl Page {
             p.rows.add_css_class("waiting");
             self.select(None);
             let (weak, query) = (self.downgrade(), text.to_owned());
-            glib::timeout_add_local_once(PAUSE, move || {
+            // The pause is there to send fewer searches, and this one sends none.
+            let pause = if game_search::is_kept(text) { Duration::ZERO } else { PAUSE };
+            glib::timeout_add_local_once(pause, move || {
                 if let Some(page) = weak.upgrade().filter(|page| page.imp().edit.get() == edit) {
                     page.search(query, edit);
                 }
