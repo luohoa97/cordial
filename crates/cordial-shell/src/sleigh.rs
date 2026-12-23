@@ -101,7 +101,7 @@ pub fn rider(user: u64, profile_dir: &Path) -> Option<gdk::Texture> {
     // Asked only once, that player had Santa until the launcher started again.
     for wait in [0, 2, 4, 8] {
         std::thread::sleep(Duration::from_secs(wait));
-        if !game_search::allowed(profile_dir) {
+        if !game_search::may_ask(profile_dir) {
             return None;
         }
         answer = http::get_json(&asked).ok()?;
@@ -109,8 +109,7 @@ pub fn rider(user: u64, profile_dir: &Path) -> Option<gdk::Texture> {
             break;
         }
     }
-    let png = http::get_bytes(&game_search::icon_url(&answer, user)?).ok()?;
-    gdk::Texture::from_bytes(&glib::Bytes::from_owned(png)).ok()
+    game_search::avatar(&answer, user)
 }
 
 fn pending(answer: &serde_json::Value) -> bool {

@@ -145,6 +145,20 @@ fn start_activity(
         return Err(ExitCode::FAILURE);
     }
 
+    // Before the directories are set, which is when the engine loads its storage.
+    // The record sits in the engine's data so that clearing one clears the other.
+    let dark = cordial_window::prefers_dark();
+    let data = cordial_runtime::profile::engine_data();
+    match cordial_runtime::roblox_theme::default_to_system(
+        &data.join("files/appData/LocalStorage/appStorage.json"),
+        &data.join("theme-accounts"),
+        dark,
+    ) {
+        Ok(0) => {}
+        Ok(n) => tracing::info!(target: "startup", "Mode set to System for {n} account(s) new to this profile"),
+        Err(e) => tracing::warn!(target: "startup", "could not set Mode to System for new accounts: {e}"),
+    }
+
     bootstrap::deliver_settings_early(opt, lib);
     configure::set_directories_early(lib, &dirs);
     let bootstrap_installed = bootstrap::install(opt, lib, &dirs);
@@ -152,7 +166,6 @@ fn start_activity(
     // Before `initializeNativeCode`, which builds the engine's Configuration and is
     // the only reader. Roblox also asks `SystemThemeProtocol` once the app is up
     // (#128); this line in the log tells the two apart.
-    let dark = cordial_window::prefers_dark();
     tracing::debug!(target: "startup", "uiMode: night={}", if dark { "yes" } else { "no" });
     linker::game_activity::set_ui_mode_night(if dark { 1 } else { 0 });
 

@@ -18,7 +18,10 @@
 //! (ADR-013). A profile without one is [`Mode::Default`].
 
 use serde::{Deserialize, Serialize};
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 /// Whether an instance is allowed to start without a VPN already up under it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -188,6 +191,35 @@ fn run_check(argv: &[String]) -> Result<(), Refusal> {
     })
 }
 
+/// Whether the check passes within `limit`, for a caller that has somebody waiting.
+/// One that takes longer has not passed, and is killed with whatever it started.
+///
+/// A launch has no such limit: it goes through [`ensure_launchable`].
+pub fn passes_within(profile_dir: &Path, limit: Duration) -> bool {
+    let config = load(profile_dir);
+    if config.mode == Mode::Default {
+        return true;
+    }
+    let Some((program, args)) = config.check.split_first() else { return false };
+    let mut command = Command::new(program);
+    command.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
+    let Ok(mut child) = command.spawn() else { return false };
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if started.elapsed() < limit => std::thread::sleep(Duration::from_millis(20)),
+            Ok(None) => break,
+            Err(_) => return false,
+        }
+    }
+    // SAFETY: only a signal is sent. The child has not been waited for, so the
+    // number still names the group it was started in.
+    unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
+    let _ = child.wait();
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -307,6 +339,25 @@ mod tests {
         .unwrap();
         let err = ensure_launchable(&dir).expect_err("an unrunnable check must refuse");
         assert!(matches!(err, Refusal::CheckUnavailable { .. }), "{err}");
+    }
+
+    #[test]
+    fn a_check_with_a_limit_passes_only_by_exiting_zero_in_time() {
+        let dir = scratch("limit");
+        assert!(passes_within(&dir, Duration::ZERO), "no requirement means no check");
+        let passes = |check: &[&str], limit| {
+            let check = check.iter().map(|arg| arg.to_string()).collect();
+            save(&dir, &NetworkConfig { mode: Mode::VpnRequired, check }).unwrap();
+            passes_within(&dir, limit)
+        };
+        let long = Duration::from_secs(20);
+        assert!(passes(&["true"], long));
+        assert!(!passes(&["false"], long));
+        assert!(!passes(&[], long));
+        assert!(!passes(&["/nonexistent/definitely-not-here/vpn-check"], long));
+        let started = Instant::now();
+        assert!(!passes(&["sleep", "30"], Duration::from_millis(50)));
+        assert!(started.elapsed() < long);
     }
 
     /// The default mode spawns nothing at all, even with a check configured --
