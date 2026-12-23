@@ -26,7 +26,7 @@ Recorded as open and not checked since. Some may be fixed.
 - [Camera sensitivity saved negative](analysis/log-platform.md#open-a-camera-sensitivity-driven-negative-and-persisted-2026-08-30): recovery is known, the cause is not.
 - [Held mouse buttons across pointer locks](analysis/log-platform.md#pending-in-game-verification-held-mouse-buttons-across-toplevel-locks-2026-10-07): fix not yet checked in a game.
 - [Fullscreen under nested weston](analysis/log-window-graphics.md#open-docsadradr-019s-nested-weston-fullscreen-claim-did-not-reproduce-headless-2026-09-28): ADR-019's claim did not reproduce headless.
-- [Crash when relaunching right after a kill](analysis/log-startup.md#122-overlapping-home-tiles-are-a-decimal-comma-reaching-the-engine-2026-11-09): an empty `memProfStorage` file; seen, not investigated.
+- [Crash when relaunching right after a kill](analysis/log-startup.md#122-overlapping-home-tiles-are-a-decimal-comma-reaching-the-engine-2026-11-09): cause found and removed 2026-12-23, but only reproduced with the gap stretched.
 - [`teardown` can hang](analysis/log-startup.md#0a-what-2026-08-23-settled-and-what-it-retracted): a client can sit in it indefinitely.
 - [Join on private servers](analysis/log-platform.md#2d-issue-4034-join-in-the-servers-list-default-fix): never tested.
 - [AppImage base and closure](analysis/log-platform.md#open-the-appimages-base-moved-and-its-closure-is-now-computed-measured-2026-09-13): measured 2026-09-13; what is left is not recorded.

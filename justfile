@@ -158,8 +158,6 @@ build where="host":
         echo "built into target-toolbox/release"
         ;;
       nix)
-        # Unverified on an ostree host, where /nix is part of the read-only image
-        # and nix-daemon is disabled. See CONTRIBUTING.md.
         nix develop --command bash -c \
           'CARGO_TARGET_DIR=target-nix cargo build --release --features cordial-runtime/vr'
         echo "built into target-nix/release"

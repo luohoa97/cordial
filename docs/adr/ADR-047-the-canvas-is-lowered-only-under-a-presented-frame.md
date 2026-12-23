@@ -148,8 +148,11 @@ maximised and toggled in and out of fullscreen eight times per launch:
 Two in thirty against none in forty is weak on its own (Fisher's exact,
 p = 0.18). Counting every launch of the day, signed in or out, GTK on Vulkan
 died in 3 of 43 and cairo in 0 of 41 (p = 0.13). What carries the change is
-the mechanism: every core from both sources was in GTK's frame, and cairo is
-the one renderer that leaves GTK nothing to call in the driver.
+the mechanism: every core from both sources was in GTK's frame, and on cairo
+GTK has no swapchain, so it never makes the acquire or present those cores
+stopped in. It is not out of the driver altogether: once a web window opens,
+GTK still creates a Vulkan instance and a device (seen 2026-12-23 on an
+RX 6800 XT with a tracing layer: 0 acquires, against 12 on Vulkan).
 
 Presents over the same toggling were the same in both arms (about 1,650), so
 drawing the header bar on the CPU did not cost the game frames. Starting the
