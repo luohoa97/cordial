@@ -74,10 +74,8 @@ one takes 32 to 74 ms, and the logo stayed flat.
 On 2026-12-23, same machine, with light for each sample of the character: 0.3 to
 0.5 ms a frame in the loop, where it was 0.3 to 0.4, and 25 ms of the graphics
 card's time a second, where it was 22. The processor's time did not change: of about
-1.3 ms a frame, 0.03 are this renderer's and the rest GTK's. With GTK's own OpenGL
-renderer (`GSK_RENDERER=gl`) in place of its default, Vulkan, the whole took 19 ms
-a second and not 39. That is not set, because it would change all of the launcher
-(ADR-047).
+1.3 ms a frame, 0.03 are this renderer's and the rest GTK's. Which of GTK's
+renderers draws the window decides how much that is (ADR-047).
 
 Standing still after the entrance except for a box around the character was
 considered and left: the sheen moves over about 40% of the logo, by up to 20 of 255
