@@ -1275,7 +1275,7 @@ impl Page {
             };
             let answer = patiently(ask, glib::timeout_future, || current().is_some()).await;
             let Some(page) = current() else { return };
-            let (played, selected) = (page.played(&query), page.selected());
+            let (played, selected) = (page.played(query), page.selected());
             let games = match answer {
                 Ok(games) => game_search::merge(played, games),
                 Err(failed) => {
