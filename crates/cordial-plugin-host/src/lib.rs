@@ -1318,13 +1318,12 @@ fn append_plugin_log_capped(profile_dir: &Path, id: &str, message: &str, most: u
     // whole: `writeln!` on a bare file is a write per fragment, and two plugins
     // logging at once left lines starting `[[`. The lock is for the rename.
     static LOG: Mutex<()> = Mutex::new(());
-    let mut text = String::new();
-    for line in message.lines().map(|line| format!("[{id}] {line}\n")) {
-        // One request may be 4 MiB, which would make the cap a fiction.
-        if (text.len() + line.len()) as u64 > most {
-            break;
-        }
-        text.push_str(&line);
+    let mut text: String = message.lines().map(|line| format!("[{id}] {line}\n")).collect();
+    // One request may be 4 MiB, which would make the cap a fiction.
+    if text.len() as u64 > most {
+        let end = (0..most as usize).rev().find(|&end| text.is_char_boundary(end)).unwrap_or(0);
+        text.truncate(end);
+        text.push('\n');
     }
     let path = profile_dir.join("plugin.log");
     let _one_at_a_time = LOG.lock().unwrap_or_else(|e| e.into_inner());
@@ -2405,6 +2404,10 @@ mod tests {
         // A single message larger than the cap is cut to it.
         append_plugin_log_capped(&dir, "chatty", &"x\n".repeat(1000), 200);
         assert!(read("plugin.log").len() <= 200 && read("plugin.log.1").len() <= 200);
+        // One long line too, and not in the middle of a character.
+        append_plugin_log_capped(&dir, "chatty", &"é".repeat(1000), 200);
+        let cut = read("plugin.log");
+        assert!(cut.len() <= 200 && cut.starts_with("[chatty] éé") && cut.ends_with("é\n"), "{cut:?}");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
     }
 
