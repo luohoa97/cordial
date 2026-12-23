@@ -29,6 +29,7 @@ function fakes() {
       comment: record("comment"),
     },
     discord: {
+      isIssueThread: () => Promise.resolve(true),
       openThread: (...args: unknown[]) => {
         calls.push({ what: "openThread", args });
         return Promise.resolve("777");

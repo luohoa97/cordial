@@ -10,7 +10,8 @@
  * Instead the pairing lives in the two artefacts themselves: the thread id in
  * a hidden HTML comment in the issue body, the issue number in the thread's
  * opening message. GitHub's webhook payload already carries `issue.body`, so
- * reading the pairing costs no request at all, and there is no state that can
+ * the only request is the one that checks the id names this issue's thread
+ * (`Discord.isIssueThread`), and there is no state that can
  * disagree with reality -- delete the thread and the issue simply stops having
  * one.
  *
