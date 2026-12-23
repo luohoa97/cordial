@@ -13,7 +13,8 @@
 use crate::url_policy;
 use crate::Unreachable;
 use std::io::Read as _;
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime};
 
 /// Identifies this as Cordial, truthfully. ADR-015: never pretends to be the
 /// official client.
@@ -37,6 +38,58 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 /// [`crate::download`], which streams.
 const MAX_BODY: u64 = 8 * 1024 * 1024;
 
+/// How long the connections are kept after the last request. ureq has a limit of
+/// its own that does nothing in 3.3.0: `Connection::age` subtracts a time from
+/// itself. Without one, a search after a change of network waits [`TIMEOUT`] for
+/// an answer on a connection that no longer goes anywhere.
+const KEEP: Duration = Duration::from_secs(15);
+
+/// The agent the last request used, and when. A new one for each request meant a
+/// new connection for each: 459 ms for a game search against 280 on a kept one
+/// (medians of 12 pairs, 2026-12-22).
+static LAST: Mutex<Option<(SystemTime, ureq::Agent)>> = Mutex::new(None);
+
+/// The agent to use at `now`, and whether it may have connections already.
+///
+/// The wall clock, because the monotonic one stands still while the machine
+/// sleeps.
+fn agent(last: &mut Option<(SystemTime, ureq::Agent)>, now: SystemTime) -> (ureq::Agent, bool) {
+    let kept = last.take().filter(|(at, _)| now.duration_since(*at).is_ok_and(|idle| idle < KEEP));
+    let known = kept.is_some();
+    let agent = kept.map_or_else(|| url_policy::agent(CONNECT, TIMEOUT), |(_, agent)| agent);
+    *last = Some((now, agent.clone()));
+    (agent, known)
+}
+
+fn last() -> std::sync::MutexGuard<'static, Option<(SystemTime, ureq::Agent)>> {
+    LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Open new connections from here on. For a request that must not go out on one
+/// opened before a VPN was up (ADR-016).
+pub fn forget_connections() {
+    last().take();
+}
+
+/// [`url_policy::walk`] on `url`'s own host.
+///
+/// ureq looks whether the server has closed a connection before it uses it
+/// again, but the server can still close it a moment later. So a quick failure
+/// on an old connection is tried once more on a new one.
+fn get(url: &str) -> Result<(String, ureq::http::Response<ureq::Body>), Unreachable> {
+    let allowed = url_policy::Allowed::exactly(url_policy::host_of(url)?);
+    let (first, known) = agent(&mut last(), SystemTime::now());
+    let started = Instant::now();
+    match url_policy::walk(&first, url, &allowed, &[]) {
+        Err(Unreachable::Transport { .. }) if known && started.elapsed() < CONNECT => {
+            forget_connections();
+            let (second, _) = agent(&mut last(), SystemTime::now());
+            url_policy::walk(&second, url, &allowed, &[])
+        }
+        answer => answer,
+    }
+}
+
 /// GET `url` and return its body, or why there is no body.
 ///
 /// A non-2xx answer comes back as [`Unreachable::Status`] carrying the body
@@ -48,9 +101,7 @@ const MAX_BODY: u64 = 8 * 1024 * 1024;
 /// host is exactly the thing [`url_policy::walk`] exists to refuse rather than
 /// follow.
 pub fn get_text(url: &str) -> Result<String, Unreachable> {
-    let host = url_policy::host_of(url)?;
-    let agent = url_policy::agent(CONNECT, TIMEOUT);
-    let (final_url, mut response) = url_policy::walk(&agent, url, &url_policy::Allowed::exactly(host), &[])?;
+    let (final_url, mut response) = get(url)?;
 
     let status = response.status().as_u16();
     let body = response
@@ -75,9 +126,7 @@ pub fn get_text(url: &str) -> Result<String, Unreachable> {
 /// so every existing caller, which does want text and the clearer error
 /// `get_text` gives on a genuine encoding problem, is untouched.
 pub fn get_bytes(url: &str) -> Result<Vec<u8>, Unreachable> {
-    let host = url_policy::host_of(url)?;
-    let agent = url_policy::agent(CONNECT, TIMEOUT);
-    let (final_url, mut response) = url_policy::walk(&agent, url, &url_policy::Allowed::exactly(host), &[])?;
+    let (final_url, mut response) = get(url)?;
 
     let status = response.status().as_u16();
     if !(200..300).contains(&status) {
@@ -108,4 +157,22 @@ pub fn get_bytes(url: &str) -> Result<Vec<u8>, Unreachable> {
 pub fn get_json(url: &str) -> Result<serde_json::Value, Unreachable> {
     let body = get_text(url)?;
     serde_json::from_str(&body).map_err(|e| Unreachable::Malformed { url: url.to_string(), why: e.to_string() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn connections_are_kept_for_a_moment_and_not_over_a_break() {
+        let (mut last, start) = (None, SystemTime::UNIX_EPOCH + KEEP * 100);
+        let mut known = |now| agent(&mut last, now).1;
+        assert!(!known(start));
+        assert!(known(start + KEEP / 2));
+        // From the last request, not the first.
+        assert!(known(start + KEEP));
+        assert!(!known(start + KEEP * 3));
+        // A clock set back says nothing about how long it was.
+        assert!(!known(start));
+    }
 }
