@@ -25,8 +25,9 @@ documented, so it can change or stop without notice.
    time. Roblox sees the text and the machine's address.
 5. **A profile that requires a VPN sends nothing until its check passes**
    (ADR-016). The check runs before every search, since a connection can drop.
-6. **Two rounds.** The search answers with names, votes and player counts, and
-   with an empty creator. Creators and icons come from `games.roblox.com` and
+6. **Two rounds.** The search answers with names, votes and player counts. It
+   names the creator of the first game only, as a rule (11 of 14 answers), and
+   leaves the rest empty. Those creators and the icons come from `games.roblox.com` and
    `thumbnails.roblox.com`, and the rows are shown before they arrive.
 7. **Return waits for the answer.** While a search is running the old rows are
    dimmed and nothing is selected, so a fast Return cannot join a game found for

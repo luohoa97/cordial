@@ -24,7 +24,8 @@ pub struct Game {
     pub players: u64,
     /// Percent, once anybody has voted.
     pub liked: Option<u64>,
-    /// Empty until [`decorate`], which is a second request.
+    /// The search says it for the first game or so. Empty for the others until
+    /// [`decorate`], which is a second request.
     pub creator: String,
     pub verified: bool,
     pub icon: Option<gdk::Texture>,
@@ -89,16 +90,20 @@ fn parse(answer: &Value) -> Vec<Game> {
             Some(Game {
                 universe: game["universeId"].as_u64()?,
                 place: game["rootPlaceId"].as_u64().filter(|&place| place > 0)?,
-                name: game["name"].as_str()?.split_whitespace().collect::<Vec<_>>().join(" "),
+                name: one_line(game["name"].as_str()?),
                 players: votes("playerCount"),
                 liked: (up + down > 0).then(|| (up * 100 + (up + down) / 2) / (up + down)),
-                creator: String::new(),
-                verified: false,
+                creator: one_line(game["creatorName"].as_str().unwrap_or_default()),
+                verified: game["creatorHasVerifiedBadge"] == true,
                 icon: None,
             })
         })
         .take(MOST)
         .collect()
+}
+
+fn one_line(name: &str) -> String {
+    name.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Fill in who made each game and its icon. What does not arrive stays empty.
@@ -181,6 +186,16 @@ mod tests {
         let games = parse(&answer);
         assert_eq!(games.iter().map(|g| g.place).collect::<Vec<_>>(), [10, 20]);
         assert_eq!((games[0].name.as_str(), games[0].liked, games[1].liked), ("A game", Some(91), None));
+        assert_eq!((games[0].creator.as_str(), games[0].verified), ("", false));
+    }
+
+    #[test]
+    fn a_creator_the_search_names_is_read() {
+        let mut first = found(1, 10, 1, 0);
+        first["contents"][0]["creatorName"] = json!(" Some\nbody ");
+        first["contents"][0]["creatorHasVerifiedBadge"] = json!(true);
+        let games = parse(&json!({ "searchResults": [first] }));
+        assert_eq!((games[0].creator.as_str(), games[0].verified), ("Some body", true));
     }
 
     #[test]
