@@ -21,6 +21,10 @@ use tracing_subscriber::EnvFilter;
 /// `native/liblog.cpp`).
 pub const DEFAULT_FILTER: &str = "info,engine=debug";
 
+/// What "Record a detailed log" asks for: every step Cordial takes, and none
+/// of the traces, which record input. The libraries stay at INFO.
+pub const DETAILED_FILTER: &str = "debug,zbus=info,ureq=info,rustls=info";
+
 /// Variables ADR-075 removed, and the filter that does their job now.
 const REMOVED: &[(&str, &str)] = &[
     ("CORDIAL_TRACE_TEXT", "input::text=trace"),
@@ -156,6 +160,24 @@ pub fn active_filter() -> String {
     ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+type Reload = Box<dyn Fn(EnvFilter) -> Result<(), String> + Send + Sync>;
+static RELOAD: std::sync::OnceLock<Reload> = std::sync::OnceLock::new();
+
+/// Change the filter of this running process. `wanted` means what it would in
+/// `CORDIAL_LOG`, and replaces that rather than adding to it; empty goes back
+/// to [`DEFAULT_FILTER`].
+///
+/// `linker::*`, `param_reads` and `audio` at trace are the exception: they
+/// decide at startup what to install, so only `CORDIAL_LOG` turns them on.
+pub fn set_filter(wanted: &str) -> Result<(), String> {
+    let spec = if wanted.trim().is_empty() { DEFAULT_FILTER.to_string() } else { filter_spec(wanted) };
+    let filter = EnvFilter::try_new(&spec).map_err(|e| e.to_string())?;
+    RELOAD.get().ok_or("logging has not started")?(filter)?;
+    tracing::info!(target: "cordial", "the log filter is now {spec}");
+    *ACTIVE.lock().unwrap_or_else(|e| e.into_inner()) = spec;
+    Ok(())
+}
+
 /// Install the subscriber, reading `CORDIAL_LOG`. Call once, before anything
 /// logs; a second call does nothing. In the launcher, call it after
 /// `session_log::install`, so colour is decided on the teed stream and no
@@ -175,16 +197,17 @@ pub fn init(warn_removed: bool) {
         }
     };
     let ansi = std::io::IsTerminal::is_terminal(&std::io::stderr());
-    let installed = tracing_subscriber::fmt()
+    let subscriber = tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_timer(LocalClock)
         .with_writer(|| Stderr)
         .with_ansi(ansi)
-        .try_init()
-        .is_ok();
-    if !installed {
+        .with_filter_reloading();
+    let handle = subscriber.reload_handle();
+    if subscriber.try_init().is_err() {
         return;
     }
+    let _ = RELOAD.set(Box::new(move |filter| handle.reload(filter).map_err(|e| e.to_string())));
     *ACTIVE.lock().unwrap_or_else(|e| e.into_inner()) = spec;
     backtrace_on_panic();
     if let Some(e) = bad {
@@ -256,6 +279,7 @@ mod tests {
 
     #[test]
     fn every_replacement_filter_parses() {
+        assert!(EnvFilter::try_new(DETAILED_FILTER).is_ok());
         for (old, new) in REMOVED {
             let new = new.replace("<level>", "debug");
             assert!(EnvFilter::try_new(&new).is_ok(), "{old} -> {new}");

@@ -17,6 +17,8 @@ use cordial_shell::profile::Claim;
 use cordial_shell::secrets::Store;
 use cordial_shell::settings_table::setting;
 
+use cordial_shell::logging::DETAILED_FILTER;
+
 use crate::install::Build;
 use crate::shell_config;
 
@@ -94,6 +96,30 @@ type Tail = Arc<Mutex<VecDeque<String>>>;
 /// same. The pass-through to the shell's own streams stays verbatim.
 fn redact(line: &str) -> Option<&'static str> {
     cordial_shell::log_export::is_session_line(line).then_some("    (a line about your saved session was left out)")
+}
+
+/// The report screen's "Record a detailed log". Not saved: it is for making one
+/// problem happen again, and a switch left on for months only makes every log
+/// longer.
+static DETAILED_LOG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn detailed_log() -> bool {
+    DETAILED_LOG.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Turn it on or off, for the launcher now and for clients from the next start.
+pub fn set_detailed_log(on: bool) {
+    DETAILED_LOG.store(on, std::sync::atomic::Ordering::Relaxed);
+    let usual = std::env::var("CORDIAL_LOG").unwrap_or_default();
+    if let Err(e) = cordial_shell::logging::set_filter(if on { DETAILED_FILTER } else { &usual }) {
+        tracing::warn!(target: "cordial", "could not change the log filter: {e}");
+    }
+}
+
+fn apply_detailed_log(command: &mut Command) {
+    if detailed_log() {
+        command.env("CORDIAL_LOG", DETAILED_FILTER);
+    }
 }
 
 /// Which client of this launcher a line in the session file came from: two
@@ -457,6 +483,7 @@ pub fn spawn(build: &Build, claim: Claim, request: LaunchRequest<'_>) -> Result<
     }
 
     apply_layers(&mut command, &config, profile_name);
+    apply_detailed_log(&mut command);
     extras.apply_env(&mut command);
 
     // Piped rather than inherited, and echoed straight back out by `pump`, so
@@ -747,6 +774,7 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
     }
     // Last, so a user's `ROSEMARY_MENU=...` beats the defaults above.
+    apply_detailed_log(&mut command);
     extras.apply_env(&mut command);
     claim.hand_to(&mut command);
     if !detached {
@@ -1363,6 +1391,29 @@ mod tests {
         assert_eq!(VULKAN_LAYER_BRANCH, "25.08");
         assert!(vkbasalt_install_hint_for(true).ends_with(&format!("//{VULKAN_LAYER_BRANCH}")));
         assert!(mangohud_install_hint_for(true).ends_with(&format!("//{VULKAN_LAYER_BRANCH}")));
+    }
+
+    #[test]
+    fn a_detailed_log_reaches_the_client_only_while_it_is_on() {
+        let filter = || {
+            let mut command = Command::new("true");
+            apply_detailed_log(&mut command);
+            let set = command.get_envs().any(|(k, v)| k == "CORDIAL_LOG" && v == Some(DETAILED_FILTER.as_ref()));
+            set
+        };
+        assert!(!filter());
+        set_detailed_log(true);
+        let on = filter();
+        set_detailed_log(false);
+        assert!(on && !filter());
+    }
+
+    #[test]
+    fn two_games_are_told_apart_and_keep_their_stamp() {
+        assert_eq!(
+            labelled("2026-12-22T16:40:21.303-05:00  INFO a: b", 2),
+            "2026-12-22T16:40:21.303-05:00 [game 2]  INFO a: b"
+        );
     }
 
     #[test]

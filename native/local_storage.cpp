@@ -79,8 +79,7 @@ std::shared_ptr<String> S(const char* v) {
 /// `secrets.rs`'s. Key names and byte counts only, which is the same line the
 /// Rust side draws.
 static bool trace_local_storage() {
-    static const bool on = cordial_log_enabled(CORDIAL_LOG_TRACE, "local_storage");
-    return on;
+    return cordial_log_enabled(CORDIAL_LOG_TRACE, "local_storage");
 }
 
 static void note_call(const char* method, const char* key) {
