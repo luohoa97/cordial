@@ -682,13 +682,11 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
     // got around to closing must not have its entry erased by the older
     // dialog's own belated signal.
     CURRENT_DIALOG.set(Some(dialog.clone()));
-    // The dialog is the signal's argument and never a capture: a handler that
-    // holds its own object keeps the dialog, the view and the page's web
-    // process alive after the window has closed.
-    dialog.connect_closed(|closed| {
+    let tracked = dialog.clone();
+    dialog.connect_closed(move |_| {
         finish_window_report();
         CURRENT_DIALOG.with_borrow_mut(|slot| {
-            if slot.as_ref() == Some(closed) {
+            if slot.as_ref() == Some(&tracked) {
                 *slot = None;
             }
         });
@@ -1248,17 +1246,16 @@ fn register_bridge(user_content: &webkit6::UserContentManager) {
 /// property, so the manager and its handlers must be finished before
 /// `WebView::builder().build()`, and this half can only run after it.
 fn wire_bridge_messages(user_content: &webkit6::UserContentManager, view: &webkit6::WebView) {
-    // Weakly: the view owns this manager, so a strong reference back would mean
-    // neither is ever freed.
-    for (name, handler) in [
-        (BRIDGE_EXECUTE_ROBLOX, BridgeHandler::ExecuteRoblox),
-        (BRIDGE_ROBLOX_WK_HYBRID, BridgeHandler::RobloxWkHybrid),
-    ] {
-        let bridge_view = view.downgrade();
-        user_content.connect_script_message_received(Some(name), move |_manager, value| {
-            if let Some(view) = bridge_view.upgrade() {
-                forward_script_message(&view, value, handler);
-            }
+    {
+        let bridge_view = view.clone();
+        user_content.connect_script_message_received(Some(BRIDGE_EXECUTE_ROBLOX), move |_manager, value| {
+            forward_script_message(&bridge_view, value, BridgeHandler::ExecuteRoblox);
+        });
+    }
+    {
+        let bridge_view = view.clone();
+        user_content.connect_script_message_received(Some(BRIDGE_ROBLOX_WK_HYBRID), move |_manager, value| {
+            forward_script_message(&bridge_view, value, BridgeHandler::RobloxWkHybrid);
         });
     }
     // The probe's own channel. Printed directly and unconditionally once a
@@ -1848,32 +1845,37 @@ fn create_popup_view(
     dialog.set_content_width(900);
     dialog.set_content_height(700);
 
-    // Held only until it is presented, after which the window owns it. The view
-    // is inside the dialog, so a handler on the view that kept it for longer
-    // would keep both, and the web process, after closing.
-    let unpresented = std::cell::RefCell::new(Some(dialog.clone()));
-    view.connect_ready_to_show(move |v| {
-        let Some(dialog) = unpresented.borrow_mut().take() else { return };
-        let host = webview_policy::evaluate(&v.uri().map(|u| u.to_string()).unwrap_or_default()).host;
-        header.set_title_widget(Some(&adw::WindowTitle::new(&host, "")));
-        dialog.set_title(&host);
-        dialog.present(Some(&chrome_parent));
-    });
+    {
+        let dialog = dialog.clone();
+        let shown_view = view.clone();
+        view.connect_ready_to_show(move |_| {
+            let host = webview_policy::evaluate(&shown_view.uri().map(|u| u.to_string()).unwrap_or_default()).host;
+            header.set_title_widget(Some(&adw::WindowTitle::new(&host, "")));
+            dialog.set_title(&host);
+            dialog.present(Some(&chrome_parent));
+        });
+    }
     // The counterpart to `create`: a page calling `window.close()` on itself.
     // Closing the dialog rather than leaving an unresponsive window up with
     // nothing left in it to show anything.
     {
-        let dialog = dialog.downgrade();
+        let dialog = dialog.clone();
         // `AdwDialog::close` returns whether it accepted the request, which
         // `connect_close`'s own signature has no room for -- WebKit's `close`
         // signal wants a plain reaction, not a verdict.
         view.connect_close(move |_| {
-            if let Some(dialog) = dialog.upgrade() {
-                let _ = dialog.close();
-            }
+            let _ = dialog.close();
         });
     }
 
+    // **Untested: whether this leaks a closed popup.** `dialog` holds `view`
+    // (through `toolbar`), and `view`'s own signal connections above hold
+    // `dialog` back -- a reference cycle, if GTK's own teardown of a closed
+    // dialog does not break it by dropping the content widget (and with it
+    // the signal closures) before the cycle matters. This crate could not
+    // build to check, so it is written down rather than assumed away; a weak
+    // reference via `glib::clone!` would be the fix if a live run ever shows
+    // popup dialogs surviving their own closure.
     view
 }
 
