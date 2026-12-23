@@ -106,7 +106,7 @@ A Flatpak install deliberately gets no OS layer. Reaching `flatpak-spawn --sandb
 
 <Note>
 
-Do not rely on the OS layer hiding your home. The sandbox binds `deno` and the prefix holding its libraries read-only: the parent of `Cellar` for Homebrew, otherwise the parent of the `bin` directory the binary sits in. For a distribution package that is `/usr`. For `~/.deno/bin/deno` it binds `~/.deno`, and for `~/.local/bin/deno` it binds `~/.local`, which contains `~/.local/share/cordial/profiles/`. Nothing caps the bind to outside `$HOME`. The Deno permission layer is what stops a plugin opening any of it.
+The sandbox binds `deno` and, outside your home directory, the prefix holding its libraries, read-only: the parent of `Cellar` for Homebrew, otherwise the parent of the `bin` directory the binary sits in. Of your home directory (and `XDG_DATA_HOME`) it binds only the `deno` program itself, so a version manager shim or a Homebrew inside your home directory does not start and says so. Use your distribution's package or the binary from [deno.com](https://deno.com). Why: [ADR-018](/adr/ADR-018-plugin-sub-sandboxing).
 
 </Note>
 
