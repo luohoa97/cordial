@@ -465,7 +465,7 @@ You stay signed in, and your plugins and what you allowed them to do are untouch
             let row = row.clone();
             let clear_btn = clear_btn.clone();
             let name = name.clone();
-            dialog.connect_response(None, move |dialog, response| {
+            dialog.connect_response(None, move |_, response| {
                 if response == "clear" {
                     match cordial_shell::profile::clear_engine_data(&name) {
                         Ok(freed) => {
@@ -481,7 +481,6 @@ You stay signed in, and your plugins and what you allowed them to do are untouch
                         Err(e) => row.set_subtitle(&format!("Could not clear it: {e}")),
                     }
                 }
-                dialog.close();
             });
             dialog.present(Some(&window));
         });

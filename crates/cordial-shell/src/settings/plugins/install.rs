@@ -104,7 +104,7 @@ fn build_install_group(
                             let requested: Vec<_> = plugin.requested.iter().copied().collect();
                             let row_for_dialog = row.clone();
                             let name = display_name(&plugin);
-                            dialog.connect_response(None, move |dialog, response| {
+                            dialog.connect_response(None, move |_, response| {
                                 if response == "allow" {
                                     if let Some(profile_dir) = profile_for_dialog.as_ref() {
                                         let path = grants::path_in(profile_dir);
@@ -128,7 +128,6 @@ fn build_install_group(
                                          it may do on the Plugins page."
                                     ));
                                 }
-                                dialog.close();
                             });
                             dialog.present(Some(&window));
                         }
@@ -327,7 +326,7 @@ fn build_marketplace_entry_row(
         let row_dialog = row_dialog.clone();
         // The closure consumes its copy, and `present` below still needs one.
         let present_parent = window.clone();
-        dialog.connect_response(None, move |dialog, response| {
+        dialog.connect_response(None, move |_, response| {
             if response == "install" {
                 // Resolved again, now that the user has agreed to the plan
                 // shown above — see `plan_confirmation_text`'s doc comment
@@ -388,7 +387,6 @@ fn build_marketplace_entry_row(
                     Err(e) => row_for_status.set_subtitle(&format!("Cannot resolve: {e}")),
                 }
             }
-            dialog.close();
         });
         dialog.present(Some(&present_parent));
     });

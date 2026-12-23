@@ -151,7 +151,7 @@ impl BuiltinConsent {
         let indices: Vec<usize> = due.iter().map(|(i, _)| *i).collect();
         let this = self.clone();
         let dir = dir.clone();
-        dialog.connect_response(None, move |dialog, response| {
+        dialog.connect_response(None, move |_, response| {
             if response == "allow" {
                 // Each row's own `on_switched` handler already does exactly
                 // what accepting means -- write the grant, clear any stale
@@ -173,7 +173,6 @@ impl BuiltinConsent {
                 }
             }
             this.0.showing.set(false);
-            dialog.close();
             // Something may have been switched on while this was up.
             offer_soon(&Rc::downgrade(&this.0));
         });

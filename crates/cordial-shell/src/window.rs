@@ -46,6 +46,10 @@ mod browser_join;
 mod browser_lifecycle_tests;
 
 #[cfg(test)]
+#[path = "window/warning_dialog_tests.rs"]
+mod warning_dialog_tests;
+
+#[cfg(test)]
 use browser_join::banner_line;
 pub use browser_join::{PendingJoin, Shell};
 

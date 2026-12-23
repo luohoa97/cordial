@@ -43,8 +43,7 @@ pub fn confirm(window: &gtk::Window, proceed: impl Fn() + 'static) {
     dialog.set_response_appearance("proceed", adw::ResponseAppearance::Destructive);
     dialog.set_default_response(Some("cancel"));
     dialog.set_close_response("cancel");
-    dialog.connect_response(None, move |d, response| {
-        d.close();
+    dialog.connect_response(None, move |_, response| {
         if response == "proceed" {
             proceed();
         }

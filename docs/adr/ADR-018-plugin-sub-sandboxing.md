@@ -114,6 +114,15 @@ downgrade-not-a-hole case, and it is why that principle had to be settled first.
   version bound only those and every sandboxed plugin failed to start. The
   interpreter's real path and its install prefix are resolved and bound
   read-only; `interpreter()` carries the failure that motivated it.
+- **Of `$HOME` and `XDG_DATA_HOME`, only the executable is bound.** The prefix
+  of `~/.local/bin/deno` is `~/.local`, which holds the profiles and the Roblox
+  login, and until this changed a plugin's sandbox contained it. An interpreter
+  that needs more than itself from there (a `mise` or `asdf` shim, a Homebrew in
+  `~/.linuxbrew`, an npm wrapper) is run with `--version` in the same sandbox
+  before a plugin is spawned, and refused with a message (tested with stand-in
+  scripts; which real layouts fail is INFERRED). Widening the bind for
+  one of those layouts was rejected: the error is recoverable, a read login is
+  not.
 - A cold Deno cache per launch, because `DENO_DIR` points into the sandbox's own
   tmpfs rather than the user's. For a single local module this is not
   measurable, and it keeps a plugin's cache off the host.
