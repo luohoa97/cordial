@@ -203,10 +203,13 @@ fn the_runtime_survives_the_launcher_closing_and_a_reattach_finds_what_it_missed
     wait_for("the controller to go", || !server.controlled());
 
     // Events while nobody is attached are let go; the snapshot keeps them.
-    server.publish_game_joined(
-        msg::GameJoined { place_id: 1818, universe_id: Some(7), job_id: Some("job".into()), at: 1_700_000_000_000 },
-        msg::SessionState { signed_in: true, user_id: Some(42) },
-    );
+    server.publish_game_joined(msg::GameJoined {
+        place_id: 1818,
+        universe_id: Some(7),
+        job_id: Some("job".into()),
+        at: 1_700_000_000_000,
+    });
+    server.publish_session_state(msg::SessionState { signed_in: true, user_id: Some(42) });
 
     let again = open(&dir.0, true).expect("the same runtime, reattached");
     let snap = again.snapshot();
