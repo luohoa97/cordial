@@ -780,6 +780,10 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
         }
         iters += 1;
         super::freeze_watch::pump_tick();
+        // Everything this tick sends the engine is a JNI local reference. Android
+        // frees those when a native returns; nothing here does, so without this
+        // the process grew with every mouse move for as long as it ran.
+        let _locals = cordial_linker_sys::jni::local_frame();
         if instr {
             let t = start.elapsed().as_secs_f64();
             while script.last().is_some_and(|(at, _)| t >= *at) {
