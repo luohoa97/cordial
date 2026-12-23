@@ -251,7 +251,7 @@ fn free_bytes(path: &Path) -> Option<u64> {
     while !probe.exists() {
         probe = probe.parent()?.to_path_buf();
     }
-    let output = std::process::Command::new("df").args(["-Pk", "--output=avail"]).arg(&probe).output().ok()?;
+    let output = std::process::Command::new("df").args(["-k", "--output=avail"]).arg(&probe).output().ok()?;
     let text = String::from_utf8(output.stdout).ok()?;
     text.lines().nth(1)?.trim().parse::<u64>().ok().map(|kb| kb * 1024)
 }
@@ -747,6 +747,13 @@ mod tests {
         let refused = check_import(&found, &trusted, &Cancel::new(), &mut |_| {}).unwrap_err();
         assert!(matches!(refused, Unreachable::Refused { .. }), "{refused}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `df` refuses `-P` beside `--output`, so this answered "unknown" for
+    /// every path and [`ensure_room`] never refused anything.
+    #[test]
+    fn free_space_can_actually_be_asked() {
+        assert!(free_bytes(&std::env::temp_dir().join("not-made-yet")).is_some());
     }
 
     fn kept_entry(root: &Path, version: &str) -> PathBuf {

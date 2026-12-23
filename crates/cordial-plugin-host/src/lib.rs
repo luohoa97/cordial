@@ -1274,16 +1274,20 @@ fn dispatch(
             // and blocks nothing else in the process. Widening this to the
             // pump would make one plugin's publish lossy to buy a property
             // this path does not need. See `publish_core`.
-            let writers = shared.writers.lock().unwrap_or_else(|e| e.into_inner());
-            for subscriber in subscribers {
-                if let Some(writer) = writers.get(&subscriber) {
-                    // Best effort, the same as every other push in this
-                    // project: a subscriber that has already died is not a
-                    // reason to fail the publisher's call, and the write
-                    // error here would only repeat what that subscriber's own
-                    // thread is about to discover reading its closed stdout.
-                    let _ = writer.push(&Push { event: event_type.to_string(), payload: payload.clone() });
-                }
+            // Cloned out so that no write happens under the map's lock. A
+            // subscriber that stops reading fills its pipe, and every plugin
+            // start, exit and publish then waited behind this one.
+            let writers: Vec<_> = {
+                let writers = shared.writers.lock().unwrap_or_else(|e| e.into_inner());
+                subscribers.iter().filter_map(|subscriber| writers.get(subscriber).cloned()).collect()
+            };
+            for writer in writers {
+                // Best effort, the same as every other push in this
+                // project: a subscriber that has already died is not a
+                // reason to fail the publisher's call, and the write
+                // error here would only repeat what that subscriber's own
+                // thread is about to discover reading its closed stdout.
+                let _ = writer.push(&Push { event: event_type.to_string(), payload: payload.clone() });
             }
             Response::Ok { id: req.id, result: serde_json::Value::Null }
         }
@@ -1318,13 +1322,12 @@ fn append_plugin_log_capped(profile_dir: &Path, id: &str, message: &str, most: u
     // whole: `writeln!` on a bare file is a write per fragment, and two plugins
     // logging at once left lines starting `[[`. The lock is for the rename.
     static LOG: Mutex<()> = Mutex::new(());
-    let mut text = String::new();
-    for line in message.lines().map(|line| format!("[{id}] {line}\n")) {
-        // One request may be 4 MiB, which would make the cap a fiction.
-        if (text.len() + line.len()) as u64 > most {
-            break;
-        }
-        text.push_str(&line);
+    let mut text: String = message.lines().map(|line| format!("[{id}] {line}\n")).collect();
+    // One request may be 4 MiB, which would make the cap a fiction.
+    if text.len() as u64 > most {
+        let end = (0..most as usize).rev().find(|&end| text.is_char_boundary(end)).unwrap_or(0);
+        text.truncate(end);
+        text.push('\n');
     }
     let path = profile_dir.join("plugin.log");
     let _one_at_a_time = LOG.lock().unwrap_or_else(|e| e.into_inner());
@@ -1969,6 +1972,43 @@ mod tests {
         assert!(joined.contains(r#""slot":3"#), "got:\n{joined}");
     }
 
+    #[test]
+    fn a_subscriber_that_stops_reading_does_not_hold_the_writers_lock() {
+        if std::process::Command::new("deno").arg("--version").output().is_err() {
+            eprintln!("skipping: deno is not installed");
+            return;
+        }
+        let shared = Shared::new();
+        let store = scratch_store("events-stalled");
+        let plugin_dir = scratch_plugin_dir("events-stalled");
+        let entry = plugin_dir.join("deaf.ts");
+        std::fs::write(&entry, "setTimeout(() => {}, 30_000);\n").unwrap();
+        let mut presence = DiscordPresence::new();
+        let declare = call("events.declare", serde_json::json!({"name": "changed"}));
+        let event_type = match dispatch("talker", &declare, &store, &mut presence, &shared, &plugin_dir, &[]) {
+            Response::Ok { result, .. } => result["type"].as_str().unwrap().to_string(),
+            other => panic!("declare failed: {other:?}"),
+        };
+        let subscribe = call("events.subscribe", serde_json::json!({"type": event_type}));
+        let subscribed = dispatch("deaf", &subscribe, &store, &mut presence, &shared, &plugin_dir, &[]);
+        assert!(matches!(subscribed, Response::Ok { .. }), "{subscribed:?}");
+        let mut deaf = PluginProc::spawn("deaf", &entry).expect("deno should start");
+        shared.writers.lock().unwrap().insert("deaf".to_string(), deaf.writer());
+
+        // Far more than a pipe holds, so the write cannot finish.
+        let publish = call("events.publish", serde_json::json!({"type": event_type, "payload": "x".repeat(1 << 22)}));
+        let writers = shared.writers.clone();
+        let publisher = std::thread::spawn(move || {
+            dispatch("talker", &publish, &store, &mut presence, &shared, &plugin_dir, &[]);
+        });
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let (stalled, free) = (!publisher.is_finished(), writers.try_lock().is_ok());
+        deaf.kill();
+        let _ = publisher.join();
+        assert!(stalled, "the publish was meant to be stuck on a full pipe");
+        assert!(free, "the writers lock was held across the write");
+    }
+
     /// The process-global `SHARED` is one map for the whole test binary, and
     /// `cargo test` runs these on parallel threads. A second test registering
     /// a listener holding `lifecycle.read` while the first counts recipients
@@ -2405,6 +2445,10 @@ mod tests {
         // A single message larger than the cap is cut to it.
         append_plugin_log_capped(&dir, "chatty", &"x\n".repeat(1000), 200);
         assert!(read("plugin.log").len() <= 200 && read("plugin.log.1").len() <= 200);
+        // One long line too, and not in the middle of a character.
+        append_plugin_log_capped(&dir, "chatty", &"é".repeat(1000), 200);
+        let cut = read("plugin.log");
+        assert!(cut.len() <= 200 && cut.starts_with("[chatty] éé") && cut.ends_with("é\n"), "{cut:?}");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
     }
 

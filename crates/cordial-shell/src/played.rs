@@ -1,10 +1,10 @@
-//! The games played before, as a small slideshow on the launcher's page.
+//! The games played before: a shelf along the bottom of the launcher's page, and
+//! for a small window one row with the last of them.
 //!
-//! One card faces the front and its neighbours turn away behind it. The front
-//! one joins its game, a neighbour comes to the front. [`slot`] is the whole of
-//! the 3D and [`offset`] the whole of the going round; neither knows about GTK.
+//! Both are made here, because both show the same games. `landing::layout` says
+//! which of the two there is room for.
 
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -12,92 +12,59 @@ use std::time::{Duration, Instant};
 use cordial_shell::play_history::{self, Played};
 use libadwaita as adw;
 use libadwaita::gtk;
-use libadwaita::gtk::{gdk, gio, glib, graphene, gsk, pango};
+use libadwaita::gtk::{gdk, gio, glib, pango};
 use libadwaita::prelude::*;
 use libadwaita::subclass::prelude::*;
 
 use crate::game_search::{self, Details};
+use crate::landing::{glyph, Glyph};
 
 const MOST: usize = 8;
-const MOTION_MS: u32 = 700;
-/// How long a card stays when nobody touches it.
-const STAY: Duration = Duration::from_secs(12);
-/// How long they stay put after being moved by hand.
-const REST: Duration = Duration::from_secs(20);
-/// How old what Roblox says about the games gets before it is asked again.
+/// How old what Roblox says about the games gets before it is asked again, and how
+/// often to look whether it is.
 const FRESH: Duration = Duration::from_secs(5 * 60);
+const LOOK: Duration = Duration::from_secs(12);
 
+/// A game's picture on the shelf, and in a row.
+const WIDE: (i32, i32) = (250, 141);
+const SQUARE: i32 = 46;
+/// Around a card's content, so that the pointer on it shows as more than its picture.
+const PADDING: i32 = 9;
+
+/// The cards' left edge is the pictures' and not the buttons', and the free space
+/// under them is where the scroll bar goes.
 pub const CSS: &str = "
-.landing-played { transition: opacity 180ms 90ms; }
-.landing.open .landing-played { opacity: 0; transition: opacity 80ms; }
-.landing button.landing-card { font-size: 9pt; font-weight: 400; padding: 0; border-radius: 12px;
-    color: @popover_fg_color; background: @popover_bg_color;
-    box-shadow: 0 0 0 1px alpha(black, .06), 0 1px 3px 1px alpha(black, .1), 0 2px 6px 2px alpha(black, .06); }
-.landing button.landing-card:hover { background: mix(@popover_bg_color, @popover_fg_color, .05); }
-.landing-card-content { padding: 12px; }
-.landing-card-art { border-radius: 6px; background: alpha(@popover_fg_color, .1); }
-.landing-card-badge { font-size: 8.5pt; font-weight: 600; margin: 7px; padding: 2px 8px; border-radius: 99px;
+.landing-shelf { color: @sidebar_fg_color; background: @sidebar_bg_color; border-top: 1px solid alpha(@window_fg_color, .1); }
+.landing-shelf, .landing-last { transition: opacity 180ms 90ms; }
+.landing.open .landing-shelf, .landing.open .landing-last { opacity: 0; transition: opacity 80ms; }
+.landing-shelf-title { font-size: 9.75pt; font-weight: 700; margin: 18px 56px 3px; }
+.landing-cards { padding: 0 47px 15px; }
+.landing button.landing-card { font-size: 9.75pt; font-weight: 400; padding: 9px; border-radius: 12px; }
+.landing-card-art { border-radius: 10px; background: alpha(@window_fg_color, .1); }
+.landing-card-badge { font-size: 8.5pt; font-weight: 600; margin: 8px; padding: 2px 9px; border-radius: 99px;
     color: white; background: alpha(black, .7); font-feature-settings: \"tnum\"; }
-.landing-card-name { font-size: 13.5pt; font-weight: 800; }
-.landing-card-creator { font-size: 10.5pt; opacity: .85; }
-.landing-card-stat { opacity: .75; font-feature-settings: \"tnum\"; }
+.landing-card-name { font-size: 12pt; font-weight: 800; margin-top: 7px; }
+.landing-last label.title { font-weight: 700; }
+.landing-last-art { border-radius: 6px; background: alpha(@window_fg_color, .1); }
+.landing-last-go { padding: 9px; border-radius: 99px; background: alpha(@window_fg_color, .1); }
 ";
 
-/// How far the viewer is from the front card, how much further back a neighbour
-/// stands, and how many degrees it is turned.
-const EYE: f64 = 900.0;
-const DEPTH: f64 = 120.0;
-const TURN: f64 = 48.0;
-
-/// Space under the cards for the dots.
-const DOTS: i32 = 26;
-
-/// The game's picture, which is most of the card, as on a record sleeve.
-const ART: i32 = 190;
-
-/// How far card `i` of `n` is from the front, with `at` in front. Three or more
-/// go round, by whichever way is shorter. Two cannot: each is on both sides.
-fn offset(i: usize, at: f64, n: usize) -> f64 {
-    let (away, n) = (i as f64 - at, n as f64);
-    if n < 3.0 {
-        away
-    } else {
-        away - n * (away / n).round()
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Slot {
-    /// From the middle, before the perspective.
-    x: f32,
-    depth: f32,
-    degrees: f32,
-    /// Zero is gone. It gets there before a card has to change sides.
-    opacity: f64,
-    /// Of what is on the card and not of the card: while two pass each other,
-    /// the text of the one behind must not show through.
-    content: f64,
-}
-
-/// From a neighbour's middle to its outer edge, for cards `w` wide. That edge is
-/// the one turned towards the viewer.
-fn neighbour_reach(w: f64) -> f64 {
-    let (sin, cos) = TURN.to_radians().sin_cos();
-    w / 2.0 * cos * EYE / (EYE + DEPTH - w / 2.0 * sin)
-}
-
-/// Where a card `away` from the front stands. `spread` is how far a neighbour is
-/// to the side.
-fn slot(away: f64, spread: f64) -> Slot {
-    let near = away.clamp(-1.0, 1.0);
-    let beyond = (away.abs() - 1.0).max(0.0);
-    Slot {
-        x: (near * spread) as f32,
-        depth: (near.abs() * DEPTH) as f32,
-        degrees: (near * -TURN) as f32,
-        opacity: (1.0 - 2.0 * beyond).max(0.0),
-        content: 1.0 - 0.5 * near.abs(),
-    }
+/// Room for a picture, which fills it whatever shape the picture has.
+pub fn frame(width: i32, height: i32) -> (gtk::Overlay, gtk::Picture) {
+    let picture = gtk::Picture::builder()
+        .content_fit(gtk::ContentFit::Cover)
+        .accessible_role(gtk::AccessibleRole::Presentation)
+        .build();
+    // The picture over it asks for no room of its own.
+    let room = gtk::Box::builder().width_request(width).height_request(height).build();
+    let frame = gtk::Overlay::builder()
+        .child(&room)
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::Center)
+        .overflow(gtk::Overflow::Hidden)
+        .build();
+    frame.add_overlay(&picture);
+    (frame, picture)
 }
 
 /// What a card is built from once. The rest of a game is only text on it.
@@ -107,33 +74,33 @@ fn identity(game: &Played) -> (u64, u64, &str) {
 
 struct Card {
     button: gtk::Button,
-    art: gtk::Image,
+    art: gtk::Picture,
     name: gtk::Label,
-    stats: [gtk::Label; 2],
+    stats: gtk::Label,
     /// On the picture, and only when there is something to say.
     playing: gtk::Label,
     updated: gtk::Label,
     game: Played,
 }
 
+/// The row for a small window.
+struct Last {
+    list: gtk::ListBox,
+    row: adw::ActionRow,
+    art: gtk::Picture,
+}
+
 mod imp {
     use super::*;
 
     #[derive(Default)]
-    pub struct Slideshow {
+    pub struct Shelf {
         pub(super) cards: RefCell<Vec<Card>>,
-        pub(super) motion: OnceCell<adw::TimedAnimation>,
-        /// The card in front. A fraction while they move, and with three or more
-        /// it keeps counting when they go round.
-        pub(super) at: Cell<f64>,
-        pub(super) going_to: Cell<f64>,
-        /// When it was last moved by hand.
-        pub(super) moved: Cell<Option<Instant>>,
-        pub(super) away: Cell<bool>,
-        /// Goes back and forth with every drawing.
-        drawn: Cell<bool>,
+        /// What the cards are in.
+        pub(super) row: gtk::Box,
+        pub(super) last: OnceCell<Last>,
         /// By universe, so a finished session does not ask for them all again.
-        pub(super) icons: RefCell<HashMap<u64, gdk::Texture>>,
+        pub(super) pictures: RefCell<HashMap<u64, gdk::Texture>>,
         /// What Roblox last said about the games, by universe.
         pub(super) now: RefCell<HashMap<u64, Details>>,
         /// When it was last asked, and about which.
@@ -143,220 +110,150 @@ mod imp {
     }
 
     #[glib::object_subclass]
-    impl ObjectSubclass for Slideshow {
-        const NAME: &'static str = "CordialPlayedSlideshow";
-        type Type = super::Slideshow;
-        type ParentType = gtk::Widget;
+    impl ObjectSubclass for Shelf {
+        const NAME: &'static str = "CordialPlayedShelf";
+        type Type = super::Shelf;
+        type ParentType = gtk::Box;
 
         fn class_init(class: &mut Self::Class) {
             class.set_accessible_role(gtk::AccessibleRole::Group);
         }
     }
 
-    impl ObjectImpl for Slideshow {
-        fn dispose(&self) {
-            while let Some(child) = self.obj().first_child() {
-                child.unparent();
-            }
-        }
-    }
-
-    impl Slideshow {
-        /// Every card is as big as the biggest, so they line up.
-        fn card(&self) -> (i32, i32) {
+    impl ObjectImpl for Shelf {}
+    impl WidgetImpl for Shelf {
+        /// GTK 4.24 takes Tab through a row from left to right also where that is its
+        /// end, and right to left it came to the oldest game first.
+        fn focus(&self, direction: gtk::DirectionType) -> bool {
+            let forward = match direction {
+                gtk::DirectionType::TabForward => true,
+                gtk::DirectionType::TabBackward => false,
+                _ => return self.parent_focus(direction),
+            };
             let cards = self.cards.borrow();
-            let widest = |o, for_size| cards.iter().map(|card| card.button.measure(o, for_size).1).max().unwrap_or(0);
-            let w = widest(gtk::Orientation::Horizontal, -1);
-            (w, widest(gtk::Orientation::Vertical, w))
+            let next = match cards.iter().position(|card| card.button.is_focus()) {
+                Some(i) => i.checked_add_signed(if forward { 1 } else { -1 }),
+                None => Some(if forward { 0 } else { cards.len().saturating_sub(1) }),
+            };
+            let next = next.and_then(|i| cards.get(i)).map(|card| card.button.clone());
+            drop(cards);
+            next.is_some_and(|next| next.grab_focus())
         }
     }
-
-    impl WidgetImpl for Slideshow {
-        /// At its narrowest a neighbour is still seen on each side.
-        fn measure(&self, orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
-            let (w, h) = self.card();
-            match orientation {
-                gtk::Orientation::Horizontal if self.cards.borrow().len() < 2 => (w, w, -1, -1),
-                gtk::Orientation::Horizontal => (w * 11 / 10, w * 2, -1, -1),
-                _ => (h + DOTS, h + DOTS, -1, -1),
-            }
-        }
-
-        fn size_allocate(&self, width: i32, _height: i32, _baseline: i32) {
-            let (w, h) = self.card();
-            let cards = self.cards.borrow();
-            let spread = f64::from(width) / 2.0 - neighbour_reach(f64::from(w));
-            let mirror = if self.obj().direction() == gtk::TextDirection::Rtl { -1.0 } else { 1.0 };
-            for (i, card) in cards.iter().enumerate() {
-                let away = offset(i, self.at.get(), cards.len());
-                if !card.button.is_child_visible() {
-                    continue;
-                }
-                let at = slot(away, spread);
-                let left = (width - w) as f32 / 2.0;
-                let to = if away == 0.0 {
-                    // No perspective, which blurs text even when it changes nothing.
-                    gsk::Transform::new().translate(&graphene::Point::new(left.round(), 0.0))
-                } else {
-                    let (half_w, half_h) = (w as f32 / 2.0, h as f32 / 2.0);
-                    gsk::Transform::new()
-                        .translate(&graphene::Point::new(left + half_w + mirror * at.x, half_h))
-                        .perspective(EYE as f32)
-                        .translate_3d(&graphene::Point3D::new(0.0, 0.0, -at.depth))
-                        .rotate_3d(mirror * at.degrees, &graphene::Vec3::y_axis())
-                        .translate(&graphene::Point::new(-half_w, -half_h))
-                };
-                card.button.allocate(w, h, -1, Some(to));
-            }
-        }
-
-        fn snapshot(&self, snapshot: &gtk::Snapshot) {
-            self.parent_snapshot(snapshot);
-            let n = self.cards.borrow().len();
-            if n < 2 {
-                return;
-            }
-            let (size, gap) = (6.0_f32, 8.0_f32);
-            let (width, height) = (self.obj().width() as f32, self.obj().height() as f32);
-            // GTK 4.24 draws only what changed, and a turned card it draws a part of
-            // has the rest smeared: a new number of players did that to the names
-            // beside it. A colour nobody sees, another one each time, over all of
-            // them makes it draw them whole.
-            let shade = f32::from(u8::from(self.drawn.replace(!self.drawn.get())));
-            let whole = graphene::Rect::new(0.0, 0.0, width, height).inset_r(-24.0, -24.0);
-            snapshot.append_color(&gdk::RGBA::new(shade, shade, shade, 0.0), &whole);
-            let left = (width - n as f32 * (size + gap) + gap) / 2.0;
-            let front = self.obj().front();
-            for i in 0..n {
-                // Right to left, the first dot is the one on the right.
-                let place = if self.obj().direction() == gtk::TextDirection::Rtl { n - 1 - i } else { i };
-                let dot = graphene::Rect::new(left + place as f32 * (size + gap), height - size, size, size);
-                let mut colour = WidgetExt::color(&*self.obj());
-                colour.set_alpha(if i == front { 0.85 } else { 0.28 });
-                snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(dot, size / 2.0));
-                snapshot.append_color(&colour, &dot);
-                snapshot.pop();
-            }
-        }
-    }
+    impl BoxImpl for Shelf {}
 }
 
 glib::wrapper! {
-    pub struct Slideshow(ObjectSubclass<imp::Slideshow>)
-        @extends gtk::Widget,
-        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+    pub struct Shelf(ObjectSubclass<imp::Shelf>)
+        @extends gtk::Box, gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget, gtk::Orientable;
 }
 
-impl Slideshow {
-    pub fn new() -> Slideshow {
-        let show: Slideshow = glib::Object::new();
-        show.add_css_class("landing-played");
-        show.update_property(&[gtk::accessible::Property::Label("Games you played")]);
+impl Shelf {
+    pub fn new() -> Shelf {
+        let shelf: Shelf = glib::Object::builder().property("orientation", gtk::Orientation::Vertical).build();
+        shelf.add_css_class("landing-shelf");
+        shelf.update_property(&[gtk::accessible::Property::Label("Games you played")]);
+        let title = gtk::Label::builder()
+            .label("Jump back in")
+            .xalign(0.0)
+            .css_classes(["landing-shelf-title", "dim-label"])
+            .build();
+        let row = &shelf.imp().row;
+        row.add_css_class("landing-cards");
+        let cards = gtk::ScrolledWindow::builder()
+            .child(row)
+            .vscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .build();
+        shelf.append(&title);
+        shelf.append(&cards);
 
-        let weak = show.downgrade();
-        let target = adw::CallbackAnimationTarget::new(move |at| {
-            if let Some(show) = weak.upgrade() {
-                show.imp().at.set(at);
-                show.arrange();
-            }
-        });
-        let motion = adw::TimedAnimation::new(&show, 0.0, 0.0, MOTION_MS, target);
-        motion.set_easing(adw::Easing::EaseOutCubic);
-        let _ = show.imp().motion.set(motion);
-
-        let keys = gtk::EventControllerKey::new();
-        let weak = show.downgrade();
-        keys.connect_key_pressed(move |_, key, _, _| {
-            let Some(show) = weak.upgrade() else { return glib::Propagation::Proceed };
-            let rtl = show.direction() == gtk::TextDirection::Rtl;
-            match key {
-                gdk::Key::Right | gdk::Key::KP_Right => show.step(if rtl { -1.0 } else { 1.0 }),
-                gdk::Key::Left | gdk::Key::KP_Left => show.step(if rtl { 1.0 } else { -1.0 }),
-                _ => return glib::Propagation::Proceed,
-            }
-            show.imp().moved.set(Some(Instant::now()));
+        // GTK moves these only with Shift held, which nobody would guess.
+        let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+        let (at, weak) = (cards.hadjustment(), shelf.downgrade());
+        wheel.connect_scroll(move |wheel, _, by| {
+            let Some(shelf) = weak.upgrade().filter(|_| at.upper() > at.page_size()) else {
+                return glib::Propagation::Proceed;
+            };
+            let one = if wheel.unit() == gdk::ScrollUnit::Wheel { f64::from(WIDE.0 + 2 * PADDING) } else { 1.0 };
+            let way = if shelf.direction() == gtk::TextDirection::Rtl { -one } else { one };
+            at.set_value(at.value() + way * by);
             glib::Propagation::Stop
         });
-        show.add_controller(keys);
+        row.add_controller(wheel);
 
-        // For the cards at the sides, before their buttons see it. A button
-        // that is turned away loses the click. INFERRED: GTK finds it there,
-        // but the coordinates it then gives the button are outside it.
-        let click = gtk::GestureClick::builder().propagation_phase(gtk::PropagationPhase::Capture).build();
-        let weak = show.downgrade();
-        click.connect_pressed(move |click, _, x, y| {
-            let side = weak.upgrade().and_then(|show| show.side_card(x, y));
-            click.set_state(if side.is_some() {
-                gtk::EventSequenceState::Claimed
-            } else {
-                gtk::EventSequenceState::Denied
-            });
-        });
-        let weak = show.downgrade();
-        click.connect_released(move |_, _, x, y| {
-            let Some(show) = weak.upgrade() else { return };
-            if let Some(by) = show.side_card(x, y) {
-                show.imp().moved.set(Some(Instant::now()));
-                show.step(by);
+        let (frame, art) = frame(SQUARE, SQUARE);
+        frame.add_css_class("landing-last-art");
+        frame.set_margin_top(PADDING);
+        frame.set_margin_bottom(PADDING);
+        let go = glyph(Glyph::Play);
+        go.add_css_class("landing-last-go");
+        let row =
+            adw::ActionRow::builder().activatable(true).use_markup(false).title_lines(1).subtitle_lines(1).build();
+        row.add_prefix(&frame);
+        row.add_suffix(&go);
+        let weak = shelf.downgrade();
+        row.connect_activated(move |_| {
+            if let Some(shelf) = weak.upgrade() {
+                shelf.join(0);
             }
         });
-        show.add_controller(click);
+        let list = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .css_classes(["boxed-list", "landing-last"])
+            .build();
+        list.update_property(&[gtk::accessible::Property::Label("Last game you played")]);
+        list.append(&row);
+        let _ = shelf.imp().last.set(Last { list, row, art });
 
-        let hover = gtk::EventControllerMotion::new();
-        show.add_controller(hover.clone());
-        let weak = show.downgrade();
-        glib::timeout_add_local(STAY, move || {
-            let Some(show) = weak.upgrade() else { return glib::ControlFlow::Break };
-            let window = show.root().and_downcast::<gtk::Window>().filter(|_| show.is_mapped());
-            let Some(window) = window.filter(|window| !window.is_suspended()) else {
-                return glib::ControlFlow::Continue;
-            };
-            if window.is_active() {
-                show.refresh();
-            } else if crate::live::any_running() {
-                // Next to a game or behind it, where every frame counts.
-                return glib::ControlFlow::Continue;
-            }
-            // Never under somebody's pointer or focus, where the card about to
-            // be pressed would become another game.
-            let busy = hover.contains_pointer() || show.has_focus_inside() || show.imp().away.get();
-            let rests = show.imp().moved.get().is_some_and(|at| at.elapsed() < REST);
-            if !busy && !rests && show.settings().is_gtk_enable_animations() {
-                show.step(1.0);
+        let weak = shelf.downgrade();
+        glib::timeout_add_local(LOOK, move || {
+            let Some(shelf) = weak.upgrade() else { return glib::ControlFlow::Break };
+            let window = shelf.root().and_downcast::<gtk::Window>();
+            if window.is_some_and(|window| window.is_active() && !window.is_suspended()) {
+                shelf.refresh();
             }
             glib::ControlFlow::Continue
         });
-        show
+        shelf
+    }
+
+    fn last(&self) -> &Last {
+        self.imp().last.get().expect("set before new() returns")
+    }
+
+    /// The row with the last game, for a window without room for the shelf.
+    pub fn row(&self) -> &gtk::ListBox {
+        &self.last().list
     }
 
     pub fn is_empty(&self) -> bool {
         self.imp().cards.borrow().is_empty()
     }
 
-    fn has_focus_inside(&self) -> bool {
-        self.root().and_then(|root| root.focus()).is_some_and(|widget| widget.is_ancestor(self))
+    /// Focus the last game played, on the shelf.
+    pub fn focus_first(&self) -> bool {
+        // Not with the cards borrowed: whoever is told of the focus may want them.
+        let first = self.imp().cards.borrow().first().map(|card| card.button.clone());
+        first.is_some_and(|first| first.grab_focus())
     }
 
-    fn front(&self) -> usize {
-        let n = self.imp().cards.borrow().len().max(1);
-        self.imp().going_to.get().rem_euclid(n as f64) as usize
-    }
-
-    /// How far the card at a point is from the front, if it is not the front one.
-    fn side_card(&self, x: f64, y: f64) -> Option<f64> {
-        let at = self.pick(x, y, gtk::PickFlags::DEFAULT)?;
-        let cards = self.imp().cards.borrow();
-        let i = cards.iter().position(|card| at == card.button || at.is_ancestor(&card.button))?;
-        (i != self.front()).then(|| offset(i, self.imp().going_to.get(), cards.len()))
+    fn join(&self, i: usize) {
+        let place = self.imp().cards.borrow().get(i).map(|card| card.game.place.to_string());
+        if let Some(place) = place {
+            // `win.join` reads it like a pasted place ID.
+            let _ = self.activate_action("win.join", Some(&place.to_variant()));
+        }
     }
 
     /// Show the last few of `games`. `profile_dir` decides whether Roblox may be
-    /// asked for their icons.
+    /// asked for their pictures.
     pub fn show(&self, games: &[Played], profile_dir: &Path) {
         let imp = self.imp();
         let games = &games[..games.len().min(MOST)];
         // A client saves every minute. Only the numbers change then, and the card
-        // under somebody's pointer must not become another game for that.
+        // under somebody's pointer must not become another one for that.
         let same = *imp.profile_dir.borrow() == *profile_dir
             && imp.cards.borrow().iter().map(|card| identity(&card.game)).eq(games.iter().map(identity));
         if same {
@@ -365,25 +262,25 @@ impl Slideshow {
             }
             return self.show_now();
         }
-        let focused = self.has_focus_inside();
-        if let Some(motion) = imp.motion.get() {
-            motion.pause();
-        }
+        let focused = has_focus_inside(self);
         for card in imp.cards.take() {
-            card.button.unparent();
+            imp.row.remove(&card.button);
         }
         let cards: Vec<Card> = games.iter().enumerate().map(|(i, game)| self.card(i, game)).collect();
         for card in &cards {
-            card.button.set_parent(self);
+            imp.row.append(&card.button);
         }
+        let first = cards.first().map(|card| card.button.clone());
         imp.cards.replace(cards);
-        imp.at.set(0.0);
-        imp.going_to.set(0.0);
-        self.arrange();
-        self.face(focused);
-        self.queue_resize();
+        if focused {
+            self.focus_first();
+        }
+        // The one just played is the first now, wherever they were scrolled to.
+        if let (Some(first), Some(view)) = (first, imp.row.parent().and_downcast::<gtk::Viewport>()) {
+            view.scroll_to(&first, None);
+        }
         imp.profile_dir.replace(profile_dir.to_owned());
-        self.show_icons();
+        self.show_pictures();
         self.show_now();
         self.refresh();
     }
@@ -402,47 +299,49 @@ impl Slideshow {
             return;
         }
         self.imp().asked.replace(Some((Instant::now(), universes.clone())));
-        self.fetch_icons(universes.clone());
+        self.fetch_pictures(universes.clone());
         let (weak, dir) = (self.downgrade(), self.imp().profile_dir.borrow().clone());
         glib::spawn_future_local(async move {
             let answer = gio::spawn_blocking(move || game_search::details_for(&universes, &dir)).await;
-            let Some(show) = weak.upgrade() else { return };
+            let Some(shelf) = weak.upgrade() else { return };
             match answer.ok().flatten() {
-                Some(details) => show.imp().now.borrow_mut().extend(details),
+                Some(details) => shelf.imp().now.borrow_mut().extend(details),
                 // An old number of players is wrong, an old name is not.
-                None => show.imp().now.borrow_mut().values_mut().for_each(|details| details.playing = None),
+                None => shelf.imp().now.borrow_mut().values_mut().for_each(|details| details.playing = None),
             }
-            show.show_now();
+            shelf.show_now();
         });
     }
 
-    /// The icons that are not here yet, from the last start and then from Roblox.
-    fn fetch_icons(&self, universes: Vec<u64>) {
-        if universes.iter().all(|universe| self.imp().icons.borrow().contains_key(universe)) {
+    /// The pictures that are not here yet, from the last start and then from Roblox.
+    fn fetch_pictures(&self, universes: Vec<u64>) {
+        if universes.iter().all(|universe| self.imp().pictures.borrow().contains_key(universe)) {
             return;
         }
         let (weak, profile_dir) = (self.downgrade(), self.imp().profile_dir.borrow().clone());
         let dir = play_history::icons_dir(&profile_dir);
-        let size = if self.scale_factor() > 1 { 512 } else { 256 };
+        // Less than twice as wide as it is shown, or it would look rough.
+        let size = if self.scale_factor() > 1 { (768, 432) } else { (480, 270) };
         glib::spawn_future_local(async move {
             let from = dir.clone();
-            let kept = gio::spawn_blocking(move || game_search::kept_icons(&universes, size, &from)).await;
+            let kept = gio::spawn_blocking(move || game_search::kept_pictures(&universes, size, &from)).await;
             let Ok((kept, ask)) = kept else { return };
-            let Some(show) = weak.upgrade() else { return };
-            show.imp().icons.borrow_mut().extend(kept);
-            show.show_icons();
-            drop(show);
-            let found = gio::spawn_blocking(move || game_search::icons_for(&ask, size, &profile_dir)).await;
-            let (Ok(found), Some(show)) = (found, weak.upgrade()) else { return };
+            let Some(shelf) = weak.upgrade() else { return };
+            shelf.imp().pictures.borrow_mut().extend(kept);
+            shelf.show_pictures();
+            drop(shelf);
+            let found = gio::spawn_blocking(move || game_search::pictures_for(&ask, size, &profile_dir)).await;
+            let (Ok(found), Some(shelf)) = (found, weak.upgrade()) else { return };
             // Not for a game that was cleared from the history meanwhile.
-            let (shown, same) = (show.universes(), play_history::icons_dir(&show.imp().profile_dir.borrow()) == dir);
-            for (universe, (icon, png)) in found {
+            let shown = shelf.universes();
+            let same = play_history::icons_dir(&shelf.imp().profile_dir.borrow()) == dir;
+            for (universe, (picture, file)) in found {
                 if same && shown.contains(&universe) {
-                    game_search::keep_icon(universe, size, &png, &dir);
+                    game_search::keep_picture(universe, size, &file, &dir);
                 }
-                show.imp().icons.borrow_mut().insert(universe, icon);
+                shelf.imp().pictures.borrow_mut().insert(universe, picture);
             }
-            show.show_icons();
+            shelf.show_pictures();
         });
     }
 
@@ -456,21 +355,20 @@ impl Slideshow {
         }
     }
 
-    /// The game's icon, if it is on a card.
-    pub fn icon(&self, universe: u64) -> Option<gdk::Texture> {
-        self.imp().icons.borrow().get(&universe).cloned()
+    /// The game's picture, if it is on a card.
+    pub fn picture(&self, universe: u64) -> Option<gdk::Texture> {
+        self.imp().pictures.borrow().get(&universe).cloned()
     }
 
-    /// Everything on the cards that Roblox or the calendar can change.
+    /// Everything about the games that Roblox or the calendar can change.
     fn show_now(&self) {
         let (cards, now) = (self.imp().cards.borrow(), self.imp().now.borrow());
         for (i, card) in cards.iter().enumerate() {
             let details = now.get(&card.game.universe);
             let (title, days) = (self.name(&card.game), days_since(card.game.last_played));
+            let stats = in_short(&card.game, days);
             card.name.set_label(&title);
-            for (label, line) in card.stats.iter().zip(in_short(&card.game, days)) {
-                label.set_label(&line);
-            }
+            card.stats.set_label(&stats);
             let playing = details.and_then(|details| details.playing).map(playing);
             card.playing.set_label(playing.as_deref().unwrap_or_default());
             card.playing.set_visible(playing.is_some());
@@ -480,44 +378,45 @@ impl Slideshow {
             let mut known = known(&card.game, days);
             known.extend(playing.map(|playing| format!("{playing} now")));
             known.extend(updated.map(|on| format!("Updated {on}, after you last played")));
-            let tooltip: Vec<&str> = std::iter::once(&title).chain(&known).map(String::as_str).collect();
-            card.button.set_tooltip_text(Some(&tooltip.join("\n")));
+            let made_by = Some(card.game.creator.as_str()).filter(|creator| !creator.is_empty());
+            let tooltip: Vec<&str> =
+                [title.as_str()].into_iter().chain(made_by).chain(known.iter().map(String::as_str)).collect();
+            let tooltip = tooltip.join("\n");
+            card.button.set_tooltip_text(Some(&tooltip));
             card.button.update_property(&[
                 gtk::accessible::Property::Label(&format!("Join {title}, {} of {}", i + 1, cards.len())),
                 gtk::accessible::Property::Description(&known.join(", ")),
             ]);
+            if i == 0 {
+                let row = &self.last().row;
+                row.set_title(&title);
+                row.set_subtitle(&dotted(made_by.into_iter().chain([stats.as_str()])));
+                row.set_tooltip_text(Some(&tooltip));
+            }
         }
     }
 
-    fn show_icons(&self) {
-        let icons = self.imp().icons.borrow();
-        for card in self.imp().cards.borrow().iter() {
-            if let Some(icon) = icons.get(&card.game.universe) {
-                card.art.set_paintable(Some(icon));
+    fn show_pictures(&self) {
+        let pictures = self.imp().pictures.borrow();
+        for (i, card) in self.imp().cards.borrow().iter().enumerate() {
+            let picture = pictures.get(&card.game.universe);
+            card.art.set_paintable(picture);
+            if i == 0 {
+                self.last().art.set_paintable(picture);
             }
         }
     }
 
     fn card(&self, i: usize, game: &Played) -> Card {
-        let label = |text: &str, class: &str| {
+        let label = |class: &str| {
             // Asks for no width of its own, so the picture alone sets the card's.
             gtk::Label::builder()
-                .label(text)
+                .xalign(0.0)
                 .max_width_chars(1)
                 .ellipsize(pango::EllipsizeMode::End)
                 .css_classes([class])
                 .build()
         };
-        let column = |spacing| gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(spacing).build();
-        let art = gtk::Image::builder()
-            .pixel_size(ART)
-            .width_request(ART)
-            .height_request(ART)
-            .halign(gtk::Align::Center)
-            .overflow(gtk::Overflow::Hidden)
-            .accessible_role(gtk::AccessibleRole::Presentation)
-            .css_classes(["landing-card-art"])
-            .build();
         let badge = |text: &str, valign| {
             gtk::Label::builder()
                 .label(text)
@@ -528,112 +427,38 @@ impl Slideshow {
                 .build()
         };
         let (playing, updated) = (badge("", gtk::Align::End), badge("Updated", gtk::Align::Start));
-        let picture = gtk::Overlay::builder().child(&art).halign(gtk::Align::Center).build();
-        picture.add_overlay(&playing);
-        picture.add_overlay(&updated);
-        let name = label("", "landing-card-name");
-        let lines = column(0);
-        lines.append(&name);
-        if !game.creator.is_empty() {
-            let creator = label(&game.creator, "landing-card-creator");
-            lines.append(&creator);
-        }
-        let stats = [label("", "landing-card-stat"), label("", "landing-card-stat")];
-        let below = column(1);
-        stats.iter().for_each(|line| below.append(line));
-        let content = column(7);
-        content.add_css_class("landing-card-content");
-        content.append(&picture);
-        content.append(&lines);
-        content.append(&below);
-        let button = gtk::Button::builder()
-            .child(&content)
-            .overflow(gtk::Overflow::Hidden)
-            .css_classes(["landing-card"])
-            .build();
-        // A click would leave the focus here, and the cards stop for that.
-        button.set_focus_on_click(false);
-        button.update_property(&[gtk::accessible::Property::KeyShortcuts("Left Right")]);
-        let (weak, place) = (self.downgrade(), game.place.to_string());
+        let (frame, art) = frame(WIDE.0, WIDE.1);
+        frame.add_css_class("landing-card-art");
+        frame.add_overlay(&playing);
+        frame.add_overlay(&updated);
+        let (name, stats) = (label("landing-card-name"), label("dim-label"));
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        content.append(&frame);
+        content.append(&name);
+        content.append(&stats);
+        let button = gtk::Button::builder().child(&content).css_classes(["flat", "landing-card"]).build();
+        let weak = self.downgrade();
         button.connect_clicked(move |_| {
-            let Some(show) = weak.upgrade() else { return };
-            show.imp().moved.set(Some(Instant::now()));
-            if i == show.front() {
-                // `win.join` reads it like a pasted place ID.
-                let _ = show.activate_action("win.join", Some(&place.to_variant()));
+            if let Some(shelf) = weak.upgrade() {
+                shelf.join(i);
             }
         });
         Card { button, art, name, stats, playing, updated, game: game.clone() }
     }
 
-    fn step(&self, by: f64) {
-        let imp = self.imp();
-        let n = imp.cards.borrow().len();
-        if n < 2 {
-            return;
-        }
-        let to = imp.going_to.get() + by;
-        imp.going_to.set(if n < 3 { to.rem_euclid(n as f64) } else { to });
-        self.face(self.has_focus_inside());
-        if let Some(motion) = imp.motion.get() {
-            motion.pause();
-            motion.set_value_from(imp.at.get());
-            motion.set_value_to(imp.going_to.get());
-            motion.play();
-        }
-    }
-
-    /// Only the front card can be focused or read aloud. The arrow keys bring the
-    /// others there.
-    fn face(&self, focus: bool) {
-        let (front, away) = (self.front(), self.imp().away.get());
-        let cards = self.imp().cards.borrow();
-        let Some(card) = cards.get(front) else { return };
-        // Before the old one stops being focusable, or GTK moves the focus on.
-        card.button.set_focusable(!away);
-        if focus {
-            card.button.grab_focus();
-        }
-        for (i, card) in cards.iter().enumerate() {
-            card.button.set_focusable(i == front && !away);
-            card.button.update_state(&[gtk::accessible::State::Hidden(i != front || away)]);
-        }
-        drop(cards);
-        self.queue_draw();
-    }
-
-    /// Fade the cards by where they are and put the nearest on top, for drawing
-    /// and for clicks: both go by the order of the children.
-    fn arrange(&self) {
-        let imp = self.imp();
-        let cards = imp.cards.borrow();
-        let mut order: Vec<(f64, &gtk::Button)> = cards
-            .iter()
-            .enumerate()
-            .map(|(i, card)| (offset(i, imp.at.get(), cards.len()).abs(), &card.button))
-            .collect();
-        for (away, button) in &order {
-            let Slot { opacity, content, .. } = slot(*away, 0.0);
-            button.set_child_visible(opacity > 0.0);
-            button.set_opacity(opacity);
-            if let Some(child) = button.child() {
-                child.set_opacity(content);
-            }
-        }
-        order.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let nearest = order.last().map(|(_, button)| (*button).clone());
-        if let Some(nearest) = nearest.filter(|button| self.last_child().as_ref() != Some(button.upcast_ref())) {
-            nearest.insert_before(self, gtk::Widget::NONE);
-        }
-        self.queue_allocate();
-    }
-
-    /// The bar is open over it, so it must not be clicked, focused or read.
+    /// The bar is open over them, so they must not be clicked, focused or read.
     pub fn put_away(&self, away: bool) {
-        self.imp().away.set(away);
-        self.set_can_target(!away);
-        self.face(false);
+        for widget in [self.upcast_ref::<gtk::Widget>(), self.row().upcast_ref()] {
+            widget.set_can_target(!away);
+            widget.set_can_focus(!away);
+            widget.update_state(&[gtk::accessible::State::Hidden(away)]);
+        }
     }
+}
+
+pub fn has_focus_inside(widget: &impl IsA<gtk::Widget>) -> bool {
+    let focus = widget.root().and_then(|root| root.focus());
+    focus.is_some_and(|focus| focus.is_ancestor(widget))
 }
 
 pub fn playing(players: u64) -> String {
@@ -669,15 +494,15 @@ fn ago(days: i32) -> String {
     }
 }
 
-/// Two lines for the card. [`known`] is all of it, for the tooltip and a screen
+fn dotted<'a>(parts: impl Iterator<Item = &'a str>) -> String {
+    parts.filter(|part| !part.is_empty()).collect::<Vec<_>>().join("  ·  ")
+}
+
+/// The line under a game. [`known`] is all of it, for the tooltip and a screen
 /// reader.
-fn in_short(game: &Played, days: Option<i32>) -> [String; 2] {
-    let join = |parts: Vec<Option<String>>| parts.into_iter().flatten().collect::<Vec<_>>().join("  ·  ");
-    let played = (game.seconds > 0).then(|| play_history::time_played(game.seconds));
-    [
-        join(vec![played, days.map(ago)]),
-        join(vec![game.ping_ms.map(|ms| format!("{ms} ms")), game.fps.map(|fps| format!("{fps} FPS"))]),
-    ]
+fn in_short(game: &Played, days: Option<i32>) -> String {
+    let played = if game.seconds > 0 { play_history::time_played(game.seconds) } else { String::new() };
+    dotted([played, days.map(ago).unwrap_or_default()].iter().map(String::as_str))
 }
 
 /// The time played in every session together, then where the last one was and how
@@ -700,56 +525,65 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_card_is_gone_before_it_changes_sides() {
-        for n in 1..=MOST {
-            for step in 0..n * 100 {
-                let at = step as f64 / 100.0;
-                for i in 0..n {
-                    let (now, next) = (offset(i, at, n), offset(i, at + 0.01, n));
-                    if (now - next).abs() > 0.5 {
-                        // One step past the middle, so not quite nothing.
-                        let seen = slot(now, 9.0).opacity.max(slot(next, 9.0).opacity);
-                        assert!(seen < 0.03, "{i} of {n} at {at}: {seen}");
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn the_front_card_is_flat_and_its_neighbours_mirror_each_other() {
-        assert_eq!(slot(0.0, 150.0), Slot { x: 0.0, depth: 0.0, degrees: 0.0, opacity: 1.0, content: 1.0 });
-        let (left, right) = (slot(-1.0, 150.0), slot(1.0, 150.0));
-        assert_eq!((left.x, left.degrees), (-right.x, -right.degrees));
-        assert_eq!((left.depth, left.opacity), (right.depth, right.opacity));
-    }
-
-    #[test]
-    fn going_round_takes_the_short_way() {
-        assert_eq!(offset(4, 0.0, 5), -1.0);
-        assert_eq!(offset(0, 14.0, 5), 1.0);
-        assert_eq!([offset(1, 0.0, 2), offset(0, 1.0, 2)], [1.0, -1.0]);
-    }
-
-    #[test]
     #[ignore = "requires a GTK display; run alone with isolated XDG directories"]
-    fn a_save_changes_the_cards_and_does_not_move_them() {
+    fn a_save_changes_the_cards_and_does_not_replace_them() {
         use cordial_shell::network::{save, Mode, NetworkConfig};
         adw::init().unwrap();
         // Two profiles whose check fails, so nothing is asked for.
         let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
         let refuses = NetworkConfig { mode: Mode::VpnRequired, check: vec!["false".into()] };
         dirs.iter().for_each(|dir| save(dir.path(), &refuses).unwrap());
-        let games =
-            |seconds| [1, 2, 3].map(|universe| Played { universe, place: universe, seconds, ..Default::default() });
-        let show = Slideshow::new();
-        show.show(&games(3600), dirs[0].path());
-        show.step(1.0);
-        show.show(&games(7200), dirs[0].path());
-        assert_eq!((show.front(), show.imp().cards.borrow()[1].stats[0].text().as_str()), (1, "2 h"));
-        // Another profile starts at its own last game.
-        show.show(&games(7200), dirs[1].path());
-        assert_eq!(show.front(), 0);
+        let games = |seconds| {
+            [3, 1, 2].map(|universe| Played {
+                universe,
+                place: universe,
+                seconds,
+                creator: "Somebody".into(),
+                ..Default::default()
+            })
+        };
+        let shelf = Shelf::new();
+        let button = || shelf.imp().cards.borrow()[1].button.clone();
+        let row = || (shelf.last().row.title().to_string(), shelf.last().row.subtitle().unwrap().to_string());
+        shelf.show(&games(3600), dirs[0].path());
+        let before = button();
+        assert_eq!(row(), ("Place 3".into(), "Somebody  ·  1 h".into()));
+        shelf.show(&games(7200), dirs[0].path());
+        assert_eq!((button(), shelf.imp().cards.borrow()[1].stats.text().as_str()), (before.clone(), "2 h"));
+        assert_eq!(row().1, "Somebody  ·  2 h");
+        // Another profile has its own, also when it played the same games.
+        shelf.show(&games(7200), dirs[1].path());
+        assert_ne!(button(), before);
+        shelf.show(&[], dirs[1].path());
+        assert!(shelf.is_empty() && shelf.imp().row.first_child().is_none());
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run alone with isolated XDG directories"]
+    fn tab_goes_from_the_last_game_to_the_oldest_in_either_direction() {
+        use cordial_shell::network::{save, Mode, NetworkConfig};
+        adw::init().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        save(dir.path(), &NetworkConfig { mode: Mode::VpnRequired, check: vec!["false".into()] }).unwrap();
+        for direction in [gtk::TextDirection::Ltr, gtk::TextDirection::Rtl] {
+            gtk::Widget::set_default_direction(direction);
+            let shelf = Shelf::new();
+            shelf.show(&[1, 2, 3].map(|universe| Played { universe, ..Default::default() }), dir.path());
+            let window = gtk::Window::builder().child(&shelf).build();
+            window.present();
+            while !shelf.is_mapped() || shelf.width() == 0 {
+                glib::MainContext::default().iteration(true);
+            }
+            let at = || shelf.imp().cards.borrow().iter().position(|card| card.button.is_focus());
+            gtk::prelude::GtkWindowExt::set_focus(&window, gtk::Widget::NONE);
+            let mut order = Vec::new();
+            for step in [[gtk::DirectionType::TabForward; 4], [gtk::DirectionType::TabBackward; 4]].concat() {
+                order.push(shelf.child_focus(step).then(at).flatten());
+            }
+            let expected = [Some(0), Some(1), Some(2), None, Some(1), Some(0), None, None];
+            assert_eq!(order, expected, "{direction:?}");
+            window.destroy();
+        }
     }
 
     #[test]
@@ -757,8 +591,8 @@ mod tests {
         let game = Played { seconds: 9000, ping_ms: Some(16), fps: Some(60), low_fps: Some(55), ..Default::default() };
         assert_eq!(known(&game, Some(1)), ["Played 2 h 30 min  ·  yesterday", "about 16 ms", "60 FPS  ·  1% lows 55"]);
         assert!(known(&Played::default(), None).is_empty());
-        assert_eq!(in_short(&game, Some(1)), ["2 h 30 min  ·  yesterday", "16 ms  ·  60 FPS"]);
-        assert_eq!(in_short(&Played::default(), None), ["", ""]);
+        assert_eq!(in_short(&game, Some(1)), "2 h 30 min  ·  yesterday");
+        assert_eq!([in_short(&game, None), in_short(&Played::default(), None)], ["2 h 30 min", ""]);
     }
 
     #[test]

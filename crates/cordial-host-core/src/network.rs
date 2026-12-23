@@ -149,22 +149,40 @@ pub fn ensure_launchable(profile_dir: &Path) -> Result<(), Refusal> {
     let config = load(profile_dir);
     match config.mode {
         Mode::Default => Ok(()),
-        Mode::VpnRequired => run_check(&config.check),
+        Mode::VpnRequired => run_check(&config.check, LAUNCH_CHECK_LIMIT),
     }
 }
+
+/// Far longer than asking a VPN for its status takes. The launcher waits for
+/// this on its main thread, so a check that hung froze the window for good.
+const LAUNCH_CHECK_LIMIT: Duration = Duration::from_secs(30);
 
 /// Run the configured check and turn its exit status into a verdict.
 ///
 /// Split out so the three outcomes are testable with `true`, `false` and a
 /// path that does not exist, without a VPN or a network.
-fn run_check(argv: &[String]) -> Result<(), Refusal> {
+fn run_check(argv: &[String], limit: Duration) -> Result<(), Refusal> {
     let Some((program, args)) = argv.split_first() else {
         return Err(Refusal::NoCheck);
     };
     let shown = argv.join(" ");
-    let output = match std::process::Command::new(program).args(args).output() {
-        Ok(o) => o,
-        Err(e) => return Err(Refusal::CheckUnavailable { command: shown, why: e.to_string() }),
+    let unavailable = |why: String| Refusal::CheckUnavailable { command: shown.clone(), why };
+    // Its own group, so that giving up also stops whatever a script started and
+    // left holding the pipes.
+    let mut command = Command::new(program);
+    command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
+    let child = command.spawn().map_err(|e| unavailable(e.to_string()))?;
+    let group = -(child.id() as libc::pid_t);
+    let (done, answer) = std::sync::mpsc::channel();
+    std::thread::spawn(move || done.send(child.wait_with_output()));
+    let output = match answer.recv_timeout(limit) {
+        Ok(output) => output.map_err(|e| unavailable(e.to_string()))?,
+        Err(_) => {
+            // SAFETY: only a signal is sent. No answer means the child or
+            // something in its group still holds the number.
+            unsafe { libc::kill(group, libc::SIGKILL) };
+            return Err(unavailable(format!("it gave no answer within {} seconds", limit.as_secs())));
+        }
     };
     if output.status.success() {
         return Ok(());
@@ -194,7 +212,7 @@ fn run_check(argv: &[String]) -> Result<(), Refusal> {
 /// Whether the check passes within `limit`, for a caller that has somebody waiting.
 /// One that takes longer has not passed, and is killed with whatever it started.
 ///
-/// A launch has no such limit: it goes through [`ensure_launchable`].
+/// A launch is given longer, and the check's own words: see [`ensure_launchable`].
 pub fn passes_within(profile_dir: &Path, limit: Duration) -> bool {
     let config = load(profile_dir);
     if config.mode == Mode::Default {
@@ -229,6 +247,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();
         p
+    }
+
+    #[test]
+    fn a_launch_check_that_hangs_is_given_up_on() {
+        let started = Instant::now();
+        let argv = ["sleep", "5"].map(String::from);
+        let err = run_check(&argv, Duration::from_millis(200)).expect_err("no answer is not a pass");
+        assert!(matches!(err, Refusal::CheckUnavailable { .. }), "{err}");
+        assert!(started.elapsed() < Duration::from_secs(3), "waited {:?}", started.elapsed());
     }
 
     #[test]
