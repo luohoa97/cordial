@@ -598,6 +598,9 @@ pub struct ShellConfig {
     /// field's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub marketplace_public_key: Option<String>,
+    /// Whether the launcher's logo is a solid one with the player's character on
+    /// it (ADR-084). No `#[serde(default)]` here, for the reason at `gamepad`.
+    pub logo_3d: bool,
     /// Whether `multi_instance_warning` has already been shown and accepted.
     ///
     /// Per-user rather than per-profile, deliberately: the warning is about
@@ -650,6 +653,7 @@ impl Default for ShellConfig {
             game_runtime: None,
             rosemary_build: None,
             marketplace_public_key: None,
+            logo_3d: true,
             multi_instance_warning_seen: false,
         }
     }
@@ -827,6 +831,7 @@ pub(crate) fn every_setting_changed() -> ShellConfig {
         game_runtime: Some("rosemary".into()),
         rosemary_build: Some("version-0123".into()),
         marketplace_public_key: Some("key".into()),
+        logo_3d: false,
         multi_instance_warning_seen: true,
     }
 }

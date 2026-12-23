@@ -1,6 +1,6 @@
 # Join a game from the launcher
 
-<!-- description: Search for a game in the launcher, paste a link or a place ID, or go back to a game you played. -->
+<!-- description: Search for a game in the launcher, paste a link or a place ID, or go back to a game you played. The 3D logo with your character is here too. -->
 <!-- icon: link -->
 
 Press **Join** in the launcher, or just start typing or paste (Ctrl+V) with the launcher in front. Type a game's name and pick a result with the arrow keys or the mouse, or put in a link you were sent. Press Enter, and Cordial starts the selected profile on that place. It goes through the same launch as **Play**, so it works the same for Cordial (android) and Cordial (rosemary). Esc clears the bar, then closes it; a click outside the bar and the results closes it at once; Enter in an empty bar is Play.
@@ -38,6 +38,18 @@ Search results also show how long you have played a game.
 - Cordial (rosemary) does not record games yet, and there is no FPS with OpenGL ES.
 
 Why: [ADR-083](adr/ADR-083-the-server-is-placed-from-a-shipped-table.md).
+
+## Your character on the logo
+
+When the profile is signed in, the launcher shows its logo in 3D and your Roblox character comes in and sits down on it. To turn it off, go to Settings → General → Theme → **3D logo**.
+
+- Roblox only gives the character's 3D model to somebody signed in. So the launcher sends your saved login to one address, `thumbnails.roblox.com`, when it has no copy of your character yet or you changed it, at most once every ten minutes (up to four tries while Roblox prepares the model). The copy is kept in `~/.cache/cordial/character` and is deleted with the profile.
+- When it starts, the launcher also asks Roblox for the public picture of your character, without your account, to see whether it changed. A new look shows up the next time you start the launcher, another account as soon as you close the game you signed in with.
+- A profile that requires a VPN asks for nothing while its check does not pass, and the logo stays flat.
+- The character stands still while a game runs and while the bar is open.
+- The logo stays flat without a graphics card that can draw it quickly, in a small window, in power saver mode, when your desktop's animations are off, in right-to-left languages and on [Frostbite](launch-wrapper.md#frostbite) days. A graphics card that was too slow is tried again after a Cordial update.
+
+Why: [ADR-084](adr/ADR-084-the-logo-is-drawn-in-3d-with-the-players-character.md).
 
 ## Links and place IDs
 

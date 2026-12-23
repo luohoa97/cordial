@@ -180,7 +180,8 @@
           "adr/ADR-080-the-engine-asks-for-the-pointer-lock-and-the-compositor-grants-it",
           "adr/ADR-081-the-launcher-is-play-and-join",
           "adr/ADR-082-the-launcher-searches-games",
-          "adr/ADR-083-the-server-is-placed-from-a-shipped-table"
+          "adr/ADR-083-the-server-is-placed-from-a-shipped-table",
+          "adr/ADR-084-the-logo-is-drawn-in-3d-with-the-players-character"
         ]
       }
     ]

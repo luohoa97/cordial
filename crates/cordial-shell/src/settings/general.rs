@@ -64,6 +64,27 @@ pub(super) fn add_appearance_groups(
     });
 
     group.add(&row);
+
+    let logo = adw::SwitchRow::builder()
+        .name("logo_3d")
+        .title("3D logo")
+        .subtitle("The launcher's logo is solid, and your Roblox character sits on it.")
+        .active(config_for_bar.borrow().logo_3d)
+        .build();
+    logo.set_subtitle_lines(2);
+    logo.add_suffix(&detail(
+        "Needs a signed-in profile. The launcher asks Roblox for your character with your saved login and keeps a copy.\n\n\
+         The logo stays flat in a small window, on a slow graphics card, in power saver mode, and when your desktop's \
+         animations are off.",
+    ));
+    {
+        let (config, config_path) = (config_for_bar.clone(), config_path_for_bar.clone());
+        logo.connect_active_notify(move |row| {
+            config.borrow_mut().logo_3d = row.is_active();
+            persist(&config, &config_path);
+        });
+    }
+    group.add(&logo);
     page.add(&group);
 
     // ---- which runtime Play starts (ADR-066) --------------------------------

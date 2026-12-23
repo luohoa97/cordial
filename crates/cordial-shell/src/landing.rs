@@ -14,6 +14,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use cordial_shell::branding::{self, Brand};
+use cordial_shell::character;
 use cordial_shell::play_history::{self, Played};
 use cordial_shell::{profile, version};
 use cordial_update::store;
@@ -23,6 +24,7 @@ use libadwaita::gtk::{cairo, gdk, gio, glib, graphene, gsk, pango};
 use libadwaita::prelude::*;
 use libadwaita::subclass::prelude::*;
 
+use crate::avatar_3d;
 use crate::deep_link::{self, Pasted};
 use crate::game_search::{self, Failed, Game};
 use crate::played::{self, Slideshow};
@@ -407,6 +409,8 @@ pub fn glyph(which: Glyph) -> gtk::DrawingArea {
 
 struct Parts {
     art: adw::Bin,
+    /// The logo again, solid and with the player's character on it.
+    character: character::View,
     text: gtk::Box,
     played: Slideshow,
     title: gtk::Label,
@@ -444,6 +448,8 @@ mod imp {
         pub(super) shown: RefCell<Vec<gtk::Button>>,
         /// The profile whose character was asked for.
         pub(super) rider_of: RefCell<Option<PathBuf>>,
+        pub(super) character_of: RefCell<Option<PathBuf>>,
+        pub(super) power: std::cell::OnceCell<gio::PowerProfileMonitor>,
         /// Who that turned out to be.
         pub(super) user: Cell<Option<u64>>,
         pub(super) config: std::cell::OnceCell<Rc<RefCell<ShellConfig>>>,
@@ -497,7 +503,8 @@ mod imp {
     impl WidgetImpl for Page {
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
             if let Some(at) = self.parts.get().and_then(|p| p.art.compute_bounds(&*self.obj())) {
-                if let Some(logo) = self.logo(f64::from(at.width())) {
+                let solid = self.parts.get().is_some_and(|p| p.character.shows_logo());
+                if let Some(logo) = (!solid).then(|| self.logo(f64::from(at.width()))).flatten() {
                     snapshot.append_texture(&logo, &at);
                 }
                 if let Some(sleigh) = &*self.sleigh.borrow() {
@@ -543,6 +550,13 @@ mod imp {
             put(p.art.upcast_ref(), at.art);
             let closed = if rtl { f64::from(width) - shut.art.2 - shut.art.0 } else { shut.art.0 };
             self.logo_closed.set(closed as f32);
+            // One size whatever the bar does, so that opening it only moves it.
+            let character = character::place([closed, shut.art.1, shut.art.2], width.into(), height.into());
+            p.character.set_child_visible(character.is_some());
+            if let Some(((x, y, w, h), region)) = character {
+                p.character.set_region(region);
+                put(p.character.upcast_ref(), (x + at.art.0 - shut.art.0, y, w, h));
+            }
             let text_w = wants(p.text.upcast_ref()).min(f64::from(width) - 2.0 * at.text.0);
             let text_h = f64::from(p.text.measure(gtk::Orientation::Vertical, text_w as i32).1);
             put(p.text.upcast_ref(), (at.text.0, at.text.1 - text_h, text_w, text_h));
@@ -675,9 +689,16 @@ impl Page {
             .build();
 
         let played = Slideshow::new();
+        let character = character::View::new(crate::live::any_running);
         // In this order, so Play is drawn over the field it slides into.
-        let children: [&gtk::Widget; 5] =
-            [art.upcast_ref(), text.upcast_ref(), played.upcast_ref(), result.upcast_ref(), field.upcast_ref()];
+        let children: [&gtk::Widget; 6] = [
+            art.upcast_ref(),
+            character.upcast_ref(),
+            text.upcast_ref(),
+            played.upcast_ref(),
+            result.upcast_ref(),
+            field.upcast_ref(),
+        ];
         for child in children {
             child.set_parent(&page);
         }
@@ -712,7 +733,8 @@ impl Page {
         let motion = adw::TimedAnimation::new(&page, 0.0, 1.0, MOTION_MS, target);
         motion.set_easing(adw::Easing::EaseOutQuart);
         let _ = page.imp().motion.set(motion);
-        let parts = Parts { art, text, played, title, roblox, field, join, entry, go, go_label, result, rows };
+        let parts =
+            Parts { art, character, text, played, title, roblox, field, join, entry, go, go_label, result, rows };
         let _ = page.imp().parts.set(parts);
 
         let click = gtk::GestureClick::new();
@@ -723,6 +745,23 @@ impl Page {
             }
         });
         page.add_controller(click);
+
+        // Both can change while this is open, and the monitor only learns what
+        // the desktop is set to a moment after it is made.
+        let power = gio::PowerProfileMonitor::get_default();
+        let weak = page.downgrade();
+        power.connect_power_saver_enabled_notify(move |_| {
+            if let Some(page) = weak.upgrade() {
+                page.show_character();
+            }
+        });
+        let _ = page.imp().power.set(power);
+        let weak = page.downgrade();
+        page.settings().connect_gtk_enable_animations_notify(move |_| {
+            if let Some(page) = weak.upgrade() {
+                page.show_character();
+            }
+        });
 
         // The accent and light or dark can both change while this is open.
         page.connect_map(|page| page.colour_title());
@@ -765,17 +804,54 @@ impl Page {
         if branding::current() == Brand::Frostbite {
             self.show_sleigh();
         }
+        self.show_character();
+    }
+
+    /// The solid logo and the player's character, or neither. Everyday only: the
+    /// sleigh is on Frostbite's logo.
+    fn show_character(&self) {
+        let imp = self.imp();
+        let saving = imp.power.get().is_some_and(|power| power.is_power_saver_enabled());
+        let wanted = branding::current() == Brand::Cordial
+            && self.config().borrow().logo_3d
+            && self.settings().is_gtk_enable_animations()
+            && !saving;
+        let dir = wanted.then(|| profile::dir(&self.config().borrow().profile).ok()).flatten();
+        if imp.character_of.replace(dir.clone()) == dir {
+            return;
+        }
+        self.parts().character.clear();
+        let Some(dir) = dir else { return };
+        imp.user.set(None);
+        let weak = self.downgrade();
+        glib::spawn_future_local(async move {
+            let asked = dir.clone();
+            let avatar = gio::spawn_blocking(move || {
+                let user = sleigh::user(&asked)?;
+                Some((user, avatar_3d::load(&asked, user)?))
+            });
+            let Ok(Some((user, avatar))) = avatar.await else { return };
+            // Another profile may have been chosen since, or the switch turned off.
+            if let Some(page) = weak.upgrade().filter(|page| page.imp().character_of.borrow().as_ref() == Some(&dir)) {
+                page.imp().user.set(Some(user));
+                page.parts().character.show_avatar(avatar);
+            }
+        });
     }
 
     /// Show another character if there is one now. Signing in only happens in a
     /// game, so this is called when one has closed.
     pub fn look_again(&self) {
+        if self.imp().rider_of.borrow().is_none() && self.imp().character_of.borrow().is_none() {
+            return;
+        }
         let Ok(dir) = profile::dir(&self.config().borrow().profile) else { return };
         let weak = self.downgrade();
         glib::spawn_future_local(async move {
             let Ok(Some(user)) = gio::spawn_blocking(move || sleigh::user(&dir)).await else { return };
             if let Some(page) = weak.upgrade().filter(|page| page.imp().user.get() != Some(user)) {
                 page.imp().rider_of.take();
+                page.imp().character_of.take();
                 page.describe();
             }
         });
@@ -907,6 +983,7 @@ impl Page {
         p.result.set_can_target(open);
         p.result.set_can_focus(open);
         p.played.put_away(open);
+        p.character.hold(open);
         if open {
             self.add_css_class("open");
         } else {

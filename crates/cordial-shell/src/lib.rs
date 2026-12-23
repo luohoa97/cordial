@@ -29,6 +29,7 @@ pub use cordial_window::{
     webview_policy, window_state, x11_editor,
 };
 
+pub mod character;
 pub mod doctor;
 pub mod freeze_recovery;
 pub mod json_highlight;
