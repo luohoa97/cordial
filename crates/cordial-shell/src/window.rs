@@ -1472,18 +1472,7 @@ fn start_attempt(
             join.peek().is_some(),
         );
         match presentation {
-            ExitPresentation::Crash if crate::cli::playing() => {
-                // Nobody is looking at a window that was never shown. What the
-                // crash page would have quoted goes to stderr instead, and the
-                // exit status says it was not a clean exit.
-                tracing::warn!(target: "launch", "the client {status}");
-                eprintln!("cordial: the game {status}\n{output}");
-                crate::cli::set_status(status.code().map_or(1, |c| c.clamp(1, 255) as u8));
-                window.close();
-                if let Some(app) = window.application() {
-                    app.quit();
-                }
-            }
+            ExitPresentation::Crash if crate::cli::playing() => quit_after_crash(&window, &status, &output),
             ExitPresentation::Crash => {
                 tracing::warn!(target: "launch", "the client {status}; showing the crash page");
                 window.present();
@@ -1519,6 +1508,19 @@ fn start_attempt(
     });
 
     Outcome::Started
+}
+
+/// What a crash does under `--play`, where nobody is looking at a window that
+/// was never shown. What the crash page would have quoted goes to stderr
+/// instead, and the exit status says it was not a clean exit.
+fn quit_after_crash(window: &gtk::Window, status: &std::process::ExitStatus, output: &str) {
+    tracing::warn!(target: "launch", "the client {status}");
+    eprintln!("cordial: the game {status}\n{output}");
+    crate::cli::set_status(status.code().map_or(1, |c| c.clamp(1, 255) as u8));
+    window.close();
+    if let Some(app) = window.application() {
+        app.quit();
+    }
 }
 
 /// From the profile's claim to a running macOS client (ADR-066).
@@ -1624,6 +1626,7 @@ fn start_rosemary(
             window.is_visible(),
             join.peek().is_some(),
         ) {
+            ExitPresentation::Crash if crate::cli::playing() => quit_after_crash(&window, &status, &output),
             ExitPresentation::Crash => {
                 tracing::warn!(target: "launch", "the macOS client {status}; showing the crash page");
                 window.present();

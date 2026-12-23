@@ -191,3 +191,29 @@ fn a_runtime_that_ends_before_it_listens_ends_the_session_promptly() {
     assert!(!summary.linked);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_helper_that_outlives_the_runtime_does_not_hold_the_session_open() {
+    let root = std::env::temp_dir().join(format!("cordial-session-helper-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let profile = root.join("profile");
+    std::fs::create_dir_all(&profile).unwrap();
+    std::env::set_var("XDG_DATA_HOME", root.join("data"));
+    std::env::set_var("CORDIAL_PLUGIN_DIR", root.join("plugins"));
+
+    let started = Instant::now();
+    let summary = run(Config {
+        profile,
+        command: ["sh", "-c", "sleep 20 & echo last words; exit 7"].map(Into::into).to_vec(),
+        expect_id: None,
+        exit_record: None,
+        connect_within: Duration::from_secs(30),
+        outer_dir: None,
+    })
+    .unwrap();
+    assert!(started.elapsed() < Duration::from_secs(10), "the session waited {:?}", started.elapsed());
+    assert_eq!(summary.exit_code, Some(7));
+    let record = std::fs::read_to_string(&summary.exit_record).unwrap();
+    assert!(record.contains("last words"), "{record}");
+    let _ = std::fs::remove_dir_all(&root);
+}

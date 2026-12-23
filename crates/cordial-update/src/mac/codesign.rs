@@ -198,16 +198,10 @@ pub fn signature_parts(slice: &[u8]) -> Result<(Vec<u8>, Vec<u8>), Error> {
 /// the slice against it.
 pub fn check_slice(slice: &[u8]) -> Result<Report, Error> {
     let blob = signature_blob(slice)?;
-    let count = be32(blob, 8)? as usize;
-    let mut dir = None;
-    for i in 0..count {
-        let (slot, at) = (be32(blob, 12 + i * 8)?, be32(blob, 16 + i * 8)? as usize);
-        if slot == CSSLOT_CODEDIRECTORY {
-            dir = Some(at);
-        }
-    }
-    let dir_at = dir.ok_or(Error::NoCodeDirectory)?;
-    let dir = blob.get(dir_at..).ok_or(Error::Truncated("the code directory"))?;
+    // Through `slot`, as [`signature_parts`] does: a blob with two directories
+    // must not have its pages checked against one and its signature against the
+    // other.
+    let dir = slot(blob, CSSLOT_CODEDIRECTORY)?.ok_or(Error::NoCodeDirectory)?;
     if be32(dir, 0)? != CSMAGIC_CODEDIRECTORY {
         return Err(Error::BadLayout("the directory slot is not a code directory"));
     }

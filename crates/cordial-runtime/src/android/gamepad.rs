@@ -1291,13 +1291,17 @@ pub fn poll() {
     }
     for id in gone {
         let node = pads.iter().find(|p| p.id == id).map(|p| p.node);
+        // As in `withdraw`: no disconnect for a pad the engine never heard of.
+        let announced = pads.iter().any(|p| p.id == id && p.announced);
         // Whatever releases the kernel queued on the unplug and `drain` did not
         // get to read are lost with the device. See `release_held`.
         if let Some(pad) = pads.iter_mut().find(|p| p.id == id) {
             release_held(pad, &mut input::deliver_gamepad_button);
         }
         pads.retain(|p| p.id != id);
-        input::deliver_gamepad_disconnect(id);
+        if announced {
+            input::deliver_gamepad_disconnect(id);
+        }
         if input::trace_gamepad() {
             tracing::trace!(target: "input::gamepad", "/dev/input/js{} went away", node.unwrap_or(id));
         }

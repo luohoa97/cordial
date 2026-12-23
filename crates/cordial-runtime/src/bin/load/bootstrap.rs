@@ -367,7 +367,8 @@ pub(crate) extern "C" fn run_bootstrap() {
                         // diagnostic.
                         let open = plan.settings.find(':').map(|i| i + 1).unwrap_or(0);
                         let inner = plan.settings[open..].trim();
-                        inner.trim_end_matches('}').trim_end().to_string()
+                        // One brace, the wrapper's. The others close the settings.
+                        inner.strip_suffix('}').unwrap_or(inner).trim_end().to_string()
                     })
                     .unwrap_or_else(|| plan.settings.clone()),
                 _ => plan.settings.clone(),
