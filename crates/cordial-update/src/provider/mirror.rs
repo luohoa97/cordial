@@ -628,8 +628,8 @@ impl Provider for ApkPure {
         classify(&landed).ok_or_else(|| Unreachable::Malformed {
             url: mirror.metadata_url.clone(),
             why: format!(
-                "the mirror served {} archive(s) for version {} and none of them carries \
-                 {}, so there is no engine in what arrived",
+                "the mirror served {} archive(s) for version {} and they do not carry both \
+                 {} and the assets, so what arrived is not a whole build",
                 landed.len(),
                 version.name,
                 crate::apk::LIBRARY_IN_APK
@@ -670,8 +670,9 @@ fn held(files: &[PathBuf]) -> (Option<PathBuf>, Option<PathBuf>) {
 /// [`Archives`] is for.
 fn classify(files: &[PathBuf]) -> Option<Archives> {
     let (engine, assets) = held(files);
-    let engine = engine?;
-    Some(Archives { base: assets.unwrap_or_else(|| engine.clone()), split: engine })
+    // Both, or nothing: an engine installed as its own base has no assets, and
+    // the client fails at launch instead of the download failing here.
+    Some(Archives { base: assets?, split: engine? })
 }
 
 #[cfg(test)]
@@ -851,6 +852,14 @@ mod tests {
         std::fs::write(&apk, zip_of(&[("AndroidManifest.xml", b"x")])).unwrap();
         let (engine, assets) = held(&[apk]);
         assert!(engine.is_none() && assets.is_none());
+    }
+
+    #[test]
+    fn an_engine_with_no_assets_anywhere_is_not_a_build() {
+        let dir = scratch("engine-only");
+        let split = dir.join("split.apk");
+        std::fs::write(&split, zip_of(&[(crate::apk::LIBRARY_IN_APK, b"\x7fELF")])).unwrap();
+        assert!(classify(&[split]).is_none(), "nothing here can serve as the base");
     }
 
     /// `classify` still has to agree with `held` once both halves are in:

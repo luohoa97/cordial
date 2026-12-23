@@ -9,7 +9,7 @@ fn free_bytes(path: &std::path::Path) -> Option<u64> {
     while !probe.exists() {
         probe = probe.parent()?.to_path_buf();
     }
-    let out = std::process::Command::new("df").args(["-Pk", "--output=avail"]).arg(&probe).output().ok()?;
+    let out = std::process::Command::new("df").args(["-k", "--output=avail"]).arg(&probe).output().ok()?;
     String::from_utf8(out.stdout).ok()?.lines().nth(1)?.trim().parse::<u64>().ok().map(|kb| kb * 1024)
 }
 
@@ -60,6 +60,13 @@ pub(crate) enum DiskMoment {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    /// `df` refuses `-P` beside `--output`, so this answered "unknown" for
+    /// every path and neither warning was ever printed.
+    #[test]
+    fn free_space_can_actually_be_asked() {
+        assert!(free_bytes(&std::env::temp_dir()).is_some());
+    }
 
     /// A warning on every launch is one nobody reads.
     #[test]
