@@ -312,8 +312,16 @@ bool PulseStream::open(uint32_t, bool, const char* node_description,
     // it is the one property ADR-023 records as surviving into this backend and
     // no further: ALSA resolves `default` once and never moves a live stream.
     const char* sink = (target_node_name && target_node_name[0]) ? target_node_name : nullptr;
-    const auto flags = static_cast<pa_stream_flags_t>(PA_STREAM_START_CORKED == 0 ? 0 : 0);
-    if (pa->stream_connect_playback(stream_, sink, nullptr, flags, nullptr, nullptr) < 0) {
+    // Passed no buffer attributes the server picks the target, about two seconds
+    // by <pulse/def.h>, and this stream keeps it full, so every sound is late. On
+    // `pipewire-pulse` a tone took 0.3 s to come out, and 0.1 s with these.
+    // `PULSE_LATENCY_MSEC` overrides the figure.
+    pa_buffer_attr want{};
+    want.maxlength = want.prebuf = want.fragsize = static_cast<uint32_t>(-1);
+    want.minreq = 1024 * frame_bytes_;
+    want.tlength = 3 * want.minreq;
+    if (pa->stream_connect_playback(stream_, sink, &want, PA_STREAM_ADJUST_LATENCY, nullptr,
+                                    nullptr) < 0) {
         pa->mainloop_unlock(loop_);
         close();
         return false;

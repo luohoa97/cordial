@@ -60,13 +60,17 @@ fn distance(range: u8) -> Option<Duration> {
 /// The quickest of three connections, or `None` for a range that does not answer.
 fn connect_time(range: u8) -> Option<Duration> {
     let site = SocketAddr::from(([128, 116, range, 3], 443));
-    let mut best = Duration::MAX;
-    for _ in 0..3 {
+    quickest_of_three(|| {
         let started = Instant::now();
         TcpStream::connect_timeout(&site, Duration::from_secs(1)).ok()?;
-        best = best.min(started.elapsed());
-    }
-    Some(best)
+        Some(started.elapsed())
+    })
+}
+
+/// The first failure ends it, because a silent range costs a second each time,
+/// but what was measured before it counts.
+fn quickest_of_three(mut attempt: impl FnMut() -> Option<Duration>) -> Option<Duration> {
+    (0..3).map_while(|_| attempt()).min()
 }
 
 /// Where `address` is and how far, whichever of the two is known. Takes seconds
@@ -81,6 +85,17 @@ pub fn locate(address: &str) -> (Option<&'static str>, Option<Duration>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_later_failure_does_not_throw_the_time_away() {
+        let ms = Duration::from_millis;
+        let quickest = |answers: [Option<Duration>; 3]| {
+            let mut answers = answers.into_iter();
+            quickest_of_three(|| answers.next().unwrap())
+        };
+        assert_eq!(quickest([Some(ms(30)), Some(ms(20)), None]), Some(ms(20)));
+        assert_eq!(quickest([None, Some(ms(20)), Some(ms(20))]), None, "a silent range is asked once");
+    }
 
     #[test]
     fn only_robloxs_own_addresses_have_a_range() {

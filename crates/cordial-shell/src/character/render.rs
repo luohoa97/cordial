@@ -248,8 +248,11 @@ impl Renderer {
         Ok(made)
     }
 
-    fn frame(&self, t: f64) -> Frame {
-        let now = entrance::state(t);
+    /// `top` is the picture's upper edge on the page.
+    fn frame(&self, t: f64, top: f64) -> Frame {
+        let mut now = entrance::state(t);
+        // From above the picture, also where the logo is far down on a tall page.
+        now.drop[1] *= entrance::higher(top);
         let mut frame = Frame {
             sun: match self.scene {
                 Scene::Logo(_) => look::sun(now.drop),
@@ -293,7 +296,7 @@ impl Renderer {
     /// height of the page that is shown, in the pixels of the 1024x754 page, and
     /// `size` the framebuffer's.
     pub fn draw(&mut self, t: f64, region: [f64; 4], size: (c_int, c_int)) -> Result<(), String> {
-        let frame = self.frame(t);
+        let frame = self.frame(t, region[1]);
         let logo = matches!(self.scene, Scene::Logo(_));
         let view = if logo { look::view(region) } else { riding::view(region) };
         let gl = &self.gl;

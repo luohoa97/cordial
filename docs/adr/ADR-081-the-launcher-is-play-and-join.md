@@ -27,7 +27,7 @@ The page (`crates/cordial-shell/src/landing.rs`) is the name, what is installed,
    dated 1981, and nothing else on disk says when a build came out.
 5. **The page is matte and wears Adwaita's own colours**, since 2026-12-23. The
    name is plain text on the window, Play is a `suggested-action` button in the
-   system accent, and Join, the search field and the game cards use Adwaita's
+   system accent, and Join, the search field and the games use Adwaita's
    named colours and corner sizes. Light, dark and every accent follow from that
    with no colours of our own. The solid logo (ADR-084) is lit but reflects nothing.
 
@@ -37,9 +37,8 @@ The page (`crates/cordial-shell/src/landing.rs`) is the name, what is installed,
    libadwaita's header bar and dialogs it looked like another application.
    `CORDIAL_MONTH`, which only chose the paint, is gone with it.
 
-   The logo makes room for the text. The title is sized in pixels where
-   everything else follows the desktop's text size: 64 pixels can be read at any
-   setting, and at twice that it did not fit.
+   The title is sized in pixels where everything else follows the desktop's text
+   size: 64 pixels can be read at any setting, and at twice that it did not fit.
 6. **The logo, the page's icons and the main menu's are drawn in code.** The
    Roblox build button is the exception: it was drawn too, as a download arrow
    with a dot, in 0.37.0, and went back to the desktop's package icon because
@@ -47,6 +46,24 @@ The page (`crates/cordial-shell/src/landing.rs`) is the name, what is installed,
    Elsewhere a themed icon looks different on Breeze and Adwaita, and the
    application icon looked up by name is a page of "missing image" when Cordial
    runs from a build directory.
+
+7. **There are two layouts, and the window's size alone chooses**, since
+   2026-12-23. The *shelf* has the name and the buttons beside the whole logo, and
+   the games played (ADR-083) along the bottom. The *pocket* is one column: logo,
+   name, Play, Join, and the last game. It is for a window less than 700 wide or
+   600 high, and for a larger one in which large text leaves no room for the
+   shelf. There is no setting: a small window is the choice.
+
+   What does not fit in the pocket goes in this order: the last game (in a window
+   under about 657 high), the logo's size, the logo (under about 407), and last
+   Join moves from under Play to beside it, which only large text can cause in the
+   smallest window. Play and Join are always whole. `landing/layout.rs` is the only place that decides any of
+   this, from numbers that are the same in both layouts, so that choosing one
+   cannot change the choice. Both are the same widgets in other places, so a
+   window that is made smaller keeps its focus and an open bar.
+
+   Before, the logo was larger than the window and cut off by its edge, and a
+   small window showed less of it.
 
 `chooser.rs` and its `EntrySource` trait are gone. It was the place where
 plugin-contributed entries would arrive (ADR-002) and nothing ever did; the

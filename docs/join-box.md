@@ -19,11 +19,13 @@ Why: [ADR-082](adr/ADR-082-the-launcher-searches-games.md).
 
 ## Games you played
 
-The launcher shows a card for each of the last eight games you played on the selected profile. Click the front card to join that game again, or a card behind it to bring it to the front. With the keyboard, Tab to the card, then use the Left and Right arrows and Enter. The cards move on by themselves every twelve seconds, but not under the pointer or the keyboard focus, for 20 seconds after you moved them, or behind a running game. The cards are hidden while the bar is open and when the window is too small for them.
+The last eight games you played on the selected profile are in a row along the bottom of the launcher, under **Jump back in**. Click one to join it again. If they do not all fit, scroll with the mouse wheel or swipe. With the keyboard, Tab to a game, then use the Left and Right arrows and Enter.
 
-Each card shows how long you have played the game, when you last did, and the ping and FPS of that session. Hold the pointer over it for the rest, such as where the server was (left out when Cordial cannot place it):
+A window narrower than 700 pixels shows only the last game, under **Join**. It shows none if it is also lower than about 660 pixels, and neither does any window lower than 600. The games are also hidden while the bar is open.
 
-| On the card | What it is |
+Under each game is how long you have played it and when you last did. Hold the pointer over it for the rest, such as where the server was (left out when Cordial cannot place it):
+
+| Shown | What it is |
 |---|---|
 | Played | Your time in every session together, and when you last played. |
 | ms | The time to a Roblox machine near the server. That is not exactly the ping the game shows. |
@@ -34,7 +36,7 @@ Each card shows how long you have played the game, when you last did, and the pi
 Search results also show how long you have played a game.
 
 - The history stays on this computer, in the profile's folder. To delete it and the pictures kept with it, go to Settings → Roblox → **Clear play history**. If a game is running, it is added again with the time played after that.
-- The launcher asks Roblox for the games' icons, names, players and last updates, without your account. A profile that requires a VPN asks only while its check passes.
+- The launcher asks Roblox for the games' pictures, names, players and last updates, without your account. A profile that requires a VPN asks only while its check passes.
 - Cordial (rosemary) does not record games yet, and there is no FPS with OpenGL ES.
 
 Why: [ADR-083](adr/ADR-083-the-server-is-placed-from-a-shipped-table.md).
@@ -48,7 +50,7 @@ When the profile is signed in, the launcher shows its logo in 3D and your Roblox
 - A profile that requires a VPN asks for nothing while its check does not pass, and the logo stays flat.
 - On [Frostbite](launch-wrapper.md#frostbite) days the 3D logo has winter colours, and your character rides in a sleigh on it, also in 3D. The same login request is used for that.
 - The character stands still while a game runs and while the bar is open.
-- The logo stays flat without a graphics card that can draw it quickly, in a small window, in power saver mode, when your desktop's animations are off and in right-to-left languages. A graphics card that was too slow, or whose driver crashed the launcher twice in a row while the logo was first drawn, is tried again after a Cordial update.
+- The logo stays flat without a graphics card that can draw it quickly, in power saver mode and when your desktop's animations are off. A window that is too low for the logo has none. A graphics card that was too slow, or whose driver crashed the launcher twice in a row while the logo was first drawn, is tried again after a Cordial update.
 
 Why: [ADR-084](adr/ADR-084-the-logo-is-drawn-in-3d-with-the-players-character.md).
 
