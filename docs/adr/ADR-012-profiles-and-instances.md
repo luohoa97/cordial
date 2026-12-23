@@ -314,11 +314,16 @@ the file, says that anything which can read their files can take the account,
 and says how to refuse it, on every launch. `CORDIAL_SECRET_STORE` is the
 setting — `auto` (default), `keyring` (refuse the fallback and accept no saved
 session), `file` (skip the service) — in the same spirit as Sober's
-`use_libsecret`, and the shell should surface it and pass it in the
-environment `launch.rs` builds for the client. (This cited `CORDIAL_WAYLAND`
-as the example until that variable was removed: `android::backend()` now
-prefers Wayland whenever a compositor is there, per ADR-011, so there is
-nothing for a launcher to opt into.)
+`use_libsecret`.
+
+**The same three are a row in Settings** (#253), saved to
+`$XDG_CONFIG_HOME/cordial/secret-store` and read by the module itself, so the
+launcher and a `cordial-run` started by hand agree. The variable still wins.
+Changing the row moves every profile's cookies, identity and engine secure
+values between the keyring and the files: copy and read back, save the choice,
+then delete the old copies, so a failure leaves what worked in place. It is
+refused while any profile has a client, which has already decided where it
+writes. A keyring that is locked or absent is neither read nor emptied.
 
 **Keyed by the profile's full path, not its name.** Every agent and every test
 in this repository is told to run under its own `XDG_DATA_HOME`, and every one
