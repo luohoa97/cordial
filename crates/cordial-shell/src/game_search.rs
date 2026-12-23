@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use cordial_update::{http, Unreachable};
+use cordial_update::{http, url_policy, Unreachable};
 use libadwaita::gtk::{gdk, glib};
 use serde_json::Value;
 
@@ -108,7 +108,9 @@ pub fn decorate(mut games: Vec<Game>) -> Vec<Game> {
             .map(|game| {
                 let url = icon_url(&icons, game.universe);
                 scope.spawn(move || {
-                    let png = http::get_bytes(&url?).ok()?;
+                    let url = url?;
+                    // The image servers sometimes answer 503 and then do not.
+                    let png = http::get_bytes(&url).or_else(|_| http::get_bytes(&url)).ok()?;
                     gdk::Texture::from_bytes(&glib::Bytes::from_owned(png)).ok()
                 })
             })
@@ -135,7 +137,7 @@ fn add_creator(game: &mut Game, details: &Value) {
 fn icon_url(icons: &Value, universe: u64) -> Option<String> {
     let entry = icons["data"].as_array()?.iter().find(|entry| entry["targetId"] == universe)?;
     let url = entry["imageUrl"].as_str().filter(|_| entry["state"] == "Completed")?;
-    let host = url.strip_prefix("https://")?.split('/').next()?;
+    let host = url_policy::host_of(url).ok().filter(|_| url.starts_with("https://"))?;
     host.ends_with(".rbxcdn.com").then(|| url.to_owned())
 }
 
@@ -194,7 +196,13 @@ mod tests {
     fn an_icon_comes_only_from_robloxs_image_servers() {
         let icons = |url: &str| json!({ "data": [{ "targetId": 1, "state": "Completed", "imageUrl": url }] });
         assert!(icon_url(&icons("https://tr.rbxcdn.com/x/150/150/Image/Png/noFilter"), 1).is_some());
-        for bad in ["http://tr.rbxcdn.com/x", "https://example.com/x", "https://rbxcdn.com.example.com/x", ""] {
+        for bad in [
+            "http://tr.rbxcdn.com/x",
+            "https://example.com/x",
+            "https://rbxcdn.com.example.com/x",
+            "https://example.com?.rbxcdn.com/x",
+            "",
+        ] {
             assert_eq!(icon_url(&icons(bad), 1), None, "{bad}");
         }
         assert_eq!(icon_url(&icons("https://tr.rbxcdn.com/x"), 2), None);
