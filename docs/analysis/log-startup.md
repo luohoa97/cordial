@@ -97,6 +97,17 @@ a client and relaunching at once crashed with a write to an empty
 2 of 7 relaunches of the fixed build and 1 of 10 of the unfixed 0.34.1 package.
 Only reached by killing the client; not investigated further.
 
+**What those files are, 2026-12-23.** A `strace` of five signed-out launches of
+0.37.0 (Roblox 2.749.0.1427): each creates `memProfStorage<own pid>.json`, reads
+every other `memProfStorage<pid>.json` and deletes it within half a second,
+after a kill and after a normal quit alike. The prefix is the site's name, so
+builds before 0.36.0, which had not told the engine its site by then, wrote
+`_memProfStorage<pid>.json`. The engine left two seeded ones alone. One profile
+held 267 of them, 27 MB, the newest from the day 0.36.0 was installed. Cordial
+deletes those at launch and leaves the plain ones to the engine. The cause is the
+one behind `_appStorage.json` ([flag-init.md](flag-init.md)): 0.37.0 with
+`CORDIAL_EARLY_DIRS=files,cache`, which leaves the site out, wrote one again.
+
 ## #92: two startup regimes, a stall that is Cordial's own sleep, and the freeze's window, 2026-10-16
 
 Fourteen signed-in launches of `CordialTest` (Roblox 2.742.0.1059, nested headless

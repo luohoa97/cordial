@@ -1299,18 +1299,42 @@ fn dispatch(
     }
 }
 
-/// Append one `log.write` line to `plugin.log` in the plugin's own profile, because a packaged
+/// `plugin.log` past this is renamed to `plugin.log.1`, replacing any earlier
+/// one, so a plugin that logs in a loop costs a profile two of these at most.
+const PLUGIN_LOG_BYTES: u64 = 1024 * 1024;
+
+/// Append one `log.write` message to `plugin.log` in the plugin's own profile, because a packaged
 /// or Flatpak launch has no terminal for the log line to reach.
 ///
-/// Deliberately not a logging subsystem: no rotation, levels or size cap. Best effort: a plugin
-/// must not stop because its log file could not be opened.
+/// Deliberately not a logging subsystem: one size cap, no levels. Best effort: a plugin must not
+/// stop because its log file could not be opened.
 fn append_plugin_log(profile_dir: &Path, id: &str, message: &str) {
+    append_plugin_log_capped(profile_dir, id, message, PLUGIN_LOG_BYTES);
+}
+
+fn append_plugin_log_capped(profile_dir: &Path, id: &str, message: &str, most: u64) {
     use std::io::Write;
-    let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(profile_dir.join("plugin.log"))
-    else {
+    // Every plugin is served on its own thread. One `write_all` keeps a message
+    // whole: `writeln!` on a bare file is a write per fragment, and two plugins
+    // logging at once left lines starting `[[`. The lock is for the rename.
+    static LOG: Mutex<()> = Mutex::new(());
+    let mut text = String::new();
+    for line in message.lines().map(|line| format!("[{id}] {line}\n")) {
+        // One request may be 4 MiB, which would make the cap a fiction.
+        if (text.len() + line.len()) as u64 > most {
+            break;
+        }
+        text.push_str(&line);
+    }
+    let path = profile_dir.join("plugin.log");
+    let _one_at_a_time = LOG.lock().unwrap_or_else(|e| e.into_inner());
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() + text.len() as u64 > most) {
+        let _ = std::fs::rename(&path, profile_dir.join("plugin.log.1"));
+    }
+    let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) else {
         return;
     };
-    let _ = writeln!(file, "[{id}] {message}");
+    let _ = file.write_all(text.as_bytes());
 }
 
 /// A subdirectory of `base`, refusing anything that would name somewhere
@@ -2350,6 +2374,38 @@ mod tests {
         let text = std::fs::read_to_string(dir.join("plugin.log")).unwrap();
         assert_eq!(text.lines().count(), 2);
         assert!(text.contains("[discord-presence] presence.set on launch came back: ok"));
+    }
+
+    #[test]
+    fn plugins_logging_at_once_do_not_share_a_line() {
+        let dir = scratch_profile("plugin-log-threads");
+        std::thread::scope(|s| {
+            for id in ["one", "two", "three", "four"] {
+                let dir = &dir;
+                s.spawn(move || (0..500).for_each(|_| append_plugin_log(dir, id, "first\nsecond")));
+            }
+        });
+        let text = std::fs::read_to_string(dir.join("plugin.log")).unwrap();
+        assert_eq!(text.lines().count(), 4 * 500 * 2);
+        for line in text.lines() {
+            let (id, rest) = line.split_once("] ").unwrap_or_else(|| panic!("garbled: {line:?}"));
+            assert!(["[one", "[two", "[three", "[four"].contains(&id), "garbled: {line:?}");
+            assert!(["first", "second"].contains(&rest), "garbled: {line:?}");
+        }
+    }
+
+    #[test]
+    fn a_full_plugin_log_is_moved_aside_and_only_one_is_kept() {
+        let dir = scratch_profile("plugin-log-cap");
+        for n in 0..100 {
+            append_plugin_log_capped(&dir, "chatty", &format!("line {n:03}"), 200);
+        }
+        let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+        assert!(read("plugin.log").ends_with("[chatty] line 099\n"));
+        // A single message larger than the cap is cut to it.
+        append_plugin_log_capped(&dir, "chatty", &"x\n".repeat(1000), 200);
+        assert!(read("plugin.log").len() <= 200 && read("plugin.log.1").len() <= 200);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
     }
 
     // ---- the reconciler must not retry a start that cannot succeed --------

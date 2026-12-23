@@ -147,6 +147,25 @@ pub(crate) fn create_directory_tree(dirs: &EngineDirs) {
             let _ = std::fs::create_dir_all(format!("{base}/{rel}"));
         }
     }
+    remove_orphaned_profiler_files(&std::path::Path::new(files.as_str()).join("appData/LocalStorage"));
+}
+
+/// Delete the `_memProfStorage<pid>.json` files builds before 0.36.0 left, 100 KB
+/// for each launch.
+///
+/// The engine puts the site's name in front, and those builds had not told it the
+/// site yet (see `nativeSetBaseUrl`), so it is empty there. Now that it is told, it
+/// reads and deletes the last launch's `memProfStorage<pid>.json` itself and never
+/// looks at the others. Leave its own to it.
+fn remove_orphaned_profiler_files(local_storage: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(local_storage) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let pid = name.to_str().and_then(|n| n.strip_prefix("_memProfStorage")?.strip_suffix(".json"));
+        if pid.is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// The engine's version from its own binary, empty when it cannot be read.
@@ -487,4 +506,32 @@ pub(crate) fn fire_activity_lifecycle(lib: linker::Library) {
         }
     }
     tracing::debug!(target: "startup", "activity lifecycle: {fired}/9 fired");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_profiler_files_the_engine_cannot_find_are_deleted() {
+        let dir = std::env::temp_dir().join(format!("cordial-orphaned-profiler-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let kept = [
+            "_appStorage.json",
+            "_memProfStorage.json",
+            "_memProfStorage1x.json",
+            "appStorage.json",
+            "memProfStorage7.json",
+        ];
+        for name in kept.iter().chain(&["_memProfStorage7.json", "_memProfStorage1234567.json"]) {
+            std::fs::write(dir.join(name), "x").unwrap();
+        }
+        remove_orphaned_profiler_files(&dir);
+        let mut left: Vec<_> =
+            std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        assert_eq!(left, kept);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
