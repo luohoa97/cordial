@@ -1,9 +1,12 @@
-//! The launcher's page: a cropped logo, what is installed, Play and Join.
+//! The launcher's page: the logo, what is installed, Play and Join, and the games
+//! played before.
 //!
 //! **Join is one widget that changes size.** The pill grows into the text field
 //! and Play slides to its right end, so nothing is swapped in the middle of the
 //! motion. That needs every child placed from one number, which is what [`Page`]
-//! is for: [`Layout::at`] is the whole of the geometry and has no GTK in it.
+//! is for: [`Layout::at`] is the whole of the geometry and has no GTK in it. For the
+//! same reason both of its layouts are the same widgets in other places, so a
+//! window made smaller keeps its focus and what was typed.
 //!
 //! Both buttons only activate `win.launch` and `win.join`. What those mean, and
 //! refusing when they cannot be done, stays in `window.rs`.
@@ -30,9 +33,13 @@ use crate::avatar_3d;
 use crate::browser_account;
 use crate::deep_link::{self, Pasted};
 use crate::game_search::{self, Asker, Failed, Game};
-use crate::played::{self, Slideshow};
+use crate::played::{self, Shelf};
 use crate::shell_config::ShellConfig;
 use crate::sleigh::{self, Sleigh};
+
+mod layout;
+
+use layout::{Layout, Rect, Wants};
 
 /// How long the bar takes to open. The CSS below repeats it for the corners.
 const MOTION_MS: u32 = 300;
@@ -46,7 +53,9 @@ const PAUSE: Duration = Duration::from_millis(300);
 
 /// Points rather than pixels, so the desktop's text scaling reaches them. The
 /// name is the exception: it can be read at any setting, and at twice the size
-/// it was cut short or ran over the logo in a narrow window.
+/// it was cut short or ran over the logo in a narrow window. A small window has it
+/// smaller, which [`Layout`] does: a class of its own would be another size to
+/// measure, and with it another layout to choose.
 ///
 /// Every colour is one of Adwaita's own names, so light, dark and the system's
 /// accent need no second sheet.
@@ -91,103 +100,6 @@ button.landing-go.idle { opacity: .5; }
 /* Dimmed, but the reason has to be readable. */
 .landing-more button:disabled { filter: none; opacity: .7; }
 ";
-
-/// Between the games played before and whatever is next to them.
-const AROUND: f64 = 24.0;
-
-const BUTTON_HEIGHT: f64 = 46.0;
-const FIELD_HEIGHT: f64 = 62.0;
-/// Between the text and the buttons under it.
-const GAP: f64 = 33.0;
-
-/// `x, y, width, height` in the page's own coordinates.
-type Rect = (f64, f64, f64, f64);
-
-/// Where everything is, for a page this size with the bar `t` of the way open.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Layout {
-    art: Rect,
-    /// It grows upwards from its foot, which stays over the buttons.
-    text: Rect,
-    field: Rect,
-    go: Rect,
-    result: Rect,
-}
-
-impl Layout {
-    /// Drawn for 1024x754 under the header bar. `go` and `join` are the widths
-    /// the two buttons want, which a long translation or large text raises.
-    /// `text` is the size of the whole block of it.
-    fn at(w: f64, h: f64, t: f64, go: f64, join: f64, text: (f64, f64)) -> Layout {
-        let mix = |closed: f64, open: f64| closed + (open - closed) * t;
-        let side = if w < 600.0 { 24.0 } else { 64.0 };
-        let foot = if h < 480.0 { 24.0 } else { 64.0 };
-        let buttons = h - foot - BUTTON_HEIGHT;
-        let (go_closed, go_open) = (go.max(130.0), go.max(108.0));
-        let join_x = side + go_closed + 12.0;
-        let join = join.max(112.0);
-
-        let bar_y = (h * 0.138).round().clamp(16.0, 104.0);
-        let bar_w = (w - 2.0 * side).min(580.0);
-
-        // The logo scales with the window and is cropped by its right edge. It
-        // never comes further left than the controls: a small window shows less
-        // of it instead of putting text on top of it. The logo's own shape
-        // starts a little inside its square.
-        let scale = (w / 1024.0).min(h / 754.0).clamp(0.7, 1.6);
-        let [logo_left, logo_top, logo_side] = character::LOGO;
-        let text_w = text.0.min(w - 2.0 * side);
-        let art_closed = (w - (1024.0 - logo_left) * scale)
-            .max(join_x + join - 18.0)
-            .max(side + text_w + AROUND - 0.06 * logo_side * scale);
-        let art_open = (art_closed + 290.0 * scale).max(side + bar_w + 36.0);
-
-        let round = |r: Rect| (r.0.round(), r.1.round(), r.2.round(), r.3.round());
-        // Whole pixels throughout: text drawn between two of them left rows of
-        // itself behind on the background as it slid.
-        let rise = 120.0 * t;
-        Layout {
-            art: round((mix(art_closed, art_open), logo_top * scale, logo_side * scale, logo_side * scale)),
-            text: round((side, buttons - GAP - rise - text.1, text_w, text.1)),
-            field: round((mix(join_x, side), mix(buttons, bar_y), mix(join, bar_w), mix(BUTTON_HEIGHT, FIELD_HEIGHT))),
-            go: round((
-                mix(side, side + bar_w - go_open - 8.0),
-                mix(buttons, bar_y + 8.0),
-                mix(go_closed, go_open),
-                BUTTON_HEIGHT,
-            )),
-            result: (side, bar_y + FIELD_HEIGHT + 12.0, bar_w, (h - bar_y - FIELD_HEIGHT - 24.0).max(0.0)),
-        }
-    }
-
-    /// Where the games played before go with the bar closed: in the middle of
-    /// what is empty above the text and left of the logo. `None` when that is
-    /// less than `least`, and never wider than `most`.
-    fn played(&self, least: f64, most: f64, height: f64, rtl: bool) -> Option<Rect> {
-        let room = self.text.1 - 2.0 * AROUND - height;
-        if room < 0.0 {
-            return None;
-        }
-        let y = (AROUND + room / 2.0).round();
-        // In a narrow window the text pushes the logo out of it, so the bar's
-        // width is a limit as well.
-        let width = (self.logo_edge(y + height, rtl) - AROUND - self.text.0).min(most).min(self.result.2);
-        (width >= least).then_some((self.text.0, y, width.floor(), height))
-    }
-
-    /// The left edge of the logo's own shape at `y`, a leaning line inside its
-    /// square: a fifth of the way in at the top and hardly at all lower down.
-    ///
-    /// Right to left the logo changes sides and is not turned round, so what is
-    /// next to the cards is its other edge, which is at its widest near the top.
-    fn logo_edge(&self, y: f64, rtl: bool) -> f64 {
-        if rtl {
-            return self.art.0 + self.art.2 * 0.026;
-        }
-        let down = ((y - self.art.1) / self.art.3).clamp(0.027, 0.794);
-        self.art.0 + self.art.2 * (0.204 - (down - 0.027) * 0.231)
-    }
-}
 
 /// The application icon's artwork, from the numbers in its SVG.
 ///
@@ -330,13 +242,14 @@ pub fn glyph(which: Glyph) -> gtk::DrawingArea {
 }
 
 struct Parts {
-    art: adw::Bin,
     /// The logo again, solid and with the player's character on it.
     character: character::View,
     /// The character in Frostbite's sleigh.
     rider: character::View,
+    title: gtk::Label,
     text: gtk::Box,
-    played: Slideshow,
+    /// The games played, and the row with the last one in its place.
+    played: Shelf,
     roblox: gtk::Label,
     field: gtk::Overlay,
     join: gtk::Button,
@@ -362,11 +275,13 @@ mod imp {
         /// The profile's play history, its file being watched, and which file.
         pub(super) history: RefCell<Vec<Played>>,
         pub(super) watched: RefCell<Option<(PathBuf, gio::FileMonitor)>>,
-        /// The logo, and how many pixels across it was drawn.
+        /// Which layout the text was last lined up for.
+        pub(super) pocket: Cell<bool>,
+        /// The logo, and how many pixels across it was drawn, and where it goes.
         pub(super) logo: RefCell<Option<(i32, gdk::Texture)>>,
-        /// Only with Frostbite, and where there is room for it.
+        pub(super) logo_at: Cell<Option<graphene::Rect>>,
+        /// Only with Frostbite.
         pub(super) sleigh: RefCell<Option<Sleigh>>,
-        pub(super) sleigh_at: Cell<Option<graphene::Rect>>,
         /// The row of each of `games`, in the same order.
         pub(super) shown: RefCell<Vec<gtk::Button>>,
         pub(super) power: std::cell::OnceCell<gio::PowerProfileMonitor>,
@@ -427,18 +342,19 @@ mod imp {
 
     impl WidgetImpl for Page {
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
-            if let Some(at) = self.parts.get().and_then(|p| p.art.compute_bounds(&*self.obj())) {
+            if let Some(at) = self.logo_at.get() {
                 let solid = self.parts.get().is_some_and(|p| p.character.is_solid());
                 if let Some(logo) = (!solid).then(|| self.logo(f64::from(at.width()))).flatten() {
                     snapshot.append_texture(&logo, &at);
                 }
             }
             let sleigh = self.sleigh.borrow();
+            let sleigh_at = self.logo_at.get().map(|logo| sleigh::on_logo(&logo));
             let mut next = self.obj().first_child();
             while let Some(child) = next {
                 self.obj().snapshot_child(&child, snapshot);
-                // On the solid logo and around its rider, but under the cards.
-                if let (Some(p), Some(sleigh), Some(at)) = (self.parts.get(), &*sleigh, self.sleigh_at.get()) {
+                // On the solid logo and around its rider, but under the text.
+                if let (Some(p), Some(sleigh), Some(at)) = (self.parts.get(), &*sleigh, sleigh_at) {
                     if child == p.character {
                         sleigh.draw_back(snapshot, &at, p.rider.is_solid());
                     } else if child == p.rider {
@@ -450,77 +366,112 @@ mod imp {
         }
 
         fn measure(&self, orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
-            let text = self.parts.get().map_or(0, |p| p.text.measure(orientation, -1).0);
-            // The sides and foot of the smallest layout, and the buttons.
+            let least = self.parts.get().map_or((0.0, 0.0), |p| {
+                let text = p.text.measure(gtk::Orientation::Horizontal, -1).0;
+                self.wants(p, f64::MAX).least(text.into())
+            });
             let (least, wanted) = match orientation {
-                gtk::Orientation::Horizontal => {
-                    let wants = |w: &gtk::Button, least: i32| w.measure(orientation, -1).1.max(least);
-                    let buttons = self.parts.get().map_or(0, |p| wants(&p.go, 130) + 12 + wants(&p.join, 112));
-                    (text.max(buttons) + 48, 1024)
-                }
-                _ => (text + GAP as i32 + BUTTON_HEIGHT as i32 + 24 + 12, 754),
+                gtk::Orientation::Horizontal => (least.0.ceil() as i32, 1024),
+                _ => (least.1.ceil() as i32, 754),
             };
             (least, wanted.max(least), -1, -1)
         }
 
         fn size_allocate(&self, width: i32, height: i32, _baseline: i32) {
             let Some(p) = self.parts.get() else { return };
-            let wants = |w: &gtk::Widget| f64::from(w.measure(gtk::Orientation::Horizontal, -1).1);
-            let (go, join) = (wants(p.go.upcast_ref()), wants(p.join.upcast_ref()));
-            let text_w = wants(p.text.upcast_ref());
-            let text_h = f64::from(p.text.measure(gtk::Orientation::Vertical, -1).1);
-            let at = |t| Layout::at(f64::from(width), f64::from(height), t, go, join, (text_w, text_h));
-            // Placed as if the bar were closed: it fades and does not move.
-            let shut = at(0.0);
-            let at = at(self.t.get());
+            let (w, h) = (f64::from(width), f64::from(height));
+            let wants = self.wants(p, w);
+            // Placed as if the bar were closed: they fade and do not move.
+            let shut = Layout::at(w, h, 0.0, &wants);
+            let at = Layout::at(w, h, self.t.get(), &wants);
+            if self.pocket.replace(at.pocket) != at.pocket {
+                self.obj().line_up(at.pocket);
+            }
             // Mirrored here for right to left. GTK mirrors margins and labels
             // but not an allocation of one's own, so Play covered the text.
             let rtl = self.obj().direction() == gtk::TextDirection::Rtl;
-            let put = |child: &gtk::Widget, (x, y, w, h): Rect| {
+            let mirrored = |x: f64, across: f64| if rtl { w - across - x } else { x };
+            let place = |child: &gtk::Widget, (x, y, w, h): Rect| {
+                // GTK warns about a widget that was not asked before.
                 let (least_w, ..) = child.measure(gtk::Orientation::Horizontal, -1);
                 let w = (w as i32).max(least_w);
                 let (least_h, ..) = child.measure(gtk::Orientation::Vertical, w);
-                let x = if rtl { f64::from(width - w) - x } else { x };
                 let to = gsk::Transform::new().translate(&graphene::Point::new(x as f32, y as f32));
                 child.allocate(w, (h as i32).max(least_h), -1, Some(to));
             };
-            put(p.art.upcast_ref(), at.art);
-            let closed = if rtl { f64::from(width) - shut.art.2 - shut.art.0 } else { shut.art.0 };
-            let (x, y, side, _) = at.art;
-            let x = if rtl { f64::from(width) - side - x } else { x };
-            let logo = graphene::Rect::new(x as f32, y as f32, side as f32, side as f32);
-            let sleigh = sleigh::on_logo(&logo, closed as f32, width as f32);
-            self.sleigh_at.set(sleigh);
-            p.rider.set_child_visible(sleigh.is_some());
-            if let Some(at) = sleigh {
-                let ([x, y, w, h], page) = character::place_rider(at.x().into(), at.y().into(), at.width().into());
+            let put = |child: &gtk::Widget, (x, y, w, h): Rect| {
+                let w = w.max(child.measure(gtk::Orientation::Horizontal, -1).0.into());
+                place(child, (mirrored(x, w), y, w, h));
+            };
+
+            // Neither the logo nor the sleigh is turned round right to left.
+            let logo = at.art.map(|(x, y, side, _)| [mirrored(x, side), y, side]);
+            let rect = |[x, y, side]: [f64; 3]| graphene::Rect::new(x as f32, y as f32, side as f32, side as f32);
+            self.logo_at.set(logo.map(rect));
+            self.obj().queue_draw();
+            p.rider.set_child_visible(logo.is_some());
+            p.character.set_child_visible(logo.is_some());
+            if let (Some(logo), Some((x, y, side, _))) = (logo, shut.art) {
+                let sleigh = sleigh::on_logo(&rect(logo));
+                let (at, page) = character::place_rider(sleigh.x().into(), sleigh.y().into(), sleigh.width().into());
                 p.rider.set_region(page);
-                // Not turned round right to left: the sleigh is not either.
-                let to = gsk::Transform::new().translate(&graphene::Point::new(x as f32, y as f32));
-                p.rider.measure(gtk::Orientation::Horizontal, -1);
-                p.rider.allocate(w as i32, h as i32, -1, Some(to));
-            }
-            // One size whatever the bar does, so that opening it only moves it.
-            let character = character::place([closed, shut.art.1, shut.art.2], width.into(), height.into());
-            p.character.set_child_visible(character.is_some());
-            if let Some(((x, y, w, h), region)) = character {
+                place(p.rider.upcast_ref(), at.into());
+                // One size whatever the bar does, so that opening it only moves it.
+                let closed = mirrored(x, side);
+                let ((x, y, across, down), region) = character::place([closed, y, side], w, h);
                 p.character.set_region(region);
-                put(p.character.upcast_ref(), (x + at.art.0 - shut.art.0, y, w, h));
+                place(p.character.upcast_ref(), (x + logo[0] - closed, y, across, down));
             }
-            let (x, y, text_w, h) = at.text;
-            let text_h = f64::from(p.text.measure(gtk::Orientation::Vertical, text_w as i32).1);
-            put(p.text.upcast_ref(), (x, y + h - text_h, text_w, text_h));
-            let (least, most, ..) = p.played.measure(gtk::Orientation::Horizontal, -1);
-            let tall = p.played.measure(gtk::Orientation::Vertical, -1).1;
-            let played = shut.played(least.into(), most.into(), tall.into(), rtl);
-            let played = played.filter(|_| !p.played.is_empty());
-            p.played.set_child_visible(played.is_some());
-            if let Some(played) = played {
-                put(p.played.upcast_ref(), played);
+
+            let (x, y, across, _) = at.title;
+            let scale = (across / wants.title.0) as f32;
+            let to = graphene::Point::new(mirrored(x, across) as f32, y as f32);
+            let to = gsk::Transform::new().translate(&to).scale(scale, scale);
+            p.title.allocate(wants.title.0 as i32, wants.title.1 as i32, -1, Some(to));
+            put(p.text.upcast_ref(), at.text);
+
+            let (shelf, row) = (p.played.upcast_ref::<gtk::Widget>(), p.played.row().upcast_ref::<gtk::Widget>());
+            // Asked before they are hidden: GTK only takes the focus away in the next
+            // frame, and then gives it to the first button of the window.
+            let lost = [(shelf, at.shelf), (row, at.row)]
+                .into_iter()
+                .any(|(games, at)| at.is_none() && played::has_focus_inside(games));
+            for (games, at) in [(shelf, at.shelf), (row, at.row)] {
+                games.set_child_visible(at.is_some());
+                if let Some(at) = at {
+                    put(games, at);
+                }
             }
             put(p.field.upcast_ref(), at.field);
             put(p.go.upcast_ref(), at.go);
             put(p.result.upcast_ref(), at.result);
+            // The other one stands for the same games.
+            if lost {
+                let taken = at.shelf.is_some() && p.played.focus_first();
+                if !taken && !(at.row.is_some() && row.child_focus(gtk::DirectionType::TabForward)) {
+                    p.go.grab_focus();
+                }
+            }
+        }
+    }
+
+    impl Page {
+        fn wants(&self, p: &Parts, width: f64) -> Wants {
+            let across = |child: &gtk::Widget| f64::from(child.measure(gtk::Orientation::Horizontal, -1).1);
+            let down = |child: &gtk::Widget, width: f64| {
+                f64::from(child.measure(gtk::Orientation::Vertical, width.floor() as i32).1)
+            };
+            let title = across(p.title.upcast_ref());
+            let text = across(p.text.upcast_ref());
+            let games = |child: &gtk::Widget| if p.played.is_empty() { 0.0 } else { down(child, -1.0) };
+            Wants {
+                go: across(p.go.upcast_ref()),
+                join: across(p.join.upcast_ref()),
+                title: (title, down(p.title.upcast_ref(), title)),
+                text: (text, down(p.text.upcast_ref(), layout::text_room(width).min(text))),
+                shelf: games(p.played.upcast_ref()),
+                row: games(p.played.row().upcast_ref()),
+            }
         }
     }
 }
@@ -548,9 +499,6 @@ impl Page {
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
 
-        // Empty: it holds the logo's place, and the page draws the logo there itself.
-        let art = adw::Bin::builder().can_target(false).accessible_role(gtk::AccessibleRole::Presentation).build();
-
         let label = |text: &str, class: &str| {
             gtk::Label::builder()
                 .label(text)
@@ -560,6 +508,8 @@ impl Page {
                 .build()
         };
         let title = label(branding::current().name(), "landing-title");
+        title.add_css_class("landing-text");
+        title.set_can_target(false);
         let channel = label(&format!("{} {}", version::channel().name(), version::VERSION), "landing-version");
         let roblox = label("", "landing-roblox");
         roblox.add_css_class("dim-label");
@@ -569,11 +519,8 @@ impl Page {
             .can_target(false)
             .css_classes(["landing-text"])
             .build();
-        text.append(&title);
         text.append(&channel);
         text.append(&roblox);
-        note.set_xalign(0.0);
-        note.set_justify(gtk::Justification::Left);
         note.set_max_width_chars(40);
         text.append(note);
 
@@ -632,11 +579,10 @@ impl Page {
             .css_classes(["landing-result"])
             .build();
 
-        let played = Slideshow::new();
+        let played = Shelf::new();
         let character = character::View::new(character::Scene::Logo(branding::current()), crate::live::any_running);
         let rider = character::View::new(character::Scene::Sleigh, crate::live::any_running);
         // In this order, so Play is drawn over the field it slides into.
-        art.set_parent(&page);
         character.set_parent(&page);
         rider.set_parent(&page);
         let weak = page.downgrade();
@@ -645,8 +591,10 @@ impl Page {
                 page.show_picture();
             }
         });
+        title.set_parent(&page);
         text.set_parent(&page);
         played.set_parent(&page);
+        played.row().set_parent(&page);
         result.set_parent(&page);
         field.set_parent(&page);
         go.set_parent(&page);
@@ -689,8 +637,9 @@ impl Page {
         motion.set_easing(adw::Easing::EaseOutQuart);
         let _ = page.imp().motion.set(motion);
         let parts =
-            Parts { art, character, rider, text, played, roblox, field, join, entry, go, go_label, result, rows };
+            Parts { character, rider, title, text, played, roblox, field, join, entry, go, go_label, result, rows };
         let _ = page.imp().parts.set(parts);
+        page.line_up(false);
 
         let click = gtk::GestureClick::new();
         let weak = page.downgrade();
@@ -723,6 +672,19 @@ impl Page {
 
     fn parts(&self) -> &Parts {
         self.imp().parts.get().expect("set before new() returns")
+    }
+
+    /// The lines under the name begin with it, or are in the middle under it.
+    fn line_up(&self, middle: bool) {
+        let (at, justify) = if middle { (0.5, gtk::Justification::Center) } else { (0.0, gtk::Justification::Left) };
+        let mut next = self.parts().text.first_child();
+        while let Some(line) = next {
+            next = line.next_sibling();
+            if let Ok(line) = line.downcast::<gtk::Label>() {
+                line.set_xalign(at);
+                line.set_justify(justify);
+            }
+        }
     }
 
     /// What the focus starts on.
@@ -1113,7 +1075,7 @@ impl Page {
                 place: played.place,
                 name,
                 creator: played.creator.clone(),
-                icon: cards.icon(played.universe),
+                icon: cards.picture(played.universe),
                 ..Default::default()
             })
             .take(MOST_PLAYED)
@@ -1179,10 +1141,10 @@ impl Page {
 
     fn about_game(&self, game: &Game) -> gtk::Box {
         let icon = game.icon.as_ref().map(|icon| {
-            let image = gtk::Image::from_paintable(Some(icon));
-            image.set_pixel_size(44);
-            image.set_accessible_role(gtk::AccessibleRole::Presentation);
-            image.upcast()
+            // A played game has its picture from the shelf, which is wide.
+            let (frame, picture) = played::frame(44, 44);
+            picture.set_paintable(Some(icon));
+            frame.upcast()
         });
         let about = gtk::Box::builder().spacing(5).css_classes(["landing-dim"]).build();
         if !game.creator.is_empty() {
@@ -1515,69 +1477,6 @@ fn for_the_same<T>(user: impl Fn() -> Option<u64>, load: impl FnOnce(u64) -> Opt
 mod tests {
     use super::*;
 
-    /// The block of text the page was drawn round.
-    const TEXT: (f64, f64) = (208.0, 122.0);
-
-    /// The prototype's numbers, which are for a 46 pixel header bar.
-    #[test]
-    fn the_designed_size_is_the_design() {
-        let closed = Layout::at(1024.0, 754.0, 0.0, 0.0, 0.0, TEXT);
-        assert_eq!(closed.go, (64.0, 644.0, 130.0, 46.0));
-        assert_eq!(closed.field, (206.0, 644.0, 112.0, 46.0));
-        assert_eq!(closed.art, (390.0, 16.0, 1080.0, 1080.0));
-        assert_eq!(closed.text, (64.0, 489.0, 208.0, 122.0));
-        let open = Layout::at(1024.0, 754.0, 1.0, 0.0, 0.0, TEXT);
-        assert_eq!(open.field, (64.0, 104.0, 580.0, 62.0));
-        assert_eq!(open.go, (528.0, 112.0, 108.0, 46.0));
-        assert_eq!(open.art.0, 680.0);
-    }
-
-    #[test]
-    fn the_cards_fit_the_designed_size_and_not_a_small_one() {
-        let at = |w, h, text| Layout::at(w, h, 0.0, 0.0, 0.0, text).played(300.0, 430.0, 210.0, false);
-        assert!(at(1024.0, 754.0, TEXT).is_some());
-        assert_eq!(at(320.0, 754.0, TEXT), None);
-        assert_eq!(at(1024.0, 480.0, TEXT), None);
-        // In a window this narrow the logo is in their way, until text as wide as
-        // the window pushes it out.
-        assert_eq!(at(360.0, 754.0, TEXT), None);
-        assert_eq!(at(360.0, 754.0, (400.0, 122.0)).map(|cards| (cards.0, cards.2)), Some((24.0, 312.0)));
-    }
-
-    #[test]
-    fn nothing_overlaps_or_leaves_the_page_at_any_size() {
-        for w in (320..2600).step_by(40) {
-            for h in (300..1500).step_by(50) {
-                let (w, h) = (f64::from(w), f64::from(h));
-                for text in [TEXT, (640.0, 260.0)] {
-                    let at = Layout::at(w, h, 0.0, 0.0, 0.0, text);
-                    assert!(at.art.0 + 0.06 * at.art.2 >= at.text.0 + at.text.2, "{text:?} in {w}x{h}");
-                }
-                let shut = Layout::at(w, h, 0.0, 0.0, 0.0, TEXT);
-                assert!(shut.go.0 + shut.go.2 < shut.field.0, "{w}x{h}");
-                assert!(shut.field.0 + shut.field.2 <= w, "{w}x{h}");
-                // The logo's own shape starts a little inside its square.
-                assert!(shut.art.0 + 0.06 * shut.art.2 >= shut.field.0 + shut.field.2, "{w}x{h}");
-                let open = Layout::at(w, h, 1.0, 0.0, 0.0, TEXT);
-                assert!(open.field.0 + open.field.2 <= w, "{w}x{h}");
-                assert!(open.go.0 >= open.field.0 && open.go.0 + open.go.2 <= open.field.0 + open.field.2);
-                assert!(open.art.0 >= open.field.0 + open.field.2, "{w}x{h}");
-                // The cards, with the text at its usual size and at twice it.
-                let large = (2.0 * TEXT.0, 2.0 * TEXT.1);
-                for (text, rtl) in [(TEXT, false), (large, false), (TEXT, true)] {
-                    let shut = Layout::at(w, h, 0.0, 0.0, 0.0, text);
-                    let Some(cards) = shut.played(300.0, 430.0, 210.0, rtl) else { continue };
-                    assert!(cards.1 >= AROUND && cards.1 + cards.3 + AROUND <= shut.text.1, "{w}x{h}");
-                    assert!((300.0..=430.0).contains(&cards.2), "{w}x{h}");
-                    assert!(cards.0 + cards.2 <= w - cards.0, "{w}x{h}");
-                    // The logo leans away to the right going up, so its edge at
-                    // the foot of the cards is the nearest it comes.
-                    assert!(cards.0 + cards.2 + AROUND <= shut.logo_edge(cards.1 + cards.3, rtl), "{w}x{h}");
-                }
-            }
-        }
-    }
-
     #[test]
     fn the_roblox_line_is_short_and_dated_only_when_that_is_known() {
         assert_eq!(with_date("2.749.0.1427", Some("16 Dec 2026")), "Roblox 2.749  ·  updated 16 Dec 2026");
@@ -1640,6 +1539,43 @@ mod tests {
         assert!(row.parent().is_some(), "a click that began on it would be lost");
         assert_eq!(page.imp().found.borrow()[0].0, row);
         assert_ne!(row.child(), before);
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run alone"]
+    fn the_focus_stays_on_the_games_in_a_window_made_smaller() {
+        use cordial_shell::network;
+        adw::init().unwrap();
+        let page = Page::new(&gtk::Label::new(None), Rc::default());
+        // The page is made smaller inside the window, for the compositor may not give
+        // a window its size.
+        gtk::Window::builder().child(&page).default_width(1024).default_height(800).build().present();
+        let resize = |width: i32| {
+            page.set_margin_end(1024 - width);
+            let started = std::time::Instant::now();
+            // And some more: GTK moves a lost focus in the frame after.
+            while page.width() != width || started.elapsed() < Duration::from_millis(300) {
+                assert!(started.elapsed() < Duration::from_secs(10));
+                glib::MainContext::default().iteration(false);
+            }
+            assert_eq!(page.imp().pocket.get(), width < 700);
+        };
+        // A profile whose check fails, so nothing is asked for.
+        let dir = tempfile::tempdir().unwrap();
+        let refuses = network::NetworkConfig { mode: network::Mode::VpnRequired, check: vec!["false".into()] };
+        network::save(dir.path(), &refuses).unwrap();
+        let games = &page.parts().played;
+        games.show(&[Played { universe: 1, place: 10, ..Default::default() }], dir.path());
+        resize(1000);
+        assert!(games.focus_first());
+        resize(480);
+        assert!(played::has_focus_inside(games.row()));
+        resize(1000);
+        assert!(played::has_focus_inside(games));
+        // Nor does Play lose it to them.
+        page.parts().go.grab_focus();
+        resize(480);
+        assert!(page.parts().go.is_focus());
     }
 
     #[test]

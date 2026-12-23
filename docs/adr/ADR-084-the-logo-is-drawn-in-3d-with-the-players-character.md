@@ -46,10 +46,11 @@ only to somebody signed in.
 7. **It stands still when nobody looks**: behind a running game, and while the bar
    is open. Afterwards it goes on where it stopped. Once the character sits, it is
    drawn about 30 times a second.
-8. **It stays flat** right to left, where the page shows the logo's other side, in
-   a window that would cut the character off, in power saver mode, when the
-   desktop's animations are off, and when nobody is signed in. Any error does the
-   same, with one line in the debug log.
+8. **It stays flat** in power saver mode, when the desktop's animations are off,
+   and when nobody is signed in. Any error does the same, with one line in the
+   debug log. Until 2026-12-23 it was flat right to left and in small windows too,
+   because the logo was cut off there. It is whole at every size now (ADR-081,
+   decision 7), and a window too low for it has no logo at all.
 9. **One switch turns it off**, `logo_3d`, on by default. It acts when Settings
    closes, and off means that nothing is asked of Roblox for it either.
 10. **A driver that crashes is given up after two starts in a row.** While the
@@ -70,15 +71,14 @@ only to somebody signed in.
     decisions 2 to 5, and with the switch off it is not asked for. Without it the
     sleigh has Roblox's flat picture (ADR-083, decision 12). It is empty until
     either is there, and with nobody signed in: Santa, who used to stand in, was not
-    wanted. It is timed like the logo, and where only the logo has to stay flat,
-    in a low window or right to left, the character is still in 3D.
+    wanted. It is timed like the logo.
 
 ## Evidence
 
 Measured on 2026-12-22 with a Ryzen 5 7600 and a Radeon RX 6800 XT, in a hidden
 sway at 60 Hz and 1024x800, over 20 seconds each: 5.8% of one core with the
 character moving, 0.35% with the bar open and 1.0% with the switch off, most of
-the last for the cards. In a test with the drawing left out and the clock kept it
+the last for the turning cards the page had then. In a test with the drawing left out and the clock kept it
 was 1.25%, so the rest is the frames. One frame took 0.4 to 1.1 ms. With llvmpipe
 one takes 32 to 74 ms, and the logo stayed flat. The character in the sleigh takes
 0.3 ms a frame on the same card (2026-12-23).

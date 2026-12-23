@@ -24,8 +24,8 @@ use crate::browser_account::{self, Playability};
 /// As many as the page has room for at its designed size.
 pub const MOST: usize = 6;
 
-/// How old a kept icon gets before it is asked for again. It is shown until then.
-const ICON_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
+/// How old a kept picture gets before it is asked for again. It is shown until then.
+const PICTURE_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 
 /// How long one request may take. Somebody is looking at the rows, so not the 20
 /// seconds `cordial_update` gives a download page.
@@ -50,10 +50,10 @@ const LARGEST_ICON: usize = 256 * 1024;
 /// The most pixels an icon may be across: the largest size Roblox has.
 const WIDEST_ICON: i32 = 512;
 
-/// The same for the cards' icons and the avatar, which are shown larger. One of 512
-/// by 512 was up to 400 KB on 2026-12-22, and this is an avatar without any
-/// compression.
+/// The same for the pictures of the games played and for the avatar, which are
+/// shown larger. This is an avatar without any compression.
 const LARGEST_PICTURE: usize = 2 * 1024 * 1024;
+const WIDEST_PICTURE: i32 = 768;
 
 /// A row under the bar.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -139,7 +139,7 @@ impl Kept {
             if let Some((_, known)) = self.creators.iter().find(|(universe, _)| *universe == game.universe) {
                 (game.creator, game.verified) = (known.creator.clone(), known.verified);
             }
-            // A played game has its card's, which is larger.
+            // A played game has its card's.
             if game.icon.is_none() {
                 let kept = self.icons.iter().find(|(universe, _)| *universe == game.universe);
                 game.icon = kept.map(|(_, icon)| icon.clone());
@@ -518,7 +518,7 @@ fn decorate_with(games: Vec<Game>, kept: &Mutex<Kept>, fetch: Fetch, show: &(dyn
                 }
             });
         });
-        icons(&plain, 150, "Jpeg", fetch, &|universes, (icon, _)| {
+        icons(&plain, fetch, &|universes, (icon, _)| {
             arrived(&|kept, _| universes.iter().for_each(|&universe| keep(&mut kept.icons, universe, icon.clone())));
         });
     });
@@ -560,88 +560,113 @@ fn parse_details(answer: &Value) -> HashMap<u64, Details> {
         .collect()
 }
 
-/// An icon, and the file it came in.
+/// A picture, and the file it came in.
 pub type Icon = (gdk::Texture, glib::Bytes);
 
-/// The icons of games played before, by universe, with [`details_for`]'s rule.
-/// PNG, since a card shows them large and they are asked for once a week.
-pub fn icons_for(universes: &[u64], size: u32, profile_dir: &Path) -> HashMap<u64, Icon> {
+/// How large a picture of a game is, one of the sizes Roblox has.
+type Size = (u32, u32);
+
+/// The wide pictures of games played before, by universe, with [`details_for`]'s
+/// rule. The first one on each game's page, or Roblox's own where it has none.
+///
+/// JPEG: ten of them in the smaller size were 0.4 MB on 2026-12-23, and 1.9 MB as PNG.
+pub fn pictures_for(universes: &[u64], size: Size, profile_dir: &Path) -> HashMap<u64, Icon> {
     if universes.is_empty() || !may_ask(profile_dir) {
         return HashMap::new();
     }
+    wide_pictures(universes, size, &fetch_slowly)
+}
+
+fn wide_pictures(universes: &[u64], (width, height): Size, fetch: Fetch) -> HashMap<u64, Icon> {
+    let url = format!(
+        "https://thumbnails.roblox.com/v1/games/multiget/thumbnails?universeIds={}\
+         &countPerUniverse=1&defaults=true&size={width}x{height}&format=Jpeg&isCircular=false",
+        listed(universes)
+    );
     let found = Mutex::new(HashMap::new());
-    icons(universes, size, "Png", &fetch_slowly, &|universes, icon| {
+    images(universes, &url, wide_url, read_wide, fetch, &|universes, picture| {
         let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
-        found.extend(universes.iter().map(|&universe| (universe, icon.clone())));
+        found.extend(universes.iter().map(|&universe| (universe, picture.clone())));
     });
     found.into_inner().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The icons kept in `dir`, and which of `universes` to ask Roblox for: those
-/// without one and those whose icon is old.
+/// The pictures kept in `dir`, and which of `universes` to ask Roblox for: those
+/// without one and those whose picture is old.
 ///
 /// Whatever is there for any other game is deleted, so `dir` never holds more
 /// than the cards show.
-pub fn kept_icons(universes: &[u64], size: u32, dir: &Path) -> (HashMap<u64, gdk::Texture>, Vec<u64>) {
+pub fn kept_pictures(universes: &[u64], size: Size, dir: &Path) -> (HashMap<u64, gdk::Texture>, Vec<u64>) {
     let (mut kept, mut ask) = (HashMap::new(), universes.to_vec());
     for file in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let (path, name) = (file.path(), file.file_name());
-        let Some(&universe) = universes.iter().find(|&&universe| name == *icon_name(universe, size)) else {
+        let Some(&universe) = universes.iter().find(|&&universe| name == *picture_name(universe, size)) else {
             let _ = std::fs::remove_file(path);
             continue;
         };
-        let Some((icon, _)) = std::fs::read(path).ok().and_then(read_large) else { continue };
-        kept.insert(universe, icon);
+        let Some((picture, _)) = std::fs::read(path).ok().and_then(read_wide) else { continue };
+        kept.insert(universe, picture);
         // A date in the future counts as old.
         let age = file.metadata().and_then(|about| about.modified()).ok().and_then(|at| at.elapsed().ok());
-        if age.is_some_and(|age| age < ICON_AGE) {
+        if age.is_some_and(|age| age < PICTURE_AGE) {
             ask.retain(|&other| other != universe);
         }
     }
     (kept, ask)
 }
 
-fn icon_name(universe: u64, size: u32) -> String {
-    format!("{universe}-{size}.png")
+fn picture_name(universe: u64, (width, _): Size) -> String {
+    format!("{universe}-{width}.jpg")
 }
 
-/// Keep `png` in `dir` for the next start. Not being able to only costs that.
-pub fn keep_icon(universe: u64, size: u32, png: &[u8], dir: &Path) {
-    let name = icon_name(universe, size);
+/// Keep `file` in `dir` for the next start. Not being able to only costs that.
+pub fn keep_picture(universe: u64, size: Size, file: &[u8], dir: &Path) {
+    let name = picture_name(universe, size);
     let tmp = dir.join(format!("{name}.tmp"));
     let kept = std::fs::create_dir_all(dir)
-        .and_then(|()| std::fs::write(&tmp, png))
+        .and_then(|()| std::fs::write(&tmp, file))
         .and_then(|()| std::fs::rename(&tmp, dir.join(&name)));
     if let Err(e) = kept {
-        tracing::debug!(target: "window", "could not keep a game's icon: {e}");
+        tracing::debug!(target: "window", "could not keep a game's picture: {e}");
     }
 }
 
-/// Hand each icon to `got` with the games it is for. `size` is one Roblox has:
-/// 150, 256 or 512.
-fn icons(universes: &[u64], size: u32, format: &str, fetch: Fetch, got: &(dyn Fn(&[u64], Icon) + Sync)) {
+/// Hand each icon to `got` with the games it is for.
+fn icons(universes: &[u64], fetch: Fetch, got: &(dyn Fn(&[u64], Icon) + Sync)) {
+    let url = format!(
+        "https://thumbnails.roblox.com/v1/games/icons?universeIds={}\
+         &returnPolicy=PlaceHolder&size=150x150&format=Jpeg&isCircular=false",
+        listed(universes)
+    );
+    images(universes, &url, icon_url, read_icon, fetch, got);
+}
+
+/// Ask `url` where the pictures are, find each game's in the answer with `find`, and
+/// hand them to `got` as they come.
+fn images(
+    universes: &[u64],
+    url: &str,
+    find: fn(&Value, u64) -> Option<String>,
+    read: fn(Vec<u8>) -> Option<Icon>,
+    fetch: Fetch,
+    got: &(dyn Fn(&[u64], Icon) + Sync),
+) {
     if universes.is_empty() {
         return;
     }
-    let url = format!(
-        "https://thumbnails.roblox.com/v1/games/icons?universeIds={}\
-         &returnPolicy=PlaceHolder&size={size}x{size}&format={format}&isCircular=false",
-        listed(universes)
-    );
-    let answer = json(&url, fetch).unwrap_or_default();
-    let read = if size > 150 { read_large } else { read_icon };
+    let answer = json(url, fetch).unwrap_or_default();
     // Two games can have the same picture.
     let mut urls: HashMap<String, Vec<u64>> = HashMap::new();
     for &universe in universes {
-        if let Some(url) = icon_url(&answer, universe) {
+        if let Some(url) = find(&answer, universe) {
             urls.entry(url).or_default().push(universe);
         }
     }
     std::thread::scope(|scope| {
         for (url, universes) in &urls {
             scope.spawn(move || {
-                if let Some(icon) = image(url, fetch).and_then(read) {
-                    got(universes, icon);
+                if let Some(picture) = image(url, fetch).and_then(read) {
+                    got(universes, picture);
                 }
             });
         }
@@ -652,9 +677,8 @@ fn read_icon(file: Vec<u8>) -> Option<Icon> {
     read_picture(file, LARGEST_ICON, WIDEST_ICON)
 }
 
-/// For the cards.
-fn read_large(file: Vec<u8>) -> Option<Icon> {
-    read_picture(file, LARGEST_PICTURE, WIDEST_ICON)
+fn read_wide(file: Vec<u8>) -> Option<Icon> {
+    read_picture(file, LARGEST_PICTURE, WIDEST_PICTURE)
 }
 
 /// A picture out of an answer, unless it is larger than `bytes` or more than `widest`
@@ -672,9 +696,17 @@ fn listed(universes: &[u64]) -> String {
     universes.iter().map(u64::to_string).collect::<Vec<_>>().join(",")
 }
 
-/// Where the picture of a game is, if it is on one of Roblox's image servers.
 fn icon_url(icons: &Value, universe: u64) -> Option<String> {
-    let entry = icons["data"].as_array()?.iter().find(|entry| entry["targetId"] == universe)?;
+    image_url(icons["data"].as_array()?.iter().find(|entry| entry["targetId"] == universe)?)
+}
+
+fn wide_url(pictures: &Value, universe: u64) -> Option<String> {
+    let game = pictures["data"].as_array()?.iter().find(|entry| entry["universeId"] == universe)?;
+    image_url(&game["thumbnails"][0])
+}
+
+/// Where a picture is, if it is there and on one of Roblox's image servers.
+fn image_url(entry: &Value) -> Option<String> {
     let url = entry["imageUrl"].as_str().filter(|_| entry["state"] == "Completed")?;
     character::is_robloxs(url).then(|| url.to_owned())
 }
@@ -845,10 +877,11 @@ mod tests {
         let mut heavy = a_picture(1);
         heavy.resize(LARGEST_ICON + 1, 0);
         assert!(read_icon(heavy.clone()).is_none());
-        // A card's may be heavier, but not without end.
-        assert!(read_large(heavy.clone()).is_some());
+        // A card's may be heavier and wider, but not without end.
+        assert!(read_wide(heavy.clone()).is_some());
         heavy.resize(LARGEST_PICTURE + 1, 0);
-        assert!(read_large(heavy).is_none());
+        assert!(read_wide(heavy).is_none());
+        assert!(read_wide(a_picture(WIDEST_PICTURE)).is_some() && read_wide(a_picture(WIDEST_PICTURE + 1)).is_none());
     }
 
     #[test]
@@ -923,24 +956,26 @@ mod tests {
     }
 
     #[test]
-    fn icons_are_kept_until_they_are_old_or_their_game_is_gone() {
+    fn pictures_are_kept_until_they_are_old_or_their_game_is_gone() {
         let dir = tempfile::tempdir().unwrap();
-        let icons = dir.path().join("icons");
-        assert_eq!(kept_icons(&[1], 256, &icons), (HashMap::new(), vec![1]));
+        let (pictures, size) = (dir.path().join("pictures"), (480, 270));
+        assert_eq!(kept_pictures(&[1], size, &pictures), (HashMap::new(), vec![1]));
         let pixel = glib::Bytes::from_static(&[255; 4]);
         let png = gdk::MemoryTexture::new(1, 1, gdk::MemoryFormat::R8g8b8a8, &pixel, 4).save_to_png_bytes();
         for universe in [1, 2, 3] {
-            keep_icon(universe, 256, &png, &icons);
+            keep_picture(universe, size, &png, &pictures);
         }
-        keep_icon(4, 256, b"not a picture", &icons);
-        let old = std::time::SystemTime::now() - ICON_AGE * 2;
-        std::fs::File::options().write(true).open(icons.join("2-256.png")).unwrap().set_modified(old).unwrap();
+        // As Cordial 0.37.0 left it, when the cards had the square icon.
+        std::fs::write(pictures.join("1-256.png"), &png).unwrap();
+        keep_picture(4, size, b"not a picture", &pictures);
+        let old = std::time::SystemTime::now() - PICTURE_AGE * 2;
+        std::fs::File::options().write(true).open(pictures.join("2-480.jpg")).unwrap().set_modified(old).unwrap();
         // 3 is no longer on a card.
-        let (kept, ask) = kept_icons(&[1, 2, 4], 256, &icons);
+        let (kept, ask) = kept_pictures(&[1, 2, 4], size, &pictures);
         let mut shown: Vec<u64> = kept.into_keys().collect();
         shown.sort_unstable();
         assert_eq!((shown, ask), (vec![1, 2], vec![2, 4]));
-        assert!(!icons.join("3-256.png").exists());
+        assert!(!pictures.join("3-480.jpg").exists() && !pictures.join("1-256.png").exists());
     }
 
     #[test]
@@ -1043,6 +1078,33 @@ mod tests {
     }
 
     #[test]
+    fn a_wide_picture_is_found_by_its_game_and_only_on_robloxs_servers() {
+        let answer = json!({ "data": [
+            { "universeId": 1, "error": null, "thumbnails": [
+                { "targetId": 70, "state": "Completed", "imageUrl": "https://tr.rbxcdn.com/a" }] },
+            { "universeId": 2, "thumbnails": [
+                { "targetId": 1, "state": "Completed", "imageUrl": "https://example.com/b" }] },
+            { "universeId": 3, "thumbnails": [] },
+            { "universeId": 4, "thumbnails": [{ "targetId": 4, "state": "Pending", "imageUrl": "" }] },
+            { "universeId": 5, "thumbnails": [
+                { "targetId": 71, "state": "Completed", "imageUrl": "https://tr.rbxcdn.com/broken" }] },
+        ] });
+        let asked = Mutex::new(Vec::new());
+        let fetch = |url: &str| {
+            asked.lock().unwrap().push(url.to_owned());
+            match url {
+                "https://tr.rbxcdn.com/a" => says(200, &a_picture(480)),
+                "https://tr.rbxcdn.com/broken" => says(500, b""),
+                url if url.contains("?universeIds=1,2,3,4,5,6&") => says(200, answer.to_string().as_bytes()),
+                url => panic!("{url}"),
+            }
+        };
+        let found = wide_pictures(&[1, 2, 3, 4, 5, 6], (480, 270), &fetch);
+        assert_eq!((found.len(), found[&1].0.width()), (1, 480));
+        assert_eq!(asked.into_inner().unwrap().len(), 3);
+    }
+
+    #[test]
     fn an_icon_comes_only_from_robloxs_image_servers() {
         let icons = |url: &str| json!({ "data": [{ "targetId": 1, "state": "Completed", "imageUrl": url }] });
         assert!(icon_url(&icons("https://tr.rbxcdn.com/x/150/150/Image/Png/noFilter"), 1).is_some());
@@ -1103,7 +1165,7 @@ mod tests {
         cordial_shell::network::save(dir.path(), &refuses).unwrap();
         let refused = Asker::new(dir.path().into());
         assert_eq!(search("anything", &refused), Err(Failed::Vpn));
-        assert!(icons_for(&[13058], 256, dir.path()).is_empty());
+        assert!(pictures_for(&[13058], (480, 270), dir.path()).is_empty());
         assert_eq!(details_for(&[13058], dir.path()), None);
         // Also when the answer is already here, which another profile does get.
         lock(&KEPT).answers.push(("anything".into(), SystemTime::now(), Vec::new()));
