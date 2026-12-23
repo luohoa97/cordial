@@ -17,6 +17,8 @@ use cordial_shell::profile::Claim;
 use cordial_shell::secrets::Store;
 use cordial_shell::settings_table::setting;
 
+use cordial_shell::logging::DETAILED_FILTER;
+
 use crate::install::Build;
 use crate::shell_config;
 
@@ -88,17 +90,49 @@ type Tail = Arc<Mutex<VecDeque<String>>>;
 /// Lines that are never kept, replaced by a marker rather than dropped, since a
 /// gap in a log misstates what the client printed.
 ///
-/// `[cookies]` and `[identity]` lines appear in ordinary runs, carry the
+/// `cookies` and `identity` lines appear in ordinary runs, carry the
 /// signed-in user and session paths, and are what somebody would paste unread.
 /// Redacted at capture so that what the crash page shows and copies are the
 /// same. The pass-through to the shell's own streams stays verbatim.
 fn redact(line: &str) -> Option<&'static str> {
-    for marker in ["[cookies]", "[identity]"] {
-        if line.contains(marker) {
-            return Some("    (a line about your saved session was left out)");
-        }
+    cordial_shell::log_export::is_session_line(line).then_some("    (a line about your saved session was left out)")
+}
+
+/// The report screen's "Record a detailed log". Not saved: it is for making one
+/// problem happen again, and a switch left on for months only makes every log
+/// longer.
+static DETAILED_LOG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn detailed_log() -> bool {
+    DETAILED_LOG.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Turn it on or off, for the launcher now and for clients from the next start.
+pub fn set_detailed_log(on: bool) {
+    DETAILED_LOG.store(on, std::sync::atomic::Ordering::Relaxed);
+    let usual = std::env::var("CORDIAL_LOG").unwrap_or_default();
+    if let Err(e) = cordial_shell::logging::set_filter(if on { DETAILED_FILTER } else { &usual }) {
+        tracing::warn!(target: "cordial", "could not change the log filter: {e}");
     }
-    None
+}
+
+fn apply_detailed_log(command: &mut Command) {
+    if detailed_log() {
+        command.env("CORDIAL_LOG", DETAILED_FILTER);
+    }
+}
+
+/// Which client of this launcher a line in the session file came from: two
+/// games can run at once and share the file.
+fn next_game() -> u32 {
+    static GAMES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    GAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+}
+
+/// `line` as the launcher repeats it: the stamp, `[game 1]`, the rest.
+fn labelled(line: &str, game: u32) -> String {
+    let (when, what) = line.split_once(' ').unwrap_or((line, ""));
+    format!("{when} [game {game}] {what}")
 }
 
 /// Every client this process has spawned, so that a terminating signal can end
@@ -239,13 +273,13 @@ impl Instance {
 }
 
 /// Read one of the child's pipes to EOF: pass every line through to the
-/// launcher's matching stream, and keep a redacted copy of the last
-/// [`KEPT_LINES`].
+/// launcher's matching stream, [`labelled`] with its game, and keep a redacted
+/// copy of the last [`KEPT_LINES`].
 ///
 /// **Capturing must echo**, because this project debugs by reading the client's
 /// narration on a terminal. Order between the two streams is whichever thread
 /// took the lock first; within one stream it is exact.
-fn pump(reader: impl std::io::Read + Send + 'static, tail: Tail, to_stderr: bool) {
+fn pump(reader: impl std::io::Read + Send + 'static, tail: Tail, game: u32, to_stderr: bool) {
     std::thread::spawn(move || {
         for line in BufReader::new(reader).lines() {
             let Ok(line) = line else { break };
@@ -257,9 +291,9 @@ fn pump(reader: impl std::io::Read + Send + 'static, tail: Tail, to_stderr: bool
             let line = if already_stamped(&line) { line } else { format!("{} {line}", stamp()) };
             if to_stderr {
                 let mut out = std::io::stderr().lock();
-                let _ = writeln!(out, "{line}");
+                let _ = writeln!(out, "{}", labelled(&line, game));
             } else {
-                println!("{line}");
+                println!("{}", labelled(&line, game));
             }
             let kept = redact(&line).map(str::to_string).unwrap_or(line);
             // The log export keeps the last few of these; they scroll out of
@@ -449,6 +483,7 @@ pub fn spawn(build: &Build, claim: Claim, request: LaunchRequest<'_>) -> Result<
     }
 
     apply_layers(&mut command, &config, profile_name);
+    apply_detailed_log(&mut command);
     extras.apply_env(&mut command);
 
     // Piped rather than inherited, and echoed straight back out by `pump`, so
@@ -489,6 +524,7 @@ pub fn spawn(build: &Build, claim: Claim, request: LaunchRequest<'_>) -> Result<
         command.spawn().map_err(|e| format!("Could not start {}: {e}\n\n{command_line}", loader.display()))?;
     remember_client(&child, true);
 
+    let game = next_game();
     let tail: Tail = Arc::new(Mutex::new(VecDeque::with_capacity(KEPT_LINES)));
     // The same buffer the crash page reads, so the log export's "last client
     // run" is exactly what that page would have shown.
@@ -498,10 +534,10 @@ pub fn spawn(build: &Build, claim: Claim, request: LaunchRequest<'_>) -> Result<
     // whose stdout nothing drains blocks on a full pipe, which for a process
     // that narrates as much as this one would be a hang rather than a crash.
     if let Some(out) = child.stdout.take() {
-        pump(out, tail.clone(), false);
+        pump(out, tail.clone(), game, false);
     }
     if let Some(err) = child.stderr.take() {
-        pump(err, tail.clone(), true);
+        pump(err, tail.clone(), game, true);
     }
 
     // Dropped explicitly rather than left to fall off the end of the function,
@@ -738,6 +774,7 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
     }
     // Last, so a user's `ROSEMARY_MENU=...` beats the defaults above.
+    apply_detailed_log(&mut command);
     extras.apply_env(&mut command);
     claim.hand_to(&mut command);
     if !detached {
@@ -756,17 +793,18 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
         command.spawn().map_err(|e| format!("Could not start {}: {e}\n\n{command_line}", runtime.display()))?;
     remember_client(&child, !detached);
 
+    let game = next_game();
     let tail: Tail = Arc::new(Mutex::new(VecDeque::with_capacity(KEPT_LINES)));
     cordial_shell::session_log::set_last_client(tail.clone(), &command_line);
     if let Some(out) = child.stdout.take() {
-        pump(out, tail.clone(), false);
+        pump(out, tail.clone(), game, false);
     }
     if let Some(err) = child.stderr.take() {
-        pump(err, tail.clone(), true);
+        pump(err, tail.clone(), game, true);
     }
     if let (true, Some(path)) = (detached, &output_log) {
         if let Ok(file) = std::fs::File::open(path) {
-            pump(FollowFile { file, pid: child.id() }, tail.clone(), false);
+            pump(FollowFile { file, pid: child.id() }, tail.clone(), game, false);
         }
     }
     drop(claim);
@@ -1353,6 +1391,29 @@ mod tests {
         assert_eq!(VULKAN_LAYER_BRANCH, "25.08");
         assert!(vkbasalt_install_hint_for(true).ends_with(&format!("//{VULKAN_LAYER_BRANCH}")));
         assert!(mangohud_install_hint_for(true).ends_with(&format!("//{VULKAN_LAYER_BRANCH}")));
+    }
+
+    #[test]
+    fn a_detailed_log_reaches_the_client_only_while_it_is_on() {
+        let filter = || {
+            let mut command = Command::new("true");
+            apply_detailed_log(&mut command);
+            let set = command.get_envs().any(|(k, v)| k == "CORDIAL_LOG" && v == Some(DETAILED_FILTER.as_ref()));
+            set
+        };
+        assert!(!filter());
+        set_detailed_log(true);
+        let on = filter();
+        set_detailed_log(false);
+        assert!(on && !filter());
+    }
+
+    #[test]
+    fn two_games_are_told_apart_and_keep_their_stamp() {
+        assert_eq!(
+            labelled("2026-12-22T16:40:21.303-05:00  INFO a: b", 2),
+            "2026-12-22T16:40:21.303-05:00 [game 2]  INFO a: b"
+        );
     }
 
     #[test]

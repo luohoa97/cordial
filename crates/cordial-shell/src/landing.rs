@@ -561,11 +561,7 @@ impl Page {
             .css_classes(["landing-join"])
             .build();
         let go_label = gtk::Label::new(Some("Play"));
-        let go = gtk::Button::builder()
-            .child(&content(Glyph::Play, &go_label))
-            .css_classes(["landing-go"])
-            .receives_default(true)
-            .build();
+        let go = gtk::Button::builder().child(&content(Glyph::Play, &go_label)).css_classes(["landing-go"]).build();
 
         let find = glyph(Glyph::Find);
         find.add_css_class("landing-find");
@@ -574,7 +570,6 @@ impl Page {
         find.set_can_target(false);
         let entry = gtk::Text::builder()
             .placeholder_text("Search games or paste a link")
-            .activates_default(true)
             .can_focus(false)
             .can_target(false)
             .margin_start(54)
@@ -629,6 +624,14 @@ impl Page {
                 page.typed();
             }
         });
+        // Not the window's default widget: Settings is a dialog inside the same
+        // window, and Return on a row there started Roblox behind it.
+        let weak = page.downgrade();
+        entry.connect_activate(move |_| {
+            if let Some(page) = weak.upgrade() {
+                page.go();
+            }
+        });
 
         let weak = page.downgrade();
         let target = adw::CallbackAnimationTarget::new(move |t| {
@@ -662,8 +665,8 @@ impl Page {
         self.imp().parts.get().expect("set before new() returns")
     }
 
-    /// The button Return presses.
-    pub fn default_widget(&self) -> &gtk::Button {
+    /// What the focus starts on.
+    pub fn first_focus(&self) -> &gtk::Button {
         &self.parts().go
     }
 

@@ -302,8 +302,8 @@ fn with_pin(base: String, pin: Option<&str>) -> String {
     }
 }
 
-/// The switcher: a button for the header bar and a caption for under the Launch
-/// button, which share one state and are refreshed together.
+/// The switcher: a button for the header bar and a caption for the
+/// landing page, which share one state and are refreshed together.
 ///
 /// **The button is handed back rather than kept private**, because `win.profile`
 /// has to be able to open the menu. That action used to call `grab_focus()` on

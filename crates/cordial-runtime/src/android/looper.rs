@@ -1479,7 +1479,7 @@ fn teardown(handle: i64) {
             watch_teardown(&finished, limit, || {
                 tracing::error!(
                     target: "looper",
-                    "the engine's shutdown sequence has not returned after {}s; \
+                    "the engine's {TEARDOWN_TIMEOUT_MARKER} after {}s; \
                      exiting without it, with status {TEARDOWN_TIMEOUT_EXIT} (issue #52). \
                      Cookies were saved before it started.",
                     limit.as_secs()
@@ -1547,10 +1547,7 @@ fn teardown_limit() -> std::time::Duration {
     std::time::Duration::from_secs(secs)
 }
 
-/// The status the teardown watchdog exits with. 124 is `timeout(1)`'s own
-/// "the command timed out", which is what this is, and no other exit path in
-/// `cordial-run` uses it.
-const TEARDOWN_TIMEOUT_EXIT: c_int = 124;
+use cordial_host_core::{TEARDOWN_TIMEOUT_EXIT, TEARDOWN_TIMEOUT_MARKER};
 
 /// Call `on_expiry` if `finished` has not been set within `limit`, and return
 /// without calling it if it is set first. Split out of [`teardown`] so the

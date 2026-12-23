@@ -138,7 +138,8 @@ by them and stay open, below.
 
 **Status:** join, leave, join, leave runs on Monado with
 `XRT_COMPOSITOR_NULL=1`, 3 of 3, the second game in the left eye and the
-menu back after each leave. Not yet run in the headset.
+menu back after each leave. Those runs had the earlier fix for fault 2 below;
+its replacement has not been run with the engine, a session or a headset.
 
 **Why the engine tears VR down.** The second `launchUGCGame` takes
 `pauseLuaAppAndDestroyIfNeeded destroySurfaceView:true` and the first does
@@ -169,16 +170,30 @@ session.
    loader had unloaded the runtime with that instance and loaded it again
    elsewhere, so the call landed in unmapped memory at the old base plus
    `0x3e080`, which is `oxr_xrRequestDisplayRefreshRateFB` in
-   `libopenxr_monado.so`. `xr_runtime_pin` keeps the runtime library loaded
-   (`RTLD_NODELETE`) from the first instance on. `CORDIAL_NO_XR_PIN=1` is
-   the control.
+   `libopenxr_monado.so`. The stub the engine holds now looks its host
+   function up again after each successful `xrCreateInstance`
+   (`guest_xr::refetch`), and between `xrDestroyInstance` and the next
+   create it answers `XR_ERROR_HANDLE_INVALID` without calling the runtime.
+
+   The first fix kept the runtime library loaded instead (`RTLD_NODELETE`),
+   and with SteamVR that crashed Cordial on joining a game (issue 154). SteamVR's
+   `vrclient.so` records the last `VkInstance` in a global, which unloading
+   resets and the pin preserved, so the next `xrCreateVulkanDeviceKHR` used
+   the instance the engine had destroyed and the Vulkan loader aborted. With
+   SteamVR 2.19.7 and a small program that makes the engine's calls twice:
+   3 of 3 aborted with the library pinned, 0 of 3 without, and the library
+   came back at a different address. No session can start there without a
+   headset, so the program makes the call that records the instance itself;
+   that a real session makes it is INFERRED from the disassembly.
+
+These runs are of the first fix, with the library pinned:
 
 | Run (null compositor) | Build | Result |
 |---|---|---|
 | rj-pass-1, -2, -3 | fix | join, leave, join (`gameLoadedCallback: place 1818` twice), leave; XR frames running throughout; menu, game, menu in the left eye |
 | rj-ctl-vr | `vr` at c12d684 | SIGSEGV right after `xrDestroySwapchain` |
 | rj-ctl-nolive | fix, `CORDIAL_NO_VK_LIVE=1` | SIGSEGV right after `xrDestroySwapchain` |
-| rj-ctl-nopin | fix, `CORDIAL_NO_XR_PIN=1` | SIGSEGV at old Monado base + `0x3e080` |
+| rj-ctl-nopin | fix, library not pinned | SIGSEGV at old Monado base + `0x3e080` |
 
 **Monado's default compositor still crashes, and the cause is outside the
 engine.** With the brief's environment (`SIMULATED_ENABLE=1

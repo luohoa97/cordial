@@ -750,9 +750,7 @@ pub fn build(
     // this costs nothing visually on a window nobody types into.
     // Spelled out because `GtkWindowExt` and `RootExt` both offer `set_focus`
     // and neither is more obviously meant than the other.
-    GtkWindowExt::set_focus(&window, Some(page.default_widget()));
-    // Return in the bar presses the same button.
-    window.set_default_widget(Some(page.default_widget()));
+    GtkWindowExt::set_focus(&window, Some(page.first_focus()));
     page.attach_keys(&window);
 
     // Construct without mapping: browser joins only need the picker on fallback.

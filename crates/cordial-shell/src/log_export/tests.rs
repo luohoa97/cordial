@@ -125,7 +125,6 @@ fn no_log_target_is_read_as_a_key() {
         "battery",
         "bridge",
         "clipboard",
-        "cookies",
         "cordial",
         "ctl",
         "deeplink",
@@ -139,7 +138,6 @@ fn no_log_target_is_read_as_a_key() {
         "gamemode",
         "graphics",
         "health",
-        "identity",
         "input",
         "input::gamepad",
         "input::keys",
@@ -190,6 +188,16 @@ fn chat_channels_and_session_narration_are_replaced_whole() {
     );
     assert_eq!(r.redact_line("  [identity] signed in; saved to /home/alice/x (username 12 bytes)"), SESSION_MARKER);
     assert_eq!(r.redact_line("  [cookies] roblox.com: saved 3 domain(s), 412 bytes to /home/alice/c"), SESSION_MARKER);
+    // By target too, with or without the stamp and the game's label.
+    for line in [
+        "2026-12-22T16:40:21.303-05:00  INFO identity: nativeIsLuaLoginEnabled() -> true",
+        "2026-12-22T16:40:21.303-05:00 [game 2]  WARN cookies: www.roblox.com set failed",
+        "[game 2] DEBUG cookies: www.roblox.com set ok",
+    ] {
+        assert_eq!(r.redact_line(line), SESSION_MARKER, "{line}");
+    }
+    let other = "2026-12-22T16:40:21.303-05:00 [game 2]  INFO audio: no cookies: here";
+    assert!(!is_session_line(other));
     // An ordinary engine line is untouched.
     let ordinary = "[FLog::SingleSurfaceApp] leaveUGCGameInternal";
     assert_eq!(r.redact_line(ordinary), ordinary);
@@ -247,7 +255,7 @@ fn engine_logs_are_the_newest_last_logs_and_a_long_one_is_cut_to_its_end() {
     let big = dir.path().join("big.log");
     let line = "0123456789abcdef0123456789abcdef\n";
     std::fs::write(&big, line.repeat((LOG_BYTES as usize / line.len()) + 100)).unwrap();
-    let (text, cut) = read_tail(&big).unwrap();
+    let (text, cut) = read_tail(&big, LOG_BYTES).unwrap();
     assert!(cut && text.len() as u64 <= LOG_BYTES && text.starts_with("0123"), "{} {cut}", text.len());
 }
 
@@ -367,6 +375,34 @@ fn an_empty_session_still_makes_an_archive_that_says_why_it_is_thin() {
     assert!(text("client-output.log").contains("No client was started"));
     assert!(text("health.log").contains("No `[cordial] health:` line"));
     assert!(text("README.txt").contains("no Roblox engine log was found"));
+}
+
+#[test]
+fn a_long_session_keeps_its_start_and_its_end() {
+    let dir = std::env::temp_dir().join(format!("cordial-long-session-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("cordial-20261222T000000.log");
+    let filler = "x".repeat(99) + "\n";
+    let long = format!("first\n{}last\n", filler.repeat(LOG_BYTES as usize / 100 + 10_000));
+
+    std::fs::write(&path, "first\nlast\n").unwrap();
+    assert_eq!(read_session(&path).unwrap(), "first\nlast\n");
+
+    std::fs::write(&path, &long).unwrap();
+    let one = read_session(&path).unwrap();
+
+    // Rolled twice: the start is in its own file, the end is short.
+    std::fs::write(path.with_extension("log.start"), "first\n").unwrap();
+    std::fs::write(path.with_extension("log.1"), &long[6..]).unwrap();
+    std::fs::write(&path, "newest\n").unwrap();
+    let rolled = read_session(&path).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    assert!(one.starts_with("first\n") && one.ends_with("last\n") && one.contains("left out"));
+    assert!(rolled.starts_with("first\n(the middle") && rolled.ends_with("last\nnewest\n"));
+    for text in [one, rolled] {
+        assert!(text.len() as u64 <= LOG_BYTES + START_BYTES + 100, "{}", text.len());
+    }
 }
 
 #[test]

@@ -458,7 +458,7 @@ fn ensure_room(dir: &Path) -> Result<(), Unreachable> {
 
 /// An advisory lock on `path`, refused at once rather than waited for: a
 /// second attempt should say so immediately rather than queue behind a 229 MB
-/// download the user cannot see. Released when the file is dropped.
+/// download the user cannot see. Released when the lock is dropped.
 ///
 /// `rustix::fs::flock` rather than the raw `libc::flock` this used to call
 /// directly: same `flock(2)`, but rustix turns the `-1`-on-failure C
@@ -467,7 +467,7 @@ fn ensure_room(dir: &Path) -> Result<(), Unreachable> {
 /// dependency at all, but it only stabilised in Rust 1.89 and this workspace
 /// pins `rust-version = "1.75"` for the Flatpak runtime — see
 /// [ADR-036](../../../docs/adr/ADR-036-unsafe-is-a-boundary-not-a-convention.md).
-fn exclusive(path: &Path, busy: &str) -> Result<std::fs::File, Unreachable> {
+fn exclusive(path: &Path, busy: &str) -> Result<crate::store::Held, Unreachable> {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -479,7 +479,7 @@ fn exclusive(path: &Path, busy: &str) -> Result<std::fs::File, Unreachable> {
         .map_err(|e| Unreachable::NoSource { why: e.to_string() })?;
     rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive)
         .map_err(|_| Unreachable::NoSource { why: busy.into() })?;
-    Ok(lock)
+    Ok(crate::store::Held(lock))
 }
 
 /// The archives under the names a build directory and a store entry use.

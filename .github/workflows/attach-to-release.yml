@@ -38,6 +38,10 @@
 # passes the wrong `expected_count` gets exactly the same protection against
 # its own mistake.
 #
+# **One signed SHA256SUMS covers every file**, rather than a signature beside
+# each, which made half of every release page signatures. The two callers take
+# turns at it: see `concurrency:` on the job.
+#
 # **Signing is keyless Sigstore**, which is the whole of what it costs.
 # `cosign sign-blob --yes --bundle` exchanges the job's own short-lived OIDC
 # token for a certificate binding the signature to this workflow, this
@@ -91,6 +95,12 @@ jobs:
   attach:
     name: Attach and sign
     runs-on: ubuntu-latest
+    # Both callers run for one tag, and each reads SHA256SUMS off the release
+    # and writes it back. Side by side, the later write would lose the other's
+    # lines.
+    concurrency:
+      group: attach-${{ github.ref }}
+      cancel-in-progress: false
     permissions:
       contents: write
       id-token: write
@@ -206,23 +216,36 @@ jobs:
       - name: Install cosign
         uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
 
-      - name: Sign every attached file, and attach the signatures
+      - name: Sign the checksums, and attach them
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          IDENTITY: ${{ github.server_url }}/${{ github.repository }}/.github/workflows/attach-to-release.yml@${{ github.ref }}
         run: |
           set -euo pipefail
-          # A bundle rather than the older `.sig` + `.pem` pair: it is one
-          # file per artefact, it carries the certificate and the log entry
-          # with it, and `cosign verify-blob --bundle` needs nothing else.
-          while read -r f; do
-              cosign sign-blob --yes --bundle "$f.cosign.bundle" "$f"
-          done < "$RUNNER_TEMP/attached.txt"
-          mapfile -t bundles < <(find dist -name '*.cosign.bundle' | sort)
-          if [ "${#bundles[@]}" -ne "${{ inputs.expected_count }}" ]; then
-              echo "error: expected ${{ inputs.expected_count }} signature(s), produced ${#bundles[@]}" >&2
-              exit 1
+          mapfile -t files < "$RUNNER_TEMP/attached.txt"
+          sha256sum "${files[@]}" | sed -E 's|  .*/|  |' > "$RUNNER_TEMP/ours"
+          cd "$(mktemp -d)"
+          # release.yml and flatpak.yml each call this for the same tag, so the
+          # second one adds to the first one's list. Only a list this workflow
+          # signed at this tag is added to: signing whatever is on the page
+          # would vouch for files nobody here built.
+          touch theirs
+          assets=$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')
+          if grep -qx SHA256SUMS <<< "$assets"; then
+              gh release download "$GITHUB_REF_NAME" -p SHA256SUMS -p SHA256SUMS.cosign.bundle
+              if ! cosign verify-blob --bundle SHA256SUMS.cosign.bundle \
+                      --certificate-identity "$IDENTITY" \
+                      --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+                      SHA256SUMS; then
+                  echo "error: the SHA256SUMS on the release was not signed by this workflow at this tag." >&2
+                  echo "error: delete it and its bundle, then re-run this job in both workflows." >&2
+                  exit 1
+              fi
+              # A re-run replaces its own lines rather than repeating them.
+              awk 'NR == FNR { ours[$2]; next } !($2 in ours)' "$RUNNER_TEMP/ours" SHA256SUMS > theirs
           fi
-          printf 'signed:\n'
-          printf '  %s\n' "${bundles[@]}"
-          gh release upload "$GITHUB_REF_NAME" "${bundles[@]}" --clobber
+          sort -k2 "$RUNNER_TEMP/ours" theirs > SHA256SUMS
+          cat SHA256SUMS
+          cosign sign-blob --yes --bundle SHA256SUMS.cosign.bundle SHA256SUMS
+          gh release upload "$GITHUB_REF_NAME" SHA256SUMS SHA256SUMS.cosign.bundle --clobber

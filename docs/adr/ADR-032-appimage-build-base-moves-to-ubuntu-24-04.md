@@ -336,6 +336,8 @@ Still limited:
 still says Ubuntu 24.04 fails on the `v4_20` floor; the floor has since moved,
 which may make that job's own base choice worth revisiting, but that is a
 separate change with its own verification and is out of scope here.
+**Superseded 2026-12-22:** the `.deb` now builds on 24.04 too, because 25.10 went
+out of support in July 2026.
 
 **It does not re-verify the web view end-to-end on this base.** See above —
 flagged, not silently carried forward, and not blocking the measurements this

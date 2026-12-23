@@ -137,32 +137,26 @@ fn present_for(parent: &impl IsA<gtk::Window>, rosemary: bool, retry: impl Fn() 
     let retry = std::rc::Rc::new(retry);
     let (to_close_for_copy, retry_for_copy) = (to_close.clone(), retry.clone());
     let (fetch_for_copy, meter_for_copy) = (fetch.clone(), meter.clone());
+    // What a press stops while a download runs, and empty otherwise. One
+    // handler reads it, because a second handler for Cancel ran *after* this
+    // one: the press started another download and then stopped the first.
+    let running = std::rc::Rc::new(std::cell::RefCell::new(None::<std::sync::Arc<cordial_update::provider::Cancel>>));
     fetch.connect_clicked(move |b| {
+        if let Some(cancel) = running.borrow().as_ref() {
+            cancel.stop();
+            b.set_sensitive(false);
+            b.set_label("Stopping...");
+            return;
+        }
         // The button stays and becomes Cancel, rather than vanishing. See
         // `updater.rs` for the same treatment and the reason: a few hundred
         // megabytes with no way to stop it is the deviation, not the swap.
         checked.set_visible(false);
         meter.start();
         let cancel = std::sync::Arc::new(cordial_update::provider::Cancel::new());
+        *running.borrow_mut() = Some(cancel.clone());
         b.set_label("Cancel");
         b.remove_css_class("suggested-action");
-        {
-            let cancel = cancel.clone();
-            let handler = std::rc::Rc::new(std::cell::RefCell::new(None));
-            let id = b.connect_clicked({
-                let handler = handler.clone();
-                let cancel = cancel.clone();
-                move |b| {
-                    cancel.stop();
-                    b.set_sensitive(false);
-                    b.set_label("Stopping...");
-                    if let Some(id) = handler.borrow_mut().take() {
-                        b.disconnect(id);
-                    }
-                }
-            });
-            *handler.borrow_mut() = Some(id);
-        }
 
         let b = b.clone();
         let checked = checked.clone();
@@ -170,6 +164,7 @@ fn present_for(parent: &impl IsA<gtk::Window>, rosemary: bool, retry: impl Fn() 
         let failed_meter = meter.clone();
         let to_close = to_close.clone();
         let retry = retry.clone();
+        let running = running.clone();
         updater::on_worker_reporting(
             {
                 let cancel = cancel.clone();
@@ -189,25 +184,34 @@ fn present_for(parent: &impl IsA<gtk::Window>, rosemary: bool, retry: impl Fn() 
                 }
             },
             move |step| meter.step(&step),
-            move |outcome| match outcome {
-                Ok(version) => {
-                    failed_meter.finish(&version);
-                    // **Both go at once.** The build is installed and the
-                    // launcher can now find it, so leaving this window up for
-                    // the user to dismiss is asking them to acknowledge a
-                    // finished job. `retry` starts the client; if it somehow
-                    // cannot, the window stays and the bar keeps saying what
-                    // happened rather than vanishing into nothing.
-                    if retry() {
-                        to_close.close();
+            move |outcome| {
+                running.borrow_mut().take();
+                // Whatever happened, the button stops being Cancel.
+                b.set_sensitive(true);
+                b.set_label(FETCH);
+                b.add_css_class("suggested-action");
+                match outcome {
+                    Ok(version) => {
+                        failed_meter.finish(&version);
+                        // **Both go at once.** The build is installed and the
+                        // launcher can now find it, so leaving this window up for
+                        // the user to dismiss is asking them to acknowledge a
+                        // finished job. `retry` starts the client; if it somehow
+                        // cannot, the window stays and the bar keeps saying what
+                        // happened rather than vanishing into nothing.
+                        if retry() {
+                            to_close.close();
+                        }
                     }
-                }
-                Err(why) => {
-                    failed_meter.failed(&why);
-                    b.set_sensitive(true);
-                    b.set_label(FETCH);
-                    b.add_css_class("suggested-action");
-                    checked.set_visible(true);
+                    Err(why) => {
+                        // A cancel is not a failure; see `updater.rs`.
+                        if why == cordial_update::Unreachable::Cancelled.to_string() {
+                            failed_meter.stopped();
+                        } else {
+                            failed_meter.failed(&why);
+                        }
+                        checked.set_visible(true);
+                    }
                 }
             },
         );
@@ -313,5 +317,92 @@ mod tests {
         assert!(line.contains("150.6 MB"), "{line}");
         assert!(line.contains("does not change Sober's files"), "{line}");
         assert!(line.contains("does not follow its updates"), "{line}");
+    }
+
+    /// Cancel stops the download and starts no other one, including after an
+    /// earlier attempt failed by itself. The provider is a listener named as
+    /// the proxy, so each download attempt is one connection and none leaves
+    /// this machine. Run it alone: it sets process-wide variables.
+    #[test]
+    #[ignore = "requires a GTK display; run alone with isolated XDG directories"]
+    fn cancel_on_the_first_run_screen_starts_no_second_download() {
+        use std::net::{TcpListener, TcpStream};
+        use std::time::{Duration, Instant};
+
+        fn find_button(widget: &gtk::Widget) -> Option<gtk::Button> {
+            if let Some(button) = widget.downcast_ref::<gtk::Button>() {
+                if button.label().as_deref() == Some(FETCH) {
+                    return Some(button.clone());
+                }
+            }
+            let mut child = widget.first_child();
+            while let Some(c) = child {
+                if let Some(found) = find_button(&c) {
+                    return Some(found);
+                }
+                child = c.next_sibling();
+            }
+            None
+        }
+
+        let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
+        proxy.set_nonblocking(true).unwrap();
+        std::env::set_var("HTTPS_PROXY", format!("http://{}", proxy.local_addr().unwrap()));
+        std::env::remove_var("NO_PROXY");
+
+        adw::init().unwrap();
+        present(&gtk::Window::new(), || false);
+        let button = gtk::Window::list_toplevels().iter().find_map(find_button).unwrap();
+
+        // Pumps the main loop, keeping every connection open until told not to.
+        let mut held: Vec<TcpStream> = Vec::new();
+        let mut attempts = 0;
+        let mut pump = |held: &mut Vec<TcpStream>, ms| {
+            let until = Instant::now() + Duration::from_millis(ms);
+            while Instant::now() < until {
+                gtk::glib::MainContext::default().iteration(false);
+                if let Ok((stream, _)) = proxy.accept() {
+                    held.push(stream);
+                    attempts += 1;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            attempts
+        };
+        let mut seen = Vec::new();
+        let mut note = |step: &str, attempts: i32| {
+            let label = button.label().unwrap_or_default();
+            let line = format!("{step}: {label:?} sensitive={} attempts={attempts}", button.is_sensitive());
+            eprintln!("{line}");
+            seen.push(line);
+        };
+
+        button.emit_clicked();
+        note("download", pump(&mut held, 1000));
+        button.emit_clicked();
+        note("cancel", pump(&mut held, 1000));
+        held.clear();
+        note("unwound", pump(&mut held, 1000));
+        button.emit_clicked();
+        note("again", pump(&mut held, 1000));
+        held.clear();
+        note("failed by itself", pump(&mut held, 1000));
+        button.emit_clicked();
+        note("retry", pump(&mut held, 1000));
+        button.emit_clicked();
+        note("cancel", pump(&mut held, 1000));
+
+        assert_eq!(
+            seen,
+            [
+                r#"download: "Cancel" sensitive=true attempts=1"#,
+                r#"cancel: "Stopping..." sensitive=false attempts=1"#,
+                r#"unwound: "Download Roblox" sensitive=true attempts=1"#,
+                r#"again: "Cancel" sensitive=true attempts=2"#,
+                r#"failed by itself: "Download Roblox" sensitive=true attempts=2"#,
+                r#"retry: "Cancel" sensitive=true attempts=3"#,
+                r#"cancel: "Stopping..." sensitive=false attempts=3"#,
+            ]
+        );
     }
 }
