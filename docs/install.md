@@ -10,8 +10,9 @@ problems reported with the other formats come from those libraries differing.
 
 ## What you need
 
-- **x86-64 Linux, or aarch64.** Nothing has been run on real ARM64 hardware;
-  [`multiarch.md`](multiarch.md) says what has been checked.
+- **x86-64 Linux, or aarch64.** On ARM, start with the `.deb` if your system can
+  install it: it is the package reported playing a game on a Raspberry Pi 5.
+  [`multiarch.md`](multiarch.md) says what else has been tried.
 - **A Wayland session.** Wayland is the primary backend. X11 works too
   ([ADR-024](adr/ADR-024-x11-is-supported-again.md)) and is the rougher one:
   what you type into a text box is drawn by a small window laid over the box
