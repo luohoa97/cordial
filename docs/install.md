@@ -108,6 +108,18 @@ flatpak install cordial io.github.luohoa97.Cordial//stable
 
 To follow `main` on purpose, install `io.github.luohoa97.Cordial//master`.
 
+**The `.flatpak` file** on the
+[release page](https://github.com/luohoa97/cordial/releases/latest) installs the
+same thing from one download, and `flatpak update` then keeps it on `stable`:
+
+```bash
+flatpak install --user ./Cordial-*-x86_64.flatpak    # or -aarch64
+```
+
+The files on releases up to 0.36.2 never update and are labelled `master`. If you
+installed one, run `flatpak uninstall --user io.github.luohoa97.Cordial//master`
+first (drop `--user` if you installed it system-wide). Your profiles are kept.
+
 **Flatpak limitation.** The updater asks NetworkManager on the system bus
 whether your connection is metered. The sandbox has no system bus, so the check
 fails closed and a Flatpak install treats every connection as metered. It will
