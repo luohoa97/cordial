@@ -1362,10 +1362,11 @@ fn start_attempt(
         });
     }
 
-    // **Hold the application while a client runs, or closing the launcher kills
-    // the game.** The child's stdout and stderr are pipes read by this process;
-    // if it exits, the client's next `println!` panics on a broken pipe
-    // (ADR-031). The child watch below drops the guard when the client exits.
+    // **Hold the application while a client runs, or closing the launcher loses
+    // the game's output.** The child's stdout and stderr are pipes read by this
+    // process: without it the game plays on (ADR-075), but the session file and
+    // the crash page have nothing from then on (ADR-031). The child watch below
+    // drops the guard when the client exits.
     let hold = window.application().map(|app| app.hold());
 
     let freeze = FreezeState::default();

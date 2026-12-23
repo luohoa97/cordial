@@ -67,6 +67,22 @@ struct SessionFile {
     repeat: Repeat,
 }
 
+impl SessionFile {
+    /// Write `text`, first moving the file aside if that would take it past
+    /// `most` bytes.
+    fn append(&mut self, text: &str, most: u64) -> std::io::Result<()> {
+        if self.written + text.len() as u64 > most {
+            let _ = keep_start(&self.path);
+            std::fs::rename(&self.path, self.path.with_extension("log.1"))?;
+            self.file = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(&self.path)?;
+            self.written = 0;
+        }
+        self.file.write_all(text.as_bytes())?;
+        self.written += text.len() as u64;
+        Ok(())
+    }
+}
+
 /// Collapses a line that repeats back to back, so that a warning logged every
 /// frame cannot push the rest of the session out of the file.
 ///
@@ -208,27 +224,9 @@ fn write_line(line: &str) {
     st.opened.get_or_init(|| *guard = open_session_file().ok());
     let Some(session) = guard.as_mut() else { return };
     let text = session.repeat.write(&file_line(line, redactor()), Instant::now());
-    if session.written + text.len() as u64 > ROLL_BYTES {
-        let _ = keep_start(&session.path);
-        let rolled = session.path.with_extension("log.1");
-        let reopened = std::fs::rename(&session.path, &rolled)
-            .and_then(|_| std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(&session.path));
-        match reopened {
-            Ok(file) => {
-                session.file = file;
-                session.written = 0;
-            }
-            Err(_) => {
-                *guard = None;
-                return;
-            }
-        }
-    }
-    if session.file.write_all(text.as_bytes()).is_err() {
+    if session.append(&text, ROLL_BYTES).is_err() {
         *guard = None;
-        return;
     }
-    session.written += text.len() as u64;
 }
 
 /// `line`, cut to [`MAX_LINE`] with a marker if it is longer.
@@ -429,6 +427,34 @@ mod tests {
                 "unrelated.log"
             ]
         );
+    }
+
+    #[test]
+    fn a_long_session_keeps_its_beginning_and_its_end() {
+        let dir = std::env::temp_dir().join(format!("cordial-session-roll-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("cordial-20261222T000000.log");
+        let file = std::fs::OpenOptions::new().create(true).append(true).open(&path).unwrap();
+        let mut session = SessionFile { path: path.clone(), file, written: 0, repeat: Repeat::new() };
+        // Rolls three times, so `.log.start` has two chances to be overwritten.
+        let most = 3 * 1024 * 1024;
+        let lines = 3 * most / 100 + 1000;
+        let line = |n: u64| format!("line {n:<94}");
+        for n in 0..lines {
+            session.append(&(line(n) + "\n"), most).unwrap();
+        }
+        let size = |ext: &str| std::fs::metadata(path.with_extension(ext)).unwrap().len();
+        let (start, rolled, now) = (size("log.start"), size("log.1"), size("log"));
+        let saved = crate::log_export::read_session(&path).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert_eq!(start, crate::log_export::START_BYTES);
+        assert!(rolled <= most && rolled > most - 100 && now < most, "{rolled} {now}");
+        assert_eq!(saved.lines().next().unwrap(), line(0));
+        assert_eq!(saved.lines().last().unwrap(), line(lines - 1));
+        // The end reaches back past the last roll into `.log.1`.
+        let (_, tail) = saved.split_once("(the middle of this log was left out)\n").unwrap();
+        assert!(tail.len() as u64 > now && tail.lines().count() > 20_000, "{}", tail.len());
     }
 
     #[test]
