@@ -22,7 +22,7 @@ stops at 0.6.0 by design.
 |---|---|---|
 | Flatpak remote (`cordial`, on GitHub Pages) | Signed. `stable` exists and is the default, for x86_64 and aarch64. | `stable` moves only on a release commit; `master` moves on every push to `main` |
 | apt, dnf (Fedora 44 and 45), pacman repositories | Published and signed, on the same Pages site under `/apt/`, `/rpm/`, `/arch/`. At 0.20.1 on 2026-09-30: the apt `Packages` file, the dnf `repomd.xml` (with its `.asc`) and the pacman `cordial.db` (with its `.sig`) were fetched and read; no package was installed from them. | Tags only |
-| GitHub release assets | AppImage, `.deb`, `.rpm`, `.pkg.tar.zst` and the Flatpak bundle, each with a keyless Sigstore `.cosign.bundle` | Tags only |
+| GitHub release assets | AppImage, `.deb`, `.rpm`, `.pkg.tar.zst` and the Flatpak bundle, with one `SHA256SUMS` and its keyless Sigstore `.cosign.bundle` | Tags only |
 | AUR | Pushed by hand, and lags. See below. | Whatever was last pushed |
 
 ### Cutting one
