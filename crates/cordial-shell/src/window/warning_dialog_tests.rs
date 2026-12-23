@@ -100,13 +100,7 @@ fn launch_warnings_close_once_however_they_are_answered() {
     let root = tempfile::tempdir().unwrap();
     // Accepting the multi-instance warning saves this file.
     std::env::set_var("CORDIAL_SHELL_CONFIG", root.path().join("shell.json"));
-    for ending in [
-        Ending::CloseUndrawn,
-        Ending::Close,
-        Ending::Escape,
-        Ending::Cancel,
-        Ending::Accept,
-    ] {
+    for ending in [Ending::CloseUndrawn, Ending::Close, Ending::Escape, Ending::Cancel, Ending::Accept] {
         check(ending, "Launch Anyway", |window, go| root_warning::confirm(window, go));
         check(ending, "Accept", |window, go| {
             let config = Rc::new(RefCell::new(ShellConfig::default()));
