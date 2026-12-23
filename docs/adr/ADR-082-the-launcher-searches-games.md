@@ -20,12 +20,17 @@ documented, so it can change or stop without notice.
    says so and says that a link still works.
 3. **Nothing that looks like a link is searched for**, including one Cordial
    cannot read. It may carry a private server's code, which is all it takes to
-   get in. The query stays out of the log too.
+   get in. A run of 20 or more letters and digits with a digit in it is taken for
+   such a code pasted alone. The query stays out of the log too.
 4. **The search is signed out.** It carries no cookie and a new session ID each
    time. Roblox sees the text and the machine's address. One request after it is
    signed in, decision 10.
 5. **A profile that requires a VPN sends nothing until its check passes**
-   (ADR-016). The check runs before every search, since a connection can drop.
+   (ADR-016). The check runs before every search, since a connection can drop,
+   and one at a time: a search waits for a check that is still running. One that
+   takes over ten seconds is killed and counts as failed, for the search only: a
+   launch waits for it as before. Choosing another profile cancels what was asked
+   for the one before.
 6. **Two rounds.** The search answers with names, votes and player counts. It
    names the creator of the first game only, as a rule (11 of 14 answers), and
    leaves the rest empty. Those creators and the icons come from `games.roblox.com` and
@@ -55,7 +60,7 @@ documented, so it can change or stop without notice.
     IDs of up to twelve games found. The typed text is not in it. Signed out, or
     without an answer in two seconds for each request, all games stay in the
     results. An answer is kept for ten minutes, so typing on asks only for new
-    games. Paid games stay in the results, since they can be bought, and so do
+    games. After no answer nothing is asked for a minute. Paid games stay in the results, since they can be bought, and so do
     played ones, which are there before the answer (decision 8).
 
     Roblox judges the device by the User-Agent. Of 454 games on 2026-12-22 it

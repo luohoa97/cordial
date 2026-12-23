@@ -328,17 +328,14 @@ shoot(out + "/shade.png", ("back",))
 shoot(out + "/santa.png", ("santa",), cut=("back",))
 shoot(out + "/front.png", ("front",), cut=("back",), gone=("santa",))
 
-# The rider's own axes are x to his left, y up, z to his front, as in glTF. The model's are x left, y back, z up.
-world, turn = root.matrix_world, Matrix(((1, 0, 0, 0), (0, 0, -1, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
+world = root.matrix_world
 marks = {"seat": world @ Vector(SEAT), "right hand": world @ hands[0], "left hand": world @ hands[1],
          "right rein": world @ dash[0], "left rein": world @ dash[1]}
 rows = lambda m: [list(r) for r in m]
-json.dump(dict(canvas=CANVAS, camera=CAMERA, yaw=YAW, climb=CLIMB, rider_size=RIDER_SIZE,
+json.dump(dict(canvas=CANVAS, camera=CAMERA, rider_size=RIDER_SIZE,
                view=rows(cam.matrix_world.inverted()),
                projection=rows(cam.calc_matrix_camera(bpy.context.evaluated_depsgraph_get(), x=CANVAS[2], y=CANVAS[3])),
-               rider=rows(world @ to_root @ turn), marks={k: list(v) for k, v in marks.items()},
-               vertical_fov=2 * math.degrees(math.atan(CANVAS[3] / CAMERA["PX"] / 2 / CAMERA["DISTANCE"])),
-               shift=[cam.data.shift_x, cam.data.shift_y], lights=LIGHTS, lit=LIT, sky=[SKY, linear(SKY_COLOUR)], rein=[linear("B3202A"), .05]),
+               marks={k: list(v) for k, v in marks.items()}),
           open(out + "/scene.json", "w"))
 draw_in("marks")
 for mark, colour in zip(marks.values(), ("FF0000", "00FF00", "0000FF", "FFFF00", "FF00FF")):

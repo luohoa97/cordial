@@ -32,6 +32,10 @@ pub fn path_in(profile_dir: &Path) -> PathBuf {
     profile_dir.join("play-history.json")
 }
 
+fn tmp_in(profile_dir: &Path) -> PathBuf {
+    profile_dir.join("play-history.json.tmp")
+}
+
 /// Where the launcher keeps the pictures of the games on its cards. They show
 /// what was played, so they are per profile and go when the history does.
 pub fn icons_dir(profile_dir: &Path) -> PathBuf {
@@ -54,6 +58,15 @@ pub fn load(profile_dir: &Path) -> io::Result<Vec<Played>> {
 ///
 /// The file is read again each time, so clearing it while a game runs works.
 pub fn add(profile_dir: &Path, session: Played) -> io::Result<()> {
+    add_with(profile_dir, session, &|| ())
+}
+
+/// `written` is called between writing the new file and putting it in place, for
+/// the test.
+fn add_with(profile_dir: &Path, session: Played, written: &dyn Fn()) -> io::Result<()> {
+    // Before reading, so that `clear` finds it if it runs from here on.
+    let tmp = tmp_in(profile_dir);
+    let mut file = std::fs::File::create(&tmp)?;
     let mut games = match load(profile_dir) {
         Ok(games) => games,
         // Written whole and renamed, so this is not a write cut short. Nothing
@@ -64,7 +77,7 @@ pub fn add(profile_dir: &Path, session: Played) -> io::Result<()> {
         }
         Err(e) => return Err(e),
     };
-    let mut entry = session;
+    let mut entry = session.clone();
     if let Some(at) = games.iter().position(|game| game.universe == entry.universe) {
         let old = games.remove(at);
         entry.seconds = entry.seconds.saturating_add(old.seconds);
@@ -73,13 +86,16 @@ pub fn add(profile_dir: &Path, session: Played) -> io::Result<()> {
         }
     }
     games.insert(0, entry);
-    let (path, tmp) = (path_in(profile_dir), profile_dir.join("play-history.json.tmp"));
-    let mut file = std::fs::File::create(&tmp)?;
     file.write_all(&serde_json::to_vec(&games)?)?;
     // Or a power cut can leave the new name on an empty file, and with it goes
     // every game there was.
     file.sync_all()?;
-    std::fs::rename(&tmp, &path)
+    written();
+    match std::fs::rename(&tmp, path_in(profile_dir)) {
+        // Cleared since it was read, so what was read must not come back.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => add_with(profile_dir, session, written),
+        done => done,
+    }
 }
 
 /// The history and the pictures.
@@ -92,7 +108,11 @@ fn clear_both(profile_dir: &Path, icons: &Path) -> io::Result<()> {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     };
-    gone(std::fs::remove_file(path_in(profile_dir)))?;
+    // A client may be saving what it read before this. Without its new file it
+    // starts again, and one it put in place just before that goes too.
+    for file in [path_in(profile_dir), tmp_in(profile_dir), path_in(profile_dir)] {
+        gone(std::fs::remove_file(file))?;
+    }
     gone(std::fs::remove_dir_all(icons))
 }
 
@@ -131,6 +151,25 @@ mod tests {
         clear_both(dir.path(), &icons).unwrap();
         assert_eq!(load(dir.path()).unwrap(), []);
         assert!(!icons.exists());
+    }
+
+    #[test]
+    fn what_is_cleared_during_a_save_does_not_come_back() {
+        let dir = tempfile::tempdir().unwrap();
+        add(dir.path(), session(1, 100)).unwrap();
+        add(dir.path(), session(2, 100)).unwrap();
+        let cleared = std::cell::Cell::new(false);
+        let clear_once = || {
+            if !cleared.replace(true) {
+                clear_both(dir.path(), &dir.path().join("icons")).unwrap();
+            }
+        };
+        add_with(dir.path(), session(1, 5), &clear_once).unwrap();
+        assert_eq!(load(dir.path()).unwrap(), [session(1, 5)]);
+        // What a crash left goes as well.
+        std::fs::write(tmp_in(dir.path()), "[]").unwrap();
+        clear_both(dir.path(), &dir.path().join("icons")).unwrap();
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     #[test]

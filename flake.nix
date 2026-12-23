@@ -266,10 +266,9 @@
             # exist only when the flake was fetched from a clean git commit;
             # `self.dirtyShortRev` exists for a dirty tree fetched with
             # `?submodules=1` from a local path. Neither exists for a source
-            # tarball, and `""` here is deliberately the same "supply
-            # nothing" signal `crates/cordial-host-core/build.rs` already treats
-            # as absent — filtered out by its own `.filter(|s| !s.is_empty())`
-            # — so a build with no git identity present degrades to the
+            # tarball, and `""` here is read as no commit by
+            # `crates/cordial-host-core/src/version.rs`,
+            # so a build with no git identity present degrades to the
             # documented, correct behaviour: a clean "Cordial ${version}"
             # with no parenthesised commit, not a build error.
             self.shortRev or self.dirtyShortRev or "";

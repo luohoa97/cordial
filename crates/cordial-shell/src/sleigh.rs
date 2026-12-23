@@ -9,12 +9,11 @@
 use std::path::Path;
 
 use cordial_shell::character;
-use cordial_shell::secrets::{self, Kind, SnapshotRequest};
 use cordial_update::http;
 use libadwaita::gtk::{self, gdk, glib, graphene, gsk};
 use libadwaita::prelude::*;
 
-use crate::{browser_account, game_search};
+use crate::game_search;
 
 const LAYERS: [&[u8]; 3] =
     [include_bytes!("sleigh/back.png"), include_bytes!("sleigh/santa.png"), include_bytes!("sleigh/front.png")];
@@ -90,33 +89,12 @@ fn within(whole: &graphene::Rect, [x, y, w, h]: [f32; 4]) -> graphene::Rect {
     graphene::Rect::new(whole.x() + x * width, whole.y() + y * height, w * width, h * height)
 }
 
-/// Whose character to ask Roblox for, or `None` when nobody is signed in on this
-/// profile or it may not ask now: one that requires a VPN asks for nothing until
-/// its check passes (ADR-016). Blocking.
-pub fn user(profile_dir: &Path) -> Option<u64> {
-    if !game_search::allowed(profile_dir) {
-        return None;
-    }
-    let identity = secrets::snapshot(SnapshotRequest {
-        store: browser_account::store(),
-        profile_dir,
-        kind: Kind::Identity,
-        max_bytes: 16 * 1024,
-    })?;
-    user_id(&identity)
-}
-
-/// Roblox's picture of [`user`], or `None`. Asked for without the account: these
-/// pictures are public. Blocking.
-pub fn rider(user: u64) -> Option<gdk::Texture> {
-    let public = |url: &str| http::get_bytes(url).ok();
-    let url = character::picture(user, &public, &std::thread::sleep).filter(|url| character::is_robloxs(url))?;
-    gdk::Texture::from_bytes(&glib::Bytes::from_owned(public(&url)?)).ok()
-}
-
-fn user_id(identity: &[u8]) -> Option<u64> {
-    let identity: serde_json::Value = serde_json::from_slice(identity).ok()?;
-    identity["userId"].as_u64().filter(|&id| id > 0 && identity["schema"] == 1)
+/// Roblox's picture of `user`, or `None`. Asked for without the account: these
+/// pictures are public. A profile that requires a VPN asks for nothing until its
+/// check passes (ADR-016), also not again after a wait. Blocking.
+pub fn rider(profile_dir: &Path, user: u64) -> Option<gdk::Texture> {
+    let public = |url: &str| game_search::may_ask(profile_dir).then(|| http::get_bytes(url).ok())?;
+    game_search::avatar(&character::picture(user, &public, &std::thread::sleep)?)
 }
 
 #[cfg(test)]
@@ -148,13 +126,5 @@ mod tests {
         assert!(width > 0.9 * ON_LOGO[2] * size, "{width}");
         let (left, width) = place(820.0 - 288.0 - size, size, 820.0).unwrap();
         assert!(left + ART[1] * width <= 820.0 - TITLE + 0.01);
-    }
-
-    #[test]
-    fn only_a_signed_in_user_has_a_picture() {
-        assert_eq!(user_id(br#"{"schema":1,"userId":156}"#), Some(156));
-        for none in [&br#"{"schema":1,"userId":-1}"#[..], br#"{"schema":9,"userId":156}"#, b"{}", b""] {
-            assert_eq!(user_id(none), None);
-        }
     }
 }

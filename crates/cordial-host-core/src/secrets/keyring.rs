@@ -84,6 +84,9 @@ pub(super) enum Ask {
         body: String,
     },
     Remove(HashMap<String, String>),
+    /// Every unlocked item matching these attributes, as the JSON of
+    /// `Vec<(attributes, body)>`. JSON so that [`Answer`] stays one shape.
+    List(HashMap<String, String>),
 }
 
 /// `Ok(Some(body))` for a read that found something, `Ok(None)` for one that did
@@ -219,7 +222,28 @@ impl Keyring {
             Ask::Read(attrs) => self.read(&attrs),
             Ask::Write { attrs, label, body } => self.write(&attrs, &label, body).map(|()| None),
             Ask::Remove(attrs) => self.remove(&attrs).map(|()| None),
+            Ask::List(attrs) => self.list(&attrs).map(Some),
         }
+    }
+
+    fn list(&self, attrs: &HashMap<String, String>) -> Result<String, String> {
+        let (unlocked, _locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) = self
+            .service
+            .call("SearchItems", &(attrs,))
+            .map_err(|e| format!("the keyring could not be searched ({e})"))?;
+        let mut items: Vec<(HashMap<String, String>, String)> = Vec::new();
+        for path in unlocked {
+            let item = self.proxy(&path, IFACE_ITEM)?;
+            let attrs = item
+                .get_property::<HashMap<String, String>>("Attributes")
+                .map_err(|e| format!("a stored value's attributes could not be read ({e})"))?;
+            let (_session, _parameters, value, _content): (OwnedObjectPath, Vec<u8>, Vec<u8>, String) = item
+                .call("GetSecret", &(&self.session,))
+                .map_err(|e| format!("a stored value could not be read ({e})"))?;
+            let value = String::from_utf8(value).map_err(|_| "a stored value is not text".to_string())?;
+            items.push((attrs, value));
+        }
+        serde_json::to_string(&items).map_err(|_| "the stored values could not be listed".to_string())
     }
 
     fn read(&self, attrs: &HashMap<String, String>) -> Answer {

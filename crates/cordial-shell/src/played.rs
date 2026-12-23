@@ -483,7 +483,10 @@ impl Slideshow {
     fn show_icons(&self) {
         let icons = self.imp().icons.borrow();
         for card in self.imp().cards.borrow().iter() {
-            if let Some(icon) = icons.get(&card.game.universe) {
+            // Not again for the ones that are there: blurring takes a moment.
+            let shown = card.art.paintable();
+            let icon = icons.get(&card.game.universe).filter(|icon| shown.as_ref() != Some(icon.upcast_ref()));
+            if let Some(icon) = icon {
                 card.art.set_paintable(Some(icon));
                 card.glow.set_paintable(Some(&blurred(icon)));
             }

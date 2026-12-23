@@ -12,6 +12,7 @@ use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use cordial_shell::branding::{self, Brand};
@@ -26,8 +27,9 @@ use libadwaita::prelude::*;
 use libadwaita::subclass::prelude::*;
 
 use crate::avatar_3d;
+use crate::browser_account;
 use crate::deep_link::{self, Pasted};
-use crate::game_search::{self, Failed, Game};
+use crate::game_search::{self, Asker, Failed, Game};
 use crate::played::{self, Slideshow};
 use crate::shell_config::ShellConfig;
 use crate::sleigh::{self, Sleigh};
@@ -82,7 +84,8 @@ button.landing-go:hover { filter: brightness(1.1); }
 .landing.open button.landing-go { border-radius: 11px; box-shadow: none; }
 .landing-result { opacity: 0; transition: opacity 120ms; }
 .landing.open .landing-result { opacity: 1; transition: opacity 180ms 130ms; }
-.landing-result button { padding: 9px 14px 9px 10px; border-radius: 12px; font-weight: 500; }
+/* A pointer that moves selects the row, so a hovered one must not look selected too. */
+.landing-result button { background: none; padding: 9px 14px 9px 10px; border-radius: 12px; font-weight: 500; }
 .landing-result button.selected { background: alpha(@window_fg_color, .08); }
 .landing-rows { transition: opacity 120ms; }
 .landing-rows.waiting { opacity: .45; }
@@ -658,13 +661,16 @@ mod imp {
         /// Who that turned out to be.
         pub(super) user: Cell<Option<u64>>,
         pub(super) config: std::cell::OnceCell<Rc<RefCell<ShellConfig>>>,
-        /// The rows under the bar, each with what joining it gives `win.join`.
-        pub(super) found: RefCell<Vec<(gtk::Button, String)>>,
+        /// The rows under the bar, each with what joining it gives `win.join` and
+        /// its name.
+        pub(super) found: RefCell<Vec<(gtk::Button, String, String)>>,
         pub(super) selected: Cell<Option<usize>>,
         /// The games in the rows, kept while the next answer is on its way.
         pub(super) games: RefCell<Vec<Game>>,
         /// Counts edits, so an answer to an older one is dropped.
         pub(super) edit: Cell<u64>,
+        /// The profile the last search was made for.
+        pub(super) asker: RefCell<Option<Arc<Asker>>>,
         /// Read once: a launcher left open over midnight keeps its look.
         pub(super) month: Cell<u32>,
         /// The paint's colours, for the sheet to use by name.
@@ -1022,12 +1028,19 @@ impl Page {
         self.queue_allocate();
     }
 
-    /// Say which Roblox Play starts, now and whenever the store changes, and
-    /// show what the profile has played.
+    /// Say which Roblox Play starts, now and whenever the store or the profile
+    /// changes, and show what the profile has played.
     pub fn describe(&self) {
         self.parts().roblox.set_text(&roblox_line(&self.config().borrow()));
         self.show_history();
         self.show_player();
+        // What was asked for one profile is not for the next, which may require a
+        // VPN that the other did not.
+        let before = self.imp().asker.borrow().clone();
+        if before.is_some_and(|before| self.asker().is_none_or(|now| !Arc::ptr_eq(&before, &now))) {
+            self.clear_rows();
+            self.typed();
+        }
     }
 
     /// The player's own character on the logo: in Frostbite's sleigh, where Santa
@@ -1054,16 +1067,12 @@ impl Page {
             Err(e) => return tracing::debug!(target: "window", "could not draw the sleigh: {e}"),
         };
         self.queue_draw();
-        self.load_player(
-            dir,
-            |_, user| sleigh::rider(user),
-            |page, rider| {
-                if let Some(sleigh) = page.imp().sleigh.borrow_mut().as_mut() {
-                    sleigh.rider = Some(rider);
-                }
-                page.queue_draw();
-            },
-        );
+        self.load_player(dir, sleigh::rider, |page, rider| {
+            if let Some(sleigh) = page.imp().sleigh.borrow_mut().as_mut() {
+                sleigh.rider = Some(rider);
+            }
+            page.queue_draw();
+        });
     }
 
     /// `load` in a worker for whoever is signed in on this profile, then `show`.
@@ -1077,7 +1086,7 @@ impl Page {
         glib::spawn_future_local(async move {
             let asked = dir.clone();
             let found = gio::spawn_blocking(move || {
-                let user = sleigh::user(&asked)?;
+                let user = browser_account::user(&asked)?;
                 Some((user, load(&asked, user)?))
             });
             let Ok(Some((user, found))) = found.await else { return };
@@ -1089,8 +1098,20 @@ impl Page {
         });
     }
 
-    /// Show another character if there is one now. Signing in only happens in a
-    /// game, so this is called when one has closed.
+    /// The chosen profile, to search for. The one before it is cancelled.
+    fn asker(&self) -> Option<Arc<Asker>> {
+        let dir = profile::dir(&self.config().borrow().profile).ok()?;
+        let mut asker = self.imp().asker.borrow_mut();
+        if asker.as_ref().is_none_or(|asker| asker.dir != dir) {
+            if let Some(old) = asker.replace(Arc::new(Asker::new(dir))) {
+                old.cancel();
+            }
+        }
+        asker.clone()
+    }
+
+    /// Show another character if there is one now, or none after signing out.
+    /// Both only happen in a game, so this is called when one has closed.
     pub fn look_again(&self) {
         if self.imp().player_of.borrow().is_none() {
             return;
@@ -1098,8 +1119,8 @@ impl Page {
         let Ok(dir) = profile::dir(&self.config().borrow().profile) else { return };
         let weak = self.downgrade();
         glib::spawn_future_local(async move {
-            let Ok(Some(user)) = gio::spawn_blocking(move || sleigh::user(&dir)).await else { return };
-            if let Some(page) = weak.upgrade().filter(|page| page.imp().user.get() != Some(user)) {
+            let Ok(user) = gio::spawn_blocking(move || browser_account::user(&dir)).await else { return };
+            if let Some(page) = weak.upgrade().filter(|page| page.imp().user.get() != user) {
                 page.imp().player_of.take();
                 page.describe();
             }
@@ -1230,12 +1251,13 @@ impl Page {
             None => return,
         };
         // Closed only when the join was accepted, so a refused paste can be
-        // corrected in place rather than retyped.
-        let accepted = deep_link::from_pasted(&text).is_ok();
-        let _ = self.activate_action("win.join", Some(&text.to_variant()));
-        if accepted {
+        // corrected in place rather than retyped. Closed first, because a
+        // dialog the join raises gives the focus back to whatever had it, and a
+        // closed bar cannot take it.
+        if deep_link::from_pasted(&text).is_ok() {
             self.collapse();
         }
+        let _ = self.activate_action("win.join", Some(&text.to_variant()));
     }
 
     fn typed(&self) {
@@ -1251,10 +1273,10 @@ impl Page {
             let (name, about) = describe_join(text, &pasted);
             self.clear_rows();
             let content = row_content(Some(glyph(Glyph::Link).upcast()), &name, &dim(about), None);
-            self.add_row(&p.rows, &content, Some(text.to_owned()));
+            self.add_row(&p.rows, &content, Some(text.to_owned()), name);
             self.select(Some(0));
         } else if is_link(text) {
-            self.say("Not a Roblox game link or a place ID");
+            self.say("Not searched: this looks like a link or a code. Paste a whole game link or a place ID");
         } else {
             // What the last search found stays, dimmed, until this one answers.
             // Played games that match are there at once, on top.
@@ -1286,25 +1308,35 @@ impl Page {
 
     /// Ask Roblox for `query`, and again for what the first answer leaves out.
     fn search(&self, query: String, edit: u64) {
-        let Ok(dir) = profile::dir(&self.config().borrow().profile) else { return };
+        let Some(asker) = self.asker() else { return };
         let weak = self.downgrade();
         let current = move || weak.upgrade().filter(|page| page.imp().edit.get() == edit);
         glib::spawn_future_local(async move {
-            let ask = || {
-                let (query, dir) = (query.clone(), dir.clone());
-                let answer = gio::spawn_blocking(move || game_search::search(&query, &dir));
-                async { answer.await.unwrap_or(Err(Failed::NoAnswer)) }
+            let (query, chosen, wanted) = (&query, &asker, &current);
+            let ask = || async move {
+                loop {
+                    let (query, asker) = (query.clone(), chosen.clone());
+                    let answer = gio::spawn_blocking(move || game_search::search(&query, &asker)).await;
+                    let answer = answer.unwrap_or(Err(Failed::NoAnswer));
+                    if answer != Err(Failed::Checking) {
+                        return answer;
+                    }
+                    glib::timeout_future(PAUSE).await;
+                    if wanted().is_none() {
+                        return answer;
+                    }
+                }
             };
             let answer = patiently(ask, glib::timeout_future, || current().is_some()).await;
             let Some(page) = current() else { return };
-            let (played, selected) = (page.played(&query), page.selected());
+            let (played, selected) = (page.played(query), page.selected());
             let games = match answer {
                 Ok(games) => game_search::merge(played, games),
                 Err(failed) => {
                     page.show_games(&played, selected.as_deref());
                     return page.note(match failed {
                         Failed::Vpn => "This profile's VPN check did not pass, so nothing was searched",
-                        Failed::Busy(_) | Failed::NoAnswer => {
+                        Failed::Busy(_) | Failed::Checking | Failed::NoAnswer => {
                             "Roblox's search did not answer. A game link or place ID still works"
                         }
                     });
@@ -1316,7 +1348,7 @@ impl Page {
             page.show_games(&games, selected.as_deref());
             let weak = glib::SendWeakRef::from(page.downgrade());
             gio::spawn_blocking(move || {
-                game_search::decorate(games, |games| {
+                game_search::decorate(games, &asker, |games| {
                     let weak = weak.clone();
                     glib::idle_add_once(move || {
                         if let Some(page) = weak.upgrade().filter(|page| page.imp().edit.get() == edit) {
@@ -1351,7 +1383,7 @@ impl Page {
     /// What joining the selected row gives `win.join`.
     fn selected(&self) -> Option<String> {
         let imp = self.imp();
-        imp.selected.get().and_then(|i| imp.found.borrow().get(i).map(|(_, join)| join.clone()))
+        imp.selected.get().and_then(|i| imp.found.borrow().get(i).map(|(_, join, _)| join.clone()))
     }
 
     /// The row that joins `selected` stays selected, wherever it is now.
@@ -1402,7 +1434,7 @@ impl Page {
     /// `current` is whether it is for what is typed now. If not, it is only there
     /// to be looked at.
     fn add_game(&self, into: &gtk::Box, game: &Game, current: bool) {
-        self.add_row(into, &self.about_game(game), current.then(|| game.place.to_string()));
+        self.add_row(into, &self.about_game(game), current.then(|| game.place.to_string()), game.name.clone());
     }
 
     fn about_game(&self, game: &Game) -> gtk::Box {
@@ -1455,6 +1487,11 @@ impl Page {
         note.set_margin_start(10);
         note.set_margin_top(12);
         self.parts().rows.append(&note);
+        // After the name of the row Return joins, if there is one.
+        let imp = self.imp();
+        let name = imp.selected.get().and_then(|i| imp.found.borrow().get(i).map(|(.., name)| name.clone()));
+        let what = name.map_or(what.to_owned(), |name| format!("{name}. {what}"));
+        self.parts().entry.update_property(&[gtk::accessible::Property::Description(&what)]);
         self.show_whether_it_goes();
     }
 
@@ -1472,7 +1509,7 @@ impl Page {
 
     /// `join` is what the row hands `win.join`. Without it nothing can be done
     /// with the row.
-    fn add_row(&self, into: &gtk::Box, content: &gtk::Box, join: Option<String>) {
+    fn add_row(&self, into: &gtk::Box, content: &gtk::Box, join: Option<String>, name: String) {
         let row = gtk::Button::builder().child(content).css_classes(["flat"]).sensitive(join.is_some()).build();
         into.append(&row);
         self.imp().shown.borrow_mut().push(row.clone());
@@ -1485,32 +1522,39 @@ impl Page {
                 page.go();
             }
         });
-        // Motion and not enter: rows that appear under a resting pointer must
-        // not take the selection from the first one.
+        // Only a pointer that moves takes the selection. GTK makes up a motion
+        // event after every layout, so rows that appeared under a resting pointer,
+        // or got their icons there, would take it too. Those events have no time.
         let motion = gtk::EventControllerMotion::new();
         let weak = self.downgrade();
-        motion.connect_motion(move |_, _, _| {
+        motion.connect_motion(move |motion, _, _| {
+            if motion.current_event_time() == 0 {
+                return;
+            }
             if let Some(page) = weak.upgrade().filter(|page| page.imp().selected.get().is_some_and(|i| i != at)) {
                 page.select(Some(at));
             }
         });
         row.add_controller(motion);
-        self.imp().found.borrow_mut().push((row, join));
+        self.imp().found.borrow_mut().push((row, join, name));
     }
 
-    /// Mark the row Return joins. Focus stays in the entry, so a screen reader
-    /// is told which one it is.
+    /// Mark the row Return joins. Focus stays in the entry, so its description
+    /// says which one it is: GTK 4.24 does not pass the relation on to a screen
+    /// reader.
     fn select(&self, which: Option<usize>) {
         let p = self.parts();
         self.imp().selected.set(which);
         p.entry.reset_relation(gtk::AccessibleRelation::ActiveDescendant);
-        for (i, (row, _)) in self.imp().found.borrow().iter().enumerate() {
+        p.entry.reset_property(gtk::AccessibleProperty::Description);
+        for (i, (row, _, name)) in self.imp().found.borrow().iter().enumerate() {
             if Some(i) != which {
                 row.remove_css_class("selected");
                 continue;
             }
             row.add_css_class("selected");
             p.entry.update_relation(&[gtk::accessible::Relation::ActiveDescendant(row.upcast_ref())]);
+            p.entry.update_property(&[gtk::accessible::Property::Description(name)]);
             if let Some(view) = p.result.child().and_downcast::<gtk::Viewport>() {
                 view.scroll_to(row, None);
             }
@@ -1646,12 +1690,21 @@ fn dim(text: &str) -> gtk::Label {
 
 /// Whether `text` is somebody's link rather than a game's name, readable or not.
 ///
-/// A link is never sent to the search: it may carry a private server's code.
+/// A link is never sent to the search: it may carry a private server's code. Nor
+/// is what may be such a code alone, a long run of digits or of digits and letters.
 fn is_link(text: &str) -> bool {
     let text = text.to_ascii_lowercase();
+    let code = |run: &str| run.len() >= 20 && run.bytes().any(|b| b.is_ascii_digit());
+    // discord.gg/x, and not 1v1.LOL or 1/2.
+    let address = |word: &str| {
+        let end = word.split_once('/').and_then(|(host, _)| host.rsplit_once('.'));
+        end.is_some_and(|(_, end)| end.len() > 1 && end.bytes().all(|b| b.is_ascii_alphabetic()))
+    };
     // "blox.com" for ro.blox.com, which the Roblox app's share links use.
     ["://", "blox.com", "roblox:", "roblox-player:", "www.", "linkcode", "code="].iter().any(|part| text.contains(part))
         || text.len() > 200
+        || text.split_whitespace().any(address)
+        || text.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_').any(code)
 }
 
 /// What a pasted link is, in two lines. Never the link itself: it may carry a
@@ -1836,6 +1889,25 @@ mod tests {
 
     #[test]
     #[ignore = "requires a GTK display; run alone"]
+    fn signing_out_takes_the_character_off_the_logo() {
+        adw::init().unwrap();
+        let page = Page::new(&gtk::Label::new(None), Rc::default());
+        let dir = profile::dir(&page.config().borrow().profile).unwrap();
+        // As if somebody's were there. Nobody is signed in on this profile.
+        page.imp().player_of.replace(Some(dir));
+        page.imp().user.set(Some(156));
+        page.parts().character.set_visible(true);
+        page.look_again();
+        let started = std::time::Instant::now();
+        while page.parts().character.get_visible() {
+            assert!(started.elapsed() < Duration::from_secs(10));
+            glib::MainContext::default().iteration(false);
+        }
+        assert_eq!(page.imp().user.get(), None);
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run alone"]
     fn a_row_stays_the_same_button_when_its_creator_arrives() {
         adw::init().unwrap();
         let page = Page::new(&gtk::Label::new(None), Rc::default());
@@ -1851,6 +1923,25 @@ mod tests {
         assert!(row.parent().is_some(), "a click that began on it would be lost");
         assert_eq!(page.imp().found.borrow()[0].0, row);
         assert_ne!(row.child(), before);
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run alone"]
+    fn choosing_another_profile_cancels_the_search_and_drops_its_rows() {
+        adw::init().unwrap();
+        let config = Rc::new(RefCell::new(ShellConfig::default()));
+        config.borrow_mut().profile = "one".into();
+        let page = Page::new(&gtk::Label::new(None), config.clone());
+        page.expand("a");
+        let (asker, edit) = (page.asker().unwrap(), page.imp().edit.get());
+        page.add_row(&page.parts().rows, &gtk::Box::default(), Some("10".into()), "A game".into());
+        // Said again for the same profile, as when a build is installed.
+        page.describe();
+        assert!(!asker.cancelled() && page.imp().found.borrow().len() == 1);
+        config.borrow_mut().profile = "two".into();
+        page.describe();
+        assert!(asker.cancelled() && page.imp().found.borrow().is_empty());
+        assert!(page.imp().edit.get() > edit, "an answer for the old profile would still be shown");
     }
 
     #[test]
@@ -1886,10 +1977,27 @@ mod tests {
             "ro.blox.com/Ebh5?pid=share",
             "share?code=abc&type=Server",
             "roblox-player:1+launchmode:play+gameinfo:secret and more",
+            "31415926535897932384626433832795",
+            "99999999999999999999",
+            "code: 31415926535897932384626433832795",
+            "3f2a9c0de4b85147a6d0c9e8f7b61a25",
+            "3f2a9c0d-e4b8-5147-a6d0-c9e8f7b61a25",
+            "discord.gg/x",
+            "join discord.gg/x now",
         ] {
             assert!(is_link(link), "{link}");
         }
-        for name in ["phantom forces", "Adopt Me!", "[UPD] Tower: Defence", "ドア"] {
+        for name in [
+            "phantom forces",
+            "Adopt Me!",
+            "[UPD] Tower: Defence",
+            "ドア",
+            "Natural Disaster Survival 2",
+            "99 Nights in the Forest",
+            "1v1.LOL",
+            "[UPD 24.5] 1/2 Tycoon",
+            "supercalifragilisticexpialidocious",
+        ] {
             assert!(!is_link(name), "{name}");
         }
     }

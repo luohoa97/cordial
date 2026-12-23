@@ -17,7 +17,17 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// the full string in any report for exactly that reason: a build made from a
 /// working tree several agents were editing is otherwise indistinguishable from
 /// a committed one.
-pub const GIT_SHA: Option<&str> = option_env!("CORDIAL_GIT_SHA");
+pub const GIT_SHA: Option<&str> = commit_from(option_env!("CORDIAL_GIT_SHA"));
+
+/// An empty stamp is no commit. The packaging scripts export one at a release
+/// tag, and cargo hands its own environment to rustc, so `option_env!` sees
+/// `Some("")` there whatever `build.rs` does: "0.37.0 ()", and Nightly.
+const fn commit_from(stamp: Option<&str>) -> Option<&str> {
+    match stamp {
+        Some(sha) if !sha.is_empty() => Some(sha),
+        _ => None,
+    }
+}
 
 /// What this is, under what licence, and where it came from.
 ///
@@ -190,6 +200,14 @@ mod tests {
             }
             None => assert_eq!(text, VERSION),
         }
+    }
+
+    #[test]
+    fn an_empty_stamp_is_a_release() {
+        assert_eq!(commit_from(Some("")), None);
+        assert_eq!(commit_from(None), None);
+        assert_eq!(commit_from(Some("0fdbb44a1")), Some("0fdbb44a1"));
+        assert_eq!(channel_from(commit_from(Some("")), None), Channel::Stable);
     }
 
     #[test]

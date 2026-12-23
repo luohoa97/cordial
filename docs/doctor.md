@@ -23,6 +23,11 @@ one line with a level, and anything that is not `ok` says what to do about it.
 > The output shows your home directory as `~` and never names a profile, so it is
 > safe to paste into an issue.
 
+If you can make a problem happen again, turn on **Record a detailed log** on the
+same screen before you start Roblox, make it happen, then press **Save logs…**.
+The switch only affects games started after you turn it on, and it turns off when
+Cordial closes.
+
 ## What is checked
 
 | Check | What it reports |

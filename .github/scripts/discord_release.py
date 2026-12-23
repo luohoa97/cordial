@@ -101,13 +101,13 @@ def trim_body(body: str, budget: int, url: str) -> str:
 def source_field(assets: list[dict], repo: str, tag: str) -> str:
     """The Source Code field: package links, then ZIP and TAR, within 1,024.
 
-    Checksums and signatures are dropped first, then packages from the end until it fits.
+    Checksums, signatures and .zsync files are dropped first, then packages from the end until it fits.
     The ZIP and TAR links always stay; they are the last thing in the field.
     """
     keep = [
         a
         for a in assets
-        if a["name"] != "SHA256SUMS" and not a["name"].endswith(".cosign.bundle")
+        if a["name"] != "SHA256SUMS" and not a["name"].endswith((".cosign.bundle", ".zsync"))
     ]
     fixed = (
         f"[ZIP](https://github.com/{repo}/zipball/{tag})"

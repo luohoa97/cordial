@@ -39,10 +39,13 @@ fn a_session_links_forwards_and_writes_an_exit_record() {
             std::thread::sleep(Duration::from_millis(20));
         }
         server.publish_engine_version("0.700.1".into());
-        server.publish_game_joined(
-            GameJoined { place_id: 42, universe_id: None, job_id: Some("abc".into()), at: 5000 },
-            cordial_protocol::msg::SessionState { signed_in: true, user_id: Some(7) },
-        );
+        server.publish_game_joined(GameJoined {
+            place_id: 42,
+            universe_id: None,
+            job_id: Some("abc".into()),
+            at: 5000,
+        });
+        server.publish_session_state(cordial_protocol::msg::SessionState { signed_in: true, user_id: Some(7) });
         server.publish_game_presence(GamePresence { details: Some("Obby".into()), ..Default::default() });
         // Let the pump write them before the "runtime" goes away.
         std::thread::sleep(Duration::from_millis(600));
@@ -103,6 +106,8 @@ fn a_launcher_hears_the_runtime_through_the_session_and_can_stop_it() {
             std::thread::sleep(Duration::from_millis(20));
         }
         server.publish_engine_version("0.700.1".into());
+        server.publish_game_joined(GameJoined { place_id: 42, universe_id: None, job_id: None, at: 5000 });
+        server.publish_session_state(cordial_protocol::msg::SessionState { signed_in: true, user_id: Some(7) });
         std::thread::sleep(Duration::from_secs(30));
     });
 
@@ -114,7 +119,11 @@ fn a_launcher_hears_the_runtime_through_the_session_and_can_stop_it() {
             let seen = seen.clone();
             let mut o = OpenOptions::new("x");
             o.expect_id = Some(cordial_rosemary::RUNTIME_ID.into());
-            o.on_event = Arc::new(move |ev| seen.lock().unwrap().push(ev.ev.clone()));
+            o.on_event = Arc::new(move |ev| {
+                // Never `false` on the way to `true`: somebody who joined a game is signed in.
+                assert_ne!(ev.p.get("signed_in"), Some(&false.into()), "the session said signed out");
+                seen.lock().unwrap().push(ev.ev.clone())
+            });
             match Link::open(&launcher_dir, o) {
                 Ok(l) => break l,
                 Err(e) => {
@@ -126,6 +135,11 @@ fn a_launcher_hears_the_runtime_through_the_session_and_can_stop_it() {
         // The session's own snapshot carries the version once the runtime has said it.
         while link.snapshot().engine_version.is_none() && !seen.lock().unwrap().iter().any(|e| e == "engine.version") {
             assert!(Instant::now() < deadline, "the runtime's event never came through the session");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // A join names a user, and the launcher has to end up knowing it.
+        while !link.snapshot().session_state.is_some_and(|s| s.signed_in && s.user_id == Some(7)) {
+            assert!(Instant::now() < deadline, "the launcher never heard that somebody is signed in");
             std::thread::sleep(Duration::from_millis(50));
         }
         link.stop(Duration::from_secs(1)).expect("the session should accept a stop");
