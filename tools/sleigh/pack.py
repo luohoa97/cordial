@@ -1,8 +1,8 @@
 """Finishes the layers that sleigh.py renders: python3 pack.py RAW OUT
 
 Puts the shadow on the page into back.png and Santa's shadow on the sleigh into santa.png, clears what
-front.png hides, shrinks the files, and writes slot.json, camera.json and place.json. Then checks that the
-layers add up to the render of the whole scene, and that camera.json's numbers meet its dots.
+front.png hides, shrinks the files, and writes slot.json and place.json. Then checks that the
+layers add up to the render of the whole scene, and that the camera's numbers meet its dots.
 """
 import json
 import math
@@ -77,7 +77,7 @@ for name, px in layers.items():
     Image.fromarray(px.astype(np.uint8)).save(f"{out}/{name}.png", optimize=True)
 
 # --- the numbers
-view, projection, rider = (np.array(scene[n]) for n in ("view", "projection", "rider"))
+view, projection = (np.array(scene[n]) for n in ("view", "projection"))
 
 
 def canvas_at(point):
@@ -102,34 +102,6 @@ slot = dict(x=sx - FEET[0] / 720 * size / width, y=sy - (LIFT * stud + (FEET[1] 
             width=size / width, height=size / height)
 save("slot", {n: round(v, 4) for n, v in slot.items()})
 
-lights = []
-for power, _, place, colour in scene["lights"]:
-    way, axis = np.array(place) - seat, np.array(place) - scene["lit"]
-    far = np.linalg.norm(way)
-    strength = power / (math.pi * far) ** 2 * (way @ axis) / far / np.linalg.norm(axis)
-    lights.append(dict(direction=(way / far).round(4).tolist(), colour=colour, strength=round(strength, 3)))
-to_rider = np.linalg.inv(rider)
-save("camera", dict(
-    about=[
-        "World axes, right-handed, one unit is a stud: x to the picture's right, y away from the viewer, z up. The camera is level with x.",
-        "Rider axes: x to the rider's left, y up, z to the rider's front. The origin is on the seat, under the thighs below the hip joints.",
-        "Matrices are lists of rows, for column vectors: clip = projection * view * rider * point.",
-        "Clip space is OpenGL's (x right, y up, z from -1 near to 1 far). The camera looks along its own -z.",
-        "Roblox's avatar.obj has y up and its front at -z: turn it by 180 degrees about y first.",
-        "view is made of pitch (down) and distance (to the world's origin), rider of yaw (0 would face the viewer), climb and scale.",
-        "projection is made of vertical_fov, the canvas and shift (parts of the canvas width, as in Blender).",
-        "canvas is in page pixels, place.json puts it on the page. points_on_canvas are parts of its width and height, from the top left.",
-        "Lights: direction points to the light, in world axes. Colours are linear. A matt surface that faces the light gives off",
-        "its colour * light colour * strength, and everywhere its colour * ambient. Blender then applied Khronos PBR Neutral.",
-    ],
-    canvas=[width, height], yaw=scene["yaw"], climb=scene["climb"], pitch=scene["camera"]["PITCH"], distance=scene["camera"]["DISTANCE"],
-    vertical_fov=scene["vertical_fov"], shift=scene["shift"], near=.1, far=1000, view=scene["view"], projection=scene["projection"],
-    rider=scene["rider"], rider_scale=scene["rider_size"], points_in_world=scene["marks"],
-    points_for_rider={n: (to_rider @ [*p, 1])[:3].round(4).tolist() for n, p in scene["marks"].items()},
-    points_on_canvas={n: [round(v, 5) for v in canvas_at(p)] for n, p in scene["marks"].items()},
-    reins=dict(colour=scene["rein"][0], radius=scene["rein"][1]),
-    lights=lights, ambient=[round(c * scene["sky"][0], 4) for c in scene["sky"][1]]))
-
 # --- the checks
 stack = over(layers["front"], over(layers["santa"], layers["back"]))
 for page in (0x22, 0x22, 0x26), (0xfa,) * 3:
@@ -139,14 +111,13 @@ for page in (0x22, 0x22, 0x26), (0xfa,) * 3:
     assert off.mean() < 1 and (off > 16).mean() < .002
 Image.fromarray((off * 8).clip(0, 255).astype(np.uint8)).save(f"{raw}/difference.png")
 
-saved = json.load(open(f"{out}/camera.json"))
 dots = load(f"{raw}/marks.png")
-for (name, at), colour in zip(saved["points_on_canvas"].items(), ((1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 0), (1, 0, 1))):
-    middle = dots[..., :3].mean(2, keepdims=True)
+for (name, point), colour in zip(scene["marks"].items(), ((1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 0), (1, 0, 1))):
+    at, middle = canvas_at(point), dots[..., :3].mean(2, keepdims=True)
     mine = (((dots[..., :3] > middle) == colour).all(2)) * (dots[..., 3] > 127)
     ys, xs = np.where(mine)
     miss = math.dist(((xs.mean() + .5) / k, (ys.mean() + .5) / k), (at[0] * width, at[1] * height))
-    print(f"{name}: {miss:.2f} page pixels between camera.json and the render")
+    print(f"{name}: {miss:.2f} page pixels between the camera's numbers and the render")
     assert miss < 1
 solid = np.where(over(layers["santa"], over(layers["front"], layers["back"]))[..., 3] > 200)
 print(f"on the page: x {left + solid[1].min() / k:.0f} to {left + solid[1].max() / k:.0f}, y {top + solid[0].min() / k:.0f} to {top + solid[0].max() / k:.0f}")
