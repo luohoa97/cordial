@@ -311,5 +311,7 @@ XDG_CONFIG_HOME=~/.cache/cordial-agent-<yours>/config just client --run 30
 
 Start a test shell under its own `dbus-run-session`, or it owns
 `io.github.luohoa97.Cordial` on the real bus and the user's Cordial will not
-start. `CORDIAL_PROFILE_ROOT` moves `profile.rs` for unit tests only, not the
+start. Give that bus a private `XDG_RUNTIME_DIR` as well (mode 700, a short path,
+`WAYLAND_DISPLAY` absolute), or it can replace the desktop's accessibility socket.
+`CORDIAL_PROFILE_ROOT` moves `profile.rs` for unit tests only, not the
 client. More: [docs/agents/testing.md](docs/agents/testing.md).

@@ -174,7 +174,13 @@ directory, then deleted it with the rest of its scratch. Redirect all three. And
 real session bus owns that name, and the user's own Cordial then hands its
 activation to it and exits in a tenth of a second -- on 2026-10-08 an agent's
 leftover shell, displaying into a nested sway nobody could see, made the
-maintainer's Flatpak look like it would not start. Use a path on disk — `/tmp` is tmpfs
+maintainer's Flatpak look like it would not start. Give that bus a private
+`XDG_RUNTIME_DIR` too, mode 700 and short, because a unix socket path stops at
+108 bytes: a bus born with the real one can start a second accessibility bus,
+which replaces `$XDG_RUNTIME_DIR/at-spi/bus_1`, and every GTK program on the
+desktop then logs `Unable to connect to the accessibility bus` until
+`at-spi-dbus-bus` is restarted. `WAYLAND_DISPLAY` has to be an absolute path
+then. Use a path on disk — `/tmp` is tmpfs
 and comes out of RAM — and delete it when you are done. `CORDIAL_PROFILE_ROOT`
 redirects `profile.rs` only, which is what the unit tests use; it does **not**
 move the client, which still hardcodes its own path.
