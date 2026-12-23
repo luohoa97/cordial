@@ -639,12 +639,18 @@ pub fn engine_data_bytes(profile_dir: &Path) -> u64 {
 
 /// Delete `<profile>/data`, returning what it freed.
 ///
+/// Takes the profile's claim itself and holds it until it is done: a client can
+/// start while the question "clear it?" is on the screen, and it must not lose
+/// its storage while it runs.
+///
 /// **Renamed aside first, then deleted.** A half-removed `data/` is worse than
 /// either state -- the engine would find some of its files and not others, and
 /// this project has spent a day on a bug that presents as exactly that kind of
 /// inconsistency. The rename is atomic within the profile, so an interrupted
 /// call leaves either the old directory or none, never half of one.
-pub fn clear_engine_data(profile_dir: &Path) -> Result<u64, String> {
+pub fn clear_engine_data(name: &str) -> Result<u64, String> {
+    let claim = acquire(name).map_err(|e| e.to_string())?;
+    let profile_dir = claim.profile_dir();
     let freed = engine_data_bytes(profile_dir);
     // Always the profile's own prefix, never `ROSEMARY_PREFIX`: that variable
     // can point at a prefix shared with something else, which is not this
@@ -1720,7 +1726,7 @@ mod tests {
             std::fs::write(profile.join(kept), "keep").unwrap();
         }
 
-        assert_eq!(clear_engine_data(&profile), Ok(120));
+        assert_eq!(clear_engine_data("p"), Ok(120));
 
         for gone in ["data", "data.clearing", "rosemary/prefix", "rosemary-prefix.clearing"] {
             assert!(!profile.join(gone).exists(), "{gone} must be gone");
@@ -1728,7 +1734,16 @@ mod tests {
         for kept in ["cookies", "flags.json", "rosemary/other/c"] {
             assert_eq!(std::fs::read_to_string(profile.join(kept)).unwrap(), "keep", "{kept}");
         }
-        assert_eq!(clear_engine_data(&profile), Ok(0), "nothing stored is not a failure");
+        assert_eq!(clear_engine_data("new"), Ok(0), "nothing stored is not a failure");
+    }
+
+    #[test]
+    fn stored_data_is_not_cleared_under_a_client_that_has_the_profile() {
+        let (root, _g) = scratch("clear-held");
+        std::fs::create_dir_all(root.join("p/data")).unwrap();
+        let _client = acquire("p").unwrap();
+        assert!(clear_engine_data("p").unwrap_err().contains("already open"));
+        assert!(root.join("p/data").exists());
     }
 
     /// The button says "this profile's data". A prefix shared through
@@ -1747,7 +1762,7 @@ mod tests {
 
         let previous = std::env::var_os("ROSEMARY_PREFIX");
         std::env::set_var("ROSEMARY_PREFIX", &shared);
-        let cleared = clear_engine_data(&profile);
+        let cleared = clear_engine_data("p");
         match previous {
             Some(v) => std::env::set_var("ROSEMARY_PREFIX", v),
             None => std::env::remove_var("ROSEMARY_PREFIX"),
