@@ -75,7 +75,8 @@ button.landing-go:hover { filter: brightness(1.1); }
 .landing.open button.landing-go { border-radius: 11px; box-shadow: none; }
 .landing-result { opacity: 0; transition: opacity 120ms; }
 .landing.open .landing-result { opacity: 1; transition: opacity 180ms 130ms; }
-.landing-result button { padding: 9px 14px 9px 10px; border-radius: 12px; font-weight: 500; }
+/* A pointer that moves selects the row, so a hovered one must not look selected too. */
+.landing-result button { background: none; padding: 9px 14px 9px 10px; border-radius: 12px; font-weight: 500; }
 .landing-result button.selected { background: alpha(@window_fg_color, .08); }
 .landing-rows { transition: opacity 120ms; }
 .landing-rows.waiting { opacity: .45; }
