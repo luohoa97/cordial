@@ -425,12 +425,10 @@ pub(super) fn build_roblox_page(
     clear_row.add_suffix(&clear);
     {
         let window = parent.as_ref().clone();
-        let dir = profile_dir.clone();
         let name = profile_name.clone();
         let row = clear_row.clone();
         let clear_btn = clear.clone();
         clear.connect_clicked(move |_| {
-            let Some(dir) = dir.clone() else { return };
             // A client holding the profile has these files open, and deleting
             // them under it is how a profile gets half-removed while something
             // is still writing to it. ADR-012's lock is what answers "is
@@ -469,7 +467,7 @@ You stay signed in, and your plugins and what you allowed them to do are untouch
             let name = name.clone();
             dialog.connect_response(None, move |dialog, response| {
                 if response == "clear" {
-                    match cordial_shell::profile::clear_engine_data(&dir) {
+                    match cordial_shell::profile::clear_engine_data(&name) {
                         Ok(freed) => {
                             row.set_subtitle(&format!(
                                 "Cleared {}. Nothing stored for the {name} profile now.",

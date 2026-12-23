@@ -339,20 +339,10 @@ fn build_plugin_row(
             let profile_for_forget = profile_dir_for_remove.clone();
             dialog.connect_response(None, move |dialog, response| {
                 if response == "remove" {
-                    match unpack::uninstall(&root, &id) {
+                    let forget = also_delete.as_ref().is_some_and(|c| c.is_active());
+                    match remove_plugin(&root, &id, profile_for_forget.as_deref().filter(|_| forget)) {
                         Ok(()) => group.remove(&expander),
                         Err(e) => tracing::warn!(target: "plugins", "could not remove plugin {id}: {e}"),
-                    }
-                    // After the files, and only if asked. Ordered this way so a
-                    // failure to delete the plugin does not silently take the
-                    // user's settings with it -- uninstall is the thing they
-                    // pressed the button for, and this is the extra.
-                    if also_delete.as_ref().is_some_and(|c| c.is_active()) {
-                        if let Some(dir) = profile_for_forget.as_ref() {
-                            if let Err(e) = plugin_data::forget(dir, &id) {
-                                tracing::warn!(target: "plugins", "could not delete {id}'s saved data: {e}");
-                            }
-                        }
                     }
                 }
                 dialog.close();
@@ -736,9 +726,43 @@ pub(super) fn build_plugins_page(
     PluginsPage { page, installed: user_group, master }
 }
 
+/// Uninstall `id`, and then delete what the profile `forget_in` keeps for it.
+///
+/// In that order, and only after a success: a plugin that could not be deleted
+/// is still installed, and must not lose its settings and permissions.
+fn remove_plugin(root: &Path, id: &str, forget_in: Option<&Path>) -> Result<(), String> {
+    unpack::uninstall(root, id)?;
+    if let Some(Err(e)) = forget_in.map(|dir| plugin_data::forget(dir, id)) {
+        tracing::warn!(target: "plugins", "could not delete {id}'s saved data: {e}");
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plugin_that_could_not_be_removed_keeps_its_data() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = std::env::temp_dir().join(format!("cordial-remove-plugin-{}", std::process::id()));
+        let (root, profile) = (scratch.join("plugins"), scratch.join("profile"));
+        std::fs::create_dir_all(root.join("p")).unwrap();
+        std::fs::create_dir_all(&profile).unwrap();
+        enablement::set_enabled(&profile, "p", false).unwrap();
+        let mode = |mode| std::fs::set_permissions(&root, std::fs::Permissions::from_mode(mode)).unwrap();
+
+        mode(0o555);
+        // Root is not stopped by the mode, and CI may run as root.
+        if std::fs::create_dir(root.join("probe")).is_err() {
+            assert!(remove_plugin(&root, "p", Some(&profile)).is_err());
+            assert!(!plugin_data::footprint(&profile, "p").is_empty(), "the plugin is still installed");
+        }
+        mode(0o755);
+        remove_plugin(&root, "p", Some(&profile)).unwrap();
+        assert!(plugin_data::footprint(&profile, "p").is_empty(), "asked for, and the plugin is gone");
+        std::fs::remove_dir_all(&scratch).unwrap();
+    }
 
     /// A manifest built for this test and nowhere near the UI. The distinction
     /// matters here more than it usually would: a fixture that could reach the
