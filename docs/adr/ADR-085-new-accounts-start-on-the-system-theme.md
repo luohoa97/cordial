@@ -7,7 +7,9 @@
 
 Before the engine loads its storage, `cordial-run` changes Mode "Light" to
 "System" for every account it has not seen in this profile, and writes the
-account's ID to `theme-accounts` in the profile. It never changes that account again.
+account's ID to `theme-accounts` beside the engine's files. It never changes that
+account again, unless the profile's stored data is cleared: that deletes the saved
+themes and the list with them, and Roblox starts over with "Light".
 
 ## Why
 

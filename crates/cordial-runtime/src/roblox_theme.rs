@@ -6,16 +6,18 @@
 //! that ([ADR-085](../../../docs/adr/ADR-085-new-accounts-start-on-the-system-theme.md)).
 
 use std::collections::BTreeSet;
-use std::io;
-use std::path::Path;
+use std::fs::{File, OpenOptions};
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
 
 /// Give every account in `app_storage` that `record` does not list the desktop's
 /// theme, and list it. Call it before the engine loads its storage, which it does
 /// once and then saves over the file. Returns how many accounts changed.
 pub fn default_to_system(app_storage: &Path, record: &Path, dark: bool) -> io::Result<usize> {
-    let text = match std::fs::read_to_string(app_storage) {
+    // Opened for writing too, because the rename below would replace a read-only file.
+    let text = match OpenOptions::new().read(true).write(true).open(app_storage) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
-        text => text?,
+        file => io::read_to_string(file?)?,
     };
     let mut seen: BTreeSet<String> = match std::fs::read_to_string(record) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => BTreeSet::new(),
@@ -26,11 +28,14 @@ pub fn default_to_system(app_storage: &Path, record: &Path, dark: bool) -> io::R
     if seen.len() == known {
         return Ok(0);
     }
-    // The record first: if the second write fails an account stays on Light, and the
-    // other way round a Light chosen later would be undone at the next launch.
-    replace(record, &seen.into_iter().map(|id| id + "\n").collect::<String>())?;
-    if let Some(storage) = storage {
-        replace(app_storage, &storage)?;
+    // Both are written out before either takes effect, so a full disk marks nobody done.
+    let new_storage = storage.map(|text| write_beside(app_storage, &text)).transpose()?;
+    let new_record = write_beside(record, &seen.into_iter().map(|id| id + "\n").collect::<String>())?;
+    // The record first: a crash in between leaves an account on Light, and the other
+    // way round a Light chosen later would be undone at the next launch.
+    std::fs::rename(new_record, record)?;
+    if let Some(new_storage) = new_storage {
+        std::fs::rename(new_storage, app_storage)?;
     }
     Ok(changed)
 }
@@ -60,14 +65,17 @@ fn with_system_mode(app_storage: &str, seen: &mut BTreeSet<String>, dark: bool) 
     (changed, Some(Value::Object(saved).to_string()))
 }
 
-/// Through a copy beside it, so a crash leaves the old file and the mode is kept.
-fn replace(path: &Path, text: &str) -> io::Result<()> {
+/// A new version of `path`, with its mode, to rename over it. Synced, because a rename
+/// can reach the disk before the bytes do and a power cut would leave an empty file.
+fn write_beside(path: &Path, text: &str) -> io::Result<PathBuf> {
     let new = path.with_extension("cordial-new");
-    if path.exists() {
-        std::fs::copy(path, &new)?;
+    let mut file = File::create(&new)?;
+    if let Ok(old) = path.metadata() {
+        file.set_permissions(old.permissions())?;
     }
-    std::fs::write(&new, text)?;
-    std::fs::rename(&new, path)
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    Ok(new)
 }
 
 #[cfg(test)]
@@ -103,6 +111,25 @@ mod tests {
         assert_eq!(modes(&app), r#"{"7":"light","8":"light","9":"systemLight"}"#);
         assert_eq!(default_to_system(&app, &record, true).unwrap(), 0);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_account_whose_change_was_not_saved_is_tried_again() {
+        let dir = std::env::temp_dir().join(format!("cordial-roblox-theme-unsaved-{}", std::process::id()));
+        // A directory where the new storage goes, which stops root as well.
+        let blocker = dir.join("appStorage.cordial-new");
+        std::fs::create_dir_all(&blocker).unwrap();
+        let (app, record) = (dir.join("appStorage.json"), dir.join("theme-accounts"));
+        let light = storage(r#"{"7":"light"}"#);
+        std::fs::write(&app, &light).unwrap();
+        assert!(default_to_system(&app, &record, true).is_err());
+        assert_eq!(std::fs::read_to_string(&app).unwrap(), light);
+        assert!(!record.exists());
+
+        std::fs::remove_dir(&blocker).unwrap();
+        assert_eq!(default_to_system(&app, &record, true).unwrap(), 1);
+        assert_eq!(modes(&app), r#"{"7":"systemDark"}"#);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

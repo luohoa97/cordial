@@ -146,10 +146,12 @@ fn start_activity(
     }
 
     // Before the directories are set, which is when the engine loads its storage.
+    // The record sits in the engine's data so that clearing one clears the other.
     let dark = cordial_window::prefers_dark();
+    let data = cordial_runtime::profile::engine_data();
     match cordial_runtime::roblox_theme::default_to_system(
-        &cordial_runtime::profile::engine_data().join("files/appData/LocalStorage/appStorage.json"),
-        &cordial_runtime::profile::engine_root().join("theme-accounts"),
+        &data.join("files/appData/LocalStorage/appStorage.json"),
+        &data.join("theme-accounts"),
         dark,
     ) {
         Ok(0) => {}
