@@ -671,6 +671,8 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
     dialog.set_content_height(700);
     dialog.set_title(&title);
 
+    empty_once_closed(&dialog, || ());
+
     view.load_uri(&request.url);
     dialog.present(Some(parent));
 
@@ -682,17 +684,41 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
     // got around to closing must not have its entry erased by the older
     // dialog's own belated signal.
     CURRENT_DIALOG.set(Some(dialog.clone()));
-    let tracked = dialog.clone();
-    dialog.connect_closed(move |_| {
+    // The dialog is the signal's argument and never a capture: a handler that
+    // holds its own object keeps the dialog, the view and the page's web
+    // process alive after the window has closed.
+    dialog.connect_closed(|closed| {
         finish_window_report();
         CURRENT_DIALOG.with_borrow_mut(|slot| {
-            if slot.as_ref() == Some(&tracked) {
+            if slot.as_ref() == Some(closed) {
                 *slot = None;
             }
         });
     });
 
     Some(dialog)
+}
+
+/// Take the page out of a web window that has closed, and then run `after`.
+///
+/// On Fedora 44 (GTK 4.22, libadwaita 1.9) the inside of a dialog drawn in an
+/// `AdwWindow` outlives the dialog, even when all it holds is a label. The page
+/// and its web process went on living in there.
+///
+/// Not from `closed` itself, which comes before the closing animation: the page
+/// would go blank while it is still sliding away. And not from the unmap, where
+/// taking out what has the focus makes GTK keep the empty dialog.
+fn empty_once_closed(dialog: &adw::Dialog, after: impl Fn() + Clone + 'static) {
+    dialog.connect_closed(move |closed| {
+        let after = after.clone();
+        closed.connect_unmap(move |gone| {
+            let (gone, after) = (gone.clone(), after.clone());
+            glib::idle_add_local_once(move || {
+                gone.set_child(None::<&gtk4::Widget>);
+                after();
+            });
+        });
+    });
 }
 
 /// The script every view needs, so `window.__globalRobloxAndroidBridge__` is in
@@ -1246,16 +1272,17 @@ fn register_bridge(user_content: &webkit6::UserContentManager) {
 /// property, so the manager and its handlers must be finished before
 /// `WebView::builder().build()`, and this half can only run after it.
 fn wire_bridge_messages(user_content: &webkit6::UserContentManager, view: &webkit6::WebView) {
-    {
-        let bridge_view = view.clone();
-        user_content.connect_script_message_received(Some(BRIDGE_EXECUTE_ROBLOX), move |_manager, value| {
-            forward_script_message(&bridge_view, value, BridgeHandler::ExecuteRoblox);
-        });
-    }
-    {
-        let bridge_view = view.clone();
-        user_content.connect_script_message_received(Some(BRIDGE_ROBLOX_WK_HYBRID), move |_manager, value| {
-            forward_script_message(&bridge_view, value, BridgeHandler::RobloxWkHybrid);
+    // Weakly: the view owns this manager, so a strong reference back would mean
+    // neither is ever freed.
+    for (name, handler) in [
+        (BRIDGE_EXECUTE_ROBLOX, BridgeHandler::ExecuteRoblox),
+        (BRIDGE_ROBLOX_WK_HYBRID, BridgeHandler::RobloxWkHybrid),
+    ] {
+        let bridge_view = view.downgrade();
+        user_content.connect_script_message_received(Some(name), move |_manager, value| {
+            if let Some(view) = bridge_view.upgrade() {
+                forward_script_message(&view, value, handler);
+            }
         });
     }
     // The probe's own channel. Printed directly and unconditionally once a
@@ -1845,37 +1872,45 @@ fn create_popup_view(
     dialog.set_content_width(900);
     dialog.set_content_height(700);
 
-    {
-        let dialog = dialog.clone();
-        let shown_view = view.clone();
-        view.connect_ready_to_show(move |_| {
-            let host = webview_policy::evaluate(&shown_view.uri().map(|u| u.to_string()).unwrap_or_default()).host;
-            header.set_title_widget(Some(&adw::WindowTitle::new(&host, "")));
-            dialog.set_title(&host);
-            dialog.present(Some(&chrome_parent));
-        });
-    }
+    // WebKit keeps the reference its `create` signal returns in a plain pointer
+    // and never drops it (`webkitWebViewCreateNewPage`, 2.54), so the view, and
+    // the page in it, would outlive the window. Dropping it here instead would
+    // be one too many the day WebKit does.
+    let kept = view.downgrade();
+    empty_once_closed(&dialog, move || {
+        if let Some(view) = kept.upgrade() {
+            // SAFETY: it is out of its window, and no handler or timer here
+            // holds a pop-up's view, so nothing uses it after this.
+            unsafe { view.run_dispose() };
+        }
+    });
+
+    // Held only until it is presented, after which the window owns it. The view
+    // is inside the dialog, so a handler on the view that kept it for longer
+    // would keep both, and the web process, after closing.
+    let unpresented = std::cell::RefCell::new(Some(dialog.clone()));
+    view.connect_ready_to_show(move |v| {
+        let Some(dialog) = unpresented.borrow_mut().take() else { return };
+        let host = webview_policy::evaluate(&v.uri().map(|u| u.to_string()).unwrap_or_default()).host;
+        header.set_title_widget(Some(&adw::WindowTitle::new(&host, "")));
+        dialog.set_title(&host);
+        dialog.present(Some(&chrome_parent));
+    });
     // The counterpart to `create`: a page calling `window.close()` on itself.
     // Closing the dialog rather than leaving an unresponsive window up with
     // nothing left in it to show anything.
     {
-        let dialog = dialog.clone();
+        let dialog = dialog.downgrade();
         // `AdwDialog::close` returns whether it accepted the request, which
         // `connect_close`'s own signature has no room for -- WebKit's `close`
         // signal wants a plain reaction, not a verdict.
         view.connect_close(move |_| {
-            let _ = dialog.close();
+            if let Some(dialog) = dialog.upgrade() {
+                let _ = dialog.close();
+            }
         });
     }
 
-    // **Untested: whether this leaks a closed popup.** `dialog` holds `view`
-    // (through `toolbar`), and `view`'s own signal connections above hold
-    // `dialog` back -- a reference cycle, if GTK's own teardown of a closed
-    // dialog does not break it by dropping the content widget (and with it
-    // the signal closures) before the cycle matters. This crate could not
-    // build to check, so it is written down rather than assumed away; a weak
-    // reference via `glib::clone!` would be the fix if a live run ever shows
-    // popup dialogs surviving their own closure.
     view
 }
 

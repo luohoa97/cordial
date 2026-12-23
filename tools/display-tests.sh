@@ -81,6 +81,8 @@ run() {
             the_compositor_draws_*|hyprland_*) continue ;;
             *disabled_routing*) extra=(CORDIAL_BROWSER_ACCOUNT_ROUTING=0) ;;
             hidden_title_bar*) extra=(CORDIAL_TITLE_BAR=hidden) ;;
+            # WebKit's sandbox does not start in the CI container.
+            a_closed_web_window*) extra=(WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1) ;;
         esac
         home=$(mktemp -d "$work/home/XXXX")
         ran=$((ran + 1))
@@ -102,6 +104,7 @@ run() {
 run cordial-shell src/lib.rs 'every_field_shape_actually_builds_a_widget'
 run cordial-shell src/main.rs '^(window::browser_|settings::tests::|landing::tests::|played::tests::)'
 run cordial-window tests/title_bar_window.rs .
+run cordial-window tests/webview_window.rs .
 
 echo "$ran run, $failed failed"
 # None at all means a rename broke the selection above, not that all is well.
