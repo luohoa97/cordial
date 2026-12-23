@@ -671,6 +671,8 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
     dialog.set_content_height(700);
     dialog.set_title(&title);
 
+    empty_once_closed(&dialog, || ());
+
     view.load_uri(&request.url);
     dialog.present(Some(parent));
 
@@ -695,6 +697,28 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest) 
     });
 
     Some(dialog)
+}
+
+/// Take the page out of a web window that has closed, and then run `after`.
+///
+/// On Fedora 44 (GTK 4.22, libadwaita 1.9) the inside of a dialog drawn in an
+/// `AdwWindow` outlives the dialog, even when all it holds is a label. The page
+/// and its web process went on living in there.
+///
+/// Not from `closed` itself, which comes before the closing animation: the page
+/// would go blank while it is still sliding away. And not from the unmap, where
+/// taking out what has the focus makes GTK keep the empty dialog.
+fn empty_once_closed(dialog: &adw::Dialog, after: impl Fn() + Clone + 'static) {
+    dialog.connect_closed(move |closed| {
+        let after = after.clone();
+        closed.connect_unmap(move |gone| {
+            let (gone, after) = (gone.clone(), after.clone());
+            glib::idle_add_local_once(move || {
+                gone.set_child(None::<&gtk4::Widget>);
+                after();
+            });
+        });
+    });
 }
 
 /// The script every view needs, so `window.__globalRobloxAndroidBridge__` is in
@@ -1847,6 +1871,19 @@ fn create_popup_view(
     dialog.set_child(Some(&toolbar));
     dialog.set_content_width(900);
     dialog.set_content_height(700);
+
+    // WebKit keeps the reference its `create` signal returns in a plain pointer
+    // and never drops it (`webkitWebViewCreateNewPage`, 2.54), so the view, and
+    // the page in it, would outlive the window. Dropping it here instead would
+    // be one too many the day WebKit does.
+    let kept = view.downgrade();
+    empty_once_closed(&dialog, move || {
+        if let Some(view) = kept.upgrade() {
+            // SAFETY: it is out of its window, and no handler or timer here
+            // holds a pop-up's view, so nothing uses it after this.
+            unsafe { view.run_dispose() };
+        }
+    });
 
     // Held only until it is presented, after which the window owns it. The view
     // is inside the dialog, so a handler on the view that kept it for longer

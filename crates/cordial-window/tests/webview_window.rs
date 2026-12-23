@@ -15,6 +15,43 @@ fn run(limit: u64, done: impl Fn() -> bool) {
     }
 }
 
+/// What `script` answers in the page.
+fn ask(page: &webkit6::WebView, script: &str) -> String {
+    let answer = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let slot = answer.clone();
+    page.evaluate_javascript(script, None, None, gtk4::gio::Cancellable::NONE, move |r| {
+        *slot.borrow_mut() = Some(r.map_or_else(|e| e.to_string(), |v| v.to_str().to_string()));
+    });
+    run(10, || answer.borrow().is_some());
+    let answer = answer.borrow_mut().take();
+    answer.expect("the page never answered")
+}
+
+/// Close a web window, and fail if it or its page is still there afterwards.
+fn close_and_expect_freed(dialog: adw::Dialog, what: &str) {
+    let view = page_in(&dialog);
+    // What is measured is the window's lifetime, not anything the page does.
+    view.stop_loading();
+    let (weak_dialog, weak_view) = (dialog.downgrade(), view.downgrade());
+    drop(view);
+    run(1, || false);
+
+    assert!(dialog.close(), "the close of {what} was refused");
+    drop(dialog);
+    // WebKit lets go of a view only once its own calls have been answered.
+    let closed = std::time::Instant::now();
+    run(15, || weak_dialog.upgrade().is_none() && weak_view.upgrade().is_none());
+
+    println!("{what}: waited {:?}", closed.elapsed());
+    assert!(weak_dialog.upgrade().is_none(), "the dialog outlived its close: {what}");
+    assert!(weak_view.upgrade().is_none(), "the web view outlived its dialog: {what}");
+}
+
+fn page_in(dialog: &adw::Dialog) -> webkit6::WebView {
+    let toolbar = dialog.child().and_downcast::<adw::ToolbarView>().expect("toolbar");
+    toolbar.content().and_downcast().expect("web view")
+}
+
 /// A closed web window that is still alive keeps its web process, and the page
 /// in it, running.
 #[test]
@@ -27,28 +64,31 @@ fn a_closed_web_window_is_freed() {
     let request =
         cordial_window::webview::WindowRequest { url: "https://www.roblox.com/".into(), ..Default::default() };
     // Both kinds of host window: plain where the compositor draws the title bar,
-    // libadwaita's where Cordial does.
+    // libadwaita's where Cordial does. Only the second draws the dialog inside
+    // itself, and that is where one was kept.
     for window in [gtk4::Window::new(), adw::Window::new().upcast()] {
+        window.set_default_size(1280, 720);
         window.present();
         let dialog = cordial_window::webview::open(&window, &request).expect("the policy allows roblox.com");
-        let toolbar = dialog.child().and_downcast::<adw::ToolbarView>().expect("toolbar");
-        let view = toolbar.content().and_downcast::<webkit6::WebView>().expect("web view");
-        // What is measured is the window's lifetime, not anything the page does.
-        view.stop_loading();
-        let (weak_dialog, weak_view) = (dialog.downgrade(), view.downgrade());
-        drop((toolbar, view));
-        run(1, || false);
-
-        assert!(dialog.close(), "the close was refused");
-        drop(dialog);
-        // WebKit lets go of a view only once its own calls have been answered.
-        let closed = std::time::Instant::now();
-        run(15, || weak_dialog.upgrade().is_none() && weak_view.upgrade().is_none());
-
-        let kind = window.type_();
-        println!("{kind}: waited {:?}", closed.elapsed());
-        assert!(weak_dialog.upgrade().is_none(), "the dialog outlived its close on a {kind}");
-        assert!(weak_view.upgrade().is_none(), "the web view outlived its dialog on a {kind}");
+        if let Some(host) = window.downcast_ref::<adw::Window>() {
+            // A window the page opens for itself is built separately.
+            let page = page_in(&dialog);
+            let settings = webkit6::prelude::WebViewExt::settings(&page).expect("settings");
+            settings.set_javascript_can_open_windows_automatically(true);
+            page.load_html("<p>opener</p>", Some("https://www.roblox.com/"));
+            run(10, || !page.is_loading());
+            ask(&page, "window.popup = window.open('https://www.roblox.com/'); ''");
+            let popup = || host.visible_dialog().filter(|d| d != &dialog);
+            run(10, || popup().is_some());
+            let popup = popup().expect("the page's pop-up");
+            assert_eq!(ask(&page, "String(popup.closed)"), "false");
+            close_and_expect_freed(popup, "a pop-up");
+            // Its view is disposed of rather than freed, which clears a weak
+            // reference just the same. The page is what must be gone.
+            run(5, || ask(&page, "String(popup.closed)") == "true");
+            assert_eq!(ask(&page, "String(popup.closed)"), "true", "the pop-up's page outlived its window");
+        }
+        close_and_expect_freed(dialog, window.type_().name());
         window.destroy();
     }
 }
