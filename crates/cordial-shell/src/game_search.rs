@@ -278,6 +278,8 @@ struct Asked {
     profile: PathBuf,
     since: Instant,
     why: HashMap<u64, Option<&'static str>>,
+    /// When there was no answer, if that was the last time.
+    failed: Option<Instant>,
 }
 
 static ASKED: Mutex<Option<Asked>> = Mutex::new(None);
@@ -285,6 +287,10 @@ static ASKED: Mutex<Option<Asked>> = Mutex::new(None);
 /// How long the above holds. Somebody may sign in to another account, or a game
 /// may open.
 const ASKED_AGE: Duration = Duration::from_secs(10 * 60);
+
+/// How long nothing is asked after no answer. An expired session never gets one,
+/// and each search would send it again and wait for it.
+const FAILED_AGE: Duration = Duration::from_secs(60);
 
 /// The reason to show for a game that cannot be played. One for sale can be:
 /// Roblox sells it on the way in.
@@ -308,21 +314,28 @@ fn mark(
     ask: impl FnOnce(&[u64]) -> Option<Vec<Playability>>,
 ) {
     let lock = || asked.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut why = lock()
+    let (mut why, failed) = lock()
         .as_ref()
         .filter(|asked| asked.profile == profile && asked.since.elapsed() < ASKED_AGE)
-        .map(|asked| asked.why.clone());
+        .map(|asked| (asked.why.clone(), asked.failed.is_some_and(|at| at.elapsed() < FAILED_AGE)))
+        .unzip();
     let new: Vec<u64> = games.iter().map(|game| game.universe).collect();
     let new: Vec<u64> =
         new.into_iter().filter(|universe| why.as_ref().is_none_or(|why| !why.contains_key(universe))).collect();
     // Not under the lock: it takes a request.
-    if let Some(answer) = (!new.is_empty()).then(|| ask(&new)).flatten() {
+    if !new.is_empty() && failed != Some(true) {
+        let answer = ask(&new);
         let mut asked = lock();
         // Another profile may have asked in the meantime.
         let kept = asked.take().filter(|kept| why.is_some() && kept.profile == profile);
-        let mut kept =
-            kept.unwrap_or_else(|| Asked { profile: profile.into(), since: Instant::now(), why: HashMap::new() });
-        kept.why.extend(answer.iter().map(|game| (game.universe_id, why_not(game))));
+        let mut kept = kept.unwrap_or_else(|| Asked {
+            profile: profile.into(),
+            since: Instant::now(),
+            why: HashMap::new(),
+            failed: None,
+        });
+        kept.failed = answer.is_none().then(Instant::now);
+        kept.why.extend(answer.iter().flatten().map(|game| (game.universe_id, why_not(game))));
         why = Some(kept.why.clone());
         *asked = Some(kept);
     }
@@ -623,8 +636,11 @@ mod tests {
             mark(&mut games, Path::new(profile), &asked, ask);
             fitting(games).iter().map(|game| game.universe).collect()
         };
-        // Signed out, or no answer: everything stays, and it is asked again.
+        // Signed out, or no answer: everything stays, and it is asked again a
+        // minute later.
         assert_eq!(shown("a", &|_| None), [1, 2, 3, 4, 5, 6]);
+        assert_eq!(shown("a", &|_| panic!("asked again at once")), [1, 2, 3, 4, 5, 6]);
+        asked.lock().unwrap().as_mut().unwrap().failed = Instant::now().checked_sub(FAILED_AGE);
         // 12 would not have been among the first ones anyway, and 3 is for sale.
         let answer = |new: &[u64]| {
             assert_eq!(new.len(), 2 * MOST);
@@ -641,12 +657,12 @@ mod tests {
         // Also when it is chosen while the first one's answer is on its way.
         let row = |universe| Game { universe, ..Default::default() };
         let late = |_: &[u64]| {
-            mark(&mut [row(1)], Path::new("b"), &asked, |_| Some(vec![said(1, "UnderReview")]));
+            mark(&mut [row(1)], Path::new("c"), &asked, |_| Some(vec![said(1, "UnderReview")]));
             Some(vec![said(30, "UnderReview")])
         };
         mark(&mut [row(30)], Path::new("a"), &asked, late);
         let mut games = [row(30)];
-        mark(&mut games, Path::new("b"), &asked, |_| None);
+        mark(&mut games, Path::new("c"), &asked, |_| None);
         assert_eq!(games[0].unavailable, None);
     }
 

@@ -55,7 +55,7 @@ documented, so it can change or stop without notice.
     IDs of up to twelve games found. The typed text is not in it. Signed out, or
     without an answer in two seconds for each request, all games stay in the
     results. An answer is kept for ten minutes, so typing on asks only for new
-    games. Paid games stay in the results, since they can be bought, and so do
+    games. After no answer nothing is asked for a minute. Paid games stay in the results, since they can be bought, and so do
     played ones, which are there before the answer (decision 8).
 
     Roblox judges the device by the User-Agent. Of 454 games on 2026-12-22 it
