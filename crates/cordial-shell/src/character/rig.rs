@@ -70,8 +70,8 @@ struct Build {
     /// The waving hand from its shoulder, and how far it goes to each side.
     waving: Vec3,
     wag: f64,
-    /// In the air as in Roblox's own fall: a hand from its shoulder, and the
-    /// degrees of a thigh and a shin.
+    /// The falling pose: a hand from its shoulder, and the degrees of a thigh and a
+    /// shin.
     held: [Vec3; 2],
     hangs: [[f64; 2]; 2],
 }

@@ -86,7 +86,7 @@ pub fn constants() -> String {
     let ([x, y, _], (sin, cos)) = (LOGO, TILT.to_radians().sin_cos());
     [
         format!("#define STUD {STUD:?}\n#define LOGO vec2({x:?}, {y:?})\n#define UNIT {UNIT:?}\n"),
-        // Five digits, as before: with more a pixel of the shadow could round differently.
+        // Five digits are a hundredth of a pixel across the logo.
         format!("#define TILT vec2({cos:.5}, {sin:.5})\n"),
         format!("#define CAPSULES {CAPSULES}\n#define CHEST_SLOT {CHEST_SLOT}\n"),
     ]

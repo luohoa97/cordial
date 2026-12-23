@@ -94,6 +94,15 @@ fn remember_slow(driver: &str, list: &Path) {
     }
 }
 
+/// `Err` where this driver is known not to do.
+fn usable(context: &gdk::GLContext) -> Result<(), String> {
+    let name = driver(context)?;
+    if is_slow(&name, &slow_list()) {
+        return Err(format!("not with {name}"));
+    }
+    Ok(())
+}
+
 fn slow_list() -> PathBuf {
     cordial_update::install::cache_root().join("slow-3d-drivers")
 }
@@ -279,10 +288,7 @@ mod imp {
             let renderer = match &mut *renderer {
                 Some(renderer) => renderer,
                 none => {
-                    let name = driver(context)?;
-                    if is_slow(&name, &slow_list()) {
-                        return Err(format!("not with {name}"));
-                    }
+                    usable(context)?;
                     let avatar = self.avatar.borrow();
                     let avatar = avatar.as_ref().ok_or("nobody to draw")?;
                     none.insert(Renderer::new(context, avatar, branding::current())?)
@@ -349,6 +355,26 @@ impl View {
             .build();
         let _ = view.imp().busy.set(Box::new(busy));
         view
+    }
+
+    /// Whether it is worth getting a character for this: not where drawing it
+    /// failed, or where the driver alone says that it would.
+    pub fn can_draw(&self) -> bool {
+        let imp = self.imp();
+        let untried = matches!(&*imp.verdict.borrow(), Verdict::Timing(times) if times.is_empty());
+        if untried {
+            let context = self.display().create_gl_context().and_then(|context| {
+                context.realize()?;
+                Ok(context)
+            });
+            let tried = context.map_err(|e| e.to_string()).and_then(|context| usable(&context));
+            gdk::GLContext::clear_current();
+            if let Err(why) = tried {
+                imp.give_up(&why);
+            }
+        }
+        let failed = matches!(*imp.verdict.borrow(), Verdict::Failed);
+        !failed
     }
 
     /// Begin the entrance with this character.
@@ -527,6 +553,9 @@ mod tests {
                 glib::MainContext::default().iteration(false);
             }
         };
+        let started = Instant::now();
+        assert!(view.can_draw());
+        println!("the driver was looked at in {:?}", started.elapsed());
         let left_out = || under.imp().left_out.borrow().last().copied();
         let somebody = || read(&model::made_up::files(15)).unwrap();
         view.show_avatar(somebody());
@@ -536,6 +565,7 @@ mod tests {
         until(&|| left_out() == Some(false));
         assert!(!view.is_visible() && view.imp().renderer.borrow().is_none());
         // And it is not tried again.
+        assert!(!view.can_draw());
         view.show_avatar(somebody());
         assert!(!view.is_visible());
     }

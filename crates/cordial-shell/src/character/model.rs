@@ -75,25 +75,25 @@ pub fn read(files: &Files) -> Option<Avatar> {
     let materials = materials(std::str::from_utf8(&files.mtl).ok()?)?;
     let mut parts = parts(std::str::from_utf8(&files.obj).ok()?, &materials)?;
 
-    // Only the pictures that are worn, each once. A part whose picture is
-    // missing is drawn in the colour of its material.
+    // Each texture once, whatever colours its materials have, or a model with many
+    // of them could fill the memory with copies.
     let mut pictures = Vec::new();
-    let mut known: Vec<Look> = Vec::new();
+    let mut decoded = [None; MOST_TEXTURES];
+    // A part whose texture is missing is drawn in the colour of its material.
     for (part, worn) in &mut parts {
         let Some(worn) = worn.take() else { continue };
-        if let Some(n) = known.iter().position(|k| *k == worn) {
-            part.picture = Some(n);
-            continue;
-        }
-        let texture = files.textures.iter().take(MOST_TEXTURES).find(|(name, _)| *name == worn.texture);
-        let picture = texture.and_then(|(_, png)| decode(png)).unwrap_or_else(|| Picture {
-            width: 1,
-            height: 1,
-            rgba: worn.colour.iter().map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8).chain([255]).collect(),
+        let texture = files.textures.iter().take(MOST_TEXTURES).position(|(name, _)| *name == worn.texture);
+        let texture = texture.and_then(|n| {
+            *decoded[n].get_or_insert_with(|| {
+                pictures.push(decode(&files.textures[n].1)?);
+                Some(pictures.len() - 1)
+            })
         });
-        part.picture = Some(pictures.len());
-        pictures.push(picture);
-        known.push(worn);
+        part.picture = Some(texture.unwrap_or_else(|| {
+            let rgba = worn.colour.iter().map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8).chain([255]).collect();
+            pictures.push(Picture { width: 1, height: 1, rgba });
+            pictures.len() - 1
+        }));
     }
     let parts: Vec<Part> = parts.into_iter().map(|(part, _)| part).collect();
     let boxes: Vec<(&str, Bounds)> = parts.iter().map(|p| (p.name.as_str(), bounds(&p.corners))).collect();
@@ -290,6 +290,17 @@ mod tests {
         assert_eq!(read(&files).unwrap().pictures[0].rgba, [255, 128, 0, 255]);
         files.mtl = b"newmtl Skin\nd 0\n".to_vec();
         assert!(read(&files).unwrap().parts.iter().all(|p| p.picture.is_none()));
+    }
+
+    #[test]
+    fn a_texture_is_decoded_once_whatever_colours_it_is_worn_with() {
+        let mut files = made_up::files(6);
+        let obj = String::from_utf8(files.obj).unwrap();
+        files.obj = obj.replacen("usemtl Skin", "usemtl Other", 3).into();
+        files.mtl.extend(b"newmtl Other\nKd 0 0 1\nmap_Kd 30DAY-0123456789\n");
+        let avatar = read(&files).unwrap();
+        assert_eq!((avatar.pictures.len(), avatar.pictures[0].width), (1, 2));
+        assert!(avatar.parts.iter().all(|p| p.picture == Some(0)));
     }
 
     /// A name in the MTL is compared and never opened.

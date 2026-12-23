@@ -163,7 +163,9 @@ fn load(kept: &Path, user: u64) -> Option<(String, Files)> {
     Some((header.picture, Files { obj, mtl, textures }))
 }
 
-/// One file and renamed into place, so there is never half a character.
+/// One file and renamed into place, so there is never half a character. The folder
+/// is not made here: [`may_ask`] did that, and if it is gone since, the profile was
+/// deleted and its character must not come back.
 fn save(kept: &Path, user: u64, picture: &str, files: &Files) -> std::io::Result<()> {
     let header = Header {
         schema: SCHEMA,
@@ -173,8 +175,6 @@ fn save(kept: &Path, user: u64, picture: &str, files: &Files) -> std::io::Result
         mtl: files.mtl.len(),
         textures: files.textures.iter().map(|(name, bytes)| (name.clone(), bytes.len())).collect(),
     };
-    let folder = kept.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
-    std::fs::create_dir_all(folder)?;
     let new = kept.with_extension(format!("new-{}", std::process::id()));
     let written = std::fs::File::create(&new).and_then(|mut file| {
         file.write_all(&serde_json::to_vec(&header)?)?;
@@ -407,6 +407,19 @@ mod tests {
         for bad in ["", "short", "30DAY-0123456789/..", "30DAY-0123456789?a=b", &"a".repeat(129)] {
             assert_eq!(address(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn nothing_is_kept_for_a_profile_deleted_meanwhile() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("default");
+        let round = files_from(&folder.join("avatar"), |url, _| {
+            if url.ends_with("-obj-obj-obj") {
+                std::fs::remove_dir_all(&folder).unwrap();
+            }
+            roblox(url, "one")
+        });
+        assert!(round.got.is_some() && !folder.exists());
     }
 
     #[test]

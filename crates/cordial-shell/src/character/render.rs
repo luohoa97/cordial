@@ -134,10 +134,23 @@ impl Renderer {
             "#version 330 core\n"
         };
         let version = [version, &look::constants()].concat();
-        let skin_program = program(&gl, &version, VERTEX, &[SHARED, SKIN].concat())?;
-        let logo_program = program(&gl, &version, VERTEX, &[SHARED, LOGO].concat())?;
-        let backdrop_program = program(&gl, &version, BACKDROP_VERTEX, BACKDROP)?;
-        let shadow_program = program(&gl, &version, VERTEX, NOTHING)?;
+        let (skin, logo) = ([SHARED, SKIN].concat(), [SHARED, LOGO].concat());
+        let texts = [(VERTEX, &*skin), (VERTEX, &*logo), (BACKDROP_VERTEX, BACKDROP), (VERTEX, NOTHING)];
+        let mut programs = Vec::new();
+        for (vertex, fragment) in texts {
+            match program(&gl, &version, vertex, fragment) {
+                Ok(made) => programs.push(made),
+                Err(why) => {
+                    // SAFETY: they were just made in this context and nothing has them.
+                    programs.iter().for_each(|made: &Program| unsafe { gl.glDeleteProgram(made.id) });
+                    return Err(why);
+                }
+            }
+        }
+        let Ok([skin_program, logo_program, backdrop_program, shadow_program]) = <[Program; 4]>::try_from(programs)
+        else {
+            return Err("not four programs".into());
+        };
         let (mut arrays, mut buffers) = (Vec::new(), Vec::new());
         let mut upload = |corners: &[Corner], order: &[u16]| {
             let (array, made) = upload(&gl, corners, order);
@@ -237,7 +250,8 @@ impl Renderer {
         // SAFETY: asks for one number.
         unsafe { gl.glGetIntegerv(gl::DRAW_FRAMEBUFFER_BINDING, &mut into) };
         if self.canvas.size != size {
-            self.canvas.delete(gl);
+            // Taken, or `delete` would get the same names again if there is no new one.
+            std::mem::take(&mut self.canvas).delete(gl);
             self.canvas = Canvas::new(gl, size, SAMPLES)?;
         }
         // SAFETY: the names are this renderer's own, made in this context.

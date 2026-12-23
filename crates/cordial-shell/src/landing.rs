@@ -1060,6 +1060,10 @@ impl Page {
         let Some(dir) = dir else { return };
         imp.user.set(None);
         if !in_sleigh {
+            // First, because asking for the character takes the login.
+            if !self.parts().character.can_draw() {
+                return;
+            }
             return self.load_player(dir, avatar_3d::load, |page, avatar| page.parts().character.show_avatar(avatar));
         }
         match Sleigh::new() {
@@ -1085,10 +1089,8 @@ impl Page {
         let weak = self.downgrade();
         glib::spawn_future_local(async move {
             let asked = dir.clone();
-            let found = gio::spawn_blocking(move || {
-                let user = browser_account::user(&asked)?;
-                Some((user, load(&asked, user)?))
-            });
+            let found =
+                gio::spawn_blocking(move || for_the_same(|| browser_account::user(&asked), |user| load(&asked, user)));
             let Ok(Some((user, found))) = found.await else { return };
             // Another profile may have been chosen since, or the switch turned off.
             if let Some(page) = weak.upgrade().filter(|page| page.imp().player_of.borrow().as_ref() == Some(&dir)) {
@@ -1762,6 +1764,15 @@ fn with_date(version: &str, date: Option<&str>) -> String {
     }
 }
 
+/// What `load` finds for who `user` says is signed in, unless that is somebody else
+/// or nobody once it is done: it can take a while, and [`Page::look_again`] cannot
+/// take away what is not there yet.
+fn for_the_same<T>(user: impl Fn() -> Option<u64>, load: impl FnOnce(u64) -> Option<T>) -> Option<(u64, T)> {
+    let asked = user()?;
+    let found = load(asked)?;
+    (user() == Some(asked)).then_some((asked, found))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1885,6 +1896,24 @@ mod tests {
     fn the_roblox_line_is_short_and_dated_only_when_that_is_known() {
         assert_eq!(with_date("2.749.0.1427", Some("16 Dec 2026")), "Roblox 2.749  ·  updated 16 Dec 2026");
         assert_eq!(with_date("2.749.0.1427", None), "Roblox 2.749");
+    }
+
+    #[test]
+    fn a_character_is_not_shown_for_somebody_who_left_meanwhile() {
+        let signed_in = Cell::new(Some(1));
+        let load = |then| {
+            for_the_same(
+                || signed_in.get(),
+                |user| {
+                    signed_in.set(then);
+                    Some(user * 10)
+                },
+            )
+        };
+        assert_eq!(load(Some(1)), Some((1, 10)));
+        assert_eq!(load(Some(2)), None);
+        assert_eq!(load(None), None);
+        assert_eq!(load(Some(1)), None);
     }
 
     #[test]
