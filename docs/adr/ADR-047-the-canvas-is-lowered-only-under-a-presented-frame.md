@@ -190,9 +190,9 @@ GTK's default. The switch counts for this from the next start. Nothing else is
 looked at: with Frostbite, animations off or power saving the logo is not in 3D
 either, and the launcher is on OpenGL all the same.
 
-With it on, `gtk_renderer::choose_for_launcher` sets `GSK_RENDERER=ngl`, and
-`keep_from_game` takes it out of what the game inherits, or the failure this ADR is
-about would be back. A value the user set is left alone, in both. So are GTK before 4.16,
+With it on, `gtk_renderer::choose_for_launcher` sets `GSK_RENDERER=gl` (`ngl` before
+GTK 4.20), and `keep_from_game` takes it out of what the game inherits, or the failure
+this ADR is about would be back. A value the user set is left alone, in both. So are GTK before 4.16,
 which does not choose Vulkan by itself, and a machine with NVIDIA's own driver,
 where neither was measured.
 

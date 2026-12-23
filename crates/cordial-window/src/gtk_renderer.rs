@@ -152,8 +152,6 @@ pub fn user_choice() -> Option<String> {
 /// the Cordial that browser starts for a Play on the website, which would take
 /// the renderer for the user's own and hand it to the game.
 const MARK: &str = "CORDIAL_LAUNCHER_RENDERER";
-/// GTK before 4.18 has an older renderer under the name `gl`.
-const OPENGL: &str = "ngl";
 
 fn marked() -> bool {
     std::env::var_os(MARK).is_some()
@@ -162,7 +160,17 @@ fn marked() -> bool {
 /// Whether this value is the launcher's. Another one beside the mark was set later,
 /// by the user.
 fn is_launchers(renderer: Option<&str>, marked: bool) -> bool {
-    marked && renderer == Some(OPENGL)
+    marked && matches!(renderer, Some("gl" | "ngl"))
+}
+
+/// GTK 4.20 calls it `gl` and warns about `ngl` on every start. In 4.18 it is the
+/// other way round, and before that `gl` was an older renderer.
+fn opengl(gtk: (u32, u32)) -> &'static str {
+    if gtk >= (4, 20) {
+        "gl"
+    } else {
+        "ngl"
+    }
 }
 
 /// Have GTK draw the launcher with OpenGL. Before any thread exists, because it
@@ -174,7 +182,7 @@ fn is_launchers(renderer: Option<&str>, marked: bool) -> bool {
 pub fn choose_for_launcher() {
     let gtk = (gtk4::major_version(), gtk4::minor_version());
     if user_choice().is_none() && opengl_is_better(gtk, crate::nvidia::host_driver_version().is_some()) {
-        std::env::set_var(ENV, OPENGL);
+        std::env::set_var(ENV, opengl(gtk));
         std::env::set_var(MARK, "1");
     }
 }
@@ -372,6 +380,7 @@ mod tests {
         assert!(opengl_is_better((4, 16), false) && opengl_is_better((4, 24), false));
         assert!(!opengl_is_better((4, 14), false));
         assert!(!opengl_is_better((4, 24), true));
+        assert_eq!((opengl((4, 18)), opengl((4, 20))), ("ngl", "gl"));
     }
 
     #[test]
@@ -382,7 +391,7 @@ mod tests {
             let removed = command.get_envs().any(|(name, value)| name == ENV && value.is_none());
             removed
         };
-        assert!(removed(Some("ngl"), true));
+        assert!(removed(Some("ngl"), true) && removed(Some("gl"), true));
         assert!(!removed(Some("ngl"), false), "the user's own stays");
         assert!(!removed(Some("vulkan"), true), "and so does one set after the launcher's");
     }
