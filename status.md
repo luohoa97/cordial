@@ -26,7 +26,7 @@ which runs Roblox's macOS client, is experimental, x86-64 only and opt-in; see
 | Engine content store | Works | `RbxStorage` is a real SQLite database; cache hits rise across launches, so assets are not refetched every session |
 | Clean shutdown | Works | Full pause, stop and destroy sequence, seen in the engine's own log |
 | Signing in | Works | Through Quick Sign-in, a code flow that needs no typing. A password followed by a two-step code stalled on the verification window ([#83](https://github.com/luohoa97/cordial/issues/83)); the window now gets the app's native bridge, `INFERRED` to fix it and not yet seen with a real code ([ADR-063](/adr/ADR-063-sign-in-challenge-windows-get-the-native-bridge)) |
-| Staying signed in | Works | Cookies and identity are kept in the desktop keyring, not a file |
+| Staying signed in | Works | Cookies and identity are kept in the desktop keyring, not a file. Settings → Roblox → Saved sign-in chooses: Automatic (a private file where there is no usable keyring), Keyring only, or File only, and moves what is saved. Close Roblox first. Cordial (rosemary) keeps its own copy inside the profile, which this does not move |
 | Profiles | Works | A menu in the header bar; creates and deletes one, and marks a profile another window holds |
 | Two accounts at once | Works | Two profiles, two instances, side by side; budget about 1.5 GB of memory each ([ADR-012](/adr/ADR-012-profiles-and-instances)) |
 | Keyboard in an experience | Works | WASD, space, the lot |
