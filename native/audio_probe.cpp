@@ -252,6 +252,22 @@ void mark(const char* fmt, ...) {
     std::fflush(stdout);
 }
 
+/// Set by `--ticks`, for `tools/audio-restart-e2e.py`.
+bool g_ticks = false;
+
+/// Plays for `seconds`, and with `--ticks` prints how far the stream has been
+/// consumed twice a second, so an observer can see it stop and start again.
+void play_for(double seconds, const std::atomic<uint64_t>& consumed) {
+    if (!g_ticks) {
+        sleep_ms(static_cast<int>(seconds * 1000));
+        return;
+    }
+    for (int i = 0; i < static_cast<int>(seconds * 2); ++i) {
+        sleep_ms(500);
+        mark("TICK %llu", static_cast<unsigned long long>(consumed.load()));
+    }
+}
+
 /// Runs `$AUDIO_PROBE_SNAPSHOT <label>` through `sh -c` when that variable is
 /// set, and does nothing when it is not. The probe prints markers for an outside
 /// observer to line up against, but a `pw-dump` taken from another process a
@@ -455,7 +471,7 @@ int cmd_play(double seconds, double amplitude, double hz, bool silent,
 
     bool switched_ok = true;
     if (switch_steps.empty()) {
-        sleep_ms(static_cast<int>(seconds * 1000));
+        play_for(seconds, g_feeder.drains);
     } else {
         switched_ok = run_switch_steps(switch_steps, seconds, amplitude,
                                        [](double a) { g_feeder.amplitude = a; });
@@ -562,7 +578,13 @@ int cmd_record(double seconds) {
     // Long enough for the session manager to have linked the new node.
     sleep_ms(700);
     snapshot("opensl-open");
-    sleep_ms(static_cast<int>(seconds * 1000));
+    play_for(seconds, g_sink.filled);
+    if (g_ticks) {
+        // The restart test wants one long recording, not the pause below.
+        (*recorder)->Destroy(recorder);
+        (*g_engine_obj)->Destroy(g_engine_obj);
+        return cordial::audio::active_capture_streams() == 0 ? 0 : 1;
+    }
 
     if (g_switch_source_set) {
         // The live path the Settings row uses: re-aim the stream that is open.
@@ -1107,7 +1129,7 @@ int cmd_aaudio_play(double seconds, double amplitude, double hz,
         mark(ok ? "AAUDIO-SWITCH PASS" : "AAUDIO-SWITCH FAIL");
         return ok ? 0 : 1;
     }
-    sleep_ms(static_cast<int>(seconds * 1000));
+    play_for(seconds, g_aaudio_tone.frames);
     const uint64_t frames = g_aaudio_tone.frames.load();
     mark("PLAYED %llu frame(s) in %.1f s (%.0f a second; the negotiated rate is %d), xruns %d",
          static_cast<unsigned long long>(frames), seconds, frames / seconds, rate,
@@ -1162,6 +1184,7 @@ int main(int argc, char** argv) {
         if (a == "--seconds" && i + 1 < argc) seconds = std::atof(argv[++i]);
         else if (a == "--amplitude" && i + 1 < argc) amplitude = std::atof(argv[++i]);
         else if (a == "--hz" && i + 1 < argc) hz = std::atof(argv[++i]);
+        else if (a == "--ticks") g_ticks = true;
         // Repeatable; an empty value is the system default.
         else if (a == "--switch" && i + 1 < argc) steps.push_back(argv[++i]);
         else if (a == "--switch-source" && i + 1 < argc) {
@@ -1182,7 +1205,7 @@ int main(int argc, char** argv) {
     std::fprintf(stderr,
                   "usage: audio_probe devices|play|silence|record|record-interlock|"
                   "record-selfstop|aaudio-play|aaudio-record|aaudio-record-never "
-                  "[--seconds N] [--amplitude A] [--hz F] [--switch SINK]... "
+                  "[--seconds N] [--amplitude A] [--hz F] [--ticks] [--switch SINK]... "
                   "[--switch-source SOURCE]\n");
     return 2;
 }
