@@ -84,6 +84,9 @@ jobs:
       CARGO_INCREMENTAL: 0
       # The native tree finds sccache by itself (cmake/CompilerCache.cmake).
       RUSTC_WRAPPER: sccache
+      # Without this the x86_64 job links with GNU ld. On a busy desktop that took
+      # 9 s for cordial-runtime's test binary and lld about 1 s.
+      RUSTFLAGS: -C link-arg=-fuse-ld=lld
       # A cache that cannot start compiles instead of failing the job.
       SCCACHE_IGNORE_SERVER_IO_ERROR: 1
       SCCACHE_CACHE_SIZE: 1G
