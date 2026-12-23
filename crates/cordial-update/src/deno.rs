@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 /// `cordial_plugins::sandbox::MANAGED_DENO_VERSION`, which is where the
 /// install path's version component comes from; the test below pins that they
 /// agree, because two constants that must match eventually do not.
-pub const VERSION: &str = "2.9.6";
+pub const VERSION: &str = "2.9.9";
 
 /// The build Cordial fetches, one per host architecture.
 ///
@@ -49,9 +49,9 @@ const ASSET: &str = "deno-aarch64-unknown-linux-gnu.zip";
 /// place as the file proves only that the two agree. Take a new one from Deno's published
 /// `.sha256sum` for the release and check it against the downloaded archive.
 #[cfg(target_arch = "x86_64")]
-const SHA256: &str = "sha256:394f07f4da2bebe6ce6f1e7ce0fa16429b29b08c35e3fac3fe25972676dff4b2";
+const SHA256: &str = "sha256:96d071a7efe3104f3aab665ea4cfd7be8268a9b0e1ecdb4648b0108da91dd909";
 #[cfg(target_arch = "aarch64")]
-const SHA256: &str = "sha256:9a46afc6c392c7cd2ff71a31558935545b46408d0e87f7a86908c712721c046e";
+const SHA256: &str = "sha256:038787cef2029b4c8260abfea17bbfd7b7af2d62e023d4d629d0006848c36df1";
 
 fn url() -> String {
     format!("https://github.com/denoland/deno/releases/download/v{VERSION}/{ASSET}")
