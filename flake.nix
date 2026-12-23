@@ -89,23 +89,6 @@
           # missing-`?submodules=1` message was not exercised.
           src = self;
 
-          preConfigure = ''
-            if [ ! -f third_party/mcpelauncher-linker/bionic/linker/linker.cpp ]; then
-              echo "error: third_party/mcpelauncher-linker (a git submodule) has no content in this source tree." >&2
-              echo "Flakes do not fetch submodules by default. Re-run with the flake URL suffixed" >&2
-              echo '  ?submodules=1  (e.g. nix run "github:luohoa97/cordial?submodules=1")' >&2
-              echo "or, from a local checkout, run: git submodule update --init --recursive" >&2
-              exit 1
-            fi
-            if [ ! -f third_party/libjnivm/CMakeLists.txt ]; then
-              echo "error: third_party/libjnivm (a git submodule) has no content in this source tree; see above." >&2
-              exit 1
-            fi
-            if [ ! -f third_party/dynarmic/externals/xbyak/xbyak/xbyak.h ]; then
-              echo "error: third_party/dynarmic or its externals (git submodules) have no content in this source tree; see above." >&2
-              exit 1
-            fi
-          '';
 
           # The committed lockfile, not a `cargoHash`. Worked on the first
           # build (2026-10-01); a nixpkgs submission has to use `cargoHash`
