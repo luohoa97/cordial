@@ -5,7 +5,7 @@
 //! profile writes it; the launcher reads it, or deletes the whole file.
 
 use serde::{Deserialize, Serialize};
-use std::io;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 /// One game. The last four are the last session's, and `None` is not known.
@@ -74,7 +74,11 @@ pub fn add(profile_dir: &Path, session: Played) -> io::Result<()> {
     }
     games.insert(0, entry);
     let (path, tmp) = (path_in(profile_dir), profile_dir.join("play-history.json.tmp"));
-    std::fs::write(&tmp, serde_json::to_vec(&games)?)?;
+    let mut file = std::fs::File::create(&tmp)?;
+    file.write_all(&serde_json::to_vec(&games)?)?;
+    // Or a power cut can leave the new name on an empty file, and with it goes
+    // every game there was.
+    file.sync_all()?;
     std::fs::rename(&tmp, &path)
 }
 
