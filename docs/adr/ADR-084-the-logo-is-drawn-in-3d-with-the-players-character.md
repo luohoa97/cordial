@@ -50,8 +50,8 @@ only to somebody signed in.
    drawn about 30 times a second.
 8. **It stays flat** right to left, where the page shows the logo's other side, in
    a window that would cut the character off, in power saver mode, when the
-   desktop's animations are off, when nobody is signed in, and on Frostbite days.
-   Any error does the same, with one line in the debug log.
+   desktop's animations are off, and when nobody is signed in. Any error does the
+   same, with one line in the debug log.
 9. **One switch turns it off**, `logo_3d`, on by default. It acts when Settings
    closes, and off means that nothing is asked of Roblox for it either.
 10. **A driver that crashes is given up after two starts in a row.** While the
@@ -60,7 +60,22 @@ only to somebody signed in.
     crash leaves it there. Two of them, and the logo stays flat until Cordial is
     updated, without OpenGL being started for it. Not one, because somebody may
     have stopped the launcher just then. Twelve good frames delete the file. A
-    crash later than that is not noticed.
+    crash later than that is not noticed. The sleigh's view (decision 12) has a
+    file of its own, `unfinished-3d-sleigh-starts`, because the logo's good frames
+    come first, and two crashes in either keep both flat.
+11. **On Frostbite days it is drawn too, in Frostbite's colours and with the sleigh
+    on it** (2026-12-23). Before, those days always had the flat logo, so the switch
+    was on and did nothing. The sleigh is where the character would sit, so nobody
+    sits on the logo, and that is solid with nobody signed in too. The rest of
+    decision 8 still applies, and the flat logo has the sleigh as well.
+12. **The character rides in the sleigh in 3D**, in a second view between the
+    sleigh's two pictures, with the camera those were rendered with
+    (`character::riding`). It is the same model, asked for with the login under
+    decisions 2 to 5, and with the switch off it is not asked for. Without it the
+    sleigh has Roblox's flat picture (ADR-083, decision 12). It is empty until
+    either is there, and with nobody signed in: Santa, who used to stand in, was not
+    wanted. It is timed like the logo, and where only the logo has to stay flat,
+    in a low window or right to left, the character is still in 3D.
 
 ## Evidence
 
@@ -69,7 +84,8 @@ sway at 60 Hz and 1024x800, over 20 seconds each: 5.8% of one core with the
 character moving, 0.35% with the bar open and 1.0% with the switch off, most of
 the last for the cards. In a test with the drawing left out and the clock kept it
 was 1.25%, so the rest is the frames. One frame took 0.4 to 1.1 ms. With llvmpipe
-one takes 32 to 74 ms, and the logo stayed flat.
+one takes 32 to 74 ms, and the logo stayed flat. The character in the sleigh takes
+0.3 ms a frame on the same card (2026-12-23).
 
 On 2026-12-23, same machine, with light for each sample of the character: 0.3 to
 0.5 ms a frame in the loop, where it was 0.3 to 0.4, and 25 ms of the graphics

@@ -47,50 +47,42 @@ const PAUSE: Duration = Duration::from_millis(300);
 /// Points rather than pixels, so the desktop's text scaling reaches them. The
 /// name is the exception: it can be read at any setting, and at twice the size
 /// it was cut short or ran over the logo in a narrow window.
-/// `window_fg_color` and `window_bg_color` swap in light mode, which is what
-/// turns the open bar round without a second sheet. The `landing_` colours come
-/// from [`Colours::css`], which is loaded again whenever the paint changes.
+///
+/// Every colour is one of Adwaita's own names, so light, dark and the system's
+/// accent need no second sheet.
 ///
 /// The focus ring is inside the button and in its label's colour. Adwaita's is
-/// half the accent, which vanishes on a button that is the accent, and outside
-/// the button no one colour shows on both the paint and the window.
+/// half the accent, which vanishes on a button that is the accent.
 const CSS: &str = "
-.landing-paint { color: @accent_bg_color; transition: opacity 140ms; }
-.landing-title { font-size: 64px; font-weight: 800; letter-spacing: -2px; color: @landing_title; }
+.landing-title { font-size: 64px; font-weight: 800; letter-spacing: -2px; }
 .landing-version { font-size: 11.25pt; }
 .landing-roblox { font-size: 9.75pt; }
-.landing-text { color: @landing_text; transition: opacity 140ms; }
-.landing-text > label { opacity: 1; }
+.landing-text { transition: opacity 140ms; }
 .landing.open .landing-text { opacity: 0; transition: opacity 50ms; }
-.landing.open .landing-paint { opacity: 0; }
-.landing-field { background: @landing_join; border-radius: 23px;
-    transition: border-radius 300ms cubic-bezier(.2,.85,.25,1), background 300ms; }
-.landing.open .landing-field { background: alpha(@window_fg_color, .06); border-radius: 17px;
-    box-shadow: inset 0 0 0 1px alpha(@window_fg_color, .12); }
+.landing-field { background: alpha(@window_fg_color, .1); border-radius: 23px;
+    transition: border-radius 300ms cubic-bezier(.2,.85,.25,1); }
+.landing.open .landing-field { border-radius: 12px; box-shadow: inset 0 0 0 2px alpha(@accent_color, .5); }
 .landing button { font-size: 11.25pt; }
 button.landing-go:focus-visible, button.landing-join:focus-visible { outline: 2px solid currentColor; outline-offset: -5px; }
-button.landing-join { background: none; color: @landing_join_text; border-radius: 23px; padding: 0 23px; font-weight: 600;
-    transition: opacity 100ms; }
-button.landing-join:hover { background: alpha(@window_fg_color, .06); }
+button.landing-join { background: none; border-radius: 23px; padding: 0 23px; transition: opacity 100ms; }
+button.landing-join:hover { background: alpha(@window_fg_color, .05); }
 .landing.open button.landing-join { opacity: 0; }
 .landing-find, .landing-entry { opacity: 0; transition: opacity 160ms 90ms; }
 .landing.open .landing-find, .landing.open .landing-entry { opacity: 1; }
 .landing-entry { font-size: 13.5pt; }
 .landing-entry > placeholder { opacity: .72; }
-button.landing-go { background: @landing_play; color: @landing_play_text; border-radius: 23px;
-    padding: 0 18px; font-weight: 700; box-shadow: 0 3px 8px alpha(black, .28);
+button.landing-go { border-radius: 23px; padding: 0 18px;
     transition: border-radius 300ms cubic-bezier(.2,.85,.25,1), opacity 150ms; }
-button.landing-go:hover { filter: brightness(1.1); }
-.landing.open button.landing-go { border-radius: 11px; box-shadow: none; }
+.landing.open button.landing-go { border-radius: 9px; }
 .landing-result { opacity: 0; transition: opacity 120ms; }
 .landing.open .landing-result { opacity: 1; transition: opacity 180ms 130ms; }
 /* A pointer that moves selects the row, so a hovered one must not look selected too. */
-.landing-result button { background: none; padding: 9px 14px 9px 10px; border-radius: 12px; font-weight: 500; }
-.landing-result button.selected { background: alpha(@window_fg_color, .08); }
+.landing-result button { background: none; padding: 9px 14px 9px 10px; border-radius: 9px; font-weight: 500; }
+.landing-result button.selected { background: alpha(@window_fg_color, .1); }
 .landing-rows { transition: opacity 120ms; }
 .landing-rows.waiting { opacity: .45; }
 button.landing-go.idle { opacity: .5; }
-.landing-place { min-width: 44px; min-height: 44px; border-radius: 9px; background: alpha(@window_fg_color, .08); }
+.landing-place { min-width: 44px; min-height: 44px; border-radius: 6px; background: alpha(@window_fg_color, .1); }
 .landing-dim { font-size: 9.75pt; font-weight: 400; opacity: .72; }
 .landing-more { margin-top: 8px; }
 .landing-more title { margin-left: 10px; font-size: 9pt; opacity: .6; }
@@ -105,189 +97,18 @@ const AROUND: f64 = 24.0;
 
 const BUTTON_HEIGHT: f64 = 46.0;
 const FIELD_HEIGHT: f64 = 62.0;
+/// Between the text and the buttons under it.
+const GAP: f64 = 33.0;
 
 /// `x, y, width, height` in the page's own coordinates.
 type Rect = (f64, f64, f64, f64);
-
-type Rgb = [f64; 3];
-
-/// What the page wears this month.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Look {
-    /// Flat paint in the system's accent.
-    Accent,
-    /// Flat paint in the greens it was designed in.
-    Green,
-    /// The glossy dark green.
-    Glossy,
-}
-
-impl Look {
-    fn of(month: u32) -> Look {
-        match month % 4 {
-            0 => Look::Glossy,
-            2 => Look::Green,
-            _ => Look::Accent,
-        }
-    }
-
-    fn art(self, dark: bool) -> &'static Art {
-        match self {
-            Look::Glossy => &GLOSSY,
-            _ if dark => &LUMP,
-            _ => &FLAT,
-        }
-    }
-}
-
-/// A picture of paint, at twice the size it has behind [`Art::TEXT`].
-///
-/// `FLAT` and `LUMP` are grey and take their colour from [`Colours::paint`].
-struct Art {
-    png: &'static [u8],
-    size: (f64, f64),
-    /// From the left of the text to the right of the paint. The picture goes on
-    /// a little further, with the shadow.
-    right: f64,
-}
-
-static FLAT: Art = Art { png: include_bytes!("landing/flat.png"), size: (358.5, 283.5), right: 266.0 };
-static LUMP: Art = Art { png: include_bytes!("landing/lump.png"), size: (412.0, 243.5), right: 319.0 };
-static GLOSSY: Art = Art { png: include_bytes!("landing/glossy.png"), size: (378.5, 291.5), right: 278.5 };
-
-impl Art {
-    /// The picture's top left corner, from the left of the text and the top of
-    /// the buttons.
-    const CORNER: (f64, f64) = (-72.0, -236.0);
-    /// The block of text all three were drawn round.
-    const TEXT: (f64, f64) = (208.0, 122.0);
-    /// How much more one way than the other the paint may be pulled before it
-    /// looks it. Past this it grows both ways.
-    const STRETCH: f64 = 1.25;
-    /// The grey that stands for the paint's own colour: lit edges are lighter.
-    const GREY: f64 = 208.0 / 255.0;
-
-    /// How much wider and taller the paint has to be for `text`. Never smaller
-    /// than it was drawn: it is paint with a name on it, not a label's frame.
-    fn growth(text: (f64, f64)) -> (f64, f64) {
-        let (x, y) = ((text.0 / Self::TEXT.0).max(1.0), (text.1 / Self::TEXT.1).max(1.0));
-        (x.max(y / Self::STRETCH), y.max(x / Self::STRETCH))
-    }
-
-    fn painted(&self, paint: Option<Rgb>) -> Option<gdk::Paintable> {
-        let texture = gdk::Texture::from_bytes(&glib::Bytes::from_static(self.png))
-            .inspect_err(|e| tracing::debug!(target: "window", "could not read the paint: {e}"))
-            .ok()?;
-        let snapshot = gtk::Snapshot::new();
-        if let Some([r, g, b]) = paint.map(|c| c.map(|v| (v / Self::GREY) as f32)) {
-            #[rustfmt::skip]
-            let tint = graphene::Matrix::from_float([
-                r, 0.0, 0.0, 0.0,
-                0.0, g, 0.0, 0.0,
-                0.0, 0.0, b, 0.0,
-                0.0, 0.0, 0.0, 1.0,
-            ]);
-            snapshot.push_color_matrix(&tint, &graphene::Vec4::zero());
-        }
-        snapshot.append_texture(&texture, &graphene::Rect::new(0.0, 0.0, self.size.0 as f32, self.size.1 as f32));
-        if paint.is_some() {
-            snapshot.pop();
-        }
-        snapshot.to_paintable(None)
-    }
-}
-
-/// The colours that belong to one paint.
-struct Colours {
-    /// None where the picture brings its own.
-    paint: Option<Rgb>,
-    title: Rgb,
-    text: Rgb,
-    play: Rgb,
-    play_text: Rgb,
-    /// Join and its label, or None for the window's own grey.
-    join: Option<(Rgb, Rgb)>,
-}
-
-impl Colours {
-    fn of(look: Look, dark: bool, accent: Rgb) -> Colours {
-        match look {
-            Look::Accent => {
-                // Always dark lettering, as on the greens. White would need every
-                // GNOME accent but purple darker than it is; this needs only
-                // purple and red noticeably lighter.
-                let ink = tone(accent, 0.2, 0.05);
-                let paint = readable(accent, ink);
-                Colours {
-                    paint: Some(paint),
-                    title: ink,
-                    text: ink,
-                    // Off the paint in the dark, and half on it in the light.
-                    play: if dark { paint } else { tone(accent, 0.33, 0.07) },
-                    play_text: if dark { ink } else { tone(accent, 0.96, 0.04) },
-                    join: (!dark).then(|| (tone(accent, 0.91, 0.02), ink)),
-                }
-            }
-            Look::Green if dark => Colours {
-                paint: Some(hex(0xa6d593)),
-                title: hex(0x16301a),
-                text: hex(0x16301a),
-                play: hex(0xb4e29c),
-                play_text: hex(0x16301a),
-                join: None,
-            },
-            Look::Green => Colours {
-                paint: Some(hex(0x7addcf)),
-                title: hex(0x06403a),
-                text: hex(0x06302b),
-                play: hex(0x06403a),
-                play_text: hex(0xd3fff5),
-                join: Some((hex(0xd3e6e2), hex(0x06302b))),
-            },
-            Look::Glossy => Colours {
-                paint: None,
-                title: hex(0xfff6e4),
-                text: hex(0xfff6e4),
-                play: hex(0xffb02e),
-                play_text: hex(0x2a1600),
-                join: Some((hex(0x12402c), hex(0xfff6e4))),
-            },
-        }
-    }
-
-    fn css(&self) -> String {
-        let rgb = |c: Rgb| {
-            let [r, g, b] = c.map(|v| (v * 255.0).round());
-            format!("rgb({r},{g},{b})")
-        };
-        let (join, join_text) = match self.join {
-            Some((fill, label)) => (rgb(fill), rgb(label)),
-            None => ("alpha(@window_fg_color, .1)".into(), "@window_fg_color".into()),
-        };
-        [
-            ("title", rgb(self.title)),
-            ("text", rgb(self.text)),
-            ("play", rgb(self.play)),
-            ("play_text", rgb(self.play_text)),
-            ("join", join),
-            ("join_text", join_text),
-        ]
-        .map(|(name, value)| format!("@define-color landing_{name} {value};\n"))
-        .concat()
-    }
-}
-
-fn hex(c: u32) -> Rgb {
-    [c >> 16, c >> 8 & 0xff, c & 0xff].map(|v| f64::from(v) / 255.0)
-}
 
 /// Where everything is, for a page this size with the bar `t` of the way open.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Layout {
     art: Rect,
-    /// The text's bottom left corner; it grows upwards from here.
-    text: (f64, f64),
-    paint: Rect,
+    /// It grows upwards from its foot, which stays over the buttons.
+    text: Rect,
     field: Rect,
     go: Rect,
     result: Rect,
@@ -297,7 +118,7 @@ impl Layout {
     /// Drawn for 1024x754 under the header bar. `go` and `join` are the widths
     /// the two buttons want, which a long translation or large text raises.
     /// `text` is the size of the whole block of it.
-    fn at(w: f64, h: f64, t: f64, go: f64, join: f64, text: (f64, f64), art: &Art) -> Layout {
+    fn at(w: f64, h: f64, t: f64, go: f64, join: f64, text: (f64, f64)) -> Layout {
         let mix = |closed: f64, open: f64| closed + (open - closed) * t;
         let side = if w < 600.0 { 24.0 } else { 64.0 };
         let foot = if h < 480.0 { 24.0 } else { 64.0 };
@@ -311,15 +132,14 @@ impl Layout {
 
         // The logo scales with the window and is cropped by its right edge. It
         // never comes further left than the controls: a small window shows less
-        // of it instead of putting text on top of it. The same goes for the
-        // paint; the logo's own shape starts a little inside its square.
+        // of it instead of putting text on top of it. The logo's own shape
+        // starts a little inside its square.
         let scale = (w / 1024.0).min(h / 754.0).clamp(0.7, 1.6);
         let [logo_left, logo_top, logo_side] = character::LOGO;
-        let (wider, taller) = Art::growth((text.0.min(w - 2.0 * side), text.1));
-        let paint_right = side + art.right * wider;
+        let text_w = text.0.min(w - 2.0 * side);
         let art_closed = (w - (1024.0 - logo_left) * scale)
             .max(join_x + join - 18.0)
-            .max(paint_right + 12.0 - 0.06 * logo_side * scale);
+            .max(side + text_w + AROUND - 0.06 * logo_side * scale);
         let art_open = (art_closed + 290.0 * scale).max(side + bar_w + 36.0);
 
         let round = |r: Rect| (r.0.round(), r.1.round(), r.2.round(), r.3.round());
@@ -327,16 +147,8 @@ impl Layout {
         // itself behind on the background as it slid.
         let rise = 120.0 * t;
         Layout {
-            // It grows out of the top left corner of Play, and the text's distance
-            // to the buttons with it, so that the one stays round the other.
-            paint: round((
-                side + Art::CORNER.0 * wider,
-                buttons - rise + Art::CORNER.1 * taller,
-                art.size.0 * wider,
-                art.size.1 * taller,
-            )),
             art: round((mix(art_closed, art_open), logo_top * scale, logo_side * scale, logo_side * scale)),
-            text: (side, (buttons - 33.0 * taller - rise).round()),
+            text: round((side, buttons - GAP - rise - text.1, text_w, text.1)),
             field: round((mix(join_x, side), mix(buttons, bar_y), mix(join, bar_w), mix(BUTTON_HEIGHT, FIELD_HEIGHT))),
             go: round((
                 mix(side, side + bar_w - go_open - 8.0),
@@ -349,15 +161,15 @@ impl Layout {
     }
 
     /// Where the games played before go with the bar closed: in the middle of
-    /// what is empty above the paint and left of the logo. `None` when that is
+    /// what is empty above the text and left of the logo. `None` when that is
     /// less than `least`, and never wider than `most`.
     fn played(&self, least: f64, most: f64, height: f64, rtl: bool) -> Option<Rect> {
-        let room = self.paint.1 - 2.0 * AROUND - height;
+        let room = self.text.1 - 2.0 * AROUND - height;
         if room < 0.0 {
             return None;
         }
         let y = (AROUND + room / 2.0).round();
-        // In a narrow window the paint pushes the logo out of it, so the bar's
+        // In a narrow window the text pushes the logo out of it, so the bar's
         // width is a limit as well.
         let width = (self.logo_edge(y + height, rtl) - AROUND - self.text.0).min(most).min(self.result.2);
         (width >= least).then_some((self.text.0, y, width.floor(), height))
@@ -375,87 +187,6 @@ impl Layout {
         let down = ((y - self.art.1) / self.art.3).clamp(0.027, 0.794);
         self.art.0 + self.art.2 * (0.204 - (down - 0.027) * 0.231)
     }
-}
-
-/// `colour` as OKLab lightness, a and b.
-fn to_oklab(c: Rgb) -> Rgb {
-    let [r, g, b] = c.map(linear);
-    let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
-    let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
-    let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
-    [
-        0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
-        1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
-        0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
-    ]
-}
-
-/// Back to sRGB, with a channel the screen cannot show cut off at its limit.
-fn from_oklab([l, a, b]: Rgb) -> Rgb {
-    let x = (l + 0.3963377774 * a + 0.2158037573 * b).powi(3);
-    let y = (l - 0.1055613458 * a - 0.0638541728 * b).powi(3);
-    let z = (l - 0.0894841775 * a - 1.2914855480 * b).powi(3);
-    [
-        4.0767416621 * x - 3.3077115913 * y + 0.2309699292 * z,
-        -1.2684380046 * x + 2.6097574011 * y - 0.3413193965 * z,
-        -0.0041960863 * x - 0.7034186147 * y + 1.7076147010 * z,
-    ]
-    .map(|v| if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }.clamp(0.0, 1.0))
-}
-
-fn linear(v: f64) -> f64 {
-    if v <= 0.04045 {
-        v / 12.92
-    } else {
-        ((v + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-/// WCAG 2 contrast ratio, 1 to 21.
-fn contrast(a: Rgb, b: Rgb) -> f64 {
-    let luminance = |c: Rgb| {
-        let [r, g, b] = c.map(linear);
-        0.2126 * r + 0.7152 * g + 0.0722 * b
-    };
-    let (a, b) = (luminance(a), luminance(b));
-    (a.max(b) + 0.05) / (a.min(b) + 0.05)
-}
-
-/// The accent, moved away from `background` only until one can be read on the
-/// other.
-///
-/// Adwaita's own `@accent_color` is made for this and goes much further: it
-/// turns every accent into a pastel, which at this size is no longer the colour
-/// somebody chose. 4.5:1 is WCAG's figure for body text, and the paint's shading
-/// takes up to a tenth of the contrast away again.
-fn readable(accent: Rgb, background: Rgb) -> Rgb {
-    const ENOUGH: f64 = 5.0;
-    let [l, a, b] = to_oklab(accent);
-    let lighter = to_oklab(background)[0] < 0.5;
-    let mut tried = accent;
-    for step in 0..=100 {
-        if contrast(tried, background) >= ENOUGH {
-            return tried;
-        }
-        let by = f64::from(step) / 100.0;
-        tried = from_oklab([if lighter { (l + by).min(1.0) } else { (l - by).max(0.0) }, a, b]);
-    }
-    if lighter {
-        [1.0; 3]
-    } else {
-        [0.0; 3]
-    }
-}
-
-/// `colour`'s hue at another lightness, with no more than `chroma` of it.
-fn tone(colour: Rgb, lightness: f64, chroma: f64) -> Rgb {
-    let [_, a, b] = to_oklab(colour);
-    let keep = chroma / a.hypot(b).max(chroma);
-    from_oklab([lightness, a * keep, b * keep])
-}
-
-fn channels(c: gdk::RGBA) -> Rgb {
-    [c.red(), c.green(), c.blue()].map(f64::from)
 }
 
 /// The application icon's artwork, from the numbers in its SVG.
@@ -526,7 +257,7 @@ fn logo_texture(pixels: i32) -> Result<gdk::Texture, Box<dyn std::error::Error>>
     Ok(gdk::MemoryTexture::new(pixels, pixels, gdk::MemoryFormat::B8g8r8a8Premultiplied, &bytes, stride).upcast())
 }
 
-/// The launcher's own icons, on a 16 pixel grid: the page's and the header bar's.
+/// The launcher's own icons, on a 16 pixel grid: the page's and the main menu's.
 ///
 /// Not themed ones: Breeze and Adwaita draw the same names so differently that
 /// the page would be a different design on each desktop.
@@ -538,10 +269,6 @@ pub enum Glyph {
     /// Roblox's badge for a creator it has checked.
     Verified,
     Menu,
-    /// The Roblox build.
-    Build,
-    /// The Roblox build, with a newer one waiting.
-    NewBuild,
 }
 
 pub fn glyph(which: Glyph) -> gtk::DrawingArea {
@@ -590,20 +317,6 @@ pub fn glyph(which: Glyph) -> gtk::DrawingArea {
                     cr.line_to(13.5, y);
                 }
             }
-            Glyph::Build | Glyph::NewBuild => {
-                cr.move_to(8.0, 2.5);
-                cr.line_to(8.0, 10.0);
-                cr.move_to(5.0, 7.0);
-                cr.line_to(8.0, 10.0);
-                cr.line_to(11.0, 7.0);
-                cr.move_to(3.0, 13.0);
-                cr.line_to(13.0, 13.0);
-                if which == Glyph::NewBuild {
-                    let _ = cr.stroke();
-                    cr.arc(13.0, 3.0, 2.5, 0.0, std::f64::consts::TAU);
-                    let _ = cr.fill();
-                }
-            }
             Glyph::Link => {
                 cr.move_to(6.5, 9.5);
                 cr.line_to(9.5, 6.5);
@@ -629,7 +342,8 @@ struct Parts {
     art: adw::Bin,
     /// The logo again, solid and with the player's character on it.
     character: character::View,
-    paint: gtk::Picture,
+    /// The character in Frostbite's sleigh.
+    rider: character::View,
     text: gtk::Box,
     played: Slideshow,
     roblox: gtk::Label,
@@ -661,14 +375,14 @@ mod imp {
         pub(super) logo: RefCell<Option<(i32, gdk::Texture)>>,
         /// It was drawn less than [`REDRAW`] ago.
         pub(super) logo_waits: Cell<bool>,
-        /// Only with Frostbite, and the logo's left edge with the bar closed.
+        /// Only with Frostbite, and where there is room for it.
         pub(super) sleigh: RefCell<Option<Sleigh>>,
-        pub(super) logo_closed: Cell<f32>,
+        pub(super) sleigh_at: Cell<Option<graphene::Rect>>,
         /// The row of each of `games`, in the same order.
         pub(super) shown: RefCell<Vec<gtk::Button>>,
         pub(super) power: std::cell::OnceCell<gio::PowerProfileMonitor>,
-        /// The profile whose player was asked for, for the sleigh or the 3D logo.
-        pub(super) player_of: RefCell<Option<PathBuf>>,
+        /// The profile whose player was asked for, and whether for one in 3D.
+        pub(super) player_of: RefCell<Option<(PathBuf, bool)>>,
         /// Who that turned out to be.
         pub(super) user: Cell<Option<u64>>,
         pub(super) config: std::cell::OnceCell<Rc<RefCell<ShellConfig>>>,
@@ -682,10 +396,6 @@ mod imp {
         pub(super) edit: Cell<u64>,
         /// The profile the last search was made for.
         pub(super) asker: RefCell<Option<Arc<Asker>>>,
-        /// Read once: a launcher left open over midnight keeps its look.
-        pub(super) month: Cell<u32>,
-        /// The paint's colours, for the sheet to use by name.
-        pub(super) colours: gtk::CssProvider,
     }
 
     #[glib::object_subclass]
@@ -704,10 +414,6 @@ mod imp {
     }
 
     impl Page {
-        pub(super) fn paint(&self) -> &'static Art {
-            Look::of(self.month.get()).art(adw::StyleManager::default().is_dark())
-        }
-
         /// The logo at `size`, drawn again only when that or the scale changes.
         ///
         /// A texture and not a `GtkDrawingArea`, whose cairo drawing GSK repeats
@@ -748,20 +454,29 @@ mod imp {
     impl WidgetImpl for Page {
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
             if let Some(at) = self.parts.get().and_then(|p| p.art.compute_bounds(&*self.obj())) {
-                let solid = self.parts.get().is_some_and(|p| p.character.shows_logo());
+                let solid = self.parts.get().is_some_and(|p| p.character.is_solid());
                 if let Some(logo) = (!solid).then(|| self.logo(f64::from(at.width()))).flatten() {
                     snapshot.append_texture(&logo, &at);
                 }
-                if let Some(sleigh) = &*self.sleigh.borrow() {
-                    sleigh.draw(snapshot, &at, self.logo_closed.get(), self.obj().width() as f32);
-                }
             }
-            self.parent_snapshot(snapshot);
+            let sleigh = self.sleigh.borrow();
+            let mut next = self.obj().first_child();
+            while let Some(child) = next {
+                self.obj().snapshot_child(&child, snapshot);
+                // On the solid logo and around its rider, but under the cards.
+                if let (Some(p), Some(sleigh), Some(at)) = (self.parts.get(), &*sleigh, self.sleigh_at.get()) {
+                    if child == p.character {
+                        sleigh.draw_back(snapshot, &at, p.rider.is_solid());
+                    } else if child == p.rider {
+                        sleigh.draw_front(snapshot, &at);
+                    }
+                }
+                next = child.next_sibling();
+            }
         }
 
         fn measure(&self, orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
             let text = self.parts.get().map_or(0, |p| p.text.measure(orientation, -1).0);
-            let gap = 33.0 * Art::growth((0.0, f64::from(text))).1;
             // The sides and foot of the smallest layout, and the buttons.
             let (least, wanted) = match orientation {
                 gtk::Orientation::Horizontal => {
@@ -769,7 +484,7 @@ mod imp {
                     let buttons = self.parts.get().map_or(0, |p| wants(&p.go, 130) + 12 + wants(&p.join, 112));
                     (text.max(buttons) + 48, 1024)
                 }
-                _ => (text + gap.ceil() as i32 + BUTTON_HEIGHT as i32 + 24 + 12, 754),
+                _ => (text + GAP as i32 + BUTTON_HEIGHT as i32 + 24 + 12, 754),
             };
             (least, wanted.max(least), -1, -1)
         }
@@ -780,7 +495,7 @@ mod imp {
             let (go, join) = (wants(p.go.upcast_ref()), wants(p.join.upcast_ref()));
             let text_w = wants(p.text.upcast_ref());
             let text_h = f64::from(p.text.measure(gtk::Orientation::Vertical, -1).1);
-            let at = |t| Layout::at(f64::from(width), f64::from(height), t, go, join, (text_w, text_h), self.paint());
+            let at = |t| Layout::at(f64::from(width), f64::from(height), t, go, join, (text_w, text_h));
             // Placed as if the bar were closed: it fades and does not move.
             let shut = at(0.0);
             let at = at(self.t.get());
@@ -797,7 +512,20 @@ mod imp {
             };
             put(p.art.upcast_ref(), at.art);
             let closed = if rtl { f64::from(width) - shut.art.2 - shut.art.0 } else { shut.art.0 };
-            self.logo_closed.set(closed as f32);
+            let (x, y, side, _) = at.art;
+            let x = if rtl { f64::from(width) - side - x } else { x };
+            let logo = graphene::Rect::new(x as f32, y as f32, side as f32, side as f32);
+            let sleigh = sleigh::on_logo(&logo, closed as f32, width as f32);
+            self.sleigh_at.set(sleigh);
+            p.rider.set_child_visible(sleigh.is_some());
+            if let Some(at) = sleigh {
+                let ([x, y, w, h], page) = character::place_rider(at.x().into(), at.y().into(), at.width().into());
+                p.rider.set_region(page);
+                // Not turned round right to left: the sleigh is not either.
+                let to = gsk::Transform::new().translate(&graphene::Point::new(x as f32, y as f32));
+                p.rider.measure(gtk::Orientation::Horizontal, -1);
+                p.rider.allocate(w as i32, h as i32, -1, Some(to));
+            }
             // One size whatever the bar does, so that opening it only moves it.
             let character = character::place([closed, shut.art.1, shut.art.2], width.into(), height.into());
             p.character.set_child_visible(character.is_some());
@@ -805,14 +533,9 @@ mod imp {
                 p.character.set_region(region);
                 put(p.character.upcast_ref(), (x + at.art.0 - shut.art.0, y, w, h));
             }
-            // Turned round as well: it is cut off where the window's edge is.
-            let (x, y, w, h) = at.paint;
-            let (x, turn) = if rtl { (f64::from(width) - x, -1.0) } else { (x, 1.0) };
-            let to = gsk::Transform::new().translate(&graphene::Point::new(x as f32, y as f32)).scale(turn, 1.0);
-            p.paint.allocate(w as i32, h as i32, -1, Some(to));
-            let text_w = text_w.min(f64::from(width) - 2.0 * at.text.0);
+            let (x, y, text_w, h) = at.text;
             let text_h = f64::from(p.text.measure(gtk::Orientation::Vertical, text_w as i32).1);
-            put(p.text.upcast_ref(), (at.text.0, at.text.1 - text_h, text_w, text_h));
+            put(p.text.upcast_ref(), (x, y + h - text_h, text_w, text_h));
             let (least, most, ..) = p.played.measure(gtk::Orientation::Horizontal, -1);
             let tall = p.played.measure(gtk::Orientation::Vertical, -1).1;
             let played = shut.played(least.into(), most.into(), tall.into(), rtl);
@@ -843,26 +566,16 @@ impl Page {
         page.add_css_class("landing");
         page.set_overflow(gtk::Overflow::Hidden);
 
-        page.imp().month.set(branding::month());
-
         let css = gtk::CssProvider::new();
         css.load_from_string(&[CSS, played::CSS].concat());
-        for css in [&css, &page.imp().colours] {
-            gtk::style_context_add_provider_for_display(
-                &WidgetExt::display(&page),
-                css,
-                gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-            );
-        }
+        gtk::style_context_add_provider_for_display(
+            &WidgetExt::display(&page),
+            &css,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
 
         // Empty: it holds the logo's place, and the page draws the logo there itself.
         let art = adw::Bin::builder().can_target(false).accessible_role(gtk::AccessibleRole::Presentation).build();
-        let paint = gtk::Picture::builder()
-            .content_fit(gtk::ContentFit::Fill)
-            .can_target(false)
-            .css_classes(["landing-paint"])
-            .accessible_role(gtk::AccessibleRole::Presentation)
-            .build();
 
         let label = |text: &str, class: &str| {
             gtk::Label::builder()
@@ -875,6 +588,7 @@ impl Page {
         let title = label(branding::current().name(), "landing-title");
         let channel = label(&format!("{} {}", version::channel().name(), version::VERSION), "landing-version");
         let roblox = label("", "landing-roblox");
+        roblox.add_css_class("dim-label");
         let text = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(4)
@@ -900,7 +614,10 @@ impl Page {
             .css_classes(["landing-join"])
             .build();
         let go_label = gtk::Label::new(Some("Play"));
-        let go = gtk::Button::builder().child(&content(Glyph::Play, &go_label)).css_classes(["landing-go"]).build();
+        let go = gtk::Button::builder()
+            .child(&content(Glyph::Play, &go_label))
+            .css_classes(["suggested-action", "landing-go"])
+            .build();
 
         let find = glyph(Glyph::Find);
         find.add_css_class("landing-find");
@@ -942,11 +659,18 @@ impl Page {
             .build();
 
         let played = Slideshow::new();
-        let character = character::View::new(crate::live::any_running);
+        let character = character::View::new(character::Scene::Logo(branding::current()), crate::live::any_running);
+        let rider = character::View::new(character::Scene::Sleigh, crate::live::any_running);
         // In this order, so Play is drawn over the field it slides into.
         art.set_parent(&page);
         character.set_parent(&page);
-        paint.set_parent(&page);
+        rider.set_parent(&page);
+        let weak = page.downgrade();
+        rider.connect_visible_notify(move |rider| {
+            if let Some(page) = weak.upgrade().filter(|_| rider.has_failed()) {
+                page.show_picture();
+            }
+        });
         text.set_parent(&page);
         played.set_parent(&page);
         result.set_parent(&page);
@@ -991,7 +715,7 @@ impl Page {
         motion.set_easing(adw::Easing::EaseOutQuart);
         let _ = page.imp().motion.set(motion);
         let parts =
-            Parts { art, character, paint, text, played, roblox, field, join, entry, go, go_label, result, rows };
+            Parts { art, character, rider, text, played, roblox, field, join, entry, go, go_label, result, rows };
         let _ = page.imp().parts.set(parts);
 
         let click = gtk::GestureClick::new();
@@ -1020,18 +744,6 @@ impl Page {
             }
         });
 
-        // The accent and light or dark can both change while this is open.
-        page.connect_map(|page| page.colour());
-        let weak = page.downgrade();
-        adw::StyleManager::default().connect_notify_local(None, move |_, _| {
-            let weak = weak.clone();
-            // After the new sheet has been applied, since it is read back.
-            glib::idle_add_local_once(move || {
-                if let Some(page) = weak.upgrade() {
-                    page.colour();
-                }
-            });
-        });
         page
     }
 
@@ -1042,16 +754,6 @@ impl Page {
     /// What the focus starts on.
     pub fn first_focus(&self) -> &gtk::Button {
         &self.parts().go
-    }
-
-    /// Put this month's paint, and the colours that go with it, on the page.
-    fn colour(&self) {
-        let (imp, picture) = (self.imp(), &self.parts().paint);
-        let dark = adw::StyleManager::default().is_dark();
-        let colours = Colours::of(Look::of(imp.month.get()), dark, channels(WidgetExt::color(picture)));
-        imp.colours.load_from_string(&colours.css());
-        picture.set_paintable(imp.paint().painted(colours.paint).as_ref());
-        self.queue_allocate();
     }
 
     /// Say which Roblox Play starts, now and whenever the store or the profile
@@ -1069,59 +771,94 @@ impl Page {
         }
     }
 
-    /// The player's own character on the logo: in Frostbite's sleigh, where Santa
-    /// rides until there is one, or in 3D on the everyday logo, which stays flat
-    /// where that is not wanted.
+    /// The player's own character on the logo: in Frostbite's sleigh, which is empty
+    /// until there is one, or on the everyday logo. Everything stays flat where 3D is
+    /// not wanted, and then nobody is on the everyday logo.
     fn show_player(&self) {
         let imp = self.imp();
         let in_sleigh = branding::current() == Brand::Frostbite;
         let saving = imp.power.get().is_some_and(|power| power.is_power_saver_enabled());
-        let wanted =
-            in_sleigh || (self.config().borrow().logo_3d && self.settings().is_gtk_enable_animations() && !saving);
-        let dir = wanted.then(|| profile::dir(&self.config().borrow().profile).ok()).flatten();
-        if imp.player_of.replace(dir.clone()) == dir {
+        let solid = self.config().borrow().logo_3d && self.settings().is_gtk_enable_animations() && !saving;
+        let character = &self.parts().character;
+        // Frostbite's needs nobody signed in: nobody sits on it.
+        if in_sleigh && !solid {
+            character.clear();
+        } else if in_sleigh && !character.get_visible() && character.can_draw() {
+            character.show_logo();
+        }
+        let dir = (in_sleigh || solid).then(|| profile::dir(&self.config().borrow().profile).ok()).flatten();
+        let asked = dir.map(|dir| (dir, solid));
+        if imp.player_of.replace(asked.clone()) == asked {
             return;
         }
-        self.parts().character.clear();
-        let Some(dir) = dir else { return };
+        if !in_sleigh {
+            character.clear();
+        }
+        self.parts().rider.clear();
+        if asked.is_none() {
+            return;
+        }
         imp.user.set(None);
         if !in_sleigh {
             // First, because asking for the character takes the login.
-            if !self.parts().character.can_draw() {
+            if !character.can_draw() {
                 return;
             }
-            return self.load_player(dir, avatar_3d::load, |page, avatar| page.parts().character.show_avatar(avatar));
+            return self.load_player(avatar_3d::load, |page, avatar| {
+                if let Some(avatar) = avatar {
+                    page.parts().character.show_avatar(avatar);
+                }
+            });
         }
         match Sleigh::new() {
             Ok(sleigh) => imp.sleigh.replace(Some(sleigh)),
             Err(e) => return tracing::debug!(target: "window", "could not draw the sleigh: {e}"),
         };
         self.queue_draw();
-        self.load_player(dir, sleigh::rider, |page, rider| {
+        // The logo's view has looked at the driver already, and asking for the
+        // character takes the login.
+        if !solid || character.has_failed() || self.parts().rider.has_failed() {
+            return self.show_picture();
+        }
+        self.load_player(avatar_3d::load, |page, avatar| {
+            let rider = &page.parts().rider;
+            match avatar.filter(|_| !rider.has_failed()) {
+                Some(avatar) => rider.show_avatar(avatar),
+                None => page.show_picture(),
+            }
+        });
+    }
+
+    /// Roblox's picture of the player in the sleigh, where 3D does not work.
+    fn show_picture(&self) {
+        self.load_player(sleigh::rider, |page, rider| {
             if let Some(sleigh) = page.imp().sleigh.borrow_mut().as_mut() {
-                sleigh.rider = Some(rider);
+                sleigh.rider = rider;
             }
             page.queue_draw();
         });
     }
 
-    /// `load` in a worker for whoever is signed in on this profile, then `show`.
+    /// `load` in a worker for whoever is signed in on the profile in `player_of`,
+    /// then `show` with what it found, if anything.
     fn load_player<T: Send + 'static>(
         &self,
-        dir: PathBuf,
         load: fn(&Path, u64) -> Option<T>,
-        show: impl FnOnce(&Page, T) + 'static,
+        show: impl FnOnce(&Page, Option<T>) + 'static,
     ) {
+        let Some(asked) = self.imp().player_of.borrow().clone() else { return };
         let weak = self.downgrade();
         glib::spawn_future_local(async move {
-            let asked = dir.clone();
+            let dir = asked.0.clone();
             let found =
-                gio::spawn_blocking(move || for_the_same(|| browser_account::user(&asked), |user| load(&asked, user)));
-            let Ok(Some((user, found))) = found.await else { return };
+                gio::spawn_blocking(move || for_the_same(|| browser_account::user(&dir), |user| load(&dir, user)));
+            let found = found.await.ok().flatten();
             // Another profile may have been chosen since, or the switch turned off.
-            if let Some(page) = weak.upgrade().filter(|page| page.imp().player_of.borrow().as_ref() == Some(&dir)) {
-                page.imp().user.set(Some(user));
-                show(&page, found);
+            if let Some(page) = weak.upgrade().filter(|page| page.imp().player_of.borrow().as_ref() == Some(&asked)) {
+                if let Some((user, _)) = found {
+                    page.imp().user.set(Some(user));
+                }
+                show(&page, found.map(|(_, found)| found));
             }
         });
     }
@@ -1250,6 +987,7 @@ impl Page {
         p.result.set_can_focus(open);
         p.played.put_away(open);
         p.character.hold(open);
+        p.rider.hold(open);
         if open {
             self.add_css_class("open");
         } else {
@@ -1803,54 +1541,18 @@ fn for_the_same<T>(user: impl Fn() -> Option<u64>, load: impl FnOnce(u64) -> Opt
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_paint_goes_round_with_the_months() {
-        use Look::*;
-        for (month, look) in (1..=12).zip([Accent, Green, Accent, Glossy].into_iter().cycle()) {
-            assert_eq!(Look::of(month), look, "{month}");
-            let (light, dark) = if look == Glossy { (&GLOSSY, &GLOSSY) } else { (&FLAT, &LUMP) };
-            assert!(std::ptr::eq(look.art(false), light), "{month}");
-            assert!(std::ptr::eq(look.art(true), dark), "{month}");
-        }
-    }
-
-    /// GNOME's nine accents, in dark and in light. The paint behind the text is
-    /// up to a twentieth lighter or darker than its colour.
-    #[test]
-    fn every_accent_can_be_read_in_dark_and_in_light() {
-        let accents =
-            [0x9141ac, 0x3584e4, 0x2190a4, 0x3a944a, 0xc88800, 0xed5b00, 0xe62d42, 0xd56199, 0x6f8396].map(hex);
-        for accent in accents {
-            for dark in [false, true] {
-                let c = Colours::of(Look::Accent, dark, accent);
-                let paint = c.paint.unwrap();
-                for shade in [0.95, 1.05] {
-                    let paint = paint.map(|v| (v * shade).min(1.0));
-                    assert!(contrast(paint, c.text) >= 4.5, "{accent:?}, dark {dark}");
-                }
-                assert!(contrast(c.play, c.play_text) >= 4.5, "{accent:?}, dark {dark}");
-                assert!(c.join.is_none_or(|(fill, label)| contrast(fill, label) >= 4.5), "{accent:?}");
-                assert!(contrast(paint, c.text) < 5.2 || paint == accent, "{accent:?} moved further than it had to");
-            }
-        }
-    }
-
-    #[test]
-    fn an_accent_that_already_reads_is_left_alone() {
-        assert_eq!(readable(hex(0xffffff), hex(0x222226)), hex(0xffffff));
-        assert_eq!(readable(hex(0x222226), hex(0xfafafb)), hex(0x222226));
-    }
+    /// The block of text the page was drawn round.
+    const TEXT: (f64, f64) = (208.0, 122.0);
 
     /// The prototype's numbers, which are for a 46 pixel header bar.
     #[test]
     fn the_designed_size_is_the_design() {
-        let closed = Layout::at(1024.0, 754.0, 0.0, 0.0, 0.0, Art::TEXT, &LUMP);
+        let closed = Layout::at(1024.0, 754.0, 0.0, 0.0, 0.0, TEXT);
         assert_eq!(closed.go, (64.0, 644.0, 130.0, 46.0));
         assert_eq!(closed.field, (206.0, 644.0, 112.0, 46.0));
         assert_eq!(closed.art, (390.0, 16.0, 1080.0, 1080.0));
-        assert_eq!(closed.text, (64.0, 611.0));
-        assert_eq!(closed.paint, (-8.0, 408.0, 412.0, 244.0));
-        let open = Layout::at(1024.0, 754.0, 1.0, 0.0, 0.0, Art::TEXT, &LUMP);
+        assert_eq!(closed.text, (64.0, 489.0, 208.0, 122.0));
+        let open = Layout::at(1024.0, 754.0, 1.0, 0.0, 0.0, TEXT);
         assert_eq!(open.field, (64.0, 104.0, 580.0, 62.0));
         assert_eq!(open.go, (528.0, 112.0, 108.0, 46.0));
         assert_eq!(open.art.0, 680.0);
@@ -1858,12 +1560,14 @@ mod tests {
 
     #[test]
     fn the_cards_fit_the_designed_size_and_not_a_small_one() {
-        let at = |w, h| Layout::at(w, h, 0.0, 0.0, 0.0, Art::TEXT, &LUMP).played(300.0, 430.0, 210.0, false);
-        assert!(at(1024.0, 754.0).is_some());
-        assert_eq!(at(320.0, 754.0), None);
-        assert_eq!(at(1024.0, 480.0), None);
-        // The logo is out of a window this narrow, and the cards are not.
-        assert_eq!(at(360.0, 754.0).map(|cards| (cards.0, cards.2)), Some((24.0, 312.0)));
+        let at = |w, h, text| Layout::at(w, h, 0.0, 0.0, 0.0, text).played(300.0, 430.0, 210.0, false);
+        assert!(at(1024.0, 754.0, TEXT).is_some());
+        assert_eq!(at(320.0, 754.0, TEXT), None);
+        assert_eq!(at(1024.0, 480.0, TEXT), None);
+        // In a window this narrow the logo is in their way, until text as wide as
+        // the window pushes it out.
+        assert_eq!(at(360.0, 754.0, TEXT), None);
+        assert_eq!(at(360.0, 754.0, (400.0, 122.0)).map(|cards| (cards.0, cards.2)), Some((24.0, 312.0)));
     }
 
     #[test]
@@ -1871,48 +1575,30 @@ mod tests {
         for w in (320..2600).step_by(40) {
             for h in (300..1500).step_by(50) {
                 let (w, h) = (f64::from(w), f64::from(h));
-                let shut = Layout::at(w, h, 0.0, 0.0, 0.0, Art::TEXT, &LUMP);
+                for text in [TEXT, (640.0, 260.0)] {
+                    let at = Layout::at(w, h, 0.0, 0.0, 0.0, text);
+                    assert!(at.art.0 + 0.06 * at.art.2 >= at.text.0 + at.text.2, "{text:?} in {w}x{h}");
+                }
+                let shut = Layout::at(w, h, 0.0, 0.0, 0.0, TEXT);
                 assert!(shut.go.0 + shut.go.2 < shut.field.0, "{w}x{h}");
                 assert!(shut.field.0 + shut.field.2 <= w, "{w}x{h}");
                 // The logo's own shape starts a little inside its square.
                 assert!(shut.art.0 + 0.06 * shut.art.2 >= shut.field.0 + shut.field.2, "{w}x{h}");
-                let open = Layout::at(w, h, 1.0, 0.0, 0.0, Art::TEXT, &LUMP);
+                let open = Layout::at(w, h, 1.0, 0.0, 0.0, TEXT);
                 assert!(open.field.0 + open.field.2 <= w, "{w}x{h}");
                 assert!(open.go.0 >= open.field.0 && open.go.0 + open.go.2 <= open.field.0 + open.field.2);
                 assert!(open.art.0 >= open.field.0 + open.field.2, "{w}x{h}");
                 // The cards, with the text at its usual size and at twice it.
-                let large = (2.0 * Art::TEXT.0, 2.0 * Art::TEXT.1);
-                for (text, rtl) in [(Art::TEXT, false), (large, false), (Art::TEXT, true)] {
-                    let shut = Layout::at(w, h, 0.0, 0.0, 0.0, text, &LUMP);
+                let large = (2.0 * TEXT.0, 2.0 * TEXT.1);
+                for (text, rtl) in [(TEXT, false), (large, false), (TEXT, true)] {
+                    let shut = Layout::at(w, h, 0.0, 0.0, 0.0, text);
                     let Some(cards) = shut.played(300.0, 430.0, 210.0, rtl) else { continue };
-                    // The paint reaches higher than the text.
-                    assert!(shut.paint.1 <= shut.text.1 - text.1, "{w}x{h}");
-                    assert!(cards.1 >= AROUND && cards.1 + cards.3 + AROUND <= shut.paint.1, "{w}x{h}");
+                    assert!(cards.1 >= AROUND && cards.1 + cards.3 + AROUND <= shut.text.1, "{w}x{h}");
                     assert!((300.0..=430.0).contains(&cards.2), "{w}x{h}");
                     assert!(cards.0 + cards.2 <= w - cards.0, "{w}x{h}");
                     // The logo leans away to the right going up, so its edge at
                     // the foot of the cards is the nearest it comes.
                     assert!(cards.0 + cards.2 + AROUND <= shut.logo_edge(cards.1 + cards.3, rtl), "{w}x{h}");
-                }
-            }
-        }
-    }
-
-    /// From less text than the mockup's to a long status at twice the size.
-    #[test]
-    fn the_paint_stays_round_the_text_and_off_the_logo() {
-        for art in [&FLAT, &LUMP, &GLOSSY] {
-            for (w, h) in [(360.0, 420.0), (820.0, 634.0), (1024.0, 754.0), (2560.0, 1400.0)] {
-                for text in [(150.0, 100.0), Art::TEXT, (259.0, 122.0), (480.0, 170.0), (640.0, 260.0)] {
-                    let at = Layout::at(w, h, 0.0, 0.0, 0.0, text, art);
-                    let shown = text.0.min(w - 2.0 * at.text.0);
-                    let (wider, taller) = Art::growth((shown, text.1));
-                    assert!((0.79..1.26).contains(&(wider / taller)), "{text:?} pulls it out of shape");
-                    // The block it was drawn round, where that is now, holds the text.
-                    assert!(Art::TEXT.0 * wider >= shown - 1.0, "{text:?} in {w}x{h}");
-                    let top = at.go.1 - (33.0 + Art::TEXT.1) * taller;
-                    assert!(at.text.1 - text.1 >= top - 1.0, "{text:?} in {w}x{h}");
-                    assert!(at.art.0 + 0.06 * at.art.2 >= at.text.0 + art.right * wider, "{text:?} in {w}x{h}");
                 }
             }
         }
@@ -1968,11 +1654,13 @@ mod tests {
     #[test]
     #[ignore = "requires a GTK display; run alone"]
     fn signing_out_takes_the_character_off_the_logo() {
+        // On a Frostbite day the solid logo stays, with nobody on it.
+        std::env::set_var(branding::BRAND_ENV, "cordial");
         adw::init().unwrap();
         let page = Page::new(&gtk::Label::new(None), Rc::default());
         let dir = profile::dir(&page.config().borrow().profile).unwrap();
         // As if somebody's were there. Nobody is signed in on this profile.
-        page.imp().player_of.replace(Some(dir));
+        page.imp().player_of.replace(Some((dir, true)));
         page.imp().user.set(Some(156));
         page.parts().character.set_visible(true);
         page.look_again();

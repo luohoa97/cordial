@@ -190,8 +190,8 @@ and the buttons are the same to 1 of 255.
 
 Only the 3D logo gains by it, so with its switch off in Settings the launcher keeps
 GTK's default. The switch counts for this from the next start. Nothing else is
-looked at: with Frostbite, animations off or power saving the logo is not in 3D
-either, and the launcher is on OpenGL all the same.
+looked at: with animations off or power saving the logo is not in 3D either, and the
+launcher is on OpenGL all the same.
 
 With it on, `gtk_renderer::choose_for_launcher` sets `GSK_RENDERER=gl` (`ngl` before
 GTK 4.20), and `keep_from_game` takes it out of what the game inherits, or the failure

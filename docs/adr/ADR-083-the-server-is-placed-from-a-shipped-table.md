@@ -60,6 +60,7 @@ plays, and nothing said how well the last one ran.
 12. **Frostbite's sleigh carries the player's own character.** The picture is
     public and asked for by the saved user ID, without the account and under the
     same VPN rule. The sleigh is Cordial's own art, rendered by `tools/sleigh`.
+    Since ADR-084, decision 12, the picture is only for where 3D is off or fails.
 
 Plugins still get only the address. A guess that goes out of date is not
 something to build on.

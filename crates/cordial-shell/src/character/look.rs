@@ -45,15 +45,19 @@ pub fn eye() -> Vec3 {
 pub fn view([left, top, width, height]: [f64; 4]) -> Mat {
     let eye = eye();
     let [l, t, _] = math::sub(world([left, top], 0.0), eye);
-    let (r, b, away) = (l + width / STUD, t - height / STUD, eye[2]);
+    let sides = [l, l + width / STUD, t - height / STUD, t];
+    math::mul(&lens(sides, eye[2]), &math::shift(eye.map(|c| -c)))
+}
+
+/// What is between these sides, left, right, bottom and top, of a plane so far away.
+pub fn lens([l, r, b, t]: [f64; 4], away: f64) -> Mat {
     let (near, far) = (away - 6.0, away + 6.0);
-    let lens = [
+    [
         [2.0 * away / (r - l), 0.0, (r + l) / (r - l), 0.0],
         [0.0, 2.0 * away / (t - b), (t + b) / (t - b), 0.0],
         [0.0, 0.0, -(far + near) / (far - near), -2.0 * far * near / (far - near)],
         [0.0, 0.0, -1.0, 0.0],
-    ];
-    math::mul(&lens, &math::shift(eye.map(|c| -c)))
+    ]
 }
 
 /// From the stage's coordinates to the world, `drop` away from the seat.
@@ -64,12 +68,15 @@ pub fn seat(drop: Vec3) -> Mat {
 
 /// The shadow map's view: along the light, around all the character can reach.
 pub fn sun(drop: Vec3) -> Mat {
+    sun_around(math::add(world([SEAT[0] + 5.0, SEAT[1] - 62.0], 0.1), drop))
+}
+
+pub fn sun_around(centre: Vec3) -> Mat {
     let z = math::unit(LIGHT);
     let x = math::unit(math::cross([0.0, 1.0, 0.0], z));
     let y = math::cross(z, x);
     let row = |v: Vec3, by: f64| [v[0] / by, v[1] / by, v[2] / by, 0.0];
     let turn = [row(x, REACH), row(y, REACH), row(z, -8.0), [0.0, 0.0, 0.0, 1.0]];
-    let centre = math::add(world([SEAT[0] + 5.0, SEAT[1] - 62.0], 0.1), drop);
     math::mul(&turn, &math::shift(centre.map(|c| -c)))
 }
 

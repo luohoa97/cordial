@@ -1,7 +1,6 @@
 // The logo. t is how open the surroundings are and how much of the sun is seen.
 uniform vec3 stops[3];
 uniform float shadow_strength, shadow_blur;     // of the character's shadow; the blur is its edge's width in the map's units
-uniform float bevel_px;             // the front edge's radius in device pixels
 float thrown(float facing) {        // wider while they are far: 64 taps on a turned grid
     float close = shadow(facing);
     if (shadow_blur <= 0. || outside()) return close;
@@ -14,7 +13,7 @@ float thrown(float facing) {        // wider while they are far: 64 taps on a tu
 }
 void main() {
     // A flat logo is lit as a flat one.
-    vec3 N = normalize(vec3(n.xy, n.z / max(extrusion * extrusion, 1e-4))), V = normalize(eye - p);
+    vec3 N = normalize(vec3(n.xy, n.z / max(extrusion * extrusion, 1e-4)));
     // The flat logo's gradient and sheen, worked out for the pixel: no steps.
     vec2 u = (vec2(p.x, -p.y) * STUD - LOGO) / UNIT + 10.;
     float k = (u.x + u.y) / 800., sheen = .26 * (1. - clamp(dot(u, vec2(240., 400.)) / 217600. / .6, 0., 1.));
@@ -32,12 +31,6 @@ void main() {
     // The front is a touch brighter towards the lamp.
     float lamp = 1.025 + .035 * dot(p.xy * STUD - vec2(760., -400.), vec2(.0016, .0024)) * N.z;
     vec3 c = base * lamp * (around * bounced + vec3(1., .97, .92) * .84 * facing * lit);
-
-    // The clear coat. How far the reflection moves across a pixel comes from the
-    // edge's radius: derivatives are noisy in such thin triangles.
-    float blur = .06 + (N.z > .02 && N.z < .9995 ? min(1.7 / (bevel_px * N.z), .5) : 0.);
-    float f = .05 + .33 * pow(1. - max(dot(N, V), 0.), 5.);
-    f *= mix(1., .55, smoothstep(.9, 1., N.z));
-    colour = finish(mix(c, studio(reflect(-V, N), blur) * mix(o * o, 1., .15) * mix(.35, 1., lit * .5 + .5), f));
+    colour = finish(c);
     colour.rgb = mix(plain, colour.rgb, extrusion);
 }
