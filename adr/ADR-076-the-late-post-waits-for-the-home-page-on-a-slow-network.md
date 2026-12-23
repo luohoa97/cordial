@@ -59,12 +59,16 @@ startup:
 
 **A launch that carries a link keeps ADR-065's gate.** In state 11 the post makes
 the engine start its Lua app again (`initEngine_`, `startLuaApp_`, a second
-`APP_READY Home`). Cordial publishes a held link at the first sign-in (#151), so a
-post made after that destroys the join it started and leaves the user on Home.
+`APP_READY Home`). Cordial published a held link at the first sign-in (#151), so a
+post made after that destroyed the join it started and left the user on Home.
 Measured 2026-12-21, Roblox 2.749.0.1427, cold flag cache,
 launches where the engine was in state 11 when posted to: with the home-page wait
 0 of 2 joined (no delay, and a 3 s delay per connection), with ADR-065's gate 3 of 3
 (all at 3 s). A linked launch on a slow network therefore still has the stall above.
+Since 2026-12-23 the link waits for the second start's own sign-in
+([deep-links.md](https://github.com/luohoa97/cordial/blob/main/docs/analysis/deep-links.md) §6.5), so the join no longer depends on
+this exception. It stays because the home-page wait would delay the join, and a
+linked launch without it has not been measured.
 
 Signed-out launches and a restored session that still routes to `Landing` never
 announce Home, so they keep ADR-065 exactly as it was. The interactive counter is
