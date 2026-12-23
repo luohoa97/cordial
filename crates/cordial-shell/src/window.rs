@@ -52,10 +52,14 @@ pub use browser_join::{PendingJoin, Shell};
 #[derive(Clone, Default)]
 struct LaunchLifecycle {
     active_clients: Rc<Cell<usize>>,
+    /// The user closed the window while a game ran, which hides it.
+    closed: Rc<Cell<bool>>,
 }
 
 impl LaunchLifecycle {
     fn client_started(&self) {
+        // A link can start a game from the hidden window. It is in use again.
+        self.closed.set(false);
         self.active_clients.set(self.active_clients.get() + 1);
     }
 
@@ -63,6 +67,12 @@ impl LaunchLifecycle {
         let remaining = self.active_clients.get() - 1;
         self.active_clients.set(remaining);
         remaining
+    }
+
+    /// Whether the window is closed as far as the user is concerned. A browser
+    /// start is hidden too and is not this.
+    fn dismissed(&self, window: &gtk::Window) -> bool {
+        window.application().is_none() || (self.closed.get() && !window.is_visible())
     }
 }
 
@@ -738,6 +748,7 @@ pub fn build(
         let config = config_for_window_state.clone();
         let pending = pending_size_save.clone();
         let join = join.clone();
+        let lifecycle = lifecycle.clone();
         window.connect_close_request(move |w| {
             // Closing a visible picker cancels its pending lookup. Visibility
             // itself cannot be the cancellation signal: browser starts are hidden.
@@ -745,6 +756,15 @@ pub fn build(
             if let Some(id) = pending.take() {
                 id.remove();
                 persist_window_size(&config, w);
+            }
+            // Hidden while a game runs, not destroyed (ADR-031): the next link
+            // or second start presents this same window, and a destroyed one
+            // comes back outside the application, which then quits under it
+            // when the game ends.
+            if lifecycle.active_clients.get() > 0 {
+                lifecycle.closed.set(true);
+                w.set_visible(false);
+                return glib::Propagation::Stop;
             }
             glib::Propagation::Proceed
         });
@@ -1341,7 +1361,7 @@ fn start_attempt(
 
     let freeze = FreezeState::default();
     if let Some(supervisor) = freeze_watch {
-        watch_for_freeze(window, instance.pid(), supervisor, freeze.clone());
+        watch_for_freeze(window, lifecycle, instance.pid(), supervisor, freeze.clone());
     }
     let build_again = build.clone();
     let profile_again = profile_name.to_owned();
@@ -1365,15 +1385,19 @@ fn start_attempt(
         let remaining_clients = lifecycle.client_finished();
         // A closed launcher window must not pop a crash page on top of the
         // desktop the user went back to. Under ADR-012 closing it while a
-        // client runs is the ordinary case -- and note that this now tests the
-        // application's ownership, not visibility: a browser-started launcher
-        // is hidden but has not been closed. The hold above keeps the process
+        // client runs is the ordinary case. Hidden is not the test: a
+        // browser-started launcher is hidden but has not been closed, see
+        // `LaunchLifecycle::dismissed`. The hold above keeps the process
         // here, deliberately, holding the client's pipes open. The poll
         // this replaces returned `Break` here; a child watch has no
         // equivalent, and it does not need one -- the source removes itself
         // once the child has exited, and until then the only thing this check
         // costs is the branch.
-        if window.application().is_none() {
+        if lifecycle.dismissed(&window) {
+            // Nothing left to stay for, unless a link is still being looked up.
+            if remaining_clients == 0 && join.peek().is_none() {
+                window.destroy();
+            }
             return;
         }
         let _ = WidgetExt::activate_action(&window, "win.game-closed", None);
@@ -1581,7 +1605,10 @@ fn start_rosemary(
             }
         }
         let remaining_clients = lifecycle.client_finished();
-        if window.application().is_none() {
+        if lifecycle.dismissed(&window) {
+            if remaining_clients == 0 && join.peek().is_none() {
+                window.destroy();
+            }
             return;
         }
         let status = std::process::ExitStatus::from_raw(wait_status);
@@ -1643,10 +1670,16 @@ fn freeze_watch_for(profile_dir: &std::path::Path, vr: bool) -> Option<freeze_re
 ///
 /// A launcher whose window has gone is not watched: with nothing to show the
 /// user and nothing to relaunch from, killing their client would only lose it.
-fn watch_for_freeze(window: &gtk::Window, pid: u32, mut supervisor: freeze_recovery::Supervisor, state: FreezeState) {
-    let window = window.clone();
+fn watch_for_freeze(
+    window: &gtk::Window,
+    lifecycle: &LaunchLifecycle,
+    pid: u32,
+    mut supervisor: freeze_recovery::Supervisor,
+    state: FreezeState,
+) {
+    let (window, lifecycle) = (window.clone(), lifecycle.clone());
     glib::timeout_add_local(FREEZE_POLL, move || {
-        if state.exited.get() || window.application().is_none() {
+        if state.exited.get() || lifecycle.dismissed(&window) {
             return glib::ControlFlow::Break;
         }
         if supervisor.timed_out() {

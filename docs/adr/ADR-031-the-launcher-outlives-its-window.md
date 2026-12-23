@@ -64,6 +64,10 @@ the guard is dropped by the `SIGCHLD` child watch when the client exits, at
 which point the application quits by itself. Closing the launcher window now
 closes a window; it does not end the process.
 
+While a client runs the window is hidden, not destroyed, so that a second start
+or a link brings the same one back. A destroyed window presented again is no
+longer the application's, and the launcher quit under it when the game ended.
+
 **The client stays a child process, spawned with `Command`.** That is not a
 hack, and the alternatives are worse:
 
