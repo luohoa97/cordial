@@ -39,6 +39,12 @@ documented, so it can change or stop without notice.
    the pause it asks for (five seconds when this was written, and not at all over
    ten), if the text is still the same.
 
+9. **Answers are kept, in memory only.** The answer to a search for a minute, as
+   it has the numbers of players in it, and the creators and icons of the last
+   200 games until Cordial closes. Every few letters typed is a search for mostly
+   the same games, so only the ones not seen before are asked about. The VPN
+   check still comes first: without it a kept answer is not shown either.
+
 Advertised games in the answer are left out. Roblox's order is kept otherwise.
 
 ## Not decided
