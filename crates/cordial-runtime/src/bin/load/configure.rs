@@ -175,6 +175,22 @@ pub(crate) fn remove_old_profiler_files(local_storage: &std::path::Path) {
     }
 }
 
+/// Delete the empty `ContentProvider_<pid>` folders earlier launches left, one each.
+///
+/// `remove_dir` refuses a folder with anything in it, so only empty ones can go.
+/// `ContentProvider_2` is [`create_directory_tree`]'s own. Call it with the profile
+/// claimed and before the engine is loaded, as for the profiler files.
+pub(crate) fn remove_empty_content_provider_dirs(cache: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(cache) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let pid = name.to_str().and_then(|n| n.strip_prefix("ContentProvider_"));
+        if pid.is_some_and(|p| p != "2" && !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())) {
+            let _ = std::fs::remove_dir(entry.path());
+        }
+    }
+}
+
 /// The engine's version from its own binary, empty when it cannot be read.
 pub(crate) fn read_engine_version(opt: &Options) -> String {
     let engine_ver = engine_version(&opt.lib_dir).unwrap_or_default();
@@ -518,6 +534,23 @@ pub(crate) fn fire_activity_lifecycle(lib: linker::Library) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_empty_content_provider_folders_of_earlier_launches_are_deleted() {
+        let dir = std::env::temp_dir().join(format!("cordial-content-provider-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let kept = ["ContentProvider_", "ContentProvider_1x", "ContentProvider_2", "ContentProvider_9", "rbx-storage"];
+        for name in kept.iter().chain(&["ContentProvider_7", "ContentProvider_1234567"]) {
+            std::fs::create_dir_all(dir.join(name)).unwrap();
+        }
+        std::fs::write(dir.join("ContentProvider_9/content"), "x").unwrap();
+        remove_empty_content_provider_dirs(&dir);
+        let mut left: Vec<_> =
+            std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        assert_eq!(left, kept);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn only_earlier_launches_profiler_files_are_deleted() {
