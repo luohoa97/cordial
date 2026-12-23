@@ -39,7 +39,7 @@ The measurement it was built to take and has not yet taken: every capture so
 far of a frozen client predates it. Its healthy-client output was checked on
 eight clients; its frozen-client output has never been seen.
 """
-import os, re, struct, subprocess, sys, time, collections
+import os, re, shutil, struct, subprocess, sys, time, collections
 
 pid = int(sys.argv[1]); out = sys.argv[2]
 profile = sys.argv[3] if len(sys.argv) > 3 else "CordialTest"
@@ -92,19 +92,21 @@ def stat_cpu(t):
 
 samples = collections.defaultdict(list)
 cpu0 = {t: stat_cpu(t) for t in tids}
+t0 = time.monotonic()
 for i in range(3):
     for t in tids:
         samples[t].append(read(f"{P}/task/{t}/syscall").strip())
     time.sleep(0.4)
 time.sleep(4.0)
 cpu1 = {t: stat_cpu(t) for t in tids}
+elapsed = time.monotonic() - t0
 hz = os.sysconf("SC_CLK_TCK")
 lines = []
 for t in tids:
     comm = read(f"{P}/task/{t}/comm").strip()
     wch = read(f"{P}/task/{t}/wchan").strip()
     st, u0, s0 = cpu0[t]; _, u1, s1 = cpu1[t]
-    busy = ((u1 - u0) + (s1 - s0)) / hz / 4.0 * 100
+    busy = ((u1 - u0) + (s1 - s0)) / hz / elapsed * 100
     lines.append(f"tid={t} comm={comm!r} state={st} cpu={busy:.1f}% wchan={wch}")
     for s in samples[t]:
         lines.append(f"    {s}")
@@ -311,7 +313,7 @@ except Exception as e:
 # ---------------------------------------------------------------- gdb
 gdbcmds = f"{out}/gdb.cmds"
 open(gdbcmds, "w").write("set pagination off\nset language c\nthread apply all bt 30\ninfo threads\n")
-r = subprocess.run(["/home/linuxbrew/.linuxbrew/bin/gdb", "-p", str(pid), "-batch", "-x", gdbcmds],
+r = subprocess.run([shutil.which("gdb") or "/home/linuxbrew/.linuxbrew/bin/gdb", "-p", str(pid), "-batch", "-x", gdbcmds],
                    capture_output=True, text=True, timeout=120)
 def mapaddr(m):
     a = int(m.group(2), 16)

@@ -97,6 +97,26 @@ def exec_segment(path):
     raise SystemExit(f"{path} has no executable PT_LOAD")
 
 
+def joined(lines):
+    """The executable mappings in `lines`, with neighbours of one file as one.
+
+    Changing the protection of one page splits its mapping in three, and they
+    stay split after it is put back. Comparing only the first piece reported a
+    patched engine as unpatched.
+    """
+    out = []
+    for line in lines:
+        fields = line.split()
+        if len(fields) < 5 or "x" not in fields[1]:
+            continue
+        lo, hi = fields[0].split("-")
+        if out and out[-1][0].split("-")[1] == lo and out[-1][5:] == fields[5:]:
+            out[-1][0] = f"{out[-1][0].split('-')[0]}-{hi}"
+        else:
+            out.append(fields)
+    return out
+
+
 def candidates(pid_filter):
     for m in sorted(glob.glob("/proc/[0-9]*/maps")):
         pid = m.split("/")[2]
@@ -107,11 +127,8 @@ def candidates(pid_filter):
             continue
         try:
             with open(m) as fh:
-                for line in fh:
-                    fields = line.split()
-                    if len(fields) < 5 or "x" not in fields[1]:
-                        continue
-                    yield pid, fields, line.strip()
+                for fields in joined(fh):
+                    yield pid, fields, " ".join(fields)
         except OSError:
             continue
 
@@ -197,12 +214,14 @@ def main():
     n = min(len(live), len(disk))
     diffs = [i for i in range(n) if live[i] != disk[i]]
     print(f"compared {n} bytes of executable text")
+    if n < seg_size:
+        print(f"INCOMPLETE: the segment is {seg_size} bytes, so {seg_size - n} were not compared")
     print(f"DIFFERING BYTES: {len(diffs)}")
     for i in diffs[:12]:
         print(f"  +0x{seg_off + i:x}: file {disk[i]:#04x} -> memory {live[i]:#04x}")
     if len(diffs) > 12:
         print(f"  ... and {len(diffs) - 12} more")
-    return 0
+    return 1 if n < seg_size else 0
 
 
 def fields_of(line):

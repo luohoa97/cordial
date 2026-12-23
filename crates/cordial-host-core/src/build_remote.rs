@@ -51,7 +51,8 @@ pub fn clean(raw: &str) -> Option<String> {
     }
     let path = path.trim_matches('/');
     let path = path.strip_suffix(".git").unwrap_or(path).trim_end_matches('/');
-    if path.is_empty() || path.contains(char::is_whitespace) || path.contains('@') {
+    // A query string can hold a token, which would end up in every binary.
+    if path.is_empty() || path.contains(char::is_whitespace) || path.contains(['@', '?', '#']) {
         return None;
     }
     Some(format!("https://{host}/{path}"))
@@ -73,6 +74,7 @@ mod tests {
             Some("https://github.com/a/b".into())
         );
         assert_eq!(clean("https://someone@github.com/a/b/"), Some("https://github.com/a/b".into()));
+        assert_eq!(clean("https://git.example.org/a/b.git?access_token=secret"), None);
         let cleaned = clean("https://user:hunter2@example.org/a/b").unwrap();
         assert!(!cleaned.contains("hunter2") && !cleaned.contains('@'), "{cleaned}");
     }

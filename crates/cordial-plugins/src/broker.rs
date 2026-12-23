@@ -5,21 +5,15 @@
 //! [`Broker::grant`] again to replace them (the serving loop does, when the grants file
 //! changes); what is guaranteed is that a grant was never put there by the plugin asking.
 //!
-//! Denials are recorded, so a plugin lacking a capability can be told apart from a broken one.
+//! A refusal is recorded by the host, in [`crate::denials`], so a plugin lacking a capability can
+//! be told apart from a broken one.
 
 use crate::capability::Capability;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Denial {
-    pub plugin: String,
-    pub capability: Capability,
-}
-
 #[derive(Debug, Default)]
 pub struct Broker {
     grants: BTreeMap<String, BTreeSet<Capability>>,
-    denials: Vec<Denial>,
 }
 
 impl Broker {
@@ -32,22 +26,14 @@ impl Broker {
         self.grants.insert(plugin.to_string(), caps.into_iter().collect());
     }
 
-    /// Whether a call may proceed. Records the denial when it may not.
-    pub fn allows(&mut self, plugin: &str, cap: Capability) -> bool {
-        let ok = self.grants.get(plugin).is_some_and(|g| g.contains(&cap));
-        if !ok {
-            self.denials.push(Denial { plugin: plugin.to_string(), capability: cap });
-        }
-        ok
+    /// Whether a call may proceed.
+    pub fn allows(&self, plugin: &str, cap: Capability) -> bool {
+        self.grants.get(plugin).is_some_and(|g| g.contains(&cap))
     }
 
-    /// Non-recording query, for presenting a grant rather than acting on one.
+    /// The whole grant, for presenting it rather than acting on it.
     pub fn granted(&self, plugin: &str) -> BTreeSet<Capability> {
         self.grants.get(plugin).cloned().unwrap_or_default()
-    }
-
-    pub fn denials(&self) -> &[Denial] {
-        &self.denials
     }
 }
 
@@ -63,11 +49,10 @@ mod tests {
     }
 
     #[test]
-    fn an_ungranted_capability_is_refused_and_recorded() {
+    fn an_ungranted_capability_is_refused() {
         let mut b = Broker::new();
         b.grant("themer", [Capability::Log]);
         assert!(!b.allows("themer", Capability::FlagsWrite));
-        assert_eq!(b.denials(), &[Denial { plugin: "themer".into(), capability: Capability::FlagsWrite }]);
     }
 
     #[test]

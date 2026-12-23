@@ -272,6 +272,7 @@ impl Capability {
             Capability::FlagsWriteDynamic,
             Capability::Log,
             Capability::LifecycleRead,
+            Capability::StateRead,
             Capability::PresenceSet,
             Capability::NotifySend,
             Capability::UrlOpen,

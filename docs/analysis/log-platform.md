@@ -331,8 +331,8 @@ instance of the same class was found and fixed alongside them.
   dialog per built-in over whichever Settings tab was open. It is now one dialog,
   put when the Plugins page is on screen, for built-ins that are switched on;
   see ADR-021.
-- **Denials, made visible.** `Broker::denials()` is still the record, but
-  nothing outside one plugin's own serving thread could ever read it -- a new
+- **Denials, made visible.** Nothing outside one plugin's own serving thread
+  could ever read `Broker::denials()` (removed on 2026-12-23) -- a new
   `cordial_plugins::denials` module persists a denial to
   `plugin-denials.json` per profile the first time it happens, cleared the
   moment the matching capability is granted (`grants::set`'s callers now also

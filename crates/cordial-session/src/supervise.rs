@@ -72,6 +72,9 @@ fn capture(
     })
 }
 
+/// How long the runtime's last output may take to arrive after it has exited.
+const READERS_LINGER: Duration = Duration::from_secs(2);
+
 /// Whether Cordial's own logger wrote `line`. The macOS engine's lines start with
 /// a time as well, in UTC and with a comma after it.
 fn logged(line: &str) -> bool {
@@ -265,8 +268,15 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
         std::thread::sleep(Duration::from_millis(100));
     };
     ended.store(true, std::sync::atomic::Ordering::SeqCst);
-    for r in readers {
-        let _ = r.join();
+    // Waited for, but not without limit: a helper the runtime started can outlive
+    // it with the pipes open, and the launcher would show a game that never ends.
+    let deadline = std::time::Instant::now() + READERS_LINGER;
+    while readers.iter().any(|r| !r.is_finished()) {
+        if std::time::Instant::now() > deadline {
+            tracing::warn!(target: "session", "something the runtime started still holds its output; not waiting for it");
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
     let _ = linker.join();
 

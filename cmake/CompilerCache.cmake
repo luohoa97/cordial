@@ -28,7 +28,7 @@
 # CORDIAL_COMPILER_CACHE=off turns discovery off without changing the
 # compiler, which is the control arm of the measurement in docs/adr/ADR-067.
 
-if(DEFINED ENV{CMAKE_C_COMPILER_LAUNCHER} OR DEFINED ENV{CMAKE_CXX_COMPILER_LAUNCHER})
+if(DEFINED ENV{CMAKE_C_COMPILER_LAUNCHER} AND DEFINED ENV{CMAKE_CXX_COMPILER_LAUNCHER})
   set(CMAKE_C_COMPILER_LAUNCHER "$ENV{CMAKE_C_COMPILER_LAUNCHER}")
   set(CMAKE_CXX_COMPILER_LAUNCHER "$ENV{CMAKE_CXX_COMPILER_LAUNCHER}")
   message(STATUS "cordial: native compiler cache: yours (CMAKE_<LANG>_COMPILER_LAUNCHER)")
@@ -73,6 +73,14 @@ endif()
 
 set(CMAKE_C_COMPILER_LAUNCHER "${_cordial_native_cache}")
 set(CMAKE_CXX_COMPILER_LAUNCHER "${_cordial_native_cache}")
+# Only one named: it wins for its own language, and discovery answers for the
+# other.
+foreach(_cordial_lang C CXX)
+  if(DEFINED ENV{CMAKE_${_cordial_lang}_COMPILER_LAUNCHER})
+    set(CMAKE_${_cordial_lang}_COMPILER_LAUNCHER "$ENV{CMAKE_${_cordial_lang}_COMPILER_LAUNCHER}")
+    message(STATUS "cordial: native compiler cache for ${_cordial_lang}: yours")
+  endif()
+endforeach()
 
 if(_cordial_native_cache)
   message(STATUS "cordial: native compiler cache: ${_cordial_native_cache}")

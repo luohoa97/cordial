@@ -433,7 +433,7 @@ Values are not echoed and not printed back. They go to ${ENV_PATH}, created 0600
   console.log(`
 \x1b[1mLeft to do\x1b[0m
   invite the bot:  ${inviteUrl(values.DISCORD_APPLICATION_ID)}
-  webhook:         add one on the GitHub App for "Issue comment" events,
+  webhook:         add one on the GitHub App for "Issue comment" and "Issues" events,
                    pointing at <your-host>/github, with the secret from .env
   post the forms:  deno task post-picker    (--dry-run first)
 

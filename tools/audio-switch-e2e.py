@@ -114,6 +114,9 @@ def main():
             ok = got == {A}
             failures += 0 if ok else 1
             print(f"   {'ok  ' if ok else 'FAIL'} {label:8} stays on {A}; got {sorted(map(str, got))}")
+        if code != 0 or len(results) != 2:
+            print(f"   FAIL the control was not observed: {len(results)} of 2 steps, probe exited {code}")
+            failures += 1
 
         after = default_sink()
         if after != before:

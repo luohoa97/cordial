@@ -41,6 +41,7 @@ import base64
 import glob
 import json
 import os
+import re
 import shutil
 import socket
 import struct
@@ -98,6 +99,8 @@ class Cordial:
         finally:
             s.close()
         reply = buf.decode(errors="replace").strip()
+        if not reply:
+            raise RuntimeError("the client closed the connection without answering; it may have exited")
         if reply.startswith("err "):
             raise RuntimeError(reply[4:])
         return reply[3:].strip() if reply.startswith("ok") else reply
@@ -530,6 +533,9 @@ def tool_key(c, args):
 
 
 def tool_text(c, args):
+    # One command per line on the socket: what follows a newline would run as one.
+    if "\n" in args["text"]:
+        raise RuntimeError("cordial_text sends one line; use cordial_paste for text with newlines in it")
     c.send(f"text {args['text']}")
     return [{"type": "text", "text": f"sent {len(args['text'])} characters"}]
 
@@ -642,8 +648,11 @@ def tool_fps(c, args):
     }]
 
 
-def unwound(out):
-    """Whether a backtrace actually walked past the innermost frame.
+def stuck_threads(out):
+    """How many threads of a backtrace stopped at the innermost frame.
+
+    Per thread: counted over all of them, three one-frame stacks read as a walk.
+    Output with no frame in it at all counts as worse than any backtrace.
 
     lldb terminates a stack silently rather than reporting that it could not
     unwind, and a one-frame answer looks like a real one to anybody skimming.
@@ -668,7 +677,9 @@ def unwound(out):
     debuginfod off, this host has no glibc debuginfo installed, and gdb still
     unwound from `.eh_frame` alone.
     """
-    return sum(1 for l in out.split("\n") if "frame #" in l or l.lstrip().startswith("#")) > 2
+    threads = re.split(r"(?m)^[* ]*thread #\d+|^Thread \d+ ", out)
+    frames = [len(re.findall(r"(?m)^[* ]*(?:frame )?#\d+", t)) for t in threads]
+    return sum(n == 1 for n in frames) if any(frames) else float("inf")
 
 
 def tool_backtrace(c, args):
@@ -683,11 +694,11 @@ def tool_backtrace(c, args):
     # an answer, and handing one back as though it were is exactly the broken
     # instrument this whole tool exists to stop. Retry rather than report it.
     fallback = ""
-    if kind == "lldb" and not unwound(out):
+    if kind == "lldb" and frames > 1 and stuck_threads(out):
         second = run_debugger(pid, [f"thread apply all bt {frames}"], kind_hint="gdb")
-        if unwound(second):
+        if stuck_threads(second) < stuck_threads(out):
             fallback = (
-                "\nlldb returned a stack it could not unwind (see `unwound`'s note: a return "
+                "\nlldb returned a stack it could not unwind (see `stuck_threads`'s note: a return "
                 "address landing on a zero-size label has no unwind plan). Retried with gdb, "
                 "which walked it. The lldb attempt follows the gdb one below.\n"
             )
