@@ -7,8 +7,8 @@
 //! follow. The art is Cordial's own: nothing of Roblox's is shipped.
 
 use std::path::Path;
-use std::time::Duration;
 
+use cordial_shell::character;
 use cordial_shell::secrets::{self, Kind, SnapshotRequest};
 use cordial_update::http;
 use libadwaita::gtk::{self, gdk, glib, graphene, gsk};
@@ -109,25 +109,9 @@ pub fn user(profile_dir: &Path) -> Option<u64> {
 /// Roblox's picture of [`user`], or `None`. Asked for without the account: these
 /// pictures are public. Blocking.
 pub fn rider(user: u64) -> Option<gdk::Texture> {
-    let asked = format!(
-        "https://thumbnails.roblox.com/v1/users/avatar?userIds={user}&size=720x720&format=Png&isCircular=false"
-    );
-    let mut answer = http::get_json(&asked).ok()?;
-    // Roblox draws the picture of a changed avatar when somebody asks for it.
-    // Asked only once, that player had Santa until the launcher started again.
-    for wait in [2, 4, 8] {
-        if !pending(&answer) {
-            break;
-        }
-        std::thread::sleep(Duration::from_secs(wait));
-        answer = http::get_json(&asked).ok()?;
-    }
-    let png = http::get_bytes(&game_search::icon_url(&answer, user)?).ok()?;
-    gdk::Texture::from_bytes(&glib::Bytes::from_owned(png)).ok()
-}
-
-fn pending(answer: &serde_json::Value) -> bool {
-    answer["data"][0]["state"] == "Pending"
+    let public = |url: &str| http::get_bytes(url).ok();
+    let url = character::picture(user, &public, &std::thread::sleep).filter(|url| character::is_robloxs(url))?;
+    gdk::Texture::from_bytes(&glib::Bytes::from_owned(public(&url)?)).ok()
 }
 
 fn user_id(identity: &[u8]) -> Option<u64> {
@@ -164,15 +148,6 @@ mod tests {
         assert!(width > 0.9 * ON_LOGO[2] * size, "{width}");
         let (left, width) = place(820.0 - 288.0 - size, size, 820.0).unwrap();
         assert!(left + ART[1] * width <= 820.0 - TITLE + 0.01);
-    }
-
-    #[test]
-    fn only_a_picture_in_the_making_is_asked_for_again() {
-        let answer = |state| serde_json::json!({ "data": [{ "targetId": 156, "state": state, "imageUrl": "" }] });
-        assert!(pending(&answer("Pending")));
-        assert!(!pending(&answer("Completed")));
-        assert!(!pending(&answer("Blocked")));
-        assert!(!pending(&serde_json::json!({ "data": [] })));
     }
 
     #[test]

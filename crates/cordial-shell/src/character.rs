@@ -22,7 +22,7 @@ use libadwaita::prelude::*;
 use libadwaita::subclass::prelude::*;
 
 pub use entrance::ENTRANCE;
-pub use fetch::{files, Transport};
+pub use fetch::{files, is_robloxs, picture, Transport};
 pub use model::{read, Avatar, Files};
 pub use render::{driver, Renderer};
 

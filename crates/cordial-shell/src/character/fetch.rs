@@ -68,7 +68,7 @@ fn may_ask(kept: &Path) -> bool {
 /// not answer, or was asked a moment ago.
 pub fn files(kept: &Path, user: u64, transport: &Transport<'_>) -> Option<Files> {
     let copy = load(kept, user);
-    let picture = picture(user, transport);
+    let picture = picture(user, transport.public, transport.wait);
     match copy {
         Some((of, files)) if picture.is_none() || picture.as_ref() == Some(&of) => Some(files),
         copy => {
@@ -84,30 +84,32 @@ pub fn files(kept: &Path, user: u64, transport: &Transport<'_>) -> Option<Files>
 
 /// Ask until Roblox has finished what it was asked for. It draws a changed
 /// character only when somebody asks.
-fn finished(ask: impl Fn() -> Option<Vec<u8>>, transport: &Transport<'_>) -> Option<Value> {
+fn finished(ask: impl Fn() -> Option<Vec<u8>>, wait_for: &dyn Fn(Duration)) -> Option<Value> {
     for wait in [2, 4, 8, 0] {
         let answer: Value = serde_json::from_slice(&ask()?).ok()?;
         // One endpoint answers with a list and the other without.
         let entry = answer["data"].get(0).unwrap_or(&answer);
         match entry["state"].as_str()? {
             "Completed" => return Some(entry.clone()),
-            "Pending" if wait > 0 => (transport.wait)(Duration::from_secs(wait)),
+            "Pending" if wait > 0 => wait_for(Duration::from_secs(wait)),
             _ => return None,
         }
     }
     None
 }
 
-/// The address of the public picture, which changes with the character.
-fn picture(user: u64, transport: &Transport<'_>) -> Option<String> {
+/// The address of the public picture, which changes with the character. It takes
+/// no [`Transport`], so that it cannot send the login. Not checked: whoever
+/// fetches it asks [`is_robloxs`] first.
+pub fn picture(user: u64, public: &dyn Fn(&str) -> Option<Vec<u8>>, wait: &dyn Fn(Duration)) -> Option<String> {
     let asked = format!(
         "https://thumbnails.roblox.com/v1/users/avatar?userIds={user}&size=720x720&format=Png&isCircular=false"
     );
-    finished(|| (transport.public)(&asked), transport)?["imageUrl"].as_str().map(str::to_owned)
+    finished(|| public(&asked), wait)?["imageUrl"].as_str().map(str::to_owned)
 }
 
 fn fetch(user: u64, transport: &Transport<'_>) -> Option<Files> {
-    let entry = finished(|| (transport.signed_in)(user), transport)?;
+    let entry = finished(|| (transport.signed_in)(user), transport.wait)?;
     let about = (transport.public)(entry["imageUrl"].as_str().filter(|url| is_robloxs(url))?)?;
     let about: Value = serde_json::from_slice(&model::unpacked(about)?).ok()?;
     let get = |hash: &Value| {
@@ -124,7 +126,7 @@ fn fetch(user: u64, transport: &Transport<'_>) -> Option<Files> {
 }
 
 /// Only Roblox's own image servers, because the address comes out of an answer.
-fn is_robloxs(url: &str) -> bool {
+pub fn is_robloxs(url: &str) -> bool {
     let host = url.strip_prefix("https://").and_then(|rest| rest.split('/').next());
     host.is_some_and(|host| {
         let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-.".contains(&b);
@@ -191,85 +193,58 @@ fn save(kept: &Path, user: u64, picture: &str, files: &Files) -> std::io::Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
-    use std::io::{BufRead as _, BufReader};
-    use std::net::TcpListener;
-    use std::sync::{Arc, Mutex};
+    use std::cell::{Cell, RefCell};
 
     const HASH: &str = "30DAY-0123456789";
 
-    /// A server that answers like Roblox's three, by the host in the path.
-    /// `None` is a 404. It says what it was asked for.
-    fn serve(answer: impl Fn(&str, usize) -> Option<Vec<u8>> + Send + 'static) -> (String, Arc<Mutex<Vec<String>>>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let asked = Arc::new(Mutex::new(Vec::new()));
-        let log = asked.clone();
-        std::thread::spawn(move || {
-            for socket in listener.incoming() {
-                let mut socket = socket.unwrap();
-                let mut lines = BufReader::new(socket.try_clone().unwrap()).lines();
-                let first = lines.next().unwrap().unwrap();
-                let mut path = first.split(' ').nth(1).unwrap().to_owned();
-                for line in lines.map(Result::unwrap).take_while(|line| !line.is_empty()) {
-                    if line.to_lowercase().starts_with("cookie:") {
-                        path += " signed in";
-                    }
-                }
-                let before = log.lock().unwrap().iter().filter(|p| **p == path).count();
-                log.lock().unwrap().push(path.clone());
-                let (status, body) = match answer(&path, before) {
-                    Some(body) => ("200 OK", body),
-                    None => ("404 Not Found", Vec::new()),
-                };
-                let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
-                let _ = socket.write_all(head.as_bytes()).and_then(|()| socket.write_all(&body));
-            }
-        });
-        (base, asked)
+    /// What came of one round, what was asked for in it, and the seconds waited.
+    struct Round {
+        got: Option<Files>,
+        asked: Vec<String>,
+        waited: Vec<u64>,
     }
 
-    fn get(base: &str, url: &str, cookie: Option<&str>) -> Option<Vec<u8>> {
-        let mut request = ureq::get(format!("{base}/{}", url.strip_prefix("https://")?));
-        if let Some(cookie) = cookie {
-            request = request.header("Cookie", cookie);
+    impl Round {
+        fn signed_in(&self) -> usize {
+            self.asked.iter().filter(|url| url.ends_with("signed in")).count()
         }
-        request.call().ok()?.body_mut().read_to_vec().ok()
     }
 
-    fn files_from(base: &str, kept: &Path) -> (Option<Files>, Vec<u64>) {
-        let waited = RefCell::new(Vec::new());
-        let got = files(
-            kept,
-            7,
-            &Transport {
-                public: &|url| get(base, url, None),
-                signed_in: &|user| {
-                    let url = format!("https://thumbnails.roblox.com/v1/users/avatar-3d?userId={user}");
-                    get(base, &url, Some("a=b"))
-                },
-                wait: &|time| waited.borrow_mut().push(time.as_secs()),
-            },
-        );
-        (got, waited.into_inner())
+    /// `answer` gets the address and how often it was asked for before.
+    fn files_from(kept: &Path, answer: impl Fn(&str, usize) -> Option<Vec<u8>>) -> Round {
+        let (asked, waited) = (RefCell::new(Vec::<String>::new()), RefCell::new(Vec::new()));
+        let ask = |url: String| {
+            let before = asked.borrow().iter().filter(|known| **known == url).count();
+            let body = answer(&url, before);
+            asked.borrow_mut().push(url);
+            body
+        };
+        let transport = Transport {
+            public: &|url| ask(url.to_owned()),
+            signed_in: &|user| ask(format!("avatar-3d of {user}, signed in")),
+            wait: &|time| waited.borrow_mut().push(time.as_secs()),
+        };
+        let got = files(kept, 7, &transport);
+        Round { got, asked: asked.take(), waited: waited.take() }
     }
 
-    fn roblox(path: &str, picture: &str) -> Option<Vec<u8>> {
+    /// Like Roblox, with `picture` as the address of the public picture.
+    fn roblox(url: &str, picture: &str) -> Option<Vec<u8>> {
         let made = model::made_up::files(6);
         let json = |v: Value| Some(v.to_string().into_bytes());
-        match path {
-            "/thumbnails.roblox.com/v1/users/avatar?userIds=7&size=720x720&format=Png&isCircular=false" => {
+        match url {
+            "https://thumbnails.roblox.com/v1/users/avatar?userIds=7&size=720x720&format=Png&isCircular=false" => {
                 json(serde_json::json!({ "data": [{ "targetId": 7, "state": "Completed", "imageUrl": picture }] }))
             }
-            "/thumbnails.roblox.com/v1/users/avatar-3d?userId=7 signed in" => json(
+            "avatar-3d of 7, signed in" => json(
                 serde_json::json!({ "targetId": 7, "state": "Completed", "imageUrl": "https://t0.rbxcdn.com/about" }),
             ),
-            "/t0.rbxcdn.com/about" => json(serde_json::json!({
+            "https://t0.rbxcdn.com/about" => json(serde_json::json!({
                 "obj": "30DAY-obj-obj-obj", "mtl": "30DAY-mtl-mtl-mtl", "textures": [HASH],
             })),
-            path if path.ends_with("/30DAY-obj-obj-obj") => Some(made.obj),
-            path if path.ends_with("/30DAY-mtl-mtl-mtl") => Some(made.mtl),
-            path if path.ends_with(HASH) => Some(made.textures[0].1.clone()),
+            url if url.ends_with("/30DAY-obj-obj-obj") => Some(made.obj),
+            url if url.ends_with("/30DAY-mtl-mtl-mtl") => Some(made.mtl),
+            url if url.ends_with(HASH) => Some(made.textures[0].1.clone()),
             _ => None,
         }
     }
@@ -280,37 +255,32 @@ mod tests {
         stamp.set_modified(SystemTime::now() - ago).unwrap();
     }
 
-    fn signed_in(asked: &Mutex<Vec<String>>) -> usize {
-        asked.lock().unwrap().iter().filter(|path| path.ends_with("signed in")).count()
-    }
-
     #[test]
     fn the_login_is_used_for_a_new_character_and_not_for_a_known_one() {
         let dir = tempfile::tempdir().unwrap();
         let kept = dir.path().join("character/default.avatar");
-        let (base, asked) = serve(|path, _| roblox(path, "one"));
-        let (first, _) = files_from(&base, &kept);
-        assert_eq!(first, Some(model::made_up::files(6)));
-        assert!(model::read(&first.clone().unwrap()).is_some());
-        assert_eq!(signed_in(&asked), 1);
+        let round = |picture| files_from(&kept, |url, _| roblox(url, picture));
+        let first = round("one");
+        assert_eq!(first.got, Some(model::made_up::files(6)));
+        assert!(model::read(first.got.as_ref().unwrap()).is_some());
+        assert_eq!(first.signed_in(), 1);
         // The only thing asked with the login is the address of the 3D files.
-        assert!(asked.lock().unwrap().iter().all(|p| p.contains("avatar-3d") == p.ends_with("signed in")));
-        assert_eq!(files_from(&base, &kept).0, first);
-        assert_eq!(signed_in(&asked), 1);
+        assert!(first.asked.iter().all(|url| url.contains("avatar-3d") == url.ends_with("signed in")));
+        let again = round("one");
+        assert_eq!((&again.got, again.signed_in()), (&first.got, 0));
 
         // Changed: asked again, once, and not right after the last time.
-        let (base, asked) = serve(|path, _| roblox(path, "two"));
-        assert_eq!(files_from(&base, &kept).0, first);
-        assert_eq!(signed_in(&asked), 0);
+        let soon = round("two");
+        assert_eq!((&soon.got, soon.signed_in()), (&first.got, 0));
         age(&kept, BETWEEN);
-        assert_eq!(files_from(&base, &kept).0, first);
-        assert_eq!(files_from(&base, &kept).0, first);
-        assert_eq!(signed_in(&asked), 1);
+        for signed_in in [1, 0] {
+            let later = round("two");
+            assert_eq!((&later.got, later.signed_in()), (&first.got, signed_in));
+        }
 
         // No answer at all: the copy, and the login stays here.
-        let (base, asked) = serve(|_, _| None);
-        assert_eq!(files_from(&base, &kept).0, first);
-        assert_eq!(signed_in(&asked), 0);
+        let silent = files_from(&kept, |_, _| None);
+        assert_eq!((&silent.got, silent.signed_in()), (&first.got, 0));
         // Another account in the same profile does not get it.
         assert!(load(&kept, 8).is_none());
         // The copy and the stamp.
@@ -321,23 +291,23 @@ mod tests {
     fn a_round_that_failed_is_not_repeated_at_once() {
         let dir = tempfile::tempdir().unwrap();
         let kept = dir.path().join("kept");
-        let (base, asked) = serve(|path, _| if path.contains("avatar-3d") { None } else { roblox(path, "one") });
-        for (ago, rounds) in [(None, 1), (None, 1), (Some(BETWEEN - Duration::from_secs(60)), 1), (Some(BETWEEN), 2)] {
+        let round =
+            |kept: &Path| files_from(kept, |url, _| if url.contains("avatar-3d") { None } else { roblox(url, "one") });
+        for (ago, signed_in) in [(None, 1), (None, 0), (Some(BETWEEN - Duration::from_secs(60)), 0), (Some(BETWEEN), 1)]
+        {
             if let Some(ago) = ago {
                 age(&kept, ago);
             }
-            assert_eq!(files_from(&base, &kept).0, None);
-            assert_eq!(signed_in(&asked), rounds, "{ago:?}");
+            let failed = round(&kept);
+            assert_eq!((&failed.got, failed.signed_in()), (&None, signed_in), "{ago:?}");
         }
         // Set an hour ahead and back again.
         let stamp = std::fs::File::options().write(true).open(kept.with_extension("asked")).unwrap();
         stamp.set_modified(SystemTime::now() + Duration::from_secs(3600)).unwrap();
-        files_from(&base, &kept);
-        assert_eq!(signed_in(&asked), 3);
+        assert_eq!(round(&kept).signed_in(), 1);
         // Nowhere to write it down: not asked at all.
         std::fs::write(dir.path().join("file"), "").unwrap();
-        files_from(&base, &dir.path().join("file/kept"));
-        assert_eq!(signed_in(&asked), 3);
+        assert_eq!(round(&dir.path().join("file/kept")).signed_in(), 0);
     }
 
     /// For looking at the launcher without a login or a network:
@@ -365,25 +335,33 @@ mod tests {
     #[test]
     fn it_waits_for_a_character_in_the_making_and_not_for_ever() {
         let dir = tempfile::tempdir().unwrap();
-        let pending = || Some(br#"{ "targetId": 7, "state": "Pending", "imageUrl": "" }"#.to_vec());
-        let (base, asked) =
-            serve(
-                move |path, before| {
-                    if path.contains("avatar-3d") && before < 2 {
-                        pending()
-                    } else {
-                        roblox(path, "one")
-                    }
-                },
-            );
-        let (got, waited) = files_from(&base, &dir.path().join("a"));
-        assert!(got.is_some());
-        assert_eq!((waited, signed_in(&asked)), (vec![2, 4], 3));
-        let (base, asked) =
-            serve(move |path, _| if path.contains("avatar-3d") { pending() } else { roblox(path, "one") });
-        let (got, waited) = files_from(&base, &dir.path().join("b"));
-        assert!(got.is_none());
-        assert_eq!((waited, signed_in(&asked)), (vec![2, 4, 8], 4));
+        // How often it is pending, the waits, and how often it is asked for.
+        for (times, waits, signed_in) in [(2, &[2, 4][..], 3), (usize::MAX, &[2, 4, 8][..], 4)] {
+            let round = files_from(&dir.path().join(times.to_string()), |url, before| {
+                if url.contains("avatar-3d") && before < times {
+                    Some(br#"{ "targetId": 7, "state": "Pending", "imageUrl": "" }"#.to_vec())
+                } else {
+                    roblox(url, "one")
+                }
+            });
+            assert_eq!(round.got.is_some(), times == 2);
+            assert_eq!((&round.waited[..], round.signed_in()), (waits, signed_in));
+        }
+    }
+
+    #[test]
+    fn only_a_picture_in_the_making_is_asked_for_again() {
+        let entry = |state| format!(r#"{{ "data": [{{ "targetId": 7, "state": "{state}", "imageUrl": "one" }}] }}"#);
+        for (answer, waits, address) in [
+            (entry("Pending"), 3, None),
+            (entry("Completed"), 0, Some("one")),
+            (entry("Blocked"), 0, None),
+            (r#"{ "data": [] }"#.to_owned(), 0, None),
+        ] {
+            let waited = Cell::new(0);
+            let got = picture(7, &|_| Some(answer.clone().into_bytes()), &|_| waited.set(waited.get() + 1));
+            assert_eq!((got.as_deref(), waited.get()), (address, waits), "{answer}");
+        }
     }
 
     #[test]
@@ -402,11 +380,11 @@ mod tests {
         for (n, (path, answer)) in answers.into_iter().enumerate() {
             // The last is the start of a gzip and nothing after it.
             let body = if path == "30DAY-obj" { vec![0x1f, 0x8b] } else { answer.as_bytes().to_vec() };
-            let (base, _) =
-                serve(move |asked, _| if asked.contains(path) { Some(body.clone()) } else { roblox(asked, "one") });
             // Each its own, or only the first would be asked for.
             let kept = dir.path().join(n.to_string());
-            assert_eq!(files_from(&base, &kept).0, None, "{answer}");
+            let round =
+                files_from(&kept, |url, _| if url.contains(path) { Some(body.clone()) } else { roblox(url, "one") });
+            assert_eq!(round.got, None, "{answer}");
             assert!(!kept.exists());
         }
     }

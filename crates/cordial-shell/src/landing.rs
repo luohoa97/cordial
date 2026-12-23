@@ -10,7 +10,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -653,10 +653,9 @@ mod imp {
         pub(super) logo_closed: Cell<f32>,
         /// The row of each of `games`, in the same order.
         pub(super) shown: RefCell<Vec<gtk::Button>>,
-        /// The profile whose character was asked for.
-        pub(super) rider_of: RefCell<Option<PathBuf>>,
-        pub(super) character_of: RefCell<Option<PathBuf>>,
         pub(super) power: std::cell::OnceCell<gio::PowerProfileMonitor>,
+        /// The profile whose player was asked for, for the sleigh or the 3D logo.
+        pub(super) player_of: RefCell<Option<PathBuf>>,
         /// Who that turned out to be.
         pub(super) user: Cell<Option<u64>>,
         pub(super) config: std::cell::OnceCell<Rc<RefCell<ShellConfig>>>,
@@ -979,14 +978,14 @@ impl Page {
         let weak = page.downgrade();
         power.connect_power_saver_enabled_notify(move |_| {
             if let Some(page) = weak.upgrade() {
-                page.show_character();
+                page.show_player();
             }
         });
         let _ = page.imp().power.set(power);
         let weak = page.downgrade();
         page.settings().connect_gtk_enable_animations_notify(move |_| {
             if let Some(page) = weak.upgrade() {
-                page.show_character();
+                page.show_player();
             }
         });
 
@@ -1029,40 +1028,64 @@ impl Page {
     pub fn describe(&self) {
         self.parts().roblox.set_text(&roblox_line(&self.config().borrow()));
         self.show_history();
-        if branding::current() == Brand::Frostbite {
-            self.show_sleigh();
-        }
-        self.show_character();
+        self.show_player();
     }
 
-    /// The solid logo and the player's character, or neither. Everyday only: the
-    /// sleigh is on Frostbite's logo.
-    fn show_character(&self) {
+    /// The player's own character on the logo: in Frostbite's sleigh, where Santa
+    /// rides until there is one, or in 3D on the everyday logo, which stays flat
+    /// where that is not wanted.
+    fn show_player(&self) {
         let imp = self.imp();
+        let in_sleigh = branding::current() == Brand::Frostbite;
         let saving = imp.power.get().is_some_and(|power| power.is_power_saver_enabled());
-        let wanted = branding::current() == Brand::Cordial
-            && self.config().borrow().logo_3d
-            && self.settings().is_gtk_enable_animations()
-            && !saving;
+        let wanted =
+            in_sleigh || (self.config().borrow().logo_3d && self.settings().is_gtk_enable_animations() && !saving);
         let dir = wanted.then(|| profile::dir(&self.config().borrow().profile).ok()).flatten();
-        if imp.character_of.replace(dir.clone()) == dir {
+        if imp.player_of.replace(dir.clone()) == dir {
             return;
         }
         self.parts().character.clear();
         let Some(dir) = dir else { return };
         imp.user.set(None);
+        if !in_sleigh {
+            return self.load_player(dir, avatar_3d::load, |page, avatar| page.parts().character.show_avatar(avatar));
+        }
+        match Sleigh::new() {
+            Ok(sleigh) => imp.sleigh.replace(Some(sleigh)),
+            Err(e) => return tracing::debug!(target: "window", "could not draw the sleigh: {e}"),
+        };
+        self.queue_draw();
+        self.load_player(
+            dir,
+            |_, user| sleigh::rider(user),
+            |page, rider| {
+                if let Some(sleigh) = page.imp().sleigh.borrow_mut().as_mut() {
+                    sleigh.rider = Some(rider);
+                }
+                page.queue_draw();
+            },
+        );
+    }
+
+    /// `load` in a worker for whoever is signed in on this profile, then `show`.
+    fn load_player<T: Send + 'static>(
+        &self,
+        dir: PathBuf,
+        load: fn(&Path, u64) -> Option<T>,
+        show: impl FnOnce(&Page, T) + 'static,
+    ) {
         let weak = self.downgrade();
         glib::spawn_future_local(async move {
             let asked = dir.clone();
-            let avatar = gio::spawn_blocking(move || {
+            let found = gio::spawn_blocking(move || {
                 let user = sleigh::user(&asked)?;
-                Some((user, avatar_3d::load(&asked, user)?))
+                Some((user, load(&asked, user)?))
             });
-            let Ok(Some((user, avatar))) = avatar.await else { return };
+            let Ok(Some((user, found))) = found.await else { return };
             // Another profile may have been chosen since, or the switch turned off.
-            if let Some(page) = weak.upgrade().filter(|page| page.imp().character_of.borrow().as_ref() == Some(&dir)) {
+            if let Some(page) = weak.upgrade().filter(|page| page.imp().player_of.borrow().as_ref() == Some(&dir)) {
                 page.imp().user.set(Some(user));
-                page.parts().character.show_avatar(avatar);
+                show(&page, found);
             }
         });
     }
@@ -1070,7 +1093,7 @@ impl Page {
     /// Show another character if there is one now. Signing in only happens in a
     /// game, so this is called when one has closed.
     pub fn look_again(&self) {
-        if self.imp().rider_of.borrow().is_none() && self.imp().character_of.borrow().is_none() {
+        if self.imp().player_of.borrow().is_none() {
             return;
         }
         let Ok(dir) = profile::dir(&self.config().borrow().profile) else { return };
@@ -1078,42 +1101,9 @@ impl Page {
         glib::spawn_future_local(async move {
             let Ok(Some(user)) = gio::spawn_blocking(move || sleigh::user(&dir)).await else { return };
             if let Some(page) = weak.upgrade().filter(|page| page.imp().user.get() != Some(user)) {
-                page.imp().rider_of.take();
-                page.imp().character_of.take();
+                page.imp().player_of.take();
                 page.describe();
             }
-        });
-    }
-
-    fn show_sleigh(&self) {
-        let Ok(dir) = profile::dir(&self.config().borrow().profile) else { return };
-        if self.imp().rider_of.replace(Some(dir.clone())).as_ref() == Some(&dir) {
-            return;
-        }
-        self.imp().user.set(None);
-        match Sleigh::new() {
-            Ok(sleigh) => self.imp().sleigh.replace(Some(sleigh)),
-            Err(e) => return tracing::debug!(target: "window", "could not draw the sleigh: {e}"),
-        };
-        self.queue_draw();
-        let weak = self.downgrade();
-        glib::spawn_future_local(async move {
-            let asked = dir.clone();
-            let rider = gio::spawn_blocking(move || {
-                let user = sleigh::user(&asked)?;
-                Some((user, sleigh::rider(user)?))
-            });
-            let rider = rider.await;
-            // Another profile may have been chosen while Roblox answered.
-            let Some(page) = weak.upgrade().filter(|page| page.imp().rider_of.borrow().as_ref() == Some(&dir)) else {
-                return;
-            };
-            let Ok(Some((user, rider))) = rider else { return };
-            page.imp().user.set(Some(user));
-            if let Some(sleigh) = page.imp().sleigh.borrow_mut().as_mut() {
-                sleigh.rider = Some(rider);
-            }
-            page.queue_draw();
         });
     }
 
