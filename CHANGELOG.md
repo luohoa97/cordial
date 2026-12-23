@@ -12,7 +12,7 @@ The window title is `Cordial <version> (<commit>)` -- the version from
 time by `crates/cordial-host-core/build.rs`. A release reads `Cordial 0.14.0`,
 as does a build from a source drop with no git; a build past a release reads
 `Cordial 0.14.0 (c572124a1)`, and `-dirty` on the commit means the tree had
-uncommitted changes.
+uncommitted changes. A stable Flatpak may show a commit too.
 
 **This used to say `git describe --tags`, and that was wrong** -- it made the
 version and the commit two spellings of one fact when they are two facts, and
