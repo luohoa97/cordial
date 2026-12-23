@@ -39,7 +39,9 @@ pub fn is_crash(status: &std::process::ExitStatus, output: &str) -> bool {
     // closed the game and cookies are saved: a hang on the way out, not a crash
     // worth a page. It says so on stderr, and that line is required too, so a
     // stray 124 from anything else still reaches the crash page.
-    if status.code() == Some(124) && output.contains("shutdown sequence has not returned") {
+    if status.code() == Some(cordial_shell::TEARDOWN_TIMEOUT_EXIT)
+        && output.contains(cordial_shell::TEARDOWN_TIMEOUT_MARKER)
+    {
         return false;
     }
 
@@ -280,9 +282,8 @@ mod tests {
     #[test]
     fn the_teardown_watchdog_exit_is_not_a_crash_but_a_bare_124_is() {
         let status = ExitStatus::from_raw(124 << 8);
-        let line = "[android] the engine's shutdown sequence has not returned after 10s; \
-                    exiting without it, with status 124 (issue #52).";
-        assert!(!is_crash(&status, line));
+        let line = format!("the engine's {} after 10s", cordial_shell::TEARDOWN_TIMEOUT_MARKER);
+        assert!(!is_crash(&status, &line));
         assert!(is_crash(&status, "something else exited 124"));
     }
 

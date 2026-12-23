@@ -57,10 +57,6 @@ def main():
     log = os.path.join(out, "client.log")
     sock = os.path.expanduser(f"~/.local/share/cordial/profiles/{args.profile}/devctl.sock")
 
-    for pid in subprocess.run(["pidof", "cordial-run"], capture_output=True, text=True).stdout.split():
-        os.kill(int(pid), 9)
-    time.sleep(3)
-
     comp = start(1280, 800, out_dir=out, backend=args.backend,
                  execution=Execution.from_env(direct=args.direct))
     client = None
@@ -75,8 +71,15 @@ def main():
             env=env, stdout=open(log, "w"), stderr=subprocess.STDOUT)
 
         for _ in range(120):
-            if re.search(r"app ready: (Home|Landing)", open(log, errors="replace").read()):
+            text = open(log, errors="replace").read()
+            if re.search(r"app ready: (Home|Landing)", text):
                 break
+            # The profile lock refuses a second client with exit 3. Stop here:
+            # the devctl socket then belongs to whoever holds the profile.
+            if client.poll() is not None:
+                why = next((l for l in text.splitlines() if "already open in another" in l),
+                           f"the client exited {client.returncode}; see {log}")
+                sys.exit(f"FAIL: {why}")
             time.sleep(1)
         else:
             client.kill()

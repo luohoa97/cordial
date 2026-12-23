@@ -202,6 +202,12 @@ fn main() -> libadwaita::glib::ExitCode {
     cordial_shell::session_log::install();
     // After the tee, so colour is decided on the teed stream (ADR-075).
     cordial_shell::logging::init(false);
+    tracing::info!(
+        target: "cordial",
+        "Cordial {} launcher, log filter {}",
+        cordial_shell::version::full(),
+        cordial_shell::logging::active_filter()
+    );
 
     // `HANDLES_OPEN` says this application takes URLs; without it a
     // `GApplication` refuses arguments. On its own it delivers them as `GFile`s,

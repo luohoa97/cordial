@@ -155,7 +155,8 @@ const FUNCS: &[(&str, &[Ty], Ret)] = &[
     ("atan2f", &[F32, F32], Ret::F32), ("fmodf", &[F32, F32], Ret::F32),
     ("hypotf", &[F32, F32], Ret::F32), ("powf", &[F32, F32], Ret::F32),
     ("remainderf", &[F32, F32], Ret::F32), ("nextafterf", &[F32, F32], Ret::F32),
-    ("ldexp", &[F64, I32], Ret::F64), ("ldexpf", &[F32, I32], Ret::F32),
+    ("ldexp", &[F64, I32], Ret::F64), ("scalbn", &[F64, I32], Ret::F64),
+    ("nextafter", &[F64, F64], Ret::F64), ("ldexpf", &[F32, I32], Ret::F32),
     ("ilogb", &[F64], Ret::Int(I32)), ("finitef", &[F32], Ret::Int(I32)),
     ("frexp", &[F64, Ptr], Ret::F64), ("frexpf", &[F32, Ptr], Ret::F32),
     ("modf", &[F64, Ptr], Ret::F64), ("modff", &[F32, Ptr], Ret::F32),
@@ -291,7 +292,8 @@ const FUNCS: &[(&str, &[Ty], Ret)] = &[
     ("ftell", &[Ptr], Ret::Int(I64)), ("ftello", &[Ptr], Ret::Int(I64)),
     ("fputs", &[Ptr, Ptr], Ret::Int(I32)), ("fputc", &[I32, Ptr], Ret::Int(I32)),
     ("puts", &[Ptr], Ret::Int(I32)), ("fgets", &[Ptr, I32, Ptr], Ret::Int(Ptr)),
-    ("getc", &[Ptr], Ret::Int(I32)), ("ungetc", &[I32, Ptr], Ret::Int(I32)),
+    ("getc", &[Ptr], Ret::Int(I32)), ("fgetc", &[Ptr], Ret::Int(I32)),
+    ("ungetc", &[I32, Ptr], Ret::Int(I32)),
     ("fileno", &[Ptr], Ret::Int(I32)), ("feof", &[Ptr], Ret::Int(I32)), ("ferror", &[Ptr], Ret::Int(I32)),
     ("clearerr", &[Ptr], Ret::Void), ("setvbuf", &[Ptr, Ptr, I32, U64], Ret::Int(I32)),
 
@@ -346,7 +348,7 @@ const FUNCS: &[(&str, &[Ty], Ret)] = &[
     ("ANativeWindow_getWidth", &[Ptr], Ret::Int(I32)), ("ANativeWindow_getHeight", &[Ptr], Ret::Int(I32)),
     ("ALooper_forThread", &[], Ret::Int(Ptr)), ("ALooper_prepare", &[I32], Ret::Int(Ptr)),
     ("ALooper_acquire", &[Ptr], Ret::Void), ("ALooper_release", &[Ptr], Ret::Void),
-    ("ALooper_removeFd", &[Ptr, I32], Ret::Int(I32)),
+    ("ALooper_removeFd", &[Ptr, I32], Ret::Int(I32)), ("ALooper_wake", &[Ptr], Ret::Void),
     // Cordial's looper calls back only through host entries: the guest's
     // callbacks are wrapped when registered (`guest_sys`, `ALooper_addFd`).
     ("ALooper_pollOnce", &[I32, Ptr, Ptr, Ptr], Ret::Int(I32)),
@@ -802,6 +804,22 @@ mod tests {
 
     fn address(t: &GuestTable, name: &str) -> Option<u64> {
         t.libraries.values().flatten().find(|(n, _)| n == name).map(|(_, a)| *a as u64)
+    }
+
+    /// The engine imports `fgetc` beside `getc`, and only `getc` had a
+    /// signature, so a guest thread stopped on it and took the client with it
+    /// before VR opened (#154).
+    #[test]
+    fn fgetc_reads_a_host_stream() {
+        let (rt, t) = table_for(&[("fgetc", Binding::Strong)], &[], &[]);
+        let mut bytes = *b"A";
+        // SAFETY: the buffer outlives the stream, which is closed below.
+        let file = unsafe { libc::fmemopen(bytes.as_mut_ptr().cast(), 1, c"r".as_ptr()) };
+        let read =
+            || cordial_guest::guest_call(&rt, address(&t, "fgetc").unwrap(), &[file as u64], &[]).unwrap().x0 as i32;
+        assert_eq!((read(), read()), (i32::from(b'A'), libc::EOF));
+        // SAFETY: opened above, not used again.
+        unsafe { libc::fclose(file) };
     }
 
     /// The three kinds of function stub, each entered the way the guest

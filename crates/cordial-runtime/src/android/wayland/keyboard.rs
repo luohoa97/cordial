@@ -9,7 +9,7 @@ use super::libs::{
     close, mmap, munmap, Xkb, XKB_CONTEXT_NO_FLAGS, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_STATE_MODS_EFFECTIVE,
 };
 use super::lock_state::LOCK;
-use super::protocol::{KeyboardListener, WlArray};
+use super::protocol::{KeyboardListener, WlArray, WL_SEAT_GET_KEYBOARD};
 use super::{current, WaylandWindow};
 
 pub(super) struct XkbState {
@@ -451,6 +451,36 @@ pub(super) static KEYBOARD_LISTENER: KeyboardListener = KeyboardListener {
 };
 
 impl WaylandWindow {
+    /// Listen to the seat's keyboard, unless there is one already.
+    ///
+    /// Safe with the window already focused: the compositor answers with the
+    /// keymap and then an `enter` for the surface that has focus.
+    pub(super) fn bind_keyboard(&self) {
+        if self.keyboard.load(Ordering::Relaxed).is_null() {
+            let keyboard = self.bind_seat_device(
+                self.seat,
+                WL_SEAT_GET_KEYBOARD,
+                self.wl.keyboard_interface,
+                1,
+                &KEYBOARD_LISTENER,
+            );
+            self.keyboard.store(keyboard, Ordering::Relaxed);
+        }
+    }
+
+    /// The seat has no keyboard any more. Nothing says whether a `leave` came
+    /// first, and without one a key held while the keyboard went is held for
+    /// ever, so this does what `leave` does.
+    pub(super) fn drop_keyboard(&self) {
+        let keyboard = self.keyboard.load(Ordering::Relaxed);
+        if keyboard.is_null() {
+            return;
+        }
+        // SAFETY: the handler reads none of its arguments.
+        unsafe { keyboard_leave(std::ptr::null_mut(), keyboard, 0, std::ptr::null_mut()) };
+        self.drop_seat_device(&self.keyboard);
+    }
+
     /// A physical key event from `wl_keyboard`. Composition (dead keys, CJK,
     /// autocorrect) never reaches here: a compositor with an active input
     /// method routes the keys it wants to compose with directly to that IME

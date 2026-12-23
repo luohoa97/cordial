@@ -19,6 +19,10 @@
 # development packages cannot otherwise check that the x86-64 build still
 # compiles, and it is the same sysroot recipe on the other architecture.
 #
+# SYSROOT moves that filesystem from target-aarch64/sysroot-$ARCH. It is deleted
+# and unpacked again when the image changes, so it has to be a directory that is
+# missing, empty or one this script made.
+#
 # The target directories are this fork's own and must never be another
 # checkout's: two builds sharing one target/ produced rlibs missing symbols
 # that were plainly in the source (AGENTS.md, "Build and test").
@@ -38,6 +42,14 @@ export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$default_target_dir}
 sysroot=${SYSROOT:-$repo/target-aarch64/sysroot-$ARCH}
 image="cordial-sysroot-$ARCH:24.04"
 
+# SYSROOT is a common name to have exported for another toolchain, and the
+# export below starts with `rm -rf`.
+if [ -e "$sysroot" ] && [ -n "$(ls -A "$sysroot")" ] && [ ! -f "$sysroot/.image-id" ]; then
+    echo "$sysroot is not empty and has no .image-id, so it will not be deleted." >&2
+    echo "Unset SYSROOT or point it elsewhere, or remove the directory yourself." >&2
+    exit 1
+fi
+
 # Built every time rather than only when missing: an unchanged Dockerfile is a
 # layer-cache hit in about a second, and a changed one (mesa-vulkan-drivers was
 # added after the first image existed) would otherwise never reach the sysroot.
@@ -50,12 +62,21 @@ image_id=$(docker image inspect -f '{{.Id}}' "$image")
 if [ "$(cat "$sysroot/.image-id" 2>/dev/null)" != "$image_id" ]; then
     rm -rf "$sysroot"
     mkdir -p "$sysroot"
+    # Empty until the export is known good: it marks the directory as ours, so a
+    # failed run is retried rather than refused by the check above.
+    : > "$sysroot/.image-id"
     cid=$(docker create --platform "$platform" "$image" /bin/true)
     # Device nodes and setuid bits are neither needed nor extractable without
     # root, and tar's refusal of them is not an error worth stopping for.
-    docker export "$cid" | tar -x -C "$sysroot" \
-        --exclude='dev/*' --no-same-owner --no-same-permissions 2>/dev/null || true
+    exported=true
+    docker export "$cid" | { tar -x -C "$sysroot" \
+        --exclude='dev/*' --no-same-owner --no-same-permissions 2>/dev/null || true; } ||
+        exported=false
     docker rm "$cid" >/dev/null
+    if ! $exported || [ ! -f "$sysroot/usr/include/stdio.h" ]; then
+        echo "exporting the sysroot into $sysroot failed; run again to retry" >&2
+        exit 1
+    fi
     echo "$image_id" > "$sysroot/.image-id"
 fi
 # Docker leaves empty placeholders for the three files it bind-mounts into a

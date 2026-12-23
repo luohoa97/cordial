@@ -164,8 +164,7 @@ pub fn read_asset(name: &str) -> Option<&'static [u8]> {
 /// docs/analysis/flag-init.md §34 was chasing — could never actually be
 /// observed.
 fn trace_assets_enabled() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| tracing::enabled!(target: "assets", tracing::Level::TRACE))
+    tracing::enabled!(target: "assets", tracing::Level::TRACE)
 }
 
 impl Manager {

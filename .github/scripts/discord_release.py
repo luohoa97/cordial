@@ -19,10 +19,10 @@ Cordial's notes are long on purpose -- they carry a what-is-broken section, a
 rule in AGENTS.md -- and four of the five releases measured at the time
 exceeded the description cap on their own: v0.12.1 at 5,376 characters, v0.12.0
 at 6,593, v0.11.0 at 9,657, v0.9.0 at 5,064. The asset list overflows
-separately: ten files per release, five packages with a `.cosign.bundle`
-signature beside each, came to about 1,600 characters against a 1,024 cap. The
-signatures are dropped (they are on the release page, where somebody verifying
-a download is already looking) and the rest is trimmed until it fits.
+separately: the packages with a `.cosign.bundle` signature beside each came to
+about 1,600 characters against a 1,024 cap. Checksums and signatures are dropped
+(they are on the release page, where somebody verifying a download is already
+looking) and the rest is trimmed until it fits.
 """
 
 from __future__ import annotations
@@ -101,10 +101,14 @@ def trim_body(body: str, budget: int, url: str) -> str:
 def source_field(assets: list[dict], repo: str, tag: str) -> str:
     """The Source Code field: package links, then ZIP and TAR, within 1,024.
 
-    Signatures are dropped first, then packages from the end until it fits.
+    Checksums and signatures are dropped first, then packages from the end until it fits.
     The ZIP and TAR links always stay; they are the last thing in the field.
     """
-    keep = [a for a in assets if not a["name"].endswith(".cosign.bundle")]
+    keep = [
+        a
+        for a in assets
+        if a["name"] != "SHA256SUMS" and not a["name"].endswith(".cosign.bundle")
+    ]
     fixed = (
         f"[ZIP](https://github.com/{repo}/zipball/{tag})"
         f" | [TAR](https://github.com/{repo}/tarball/{tag})"

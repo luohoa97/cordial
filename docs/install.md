@@ -10,8 +10,9 @@ problems reported with the other formats come from those libraries differing.
 
 ## What you need
 
-- **x86-64 Linux, or aarch64.** Nothing has been run on real ARM64 hardware;
-  [`multiarch.md`](multiarch.md) says what has been checked.
+- **x86-64 Linux, or aarch64.** On ARM, start with the `.deb` if your system can
+  install it: it is the package reported playing a game on a Raspberry Pi 5.
+  [`multiarch.md`](multiarch.md) says what else has been tried.
 - **A Wayland session.** Wayland is the primary backend. X11 works too
   ([ADR-024](adr/ADR-024-x11-is-supported-again.md)) and is the rougher one:
   what you type into a text box is drawn by a small window laid over the box
@@ -107,6 +108,18 @@ flatpak install cordial io.github.luohoa97.Cordial//stable
 
 To follow `main` on purpose, install `io.github.luohoa97.Cordial//master`.
 
+**The `.flatpak` file** on the
+[release page](https://github.com/luohoa97/cordial/releases/latest) installs the
+same thing from one download, and `flatpak update` then keeps it on `stable`:
+
+```bash
+flatpak install --user ./Cordial-*-x86_64.flatpak    # or -aarch64
+```
+
+The files on releases up to 0.36.2 never update and are labelled `master`. If you
+installed one, run `flatpak uninstall --user io.github.luohoa97.Cordial//master`
+first (drop `--user` if you installed it system-wide). Your profiles are kept.
+
 **Flatpak limitation.** The updater asks NetworkManager on the system bus
 whether your connection is metered. The sandbox has no system bus, so the check
 fails closed and a Flatpak install treats every connection as metered. It will
@@ -178,13 +191,13 @@ installs with no repository:
 sudo dnf install ./cordial-*.x86_64.rpm    # or .aarch64.rpm
 ```
 
-**Only Fedora 44 has a build.** The `.fcNN` in the filename is the Fedora release
-it was built against, and only one is built at a time. The repository is split by
+**Fedora 44 and 45 have builds.** The `.fcNN` in the filename is the Fedora
+release it was built for: pick yours. The repository is split by
 `$releasever`, so on any other release the command below returns a 404 rather
 than installing a build meant for a different Fedora. That is by design, not a
 bug to report ([design note](design/rpm-repository.md)).
 
-Cordial's own dnf repository, on Fedora 44:
+Cordial's own dnf repository, on Fedora 44 or 45:
 
 ```bash
 sudo curl -fsSL https://luohoa97.github.io/cordial/cordial.repo \
@@ -306,21 +319,27 @@ Files on a release page and the package repositories are verified differently.
 <details>
 <summary>Release-page files (cosign)</summary>
 
-Every `.deb`, `.rpm`, `.AppImage` and Arch package on a release page has a
-`.cosign.bundle` beside it. The signature is keyless: there is no Cordial signing
-key to trust or lose. It proves the file came out of this repository's own
-release workflow at that tag. Install
-[cosign](https://docs.sigstore.dev/cosign/system_config/installation/), then:
+Every release page has a `SHA256SUMS` listing its packages, and a
+`SHA256SUMS.cosign.bundle` signing that list. The signature is keyless: there is
+no Cordial signing key to trust or lose. It proves the list came out of this
+repository's own release workflow at that tag. Install
+[cosign](https://docs.sigstore.dev/cosign/system_config/installation/), put both
+files beside your download, then:
 
 ```bash
 cosign verify-blob \
-  --bundle cordial_0.11.0-1_amd64.deb.cosign.bundle \
-  --certificate-identity-regexp '^https://github\.com/luohoa97/cordial/\.github/workflows/release\.yml@refs/tags/v' \
+  --bundle SHA256SUMS.cosign.bundle \
+  --certificate-identity-regexp '^https://github\.com/luohoa97/cordial/\.github/workflows/attach-to-release\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  cordial_0.11.0-1_amd64.deb
+  SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-`Verified OK` is the whole answer. **Do not drop the two `--certificate-*`
+You want `Verified OK` from the first command and `OK` beside your file from the
+second. Older releases have a `.cosign.bundle` beside each file instead: give the
+first command that bundle and that file, and skip the second.
+
+**Do not drop the two `--certificate-*`
 flags.** Without them cosign confirms that somebody signed the file, which is not
 the question you are asking. Every signature is recorded in Sigstore's public
 transparency log.

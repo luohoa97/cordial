@@ -84,5 +84,3 @@ pub mod stubs;
 pub mod symtab;
 pub mod unimplemented;
 pub mod webview;
-#[cfg(all(feature = "vr", target_arch = "x86_64"))]
-mod xr_runtime_pin;

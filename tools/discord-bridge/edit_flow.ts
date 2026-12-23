@@ -333,19 +333,24 @@ export async function submitEdit(
     labels: entry.labels ?? null,
   }));
 
-  const thread = threadFromBody(issue.body) ?? interaction.channel_id;
-  if (thread) {
-    try {
+  try {
+    // A marker that is not this issue's thread counts as no marker at all.
+    const marked = threadFromBody(issue.body);
+    const thread = marked &&
+        await context.discord.isIssueThread(marked, context.threadChannelId, number)
+      ? marked
+      : interaction.channel_id;
+    if (thread) {
       await context.discord.post(thread, auditThreadLine(entry, audit?.html_url));
       if (newTitle !== undefined) {
         await context.discord.renameThread(thread, `#${number} ${newTitle}`.slice(0, 100));
       }
-    } catch (error) {
-      // The issue and its comment are the record. A thread that cannot be
-      // posted into -- archived and un-restorable, deleted -- must not undo an
-      // edit that has already been logged where it matters.
-      console.error(`thread for #${number}: ${error}`);
     }
+  } catch (error) {
+    // The issue and its comment are the record. A thread that cannot be
+    // posted into -- archived and un-restorable, deleted -- must not undo an
+    // edit that has already been logged where it matters.
+    console.error(`thread for #${number}: ${error}`);
   }
 
   const unreachable = form && parsed ? tooLongToEdit(form, parsed) : [];

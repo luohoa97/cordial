@@ -199,18 +199,109 @@ fn no_runtime(c: &cordial_guest::Call, name: &str) {
     c.set_x(0, r as i64 as u64);
 }
 
-/// A stub for command `name` over host function `host`, made once per pair:
+/// What a fetched stub calls now, or the `XrResult` it answers with instead.
+type Slot = Arc<Mutex<Result<Arc<Handler>, i32>>>;
+
+struct Fetched {
+    stub: u64,
+    /// The host `xrGetInstanceProcAddr` the command came from.
+    gipa: usize,
+    slot: Slot,
+}
+
+/// Every stub `xrGetInstanceProcAddr` has handed the guest, one per command.
+///
+/// A host pointer is good for its own instance only: the desktop loader
+/// unloads the runtime with the last instance and loads it elsewhere for the
+/// next. Joining a game makes the Quest engine do exactly that and then call
+/// `xrRequestDisplayRefreshRateFB` through the pointer it fetched first, so the
+/// guest's stub outlives the instance and what is behind it does not. Keeping
+/// the library loaded instead (`RTLD_NODELETE`, until issue 154) kept SteamVR's
+/// record of the destroyed `VkInstance` too, and the Vulkan loader aborted on it.
+static FETCHED: std::sync::LazyLock<Mutex<HashMap<&'static str, Fetched>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// The commands the loader answers itself, with or without an instance: they
+/// have to work between two instances, and the loader is never closed.
+const LOADERS_OWN: [&str; 4] = [
+    "xrGetInstanceProcAddr",
+    "xrCreateInstance",
+    "xrEnumerateInstanceExtensionProperties",
+    "xrEnumerateApiLayerProperties",
+];
+
+/// The guest's stub for command `name`, over `host` until the instance goes:
 /// what `xrGetInstanceProcAddr` hands the guest.
-fn wrap(rt: &Arc<Runtime>, name: &str, host: usize) -> Option<u64> {
-    static MADE: Mutex<Option<HashMap<(String, usize), u64>>> = Mutex::new(None);
-    let key = (name.to_owned(), host);
-    if let Some(&s) = MADE.lock().unwrap().get_or_insert_with(HashMap::new).get(&key) {
-        return Some(s);
+fn wrap(rt: &Arc<Runtime>, name: &str, gipa: usize, host: usize) -> Option<u64> {
+    let (name, _, _) = signature(name)?;
+    let mut fetched = FETCHED.lock().unwrap();
+    let f = fetched.entry(name).or_insert_with(|| {
+        let slot: Slot = Arc::new(Mutex::new(Err(XR_ERROR_HANDLE_INVALID)));
+        let behind = slot.clone();
+        let stub = rt.register(
+            name,
+            Box::new(move |c| {
+                // Taken out of the lock: the call may block, and
+                // xrDestroyInstance's own replaces what is in the slot.
+                let now = behind.lock().unwrap().clone();
+                match now {
+                    Ok(h) => h(c),
+                    Err(r) => {
+                        say_once(format!("{name} -> {} (kept from an earlier instance)", result_name(r)));
+                        c.set_x(0, r as i64 as u64);
+                        Ok(())
+                    }
+                }
+            }),
+        );
+        Fetched { stub, gipa, slot }
+    });
+    let mut now = f.slot.lock().unwrap();
+    if now.is_err() {
+        *now = Ok(Arc::new(handler(rt, name, host)));
     }
-    let (static_name, _, _) = signature(name)?;
-    let stub = rt.register(static_name, handler(rt, static_name, host));
-    MADE.lock().unwrap().get_or_insert_with(HashMap::new).insert(key, stub);
-    Some(stub)
+    Some(f.stub)
+}
+
+/// After `xrCreateInstance`: every stub the guest already holds is put over the
+/// new instance's function, or over the error the runtime gives for it.
+fn refetch(rt: &Arc<Runtime>, instance: u64) -> Result<(), Fault> {
+    for (&name, f) in FETCHED.lock().unwrap().iter().filter(|(n, _)| !LOADERS_OWN.contains(n)) {
+        let (r, host) = lookup(f.gipa, instance, name)?;
+        *f.slot.lock().unwrap() = if host == 0 { Err(r) } else { Ok(Arc::new(handler(rt, name, host))) };
+    }
+    Ok(())
+}
+
+/// After `xrDestroyInstance`: the runtime may be unmapped, so no stub may call
+/// into it. No handle is valid now, which is what each answers.
+fn forget() {
+    for (_, f) in FETCHED.lock().unwrap().iter().filter(|(n, _)| !LOADERS_OWN.contains(n)) {
+        *f.slot.lock().unwrap() = Err(XR_ERROR_HANDLE_INVALID);
+    }
+}
+
+/// The host's `xrGetInstanceProcAddr(instance, name)`: its result, and the
+/// function, 0 exactly when the result is an error.
+fn lookup(gipa: usize, instance: u64, name: &str) -> Result<(i32, usize), Fault> {
+    let Ok(name) = std::ffi::CString::new(name) else { return Ok((XR_ERROR_VALIDATION_FAILURE, 0)) };
+    let mut f = 0u64;
+    // SAFETY: the host loader's xrGetInstanceProcAddr, a NUL-terminated name
+    // and an out-pointer, both alive for the call.
+    let r = unsafe {
+        cordial_guest::invoke(
+            "xrGetInstanceProcAddr",
+            gipa as *const c_void,
+            &[Ty::U64, Ty::Ptr, Ty::Ptr],
+            &[instance, name.as_ptr() as u64, &mut f as *mut u64 as u64],
+        )
+    }?
+    .rax as i32;
+    Ok(match (r, f) {
+        (r, _) if r < 0 => (r, 0),
+        (_, 0) => (XR_ERROR_FUNCTION_UNSUPPORTED, 0),
+        (r, f) => (r, f as usize),
+    })
 }
 
 /// The handler for one command over its host function.
@@ -249,13 +340,21 @@ fn handler(_rt: &Arc<Runtime>, name: &'static str, host: usize) -> Handler {
                 if let Some(obs) = &logged {
                     obs(&vals, r);
                 }
-                if said.lock().unwrap().insert(r) && !after.quiet_success || r < 0 && said.lock().unwrap().len() < 8 {
+                if worth_saying(&mut said.lock().unwrap(), r, after.quiet_success) {
                     say(format!("{name} -> {}", result_name(r)));
                 }
                 Ok(())
             })
         }
     }
+}
+
+/// Whether a result is new enough to log. Once per code, errors included: a
+/// call that fails every frame wrote some 500 lines a second, and a saved log
+/// keeps only its end, so a headset report lost the eye placement it was asked
+/// for (issue 154).
+fn worth_saying(said: &mut BTreeSet<i32>, r: i32, quiet_success: bool) -> bool {
+    said.insert(r) && (r < 0 || !quiet_success)
 }
 
 type Observe = Box<dyn Fn(&[u64], i32) + Send + Sync>;
@@ -315,6 +414,11 @@ fn observer(name: &str) -> Observer {
         "xrCreateSession" => after(Box::new(|v, r| {
             // SAFETY: the guest's XrSessionCreateInfo chain, read only.
             unsafe { note_session(v[1], v[2], r) };
+        })),
+        "xrDestroyInstance" => after(Box::new(|_, r| {
+            if r == XR_SUCCESS {
+                forget();
+            }
         })),
         "xrDestroySwapchain" => after(Box::new(|v, _| {
             XR.lock().unwrap().swapchains.remove(&v[0]);
@@ -427,23 +531,10 @@ fn get_instance_proc_addr(host: usize) -> Handler {
         let (r, stub) = if name == "xrInitializeLoaderKHR" {
             (XR_SUCCESS, c.runtime().register("xrInitializeLoaderKHR", initialize_loader()))
         } else {
-            let mut f = 0u64;
-            // SAFETY: the host loader's xrGetInstanceProcAddr, the guest's
-            // handle and name, and a host out-pointer.
-            let hr = unsafe {
-                cordial_guest::invoke(
-                    "xrGetInstanceProcAddr",
-                    host as *const c_void,
-                    &[Ty::U64, Ty::Ptr, Ty::Ptr],
-                    &[inst, name_ptr, &mut f as *mut u64 as u64],
-                )
-            }?
-            .rax as i32;
-            if hr < 0 || f == 0 {
-                (if hr < 0 { hr } else { XR_ERROR_FUNCTION_UNSUPPORTED }, 0)
-            } else {
-                match wrap(c.runtime(), &name, f as usize) {
-                    Some(s) => (hr, s),
+            match lookup(host, inst, &name)? {
+                (r, 0) => (r, 0),
+                (r, f) => match wrap(c.runtime(), &name, host, f) {
+                    Some(s) => (r, s),
                     None => {
                         say_once(format!(
                             "xrGetInstanceProcAddr(\"{name}\"): the runtime has it, but it is not \
@@ -451,7 +542,7 @@ fn get_instance_proc_addr(host: usize) -> Handler {
                         ));
                         (XR_ERROR_FUNCTION_UNSUPPORTED, 0)
                     }
-                }
+                },
             }
         };
         // SAFETY: the guest's PFN_xrVoidFunction*; null on failure, as the
@@ -659,7 +750,7 @@ fn create_instance(host: usize) -> Handler {
         let inst = if r == XR_SUCCESS && out != 0 { unsafe { *(out as *const u64) } } else { 0 };
         say(format!("xrCreateInstance -> {} (instance {inst:#x})", result_name(r)));
         if inst != 0 {
-            crate::xr_runtime_pin::pin(inst, host_export("xrGetInstanceProcAddr"));
+            refetch(c.runtime(), inst)?;
         }
         drop(kept);
         drop(keep);
@@ -1303,6 +1394,18 @@ fn monotonic_ns() -> u64 {
     T0.get_or_init(Instant::now).elapsed().as_nanos() as u64
 }
 
+/// Where a submitted view was drawn from and how wide it is, for a report of a
+/// double image (issue 154): the eyes should sit a pupil distance apart, with
+/// left and right angles that roughly mirror each other.
+fn view_text(pose: [f32; 7], fov: [f32; 4]) -> String {
+    let [qx, qy, qz, qw, x, y, z] = pose;
+    let [l, r, u, d] = fov.map(f32::to_degrees);
+    format!(
+        "at ({x:.4} {y:.4} {z:.4}) m, orientation ({qx:.4} {qy:.4} {qz:.4} {qw:.4}), \
+         fov left {l:.1} right {r:.1} up {u:.1} down {d:.1} deg"
+    )
+}
+
 /// Before `xrEndFrame`: count and time it, say the first frame's layers, and
 /// note which image is the left eye, for a pending capture and for the window
 /// mirror. The eye is read at the *next* release of that swapchain, since the
@@ -1360,14 +1463,23 @@ unsafe fn end_frame(info: u64) {
             if v == 0 {
                 left = Some((sc, idx, rect));
             }
+            let at = |m: &str| views as usize + v * stride + off("XrCompositionLayerProjectionView", m);
+            // SAFETY: the view's XrFovf: four floats.
+            let fov = unsafe { std::ptr::read_unaligned(at("fov") as *const [f32; 4]) };
             if v < 2 {
-                let fo = views as usize + v * stride + off("XrCompositionLayerProjectionView", "fov");
-                // SAFETY: the view's XrFovf: four floats.
-                let fov = unsafe { std::ptr::read_unaligned(fo as *const [f32; 4]) };
                 eyes[v] = Some((sc, idx, rect, fov));
             }
             if say_it {
-                vs.push(format!("swapchain {sc:#x} layer {idx} rect {},{} {}x{}", rect.0, rect.1, rect.2, rect.3));
+                // SAFETY: the view's XrPosef: a quaternion x y z w, then a position x y z.
+                let pose = unsafe { std::ptr::read_unaligned(at("pose") as *const [f32; 7]) };
+                vs.push(format!(
+                    "swapchain {sc:#x} layer {idx} rect {},{} {}x{} {}",
+                    rect.0,
+                    rect.1,
+                    rect.2,
+                    rect.3,
+                    view_text(pose, fov)
+                ));
             }
         }
         if say_it {
@@ -1495,61 +1607,10 @@ fn say_once(s: String) {
 }
 
 fn result_name(r: i32) -> String {
-    let n = match r {
-        0 => "XR_SUCCESS",
-        1 => "XR_TIMEOUT_EXPIRED",
-        3 => "XR_SESSION_LOSS_PENDING",
-        4 => "XR_EVENT_UNAVAILABLE",
-        7 => "XR_SPACE_BOUNDS_UNAVAILABLE",
-        8 => "XR_SESSION_NOT_FOCUSED",
-        9 => "XR_FRAME_DISCARDED",
-        -1 => "XR_ERROR_VALIDATION_FAILURE",
-        -2 => "XR_ERROR_RUNTIME_FAILURE",
-        -3 => "XR_ERROR_OUT_OF_MEMORY",
-        -4 => "XR_ERROR_API_VERSION_UNSUPPORTED",
-        -6 => "XR_ERROR_INITIALIZATION_FAILED",
-        -7 => "XR_ERROR_FUNCTION_UNSUPPORTED",
-        -8 => "XR_ERROR_FEATURE_UNSUPPORTED",
-        -9 => "XR_ERROR_EXTENSION_NOT_PRESENT",
-        -10 => "XR_ERROR_LIMIT_REACHED",
-        -11 => "XR_ERROR_SIZE_INSUFFICIENT",
-        -12 => "XR_ERROR_HANDLE_INVALID",
-        -13 => "XR_ERROR_INSTANCE_LOST",
-        -14 => "XR_ERROR_SESSION_RUNNING",
-        -16 => "XR_ERROR_SESSION_NOT_RUNNING",
-        -17 => "XR_ERROR_SESSION_LOST",
-        -18 => "XR_ERROR_SYSTEM_INVALID",
-        -19 => "XR_ERROR_PATH_INVALID",
-        -20 => "XR_ERROR_PATH_COUNT_EXCEEDED",
-        -21 => "XR_ERROR_PATH_FORMAT_INVALID",
-        -22 => "XR_ERROR_PATH_UNSUPPORTED",
-        -23 => "XR_ERROR_LAYER_INVALID",
-        -24 => "XR_ERROR_LAYER_LIMIT_EXCEEDED",
-        -25 => "XR_ERROR_SWAPCHAIN_RECT_INVALID",
-        -26 => "XR_ERROR_SWAPCHAIN_FORMAT_UNSUPPORTED",
-        -27 => "XR_ERROR_ACTION_TYPE_MISMATCH",
-        -28 => "XR_ERROR_SESSION_NOT_READY",
-        -29 => "XR_ERROR_SESSION_NOT_STOPPING",
-        -30 => "XR_ERROR_TIME_INVALID",
-        -31 => "XR_ERROR_REFERENCE_SPACE_UNSUPPORTED",
-        -35 => "XR_ERROR_ACTIONSET_NOT_ATTACHED",
-        -36 => "XR_ERROR_ACTIONSETS_ALREADY_ATTACHED",
-        -37 => "XR_ERROR_LOCALIZED_NAME_DUPLICATED",
-        -38 => "XR_ERROR_LOCALIZED_NAME_INVALID",
-        -39 => "XR_ERROR_GRAPHICS_REQUIREMENTS_CALL_MISSING",
-        -40 => "XR_ERROR_RUNTIME_UNAVAILABLE",
-        -46 => "XR_ERROR_GRAPHICS_DEVICE_INVALID",
-        -47 => "XR_ERROR_POSE_INVALID",
-        -48 => "XR_ERROR_INDEX_OUT_OF_RANGE",
-        -49 => "XR_ERROR_VIEW_CONFIGURATION_TYPE_UNSUPPORTED",
-        -50 => "XR_ERROR_ENVIRONMENT_BLEND_MODE_UNSUPPORTED",
-        -51 => "XR_ERROR_RUNTIME_UNAVAILABLE",
-        -52 => "XR_ERROR_API_LAYER_NOT_PRESENT",
-        -53 => "XR_ERROR_CALL_ORDER_INVALID",
-        -1_000_101_000 => "XR_ERROR_DISPLAY_REFRESH_RATE_UNSUPPORTED_FB",
-        _ => return format!("XrResult {r}"),
-    };
-    n.to_owned()
+    match table::RESULTS.binary_search_by_key(&r, |e| e.0) {
+        Ok(i) => table::RESULTS[i].1.to_owned(),
+        Err(_) => format!("XrResult {r}"),
+    }
 }
 
 #[cfg(test)]
@@ -1666,6 +1727,15 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn a_failure_that_repeats_is_said_once() {
+        let mut said = BTreeSet::new();
+        assert!(worth_saying(&mut said, -2, false));
+        assert!(!worth_saying(&mut said, -2, false));
+        assert!(worth_saying(&mut said, -12, true));
+        assert!(!worth_saying(&mut said, 0, true));
+    }
+
     /// The OpenXR half of design §3.2's gate: every struct and union
     /// `openxr.h` and `openxr_platform.h` declare with the Android and Vulkan
     /// parts on, as the Quest engine's compiler lays them out and as the
@@ -1744,6 +1814,25 @@ mod tests {
         assert_eq!(offset_of.get("XrExtensionProperties, extensionName"), Some(&16));
     }
 
+    /// The names were once typed by hand and thirteen were wrong, so a log said
+    /// `XR_ERROR_LOCALIZED_NAME_INVALID` for a graphics device the runtime refused.
+    #[test]
+    fn results_are_named_as_the_headers_name_them() {
+        for (r, name) in [
+            (0, "XR_SUCCESS"),
+            (-12, "XR_ERROR_HANDLE_INVALID"),
+            (-38, "XR_ERROR_GRAPHICS_DEVICE_INVALID"),
+            (-39, "XR_ERROR_POSE_INVALID"),
+            (-50, "XR_ERROR_GRAPHICS_REQUIREMENTS_CALL_MISSING"),
+            (-51, "XR_ERROR_RUNTIME_UNAVAILABLE"),
+            (-1_000_101_000, "XR_ERROR_DISPLAY_REFRESH_RATE_UNSUPPORTED_FB"),
+            (-53, "XrResult -53"),
+        ] {
+            assert_eq!(result_name(r), name);
+        }
+        assert!(table::RESULTS.windows(2).all(|w| w[0].0 < w[1].0), "result table not sorted and unique");
+    }
+
     /// Everything the bridge reads by name is generated, and the callback
     /// and Vulkan-pointer members are exactly the ones handled by hand.
     #[test]
@@ -1782,6 +1871,7 @@ mod tests {
             ("XrCompositionLayerProjection", "views"),
             ("XrCompositionLayerProjectionView", "subImage"),
             ("XrCompositionLayerProjectionView", "fov"),
+            ("XrCompositionLayerProjectionView", "pose"),
             ("XrSwapchainSubImage", "imageRect"),
             ("XrSwapchainSubImage", "imageArrayIndex"),
             ("XrEventDataSessionStateChanged", "state"),
@@ -1893,5 +1983,155 @@ mod tests {
             }
         }
         assert_eq!((info, messenger, android, tail), before, "the guest's chain was written");
+    }
+
+    /// A pointer the guest fetched under its first instance: it calls the
+    /// second instance's function once there is one, and fails between the two,
+    /// when the first's is unmapped. `xrRequestDisplayRefreshRateFB` is the one
+    /// the engine keeps; `xrGetDisplayRefreshRateFB` stands for a command the
+    /// second instance does not have.
+    #[test]
+    fn a_pointer_kept_from_the_first_instance_follows_the_second() {
+        static LIVE: AtomicU64 = AtomicU64::new(0);
+        static MADE: AtomicU64 = AtomicU64::new(0);
+        extern "C" fn create(_: *const c_void, out: *mut u64) -> i32 {
+            let n = MADE.fetch_add(1, Ordering::Relaxed) + 1;
+            LIVE.store(n, Ordering::Relaxed);
+            // SAFETY: the test's out-pointer.
+            unsafe { out.write(n) };
+            XR_SUCCESS
+        }
+        extern "C" fn destroy(_: u64) -> i32 {
+            LIVE.store(0, Ordering::Relaxed);
+            XR_SUCCESS
+        }
+        extern "C" fn first(_: u64, _: f32) -> i32 {
+            101
+        }
+        extern "C" fn second(_: u64, hz: f32) -> i32 {
+            if hz == 72.0 {
+                102
+            } else {
+                -1
+            }
+        }
+        extern "C" fn get_rate(_: u64, _: *mut f32) -> i32 {
+            103
+        }
+        extern "C" fn gipa(inst: u64, name: *const c_char, out: *mut usize) -> i32 {
+            // SAFETY: the bridge's NUL-terminated name.
+            let name = unsafe { CStr::from_ptr(name) }.to_str().unwrap();
+            let f = match (inst, name) {
+                (_, "xrCreateInstance") => create as *const () as usize,
+                (i, _) if i == 0 || i != LIVE.load(Ordering::Relaxed) => return XR_ERROR_HANDLE_INVALID,
+                (_, "xrDestroyInstance") => destroy as *const () as usize,
+                (1, "xrRequestDisplayRefreshRateFB") => first as *const () as usize,
+                (2, "xrRequestDisplayRefreshRateFB") => second as *const () as usize,
+                (1, "xrGetDisplayRefreshRateFB") => get_rate as *const () as usize,
+                _ => return XR_ERROR_FUNCTION_UNSUPPORTED,
+            };
+            // SAFETY: the bridge's out-pointer.
+            unsafe { out.write(f) };
+            XR_SUCCESS
+        }
+
+        let rt = Runtime::new(cordial_guest::Options::default());
+        let get = rt.register("xrGetInstanceProcAddr", get_instance_proc_addr(gipa as *const () as usize));
+        let call = |f: u64, x: &[u64], v: &[[u64; 2]]| cordial_guest::guest_call(&rt, f, x, v).unwrap().x0 as i32;
+        let fetch = |inst: u64, name: &CStr| {
+            let mut f = 0u64;
+            assert_eq!(call(get, &[inst, name.as_ptr() as u64, &mut f as *mut u64 as u64], &[]), XR_SUCCESS);
+            f
+        };
+        let mut info = [0u64; 41];
+        info[0] = 3; // XR_TYPE_INSTANCE_CREATE_INFO
+        let mut inst = 0u64;
+        let made = [info.as_ptr() as u64, &mut inst as *mut u64 as u64];
+        let hz = [[72f32.to_bits() as u64, 0]];
+
+        let create = fetch(0, c"xrCreateInstance");
+        assert_eq!(call(create, &made, &[]), XR_SUCCESS);
+        let destroy = fetch(1, c"xrDestroyInstance");
+        let request = fetch(1, c"xrRequestDisplayRefreshRateFB");
+        let rate = fetch(1, c"xrGetDisplayRefreshRateFB");
+        assert_eq!(call(request, &[7], &hz), 101);
+        assert_eq!(call(rate, &[7, 0], &[]), 103);
+
+        assert_eq!(call(destroy, &[1], &[]), XR_SUCCESS);
+        assert_eq!(call(request, &[7], &hz), XR_ERROR_HANDLE_INVALID);
+        assert_eq!(call(destroy, &[1], &[]), XR_ERROR_HANDLE_INVALID);
+
+        assert_eq!(call(create, &made, &[]), XR_SUCCESS, "the loader's own commands work with no instance");
+        assert_eq!(call(request, &[7], &hz), 102);
+        assert_eq!(call(rate, &[7, 0], &[]), XR_ERROR_FUNCTION_UNSUPPORTED);
+        assert_eq!(fetch(2, c"xrRequestDisplayRefreshRateFB"), request, "one stub per command");
+        assert_eq!(call(destroy, &[2], &[]), XR_SUCCESS);
+        assert_eq!(call(request, &[7], &hz), XR_ERROR_HANDLE_INVALID);
+    }
+
+    /// The same, through the host's loader and the runtime it finds, so the
+    /// pointer that goes stale is a real one. The kept command is an extension's,
+    /// which the loader hands out as the runtime's own function, not one of the
+    /// loader's exports that stay mapped.
+    #[test]
+    #[ignore = "needs a host OpenXR loader and a runtime with a headset"]
+    fn a_kept_pointer_follows_a_real_runtime() {
+        let host = host_export("xrGetInstanceProcAddr").expect("an OpenXR loader");
+        let rt = Runtime::new(cordial_guest::Options::default());
+        let get = rt.register("xrGetInstanceProcAddr", get_instance_proc_addr(host));
+        let call = |f: u64, x: &[u64]| cordial_guest::guest_call(&rt, f, x, &[]).unwrap().x0 as i32;
+        let fetch = |inst: u64, name: &CStr| {
+            let mut f = 0u64;
+            assert_eq!(call(get, &[inst, name.as_ptr() as u64, &mut f as *mut u64 as u64]), XR_SUCCESS, "{name:?}");
+            f
+        };
+
+        let names = [c"XR_KHR_vulkan_enable2".as_ptr()];
+        let mut info = [0u64; 41];
+        info[0] = 3; // XR_TYPE_INSTANCE_CREATE_INFO
+        let app = off("XrInstanceCreateInfo", "applicationInfo");
+        info[app / 8] = u64::from_le_bytes(*b"cordial\0"); // applicationName
+        info[(app + 264) / 8] = (1 << 48) | 26; // apiVersion 1.0.26
+        info[off("XrInstanceCreateInfo", "enabledExtensionCount") / 8] = 1;
+        info[off("XrInstanceCreateInfo", "enabledExtensionNames") / 8] = names.as_ptr() as u64;
+
+        let mut inst = 0u64;
+        let made = [info.as_ptr() as u64, &mut inst as *mut u64 as u64];
+        let create = fetch(0, c"xrCreateInstance");
+        assert_eq!(call(create, &made), XR_SUCCESS);
+        let first = inst;
+        let destroy = fetch(first, c"xrDestroyInstance");
+        let system = fetch(first, c"xrGetSystem");
+        let needs = fetch(first, c"xrGetVulkanGraphicsRequirements2KHR");
+
+        // XrSystemGetInfo for a head-mounted display, and
+        // XrGraphicsRequirementsVulkan2KHR.
+        let wanted = [4u64, 0, 1];
+        let ask = |inst: u64| {
+            let mut id = 0u64;
+            assert_eq!(call(system, &[inst, wanted.as_ptr() as u64, &mut id as *mut u64 as u64]), XR_SUCCESS);
+            let mut out = [1_000_025_002u64, 0, 0, 0];
+            (call(needs, &[inst, id, out.as_mut_ptr() as u64]), id)
+        };
+        let (r, id) = ask(first);
+        assert_eq!(r, XR_SUCCESS);
+
+        assert_eq!(call(destroy, &[first]), XR_SUCCESS);
+        let mut out = [1_000_025_002u64, 0, 0, 0];
+        assert_eq!(call(needs, &[first, id, out.as_mut_ptr() as u64]), XR_ERROR_HANDLE_INVALID);
+
+        assert_eq!(call(create, &made), XR_SUCCESS);
+        assert_eq!(ask(inst).0, XR_SUCCESS, "the pointer kept from the first instance");
+        assert_eq!(call(destroy, &[inst]), XR_SUCCESS);
+    }
+
+    #[test]
+    fn a_view_is_said_position_first_and_in_degrees() {
+        let quarter = std::f32::consts::FRAC_PI_4;
+        assert_eq!(
+            view_text([0.0, 0.5, 0.0, 1.0, -0.032, 1.6, 0.25], [-quarter, quarter / 2.0, quarter, -quarter]),
+            "at (-0.0320 1.6000 0.2500) m, orientation (0.0000 0.5000 0.0000 1.0000), \
+             fov left -45.0 right 22.5 up 45.0 down -45.0 deg"
+        );
     }
 }

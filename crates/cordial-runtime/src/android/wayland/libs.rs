@@ -23,6 +23,8 @@ pub(super) struct WlClient {
     pub(super) roundtrip: unsafe extern "C" fn(*mut c_void) -> c_int,
     pub(super) marshal_flags: ProxyMarshalFlags,
     pub(super) add_listener: unsafe extern "C" fn(*mut c_void, *const c_void, *mut c_void) -> c_int,
+    /// For a device the seat has withdrawn; see `WaylandWindow::drop_seat_device`.
+    pub(super) proxy_destroy: unsafe extern "C" fn(*mut c_void),
     /// What a proxy's version *actually* is, rather than what the call site
     /// that made it guessed. A child object inherits its parent's version, so
     /// this is the only honest source for the number `wl_proxy_marshal_flags`
@@ -136,6 +138,7 @@ impl WlClient {
             roundtrip: sym!("wl_display_roundtrip"),
             marshal_flags: sym!("wl_proxy_marshal_flags"),
             add_listener: sym!("wl_proxy_add_listener"),
+            proxy_destroy: sym!("wl_proxy_destroy"),
             get_version: sym!("wl_proxy_get_version"),
             set_user_data: sym!("wl_proxy_set_user_data"),
             get_error: sym!("wl_display_get_error"),
