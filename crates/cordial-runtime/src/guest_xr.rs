@@ -1778,12 +1778,6 @@ mod tests {
             .collect()
     }
 
-    /// The OpenXR half of design §3.2's gate: every struct and union
-    /// `openxr.h` and `openxr_platform.h` declare with the Android and Vulkan
-    /// parts on, as the Quest engine's compiler lays them out and as the
-    /// host's does, with 0 differences. The control is i686, which must show
-    /// differences, or the diff could be comparing nothing. The generated
-    /// sizes and offsets the bridge reads are checked against these headers.
     #[test]
     fn a_failure_that_repeats_is_said_once() {
         let mut said = BTreeSet::new();
@@ -1793,6 +1787,12 @@ mod tests {
         assert!(!worth_saying(&mut said, 0, true));
     }
 
+    /// The OpenXR half of design §3.2's gate: every struct and union
+    /// `openxr.h` and `openxr_platform.h` declare with the Android and Vulkan
+    /// parts on, as the Quest engine's compiler lays them out and as the
+    /// host's does, with 0 differences. The control is i686, which must show
+    /// differences, or the diff could be comparing nothing. The generated
+    /// sizes and offsets the bridge reads are checked against these headers.
     #[test]
     fn layout_gate() {
         // Skipped, not failed, without a clang that can target all three
