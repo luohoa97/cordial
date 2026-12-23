@@ -19,7 +19,7 @@ use std::ffi::c_int;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use libadwaita::gtk::{self, gdk, glib};
+use libadwaita::gtk::{self, gdk, gio, glib};
 use libadwaita::prelude::*;
 use libadwaita::subclass::prelude::*;
 
@@ -52,6 +52,9 @@ const ENOUGH: Duration = Duration::from_millis(12);
 const TIMED_EVERY: Duration = Duration::from_millis(500);
 const TOO_LONG: Duration = Duration::from_millis(25);
 const TOO_MANY: u32 = 6;
+/// So many starts in a row that ended while the driver was being tried are a
+/// driver that crashes. One may be somebody who stopped the launcher just then.
+const CRASHES: usize = 2;
 /// How often to look whether the game is still running.
 const LOOK_AGAIN: Duration = Duration::from_secs(2);
 
@@ -87,11 +90,46 @@ fn entry(driver: &str) -> String {
 }
 
 fn remember_slow(driver: &str, list: &Path) {
+    note(&entry(driver), list);
+}
+
+fn note(line: &str, list: &Path) {
     let known = std::fs::read_to_string(list).unwrap_or_default();
     let folder = list.parent().map_or(Ok(()), std::fs::create_dir_all);
-    if let Err(e) = folder.and_then(|()| std::fs::write(list, format!("{known}{}\n", entry(driver)))) {
-        tracing::debug!(target: "window", "could not note the slow driver: {e}");
+    if let Err(e) = folder.and_then(|()| std::fs::write(list, format!("{known}{line}\n"))) {
+        tracing::debug!(target: "window", "could not add to {}: {e}", list.display());
     }
+}
+
+/// A line in a file for as long as this lives, which is while the driver is
+/// tried. A driver that crashes takes the launcher with it, and the line stays.
+///
+/// Only Cordial's version is in it: the driver's name is not known before OpenGL
+/// was started, and that may be what crashes.
+struct Mark(PathBuf);
+
+impl Mark {
+    fn new(list: PathBuf) -> Mark {
+        note(version::VERSION, &list);
+        Mark(list)
+    }
+}
+
+impl Drop for Mark {
+    fn drop(&mut self) {
+        let known = std::fs::read_to_string(&self.0).unwrap_or_default();
+        let before = known.trim_end().rfind('\n').map_or("", |end| &known[..=end]);
+        let _ = if before.is_empty() { std::fs::remove_file(&self.0) } else { std::fs::write(&self.0, before) };
+    }
+}
+
+fn marks() -> PathBuf {
+    cordial_update::install::cache_root().join("unfinished-3d-starts")
+}
+
+fn has_crashed(marks: &Path) -> bool {
+    let marks = std::fs::read_to_string(marks).unwrap_or_default();
+    marks.lines().filter(|line| *line == version::VERSION).count() >= CRASHES
 }
 
 /// `Err` where this driver is known not to do.
@@ -185,6 +223,8 @@ mod imp {
         pub(super) verdict: RefCell<Verdict>,
         /// When a frame was last timed.
         timed: Cell<Option<Instant>>,
+        /// While the first frames are drawn.
+        pub(super) mark: RefCell<Option<Mark>>,
     }
 
     #[glib::object_subclass]
@@ -212,6 +252,11 @@ mod imp {
         fn map(&self) {
             self.parent_map();
             self.go();
+        }
+
+        fn unmap(&self) {
+            self.mark.take();
+            self.parent_unmap();
         }
     }
 
@@ -264,6 +309,7 @@ mod imp {
         fn tick(&self, now: i64) -> glib::ControlFlow {
             let obj = self.obj();
             if !self.is_ready() || self.is_busy() {
+                self.mark.take();
                 self.doing.set(Doing::Nothing);
                 self.go();
                 return glib::ControlFlow::Break;
@@ -284,6 +330,9 @@ mod imp {
         }
 
         fn draw(&self, context: &gdk::GLContext) -> Result<(), String> {
+            if matches!(*self.verdict.borrow(), Verdict::Timing(_)) {
+                self.mark.borrow_mut().get_or_insert_with(|| Mark::new(marks()));
+            }
             let mut renderer = self.renderer.borrow_mut();
             let renderer = match &mut *renderer {
                 Some(renderer) => renderer,
@@ -310,7 +359,12 @@ mod imp {
                     remember_slow(&name, &slow_list());
                 }
                 Err(format!("{why} with {name}"))
-            })
+            })?;
+            if trial && matches!(*verdict, Verdict::Good { .. }) {
+                self.mark.take();
+                let _ = std::fs::remove_file(marks());
+            }
+            Ok(())
         }
 
         /// Leave it to the flat logo.
@@ -354,6 +408,11 @@ impl View {
             .property("accessible-role", gtk::AccessibleRole::Presentation)
             .build();
         let _ = view.imp().busy.set(Box::new(busy));
+        // Quitting does not unmap anything.
+        if let Some(app) = gio::Application::default() {
+            let view = view.downgrade();
+            app.connect_shutdown(move |_| drop(view.upgrade().and_then(|view| view.imp().mark.take())));
+        }
         view
     }
 
@@ -362,7 +421,10 @@ impl View {
     pub fn can_draw(&self) -> bool {
         let imp = self.imp();
         let untried = matches!(&*imp.verdict.borrow(), Verdict::Timing(times) if times.is_empty());
-        if untried {
+        if untried && has_crashed(&marks()) {
+            imp.give_up("the launcher crashed in it before");
+        } else if untried {
+            let _mark = Mark::new(marks());
             let context = self.display().create_gl_context().and_then(|context| {
                 context.realize()?;
                 Ok(context)
@@ -483,6 +545,28 @@ mod tests {
         for software in ["llvmpipe (LLVM 21.1.6, 256 bits)", "softpipe", "SwiftShader Device"] {
             assert!(is_slow(software, &dir.path().join("none")), "{software}");
         }
+    }
+
+    #[test]
+    fn a_driver_that_crashes_twice_in_a_row_is_not_tried_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let marks = dir.path().join("cache/marks");
+        let start = || Mark::new(marks.clone());
+        let crash = || std::mem::forget(start());
+
+        drop(start());
+        assert!(!marks.exists(), "an ordinary end leaves nothing");
+        crash();
+        assert!(!has_crashed(&marks), "it may have been stopped by hand");
+        // The driver could be looked at, and then crashed over the drawing.
+        drop(start());
+        crash();
+        assert!(has_crashed(&marks));
+        // By another Cordial.
+        std::fs::write(&marks, "0.0.0\n0.0.0\n").unwrap();
+        drop(start());
+        crash();
+        assert!(!has_crashed(&marks));
     }
 
     #[test]

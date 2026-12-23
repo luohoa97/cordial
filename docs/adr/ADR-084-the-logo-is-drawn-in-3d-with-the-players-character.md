@@ -52,6 +52,13 @@ only to somebody signed in.
    Any error does the same, with one line in the debug log.
 9. **One switch turns it off**, `logo_3d`, on by default. It acts when Settings
    closes, and off means that nothing is asked of Roblox for it either.
+10. **A driver that crashes is given up after two starts in a row.** While the
+    driver is looked at and the first twelve frames are drawn, a line with
+    Cordial's version stands in `unfinished-3d-starts` in the cache folder. A
+    crash leaves it there. Two of them, and the logo stays flat until Cordial is
+    updated, without OpenGL being started for it. Not one, because somebody may
+    have stopped the launcher just then. Twelve good frames delete the file. A
+    crash later than that is not noticed.
 
 ## Evidence
 
