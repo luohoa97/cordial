@@ -261,21 +261,21 @@ this `pacman.conf` stanza have not been run; the `SigLevel` line comes from
 
 ### Nix
 
-The flake provides a package for `x86-64-Linux`. To run it without installing:
+The flake provides a package for x86-64 Linux and needs Nix 2.27 or newer. To run it without installing:
 
 ```bash
 nix run 'git+https://github.com/luohoa97/cordial'
 ```
 
-The `git+https` prefix is needed here instead of `github:` as it [cannot fetch submodules](https://github.com/NixOS/nix/issues/14982).
+Use `git+https`, not `github:`, which [cannot fetch submodules](https://github.com/NixOS/nix/issues/14982).
 
-To install it on (globally) NixOS, add the flake to your inputs and put the package in `environment.systemPackages`, for example:
+To install it system-wide on NixOS, add the flake to your inputs and put the package in `environment.systemPackages`, for example:
 
 ```nix
 {
   inputs = {
     nixpkgs.url = "https://channels.nixos.org/nixos-unstable/nixexprs.tar.zst";
-    
+
     cordial = {
       url = "git+https://github.com/luohoa97/cordial";
       inputs.nixpkgs.follows = "nixpkgs";

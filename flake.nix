@@ -71,7 +71,15 @@
           # Nix fetch them, but only through a Git fetcher: `github:` is a
           # tarball, so the remote form is `git+https://github.com/luohoa97/cordial`.
           # A local checkout still needs `git submodule update --init --recursive`.
-          src = self;
+          # Nix ignores the setting on a `github:` reference without a word, so
+          # this stops at evaluation rather than minutes into the build.
+          src =
+            if builtins.pathExists ./third_party/mcpelauncher-linker/bionic/linker/linker.cpp
+            then self
+            else throw ''
+              Cordial's git submodules are missing from this source.
+              Use git+https://github.com/luohoa97/cordial rather than github:luohoa97/cordial,
+              or in a checkout run: git submodule update --init --recursive'';
 
           # The committed lockfile, not a `cargoHash`. A nixpkgs submission has
           # to use `cargoHash` instead, since that tree does not accept
@@ -286,7 +294,9 @@
 
             # Tripwire, the same one packaging/aur/cordial/PKGBUILD has: the
             # failure it guards against builds cleanly and links nothing.
-            readelf -d "$out/bin/cordial-run" | grep -qi webkit || {
+            # Not `grep -q`: it quits at the match, and under `pipefail` a
+            # readelf still writing then fails a good build.
+            readelf -d "$out/bin/cordial-run" | grep -i webkit >/dev/null || {
               echo "error: cordial-run linked no WebKitGTK; the webview features did not take" >&2
               exit 1
             }
