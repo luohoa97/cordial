@@ -1274,16 +1274,20 @@ fn dispatch(
             // and blocks nothing else in the process. Widening this to the
             // pump would make one plugin's publish lossy to buy a property
             // this path does not need. See `publish_core`.
-            let writers = shared.writers.lock().unwrap_or_else(|e| e.into_inner());
-            for subscriber in subscribers {
-                if let Some(writer) = writers.get(&subscriber) {
-                    // Best effort, the same as every other push in this
-                    // project: a subscriber that has already died is not a
-                    // reason to fail the publisher's call, and the write
-                    // error here would only repeat what that subscriber's own
-                    // thread is about to discover reading its closed stdout.
-                    let _ = writer.push(&Push { event: event_type.to_string(), payload: payload.clone() });
-                }
+            // Cloned out so that no write happens under the map's lock. A
+            // subscriber that stops reading fills its pipe, and every plugin
+            // start, exit and publish then waited behind this one.
+            let writers: Vec<_> = {
+                let writers = shared.writers.lock().unwrap_or_else(|e| e.into_inner());
+                subscribers.iter().filter_map(|subscriber| writers.get(subscriber).cloned()).collect()
+            };
+            for writer in writers {
+                // Best effort, the same as every other push in this
+                // project: a subscriber that has already died is not a
+                // reason to fail the publisher's call, and the write
+                // error here would only repeat what that subscriber's own
+                // thread is about to discover reading its closed stdout.
+                let _ = writer.push(&Push { event: event_type.to_string(), payload: payload.clone() });
             }
             Response::Ok { id: req.id, result: serde_json::Value::Null }
         }
@@ -1966,6 +1970,43 @@ mod tests {
         assert!(joined.contains("subscribed: ok"), "got:\n{joined}");
         assert!(joined.contains("push: flag-manager/profile-changed"), "got:\n{joined}");
         assert!(joined.contains(r#""slot":3"#), "got:\n{joined}");
+    }
+
+    #[test]
+    fn a_subscriber_that_stops_reading_does_not_hold_the_writers_lock() {
+        if std::process::Command::new("deno").arg("--version").output().is_err() {
+            eprintln!("skipping: deno is not installed");
+            return;
+        }
+        let shared = Shared::new();
+        let store = scratch_store("events-stalled");
+        let plugin_dir = scratch_plugin_dir("events-stalled");
+        let entry = plugin_dir.join("deaf.ts");
+        std::fs::write(&entry, "setTimeout(() => {}, 30_000);\n").unwrap();
+        let mut presence = DiscordPresence::new();
+        let declare = call("events.declare", serde_json::json!({"name": "changed"}));
+        let event_type = match dispatch("talker", &declare, &store, &mut presence, &shared, &plugin_dir, &[]) {
+            Response::Ok { result, .. } => result["type"].as_str().unwrap().to_string(),
+            other => panic!("declare failed: {other:?}"),
+        };
+        let subscribe = call("events.subscribe", serde_json::json!({"type": event_type}));
+        let subscribed = dispatch("deaf", &subscribe, &store, &mut presence, &shared, &plugin_dir, &[]);
+        assert!(matches!(subscribed, Response::Ok { .. }), "{subscribed:?}");
+        let mut deaf = PluginProc::spawn("deaf", &entry).expect("deno should start");
+        shared.writers.lock().unwrap().insert("deaf".to_string(), deaf.writer());
+
+        // Far more than a pipe holds, so the write cannot finish.
+        let publish = call("events.publish", serde_json::json!({"type": event_type, "payload": "x".repeat(1 << 22)}));
+        let writers = shared.writers.clone();
+        let publisher = std::thread::spawn(move || {
+            dispatch("talker", &publish, &store, &mut presence, &shared, &plugin_dir, &[]);
+        });
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let (stalled, free) = (!publisher.is_finished(), writers.try_lock().is_ok());
+        deaf.kill();
+        let _ = publisher.join();
+        assert!(stalled, "the publish was meant to be stuck on a full pipe");
+        assert!(free, "the writers lock was held across the write");
     }
 
     /// The process-global `SHARED` is one map for the whole test binary, and
