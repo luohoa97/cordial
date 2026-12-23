@@ -404,6 +404,7 @@
             clang
             cmake
             pkg-config
+            rustfmt
             rustc
             cargo
             just
