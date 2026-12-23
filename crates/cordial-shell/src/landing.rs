@@ -597,6 +597,8 @@ impl Page {
             .child(&rows)
             .hscrollbar_policy(gtk::PolicyType::Never)
             .can_target(false)
+            // Or it is a stop for Tab that nobody can see.
+            .can_focus(false)
             .css_classes(["landing-result"])
             .build();
 
@@ -735,6 +737,7 @@ impl Page {
         p.entry.set_can_focus(open);
         p.entry.update_state(&[gtk::accessible::State::Hidden(!open)]);
         p.result.set_can_target(open);
+        p.result.set_can_focus(open);
         if open {
             self.add_css_class("open");
         } else {
