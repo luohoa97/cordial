@@ -150,7 +150,7 @@ jobs:
   # Does this run need every package? A pull request that only edits source
   # gets the x86-64 .deb, which still proves that a release build links, has
   # its web view and stays under the glibc floor; test.yml covers aarch64.
-  # One that can change how a package is built gets all seven, as main, tags
+  # One that can change how a package is built gets all nine, as main, tags
   # and manual runs always do.
   scope:
     name: Which packages?
@@ -444,19 +444,24 @@ jobs:
           if-no-files-found: error
 
   rpm:
-    name: .rpm (Fedora 44, ${{ matrix.arch }})
+    # The two Fedora releases that are supported at once. The dnf repository is
+    # split by release, so one missing here is a 404 for everybody on it. When
+    # the older one reaches end of life, replace it and fix `expected_count`.
+    name: .rpm (Fedora ${{ matrix.fedora }}, ${{ matrix.arch }})
     needs: scope
     if: needs.scope.outputs.full == 'true'
     strategy:
       fail-fast: false
       matrix:
+        fedora: ['44', '45']
+        arch: [x86_64, aarch64]
         include:
           - arch: x86_64
             runner: ubuntu-latest
           - arch: aarch64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    container: registry.fedoraproject.org/fedora:44
+    container: registry.fedoraproject.org/fedora:${{ matrix.fedora }}
     # Off a quick run, %check runs the workspace's test suite inside this job (with the
     # same three session-bus-dependent skips packaging/rpm/cordial.spec
     # documents), on top of %build's own compile -- more than the deb and
@@ -486,8 +491,8 @@ jobs:
             ~/.cargo/git
           # See the appimage job's identical comment: keyed by arch so a miss
           # on one runner never restores the other runner's cache.
-          key: rpm-cargo-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: rpm-cargo-${{ matrix.arch }}-
+          key: rpm-cargo-${{ matrix.fedora }}-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: rpm-cargo-${{ matrix.fedora }}-${{ matrix.arch }}-
       - name: Build the binary RPM
         run: packaging/rpm/build-rpm.sh --outdir dist/rpm ${{ env.QUICK == 'true' && '--quick' || '' }}
       - name: Upload the RPM
@@ -499,7 +504,7 @@ jobs:
           # the arch it reads out of that name. Only the artifact name needs
           # it, for the same upload-artifact@v4 collision reason the appimage
           # and deb jobs give.
-          name: cordial-rpm-${{ matrix.arch }}
+          name: cordial-rpm-fc${{ matrix.fedora }}-${{ matrix.arch }}
           path: dist/rpm/**/*.rpm
           if-no-files-found: error
 
@@ -638,8 +643,8 @@ jobs:
       # nothing else, however many of them there end up being.
       artifact_pattern: cordial-*
       file_globs: '*.AppImage *.deb *.rpm *.pkg.tar.zst'
-      # appimage x2 (x86_64, aarch64) + deb x2 + rpm x2 + arch x1 (x86_64
-      # only -- see that job's own comment) = 7. Update this arithmetic in the
+      # appimage x2 (x86_64, aarch64) + deb x2 + rpm x4 (two Fedoras) + arch x1
+      # (x86_64 only -- see that job's own comment) = 9. Update this arithmetic in the
       # same commit as any change to which of the four jobs above are
       # matrixed and over how many legs.
-      expected_count: 7
+      expected_count: 9
