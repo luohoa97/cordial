@@ -21,7 +21,7 @@ Why: [ADR-082](adr/ADR-082-the-launcher-searches-games.md).
 
 The last eight games you played on the selected profile are in a row along the bottom of the launcher, under **Jump back in**. Click one to join it again. If they do not all fit, scroll with the mouse wheel or swipe. With the keyboard, Tab to a game, then use the Left and Right arrows and Enter.
 
-A window narrower than 700 or lower than 600 pixels shows only the last game, under **Join**, and a very low one shows none. They are also hidden while the bar is open.
+A window narrower than 700 pixels shows only the last game, under **Join**. It shows none if it is also lower than about 660 pixels, and neither does any window lower than 600. The games are also hidden while the bar is open.
 
 Under each game is how long you have played it and when you last did. Hold the pointer over it for the rest, such as where the server was (left out when Cordial cannot place it):
 

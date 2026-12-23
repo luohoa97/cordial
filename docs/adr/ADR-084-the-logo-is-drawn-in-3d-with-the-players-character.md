@@ -82,10 +82,10 @@ only to somebody signed in.
 Measured on 2026-12-22 with a Ryzen 5 7600 and a Radeon RX 6800 XT, in a hidden
 sway at 60 Hz and 1024x800, over 20 seconds each: 5.8% of one core with the
 character moving, 0.35% with the bar open and 1.0% with the switch off, most of
-the last for the turning cards the page had then. In a test with the drawing left out and the clock kept it
-was 1.25%, so the rest is the frames. One frame took 0.4 to 1.1 ms. With llvmpipe
-one takes 32 to 74 ms, and the logo stayed flat. The character in the sleigh takes
-0.3 ms a frame on the same card (2026-12-23).
+the last for the turning cards the page had then. In a test with the drawing left
+out and the clock kept it was 1.25%, so the rest is the frames. One frame took 0.4
+to 1.1 ms. With llvmpipe one takes 32 to 74 ms, and the logo stayed flat. The
+character in the sleigh takes 0.3 ms a frame on the same card (2026-12-23).
 
 On 2026-12-23, same machine, with light for each sample of the character: 0.3 to
 0.5 ms a frame in the loop, where it was 0.3 to 0.4, and 25 ms of the graphics

@@ -54,9 +54,10 @@ The page (`crates/cordial-shell/src/landing.rs`) is the name, what is installed,
    600 high, and for a larger one in which large text leaves no room for the
    shelf. There is no setting: a small window is the choice.
 
-   What does not fit in the pocket goes in this order: the last game, the logo's
-   size, the logo, and last Join moves from under Play to beside it. Play and Join
-   are always whole. `landing/layout.rs` is the only place that decides any of
+   What does not fit in the pocket goes in this order: the last game (in a window
+   under about 657 high), the logo's size, the logo (under about 407), and last
+   Join moves from under Play to beside it, which only large text can cause in the
+   smallest window. Play and Join are always whole. `landing/layout.rs` is the only place that decides any of
    this, from numbers that are the same in both layouts, so that choosing one
    cannot change the choice. Both are the same widgets in other places, so a
    window that is made smaller keeps its focus and an open bar.
