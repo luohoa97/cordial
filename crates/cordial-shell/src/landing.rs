@@ -628,11 +628,7 @@ impl Page {
             .css_classes(["landing-join"])
             .build();
         let go_label = gtk::Label::new(Some("Play"));
-        let go = gtk::Button::builder()
-            .child(&content(Glyph::Play, &go_label))
-            .css_classes(["landing-go"])
-            .receives_default(true)
-            .build();
+        let go = gtk::Button::builder().child(&content(Glyph::Play, &go_label)).css_classes(["landing-go"]).build();
 
         let find = glyph(Glyph::Find);
         find.add_css_class("landing-find");
@@ -641,7 +637,6 @@ impl Page {
         find.set_can_target(false);
         let entry = gtk::Text::builder()
             .placeholder_text("Search games or paste a link")
-            .activates_default(true)
             .can_focus(false)
             .can_target(false)
             .margin_start(54)
@@ -701,6 +696,14 @@ impl Page {
                 page.typed();
             }
         });
+        // Not the window's default widget: Settings is a dialog inside the same
+        // window, and Return on a row there started Roblox behind it.
+        let weak = page.downgrade();
+        entry.connect_activate(move |_| {
+            if let Some(page) = weak.upgrade() {
+                page.go();
+            }
+        });
 
         let weak = page.downgrade();
         let target = adw::CallbackAnimationTarget::new(move |t| {
@@ -743,8 +746,8 @@ impl Page {
         self.imp().parts.get().expect("set before new() returns")
     }
 
-    /// The button Return presses.
-    pub fn default_widget(&self) -> &gtk::Button {
+    /// What the focus starts on.
+    pub fn first_focus(&self) -> &gtk::Button {
         &self.parts().go
     }
 
@@ -1319,7 +1322,8 @@ fn dim(text: &str) -> gtk::Label {
 /// A link is never sent to the search: it may carry a private server's code.
 fn is_link(text: &str) -> bool {
     let text = text.to_ascii_lowercase();
-    ["://", "roblox.com", "roblox:", "roblox-player:", "www.", "linkcode"].iter().any(|part| text.contains(part))
+    // "blox.com" for ro.blox.com, which the Roblox app's share links use.
+    ["://", "blox.com", "roblox:", "roblox-player:", "www.", "linkcode", "code="].iter().any(|part| text.contains(part))
         || text.len() > 200
 }
 
@@ -1464,12 +1468,33 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires a GTK display; run alone"]
+    fn a_row_stays_the_same_button_when_its_creator_arrives() {
+        adw::init().unwrap();
+        let page = Page::new(&gtk::Label::new(None), Rc::default());
+        // Closed, the list is not a stop for Tab.
+        assert!(!page.parts().result.can_focus());
+        let game = Game { universe: 1, place: 10, name: "A game".into(), ..Default::default() };
+        page.expand("a");
+        assert!(page.parts().result.can_focus());
+        page.show_games(std::slice::from_ref(&game), None);
+        let row = page.imp().found.borrow()[0].0.clone();
+        let before = row.child();
+        page.complete(&[Game { creator: "Somebody".into(), ..game }]);
+        assert!(row.parent().is_some(), "a click that began on it would be lost");
+        assert_eq!(page.imp().found.borrow()[0].0, row);
+        assert_ne!(row.child(), before);
+    }
+
+    #[test]
     fn a_link_is_never_searched_for() {
         for link in [
             "https://www.roblox.com/share?code=abc&type=Server",
             "roblox.com/games/920587237/x?privateServerLinkCode=a b",
             "join me: https://www.roblox.com/games/1818/x?privateServerLinkCode=1",
             "920587237/x?privateServerLinkCode=1",
+            "ro.blox.com/Ebh5?pid=share",
+            "share?code=abc&type=Server",
             "roblox-player:1+launchmode:play+gameinfo:secret and more",
         ] {
             assert!(is_link(link), "{link}");
