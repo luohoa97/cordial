@@ -187,7 +187,11 @@ impl Renderer {
             buffers,
             textures,
         };
-        made.checked()?;
+        // What is made here outlives the context, see `delete`.
+        if let Err(why) = made.checked() {
+            made.delete();
+            return Err(why);
+        }
         Ok(made)
     }
 

@@ -39,7 +39,9 @@ only to somebody signed in.
    name goes into `slow-3d-drivers` in the cache folder, where the next start finds
    it. Cordial's version is written with it, so every update tries again: the name
    OpenGL gives has no Mesa version in it. A driver that draws on the processor is
-   not tried at all.
+   not tried at all. Afterwards one frame is timed every half second, and six in a
+   row over 25 ms bring the flat logo back until Cordial starts again. That is not
+   written down: a larger window or another program can cause it.
 7. **It stands still when nobody looks**: behind a running game, and while the bar
    is open. Afterwards it goes on where it stopped. Once the character sits, it is
    drawn about 30 times a second.

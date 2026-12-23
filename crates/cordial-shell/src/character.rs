@@ -46,6 +46,12 @@ const APART: f64 = 0.029;
 /// the driver is still taking everything in.
 const TRIED: usize = 12;
 const ENOUGH: Duration = Duration::from_millis(12);
+/// Afterwards a frame is timed this often, because a larger window or another
+/// program can make the graphics card too slow later. So many slow ones in a row
+/// are too many: one alone may be a new size being set up.
+const TIMED_EVERY: Duration = Duration::from_millis(500);
+const TOO_LONG: Duration = Duration::from_millis(25);
+const TOO_MANY: u32 = 6;
 /// How often to look whether the game is still running.
 const LOOK_AGAIN: Duration = Duration::from_secs(2);
 
@@ -106,7 +112,8 @@ enum Doing {
 enum Verdict {
     /// Not known yet: how long each frame so far took.
     Timing(Vec<Duration>),
-    Good,
+    /// It was, and how many timed frames in a row were too slow since.
+    Good { slow: u32 },
     /// It is too slow, or something went wrong.
     Failed,
 }
@@ -114,6 +121,36 @@ enum Verdict {
 impl Default for Verdict {
     fn default() -> Verdict {
         Verdict::Timing(Vec::new())
+    }
+}
+
+impl Verdict {
+    /// Take in how long a frame took. `Err` once that is too slow.
+    fn take(&mut self, took: Duration) -> Result<(), String> {
+        match self {
+            Verdict::Timing(times) => {
+                times.push(took);
+                if times.len() < TRIED {
+                    return Ok(());
+                }
+                times.drain(..2);
+                times.sort_unstable();
+                let median = times[times.len() / 2];
+                tracing::debug!(target: "window", "the 3D logo takes {median:?} a frame");
+                if median > ENOUGH {
+                    return Err(format!("{median:?} a frame is too slow"));
+                }
+                *self = Verdict::Good { slow: 0 };
+            }
+            Verdict::Good { slow } => {
+                *slow = if took > TOO_LONG { *slow + 1 } else { 0 };
+                if *slow >= TOO_MANY {
+                    return Err(format!("it became too slow, {took:?} a frame"));
+                }
+            }
+            Verdict::Failed => {}
+        }
+        Ok(())
     }
 }
 
@@ -137,6 +174,8 @@ mod imp {
         pub(super) held: Cell<bool>,
         pub(super) busy: OnceCell<Box<dyn Fn() -> bool>>,
         pub(super) verdict: RefCell<Verdict>,
+        /// When a frame was last timed.
+        timed: Cell<Option<Instant>>,
     }
 
     #[glib::object_subclass]
@@ -252,27 +291,24 @@ mod imp {
             let started = Instant::now();
             renderer.draw(self.t.get(), self.region.get(), self.size.get())?;
             let mut verdict = self.verdict.borrow_mut();
-            let Verdict::Timing(times) = &mut *verdict else { return Ok(()) };
-            renderer.finish();
-            times.push(started.elapsed());
-            if times.len() < TRIED {
+            let trial = matches!(*verdict, Verdict::Timing(_));
+            if !trial && self.timed.get().is_some_and(|at| at.elapsed() < TIMED_EVERY) {
                 return Ok(());
             }
-            let mut times = times.split_off(2);
-            times.sort_unstable();
-            let median = times[times.len() / 2];
-            let name = driver(context)?;
-            tracing::debug!(target: "window", "the 3D logo takes {median:?} a frame with {name}");
-            if median > ENOUGH {
-                remember_slow(&name, &slow_list());
-                return Err(format!("too slow with {name}"));
-            }
-            *verdict = Verdict::Good;
-            Ok(())
+            renderer.finish();
+            self.timed.set(Some(Instant::now()));
+            verdict.take(started.elapsed()).or_else(|why| {
+                let name = driver(context)?;
+                // Later it is not the driver's fault, so the next start tries again.
+                if trial {
+                    remember_slow(&name, &slow_list());
+                }
+                Err(format!("{why} with {name}"))
+            })
         }
 
         /// Leave it to the flat logo.
-        fn give_up(&self, why: &str) {
+        pub(super) fn give_up(&self, why: &str) {
             if matches!(self.verdict.replace(Verdict::Failed), Verdict::Failed) {
                 return;
             }
@@ -353,7 +389,7 @@ impl View {
     /// the solid one moves.
     pub fn shows_logo(&self) -> bool {
         let imp = self.imp();
-        self.is_mapped() && matches!(*imp.verdict.borrow(), Verdict::Good) && imp.renderer.borrow().is_some()
+        self.is_mapped() && matches!(*imp.verdict.borrow(), Verdict::Good { .. }) && imp.renderer.borrow().is_some()
     }
 }
 
@@ -421,5 +457,86 @@ mod tests {
         for software in ["llvmpipe (LLVM 21.1.6, 256 bits)", "softpipe", "SwiftShader Device"] {
             assert!(is_slow(software, &dir.path().join("none")), "{software}");
         }
+    }
+
+    #[test]
+    fn it_gives_up_when_it_is_slow_and_not_over_a_single_frame() {
+        let after = |frames: &[(usize, u64)]| {
+            let mut verdict = Verdict::default();
+            let times = frames.iter().flat_map(|&(n, ms)| vec![Duration::from_millis(ms); n]);
+            times.map(|took| verdict.take(took)).collect::<Result<Vec<_>, _>>().is_ok()
+        };
+        // The first two may take as long as they like.
+        assert!(after(&[(2, 900), (10, 3)]));
+        assert!(!after(&[(2, 3), (10, 13)]));
+        // Slow for a while, and then for good.
+        assert!(after(&[(12, 3), (5, 40), (1, 3), (5, 40)]));
+        assert!(!after(&[(12, 3), (5, 40), (1, 3), (6, 40)]));
+    }
+
+    mod under {
+        use super::*;
+
+        /// What the page is to a [`View`]: for each time it was drawn, whether it
+        /// left its own logo out.
+        #[derive(Default)]
+        pub struct Under {
+            pub left_out: RefCell<Vec<bool>>,
+        }
+
+        #[glib::object_subclass]
+        impl ObjectSubclass for Under {
+            const NAME: &'static str = "CordialTestUnder";
+            type Type = super::Under;
+            type ParentType = gtk::Box;
+        }
+
+        impl ObjectImpl for Under {}
+        impl BoxImpl for Under {}
+        impl WidgetImpl for Under {
+            fn snapshot(&self, snapshot: &gtk::Snapshot) {
+                let view = self.obj().first_child().and_downcast::<View>().unwrap();
+                self.left_out.borrow_mut().push(view.shows_logo());
+                self.parent_snapshot(snapshot);
+            }
+        }
+    }
+
+    glib::wrapper! {
+        pub struct Under(ObjectSubclass<under::Under>)
+            @extends gtk::Box, gtk::Widget,
+            @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget, gtk::Orientable;
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display and a graphics card; run alone"]
+    fn the_flat_logo_is_back_after_a_late_failure() {
+        gtk::init().unwrap();
+        let view = View::new(|| false);
+        view.set_hexpand(true);
+        view.set_vexpand(true);
+        view.set_region([300.0, 0.0, 724.0, 754.0]);
+        let under: Under = glib::Object::new();
+        under.append(&view);
+        let window = gtk::Window::builder().default_width(724).default_height(754).child(&under).build();
+        window.present();
+        let until = |done: &dyn Fn() -> bool| {
+            let started = Instant::now();
+            while !done() {
+                assert!(started.elapsed() < Duration::from_secs(10));
+                glib::MainContext::default().iteration(false);
+            }
+        };
+        let left_out = || under.imp().left_out.borrow().last().copied();
+        let somebody = || read(&model::made_up::files(15)).unwrap();
+        view.show_avatar(somebody());
+        until(&|| left_out() == Some(true));
+
+        view.imp().give_up("a test");
+        until(&|| left_out() == Some(false));
+        assert!(!view.is_visible() && view.imp().renderer.borrow().is_none());
+        // And it is not tried again.
+        view.show_avatar(somebody());
+        assert!(!view.is_visible());
     }
 }
