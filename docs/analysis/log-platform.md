@@ -342,9 +342,10 @@ instance of the same class was found and fixed alongside them.
   than the existing "Not allowed" line, because it means the plugin actually
   asked and was actually refused, not merely that nobody has granted it yet.
 - **`log.write` survives a terminal-less launch.** One `plugin.log` per
-  profile, appended to beside the existing `println!`. No rotation, no
-  levels -- deliberately not a logging subsystem, only the one gap that
-  mattered.
+  profile, appended to beside the existing `println!`. No levels --
+  deliberately not a logging subsystem, only the one gap that mattered. It had
+  no size cap either until 2026-12-23; past 1 MiB it is now moved to
+  `plugin.log.1`.
 - **A third instance of the same class, found while wiring the above and not
   by design.** `start_all` read the grants file exactly once, before any
   plugin thread existed, and never again -- so a capability turned on in
