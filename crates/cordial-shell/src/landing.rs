@@ -778,11 +778,13 @@ impl Page {
         let weak = self.downgrade();
         glib::spawn_future_local(async move {
             let asked = dir.clone();
-            let Ok(Some(rider)) = gio::spawn_blocking(move || sleigh::rider(&asked)).await else { return };
+            let rider = gio::spawn_blocking(move || sleigh::rider(&asked)).await;
             // Another profile may have been chosen while Roblox answered.
             let Some(page) = weak.upgrade().filter(|page| page.imp().rider_of.borrow().as_ref() == Some(&dir)) else {
                 return;
             };
+            // Asked again next time: somebody may sign in, or a VPN come up.
+            let Ok(Some(rider)) = rider else { return drop(page.imp().rider_of.take()) };
             if let Some(sleigh) = page.imp().sleigh.borrow_mut().as_mut() {
                 sleigh.rider = Some(rider);
             }
@@ -813,7 +815,8 @@ impl Page {
         let weak = self.downgrade();
         monitor.connect_changed(move |_, _, _, _| {
             if let Some(page) = weak.upgrade() {
-                page.show_history();
+                // All of it: the first game played may be the first sign-in too.
+                page.describe();
             }
         });
         self.imp().watched.replace(Some((path, monitor)));
