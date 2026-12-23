@@ -103,8 +103,14 @@ static SESSION: Session = Session::new();
 /// Long enough for the hitches of a game loading to be over.
 const SETTLE_NS: u64 = 10_000_000_000;
 
+/// A hidden window presents nothing, and the first frame after it is a gap as
+/// long as it was hidden. Input does not tell that from a freeze: Alt+Tab
+/// leaves Alt held until the window has the keyboard again.
+const HIDDEN_GAP_US: u32 = 5_000_000;
+
 struct Session {
-    /// Frames before this are not counted. Outside a game none is.
+    /// Frames before this are not counted. After a game they still are, until
+    /// the next one starts the count again.
     from_ns: AtomicU64,
     total_us: AtomicU64,
     /// How many frames took this many tenths of a millisecond. The last one also
@@ -129,7 +135,8 @@ impl Session {
     }
 
     fn note(&self, now_ns: u64, us: u32, active: impl FnOnce() -> bool) {
-        if now_ns < self.from_ns.load(Ordering::Relaxed) || (us >= IDLE_GAP_US && !active()) {
+        let away = us >= HIDDEN_GAP_US || (us >= IDLE_GAP_US && !active());
+        if away || now_ns < self.from_ns.load(Ordering::Relaxed) {
             return;
         }
         self.total_us.fetch_add(u64::from(us), Ordering::Relaxed);
@@ -158,7 +165,8 @@ pub fn count_session() {
 
 /// The average rate of the game being played and its 1% low, the rate that 99 of
 /// 100 frames kept up with. Frames the engine held back because nobody touched
-/// anything are in neither. `None` for a few seconds of play, and on GLES.
+/// anything, and gaps of five seconds or more, are in neither. `None` for a few
+/// seconds of play, and on GLES.
 pub fn session_fps() -> Option<(u32, u32)> {
     SESSION.fps()
 }
@@ -243,6 +251,7 @@ mod tests {
             s.note(100, 10_000, || true);
         }
         s.note(100, 1_000_000, || false);
+        s.note(100, 600_000_000, || true);
         assert_eq!(s.fps(), Some((100, 100)));
         // Eleven of a thousand, so the 1% low is theirs and the average hardly moves.
         for _ in 0..11 {

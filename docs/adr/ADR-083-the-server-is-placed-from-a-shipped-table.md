@@ -48,7 +48,8 @@ plays, and nothing said how well the last one ran.
 9. **FPS is counted over the whole session**, from ten seconds after the join so
    that loading is not in it. "1% lows" is the rate that 99 of 100 frames kept up
    with. The engine drops to one frame a second when nobody touches anything;
-   those frames are in neither number.
+   those frames are in neither number. Nor is a gap of five seconds or more,
+   which is a hidden window far more often than a freeze.
 
 10. **The icons are kept in the cache folder**, `game-icons/<profile>`, and asked
     for again after a week. They show what was played, so clearing the history or

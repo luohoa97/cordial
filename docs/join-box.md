@@ -29,7 +29,7 @@ Each card shows how long you have played the game, when you last did, and the pi
 | Place and ms | Where the server was, left out when Cordial cannot place it, and the time to a Roblox machine near it. That is not exactly the ping the game shows. |
 | Playing, on the picture | How many people are in the game now. |
 | Updated, on the picture | Roblox lists an update to the game since you last played. It can be a small one. |
-| FPS | The average over the whole session, without the loading and the time you touched nothing. "1% lows" means 99 of 100 frames were at least that fast. |
+| FPS | The average over the whole session, without the loading, the time you touched nothing and the time the window was hidden. "1% lows" means 99 of 100 frames were at least that fast. |
 
 Search results also show how long you have played a game.
 
