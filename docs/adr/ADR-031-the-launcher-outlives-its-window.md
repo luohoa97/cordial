@@ -84,14 +84,12 @@ makes it safe, and that is what this ADR adds.
 
 ## What this does not fix
 
-**A launcher that crashes still takes the client with it**, by the same pipe.
-The hold makes the ordinary path safe; it does not make the client independent.
-The defence in depth is for `cordial-run` to survive a broken stdout rather than
-panic on it — Rust's `println!` panics on `EPIPE` because std sets `SIGPIPE` to
-`SIG_IGN` at startup, so the write error surfaces rather than the signal. The
-better shape is for the client to narrate into a log file inside its profile and
-for the launcher to tail that, which would also give users a log to attach to a
-bug report. Neither is done here, and neither should be claimed.
+**A launcher that crashes used to take the client with it**, by the same pipe:
+Rust's `println!` panics on `EPIPE` because std sets `SIGPIPE` to `SIG_IGN` at
+startup, so the write error surfaces rather than the signal. Since 2026-12-22 the
+client drops its output instead and plays on ([ADR-075](ADR-075-one-log-filter.md)).
+The hold still matters: once the launcher is gone, nothing records what the
+client prints, so there is no session file and no crash page for that game.
 
 **Deep links still do not reach a client that is already running.** The launcher
 is single-instance, so the *link* reaches the running launcher correctly.

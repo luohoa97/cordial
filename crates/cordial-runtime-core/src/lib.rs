@@ -161,21 +161,27 @@ impl Shared {
         }
     }
 
-    fn game_joined(&self, joined: msg::GameJoined, session: msg::SessionState) {
-        let session_changed = {
+    fn game_joined(&self, joined: msg::GameJoined) {
+        {
             let mut st = self.state();
             st.game_joined = Some(joined.clone());
             // A new join supersedes a previous `left`: the snapshot says where
             // the game is now, not the order things happened in.
             st.game_left = None;
-            let changed = st.session_state.as_ref() != Some(&session);
-            st.session_state = Some(session.clone());
-            changed
-        };
-        self.publish(names::GAME_JOINED, to_value(&joined));
-        if session_changed {
-            self.publish(names::SESSION_STATE, to_value(&session));
         }
+        self.publish(names::GAME_JOINED, to_value(&joined));
+    }
+
+    /// Published only when it changes: a runtime learns it again at every join.
+    fn session_state(&self, session: msg::SessionState) {
+        {
+            let mut st = self.state();
+            if st.session_state.as_ref() == Some(&session) {
+                return;
+            }
+            st.session_state = Some(session.clone());
+        }
+        self.publish(names::SESSION_STATE, to_value(&session));
     }
 
     fn game_left(&self, left: msg::GameLeft) {
@@ -276,8 +282,12 @@ impl Server {
         self.shared.state().clone()
     }
 
-    pub fn publish_game_joined(&self, joined: msg::GameJoined, session: msg::SessionState) {
-        self.shared.game_joined(joined, session);
+    pub fn publish_game_joined(&self, joined: msg::GameJoined) {
+        self.shared.game_joined(joined);
+    }
+
+    pub fn publish_session_state(&self, session: msg::SessionState) {
+        self.shared.session_state(session);
     }
 
     pub fn publish_game_left(&self, left: msg::GameLeft) {

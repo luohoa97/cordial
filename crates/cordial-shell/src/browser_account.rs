@@ -5,7 +5,6 @@ mod ticket;
 mod transport;
 
 use std::path::Path;
-use std::sync::OnceLock;
 
 use cordial_shell::secrets::Store;
 pub(crate) use profile::ProfileMatch;
@@ -31,11 +30,10 @@ pub(crate) fn playability(profile_dir: &Path, universes: &[u64]) -> Option<Vec<P
     transport::playability(&profile::session(profile_dir, store())?, universes)
 }
 
-/// Where this launcher's profiles keep their sign-ins, decided once.
+/// Where this launcher's profiles keep their sign-ins. Asked every time: Settings
+/// can change the answer while this process runs.
 pub(crate) fn store() -> Store {
-    static STORE: OnceLock<Store> = OnceLock::new();
-    let files = cordial_shell::profile::root().join("*/cookies");
-    *STORE.get_or_init(|| cordial_shell::secrets::configured(&files))
+    cordial_shell::secrets::configured(&cordial_shell::profile::root().join("*/cookies"))
 }
 
 #[cfg(test)]

@@ -984,7 +984,10 @@ public:
             }
             return;
         }
-        cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "app bridge: %s %s", kind.c_str(), payload.c_str());
+        // Sized, not printed: which types carry a link, an account or typed text is
+        // not established, and "Record a detailed log" puts this line in a file
+        // people attach to issues.
+        cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "app bridge: %s <%zu bytes>", kind.c_str(), payload.size());
     }
 
     /// The one notification Cordial acts on rather than only prints.
@@ -1029,8 +1032,14 @@ public:
             }
             return;
         }
-        cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "datamodel notification: %s %s",
-                type ? type->c_str() : "(null)", payload.c_str());
+        // `APP_READY` names a screen. Any other payload is sized, for the reason
+        // `dispatchAppBridge` gives.
+        if (kind == "APP_READY") {
+            cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "datamodel notification: APP_READY %s", payload.c_str());
+        } else {
+            cordial_logf(CORDIAL_LOG_DEBUG, "roblox", "datamodel notification: %s <%zu bytes>",
+                    type ? kind.c_str() : "(null)", payload.size());
+        }
 
         if (kind == "APP_READY") {
             {

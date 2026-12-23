@@ -50,6 +50,10 @@ pub struct Summary {
 }
 
 /// Copy a child's stream to our own stdout, prefixed, keeping a tail.
+///
+/// A line the runtime logged itself goes as it came: it already says when and
+/// how loud it was, and the launcher's redaction looks for its target right
+/// after the stamp (ADR-075).
 fn capture(
     name: &'static str,
     stream: impl std::io::Read + Send + 'static,
@@ -57,14 +61,21 @@ fn capture(
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         for line in BufReader::new(stream).lines().map_while(Result::ok) {
-            println!("[{name}] {line}");
+            let line = if logged(&line) { line } else { format!("[{name}] {line}") };
+            println!("{line}");
             let mut t = tail.lock().unwrap_or_else(|e| e.into_inner());
             if t.len() == TAIL_LINES {
                 t.pop_front();
             }
-            t.push_back(format!("[{name}] {line}"));
+            t.push_back(line);
         }
     })
+}
+
+/// Whether Cordial's own logger wrote `line`. The macOS engine's lines start with
+/// a time as well, in UTC and with a comma after it.
+fn logged(line: &str) -> bool {
+    cordial_log::already_stamped(line) && line.as_bytes().get(cordial_log::stamp().len()) == Some(&b' ')
 }
 
 /// The session directory the runtime is given. Named like the launcher's, so
@@ -312,5 +323,16 @@ mod tests {
     #[test]
     fn the_session_dir_variable_matches_the_runtime_core() {
         assert_eq!(super::session_dir_env(), cordial_runtime_core::SESSION_DIR_ENV);
+    }
+
+    #[test]
+    fn only_the_runtimes_own_log_lines_go_unmarked() {
+        let log = format!("{}  INFO ctl: controller attached", cordial_log::stamp());
+        let engine = "2026-12-23T01:24:06.351Z,7.351218,de4c7800,6 [FLog::Error] Asset";
+        let tail = std::sync::Arc::default();
+        let input = format!("{log}\n{engine}\nrosemary: created a prefix\n");
+        super::capture("runtime:err", std::io::Cursor::new(input), std::sync::Arc::clone(&tail)).join().unwrap();
+        let got: Vec<String> = tail.lock().unwrap().iter().cloned().collect();
+        assert_eq!(got, [log, format!("[runtime:err] {engine}"), "[runtime:err] rosemary: created a prefix".into()]);
     }
 }
