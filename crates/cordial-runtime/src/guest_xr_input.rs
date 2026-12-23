@@ -252,7 +252,7 @@ fn flag_names(f: u64) -> String {
 
 fn event_name(ty: u32) -> String {
     match ty {
-        16 => "EVENT_DATA_EVENTS_LOST".into(),
+        49 => "EVENT_DATA_EVENTS_LOST".into(),
         17 => "INSTANCE_LOSS_PENDING".into(),
         18 => "SESSION_STATE_CHANGED".into(),
         40 => "REFERENCE_SPACE_CHANGE_PENDING".into(),
