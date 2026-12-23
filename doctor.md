@@ -26,6 +26,11 @@ safe to paste into an issue.
 
 </Tip>
 
+If you can make a problem happen again, turn on **Record a detailed log** on the
+same screen before you start Roblox, make it happen, then press **Save logs…**.
+The switch only affects games started after you turn it on, and it turns off when
+Cordial closes.
+
 ## What is checked
 
 | Check | What it reports |
