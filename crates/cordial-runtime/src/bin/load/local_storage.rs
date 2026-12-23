@@ -31,10 +31,10 @@ const IFACE_SERVICE: &str = "org.freedesktop.Secret.Service";
 const IFACE_ITEM: &str = "org.freedesktop.Secret.Item";
 /// A schema of its own, so that a search for a session in secrets.rs's
 /// `org.cordial.Session` can never turn up one of these.
-const SCHEMA: &str = "org.cordial.LocalStorageSecureValue";
+const SCHEMA: &str = secrets::LOCAL_STORAGE_SCHEMA;
 const CONTENT_TYPE: &str = "text/plain; charset=utf8";
 const CALL_TIMEOUT: Duration = Duration::from_secs(3);
-const FILE_NAME: &str = "local-storage-secrets.json";
+const FILE_NAME: &str = secrets::LOCAL_STORAGE_FILE;
 
 fn profile_dir() -> PathBuf {
     cordial_runtime::profile::active()

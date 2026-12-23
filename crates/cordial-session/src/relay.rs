@@ -29,17 +29,11 @@ pub struct Relay {
     runtime_id: String,
     stop: AtomicBool,
     link: Mutex<Option<Arc<Link>>>,
-    session_state: Mutex<msg::SessionState>,
 }
 
 impl Relay {
     pub fn new(runtime_id: String) -> Arc<Relay> {
-        Arc::new(Relay {
-            runtime_id,
-            stop: AtomicBool::new(false),
-            link: Mutex::new(None),
-            session_state: Mutex::new(msg::SessionState { signed_in: false, user_id: None }),
-        })
+        Arc::new(Relay { runtime_id, stop: AtomicBool::new(false), link: Mutex::new(None) })
     }
 
     /// The stop flag, for a signal handler to set: the launcher ending the
@@ -78,13 +72,12 @@ impl Relay {
             }
             names::SESSION_STATE => {
                 if let Ok(s) = ev.payload::<msg::SessionState>() {
-                    *self.session_state.lock().unwrap_or_else(|e| e.into_inner()) = s;
+                    server.publish_session_state(s);
                 }
             }
             names::GAME_JOINED => {
                 if let Ok(j) = ev.payload::<msg::GameJoined>() {
-                    let s = self.session_state.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                    server.publish_game_joined(j, s);
+                    server.publish_game_joined(j);
                 }
             }
             names::GAME_LEFT => {
