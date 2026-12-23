@@ -190,7 +190,8 @@ pub fn game_joined(state: &cordial_plugins::state::SessionState) {
     // only way this runtime ever learns somebody is signed in. There is no
     // source for "signed out", so it is never claimed.
     let session = msg::SessionState { signed_in: state.user_id.is_some(), user_id: state.user_id };
-    server.publish_game_joined(joined, session);
+    server.publish_game_joined(joined);
+    server.publish_session_state(session);
 }
 
 pub fn game_left() {
