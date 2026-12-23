@@ -178,7 +178,8 @@
           "adr/ADR-078-a-crash-describes-itself",
           "adr/ADR-079-games-are-told-about-a-touchscreen-by-a-setting",
           "adr/ADR-080-the-engine-asks-for-the-pointer-lock-and-the-compositor-grants-it",
-          "adr/ADR-081-the-launcher-is-play-and-join"
+          "adr/ADR-081-the-launcher-is-play-and-join",
+          "adr/ADR-082-the-launcher-searches-games"
         ]
       }
     ]
