@@ -82,7 +82,7 @@
       <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.36.3</url>
       <description>
         <p>
-          Roblox draws at full resolution on high-resolution Wayland displays, games stop showing phone controls when you have a touchscreen and also a keyboard and mouse, a VR startup crash with newer Quest builds is fixed, and the game window has its close button on Hyprland again.
+          Roblox draws at full resolution on high-resolution Wayland displays, games stop showing phone controls when you have a touchscreen and also a keyboard and mouse, VR starts and joins games again with newer Quest builds, a keyboard or mouse plugged in late works, and the game window has its close button on Hyprland again.
         </p>
       </description>
     </release>
