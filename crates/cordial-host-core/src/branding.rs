@@ -1,5 +1,5 @@
-//! Frostbite: on the first day of northern winter and on April Fools' Day the
-//! window calls itself **Frostbite** and shows Cordial's icon with its gradient
+//! Frostbite: from the first day of northern winter to Christmas Day, and on
+//! April Fools' Day, the window calls itself **Frostbite** and shows Cordial's icon with its gradient
 //! inverted per channel:
 //!
 //! ```text
@@ -13,7 +13,8 @@
 //! **Nothing polls.** The date is read once and cached for the life of the
 //! process, so a session running across midnight keeps its old name.
 //!
-//! `CORDIAL_BRAND=frostbite` forces it on at any time.
+//! `CORDIAL_BRAND=frostbite` forces it on at any time, from the environment or
+//! from Settings' environment variables, which the launcher reads for itself.
 
 use std::sync::OnceLock;
 
@@ -50,13 +51,13 @@ impl Brand {
 
 /// Whether a given month and day wears the other face.
 ///
-/// Pure, so the two days can be tested without waiting for them. December 21st
+/// Pure, so the days can be tested without waiting for them. December 21st
 /// is the northern hemisphere's winter solstice in most years -- it moves
 /// between the 20th and the 22nd, and pinning it to the 21st is deliberate:
 /// computing the true solstice needs an ephemeris, and being a day out on a
 /// joke costs nothing while a dependency for it would cost a build.
 pub fn frostbite_on(month: u32, day: u32) -> bool {
-    matches!((month, day), (12, 21) | (4, 1))
+    matches!((month, day), (12, 21..=25) | (4, 1))
 }
 
 /// The environment variable that forces a brand, for looking at it.
@@ -157,12 +158,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_two_days_wear_the_other_face_and_nothing_else_does() {
+    fn christmas_and_april_fools_wear_the_other_face_and_nothing_else_does() {
         assert!(frostbite_on(4, 1), "April Fools'");
-        assert!(frostbite_on(12, 21), "first day of northern winter");
+        assert!((21..=25).all(|d| frostbite_on(12, d)), "first day of northern winter to Christmas");
         // The neighbours matter more than the days themselves: an off-by-one
         // here is a client that renames itself on an ordinary Tuesday.
-        for (m, d) in [(3, 31), (4, 2), (12, 20), (12, 22), (1, 1), (6, 15)] {
+        for (m, d) in [(3, 31), (4, 2), (12, 20), (12, 26), (1, 1), (6, 15)] {
             assert!(!frostbite_on(m, d), "{m}-{d} must stay Cordial");
         }
     }

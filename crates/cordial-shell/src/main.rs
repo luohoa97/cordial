@@ -194,6 +194,13 @@ fn main() -> libadwaita::glib::ExitCode {
     if command_line.fullscreen {
         std::env::set_var("CORDIAL_FULLSCREEN", "1");
     }
+    // Here for the same reason, and before anything asks which brand it is. The
+    // variables in Settings reach the game only, and the joke is mostly here.
+    let config = shell_config::load(&shell_config::path());
+    let config = shell_config::with_overrides(&config, &command_line.settings).unwrap_or(config);
+    if let Some(brand) = launch_wrapper::brand(&config) {
+        std::env::set_var(cordial_shell::branding::BRAND_ENV, brand);
+    }
     let instance = command_line.is_instance();
     cli::install(command_line);
 
