@@ -71,10 +71,32 @@ default log a step that is not mentioned did not fail. `CORDIAL_LOG=debug`
 brings the narration back. A changed switch is INFO, because a reader needs to
 know the run was not a default one.
 
+The filter can change while a program runs (`cordial_log::set_filter`): the
+development socket's `logfilter`, which the MCP offers as `cordial_log_filter`,
+and the report screen's "Record a detailed log", which gives the next client
+`debug` with the libraries at INFO and lasts until the launcher closes. No
+trace is part of it, because traces record input. So a DEBUG line gives the
+size of anything the engine or a page hands over, not its content, unless the
+possible values are known: until 2026-12-22 the engine's notifications to the
+app and its screen-reader announcements were printed whole. `linker::*`, `param_reads`
+and `audio` traces decide at startup what to install, so only `CORDIAL_LOG`
+turns them on.
+
+One thing is out of reach of every filter: the HTTP client's (`ureq`) lines at
+trace. They hold whole requests, with the saved login, and whole addresses. A
+filter that asks for them gets its DEBUG lines, which leave both out. It is a
+second filter behind `CORDIAL_LOG`'s and not a directive in it, because a longer
+target there would win.
+
 The old names are removed, not aliased. A variable that is still set does
 nothing, and `cordial-run` says so once at startup, naming the filter that
 replaces it. The launcher does not repeat it: it hands its environment to the
 client, and both saying it printed each warning twice.
+
+A failed write to stderr is ignored, and a broken pipe swaps stderr for
+`/dev/null`. `tracing-subscriber` would report the failure with `eprintln!`,
+which panics on the same pipe: a client whose launcher had died aborted at its
+next log line. ADR-031's hold on the launcher covers only a closed window.
 
 C++ logs through the same subscriber: `native/cordial_log.h` declares
 `cordial_log(level, target, message)` and `cordial_log_enabled(level, target)`,
@@ -125,7 +147,9 @@ These still print directly, stamped by the launcher's pump, with no level:
   a stub can be reached from exactly there.
 - Output of commands that print and exit (`--help`, `--diagnostics`,
   `--doctor`, usage errors), and of the child of `cordial-session` or
-  `cordial-rosemary`, which is relayed as it came.
+  `cordial-rosemary`, which is relayed as it came. `cordial-session` marks a
+  relayed line `[runtime]` or `[runtime:err]` unless the runtime's own logger
+  wrote it.
 
 `CORDIAL_JNI_QUIET`, `CORDIAL_STUB_QUIET`, `CORDIAL_ANDROID_TRACE`,
 `CORDIAL_INSTR` and the guest's `CORDIAL_GUEST_*` switches are not folded in

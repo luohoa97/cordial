@@ -43,7 +43,17 @@ fn main() -> ExitCode {
 fn run() -> Result<Infallible, ExitCode> {
     early::enter_process()?;
     let mut opt = early::parse_args()?;
+    // What a reader of the log asks first. The library's directory is named for
+    // the Roblox build.
+    tracing::info!(
+        target: "cordial",
+        "Cordial {} client, Roblox from {}, log filter {}",
+        cordial_host_core::version::full(),
+        opt.lib_dir,
+        cordial_log::active_filter()
+    );
     let _held = host::Held::take(&opt)?;
+    host::export_device_profile();
     host::prepare(&mut opt)?;
     host::answer_asset_questions(&opt)?;
     let signed_in_at_start = host::start_services();

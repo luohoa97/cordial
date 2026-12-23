@@ -1,7 +1,7 @@
 //! `cordial-shell` — the core shell binary.
 //!
 //! [ADR-002](../../../docs/adr/ADR-002-core-shell-and-ui-handoff.md) draws the
-//! line: core owns a window, the chooser that paints at T1, and a settings
+//! line: core owns a window, the page that paints at T1, and a settings
 //! fallback; richer surfaces belong to the UI plugin that takes over at T3.
 //! This binary does not link the engine or the runtime. See `window.rs` for the
 //! seam where the engine's Wayland surface would be embedded.
@@ -17,8 +17,8 @@
 // [ADR-036](../../../docs/adr/ADR-036-unsafe-is-a-boundary-not-a-convention.md).
 #![allow(unsafe_code)]
 
+mod avatar_3d;
 mod browser_account;
-mod chooser;
 mod cli;
 mod crash;
 mod deep_link;
@@ -26,13 +26,16 @@ mod diagnostics;
 mod doctor_run;
 mod download_progress;
 mod flag_import;
+mod game_search;
 mod install;
 mod instructions;
+mod landing;
 mod launch;
 mod launch_wrapper;
 mod live;
 mod migration;
 mod multi_instance_warning;
+mod played;
 mod profile_switcher;
 mod quest_wizard;
 mod report;
@@ -42,6 +45,7 @@ mod runtime_update;
 mod runtime_versions;
 mod settings;
 mod shell_config;
+mod sleigh;
 mod updater;
 mod vr_settings;
 mod window;
@@ -193,6 +197,13 @@ fn main() -> libadwaita::glib::ExitCode {
     if command_line.fullscreen {
         std::env::set_var("CORDIAL_FULLSCREEN", "1");
     }
+    // Here for the same reason, and before anything asks which brand it is. The
+    // variables in Settings reach the game only, and the joke is mostly here.
+    let config = shell_config::load(&shell_config::path());
+    let config = shell_config::with_overrides(&config, &command_line.settings).unwrap_or(config);
+    if let Some(brand) = launch_wrapper::brand(&config) {
+        std::env::set_var(cordial_shell::branding::BRAND_ENV, brand);
+    }
     let instance = command_line.is_instance();
     cli::install(command_line);
 
@@ -202,6 +213,12 @@ fn main() -> libadwaita::glib::ExitCode {
     cordial_shell::session_log::install();
     // After the tee, so colour is decided on the teed stream (ADR-075).
     cordial_shell::logging::init(false);
+    tracing::info!(
+        target: "cordial",
+        "Cordial {} launcher, log filter {}",
+        cordial_shell::version::full(),
+        cordial_shell::logging::active_filter()
+    );
 
     // `HANDLES_OPEN` says this application takes URLs; without it a
     // `GApplication` refuses arguments. On its own it delivers them as `GFile`s,

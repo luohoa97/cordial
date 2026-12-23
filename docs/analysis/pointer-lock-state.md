@@ -10,7 +10,9 @@ and, for Hyprland, [ADR-060](../adr/ADR-060-hyprland-takes-the-camera-button-whe
 
 **One thread writes all of them, and no ordering is relied on anywhere.** The
 second thread that reads some of them is the control socket's, for the
-`pointerlock` report, and it only prints them. They are atomics because a Rust
+`pointerlock` report, and it only prints them. Since 2026-12-22 that includes
+the report's `focused` and `engine`, which the pump stores for it, because GTK
+is main-thread only. They are atomics because a Rust
 `static` has to be `Sync`, not because threads coordinate through them.
 
 ## Threads
@@ -115,9 +117,6 @@ all the writing. They are what would break if a second thread ever wrote.
 
 ## Found while reading, and not fixed
 
-- **`pointer_lock_report` calls GTK and the engine from the devctl thread**
-  (`host.0.focused()` and the JNI getter). GTK is main-thread only, and the
-  `SAFETY` comment on `HostWindowCell` says it is only touched there.
 - **On KWin an unlocked cursor report carries the movement before it.** KWin sends
   `wl_pointer.motion` first and `relative_motion` second, so the relative sample is
   handed to the next report. Moving the pointer by 1, 2, 3 ... 12 gave reports
@@ -125,12 +124,9 @@ all the writing. They are what would break if a second thread ever wrote.
   `log-platform.md` left open whether a real compositor does this. The total stays
   right and one report late. The engine's cursor uses `x`, so nothing visible is
   known to follow from it.
-- **A quick right click on Hyprland 0.56 is sometimes left held.** The real release
-  and the `leave` caused by the lock can arrive in one pump, and `DragHold` then
-  takes the release for one Hyprland invented. The camera stays held until the next
-  click. In `tools/hyprland-drag-e2e.py`, "a quick right click, five times" failed
-  in 2 of 13 runs before the state moved and 3 of 13 after. That GTK's dispatch and
-  `read_display` in the same pump supply the two halves is `INFERRED`. Hyprland 0.57
-  locks the canvas, sends no `leave`, and passed 6 of 6.
-- **`CORDIAL_FORCE_POINTER_LOCK` logs that Escape releases the lock.** It does not
-  any more.
+- **A quick right click on Hyprland 0.56 was sometimes left held.** Fixed on
+  2026-12-22. The real release and the `leave` caused by the lock arrived in one
+  batch and `DragHold` took the release for one Hyprland invented. A real release
+  is closed by a `wl_pointer.frame` before the `leave` and an invented one is not;
+  see the last update in
+  [ADR-060](../adr/ADR-060-hyprland-takes-the-camera-button-when-the-lock-activates.md).

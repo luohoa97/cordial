@@ -133,7 +133,7 @@ Diagram and data flow: [`docs/architecture.md`](docs/architecture.md).
 
 x86-64 or aarch64 Linux. Wayland is the primary backend and X11 is supported
 ([`docs/adr/ADR-024-x11-is-supported-again.md`](docs/adr/ADR-024-x11-is-supported-again.md)).
-aarch64 is new and untested on real ARM64 hardware — see
+aarch64 is newer: games have been played on a Raspberry Pi 5 with the `.deb`. See
 [`docs/multiarch.md`](docs/multiarch.md) for what has and has not been
 checked. The Arch package is x86-64 only; Arch Linux itself does not build for
 aarch64.
@@ -183,11 +183,11 @@ Ubuntu 24.04 and newer
 chmod +x Cordial-*.AppImage && ./Cordial-*.AppImage   # -x86_64 or -aarch64
 ```
 
-**Packages** on the releases page, each with a cosign signature:
+**Packages** on the releases page, covered by a signed `SHA256SUMS`:
 
 ```bash
 sudo apt install ./cordial_*_amd64.deb      # or _arm64.deb
-sudo dnf install ./cordial-*.x86_64.rpm     # or .aarch64.rpm; Fedora 44 only
+sudo dnf install ./cordial-*.x86_64.rpm     # or .aarch64.rpm; Fedora 44 and 45
 sudo pacman -U cordial-*-x86_64.pkg.tar.zst # x86-64 only -- see above
 ```
 
@@ -228,8 +228,8 @@ runtime cannot use yet are greyed out with the reason. Launcher-level settings
 mouse acceleration, plugins) apply to every runtime; why:
 [ADR-071](docs/adr/ADR-071-settings-apply-to-the-runtime-through-one-path.md).
 
-**Join from a link.** Paste a roblox.com game link, a private server link or a
-place ID into the launcher's join row
+**Join from the launcher.** Search for a game, or paste a roblox.com game link, a
+private server link or a place ID (**Join**, or just start typing)
 ([`docs/join-box.md`](docs/join-box.md)).
 
 **VR (experimental, x86-64).** Settings → VR → Play in VR runs the Meta Quest build of Roblox,

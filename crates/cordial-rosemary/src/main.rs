@@ -192,7 +192,10 @@ fn tee(
                 std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
             let seen = parser.lock().ok().and_then(|mut p| p.feed(line.trim_end(), now));
             match seen {
-                Some(Observed::Joined(joined, session)) => server.publish_game_joined(joined, session),
+                Some(Observed::Joined(joined, session)) => {
+                    server.publish_game_joined(joined);
+                    server.publish_session_state(session);
+                }
                 Some(Observed::Left(left)) => server.publish_game_left(left),
                 // The shared autostart plumbing starts Cordial, not Rosemary,
                 // so the user's settings and plugins apply at the next login.

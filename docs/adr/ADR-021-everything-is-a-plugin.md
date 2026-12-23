@@ -478,14 +478,10 @@ which is a failure this project has already paid for once. The prefix check
 therefore fails *closed* to the original path: anything the resolver is not
 certain about is forwarded untouched.
 
-**Not yet wired, and stated rather than implied:** the filesystem route's
-resolver, its write rule and its C ABI entry point (`cordial_overlay_resolve`)
-are implemented and tested, and `native/system_paths.cpp` does not call them
-yet. Its table holds `stat`, `lstat`, `access`, `opendir`, `realpath`,
-`readlink`, `fopen`, `statvfs` and `open`, and all of them must be routed
-together — the invariant above is that they consult one resolver or none of
-them do. Until that change lands, only the `AAssetManager` route is live, which
-is what covers the textures, sounds, models and fonts people ask to override.
+**Wired:** every entry in `cordial_system_symbols` consults
+`cordial_overlay_resolve`, so both routes are live. `realpath` is the one that
+does not answer with the overlay's location; see
+[ADR-010](ADR-010-plugin-asset-overlays.md) for that and the other limits.
 
 **Rejected: overlayfs.** The assets are zip entries inside `base.apk`, so there
 is nothing on a filesystem to overlay without extracting the whole archive

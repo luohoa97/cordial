@@ -351,7 +351,7 @@ class Session:
         """The seat's `wl_seat.capability` bitmask: 1 pointer, 2 keyboard, 4 touch.
 
         A harness that needs a real keyboard and pointer asks here before it
-        starts its client, because Cordial reads these once at `open()`.
+        starts its client, so that the whole run has both.
         """
         if self.backend.name != "sway":
             raise Unsupported(self.backend.name, IPC, "no seat introspection")

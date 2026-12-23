@@ -168,7 +168,7 @@ pub fn give_up_body() -> String {
     format!(
         "Roblox got stuck while starting {} times in a row, and Cordial stopped it each time. \
          This is a known problem on some starts (issue 92 on Cordial's GitHub) and Cordial \
-         does not yet know how to prevent it. Pressing Roblox again usually works. To stop \
+         does not yet know how to prevent it. Pressing Play again usually works. To stop \
          Cordial restarting a stuck start on its own, set CORDIAL_NO_FREEZE_RESTART=1.",
         MAX_RESTARTS + 1
     )

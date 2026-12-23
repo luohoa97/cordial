@@ -42,7 +42,8 @@
 #
 # Two branches live in that repository, not one:
 #
-#     master   every push to main, exactly as before -- the edge channel
+#     master   every push to main that is not only documentation -- the edge
+#              channel
 #     stable   only the commit that carries a v* release tag -- the release channel
 #
 # and a plain `flatpak install cordial io.github.luohoa97.Cordial`, with no
@@ -94,6 +95,16 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+    # Everything but documentation, as in test.yml, plus the notices the
+    # package installs. GitHub does not apply `paths` to a tag push, so a
+    # release always builds.
+    paths:
+      - '**'
+      - '!**/*.md'
+      - '!docs/**'
+      - 'crates/**'
+      - 'docs/analysis/undefined-symbols.tsv'
+      - 'THIRD-PARTY-NOTICES.md'
   pull_request:
     paths:
       - 'packaging/**'
@@ -504,8 +515,14 @@ jobs:
       #     flatpak install --user ./Cordial-<tag>.flatpak
       #
       # Built from the same `repo` the remote is published from, after the debug
-      # extension has been dropped, so it is byte-for-byte the thing a remote
-      # install would have fetched -- not a second build that might differ.
+      # extension has been dropped, so its files are the ones this run built and
+      # not a second build that might differ.
+      #
+      # **A release's bundle follows the remote's `stable`.** It used to be
+      # exported as `master` with no repository named, so `flatpak update` never
+      # touched it; naming the repository on a `master` bundle would have moved
+      # release users onto every commit to main. Builds off a tag stay as they
+      # were, so a tester keeps the build they were asked to try.
       - name: Build a single-file bundle
         run: |
           set -euo pipefail
@@ -522,9 +539,29 @@ jobs:
           # right here) -- this step runs on the same architecture it is
           # bundling for by construction, but naming it removes the "happens
           # to be" from that sentence.
-          flatpak build-bundle repo "$out" "$APP_ID" master \
-            --arch="$ARCH" \
+          branch=master
+          args=()
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "${{ steps.gpg.outputs.signing }}" = true ]; then
+            branch=stable
+            home="${{ steps.gpg.outputs.gpghome }}"
+            key="${{ secrets.FLATPAK_GPG_KEY_ID }}"
+            # Dated by the tagged commit. The remote's `stable` is a separate
+            # commit made in another run, and Flatpak refuses an update that is
+            # older than what is installed.
+            flatpak build-commit-from --no-update-summary \
+              --timestamp="$(git log -1 --format=%cI)" \
+              --gpg-homedir="$home" --gpg-sign="$key" \
+              --src-ref="app/$APP_ID/$ARCH/master" repo "app/$APP_ID/$ARCH/stable"
+            gpg --homedir "$home" --batch --export "$key" > "$RUNNER_TEMP/cordial.gpg"
+            args=(--repo-url="$PAGES_REPO_URL" --gpg-keys="$RUNNER_TEMP/cordial.gpg")
+          fi
+          flatpak build-bundle repo "$out" "$APP_ID" "$branch" \
+            --arch="$ARCH" "${args[@]}" \
             --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
+          # `merge` decides `stable` itself, from the live site.
+          if [ "$branch" = stable ]; then
+            ostree --repo=repo refs --delete "app/$APP_ID/$ARCH/stable"
+          fi
           ls -lh "$out"
           echo "BUNDLE=$out" >> "$GITHUB_ENV"
 

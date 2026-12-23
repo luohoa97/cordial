@@ -192,7 +192,6 @@ pub fn build_preferences_window(
     config: Rc<RefCell<ShellConfig>>,
     config_path: Rc<PathBuf>,
 ) -> adw::PreferencesDialog {
-    let runtime_at_open = crate::launch::effective_runtime(config.borrow().game_runtime.as_deref()).map(str::to_string);
     let window = adw::PreferencesDialog::builder()
         .title("Settings")
         .search_enabled(false)
@@ -227,6 +226,7 @@ pub fn build_preferences_window(
     add_appearance_groups(&general, config.clone(), config_path.clone());
     window.add(&general);
     let config_for_flags = config.clone();
+    let config_for_map = config.clone();
     let PluginsPage { page: plugins, installed, master } =
         build_plugins_page(&window, config.clone(), config_path.clone());
     add_get_plugins_groups(parent, &window, config.clone(), config_path.clone(), &installed, &plugins, &master);
@@ -234,8 +234,13 @@ pub fn build_preferences_window(
     window.add(&plugins);
     window.add(&build_fastflags_page(config_for_flags, &window));
     // Rows the chosen runtime cannot honour are greyed with a reason, never
-    // left to save a value that changes nothing (ADR-071).
-    apply_runtime_support(window.upcast_ref::<gtk::Widget>(), runtime_at_open.as_deref());
+    // left to save a value that changes nothing (ADR-071). On map and not
+    // here: an `AdwPreferencesDialog` has no children to walk until it is
+    // shown, so a walk now found none and greyed nothing.
+    window.connect_map(move |dialog| {
+        let config = config_for_map.borrow();
+        apply_runtime_support(dialog.upcast_ref(), crate::launch::effective_runtime(config.game_runtime.as_deref()));
+    });
 
     window
 }
@@ -281,6 +286,23 @@ mod tests {
             assert!(!row.get_sensitive() && row.subtitle().unwrap().starts_with(reason), "{}", s.key);
             apply_runtime_support(dialog.upcast_ref(), None);
             assert!(row.get_sensitive() && row.subtitle() == before, "{}", s.key);
+        }
+
+        // Already chosen when Settings opens: nothing here touches the runtime,
+        // so the dialog has to grey the rows itself. In this test because GTK
+        // may only be used from the thread that initialised it.
+        dialog.force_close();
+        let config = ShellConfig { game_runtime: Some("rosemary".into()), ..Default::default() };
+        let config = Rc::new(RefCell::new(config));
+        let dialog = build_preferences_window(&parent, config, Rc::new("/nonexistent/shell.json".into()));
+        dialog.present(Some(&parent));
+        let mut all = Vec::new();
+        rows(dialog.upcast_ref(), &mut all);
+        for s in SETTINGS {
+            let Some(reason) = s.rosemary_cannot else { continue };
+            let row = all.iter().find(|r| r.widget_name() == s.key).and_then(|r| r.downcast_ref::<adw::ActionRow>());
+            let row = row.unwrap_or_else(|| panic!("{} has no row to grey out", s.key));
+            assert!(!row.get_sensitive() && row.subtitle().unwrap().starts_with(reason), "{} at open", s.key);
         }
     }
 }

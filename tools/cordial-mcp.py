@@ -314,6 +314,18 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "cordial_log_filter",
+        "description": (
+            "Say or change what the running client logs, without restarting it. `filter` is "
+            "CORDIAL_LOG syntax and replaces the current one: `input::mouse=trace` adds that "
+            "trace to the default, a bare level such as `debug` replaces the default, and "
+            "`default` goes back to it. Leave it out to read the current filter. The lines go "
+            "to the client's stderr, or the launcher's session file. `linker::*`, "
+            "`param_reads` and `audio` traces are set up at start and need CORDIAL_LOG."
+        ),
+        "inputSchema": {"type": "object", "properties": {"filter": {"type": "string"}}},
+    },
+    {
         "name": "cordial_click",
         "description": (
             "Click at a coordinate inside the Roblox surface. Sends a move, a press and a "
@@ -481,6 +493,12 @@ def tool_info(c, args):
 
 def tool_loopers(c, args):
     return [{"type": "text", "text": c.send("loopers").replace(" | ", "\n")}]
+
+
+def tool_log_filter(c, args):
+    # One word, so that a space or a newline cannot turn into a second command.
+    wanted = "".join(str(args.get("filter", "")).split())
+    return [{"type": "text", "text": c.send(f"logfilter {wanted}".strip())}]
 
 
 def tool_textbox(c, args):
@@ -701,6 +719,7 @@ HANDLERS = {
     "cordial_info": tool_info,
     "cordial_textbox": tool_textbox,
     "cordial_loopers": tool_loopers,
+    "cordial_log_filter": tool_log_filter,
     "cordial_click": tool_click,
     "cordial_move": tool_move,
     "cordial_key": tool_key,

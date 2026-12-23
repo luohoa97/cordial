@@ -178,6 +178,19 @@ fn failed_saved_session_validation_requires_manual_choice() {
     server.join().unwrap();
 }
 
+#[test]
+fn only_a_signed_in_profile_has_a_user() {
+    let dir = tempfile::tempdir().unwrap();
+    let user = || profile::account(dir.path(), Store::File).map(|account| account.0.get());
+    assert_eq!(user(), None);
+    std::fs::write(dir.path().join("identity"), r#"{"schema":1,"userId":156}"#).unwrap();
+    assert_eq!(user(), Some(156));
+    for nobody in [r#"{"schema":1,"userId":-1}"#, r#"{"schema":9,"userId":156}"#, "{}", ""] {
+        std::fs::write(dir.path().join("identity"), nobody).unwrap();
+        assert_eq!(user(), None, "{nobody}");
+    }
+}
+
 fn save_profile(root: &Path, name: &str, id: u64) {
     let dir = root.join(name);
     std::fs::create_dir(&dir).unwrap();

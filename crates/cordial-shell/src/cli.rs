@@ -3,7 +3,7 @@
 //! [ADR-058](../../../docs/adr/ADR-058-partydeck-and-gamescope.md) is why this
 //! exists. A launcher that runs several copies of a game at once -- PartyDeck is
 //! the one this was written for -- can pass each copy an argument vector and a
-//! working directory and nothing else. It cannot press the Roblox button, and it
+//! working directory and nothing else. It cannot press the Play button, and it
 //! cannot forward the second copy to the first, which is what a `GApplication`
 //! with a fixed id does with every later invocation. So the shell takes
 //! its instructions from `argv` and, when they are an instruction to *play*,

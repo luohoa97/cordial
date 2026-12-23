@@ -13,6 +13,8 @@
 use std::path::Path;
 use std::process::Command;
 
+use cordial_shell::branding::BRAND_ENV;
+
 use crate::shell_config::ShellConfig;
 
 /// Names the launcher sets for correctness, and so cannot be overridden: where
@@ -20,7 +22,8 @@ use crate::shell_config::ShellConfig;
 /// and the `PATH` the wrapper was looked up on. `CORDIAL_*` is refused as a
 /// whole prefix because the shell owns the ones that matter (the profile lock,
 /// the secret store, the session directory, every Settings switch) and a
-/// shorter rule is one nobody has to look up.
+/// shorter rule is one nobody has to look up. The one exception is
+/// [`BRAND_ENV`], which changes a name and a picture and nothing that runs.
 const RESERVED: &[&str] =
     &["HOME", "PATH", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"];
 
@@ -143,7 +146,7 @@ pub fn parse_env(text: &str) -> Result<Vec<(String, String)>, String> {
         if !valid {
             return Err(format!("{key:?} is not a usable variable name (letters, digits and underscores)"));
         }
-        if key.starts_with("CORDIAL_") || RESERVED.contains(&key) {
+        if (key.starts_with("CORDIAL_") && key != BRAND_ENV) || RESERVED.contains(&key) {
             return Err(format!(
                 "{key} is set by Cordial and cannot be overridden here (refused: CORDIAL_*, {})",
                 RESERVED.join(", ")
@@ -157,6 +160,13 @@ pub fn parse_env(text: &str) -> Result<Vec<(String, String)>, String> {
         out.push((key.to_string(), value.to_string()));
     }
     Ok(out)
+}
+
+/// The brand Settings asks for. The launcher needs it as well as the game, and
+/// nothing else applies these variables to the launcher.
+pub fn brand(config: &ShellConfig) -> Option<String> {
+    let env = parse_env(&config.launch_env).ok()?;
+    env.into_iter().find(|(key, _)| key == BRAND_ENV).map(|(_, value)| value)
 }
 
 /// Whether `name` is something `execvp` would start: a path that is an
@@ -229,6 +239,9 @@ mod tests {
             let e = parse_env(refused).unwrap_err();
             assert!(e.contains(refused.split('=').next().unwrap()), "{e}");
         }
+        let asked = |env: &str| brand(&ShellConfig { launch_env: env.into(), ..ShellConfig::default() });
+        assert_eq!(asked("A=1 CORDIAL_BRAND=frostbite").as_deref(), Some("frostbite"));
+        assert_eq!(asked("A=1"), None);
         assert!(parse_env("novalue").is_err());
         assert!(parse_env("1A=x").is_err());
         assert!(parse_env("A-B=x").is_err());

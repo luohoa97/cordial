@@ -17,11 +17,12 @@ use super::drag_hold::CAMERA_BUTTONS;
 use super::lock_state::LOCK;
 use super::pointer::cordial_ui_in_front;
 use super::protocol::{
-    LockedPointerListener, LOCKED_POINTER_DESTROY, LOCKED_POINTER_INTERFACE, LOCKED_POINTER_SET_CURSOR_POSITION_HINT,
-    POINTER_CONSTRAINTS_LOCK_POINTER, POINTER_CONSTRAINT_LIFETIME_PERSISTENT, WL_MARSHAL_FLAG_DESTROY,
-    WL_SURFACE_COMMIT,
+    LockedPointerListener, RelativePointerListener, LOCKED_POINTER_DESTROY, LOCKED_POINTER_INTERFACE,
+    LOCKED_POINTER_SET_CURSOR_POSITION_HINT, POINTER_CONSTRAINTS_LOCK_POINTER, POINTER_CONSTRAINT_LIFETIME_PERSISTENT,
+    RELATIVE_POINTER_DESTROY, RELATIVE_POINTER_INTERFACE, RELATIVE_POINTER_MANAGER_GET_RELATIVE_POINTER,
+    WL_MARSHAL_FLAG_DESTROY, WL_SURFACE_COMMIT,
 };
-use super::relative::LOCKED_POINTER_LISTENER;
+use super::relative::{LOCKED_POINTER_LISTENER, RELATIVE_POINTER_LISTENER};
 use super::{current, WaylandWindow};
 
 /// Whether this tick's lock is the engine's to recentre. `toplevel_lock` is
@@ -159,8 +160,8 @@ fn force_pointer_lock() -> bool {
             tracing::info!(
                 target: "wayland",
                 "CORDIAL_FORCE_POINTER_LOCK=1 — the pointer will be \
-                 captured as soon as it is over the canvas, with no button held. Escape \
-                 releases it."
+                 captured as soon as it is over the canvas, with no button held. It is \
+                 released by moving focus away or ending the process."
             );
         }
         on
@@ -225,6 +226,7 @@ impl WaylandWindow {
     /// Take or release the pointer to match what the engine and the mouse are
     /// currently asking for. Called once per pump.
     pub(super) fn sync_pointer_lock(&self) {
+        self.bind_relative_pointer();
         self.sync_pointer_lock_inner(false);
     }
 
@@ -253,19 +255,23 @@ impl WaylandWindow {
         let engine_says = match cached {
             Some(says) => says,
             None => {
-                let says = super::input::engine_wants_pointer_lock() == Some(true);
+                let says = super::input::engine_wants_pointer_lock();
                 *self.engine_lock_poll.lock().unwrap_or_else(|e| e.into_inner()) =
                     Some((std::time::Instant::now(), says));
                 says
             }
         };
+        let engine_says = engine_says == Some(true);
         // A `true` left over from a right-button drag is not a request.
         if !engine_says {
             LOCK.engine_let_go();
         }
         let ignoring = LOCK.ignores_engine(|| self.now_ms());
         let engine_wants = engine_says && !ignoring;
-        if self.pointer_constraints.is_null() || no_pointer_lock() {
+        if self.pointer_constraints.is_null()
+            || self.relative_pointer.load(Ordering::Relaxed).is_null()
+            || no_pointer_lock()
+        {
             return;
         }
 
@@ -411,14 +417,70 @@ impl WaylandWindow {
         }) ^ LOCK.surface_switched()
     }
 
+    /// Listen to relative motion from GDK's `wl_pointer`, once GDK has one. Until
+    /// then nothing is captured: a lock with no relative motion is a camera that
+    /// does not turn.
+    ///
+    /// Tried on every pump and not from `open::seat_capabilities`, because GDK
+    /// hears of a new mouse through its own `wl_seat`, and nothing says which of
+    /// the two is told first.
+    pub(super) fn bind_relative_pointer(&self) {
+        if self.relative_pointer_manager.is_null()
+            || self.pointer.load(Ordering::Relaxed).is_null()
+            || !self.relative_pointer.load(Ordering::Relaxed).is_null()
+        {
+            return;
+        }
+        let Some(gdk_pointer) = self.host.0.wl_pointer() else { return };
+        // SAFETY: the manager is a live proxy and `gdk_pointer` is GDK's live,
+        // borrowed pointer on this same connection. The argument list matches
+        // `get_relative_pointer`'s "no" signature, and the listener has one slot
+        // per event `RELATIVE_POINTER_INTERFACE` declares.
+        unsafe {
+            let rp = (self.wl.marshal_flags)(
+                self.relative_pointer_manager,
+                RELATIVE_POINTER_MANAGER_GET_RELATIVE_POINTER,
+                &RELATIVE_POINTER_INTERFACE,
+                1,
+                0,
+                std::ptr::null_mut::<c_void>(),
+                gdk_pointer,
+            );
+            if rp.is_null() {
+                return;
+            }
+            (self.wl.add_listener)(
+                rp,
+                &RELATIVE_POINTER_LISTENER as *const RelativePointerListener as *const c_void,
+                std::ptr::null_mut(),
+            );
+            (self.wl.flush)(self.display);
+            self.relative_pointer.store(rp, Ordering::Relaxed);
+        }
+    }
+
+    /// GDK's pointer is going, and its relative motion with it.
+    pub(super) fn drop_relative_pointer(&self) {
+        let rp = self.relative_pointer.swap(std::ptr::null_mut(), Ordering::Relaxed);
+        if !rp.is_null() {
+            // SAFETY: the live proxy made above, sent `destroy` with the flag its
+            // `type="destructor"` declaration requires.
+            unsafe {
+                (self.wl.marshal_flags)(rp, RELATIVE_POINTER_DESTROY, std::ptr::null(), 1, WL_MARSHAL_FLAG_DESTROY)
+            };
+        }
+    }
+
     fn lock_pointer(&self) {
+        let Some(gdk_pointer) = self.host.0.wl_pointer() else { return };
         LOCK.set_requested(true);
         let mut slot = self.locked_pointer.lock().unwrap_or_else(|e| e.into_inner());
         if !slot.is_null() {
             return;
         }
         // GDK's pointer, not Cordial's own: a lock taken with Cordial's can be
-        // acknowledged while the real cursor, which GDK owns, stays free. The surface
+        // acknowledged while the real cursor, which GDK owns, stays free. Asked for
+        // each time, because GDK destroys it when the mouse goes. The surface
         // is `constrain_toplevel`'s choice, and a wrong one silently does nothing;
         // `CORDIAL_POINTER_LOCK_SURFACE=toplevel|canvas` overrules it. KWin also
         // activates a toplevel lock only inside the toplevel's input region, so `open`
@@ -426,7 +488,7 @@ impl WaylandWindow {
         let on_toplevel = Self::constrain_toplevel();
         let target = if on_toplevel { self.parent_surface } else { self.surface };
         // SAFETY: `pointer_constraints` and `parent_surface` are live proxies,
-        // and `capture_pointer` is GDK's live borrowed pointer on this
+        // and `gdk_pointer` is GDK's live borrowed pointer on this
         // connection. The argument list matches `lock_pointer`'s "noo?ou"
         // signature, with a null region meaning the whole surface.
         let lp = unsafe {
@@ -438,7 +500,7 @@ impl WaylandWindow {
                 0,
                 std::ptr::null_mut::<c_void>(),
                 target,
-                self.capture_pointer,
+                gdk_pointer,
                 std::ptr::null_mut::<c_void>(),
                 POINTER_CONSTRAINT_LIFETIME_PERSISTENT,
             )
@@ -526,14 +588,10 @@ impl WaylandWindow {
 /// caller can see the two disagree. `requested` is Cordial's decision and `confirmed`
 /// is the compositor's.
 pub(crate) fn pointer_lock_report() -> String {
-    let engine = match super::input::engine_wants_pointer_lock() {
-        Some(v) => {
-            if v {
-                "true"
-            } else {
-                "false"
-            }
-        }
+    // This runs on the control socket's thread, so both answers are the pump's.
+    let engine = match current().and_then(|w| (*w.engine_lock_poll.lock().unwrap_or_else(|e| e.into_inner()))?.1) {
+        Some(true) => "true",
+        Some(false) => "false",
         None => "unavailable",
     };
     format!(
@@ -542,7 +600,7 @@ pub(crate) fn pointer_lock_report() -> String {
          frame_watch={}",
         LOCK.requested(),
         LOCK.active(),
-        match current().and_then(|w| w.host.0.focused()) {
+        match current().and_then(|w| *w.focused_seen.lock().unwrap_or_else(|e| e.into_inner())) {
             Some(true) => "true",
             Some(false) => "false",
             None => "unknown",

@@ -39,6 +39,9 @@ def release(**kw):
             asset("cordial-1.2.0.deb"),
             asset("cordial-1.2.0.deb.cosign.bundle"),
             asset("cordial-1.2.0.rpm"),
+            asset("cordial-1.2.0.AppImage.zsync"),
+            asset("SHA256SUMS"),
+            asset("SHA256SUMS.cosign.bundle"),
         ],
     }
     base.update(kw)
@@ -81,6 +84,8 @@ class Payload(unittest.TestCase):
         self.assertIn("cordial-1.2.0.deb)", value)
         self.assertIn("cordial-1.2.0.rpm)", value)
         self.assertNotIn("cosign", value)
+        self.assertNotIn("SHA256SUMS", value)
+        self.assertNotIn("zsync", value)
         self.assertTrue(value.endswith("[TAR](https://github.com/luohoa97/cordial/tarball/v1.2.0)"))
         self.assertIn("/zipball/v1.2.0", value)
 

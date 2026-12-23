@@ -209,10 +209,21 @@ export async function build(source: Env) {
           // A pull request the bridge did not create has no marker in its body,
           // so the thread is found by name. One request, and it touches
           // nobody's pull request description -- see `findThreadByNumber`.
-          const threadId = relay.threadId ??
-            (relay.number
-              ? await context.discord.findThreadByNumber(context.threadChannelId, relay.number)
-              : null);
+          // A marker that fails the check is dropped, not looked up another way.
+          let threadId: string | null = null;
+          if (relay.threadId) {
+            const ours = await context.discord.isIssueThread(
+              relay.threadId,
+              context.threadChannelId,
+              relay.number,
+            );
+            if (ours) threadId = relay.threadId;
+          } else if (relay.number) {
+            threadId = await context.discord.findThreadByNumber(
+              context.threadChannelId,
+              relay.number,
+            );
+          }
           if (!threadId) return new Response("ok");
           // Unarchive before posting: a message cannot go into an archived
           // thread, so a reopen has to bring it back first.

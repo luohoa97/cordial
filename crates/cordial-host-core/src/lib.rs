@@ -25,6 +25,7 @@ mod build_remote;
 pub mod gamescope;
 pub mod network;
 pub mod nvidia;
+pub mod play_history;
 pub mod profile;
 pub mod secrets;
 pub mod stacking_gate;
@@ -32,6 +33,14 @@ pub mod startup_watch;
 pub mod title_bar;
 pub mod version;
 pub mod vulkan_probe;
+
+/// The status the client's teardown watchdog exits with. 124 is `timeout(1)`'s
+/// own "the command timed out", which is what this is, and no other exit path
+/// in `cordial-run` uses it.
+pub const TEARDOWN_TIMEOUT_EXIT: i32 = 124;
+/// What the watchdog's last line says. The launcher wants this and the status
+/// before it calls the exit harmless, since `timeout` itself also exits 124.
+pub const TEARDOWN_TIMEOUT_MARKER: &str = "shutdown sequence has not returned";
 
 /// Whether this build was made with `cordial-runtime/vr`.
 pub const VR_COMPILED_IN: bool = cfg!(feature = "vr");

@@ -142,6 +142,7 @@ impl WaylandWindow {
         if self.host.0.wl_surface().is_none() {
             return;
         }
+        *self.focused_seen.lock().unwrap_or_else(|e| e.into_inner()) = self.host.0.focused();
         self.sync_canvas_geometry();
         self.sync_ime_focus();
         self.sync_text_overlay();

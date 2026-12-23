@@ -602,6 +602,11 @@ pub fn running_summary() -> Option<Running> {
     s.targets.iter().find_map(|t| summarize(t, s.notices.back()))
 }
 
+/// Whether a client started or adopted by this launcher is running.
+pub fn any_running() -> bool {
+    !state().targets.is_empty()
+}
+
 /// The values the shell currently wants running clients to have.
 pub fn want(config: &ShellConfig) {
     ensure_worker();

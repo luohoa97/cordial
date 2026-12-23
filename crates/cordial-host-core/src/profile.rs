@@ -92,6 +92,13 @@ pub fn dir(name: &str) -> Result<PathBuf, String> {
     Ok(root().join(name))
 }
 
+/// Where the launcher keeps the 3D character of the account signed in on this
+/// profile. It is the account's, so it is per profile and goes with it.
+pub fn character_dir(profile_dir: &Path) -> PathBuf {
+    let profile = profile_dir.file_name().unwrap_or("unnamed".as_ref());
+    cordial_update::install::cache_root().join("character").join(profile)
+}
+
 /// Profiles that exist, for the settings surface to offer.
 pub fn list() -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(root()) else {
@@ -905,6 +912,16 @@ pub fn remove_with(
         crate::secrets::erase(store, &dir, kind)
             .map_err(|e| RemoveError::Erase(format!("could not erase the saved {}: {e}", kind.name())))?;
     }
+    // Outside the profile, and it shows what was played on it.
+    if let Err(e) = crate::play_history::clear(&dir) {
+        return Err(RemoveError::Delete(format!("could not delete the play history: {e}")));
+    }
+    match std::fs::remove_dir_all(character_dir(&dir)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(RemoveError::Delete(format!("could not delete the kept character: {e}")));
+        }
+        _ => {}
+    }
     let aside = dir.with_file_name(format!(".{name}.removing"));
     let _ = std::fs::remove_dir_all(&aside);
     std::fs::rename(&dir, &aside)
@@ -1037,6 +1054,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();
         std::env::set_var("CORDIAL_PROFILE_ROOT", &p);
+        // Beside it, since everything inside is a profile. Deleting one deletes
+        // from the cache too, and that must not be the user's own.
+        let cache = p.with_extension("cache");
+        let _ = std::fs::remove_dir_all(&cache);
+        std::env::set_var("XDG_CACHE_HOME", &cache);
         (p, guard)
     }
 
@@ -1061,10 +1083,16 @@ mod tests {
         std::fs::write(dir.join("identity"), "who").unwrap();
         std::fs::create_dir_all(dir.join("data/files")).unwrap();
         std::fs::write(dir.join("data/files/x"), "y").unwrap();
+        let characters = ["gone", "kept"].map(|name| character_dir(&root.join(name)));
+        for character in &characters {
+            std::fs::create_dir_all(character).unwrap();
+            std::fs::write(character.join("avatar"), "who").unwrap();
+        }
 
         assert_eq!(remove_with("gone", file_store).unwrap(), Removed::default());
 
         assert!(!dir.exists(), "the directory must be gone");
+        assert_eq!(characters.map(|c| c.exists()), [false, true], "and its character in the cache");
         assert_eq!(list(), vec!["kept".to_string()], "only the named profile goes");
         assert!(!root.join(".gone.removing").exists(), "no half-deleted directory is left behind");
     }

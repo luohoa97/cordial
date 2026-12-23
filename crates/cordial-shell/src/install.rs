@@ -142,6 +142,19 @@ pub fn installed_version() -> Option<String> {
     store::latest(&store::list()).map(|e| e.version.clone())
 }
 
+/// The entry a profile would launch, for the launcher to name. Nothing is
+/// verified here: [`resolve`] does that, and may still refuse.
+pub fn selected(profile_dir: Option<&Path>) -> Option<Entry> {
+    let entries = store::list();
+    let pinned = profile_dir.and_then(cordial_shell::profile::pinned_version);
+    let found = match pinned {
+        Some(v) => entries.iter().find(|e| e.version == v),
+        // An entry nobody has checked yet is checked by the launch itself.
+        None => store::latest(&entries).or(entries.first()),
+    };
+    found.cloned()
+}
+
 /// What a profile's choice comes to on this machine, as a build.
 ///
 /// `CORDIAL_APK` first, then the profile's pin, else Latest. Every entry a

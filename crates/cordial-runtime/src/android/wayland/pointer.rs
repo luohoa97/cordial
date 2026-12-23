@@ -4,7 +4,7 @@ use std::ffi::c_void;
 use std::sync::atomic::Ordering;
 
 use super::lock_state::LOCK;
-use super::protocol::{PointerListener, WL_POINTER_SET_CURSOR};
+use super::protocol::{PointerListener, WL_POINTER_SET_CURSOR, WL_SEAT_GET_POINTER};
 use super::{current, WaylandWindow};
 
 // ------------------------------------------------------------------ pointer
@@ -64,6 +64,51 @@ fn linux_button_to_android(button: u32) -> Option<i32> {
 }
 
 impl WaylandWindow {
+    /// Listen to the seat's pointer, unless there is one already.
+    ///
+    /// The cursor is hidden from `pointer_enter` and not here: there is no serial
+    /// to send yet, and it has to be repeated on every enter regardless. What
+    /// capturing the pointer needs is GDK's, and follows in
+    /// `bind_relative_pointer`.
+    pub(super) fn bind_pointer(&self) {
+        if !self.pointer.load(Ordering::Relaxed).is_null() {
+            return;
+        }
+        let interface = self.wl.pointer_interface;
+        let pointer = self.bind_seat_device(self.seat, WL_SEAT_GET_POINTER, interface, 1, &POINTER_LISTENER);
+        self.pointer.store(pointer, Ordering::Relaxed);
+        if self.watch_seat.is_null() {
+            return;
+        }
+        let watch = self.bind_seat_device(self.watch_seat, WL_SEAT_GET_POINTER, interface, 5, &WATCH_POINTER_LISTENER);
+        if !watch.is_null() {
+            self.watch_pointer.store(watch, Ordering::Relaxed);
+            LOCK.watch_frames();
+            tracing::info!(
+                target: "wayland",
+                "Hyprland takes the camera button away when the pointer lock \
+                 activates and never reports its release; a version-5 pointer is watching for \
+                 the frame that does, so right-drag can hold the lock"
+            );
+        }
+    }
+
+    /// The seat has no pointer any more: nothing is over the canvas, nothing is
+    /// captured and no button is down, whether or not the compositor said so.
+    pub(super) fn drop_pointer(&self) {
+        if self.pointer.load(Ordering::Relaxed).is_null() {
+            return;
+        }
+        LOCK.set_on_canvas(false);
+        super::input::MOUSE_MOTION.reset();
+        self.release_pointer();
+        // Before the buttons, whose release asks whether to take the lock again.
+        self.drop_relative_pointer();
+        self.release_held_buttons();
+        self.drop_seat_device(&self.pointer);
+        self.drop_seat_device(&self.watch_pointer);
+    }
+
     pub(super) fn now_ms(&self) -> i64 {
         self.clock.elapsed().as_millis() as i64
     }
@@ -366,7 +411,7 @@ unsafe extern "C" fn pointer_button(
         return;
     }
     // Hyprland's release for a button held under a lock it is just activating: set
-    // aside until the `leave` that follows says whose it was. See
+    // aside until the `leave` or frame that follows says whose it was. See
     // [`DragHold`](super::drag_hold::DragHold).
     if state == 0 {
         let pending = !w.locked_pointer.lock().unwrap_or_else(|e| e.into_inner()).is_null() && !LOCK.active();
@@ -469,8 +514,8 @@ unsafe extern "C" fn watch_frame(_: *mut c_void, _: *mut c_void) {
     if released != 0 {
         if super::input::trace_mouse() {
             tracing::trace!(target: "input::mouse",
-                "pointer lock: a frame with no event in it while a camera button is \
-                 held for the lock ({released}); that is the physical release, ending the drag"
+                "pointer lock: a frame says the camera button came up ({released}); \
+                 ending the drag"
             );
         }
         w.release_buttons(released);

@@ -10,7 +10,7 @@ use crate::args::Options;
 ///
 /// Declared in release order for the launches refused after taking them.
 pub(crate) struct Held {
-    _build: Option<std::fs::File>,
+    _build: Option<cordial_update::store::Held>,
     _profile: cordial_host_core::profile::Claim,
 }
 
@@ -36,6 +36,22 @@ impl Held {
             }
         };
         Ok(Held { _build, _profile })
+    }
+}
+
+/// Hand a flag layer's `CordialDeviceProfile` to `native/init_params.cpp`, which
+/// reads only the environment.
+///
+/// `set_var` is sound only while this is the only thread, so this runs before
+/// [`prepare`], which starts the first one. After [`Held::take`], because
+/// reading the layers may move a legacy `flags.json` within the claimed profile.
+pub(crate) fn export_device_profile() {
+    use cordial_runtime::flags;
+    let env = std::env::var_os(flags::DEVICE_PROFILE_ENV);
+    let resolved = flags::resolve(flags::collect());
+    if let Some((profile, source)) = flags::device_profile_to_export(env.as_deref(), &resolved) {
+        std::env::set_var(flags::DEVICE_PROFILE_ENV, profile.label());
+        tracing::info!(target: "flags", "device profile {} from {}", profile.label(), source.describe());
     }
 }
 
@@ -217,10 +233,10 @@ fn assets_root() -> std::path::PathBuf {
 }
 
 /// Say that this process is running the store entry `--lib-dir` names, for as
-/// long as the returned file is kept: garbage collection and removal ask for
+/// long as the returned lock is kept: garbage collection and removal ask for
 /// the same lock exclusively, so a build in use is never taken from under it.
 /// Nothing to hold for a `--lib-dir` outside the store.
-fn hold_build(lib_dir: &str) -> Result<Option<std::fs::File>, String> {
+fn hold_build(lib_dir: &str) -> Result<Option<cordial_update::store::Held>, String> {
     let _ = LIB_DIR.set(lib_dir.to_string());
     if cordial_runtime::profile::build() != cordial_runtime::profile::Build::Phone {
         return Ok(None);

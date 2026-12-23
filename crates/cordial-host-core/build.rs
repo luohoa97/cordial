@@ -83,12 +83,15 @@ fn main() {
     // A packager with no `.git` may supply this instead; the three native
     // package scripts do. Nothing may supply the *version* any more -- that is
     // the manifest's, and a CI gate checks the tag against it.
+    //
+    // Empty is an answer too: "this is a release", which is what
+    // `packaging/version.sh` says at a tag.
     if let Ok(supplied) = std::env::var("CORDIAL_GIT_SHA") {
         let supplied = supplied.trim();
         if !supplied.is_empty() {
             println!("cargo:rustc-env=CORDIAL_GIT_SHA={supplied}");
-            return;
         }
+        return;
     }
     // **A release shows no commit, and that is not a style choice -- it is what
     // this did before and I broke it.** The old scheme stamped `git describe

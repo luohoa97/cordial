@@ -18,6 +18,7 @@ use cordial_plugins::grants;
 use cordial_plugins::manifest::{self, Plugin};
 use cordial_plugins::plugin_data;
 use cordial_plugins::unpack;
+use cordial_shell::plugin_preferences::on_switched;
 
 use crate::shell_config::ShellConfig;
 
@@ -369,14 +370,13 @@ fn build_plugin_row(
     // from the instance in any case. The page used to say so in a paragraph at
     // the top of it; one line on the control it is about is where a user will
     // actually meet it.
-    enable_row.set_subtitle("Takes effect the next time you press Roblox.");
+    enable_row.set_subtitle("Takes effect the next time you press Play.");
     {
         let plugin = plugin.clone();
         let dir = profile_dir.cloned();
         let id = id.clone();
         let expander = expander.clone();
-        enable_row.connect_active_notify(move |row| {
-            let on = row.is_active();
+        on_switched(&enable_row, move |_, on| {
             if let Some(dir) = &dir {
                 if let Err(e) = enablement::set_enabled(dir, &id, on) {
                     // Reported rather than swallowed, and the row is put back
@@ -384,11 +384,11 @@ fn build_plugin_row(
                     // the user left it while the file says otherwise is a lie
                     // the user has no way to see.
                     tracing::warn!(target: "plugins", "could not record that {id} is {}: {e}", if on { "on" } else { "off" });
-                    row.set_active(!on);
-                    return;
+                    return false;
                 }
             }
             refresh_plugin_subtitle(&expander, &plugin, dir.as_ref(), on, tier);
+            true
         });
     }
     expander.add_row(&enable_row);
@@ -398,7 +398,7 @@ fn build_plugin_row(
     // to grant. Collected as they are built so a built-in's first-appearance
     // consent prompt, in `consent`, can flip them on accept rather than duplicating
     // the grant-and-refresh logic each one already carries in its own
-    // `connect_active_notify`.
+    // `on_switched` handler.
     let mut cap_rows: Vec<(Capability, adw::SwitchRow)> = Vec::new();
     if plugin.requested.is_empty() {
         expander.add_row(&adw::ActionRow::builder().title("Requests no capabilities").build());
@@ -423,12 +423,10 @@ fn build_plugin_row(
             let plugin = plugin.clone();
             let expander = expander.clone();
             let enable_row = enable_row.clone();
-            cap_row.connect_active_notify(move |row| {
-                let on = row.is_active();
+            on_switched(&cap_row, move |row, on| {
                 if let Err(e) = grants::set(&grants::path_in(&dir), &id, cap, on) {
                     tracing::warn!(target: "plugins", "could not record {id}'s {} grant: {e}", cap.name());
-                    row.set_active(!on);
-                    return;
+                    return false;
                 }
                 if on {
                     // A denial recorded before this grant existed is no
@@ -445,6 +443,7 @@ fn build_plugin_row(
                     row.set_subtitle(&capability_row_subtitle(cap, false));
                 }
                 refresh_plugin_subtitle(&expander, &plugin, Some(&dir), enable_row.is_active(), tier);
+                true
             });
         }
     } else {
@@ -715,8 +714,7 @@ pub(super) fn build_plugins_page(
     govern(&master, &user_group);
     {
         let dir = profile_dir.clone();
-        master.connect_active_notify(move |row| {
-            let on = row.is_active();
+        on_switched(&master, move |_, on| {
             if let Some(dir) = &dir {
                 if let Err(e) = enablement::set_plugins_allowed(dir, on) {
                     // Put back to what is on disk, the same posture the
@@ -724,9 +722,10 @@ pub(super) fn build_plugins_page(
                     // file disagrees with is a lie the user cannot see. The
                     // groups follow the switch, so they are put back with it.
                     tracing::warn!(target: "plugins", "could not record that plugins are {}: {e}", if on { "on" } else { "off" });
-                    row.set_active(!on);
+                    return false;
                 }
             }
+            true
         });
     }
     if profile_dir.is_none() {

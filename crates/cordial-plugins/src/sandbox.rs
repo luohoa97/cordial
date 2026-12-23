@@ -37,6 +37,7 @@
 //!
 //! [ADR-007]: ../../../docs/adr/ADR-007-host-resources-are-brokered.md
 
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -91,7 +92,11 @@ pub fn in_flatpak() -> bool {
 /// for it to run. Read-only, all of them: a plugin gets to execute the
 /// interpreter, not to modify it.
 fn interpreter() -> Option<(PathBuf, Vec<PathBuf>)> {
-    let found = which_deno()?;
+    which_deno().map(interpreter_at)
+}
+
+/// [`interpreter`] for a `deno` already found.
+fn interpreter_at(found: PathBuf) -> (PathBuf, Vec<PathBuf>) {
     let real = std::fs::canonicalize(&found).unwrap_or_else(|_| found.clone());
     let mut binds = vec![real.clone()];
 
@@ -114,7 +119,7 @@ fn interpreter() -> Option<(PathBuf, Vec<PathBuf>)> {
             binds.push(parent.to_path_buf());
         }
     }
-    Some((real, binds))
+    (real, binds)
 }
 
 /// Whether `deno` can be found at all.
@@ -165,22 +170,25 @@ pub fn managed_deno() -> Option<PathBuf> {
 /// Homebrew's and Deno's installer's `PATH` lines never reach a client started from a desktop
 /// icon.
 fn which_deno() -> Option<PathBuf> {
-    if let Some(on_path) = std::env::var_os("PATH")
-        .and_then(|path| std::env::split_paths(&path).map(|d| d.join("deno")).find(|c| c.is_file()))
-    {
-        return Some(on_path);
+    if let Some(found) = std::env::var_os("PATH").and_then(|path| deno_on_path(&path)) {
+        return Some(found);
     }
-    if let Some(found) = common_deno_locations().into_iter().find(|c| c.is_file()) {
+    if let Some(found) = common_deno_locations(std::env::var_os("HOME")).into_iter().find(|c| c.is_file()) {
         return Some(found);
     }
     managed_deno()
 }
 
+/// The first `deno` in a `PATH`-shaped list.
+fn deno_on_path(path: &OsStr) -> Option<PathBuf> {
+    std::env::split_paths(path).map(|d| d.join("deno")).find(|c| c.is_file())
+}
+
 /// Well-known places `deno` ends up when it is not on `PATH`, checked in
 /// `which_deno` for the GUI-launch case described there.
-fn common_deno_locations() -> Vec<PathBuf> {
+fn common_deno_locations(home: Option<OsString>) -> Vec<PathBuf> {
     let mut candidates = vec![PathBuf::from("/home/linuxbrew/.linuxbrew/bin/deno")];
-    if let Some(home) = std::env::var_os("HOME") {
+    if let Some(home) = home {
         let home = PathBuf::from(home);
         candidates.push(home.join(".linuxbrew/bin/deno"));
         candidates.push(home.join(".deno/bin/deno"));
@@ -371,20 +379,15 @@ mod tests {
         if !linuxbrew.is_file() {
             return; // Nothing to check on a host without Linuxbrew.
         }
-        let original = std::env::var_os("PATH");
-        std::env::set_var("PATH", "");
-
-        assert!(super::interpreter_present(), "the Linuxbrew fallback must be found with PATH empty");
-        let (_real, binds) = super::interpreter().expect("interpreter() must resolve it too");
+        // No test here edits `PATH` or `HOME`: the others spawn Deno from
+        // parallel threads and were failing with "deno is not on PATH".
+        let found = super::common_deno_locations(None).into_iter().find(|c| c.is_file());
+        assert_eq!(found.as_deref(), Some(linuxbrew), "the Linuxbrew fallback must not need PATH or HOME");
+        let (_real, binds) = super::interpreter_at(linuxbrew.to_path_buf());
         assert!(
             binds.iter().any(|b| b == std::path::Path::new("/home/linuxbrew/.linuxbrew")),
             "the Cellar-relative prefix must be bound, not just the binary: {binds:?}"
         );
-
-        match original {
-            Some(p) => std::env::set_var("PATH", p),
-            None => std::env::remove_var("PATH"),
-        }
     }
 
     /// The `$HOME`-relative candidates must actually be under the caller's
@@ -392,18 +395,10 @@ mod tests {
     /// on the machine it was written on.
     #[test]
     fn common_locations_include_the_home_relative_installs() {
-        let original_home = std::env::var_os("HOME");
-        std::env::set_var("HOME", "/tmp/cordial-sandbox-test-home");
-
-        let candidates = super::common_deno_locations();
+        let candidates = super::common_deno_locations(Some("/tmp/cordial-sandbox-test-home".into()));
         assert!(candidates.contains(&std::path::PathBuf::from("/home/linuxbrew/.linuxbrew/bin/deno")));
         assert!(candidates.contains(&std::path::PathBuf::from("/tmp/cordial-sandbox-test-home/.linuxbrew/bin/deno")));
         assert!(candidates.contains(&std::path::PathBuf::from("/tmp/cordial-sandbox-test-home/.deno/bin/deno")));
-
-        match original_home {
-            Some(h) => std::env::set_var("HOME", h),
-            None => std::env::remove_var("HOME"),
-        }
     }
 
     /// **The interpreter check must not be skipped when `bwrap` exists.**
@@ -415,25 +410,16 @@ mod tests {
     /// Settings showed nothing wrong either -- measured 2026-09-02 with `deno`
     /// off `PATH`. This pins the predicate the spawn path now checks first.
     #[test]
-    fn the_interpreter_is_looked_for_on_path_and_nowhere_else() {
+    fn a_deno_on_path_is_found() {
         let dir = std::env::temp_dir().join(format!("cordial-deno-probe-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 
-        // `which_deno` reads the process PATH, which is shared state, so this
-        // restores it rather than leaving the suite in a strange world.
-        let original = std::env::var_os("PATH");
-        std::env::set_var("PATH", &dir);
-        assert!(!super::interpreter_present(), "nothing named deno is in this directory");
+        assert_eq!(super::deno_on_path(dir.as_os_str()), None, "nothing named deno is in this directory");
 
         let fake = dir.join("deno");
         std::fs::write(&fake, b"#!/bin/sh\nexit 0\n").unwrap();
-        assert!(super::interpreter_present(), "a `deno` on PATH must be found");
-
-        match original {
-            Some(p) => std::env::set_var("PATH", p),
-            None => std::env::remove_var("PATH"),
-        }
+        assert_eq!(super::deno_on_path(dir.as_os_str()), Some(fake), "a `deno` on PATH must be found");
         let _ = std::fs::remove_dir_all(&dir);
     }
     use super::*;

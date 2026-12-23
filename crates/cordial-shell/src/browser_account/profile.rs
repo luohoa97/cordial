@@ -80,8 +80,7 @@ pub(super) fn matching_profile_with(
             kind: Kind::Identity,
             max_bytes: MAX_IDENTITY_BYTES,
         })?;
-        let identity: SavedIdentity = serde_json::from_slice(&identity_before).ok()?;
-        if identity.schema != 1 || identity.user_id != query.account {
+        if account_in(&identity_before) != Some(query.account) {
             return None;
         }
         let cookies_before = secrets::snapshot(SnapshotRequest {
@@ -118,6 +117,24 @@ pub(super) fn matching_profile_with(
     });
     let first = matches.next()?;
     matches.next().is_none().then_some(first)
+}
+
+/// Whose identity a saved one is.
+fn account_in(identity: &[u8]) -> Option<AccountId> {
+    let identity: SavedIdentity = serde_json::from_slice(identity).ok()?;
+    (identity.schema == 1).then_some(identity.user_id)
+}
+
+/// The account this profile is signed in to, by what the client saved.
+pub(super) fn account(profile_dir: &Path, store: Store) -> Option<AccountId> {
+    let kind = Kind::Identity;
+    account_in(&secrets::snapshot(SnapshotRequest { store, profile_dir, kind, max_bytes: MAX_IDENTITY_BYTES })?)
+}
+
+/// The session this profile is signed in with, without changing it.
+pub(super) fn session(profile_dir: &Path, store: Store) -> Option<SessionCookie> {
+    let kind = Kind::Cookies;
+    session_from_store(&secrets::snapshot(SnapshotRequest { store, profile_dir, kind, max_bytes: MAX_COOKIE_BYTES })?)
 }
 
 #[cfg(test)]

@@ -447,7 +447,7 @@ impl Performance {
 ///
 /// An unparseable value is reported and treated as [`Performance::Balanced`]
 /// rather than silently ignored, matching `graphics::resolve` and
-/// [`device_profile`]: a switch that looks set and does nothing is the failure
+/// [`device_profile_to_export`]: a switch that looks set and does nothing is the failure
 /// this project keeps writing rules against.
 pub fn performance() -> Performance {
     let Ok(text) = std::env::var(PERFORMANCE_ENV) else {
@@ -636,15 +636,12 @@ pub fn collect() -> Vec<Layer> {
 /// `client_settings.rs::is_roblox_flag` filters it out before anything reaches
 /// Roblox's settings document.
 ///
-/// **The gap this does not close.** Nothing turns a resolved
-/// `CordialDeviceProfile` into something `native/init_params.cpp` can see. Only
-/// the environment variable [`DEVICE_PROFILE_ENV`] reaches the engine, read by
-/// `native/init_params.cpp`. Wiring `flags.json` through belongs in
-/// `crates/cordial-runtime/src/bin/load/`.
+/// The engine is told through [`DEVICE_PROFILE_ENV`], which
+/// `native/init_params.cpp` reads, so `cordial-run` exports what the layers say
+/// before the engine exists ([`device_profile_to_export`]).
 pub const DEVICE_PROFILE_KEY: &str = "CordialDeviceProfile";
 
-/// The environment variable that actually reaches the engine today, read
-/// directly by `native/init_params.cpp`. Named to match [`DEVICE_PROFILE_KEY`]
+/// The environment variable that reaches the engine, read directly by `native/init_params.cpp`. Named to match [`DEVICE_PROFILE_KEY`]
 /// so the two are recognisably the same switch, not two different ones.
 pub const DEVICE_PROFILE_ENV: &str = "CORDIAL_DEVICE_PROFILE";
 
@@ -718,7 +715,7 @@ impl Default for DeviceProfile {
     ///
     /// This must stay in step with `device_identity()` in
     /// `native/init_params.cpp`, which is the one that actually reaches the
-    /// engine -- see [`DEVICE_PROFILE_KEY`] for why the flag layer does not.
+    /// engine; the flag layers reach it by setting its variable.
     /// Two defaults that disagree is the same drift `cordial_build_user_agent`
     /// exists to prevent, and it would be invisible: this side would report one
     /// identity in the log while the engine sent the other.
@@ -728,50 +725,35 @@ impl Default for DeviceProfile {
 }
 
 /// What the flag layers say about [`DEVICE_PROFILE_KEY`], if anything.
-///
-/// Split from [`device_profile`] so a test can supply a resolved map directly
-/// rather than writing through the filesystem, matching how this file's other
-/// tests exercise `resolve` on synthetic layers.
 fn device_profile_from_resolved(resolved: &BTreeMap<String, Resolved>) -> Option<DeviceProfile> {
     resolved.get(DEVICE_PROFILE_KEY).and_then(|r| DeviceProfile::parse(&r.value))
 }
 
-/// Resolve which device identity is in force.
+/// The identity `cordial-run` should export as [`DEVICE_PROFILE_ENV`], and the
+/// flag layer that asked for it.
 ///
-/// The environment variable wins, because it is the one thing that reliably
-/// reaches `native/init_params.cpp` today (see [`DEVICE_PROFILE_KEY`]'s
-/// doc for why the flag-layer path does not, yet) — checking it first rather
-/// than only in C++ means a caller in this crate gets the same answer the
-/// engine will. An unparseable value is reported and treated as the default
-/// rather than silently ignored, matching `graphics::resolve`'s reasoning: a
-/// switch that looks set but does nothing is the failure this exists to
-/// avoid.
-pub fn device_profile() -> DeviceProfile {
-    if let Ok(text) = std::env::var(DEVICE_PROFILE_ENV) {
-        let trimmed = text.trim();
-        if !trimmed.is_empty() {
-            match DeviceProfile::parse(trimmed) {
-                Some(p) => return p,
-                None => {
-                    // The wording and the fallback both match
-                    // `native/init_params.cpp`'s `device_identity` exactly.
-                    // They used to disagree -- this side fell back to
-                    // android-tablet while the C++ fell back to the PC
-                    // identity -- so a misspelt value produced a client whose
-                    // own log named one identity while the engine was sent
-                    // another. Both now name pc-windows-11 and both mean it.
-                    tracing::warn!(
-                        target: "flags",
-                        "{DEVICE_PROFILE_ENV}={text:?} is not a device profile; \
-                         using pc-windows-11. Known: roblox-app, android-tablet, \
-                         pc-windows-11, meta-quest"
-                    );
-                    return DeviceProfile::PcWindows11;
-                }
-            }
-        }
+/// Nothing when the variable is already set, even to nonsense: it always wins,
+/// and `native/init_params.cpp` reports a value it cannot read. Nothing either
+/// when no layer names a profile, so the variable stays unset.
+pub fn device_profile_to_export(
+    env: Option<&std::ffi::OsStr>,
+    resolved: &BTreeMap<String, Resolved>,
+) -> Option<(DeviceProfile, Source)> {
+    if env.is_some() {
+        return None;
     }
-    device_profile_from_resolved(&resolve(collect())).unwrap_or_default()
+    let asked = resolved.get(DEVICE_PROFILE_KEY)?;
+    let Some(profile) = device_profile_from_resolved(resolved) else {
+        tracing::warn!(
+            target: "flags",
+            "{DEVICE_PROFILE_KEY}={:?} from {} is not a device profile; ignored. \
+             Known: roblox-app, android-tablet, pc-windows-11, meta-quest",
+            asked.value,
+            asked.source.describe()
+        );
+        return None;
+    };
+    Some((profile, asked.source.clone()))
 }
 
 /// Report what was resolved, naming every conflict.
@@ -971,30 +953,19 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_environment_variable_is_the_one_that_actually_reaches_the_engine_today() {
-        // Mutex'd for the same reason `scratch` is: env vars are process-wide
-        // and cargo runs tests in parallel threads of the one process. Only
-        // the set-variable cases are exercised here — with it unset,
-        // `device_profile` falls through to `collect()`, which reads real
-        // profile directories; that fallthrough is already covered without
-        // touching the filesystem by `device_profile_from_resolved` above, so
-        // this test never needs to depend on what happens to be on disk.
-        let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
-
-        std::env::set_var(DEVICE_PROFILE_ENV, "pc-windows-11");
-        assert_eq!(device_profile(), DeviceProfile::PcWindows11);
-
-        std::env::set_var(DEVICE_PROFILE_ENV, "roblox-app");
-        assert_eq!(device_profile(), DeviceProfile::RobloxApp);
-
-        // An unparseable value falls back to the **default**, which is what
-        // the C++ does. It used to fall back to the tablet here while
-        // `device_identity` fell back to the PC identity, so `amiga-500`
-        // produced a client whose log and whose engine disagreed.
-        std::env::set_var(DEVICE_PROFILE_ENV, "amiga-500");
-        assert_eq!(device_profile(), DeviceProfile::PcWindows11);
-
-        std::env::remove_var(DEVICE_PROFILE_ENV);
+    fn a_flag_layer_is_exported_only_where_the_environment_says_nothing() {
+        let resolved = resolve(vec![layer(Source::Plugin("p".into()), &[(DEVICE_PROFILE_KEY, "android-tablet")])]);
+        assert_eq!(
+            device_profile_to_export(None, &resolved),
+            Some((DeviceProfile::AndroidTablet, Source::Plugin("p".into())))
+        );
+        // Set to anything, `--guest-arm64`'s `meta-quest` included, it wins.
+        for env in ["pc-windows-11", "meta-quest", "amiga-500", ""] {
+            assert_eq!(device_profile_to_export(Some(env.as_ref()), &resolved), None, "{env:?}");
+        }
+        assert_eq!(device_profile_to_export(None, &resolve(Vec::new())), None);
+        let invalid = resolve(vec![layer(Source::User, &[(DEVICE_PROFILE_KEY, "amiga-500")])]);
+        assert_eq!(device_profile_to_export(None, &invalid), None);
     }
 
     /// `XDG_CONFIG_HOME`, `CORDIAL_FLAGS` and `CORDIAL_PLUGIN_DIR` are

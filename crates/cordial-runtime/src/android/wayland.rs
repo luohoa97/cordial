@@ -74,7 +74,7 @@
 //! surrounding context. Two enabled objects on one seat would be a much harder
 //! bug.
 use std::ffi::{c_int, c_void};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicPtr, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use super::{canvas_size, clipboard, editor_font, input, scale_override, set_screen_px, trace, window};
@@ -167,38 +167,40 @@ pub struct WaylandWindow {
     /// that is not the canvas.
     parent_surface: *mut c_void,
     /// The seat itself, kept because a device can still be asked for after
-    /// `open` has returned -- see [`WaylandWindow::bind_touch`], which is what
-    /// makes a touchscreen plugged in mid-session work.
+    /// `open` has returned -- see [`WaylandWindow::bind_touch`] and its
+    /// siblings, which are what makes one plugged in mid-session work.
     seat: *mut c_void,
-    #[allow(dead_code)]
-    pointer: *mut c_void,
-    /// GDK's `wl_pointer`, borrowed for pointer constraints and relative
-    /// motion. GDK owns and destroys it; Cordial must never attach its core
-    /// pointer listener to this object or release it.
-    capture_pointer: *mut c_void,
-    #[allow(dead_code)]
-    keyboard: *mut c_void,
+    /// The version 5 seat the frame-watching pointer comes from, or null off
+    /// Hyprland. See [`WaylandWindow::bind_pointer`].
+    watch_seat: *mut c_void,
+    /// Cordial's own `wl_pointer`, and `wl_keyboard` below. Null while the seat
+    /// has none, and atomics for the reason `touch` is one.
+    pointer: AtomicPtr<c_void>,
+    watch_pointer: AtomicPtr<c_void>,
+    keyboard: AtomicPtr<c_void>,
     /// The seat's `wl_touch`, or null on a seat with no touchscreen.
     ///
-    /// An atomic rather than a plain pointer like `pointer` and `keyboard`
-    /// beside it, because this is the one device that can appear *after*
-    /// `open` has finished: `open::seat_capabilities` binds it from a later
-    /// `capabilities` event, by which time `WaylandWindow` is behind a
+    /// An atomic rather than a plain pointer, because a device can appear
+    /// *after* `open` has finished: `open::seat_capabilities` binds it from a
+    /// later `capabilities` event, by which time `WaylandWindow` is behind a
     /// `OnceLock` and immutable. Read only to answer "have we got one already",
     /// so `Relaxed` is enough -- every write happens on the pump thread, which
     /// is also the only reader.
-    touch: std::sync::atomic::AtomicPtr<c_void>,
+    touch: AtomicPtr<c_void>,
     text_input: *mut c_void,
     /// `zwp_pointer_constraints_v1`, or null on a compositor that has none.
     /// Null is not an error: everything except pointer capture works without
     /// it, exactly as text entry works without `zwp_text_input_manager_v3`.
     pointer_constraints: *mut c_void,
-    /// The `zwp_relative_pointer_v1` for GDK's pointer, created once and kept
-    /// for the process's life. It delivers `relative_motion` whenever the
+    /// Kept so that a relative pointer can be made for a `wl_pointer` GDK gets
+    /// after `open`. Null without the protocol.
+    relative_pointer_manager: *mut c_void,
+    /// The `zwp_relative_pointer_v1` for GDK's pointer, or null while there is no
+    /// pointer to capture. It delivers `relative_motion` whenever the
     /// pointer has focus, lock or no lock; `dispatch_relative_motion` is what
     /// decides to act on it, so there is nothing to create and destroy per
     /// lock.
-    relative_pointer: *mut c_void,
+    relative_pointer: AtomicPtr<c_void>,
     /// The live `zwp_locked_pointer_v1`, or null when the pointer is free.
     /// Destroying this object *is* the release — there is no "unlock" request
     /// — so this being null and the pointer being free are the same statement.
@@ -270,7 +272,12 @@ pub struct WaylandWindow {
     polled_textbox_info: Mutex<Option<PolledTextBoxInfo>>,
     /// See [`WaylandWindow::resolve_textbox_geometry`].
     last_placement: Mutex<Option<LastPlacement>>,
-    engine_lock_poll: Mutex<Option<(std::time::Instant, bool)>>,
+    /// The engine's last answer and when it was asked. `None` inside is "does not
+    /// know". The control socket reads this, so it never calls into the engine.
+    engine_lock_poll: Mutex<Option<(std::time::Instant, Option<bool>)>>,
+    /// GTK's focus answer from the last pump, for the control socket's thread,
+    /// which must not call GTK itself.
+    focused_seen: Mutex<Option<bool>>,
 }
 
 // SAFETY: every raw pointer field is either a `libwayland-client` proxy (only
