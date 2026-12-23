@@ -170,7 +170,9 @@ fi
 # Handed to the client alone and never exported: a `distrobox enter` that
 # inherits a private `XDG_RUNTIME_DIR` cannot find its container.
 mapfile -t COMP_ENV < <(python3 "$ROOT/tools/headless_compositor.py" env --state "$STATE")
-trap 'python3 "$ROOT/tools/headless_compositor.py" stop --state "$STATE" >/dev/null 2>&1 || true' EXIT
+# The LOAD loops as well: a script's background jobs ignore Ctrl-C, and were left
+# running to disturb the next run.
+trap 'kill ${LOAD_PIDS:-} 2>/dev/null; python3 "$ROOT/tools/headless_compositor.py" stop --state "$STATE" >/dev/null 2>&1 || true' EXIT
 
 # GDK_BACKEND=wayland explicitly: the container exports x11, and a GTK window
 # that lands on the host's X server is a window nobody in the harness can see.
@@ -273,16 +275,14 @@ if [ -n "$NUDGING" ]; then
         python3 -c "
 import socket,sys
 s=socket.socket(socket.AF_UNIX); s.settimeout(2)
-try:
-    s.connect(sys.argv[1]); s.sendall(b'move %s %s\n' % (sys.argv[2].encode(), sys.argv[3].encode()))
-    s.recv(4096)
-except Exception:
-    pass
+s.connect(sys.argv[1]); s.sendall(b'move %s %s\n' % (sys.argv[2].encode(), sys.argv[3].encode()))
+sys.exit(not s.recv(4096).startswith(b'ok'))
 " "$SK" $((300 + i % 400)) $((300 + i % 200)) 2>/dev/null && sent=$((sent+1))
       fi
+      # Every time: this loop is killed, so it has no end to write it at.
+      echo "$sent" > "$OUT/nudge-sent-${TAG:-run}$RUN"
       i=$((i + 1)); sleep 0.05
-    done
-    echo "$sent" > "$OUT/nudge-sent-${TAG:-run}$RUN" ) &
+    done ) &
   NUDGER=$!
 fi
 

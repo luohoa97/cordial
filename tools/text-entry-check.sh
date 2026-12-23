@@ -159,7 +159,13 @@ awk "BEGIN{exit !($w > 0 && $h > 0)}" ||
 mcp "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"cordial_text\",\"arguments\":{\"text\":\"$TYPED\"}}}" >/dev/null
 sleep 5
 pidof cordial-run >/dev/null || fail "the client died while typing (step 4)"
-note "step 4 ok: client survived typing"
+# Read back from the editor itself. The count and not the text, which the client
+# withholds: a focused box is as often a password box.
+got=$(mcp '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"cordial_textbox","arguments":{}}}' \
+  | grep -oE 'chars=[0-9]+' | cut -d= -f2)
+[ "$got" = "${#TYPED}" ] ||
+  { reap; fail "typed ${#TYPED} characters and the box holds ${got:-no answer} (step 4)"; }
+note "step 4 ok: the box holds all $got characters"
 
 # 5. photograph the composited result. Not cordial_screenshot: it reads the
 #    engine's swapchain and cannot see a GTK editor.

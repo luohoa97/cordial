@@ -41,21 +41,13 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-# Kept in workspace-member order (root Cargo.toml), not alphabetical, so the
-# table reads in the same order as the ADR's boundary list: the two allowed
-# crates first, then the three that forbid unsafe outright.
-CRATES = [
-    "cordial-runtime",
-    "cordial-linker-sys",
-    "cordial-shell",
-    "cordial-host-core",
-    "cordial-window",
-    "cordial-plugins",
-    "cordial-update",
-]
+# Read and not listed: a list kept here missed cordial-guest and its 83 sites.
+with open(os.path.join(ROOT, "Cargo.toml"), "rb") as f:
+    CRATES = [os.path.basename(m) for m in tomllib.load(f)["workspace"]["members"]]
 
 # A code line that actually opens unsafe, as opposed to a doc comment that
 # merely says the word. `unsafe {` and `unsafe fn`/`impl`/`trait`/`extern`
@@ -153,7 +145,7 @@ def clippy_report(names: list[str], target_dir: str) -> int:
     print()
     print("Source: clippy::undocumented_unsafe_blocks, cargo clippy exit code",
           proc.returncode)
-    if proc.returncode not in (0, 101):
+    if proc.returncode != 0:
         print("clippy did not run cleanly; the count above may be incomplete.",
               file=sys.stderr)
         print(proc.stderr[-4000:], file=sys.stderr)
@@ -164,7 +156,7 @@ def clippy_report(names: list[str], target_dir: str) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--crate", action="append", dest="crates",
-                     help="limit to this crate (repeatable); default is all five")
+                     help="limit to this crate (repeatable); default is every workspace member")
     ap.add_argument("--clippy", action="store_true",
                      help="run cargo clippy for the exact undocumented-unsafe-blocks count "
                           "instead of the grep heuristic (slow, needs a full build)")

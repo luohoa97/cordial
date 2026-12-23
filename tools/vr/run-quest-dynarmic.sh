@@ -51,4 +51,9 @@ rc=${PIPESTATUS[0]}
 end=$(date +%s.%N)
 echo "exit=$rc elapsed=$(echo "$end - $start" | bc)s" | tee -a $S/runs/$name.log
 flog=$(ls -t $XDG_DATA_HOME/cordial/profiles/vrprobe/quest/data/files/appData/logs/*_last.log 2>/dev/null | head -1)
-[ -n "$flog" ] && cp "$flog" $S/runs/$name.flog
+# Only this run's: one that dies early leaves the previous run's as the newest.
+if [ -n "$flog" ] && [ "$(stat -c %Y "$flog")" -ge "${start%.*}" ]; then
+  cp "$flog" $S/runs/$name.flog
+else
+  echo "no engine log from this run" | tee -a $S/runs/$name.log
+fi

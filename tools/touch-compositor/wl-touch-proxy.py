@@ -104,6 +104,8 @@ def send_raw(sock, data, fds=()):
             [data],
             [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", fds))],
         )
+        for fd in fds:
+            os.close(fd)   # the receiver has its own; a pipe kept open here never ends there
         data = data[sent:]
     if data:
         sock.sendall(data)

@@ -140,7 +140,10 @@ def main():
         for m in re.finditer(r'GetClass<\s*(\w+)\s*>\s*\(\s*"([^"]+)"', body):
             cpp_to_java[m.group(1)] = m.group(2)
 
-    findings, checked = [], 0
+    findings, checked, undeclared = [], 0, 0
+    if not dex:
+        sys.exit(f'no methods read from {dexdir}/*.dex; nothing was checked')
+    read = set()                                  # (file, offset) of every hook the pattern below matched
     for path, body in text.items():
         # Each Register() body names one Java class then hooks onto it.
         for reg in re.finditer(r'static void Register\s*\([^)]*\)\s*\{(.*?)\n    \}', body, re.S):
@@ -152,6 +155,7 @@ def main():
             for hm in re.finditer(
                     r'->(Hook|HookInstanceFunction)\s*\(\s*env\s*,\s*"([^"]+)"\s*,\s*&(\w+)::(\w+)', blk):
                 kind, jname, cpp_cls, cpp_fn = hm.groups()
+                read.add((path, reg.start(1) + hm.start()))
                 key = (java, jname)
                 if jname == '<init>':
                     # Constructors are hooked with `Hook` throughout this
@@ -160,6 +164,7 @@ def main():
                     # and every one of them would report as a mismatch.
                     continue
                 if key not in dex:
+                    undeclared += 1
                     continue                      # not declared in this APK; nothing to check against
                 want_desc, want_static = dex[key]
                 checked += 1
@@ -193,7 +198,14 @@ def main():
                 elif '?' not in got_desc and got_desc != want_desc:
                     findings.append((java, jname, f'descriptor {got_desc} != dex {want_desc}'))
 
-    print(f'checked {checked} hooks that the dex declares\n')
+    print(f'checked {checked} hooks that the dex declares; {undeclared} more are not in this APK')
+    missed = [f'{path}:{body.count(chr(10), 0, m.start()) + 1}' for path, body in text.items()
+              for m in re.finditer(r'->(?:Hook|HookInstanceFunction)\s*\(', body)
+              if (path, m.start()) not in read]
+    if missed:
+        print(f'NOT CHECKED, {len(missed)} hooks written in a way this script does not read:')
+        print('  ' + '\n  '.join(missed))
+    print()
     if not findings:
         print('no mismatches')
         return

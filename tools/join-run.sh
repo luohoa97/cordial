@@ -44,6 +44,10 @@ if [ ! -x "$BIN/cordial-run" ]; then
     exit 1
 fi
 
+# What this run's engine log is newer than.
+STAMP=$(mktemp)
+trap 'rm -f "$STAMP"' EXIT
+
 echo "=== $TAG: $(date -u +%H:%M:%SZ) place=$PLACE profile=$PROFILE bin=$BIN run=${SECS}s"
 # Anything already in the environment is passed through untouched, which is how
 # a one-variable experiment is run against this:
@@ -58,6 +62,7 @@ echo "exit=$? out=$OUT ($(wc -l < "$OUT") lines)"
 
 F=$(ls -t "$LOGS"/*Player*.log 2>/dev/null | head -1)
 [ -z "$F" ] && { echo "no Player log under $LOGS"; exit 1; }
+[ "$F" -nt "$STAMP" ] || { echo "this run wrote no Player log; the newest is an earlier run's, $(basename "$F")"; exit 1; }
 echo "--- engine log: $(basename "$F")"
 
 acc=$(grep -m1 "Connection accepted from" "$F")

@@ -536,7 +536,7 @@ def run_enter_and_engine_text(case, dev, kbd, log_path):
 
     def last_synced():
         """The last text Cordial handed the engine, from the `text ->` trace line."""
-        got = re.findall(r'\[cordial\] text -> ("(?:[^"\\]|\\.)*") caret', log())
+        got = re.findall(r'text -> ("(?:[^"\\]|\\.)*") caret', log())
         return json.loads(got[-1]) if got else None
 
     print("\n-- 15. Enter in a multi-line editor (SYNTHETIC box): a newline in the text, no raw Return")
@@ -1253,8 +1253,16 @@ class XSession:
         self.xwayland = xwayland
         self.rt = os.path.join(OUT, "rt")
         os.makedirs(self.rt, mode=0o700, exist_ok=True)
-        if xwayland:
-            return self._init_xwayland(width, height)
+        self.p, self.pids = None, []
+        try:
+            (self._init_xwayland if xwayland else self._init_xvfb)(width, height)
+        except BaseException:
+            # The caller has no object to close yet, and the servers are detached.
+            if self.p:
+                self.close()
+            raise
+
+    def _init_xvfb(self, width, height):
         self.num = self._free_display()
         self.display = f":{self.num}"
         self.p = subprocess.Popen(
@@ -1265,7 +1273,6 @@ class XSession:
              f"XDG_CONFIG_HOME={OUT}/wm-config; mkdir -p $XDG_CONFIG_HOME; "
              'while IFS= read -r l; do eval "$l"; echo "__END__ $?"; done'],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-        self.pids = []
         xvfb = self.sh(f"nohup setsid Xvfb {self.display} -screen 0 {width}x{height}x24 +extension COMPOSITE "
                        f">{OUT}/xvfb.log 2>&1 & echo $!")
         self.pids.append(xvfb.strip())
@@ -1276,7 +1283,7 @@ class XSession:
         else:
             raise RuntimeError(f"Xvfb never came up on {self.display}; see {OUT}/xvfb.log")
         wm_cmd = {"openbox": "openbox", "xfwm4": "xfwm4 --compositor=off", "xfwm4c": "xfwm4 --compositor=on",
-                  "icewm": "icewm", "none": ""}[wm]
+                  "icewm": "icewm", "none": ""}[self.wm]
         if wm_cmd:
             self.pids.append(self.sh(f"nohup setsid {wm_cmd} >{OUT}/wm.log 2>&1 & echo $!").strip())
             time.sleep(2.0)
@@ -1311,7 +1318,6 @@ exec sh -c 'printf %s "$WAYLAND_DISPLAY" > {stamp("wl.display")}; printf %s "$DI
         self.p = subprocess.Popen(
             ["distrobox", "enter", BOX, "--", "bash", "-c", 'while IFS= read -r l; do eval "$l"; echo "__END__ $?"; done'],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-        self.pids = []
         pid = self.sh(f"nohup setsid unshare -Urm sh -c 'mount -t tmpfs none /tmp/.X11-unix && "
                       f"exec env -u WAYLAND_DISPLAY -u DISPLAY -u SWAYSOCK XDG_RUNTIME_DIR={self.rt} "
                       f"WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_HEADLESS_OUTPUTS=1 "
