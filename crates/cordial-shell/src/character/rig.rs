@@ -391,6 +391,44 @@ impl Rig {
         m
     }
 
+    /// The same in the sleigh, facing z with the legs forward, and where the hands
+    /// hold the reins, the character's right one first.
+    pub fn ride(&self, t: f64) -> (Vec<Mat>, [Vec3; 2]) {
+        let t = t.rem_euclid(LENGTH);
+        let (breath, shake) = (wave(t, 4.0, 0.0), wave(t, 3.0, 0.25));
+        // To the viewer, and once ahead.
+        let look = 34.0 + 18.0 * bump(t, 6.0, 7.0, 10.0, 11.0) - 26.0 * bump(t, 15.0, 16.0, 20.0, 21.0);
+        let mut m = [UNMOVED; ROLES];
+        let hip = self.joints[LEG][1].0;
+        let thick = -self.boxes[limb(LEG, 1, 0)].low[2];
+        let two = self.build.trunk == 2;
+        let lean = rx(3.0 + 1.2 * breath);
+        m[HIPS] = pin(if two { &UNMOVED } else { &lean }, [0.0, hip[1] - thick, 0.0], [0.0; 3]);
+        m[CHEST] = if two { pin(&lean, self.waist, at(&m[HIPS], self.waist)) } else { m[HIPS] };
+        m[HEAD] = pin(&mul(&ry(look), &rx(breath)), self.neck, at(&m[CHEST], self.neck));
+        let hands = std::array::from_fn(|side| {
+            let s = SIDES[side];
+            let (hip, knee, ankle) = self.joints[LEG][side];
+            let [a, b, c] = [0, 1, 2].map(|piece| limb(LEG, side, piece));
+            m[a] = pin(&mul(&ry(3.0 * s), &rx(-88.0)), hip, at(&m[HIPS], hip));
+            if let Some(knee) = knee {
+                let shin = rx(-12.0);
+                m[b] = pin(&shin, knee, at(&m[a], knee));
+                m[c] = pin(&shin, ankle, at(&m[b], ankle));
+            }
+            let shoulder = at(&m[CHEST], self.joints[ARM][side].0);
+            let target = [shoulder[0] * 0.75, 1.0 + 0.05 * shake, 1.4];
+            let joints = aim(self.joints[ARM][side], shoulder, target, [0.6 * s, -0.8, -0.3], 0.05);
+            // A stretched arm's front is its upper side.
+            self.reach(&mut m, side, joints, [0.0, 1.0, 0.0]);
+            let hand = limb(ARM, side, self.build.pieces - 1);
+            let Bounds { low, high } = self.boxes[hand];
+            let up = ((high[1] - low[1]) / 2.0).min(0.3);
+            at(&m[hand], [(low[0] + high[0]) / 2.0, low[1] + up, (low[2] + high[2]) / 2.0])
+        });
+        (self.follows.iter().map(|&role| mul(&m[role], &self.rest)).collect(), hands)
+    }
+
     fn trunk(&self, m: &mut Roles<Mat>, t: f64, go: f64, air: &Air) {
         // How far the glance to the side has come.
         let look = bump(t, 9.2, 10.1, 12.6, 13.6);
@@ -630,6 +668,8 @@ mod tests {
                 for t in [2.4, 5.0, 19.0] {
                     let moved = rig.pose(t, &entrance::state(t).air);
                     assert!(moved.iter().flatten().flatten().all(|v| v.is_finite()), "{count} {squeeze}");
+                    let (moved, hands) = rig.ride(t);
+                    assert!(moved.iter().flatten().flatten().chain(hands.iter().flatten()).all(|v| v.is_finite()));
                     posed += 1;
                 }
             }
@@ -642,6 +682,26 @@ mod tests {
         for count in [6, 15] {
             let rig = rig(&body(count)).unwrap();
             assert_eq!(rig.pose(0.0, &Air::default()), rig.pose(LENGTH, &Air::default()));
+            assert_eq!(rig.ride(0.0), rig.ride(LENGTH));
+        }
+    }
+
+    #[test]
+    fn in_the_sleigh_it_sits_with_its_hands_and_feet_forward() {
+        for count in [6, 15] {
+            let parts = body(count);
+            let rig = rig(&parts).unwrap();
+            for t in [0.0, 8.0, 18.0] {
+                let (moved, hands) = rig.ride(t);
+                let middle = |role: usize| rig.part[role].map(|n| at(&moved[n], parts[n].1.middle())).unwrap();
+                assert!(middle(HEAD)[1] > middle(CHEST)[1] && middle(CHEST)[1] > 0.5);
+                for (side, s) in SIDES.into_iter().enumerate() {
+                    let thigh = middle(limb(LEG, side, 0));
+                    assert!(thigh[2] > 0.3 && (-0.1..0.9).contains(&thigh[1]), "{count} {thigh:?}");
+                    let [x, y, z] = hands[side];
+                    assert!(x * s > 0.4 && (0.6..1.8).contains(&y) && z > 0.9, "{count} {:?}", hands[side]);
+                }
+            }
         }
     }
 }

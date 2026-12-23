@@ -620,6 +620,8 @@ struct Parts {
     art: adw::Bin,
     /// The logo again, solid and with the player's character on it.
     character: character::View,
+    /// The character in Frostbite's sleigh.
+    rider: character::View,
     paint: gtk::Picture,
     text: gtk::Box,
     played: Slideshow,
@@ -650,14 +652,14 @@ mod imp {
         pub(super) watched: RefCell<Option<(PathBuf, gio::FileMonitor)>>,
         /// The logo, and how many pixels across it was drawn.
         pub(super) logo: RefCell<Option<(i32, gdk::Texture)>>,
-        /// Only with Frostbite, and the logo's left edge with the bar closed.
+        /// Only with Frostbite, and where there is room for it.
         pub(super) sleigh: RefCell<Option<Sleigh>>,
-        pub(super) logo_closed: Cell<f32>,
+        pub(super) sleigh_at: Cell<Option<graphene::Rect>>,
         /// The row of each of `games`, in the same order.
         pub(super) shown: RefCell<Vec<gtk::Button>>,
         pub(super) power: std::cell::OnceCell<gio::PowerProfileMonitor>,
-        /// The profile whose player was asked for, for the sleigh or the 3D logo.
-        pub(super) player_of: RefCell<Option<PathBuf>>,
+        /// The profile whose player was asked for, and whether for one in 3D.
+        pub(super) player_of: RefCell<Option<(PathBuf, bool)>>,
         /// Who that turned out to be.
         pub(super) user: Cell<Option<u64>>,
         pub(super) config: std::cell::OnceCell<Rc<RefCell<ShellConfig>>>,
@@ -722,15 +724,25 @@ mod imp {
     impl WidgetImpl for Page {
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
             if let Some(at) = self.parts.get().and_then(|p| p.art.compute_bounds(&*self.obj())) {
-                let solid = self.parts.get().is_some_and(|p| p.character.shows_logo());
+                let solid = self.parts.get().is_some_and(|p| p.character.is_solid());
                 if let Some(logo) = (!solid).then(|| self.logo(f64::from(at.width()))).flatten() {
                     snapshot.append_texture(&logo, &at);
                 }
-                if let Some(sleigh) = &*self.sleigh.borrow() {
-                    sleigh.draw(snapshot, &at, self.logo_closed.get(), self.obj().width() as f32);
-                }
             }
-            self.parent_snapshot(snapshot);
+            let sleigh = self.sleigh.borrow();
+            let mut next = self.obj().first_child();
+            while let Some(child) = next {
+                self.obj().snapshot_child(&child, snapshot);
+                // On the solid logo and around its rider, but under the cards.
+                if let (Some(p), Some(sleigh), Some(at)) = (self.parts.get(), &*sleigh, self.sleigh_at.get()) {
+                    if child == p.character {
+                        sleigh.draw_back(snapshot, &at, p.rider.is_solid());
+                    } else if child == p.rider {
+                        sleigh.draw_front(snapshot, &at);
+                    }
+                }
+                next = child.next_sibling();
+            }
         }
 
         fn measure(&self, orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
@@ -771,7 +783,20 @@ mod imp {
             };
             put(p.art.upcast_ref(), at.art);
             let closed = if rtl { f64::from(width) - shut.art.2 - shut.art.0 } else { shut.art.0 };
-            self.logo_closed.set(closed as f32);
+            let (x, y, side, _) = at.art;
+            let x = if rtl { f64::from(width) - side - x } else { x };
+            let logo = graphene::Rect::new(x as f32, y as f32, side as f32, side as f32);
+            let sleigh = sleigh::on_logo(&logo, closed as f32, width as f32);
+            self.sleigh_at.set(sleigh);
+            p.rider.set_child_visible(sleigh.is_some());
+            if let Some(at) = sleigh {
+                let ([x, y, w, h], page) = character::place_rider(at.x().into(), at.y().into(), at.width().into());
+                p.rider.set_region(page);
+                // Not turned round right to left: the sleigh is not either.
+                let to = gsk::Transform::new().translate(&graphene::Point::new(x as f32, y as f32));
+                p.rider.measure(gtk::Orientation::Horizontal, -1);
+                p.rider.allocate(w as i32, h as i32, -1, Some(to));
+            }
             // One size whatever the bar does, so that opening it only moves it.
             let character = character::place([closed, shut.art.1, shut.art.2], width.into(), height.into());
             p.character.set_child_visible(character.is_some());
@@ -916,10 +941,18 @@ impl Page {
             .build();
 
         let played = Slideshow::new();
-        let character = character::View::new(crate::live::any_running);
+        let character = character::View::new(character::Scene::Logo(branding::current()), crate::live::any_running);
+        let rider = character::View::new(character::Scene::Sleigh, crate::live::any_running);
         // In this order, so Play is drawn over the field it slides into.
         art.set_parent(&page);
         character.set_parent(&page);
+        rider.set_parent(&page);
+        let weak = page.downgrade();
+        rider.connect_visible_notify(move |rider| {
+            if let Some(page) = weak.upgrade().filter(|_| rider.has_failed()) {
+                page.show_picture();
+            }
+        });
         paint.set_parent(&page);
         text.set_parent(&page);
         played.set_parent(&page);
@@ -964,8 +997,22 @@ impl Page {
         let motion = adw::TimedAnimation::new(&page, 0.0, 1.0, MOTION_MS, target);
         motion.set_easing(adw::Easing::EaseOutQuart);
         let _ = page.imp().motion.set(motion);
-        let parts =
-            Parts { art, character, paint, text, played, roblox, field, join, entry, go, go_label, result, rows };
+        let parts = Parts {
+            art,
+            character,
+            rider,
+            paint,
+            text,
+            played,
+            roblox,
+            field,
+            join,
+            entry,
+            go,
+            go_label,
+            result,
+            rows,
+        };
         let _ = page.imp().parts.set(parts);
 
         let click = gtk::GestureClick::new();
@@ -1043,59 +1090,94 @@ impl Page {
         }
     }
 
-    /// The player's own character on the logo: in Frostbite's sleigh, where Santa
-    /// rides until there is one, or in 3D on the everyday logo, which stays flat
-    /// where that is not wanted.
+    /// The player's own character on the logo: in Frostbite's sleigh, which is empty
+    /// until there is one, or on the everyday logo. Everything stays flat where 3D is
+    /// not wanted, and then nobody is on the everyday logo.
     fn show_player(&self) {
         let imp = self.imp();
         let in_sleigh = branding::current() == Brand::Frostbite;
         let saving = imp.power.get().is_some_and(|power| power.is_power_saver_enabled());
-        let wanted =
-            in_sleigh || (self.config().borrow().logo_3d && self.settings().is_gtk_enable_animations() && !saving);
-        let dir = wanted.then(|| profile::dir(&self.config().borrow().profile).ok()).flatten();
-        if imp.player_of.replace(dir.clone()) == dir {
+        let solid = self.config().borrow().logo_3d && self.settings().is_gtk_enable_animations() && !saving;
+        let character = &self.parts().character;
+        // Frostbite's needs nobody signed in: nobody sits on it.
+        if in_sleigh && !solid {
+            character.clear();
+        } else if in_sleigh && !character.get_visible() && character.can_draw() {
+            character.show_logo();
+        }
+        let dir = (in_sleigh || solid).then(|| profile::dir(&self.config().borrow().profile).ok()).flatten();
+        let asked = dir.map(|dir| (dir, solid));
+        if imp.player_of.replace(asked.clone()) == asked {
             return;
         }
-        self.parts().character.clear();
-        let Some(dir) = dir else { return };
+        if !in_sleigh {
+            character.clear();
+        }
+        self.parts().rider.clear();
+        if asked.is_none() {
+            return;
+        }
         imp.user.set(None);
         if !in_sleigh {
             // First, because asking for the character takes the login.
-            if !self.parts().character.can_draw() {
+            if !character.can_draw() {
                 return;
             }
-            return self.load_player(dir, avatar_3d::load, |page, avatar| page.parts().character.show_avatar(avatar));
+            return self.load_player(avatar_3d::load, |page, avatar| {
+                if let Some(avatar) = avatar {
+                    page.parts().character.show_avatar(avatar);
+                }
+            });
         }
         match Sleigh::new() {
             Ok(sleigh) => imp.sleigh.replace(Some(sleigh)),
             Err(e) => return tracing::debug!(target: "window", "could not draw the sleigh: {e}"),
         };
         self.queue_draw();
-        self.load_player(dir, sleigh::rider, |page, rider| {
+        // The logo's view has looked at the driver already, and asking for the
+        // character takes the login.
+        if !solid || character.has_failed() || self.parts().rider.has_failed() {
+            return self.show_picture();
+        }
+        self.load_player(avatar_3d::load, |page, avatar| {
+            let rider = &page.parts().rider;
+            match avatar.filter(|_| !rider.has_failed()) {
+                Some(avatar) => rider.show_avatar(avatar),
+                None => page.show_picture(),
+            }
+        });
+    }
+
+    /// Roblox's picture of the player in the sleigh, where 3D does not work.
+    fn show_picture(&self) {
+        self.load_player(sleigh::rider, |page, rider| {
             if let Some(sleigh) = page.imp().sleigh.borrow_mut().as_mut() {
-                sleigh.rider = Some(rider);
+                sleigh.rider = rider;
             }
             page.queue_draw();
         });
     }
 
-    /// `load` in a worker for whoever is signed in on this profile, then `show`.
+    /// `load` in a worker for whoever is signed in on the profile in `player_of`,
+    /// then `show` with what it found, if anything.
     fn load_player<T: Send + 'static>(
         &self,
-        dir: PathBuf,
         load: fn(&Path, u64) -> Option<T>,
-        show: impl FnOnce(&Page, T) + 'static,
+        show: impl FnOnce(&Page, Option<T>) + 'static,
     ) {
+        let Some(asked) = self.imp().player_of.borrow().clone() else { return };
         let weak = self.downgrade();
         glib::spawn_future_local(async move {
-            let asked = dir.clone();
+            let dir = asked.0.clone();
             let found =
-                gio::spawn_blocking(move || for_the_same(|| browser_account::user(&asked), |user| load(&asked, user)));
-            let Ok(Some((user, found))) = found.await else { return };
+                gio::spawn_blocking(move || for_the_same(|| browser_account::user(&dir), |user| load(&dir, user)));
+            let found = found.await.ok().flatten();
             // Another profile may have been chosen since, or the switch turned off.
-            if let Some(page) = weak.upgrade().filter(|page| page.imp().player_of.borrow().as_ref() == Some(&dir)) {
-                page.imp().user.set(Some(user));
-                show(&page, found);
+            if let Some(page) = weak.upgrade().filter(|page| page.imp().player_of.borrow().as_ref() == Some(&asked)) {
+                if let Some((user, _)) = found {
+                    page.imp().user.set(Some(user));
+                }
+                show(&page, found.map(|(_, found)| found));
             }
         });
     }
@@ -1224,6 +1306,7 @@ impl Page {
         p.result.set_can_focus(open);
         p.played.put_away(open);
         p.character.hold(open);
+        p.rider.hold(open);
         if open {
             self.add_css_class("open");
         } else {
@@ -1919,11 +2002,13 @@ mod tests {
     #[test]
     #[ignore = "requires a GTK display; run alone"]
     fn signing_out_takes_the_character_off_the_logo() {
+        // On a Frostbite day the solid logo stays, with nobody on it.
+        std::env::set_var(branding::BRAND_ENV, "cordial");
         adw::init().unwrap();
         let page = Page::new(&gtk::Label::new(None), Rc::default());
         let dir = profile::dir(&page.config().borrow().profile).unwrap();
         // As if somebody's were there. Nobody is signed in on this profile.
-        page.imp().player_of.replace(Some(dir));
+        page.imp().player_of.replace(Some((dir, true)));
         page.imp().user.set(Some(156));
         page.parts().character.set_visible(true);
         page.look_again();

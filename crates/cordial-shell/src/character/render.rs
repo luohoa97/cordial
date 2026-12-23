@@ -15,6 +15,7 @@ use crate::branding::Brand;
 use super::gl::{self, Gl};
 use super::math::{self, Mat};
 use super::model::{Avatar, Corner, Part, Picture};
+use super::riding;
 use super::rig::{self, Rig};
 use super::{entrance, logo, look};
 
@@ -30,6 +31,15 @@ const BACKDROP_VERTEX: &str = include_str!("shaders/backdrop_vertex.glsl");
 const BACKDROP: &str = include_str!("shaders/backdrop.glsl");
 /// For the shadow map, which only wants the depth.
 const NOTHING: &str = "void main() {}";
+
+/// What is drawn, and what differs with it.
+#[derive(Debug, Clone, Copy)]
+pub enum Scene {
+    /// The logo, and the character on it if there is one.
+    Logo(Brand),
+    /// Only the character, as the sleigh's camera sees it, and the reins.
+    Sleigh,
+}
 
 /// A part of the character.
 struct Mesh {
@@ -78,16 +88,21 @@ struct Frame {
     high: [[f32; 4]; rig::CAPSULES],
     /// None while the character is not there.
     parts: Vec<Mat>,
+    reins: Vec<Mat>,
 }
 
 pub struct Renderer {
     gl: Gl,
-    rig: Rig,
+    scene: Scene,
+    /// None where nobody sits on the logo.
+    rig: Option<Rig>,
     skin_program: Program,
     logo_program: Program,
     backdrop_program: Program,
     shadow_program: Program,
     meshes: Vec<Mesh>,
+    /// Its array, how many corners, and its colour.
+    rein: (u32, c_int, u32),
     logo: (u32, c_int),
     backdrop: u32,
     shadows: (u32, u32),
@@ -124,7 +139,7 @@ fn floats(m: &Mat) -> [f32; 16] {
 impl Renderer {
     /// Everything goes to the graphics card here and stays there until
     /// [`Renderer::delete`].
-    pub fn new(context: &gdk::GLContext, avatar: &Avatar, brand: Brand) -> Result<Renderer, String> {
+    pub fn new(context: &gdk::GLContext, avatar: Option<&Avatar>, scene: Scene) -> Result<Renderer, String> {
         driver(context)?;
         let gl = Gl::load().ok_or("no libepoxy")?;
         // Only the shapes differ between the two, not a function used here.
@@ -161,15 +176,23 @@ impl Renderer {
         let solid = logo::logo();
         let logo = (upload(&solid.corners, &solid.order), solid.order.len() as c_int);
         let backdrop = upload(&look::backdrop(), &[]);
-        let textures: Vec<u32> = avatar.pictures.iter().map(|p| picture(&gl, p)).collect::<Result<_, _>>()?;
+        let (parts, pictures) = avatar.map_or((&[][..], &[][..]), |avatar| (&avatar.parts, &avatar.pictures));
+        let mut textures: Vec<u32> = pictures.iter().map(|p| picture(&gl, p)).collect::<Result<_, _>>()?;
         let mesh = |(part, p): (usize, &Part)| {
             let texture = *textures.get(p.picture?)?;
             let (array, corners) = (upload(&p.corners, &[]), p.corners.len() as c_int);
-            Some(Mesh { part, array, corners, texture, own: avatar.rig.own(part) })
+            Some(Mesh { part, array, corners, texture, own: avatar?.rig.own(part) })
         };
-        let meshes = avatar.parts.iter().enumerate().filter_map(mesh).collect();
+        let meshes = parts.iter().enumerate().filter_map(mesh).collect();
+        let (corners, colour) = riding::rein();
+        let rein = (upload(&corners, &[]), corners.len() as c_int, picture(&gl, &colour)?);
+        textures.push(rein.2);
         let shadows = shadow_map(&gl);
-        let [light, eye] = [math::unit(look::LIGHT), look::eye()].map(|v| v.map(|c| c as f32));
+        let (eye, brand) = match scene {
+            Scene::Logo(brand) => (look::eye(), brand),
+            Scene::Sleigh => (riding::eye(), Brand::Frostbite),
+        };
+        let [light, eye] = [math::unit(look::LIGHT), eye].map(|v| v.map(|c| c as f32));
         let stops = logo::stops(brand).map(|colour| colour.map(|c| c as f32));
         // SAFETY: the context is current, the programs are its own, and there are
         // three colours of three.
@@ -183,15 +206,17 @@ impl Renderer {
             }
             gl.glUniform3fv(uniform(&gl, logo_program.id, "stops"), 3, stops.as_ptr().cast());
         }
-        let (rig, canvas) = (avatar.rig.clone(), Canvas::default());
+        let (rig, canvas) = (avatar.map(|avatar| avatar.rig.clone()), Canvas::default());
         let made = Renderer {
             gl,
+            scene,
             rig,
             skin_program,
             logo_program,
             backdrop_program,
             shadow_program,
             meshes,
+            rein,
             logo,
             backdrop,
             shadows,
@@ -211,7 +236,10 @@ impl Renderer {
     fn frame(&self, t: f64, bevel_px: f64) -> Frame {
         let now = entrance::state(t);
         let mut frame = Frame {
-            sun: look::sun(now.drop),
+            sun: match self.scene {
+                Scene::Logo(_) => look::sun(now.drop),
+                Scene::Sleigh => riding::sun(),
+            },
             extrusion: now.extrusion,
             shadow_strength: 0.0,
             shadow_blur: now.shadow_blur / (2.0 * look::REACH),
@@ -222,12 +250,20 @@ impl Renderer {
             low: [[1e3, 1e3, 1e3, 0.0]; rig::CAPSULES],
             high: [[1e3 + 1.0, 1e3, 1e3, 0.0]; rig::CAPSULES],
             parts: Vec::new(),
+            reins: Vec::new(),
         };
-        if now.body {
-            let seat = look::seat(now.drop);
+        let riding = matches!(self.scene, Scene::Sleigh);
+        if let Some(rig) = self.rig.as_ref().filter(|_| riding || now.body) {
+            let (seat, parts) = if riding {
+                let (parts, hands) = rig.ride(t.max(0.0));
+                frame.reins = riding::reins(hands).to_vec();
+                (riding::seat(), parts)
+            } else {
+                (look::seat(now.drop), rig.pose(t.max(0.0), &now.air))
+            };
             frame.shadow_strength = now.shadow_strength;
-            frame.parts = self.rig.pose(t.max(0.0), &now.air).iter().map(|m| math::mul(&seat, m)).collect();
-            for c in self.rig.capsules() {
+            frame.parts = parts.iter().map(|m| math::mul(&seat, m)).collect();
+            for c in rig.capsules() {
                 let [[x, y, z], [a, b, d]] = c.ends.map(|p| math::at(&frame.parts[c.part], p));
                 frame.low[c.slot] = [x, y, z, c.radius * look::SIZE].map(|v| v as f32);
                 frame.high[c.slot] = [a, b, d, 0.0].map(|v| v as f32);
@@ -244,7 +280,8 @@ impl Renderer {
     /// `size` the framebuffer's.
     pub fn draw(&mut self, t: f64, region: [f64; 4], size: (c_int, c_int)) -> Result<(), String> {
         let frame = self.frame(t, logo::ROUND * f64::from(size.0) / region[2]);
-        let view = look::view(region);
+        let logo = matches!(self.scene, Scene::Logo(_));
+        let view = if logo { look::view(region) } else { riding::view(region) };
         let gl = &self.gl;
         let mut into = 0;
         // SAFETY: asks for one number.
@@ -270,17 +307,19 @@ impl Renderer {
             gl.glClear(gl::COLOR_BUFFER_BIT | gl::DEPTH_BUFFER_BIT);
             self.draw_character(&self.skin_program, &view, &frame);
 
-            self.begin(&self.logo_program, &view, &frame);
-            // Never 0, or what faces the viewer would have no normal.
-            let mut flat = math::UNMOVED;
-            flat[2][2] = frame.extrusion.max(1e-3);
-            gl.glUniformMatrix4fv(self.logo_program.model, 1, 1, floats(&flat).as_ptr());
-            gl.glBindVertexArray(self.logo.0);
-            gl.glDrawElements(gl::TRIANGLES, self.logo.1, gl::UNSIGNED_SHORT, null());
+            if logo {
+                self.begin(&self.logo_program, &view, &frame);
+                // Never 0, or what faces the viewer would have no normal.
+                let mut flat = math::UNMOVED;
+                flat[2][2] = frame.extrusion.max(1e-3);
+                gl.glUniformMatrix4fv(self.logo_program.model, 1, 1, floats(&flat).as_ptr());
+                gl.glBindVertexArray(self.logo.0);
+                gl.glDrawElements(gl::TRIANGLES, self.logo.1, gl::UNSIGNED_SHORT, null());
 
-            self.begin(&self.backdrop_program, &view, &frame);
-            gl.glBindVertexArray(self.backdrop);
-            gl.glDrawArrays(gl::TRIANGLE_STRIP, 0, 4);
+                self.begin(&self.backdrop_program, &view, &frame);
+                gl.glBindVertexArray(self.backdrop);
+                gl.glDrawArrays(gl::TRIANGLE_STRIP, 0, 4);
+            }
             gl.glBindVertexArray(0);
 
             gl.glBindFramebuffer(gl::READ_FRAMEBUFFER, self.canvas.framebuffer);
@@ -290,6 +329,15 @@ impl Renderer {
             gl.glBindFramebuffer(gl::FRAMEBUFFER, into as u32);
         }
         self.checked()
+    }
+
+    /// Nothing in the framebuffer that is bound, after a frame that was only timed.
+    pub fn blank(&self) {
+        // SAFETY: takes four numbers and a flag.
+        unsafe {
+            self.gl.glClearColor(0.0, 0.0, 0.0, 0.0);
+            self.gl.glClear(gl::COLOR_BUFFER_BIT);
+        }
     }
 
     /// # Safety
@@ -328,6 +376,14 @@ impl Renderer {
                 gl.glBindTexture(gl::TEXTURE_2D, mesh.texture);
                 gl.glBindVertexArray(mesh.array);
                 gl.glDrawArrays(gl::TRIANGLES, 0, mesh.corners);
+            }
+            let (array, corners, colour) = self.rein;
+            gl.glUniform1i(program.own, -1);
+            gl.glBindTexture(gl::TEXTURE_2D, colour);
+            gl.glBindVertexArray(array);
+            for at in &frame.reins {
+                gl.glUniformMatrix4fv(program.model, 1, 1, floats(at).as_ptr());
+                gl.glDrawArrays(gl::TRIANGLES, 0, corners);
             }
         }
     }
@@ -571,7 +627,7 @@ mod tests {
             context.realize().unwrap();
             println!("{kind} {:?}: {}", context.version(), driver(&context).unwrap());
             let started = std::time::Instant::now();
-            let mut renderer = Renderer::new(&context, &avatar, Brand::Cordial).unwrap();
+            let mut renderer = Renderer::new(&context, Some(&avatar), Scene::Logo(Brand::Cordial)).unwrap();
             renderer.finish();
             println!("  loaded in {:?}", started.elapsed());
 
