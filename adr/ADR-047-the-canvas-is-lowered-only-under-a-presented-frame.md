@@ -149,8 +149,11 @@ maximised and toggled in and out of fullscreen eight times per launch:
 Two in thirty against none in forty is weak on its own (Fisher's exact,
 p = 0.18). Counting every launch of the day, signed in or out, GTK on Vulkan
 died in 3 of 43 and cairo in 0 of 41 (p = 0.13). What carries the change is
-the mechanism: every core from both sources was in GTK's frame, and cairo is
-the one renderer that leaves GTK nothing to call in the driver.
+the mechanism: every core from both sources was in GTK's frame, and on cairo
+GTK has no swapchain, so it never makes the acquire or present those cores
+stopped in. It is not out of the driver altogether: once a web window opens,
+GTK still creates a Vulkan instance and a device (seen 2026-12-23 on an
+RX 6800 XT with a tracing layer: 0 acquires, against 12 on Vulkan).
 
 Presents over the same toggling were the same in both arms (about 1,650), so
 drawing the header bar on the CPU did not cost the game frames. Starting the
@@ -165,3 +168,41 @@ cairo against 18% on Vulkan (one run each).
 
 INFERRED: that the fault is the driver's rather than GTK's, that other driver
 series crash the same way (only 620.70.06 was seen), and that NVK does not.
+
+## The launcher is on OpenGL (2026-12-23)
+
+The launcher is a process of its own, without the engine, so none of the above
+happens there. Its 3D logo (ADR-084) is an OpenGL picture, and GTK's Vulkan
+renderer has to bring each frame of it over.
+
+Measured with the real launcher at 1024x800, an RX 6800 XT, GTK 4.24.2 and a
+private KWin, twice each, per second:
+
+| | Vulkan | OpenGL |
+|---|---|---|
+| Processor, character moving | 44.5 and 37.6 ms | 23.6 and 20.3 ms |
+| Graphics card, character moving | 21.4 and 22.4 ms | 10.9 and 13.9 ms |
+| Processor, bar opening and closing | 47.1 and 44.8 ms | 43.3 and 41.7 ms |
+| Processor, flat logo | 0.4 and 0.3 ms | 0.3 and 0.3 ms |
+| Memory (PSS) | 131 to 136 MB | 150 to 154 MB |
+
+It costs about 100 ms more of the processor's time at the start and 19 MB. The text
+and the buttons are the same to 1 of 255.
+
+Only the 3D logo gains by it, so with its switch off in Settings the launcher keeps
+GTK's default. The switch counts for this from the next start. Nothing else is
+looked at: with Frostbite, animations off or power saving the logo is not in 3D
+either, and the launcher is on OpenGL all the same.
+
+With it on, `gtk_renderer::choose_for_launcher` sets `GSK_RENDERER=gl` (`ngl` before
+GTK 4.20), and `keep_from_game` takes it out of what the game inherits, or the failure
+this ADR is about would be back. A value the user set is left alone, in both. So are GTK before 4.16,
+which does not choose Vulkan by itself, and a machine with NVIDIA's own driver,
+where neither was measured.
+
+A browser opened from the launcher does inherit it, and so does a Cordial that this
+browser starts for a Play on the website. That one would have taken it for the user's
+and handed it to the game, so `CORDIAL_LAUNCHER_RENDERER` is set beside it and says
+whose it is.
+
+Not measured: Intel graphics.
