@@ -507,6 +507,15 @@ fn draw_art(cr: &cairo::Context, size: f64) -> Result<(), cairo::Error> {
     cr.paint()
 }
 
+/// The least time between two drawings of the logo while the window is resized.
+const REDRAW: Duration = Duration::from_millis(150);
+
+/// Whether a logo drawn at one size can stand in for one at the other. A window
+/// being maximised is a larger step, and would be blurred.
+fn is_near(drawn: i32, pixels: i32) -> bool {
+    drawn.abs_diff(pixels) * 20 <= pixels.unsigned_abs()
+}
+
 fn logo_texture(pixels: i32) -> Result<gdk::Texture, Box<dyn std::error::Error>> {
     let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, pixels, pixels)?;
     draw_art(&cairo::Context::new(&surface)?, f64::from(pixels))?;
@@ -650,6 +659,8 @@ mod imp {
         pub(super) watched: RefCell<Option<(PathBuf, gio::FileMonitor)>>,
         /// The logo, and how many pixels across it was drawn.
         pub(super) logo: RefCell<Option<(i32, gdk::Texture)>>,
+        /// It was drawn less than [`REDRAW`] ago.
+        pub(super) logo_waits: Cell<bool>,
         /// Only with Frostbite, and the logo's left edge with the bar closed.
         pub(super) sleigh: RefCell<Option<Sleigh>>,
         pub(super) logo_closed: Cell<f32>,
@@ -701,11 +712,17 @@ mod imp {
         ///
         /// A texture and not a `GtkDrawingArea`, whose cairo drawing GSK repeats
         /// on the CPU for every frame of the bar sliding.
-        fn logo(&self, size: f64) -> Option<gdk::Texture> {
+        ///
+        /// Drawing it takes 9 ms at 1080 pixels and 30 ms at twice that, too long for
+        /// every step of a window being resized. Those show the last one stretched by up to
+        /// 5% until [`REDRAW`] is over.
+        pub(super) fn logo(&self, size: f64) -> Option<gdk::Texture> {
             let scale = self.obj().native().and_then(|n| n.surface()).map_or(1.0, |s| s.scale());
             let pixels = (size * scale).ceil() as i32;
-            if let Some((_, texture)) = self.logo.borrow().as_ref().filter(|(drawn, _)| *drawn == pixels) {
-                return Some(texture.clone());
+            if let Some((drawn, texture)) = self.logo.borrow().as_ref() {
+                if *drawn == pixels || self.logo_waits.get() && is_near(*drawn, pixels) {
+                    return Some(texture.clone());
+                }
             }
             let texture = match super::logo_texture(pixels) {
                 Ok(texture) => texture,
@@ -715,6 +732,15 @@ mod imp {
                 }
             };
             *self.logo.borrow_mut() = Some((pixels, texture.clone()));
+            if !self.logo_waits.replace(true) {
+                let weak = self.obj().downgrade();
+                glib::timeout_add_local_once(REDRAW, move || {
+                    if let Some(page) = weak.upgrade() {
+                        page.imp().logo_waits.set(false);
+                        page.queue_draw();
+                    }
+                });
+            }
             Some(texture)
         }
     }
@@ -1896,6 +1922,29 @@ mod tests {
     fn the_roblox_line_is_short_and_dated_only_when_that_is_known() {
         assert_eq!(with_date("2.749.0.1427", Some("16 Dec 2026")), "Roblox 2.749  ·  updated 16 Dec 2026");
         assert_eq!(with_date("2.749.0.1427", None), "Roblox 2.749");
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run alone"]
+    fn resizing_does_not_draw_the_logo_at_every_step_and_ends_sharp() {
+        adw::init().unwrap();
+        let page = Page::new(&gtk::Label::new(None), Rc::default());
+        let drawn = || page.imp().logo.borrow().as_ref().map(|(pixels, _)| *pixels);
+        let logo = |size: f64| page.imp().logo(size).unwrap();
+        let first = logo(1000.0);
+        assert_eq!(logo(1003.0), first);
+        assert_eq!(logo(960.0), first);
+        assert_eq!(drawn(), Some(1000));
+        // Maximised.
+        logo(1500.0);
+        assert_eq!(drawn(), Some(1500));
+        let started = std::time::Instant::now();
+        while page.imp().logo_waits.get() {
+            assert!(started.elapsed() < Duration::from_secs(10));
+            glib::MainContext::default().iteration(false);
+        }
+        logo(1503.0);
+        assert_eq!(drawn(), Some(1503));
     }
 
     #[test]

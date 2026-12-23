@@ -20,6 +20,9 @@ use super::{entrance, logo, look};
 
 /// Samples a pixel. Every driver with OpenGL ES 3.0 has four.
 const SAMPLES: c_int = 4;
+/// The most texels along the slant of a texture seen from the side, where the
+/// driver can. Without it cloth blurs there.
+const SLANT: c_int = 8;
 
 // `Renderer::new` puts the `#version` line and `look::constants` in front.
 const VERTEX: &str = include_str!("shaders/vertex.glsl");
@@ -92,6 +95,10 @@ pub struct Renderer {
     backdrop: u32,
     shadows: (u32, u32),
     canvas: Canvas,
+    /// Whether the character's light is worked out for each sample and not once a
+    /// pixel. A limb's rounded edge is thinner than a pixel, and the light on it
+    /// was a dashed line.
+    per_sample: bool,
     arrays: Vec<u32>,
     buffers: Vec<u32>,
     textures: Vec<u32>,
@@ -161,7 +168,15 @@ impl Renderer {
         let solid = logo::logo();
         let logo = (upload(&solid.corners, &solid.order), solid.order.len() as c_int);
         let backdrop = upload(&look::backdrop(), &[]);
-        let textures: Vec<u32> = avatar.pictures.iter().map(|p| picture(&gl, p)).collect::<Result<_, _>>()?;
+        let mut slant = 0;
+        // SAFETY: both ask for one number. A driver that cannot do it leaves the 0
+        // and an error, taken here or `checked` would find it.
+        unsafe {
+            gl.glGetIntegerv(gl::MAX_TEXTURE_MAX_ANISOTROPY, &mut slant);
+            gl.glGetError();
+        }
+        let slant = slant.min(SLANT);
+        let textures: Vec<u32> = avatar.pictures.iter().map(|p| picture(&gl, p, slant)).collect::<Result<_, _>>()?;
         let mesh = |(part, p): (usize, &Part)| {
             let texture = *textures.get(p.picture?)?;
             let (array, corners) = (upload(&p.corners, &[]), p.corners.len() as c_int);
@@ -184,6 +199,8 @@ impl Renderer {
             gl.glUniform3fv(uniform(&gl, logo_program.id, "stops"), 3, stops.as_ptr().cast());
         }
         let (rig, canvas) = (avatar.rig.clone(), Canvas::default());
+        // libepoxy ends the process over `glMinSampleShading` in an older one.
+        let per_sample = context.version() >= if context.uses_es() { (3, 2) } else { (4, 0) };
         let made = Renderer {
             gl,
             rig,
@@ -196,6 +213,7 @@ impl Renderer {
             backdrop,
             shadows,
             canvas,
+            per_sample,
             arrays,
             buffers,
             textures,
@@ -268,7 +286,14 @@ impl Renderer {
             gl.glViewport(0, 0, size.0, size.1);
             gl.glClearColor(0.0, 0.0, 0.0, 0.0);
             gl.glClear(gl::COLOR_BUFFER_BIT | gl::DEPTH_BUFFER_BIT);
+            if self.per_sample {
+                gl.glEnable(gl::SAMPLE_SHADING);
+                gl.glMinSampleShading(1.0);
+            }
             self.draw_character(&self.skin_program, &view, &frame);
+            if self.per_sample {
+                gl.glDisable(gl::SAMPLE_SHADING);
+            }
 
             self.begin(&self.logo_program, &view, &frame);
             // Never 0, or what faces the viewer would have no normal.
@@ -330,6 +355,12 @@ impl Renderer {
                 gl.glDrawArrays(gl::TRIANGLES, 0, mesh.corners);
             }
         }
+    }
+
+    /// Work the character's light out once a pixel from now on. `false` when it
+    /// already was.
+    pub fn cheapen(&mut self) -> bool {
+        std::mem::take(&mut self.per_sample)
     }
 
     /// Wait until the graphics card is done, to see how long it takes.
@@ -450,7 +481,7 @@ fn upload(gl: &Gl, corners: &[Corner], order: &[u16]) -> (u32, [u32; 2]) {
     (array, buffers)
 }
 
-fn picture(gl: &Gl, picture: &Picture) -> Result<u32, String> {
+fn picture(gl: &Gl, picture: &Picture, slant: c_int) -> Result<u32, String> {
     let mut texture = 0;
     let (w, h) = (picture.width as c_int, picture.height as c_int);
     // `model::read` makes no such picture, but OpenGL would read past its end.
@@ -466,6 +497,9 @@ fn picture(gl: &Gl, picture: &Picture) -> Result<u32, String> {
         gl.glTexImage2D(gl::TEXTURE_2D, 0, inner, w, h, 0, gl::RGBA, gl::UNSIGNED_BYTE, data);
         gl.glGenerateMipmap(gl::TEXTURE_2D);
         gl.glTexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::LINEAR_MIPMAP_LINEAR as c_int);
+        if slant > 1 {
+            gl.glTexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAX_ANISOTROPY, slant);
+        }
         for side in [gl::TEXTURE_WRAP_S, gl::TEXTURE_WRAP_T] {
             gl.glTexParameteri(gl::TEXTURE_2D, side, gl::CLAMP_TO_EDGE as c_int);
         }

@@ -42,7 +42,9 @@ only to somebody signed in.
    not tried at all. The driver is looked at before the character is asked for, so
    the login is not sent for a logo that stays flat. Afterwards one frame is timed every half second, and six in a
    row over 25 ms bring the flat logo back until Cordial starts again. That is not
-   written down: a larger window or another program can cause it.
+   written down: a larger window or another program can cause it. Before either
+   gives up, the character's light is worked out once a pixel instead of for each
+   of the four samples, and it is timed anew.
 7. **It stands still when nobody looks**: behind a running game, and while the bar
    is open. Afterwards it goes on where it stopped. Once the character sits, it is
    drawn about 30 times a second.
@@ -68,6 +70,16 @@ character moving, 0.35% with the bar open and 1.0% with the switch off, most of
 the last for the cards. In a test with the drawing left out and the clock kept it
 was 1.25%, so the rest is the frames. One frame took 0.4 to 1.1 ms. With llvmpipe
 one takes 32 to 74 ms, and the logo stayed flat.
+
+On 2026-12-23, same machine, with light for each sample of the character: 0.3 to
+0.5 ms a frame in the loop, where it was 0.3 to 0.4, and 25 ms of the graphics
+card's time a second, where it was 22. The processor's time did not change: of about
+1.3 ms a frame, 0.03 are this renderer's and the rest GTK's. Which of GTK's
+renderers draws the window decides how much that is (ADR-047).
+
+Standing still after the entrance except for a box around the character was
+considered and left: the sheen moves over about 40% of the logo, by up to 20 of 255
+steps, and would stop.
 
 Not measured: a graphics card between those two. That 12 ms is the right limit is
 a guess.

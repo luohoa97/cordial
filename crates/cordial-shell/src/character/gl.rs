@@ -73,6 +73,7 @@ functions! {
     glDeleteShader(shader: u32);
     glDeleteTextures(n: c_int, textures: *const u32);
     glDeleteVertexArrays(n: c_int, arrays: *const u32);
+    glDisable(what: Enum);
     glDrawArrays(mode: Enum, first: c_int, count: c_int);
     glDrawElements(mode: Enum, count: c_int, kind: Enum, first: *const c_void);
     glDrawBuffers(n: c_int, buffers: *const Enum);
@@ -95,6 +96,7 @@ functions! {
     glGetString(what: Enum) -> *const u8;
     glGetUniformLocation(program: u32, name: *const c_char) -> c_int;
     glLinkProgram(program: u32);
+    glMinSampleShading(share: f32);
     glReadBuffer(from: Enum);
     #[cfg(test)]
     glReadPixels(x: c_int, y: c_int, w: c_int, h: c_int, format: Enum, kind: Enum, out: *mut c_void);
@@ -140,6 +142,8 @@ pub const CLAMP_TO_EDGE: Enum = 0x812F;
 pub const DEPTH_COMPONENT24: Enum = 0x81A6;
 pub const TEXTURE0: Enum = 0x84C0;
 pub const TEXTURE1: Enum = 0x84C1;
+pub const TEXTURE_MAX_ANISOTROPY: Enum = 0x84FE;
+pub const MAX_TEXTURE_MAX_ANISOTROPY: Enum = 0x84FF;
 pub const TEXTURE_COMPARE_MODE: Enum = 0x884C;
 pub const TEXTURE_COMPARE_FUNC: Enum = 0x884D;
 pub const COMPARE_REF_TO_TEXTURE: Enum = 0x884E;
@@ -150,6 +154,7 @@ pub const FRAGMENT_SHADER: Enum = 0x8B30;
 pub const VERTEX_SHADER: Enum = 0x8B31;
 pub const COMPILE_STATUS: Enum = 0x8B81;
 pub const LINK_STATUS: Enum = 0x8B82;
+pub const SAMPLE_SHADING: Enum = 0x8C36;
 pub const SRGB8_ALPHA8: Enum = 0x8C43;
 pub const DRAW_FRAMEBUFFER_BINDING: Enum = 0x8CA6;
 pub const READ_FRAMEBUFFER: Enum = 0x8CA8;
