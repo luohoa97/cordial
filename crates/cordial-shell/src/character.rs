@@ -18,7 +18,7 @@ mod rig;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::ffi::c_int;
 use std::path::{Path, PathBuf};
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use libadwaita::gtk::{self, gdk, gio, glib};
@@ -112,22 +112,7 @@ fn note(line: &str, list: &Path) {
 /// was started, and that may be what crashes.
 struct Mark(PathBuf);
 
-thread_local! {
-    /// The one that is there, or two views tried at once would be two crashes.
-    static MARK: RefCell<Weak<Mark>> = const { RefCell::new(Weak::new()) };
-}
-
 impl Mark {
-    fn shared() -> Rc<Mark> {
-        MARK.with_borrow_mut(|kept| {
-            kept.upgrade().unwrap_or_else(|| {
-                let mark = Rc::new(Mark::new(marks()));
-                *kept = Rc::downgrade(&mark);
-                mark
-            })
-        })
-    }
-
     fn new(list: PathBuf) -> Mark {
         note(version::VERSION, &list);
         Mark(list)
@@ -142,8 +127,13 @@ impl Drop for Mark {
     }
 }
 
-fn marks() -> PathBuf {
-    cordial_update::install::cache_root().join("unfinished-3d-starts")
+/// One file for each view. The logo is done long before somebody sits in the
+/// sleigh, and with one for both its good frames deleted the line of a crash there.
+fn marks(scene: Scene) -> PathBuf {
+    cordial_update::install::cache_root().join(match scene {
+        Scene::Logo(_) => "unfinished-3d-starts",
+        Scene::Sleigh => "unfinished-3d-sleigh-starts",
+    })
 }
 
 fn has_crashed(marks: &Path) -> bool {
@@ -356,7 +346,8 @@ mod imp {
 
         fn draw(&self, context: &gdk::GLContext) -> Result<(), String> {
             if matches!(*self.verdict.borrow(), Verdict::Timing(_)) {
-                self.mark.borrow_mut().get_or_insert_with(Mark::shared);
+                let scene = *self.scene.get().ok_or("no scene")?;
+                self.mark.borrow_mut().get_or_insert_with(|| Rc::new(Mark::new(marks(scene))));
             }
             let mut renderer = self.renderer.borrow_mut();
             let renderer = match &mut *renderer {
@@ -402,7 +393,7 @@ mod imp {
             }
             if trial && matches!(*verdict, Verdict::Good { .. }) {
                 self.mark.take();
-                let _ = std::fs::remove_file(marks());
+                let _ = std::fs::remove_file(marks(*self.scene.get().ok_or("no scene")?));
             }
             Ok(())
         }
@@ -462,10 +453,17 @@ impl View {
     pub fn can_draw(&self) -> bool {
         let imp = self.imp();
         let untried = matches!(&*imp.verdict.borrow(), Verdict::Timing(times) if times.is_empty());
-        if untried && has_crashed(&marks()) {
+        // Either's: from 26 December the character is on the logo again.
+        let crashed = || {
+            [Scene::Logo(crate::branding::Brand::Cordial), Scene::Sleigh]
+                .iter()
+                .any(|scene| has_crashed(&marks(*scene)))
+        };
+        if untried && crashed() {
             imp.give_up("the launcher crashed in it before");
         } else if untried {
-            let _mark = Mark::shared();
+            let scene = *imp.scene.get().expect("set in `new`");
+            let _mark = imp.mark.borrow().clone().unwrap_or_else(|| Rc::new(Mark::new(marks(scene))));
             let context = self.display().create_gl_context().and_then(|context| {
                 context.realize()?;
                 Ok(context)
@@ -693,12 +691,20 @@ mod tests {
                 glib::MainContext::default().iteration(false);
             }
         };
+        // Somebody sat in the sleigh in the last start, and the driver crashed.
+        std::mem::forget(Mark::new(marks(Scene::Sleigh)));
         let started = Instant::now();
         assert!(view.can_draw());
         println!("the driver was looked at in {:?}", started.elapsed());
         let left_out = || under.imp().left_out.borrow().last().copied();
         view.show_logo();
         until(&|| left_out() == Some(true));
+        // The logo's good frames say nothing about that. After a second crash
+        // neither view is tried.
+        std::mem::forget(Mark::new(marks(Scene::Sleigh)));
+        for scene in [Scene::Logo(crate::branding::current()), Scene::Sleigh] {
+            assert!(!View::new(scene, || false).can_draw(), "{scene:?} is tried again");
+        }
         view.clear();
         until(&|| left_out() == Some(false));
         let somebody = || read(&model::made_up::files(15)).unwrap();

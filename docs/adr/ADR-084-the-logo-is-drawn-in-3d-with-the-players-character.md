@@ -60,7 +60,9 @@ only to somebody signed in.
     crash leaves it there. Two of them, and the logo stays flat until Cordial is
     updated, without OpenGL being started for it. Not one, because somebody may
     have stopped the launcher just then. Twelve good frames delete the file. A
-    crash later than that is not noticed.
+    crash later than that is not noticed. The sleigh's view (decision 12) has a
+    file of its own, `unfinished-3d-sleigh-starts`, because the logo's good frames
+    come first, and two crashes in either keep both flat.
 11. **On Frostbite days it is drawn too, in Frostbite's colours and with the sleigh
     on it** (2026-12-23). Before, those days always had the flat logo, so the switch
     was on and did nothing. The sleigh is where the character would sit, so nobody
