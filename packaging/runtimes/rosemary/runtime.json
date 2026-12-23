@@ -2,7 +2,7 @@
   "spec": "cordial.runtime/1",
   "id": "io.github.luohoa97.cordial.rosemary",
   "name": "Cordial (rosemary)",
-  "version": "0.37.1",
+  "version": "0.37.2",
   "arch": ["x86_64"],
   "launch": {
     "exec": ["cordial-rosemary"],
