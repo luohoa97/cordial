@@ -10,7 +10,7 @@ Press **Join** in the launcher, or just start typing or paste (Ctrl+V) with the 
 - Games you played on this profile come first, up to three, as soon as what you type matches the beginnings of words in their names. They also work when Roblox's search does not answer.
 - The other results are Roblox's own, without the advertised ones. There are up to six rows together.
 - When the profile is signed in, games you cannot play are under **not available**, below the results. Click it to see them and why: made for another device, private, or restricted by Roblox. For this the launcher sends Roblox the IDs of the games it found, with your saved login. When signed out, they are among the results. Paid games always are.
-- What you type is sent to Roblox while you type, without your account. Links and place IDs are not sent.
+- What you type is sent to Roblox while you type, without your account. Links and place IDs are not sent. What Roblox answered is kept in memory while Cordial is open, and not written anywhere.
 - A profile that requires a VPN searches only while its check passes.
 - Roblox does not document this search, so it can stop working. Links and place IDs do not depend on it.
 - A name made only of digits is read as a place ID.

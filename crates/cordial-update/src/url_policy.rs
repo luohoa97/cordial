@@ -234,11 +234,25 @@ pub fn walk(
     allowed: &Allowed,
     headers: &[(&str, &str)],
 ) -> Result<(String, ureq::http::Response<ureq::Body>), Unreachable> {
+    walk_within(agent, url, allowed, headers, None)
+}
+
+/// [`walk`], with `limit` in place of the agent's own for each request.
+pub(crate) fn walk_within(
+    agent: &ureq::Agent,
+    url: &str,
+    allowed: &Allowed,
+    headers: &[(&str, &str)],
+    limit: Option<Duration>,
+) -> Result<(String, ureq::http::Response<ureq::Body>), Unreachable> {
     let mut current = url.to_string();
     for _ in 0..=MAX_REDIRECTS {
         check(&current, allowed)?;
 
         let mut request = agent.get(&current);
+        if limit.is_some() {
+            request = request.config().timeout_global(limit).build();
+        }
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
