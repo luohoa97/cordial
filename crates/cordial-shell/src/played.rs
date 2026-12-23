@@ -19,9 +19,9 @@ use libadwaita::subclass::prelude::*;
 use crate::game_search::{self, Details};
 
 const MOST: usize = 8;
-const MOTION_MS: u32 = 450;
+const MOTION_MS: u32 = 700;
 /// How long a card stays when nobody touches it.
-const STAY: Duration = Duration::from_secs(6);
+const STAY: Duration = Duration::from_secs(12);
 /// How long they stay put after being moved by hand.
 const REST: Duration = Duration::from_secs(20);
 /// How old what Roblox says about the games gets before it is asked again.
