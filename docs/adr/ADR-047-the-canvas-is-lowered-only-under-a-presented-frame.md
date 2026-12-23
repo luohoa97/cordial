@@ -186,12 +186,19 @@ It costs about 100 ms more of the processor's time at the start and 19 MB. The t
 and the buttons are the same to 1 of 255.
 
 Only the 3D logo gains by it, so with its switch off in Settings the launcher keeps
-GTK's default. The switch counts for this from the next start.
+GTK's default. The switch counts for this from the next start. Nothing else is
+looked at: with Frostbite, animations off or power saving the logo is not in 3D
+either, and the launcher is on OpenGL all the same.
 
 With it on, `gtk_renderer::choose_for_launcher` sets `GSK_RENDERER=ngl`, and
 `keep_from_game` takes it out of what the game inherits, or the failure this ADR is
 about would be back. A value the user set is left alone, in both. So are GTK before 4.16,
 which does not choose Vulkan by itself, and a machine with NVIDIA's own driver,
-where neither was measured. A browser opened from the launcher does inherit it.
+where neither was measured.
+
+A browser opened from the launcher does inherit it, and so does a Cordial that this
+browser starts for a Play on the website. That one would have taken it for the user's
+and handed it to the game, so `CORDIAL_LAUNCHER_RENDERER` is set beside it and says
+whose it is.
 
 Not measured: Intel graphics.

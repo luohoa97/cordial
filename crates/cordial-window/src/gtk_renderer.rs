@@ -17,7 +17,6 @@
 //! healthy machine pays no startup latency. A user's own `GSK_RENDERER` skips it.
 
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -145,11 +144,26 @@ pub fn begin() {
 
 /// The user's own `GSK_RENDERER`, and not the launcher's.
 pub fn user_choice() -> Option<String> {
-    std::env::var(ENV).ok().filter(|v| !v.trim().is_empty() && !FOR_LAUNCHER.load(Ordering::Relaxed))
+    std::env::var(ENV).ok().filter(|v| !v.trim().is_empty() && !is_launchers(Some(v), marked()))
 }
 
-/// Whether [`choose_for_launcher`] set the variable.
-static FOR_LAUNCHER: AtomicBool = AtomicBool::new(false);
+/// Set beside [`ENV`] when the launcher chose it. A variable and not a flag in
+/// this process: a browser opened from the launcher inherits both, and so does
+/// the Cordial that browser starts for a Play on the website, which would take
+/// the renderer for the user's own and hand it to the game.
+const MARK: &str = "CORDIAL_LAUNCHER_RENDERER";
+/// GTK before 4.18 has an older renderer under the name `gl`.
+const OPENGL: &str = "ngl";
+
+fn marked() -> bool {
+    std::env::var_os(MARK).is_some()
+}
+
+/// Whether this value is the launcher's. Another one beside the mark was set later,
+/// by the user.
+fn is_launchers(renderer: Option<&str>, marked: bool) -> bool {
+    marked && renderer == Some(OPENGL)
+}
 
 /// Have GTK draw the launcher with OpenGL. Before any thread exists, because it
 /// sets a variable.
@@ -160,9 +174,8 @@ static FOR_LAUNCHER: AtomicBool = AtomicBool::new(false);
 pub fn choose_for_launcher() {
     let gtk = (gtk4::major_version(), gtk4::minor_version());
     if user_choice().is_none() && opengl_is_better(gtk, crate::nvidia::host_driver_version().is_some()) {
-        // GTK before 4.18 has an older renderer under the name `gl`.
-        std::env::set_var(ENV, "ngl");
-        FOR_LAUNCHER.store(true, Ordering::Relaxed);
+        std::env::set_var(ENV, OPENGL);
+        std::env::set_var(MARK, "1");
     }
 }
 
@@ -174,7 +187,12 @@ fn opengl_is_better(gtk: (u32, u32), nvidias_driver: bool) -> bool {
 
 /// Take the launcher's choice out of what a game inherits. The user's own stays.
 pub fn keep_from_game(command: &mut Command) {
-    if FOR_LAUNCHER.load(Ordering::Relaxed) {
+    keep_out(command, is_launchers(std::env::var(ENV).ok().as_deref(), marked()));
+}
+
+fn keep_out(command: &mut Command, launchers: bool) {
+    command.env_remove(MARK);
+    if launchers {
         command.env_remove(ENV);
     }
 }
@@ -358,17 +376,15 @@ mod tests {
 
     #[test]
     fn a_game_does_not_inherit_the_launchers_renderer() {
-        let removed = || {
+        let removed = |renderer, marked| {
             let mut command = Command::new("true");
-            keep_from_game(&mut command);
+            keep_out(&mut command, is_launchers(renderer, marked));
             let removed = command.get_envs().any(|(name, value)| name == ENV && value.is_none());
             removed
         };
-        assert!(!removed(), "the user's own stays");
-        FOR_LAUNCHER.store(true, Ordering::Relaxed);
-        let ours = removed();
-        FOR_LAUNCHER.store(false, Ordering::Relaxed);
-        assert!(ours);
+        assert!(removed(Some("ngl"), true));
+        assert!(!removed(Some("ngl"), false), "the user's own stays");
+        assert!(!removed(Some("vulkan"), true), "and so does one set after the launcher's");
     }
 
     #[test]
