@@ -2627,6 +2627,7 @@ pub mod game_activity {
         fn cordial_textbox_info(out: *mut RawTextBoxInfo) -> c_int;
         fn cordial_textbox_info_now(f: *mut c_void, out: *mut RawTextBoxInfo, err: *mut c_char, n: usize) -> c_int;
         fn cordial_games_loaded() -> u32;
+        fn cordial_app_loads() -> u32;
         fn cordial_experience_starts() -> u32;
         fn cordial_home_ready() -> u32;
         fn cordial_home_interactive() -> u32;
@@ -2878,6 +2879,13 @@ pub mod game_activity {
     pub fn games_loaded() -> u32 {
         // SAFETY: a plain atomic load on the C++ side.
         unsafe { cordial_games_loaded() }
+    }
+
+    /// How many times the app shell itself (place 0) has loaded: once per start
+    /// of the Lua app.
+    pub fn app_loads() -> u32 {
+        // SAFETY: a plain atomic load on the C++ side.
+        unsafe { cordial_app_loads() }
     }
 
     /// How many times the engine has announced an experience starting, which

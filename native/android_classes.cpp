@@ -308,6 +308,20 @@ extern "C" unsigned cordial_games_loaded(void) {
     return g_games_loaded.load(std::memory_order_acquire);
 }
 
+/// How many times the app shell's own DataModel (place 0) has loaded, once per
+/// start of the Lua app. Bumped by `NativeHelper::onGameLoaded` alone, because
+/// the engine makes both callbacks for one load and this one has to be a count
+/// of starts. `deeplink.rs` holds a link until the last of them.
+static std::atomic<unsigned> g_app_loads{0};
+
+extern "C" void cordial_note_app_loaded(void) {
+    g_app_loads.fetch_add(1, std::memory_order_release);
+}
+
+extern "C" unsigned cordial_app_loads(void) {
+    return g_app_loads.load(std::memory_order_acquire);
+}
+
 /// How many times the engine has said an experience is starting, which is
 /// earlier than a load: it follows a press of Play by a moment and comes before
 /// the new DataModel's surface and its first frame. Counted for

@@ -236,8 +236,8 @@ const INTERACTIVE_WITHIN: Duration = Duration::from_secs(30);
 /// step (ADR-076).
 ///
 /// Not when a link is waiting. The post restarts the engine's Lua app, and the
-/// link is published at the first sign-in, so a post held past that throws the
-/// join away and leaves the user on Home.
+/// link is published only once the restarted app has signed in, so holding the
+/// post would hold the join as long.
 pub fn waits_for_home(signed_in_at_start: bool, has_link: bool) -> bool {
     signed_in_at_start && !has_link
 }
