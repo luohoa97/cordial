@@ -146,7 +146,8 @@ export class Discord {
    * **Why by name and not by a marker.** Every thread the bridge opens is named
    * `#<number> <title>`, and for issues the pairing is also written into the
    * issue body as a hidden comment -- free to read, because GitHub's webhook
-   * payload already carries the body. A pull request the bridge did not create
+   * payload already carries the body, though `isIssueThread` checks it before
+   * it is used. A pull request the bridge did not create
    * has no such marker, and putting one there would mean editing a
    * contributor's description: visible in their edit history, for a machine's
    * bookkeeping. Searching Discord costs a request and touches nobody's PR.
@@ -179,6 +180,28 @@ export class Discord {
       true,
     );
     return named(await archived.json());
+  }
+
+  /**
+   * Whether `threadId` really is the thread for issue `number`.
+   *
+   * The id comes from a comment in the issue body, and anybody can type one
+   * into an issue of their own, naming any channel the bot can reach. So it is
+   * a claim until Discord confirms it: a thread under the report channel, named
+   * for this issue. Trusting issues the App authored would not do, because the
+   * App writes a Discord reporter's answers above its own marker and the first
+   * match wins.
+   */
+  async isIssueThread(
+    threadId: string,
+    channelId: string,
+    number: number | undefined,
+  ): Promise<boolean> {
+    const response = await this.#call("GET", `/channels/${threadId}`, undefined, true);
+    const thread = (await response.json()) as { name?: string; parent_id?: string };
+    const ok = thread.parent_id === channelId && !!thread.name?.startsWith(`#${number} `);
+    if (!ok) console.error(`marker for #${number} names ${threadId}, which is not its thread`);
+    return ok;
   }
 
   /**

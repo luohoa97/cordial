@@ -12,9 +12,9 @@
 // worked four times.
 //
 // The second reason is the one that matters. **A headless seat with no input
-// device advertises `capabilities: 0`, and Cordial reads the seat's
-// capabilities once, at `open()`.** So under a compositor whose seat never had
-// a keyboard, Cordial never binds its own `wl_keyboard` -- and Cordial's key
+// device advertises `capabilities: 0`, and Cordial binds its own
+// `wl_keyboard` only when the seat has a keyboard.** So under a compositor
+// whose seat never had one, Cordial never binds it -- and Cordial's key
 // path, including the guard that stops GDK and Cordial both inserting the same
 // character, never runs at all. Every text-entry result taken that way was
 // taken with half the code under test switched off, which is why `docs/analysis/log-text-entry.md`

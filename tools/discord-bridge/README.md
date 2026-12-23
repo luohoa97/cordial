@@ -117,8 +117,9 @@ opening for one release; `components_test.ts` pins the invariant.
 
 **It has no database.** The issue-to-thread pairing lives in the two artefacts: the thread id in a
 hidden HTML comment in the issue body, the issue number in the thread's opening message. GitHub's
-webhook payload already carries `issue.body`, so reading the pairing costs no request, and there is
-no state to lose or migrate.
+webhook payload already carries `issue.body`, so there is no state to lose or migrate. Anybody can
+type such a comment, so the id is used only if it is a thread in the report channel named for that
+issue.
 
 ## Running the checks
 

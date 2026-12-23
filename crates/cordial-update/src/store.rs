@@ -750,7 +750,23 @@ pub fn assets_dir(entry: &Path) -> PathBuf {
     entry.join(ASSETS)
 }
 
-/// Mark the entry at `dir` as in use, for as long as the returned file lives.
+/// An `flock` that is released by unlocking, not only by closing.
+///
+/// The lock belongs to the open file description, and a process being spawned on
+/// another thread holds a copy of the descriptor until it execs, so a lock that
+/// was only closed stays held for that moment and the next non-blocking claim is
+/// refused. That made garbage collection skip a build its own probe had just
+/// looked at. A process that dies without dropping it still releases it.
+#[derive(Debug)]
+pub struct Held(pub(crate) std::fs::File);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = rustix::fs::flock(&self.0, rustix::fs::FlockOperation::Unlock);
+    }
+}
+
+/// Mark the entry at `dir` as in use, for as long as the returned lock lives.
 ///
 /// A shared, non-blocking `flock` on [`IN_USE`]: any number of clients may run
 /// one build, and none of them can have it removed from under them, because
@@ -761,19 +777,19 @@ pub fn assets_dir(entry: &Path) -> PathBuf {
 /// Refuses (rather than waits) when the entry is being removed right now: the
 /// directory is about to disappear and starting a client in it would only fail
 /// later and elsewhere.
-pub fn hold_in_use(dir: &Path) -> io::Result<std::fs::File> {
+pub fn hold_in_use(dir: &Path) -> io::Result<Held> {
     let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join(IN_USE))?;
     rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockShared)
         .map_err(|_| io::Error::new(io::ErrorKind::WouldBlock, format!("{} is being removed", dir.display())))?;
-    Ok(file)
+    Ok(Held(file))
 }
 
 /// Take the entry exclusively, which succeeds only when no client holds it.
-/// The caller keeps the file for as long as it needs the answer to stay true.
-fn claim_unused(dir: &Path) -> Option<std::fs::File> {
+/// The caller keeps the lock for as long as it needs the answer to stay true.
+fn claim_unused(dir: &Path) -> Option<Held> {
     let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join(IN_USE)).ok()?;
     rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive).ok()?;
-    Some(file)
+    Some(Held(file))
 }
 
 /// Whether any client is running the entry at `dir` right now.
@@ -1661,6 +1677,17 @@ mod tests {
         assert!(refused.contains("running"), "{refused}");
         drop((a, b));
         remove_in(&root, "2.738.0.1", &[]).unwrap();
+    }
+
+    /// `try_clone` shares the open file description, which is what a fork does.
+    #[test]
+    fn a_dropped_lock_is_free_even_while_a_copy_of_its_descriptor_is_open() {
+        let scratch = Scratch::new("in-use-dup");
+        let dir = build(scratch.path(), "2.738.0.1");
+        let held = hold_in_use(&dir).unwrap();
+        let _copy = held.0.try_clone().unwrap();
+        drop(held);
+        assert!(!is_in_use(&dir));
     }
 
     #[test]

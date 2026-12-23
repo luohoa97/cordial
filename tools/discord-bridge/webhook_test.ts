@@ -1,5 +1,6 @@
 import { assert, assertEquals, assertFalse, assertStringIncludes } from "jsr:@std/assert@^1.0.8";
 import { openingFor, relayFor, verifyGitHubSignature } from "./webhook.ts";
+import { build } from "./main.ts";
 
 const SECRET = "not-the-real-one";
 
@@ -211,4 +212,74 @@ Deno.test("an ordinary issue comment still resolves for free from the body", () 
   const relay = relayFor(paired, "cordial-bridge");
   assert(relay?.threadId, "an issue must still carry its thread id");
   assertFalse(relay!.threadId!.length === 0);
+});
+
+/** Every write a signed comment on issue #7 makes, when its marker names `thread`. */
+async function writesFor(thread: string): Promise<string[]> {
+  const { privateKey } = await crypto.subtle.generateKey(
+    {
+      name: "RSASSA-PKCS1-v1_5",
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: "SHA-256",
+    },
+    true,
+    ["sign", "verify"],
+  );
+  const der = new Uint8Array(await crypto.subtle.exportKey("pkcs8", privateKey));
+  const serve = await build({
+    GITHUB_OWNER: "o",
+    GITHUB_REPO: "r",
+    GITHUB_APP_ID: "1",
+    GITHUB_INSTALLATION_ID: "2",
+    GITHUB_APP_PRIVATE_KEY: `-----BEGIN PRIVATE KEY-----\n${
+      btoa(String.fromCharCode(...der))
+    }\n-----END PRIVATE KEY-----\n`,
+    GITHUB_WEBHOOK_SECRET: SECRET,
+    DISCORD_BOT_TOKEN: "t",
+    DISCORD_APPLICATION_ID: "3",
+    DISCORD_THREAD_CHANNEL_ID: "4",
+    DISCORD_PUBLIC_KEY: "00".repeat(32),
+  });
+
+  const channels: Record<string, { parent_id: string; name: string }> = {
+    "555": { parent_id: "4", name: "#7 Black window" },
+    "666": { parent_id: "4", name: "#70 Somebody else's" },
+    "777": { parent_id: "9", name: "#7 A lookalike elsewhere" },
+  };
+  const writes: string[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (input, init) => {
+    const path = new URL(String(input)).pathname.replace("/api/v10", "");
+    if (init?.method !== "GET") writes.push(`${init?.method} ${path}`);
+    const channel = channels[path.split("/")[2]];
+    return Promise.resolve(Response.json(channel ?? {}, { status: channel ? 200 : 404 }));
+  };
+  try {
+    const body = JSON.stringify({
+      ...paired,
+      issue: { number: 7, body: `<!-- cordial-bridge thread=${thread} -->` },
+    });
+    await serve(
+      new Request("https://x/github", {
+        method: "POST",
+        headers: { "x-hub-signature-256": await sign(body) },
+        body,
+      }),
+    );
+  } finally {
+    globalThis.fetch = real;
+  }
+  return writes;
+}
+
+Deno.test("a forged marker is refused: nothing is written where it points", async () => {
+  // Another issue's thread, a thread outside the report channel, no thread.
+  for (const forged of ["666", "777", "888"]) {
+    assertEquals(await writesFor(forged), [], forged);
+  }
+});
+
+Deno.test("a genuine marker is still followed", async () => {
+  assertEquals(await writesFor("555"), ["POST /channels/555/messages"]);
 });

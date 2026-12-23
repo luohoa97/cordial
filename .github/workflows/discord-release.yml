@@ -144,7 +144,7 @@ jobs:
             # minute.
             if gh api "repos/${REPO}/releases/tags/${TAG}" > release.next 2>/dev/null; then
               mv release.next release.json
-              n=$(jq '[.assets[]? | select((.name | endswith(".cosign.bundle")) | not)] | length' release.json)
+              n=$(jq '[.assets[]? | select(.name | test("^SHA256SUMS$|[.]cosign[.]bundle$") | not)] | length' release.json)
             else
               echo "could not read the release yet; retrying"
               n=-1

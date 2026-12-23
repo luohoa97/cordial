@@ -9,9 +9,8 @@
 # workflow's output is shaped around.
 #
 # Why this file does not build an .rpm: the "Native packages" workflow
-# (release.yml) already does, in its `rpm` job, inside
-# registry.fedoraproject.org/fedora:44 -- see packaging/rpm/build-rpm.sh's
-# own header for why that specific container. This workflow triggers off
+# (release.yml) already does, in its `rpm` job, once per Fedora release and
+# architecture. This workflow triggers off
 # that job finishing and downloads what it already built rather than
 # compiling Cordial a second time on every push.
 #
@@ -168,8 +167,8 @@ jobs:
           echo "gpghome=$home" >> "$GITHUB_OUTPUT"
 
       - name: Download the .rpms release.yml already built
-        # release.yml's `rpm` job is matrixed over x86_64 and aarch64 now, and
-        # uploads one artifact per arch -- see apt.yml's identical comment on
+        # release.yml's `rpm` job is matrixed over Fedora release and
+        # architecture, and uploads one artifact per leg -- see apt.yml's identical comment on
         # its own .deb download step for why this needs `pattern` and
         # `merge-multiple` rather than a single fixed `name`.
         # packaging/rpm/build-repo.sh already sorts by the arch it reads out

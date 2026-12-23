@@ -4,7 +4,8 @@
  *
  * This direction needs no Discord intent and no state. The webhook payload
  * carries `issue.body`, the thread id is in it, so the pairing is read out of
- * the event itself.
+ * the event itself. It is text anybody can type, so the caller asks Discord
+ * whether it is this issue's thread before using it.
  *
  * **The loop has to be cut explicitly.** A comment the bridge posted on behalf
  * of somebody in Discord arrives back here as an `issue_comment` event, and
@@ -212,6 +213,7 @@ function stateRelay(event: CommentEvent, selfLogin: string): Relay | null {
   const what = open ? "reopened" : fixed ? "closed as completed" : "closed";
   return {
     threadId,
+    number,
     content: `**${login}** ${what} #${number} on GitHub.` +
       (open
         ? ""
