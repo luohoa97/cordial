@@ -350,6 +350,7 @@ dependencies = [
  "libc",
  "tracing",
  "tracing-subscriber",
+ "ureq",
 ]
 
 [[package]]
