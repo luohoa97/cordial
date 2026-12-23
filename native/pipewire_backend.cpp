@@ -1247,6 +1247,12 @@ struct CallbackStream::Impl : LiveStream {
         // Offered back as it is if the server restarts, so that the rate and
         // channel count the engine read off this stream stay true.
         self->format = raw;
+        // The usual answer after a reconnect. The engine may be reading these from
+        // its own thread by then, so they are left alone unless they changed.
+        if (self->negotiated.load(std::memory_order_relaxed) && self->rate == raw.rate &&
+            self->channels == raw.channels && self->sample_bits == bits && self->is_float == is_float) {
+            return;
+        }
         self->rate = raw.rate;
         self->channels = raw.channels;
         self->sample_bits = bits;
