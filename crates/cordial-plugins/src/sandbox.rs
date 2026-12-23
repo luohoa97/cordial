@@ -92,12 +92,14 @@ pub fn in_flatpak() -> bool {
 /// for it to run. Read-only, all of them: a plugin gets to execute the
 /// interpreter, not to modify it.
 fn interpreter() -> Option<(PathBuf, Vec<PathBuf>)> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    which_deno().map(|found| interpreter_at(found, home.as_deref()))
+    // Where the user's own files are, the Roblox login among them.
+    let private: Vec<PathBuf> =
+        ["HOME", "XDG_DATA_HOME"].iter().filter_map(|v| std::env::var_os(v).map(PathBuf::from)).collect();
+    which_deno().map(|found| interpreter_at(found, &private))
 }
 
 /// [`interpreter`] for a `deno` already found.
-fn interpreter_at(found: PathBuf, home: Option<&Path>) -> (PathBuf, Vec<PathBuf>) {
+fn interpreter_at(found: PathBuf, private: &[PathBuf]) -> (PathBuf, Vec<PathBuf>) {
     let real = std::fs::canonicalize(&found).unwrap_or_else(|_| found.clone());
     let mut binds = vec![real.clone()];
 
@@ -120,14 +122,21 @@ fn interpreter_at(found: PathBuf, home: Option<&Path>) -> (PathBuf, Vec<PathBuf>
             binds.push(parent.to_path_buf());
         }
     }
-    // `/`, or anything holding the home directory, is nobody's install prefix,
-    // and binding it hands the plugin everything under it. `/bin/deno` through
-    // a merged `/usr` gives the first, a link in `~/bin` the second.
+    // **Of the user's own directories, only the executable is ever bound.**
+    // The prefix of `~/.local/bin/deno` is `~/.local`, which holds
+    // `share/cordial/profiles` and the login in it, so a prefix inside `$HOME`
+    // or the data directory is dropped, as is one holding either of them, and
+    // `/`. A layout that cannot start on the file alone is refused by
+    // [`check_interpreter`] rather than given more.
     let whole = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    let home = home.map(whole);
+    // An empty or relative variable would be a prefix of everything or nothing.
+    let private: Vec<PathBuf> =
+        private.iter().filter(|p| p.is_absolute() && p.parent().is_some()).map(|p| whole(p)).collect();
     binds.retain(|b| {
-        let b = whole(b);
-        b.parent().is_some() && !home.as_ref().is_some_and(|h| h.starts_with(&b))
+        *b == real || {
+            let b = whole(b);
+            b.parent().is_some() && !private.iter().any(|p| p.starts_with(&b) || b.starts_with(p))
+        }
     });
     (real, binds)
 }
@@ -266,6 +275,61 @@ pub fn available() -> Sandbox {
     Sandbox::None
 }
 
+/// The sandbox before anything is run in it: the system, the interpreter's
+/// `binds`, and nothing of the user's.
+fn confined(binds: &[PathBuf]) -> Command {
+    let mut c = Command::new("bwrap");
+    c.args(["--unshare-all", "--die-with-parent", "--new-session"])
+        // Read-only system, so Deno itself and its libraries resolve.
+        .args(["--ro-bind", "/usr", "/usr"])
+        .args(["--ro-bind-try", "/lib", "/lib"])
+        .args(["--ro-bind-try", "/lib64", "/lib64"])
+        .args(["--ro-bind-try", "/bin", "/bin"])
+        .args(["--ro-bind-try", "/etc/ssl", "/etc/ssl"])
+        .args(["--proc", "/proc"])
+        .args(["--dev", "/dev"])
+        .args(["--tmpfs", "/tmp"]);
+    // Wherever the interpreter actually is — see `interpreter`.
+    for b in binds {
+        c.arg("--ro-bind-try").arg(b).arg(b);
+    }
+    // Deno wants somewhere to put its cache. A tmpfs one keeps it off the host
+    // and out of the user's real `DENO_DIR`, at the cost of a cold cache per
+    // launch, which for a single local module is nothing.
+    c.args(["--setenv", "HOME", "/tmp"]).args(["--setenv", "DENO_DIR", "/tmp/deno"]);
+    c
+}
+
+/// Whether Deno starts with no more than [`command`] will show it.
+///
+/// **Asked before spawning, for the reason [`interpreter_present`] is:** bwrap
+/// starts whatever happens inside it, so an interpreter that cannot run there
+/// would be reported as a started plugin. A version manager's shim or a
+/// Homebrew inside `$HOME` needs more of the home directory than the one file,
+/// and is told so instead of being given it.
+pub fn check_interpreter(sandbox: Sandbox) -> std::io::Result<()> {
+    match (sandbox, interpreter()) {
+        (Sandbox::Bubblewrap, Some((real, binds))) => starts_confined(&real, &binds),
+        _ => Ok(()),
+    }
+}
+
+fn starts_confined(real: &Path, binds: &[PathBuf]) -> std::io::Result<()> {
+    let out = confined(binds).args(["--chdir", "/"]).arg(real).arg("--version").output()?;
+    // The name too, not only the exit status: a `mise` shim resolves to `mise`,
+    // which answers `--version` perfectly well and then runs no plugin.
+    if out.status.success() && out.stdout.starts_with(b"deno ") {
+        return Ok(());
+    }
+    Err(std::io::Error::other(format!(
+        "the Deno at {} does not run in the plugin sandbox, which shows it nothing of your home directory but \
+         the program itself because your Cordial login is kept there. Version manager shims and a Homebrew \
+         inside your home directory need more. Use your distribution's `deno` package or the binary from \
+         https://deno.com",
+        real.display()
+    )))
+}
+
 /// Build the command that runs `entry`, optionally reloading it as it changes.
 ///
 /// **`reload` is Deno's own `--watch`, not a watcher of Cordial's.** `--watch` rather than
@@ -285,12 +349,8 @@ pub fn command(sandbox: Sandbox, entry: &Path, reload: bool) -> Command {
 /// The confinement is deliberately severe: no network, no writable filesystem,
 /// no session bus. The entry is bound read-only and `/tmp` is a private tmpfs.
 ///
-/// **It does not hide all of the user's home.** [`interpreter`] binds the
-/// interpreter's enclosing prefix read-only, since a versioned install keeps
-/// its libraries a level up. `/` and `$HOME` itself are never bound, but a
-/// prefix inside `$HOME` is. A `deno` at `~/.local/bin/deno` binds `~/.local`,
-/// which contains `~/.local/share/cordial/profiles/` with the session token.
-/// Narrowing the bind is the fix and is not yet done.
+/// Nothing else of the user's home is visible but the `deno` executable, when
+/// that is where it lives -- see [`interpreter_at`].
 ///
 /// `--die-with-parent` is needed: without it a sandboxed plugin outlives a
 /// Cordial that crashed, holding a pipe nothing reads.
@@ -302,34 +362,11 @@ fn command_with(sandbox: Sandbox, entry: &Path, reload: bool, interpreter: Optio
     }
     match sandbox {
         Sandbox::Bubblewrap => {
-            let mut c = Command::new("bwrap");
-            c.args(["--unshare-all", "--die-with-parent", "--new-session"])
-                // Read-only system, so Deno itself and its libraries resolve.
-                .args(["--ro-bind", "/usr", "/usr"])
-                .args(["--ro-bind-try", "/lib", "/lib"])
-                .args(["--ro-bind-try", "/lib64", "/lib64"])
-                .args(["--ro-bind-try", "/bin", "/bin"])
-                .args(["--ro-bind-try", "/etc/ssl", "/etc/ssl"])
-                .args(["--proc", "/proc"])
-                .args(["--dev", "/dev"])
-                .args(["--tmpfs", "/tmp"]);
-
-            // Wherever the interpreter actually is — see `interpreter`.
-            let deno = match interpreter {
-                Some((real, binds)) => {
-                    for b in binds {
-                        let p = b.display().to_string();
-                        c.args(["--ro-bind-try", &p, &p]);
-                    }
-                    real.display().to_string()
-                }
-                None => "deno".to_string(),
+            let (deno, binds) = match interpreter {
+                Some((real, binds)) => (real, binds),
+                None => (PathBuf::from("deno"), Vec::new()),
             };
-
-            // Deno wants somewhere to put its cache. A tmpfs one keeps it off
-            // the host and out of the user's real `DENO_DIR`, at the cost of a
-            // cold cache per launch, which for a single local module is nothing.
-            c.args(["--setenv", "HOME", "/tmp"]).args(["--setenv", "DENO_DIR", "/tmp/deno"]);
+            let mut c = confined(&binds);
 
             // The one thing from the user's world, read-only.
             //
@@ -393,7 +430,7 @@ mod tests {
         // parallel threads and were failing with "deno is not on PATH".
         let found = super::common_deno_locations(None).into_iter().find(|c| c.is_file());
         assert_eq!(found.as_deref(), Some(linuxbrew), "the Linuxbrew fallback must not need PATH or HOME");
-        let (_real, binds) = super::interpreter_at(linuxbrew.to_path_buf(), None);
+        let (_real, binds) = super::interpreter_at(linuxbrew.to_path_buf(), &[]);
         assert!(
             binds.iter().any(|b| b == std::path::Path::new("/home/linuxbrew/.linuxbrew")),
             "the Cellar-relative prefix must be bound, not just the binary: {binds:?}"
@@ -407,13 +444,19 @@ mod tests {
         std::fs::create_dir_all(home.join("bin")).unwrap();
         std::fs::write(home.join(".deno/bin/deno"), "").unwrap();
         std::os::unix::fs::symlink(home.join(".deno/bin/deno"), home.join("bin/deno")).unwrap();
-        let (_, linked) = super::interpreter_at(home.join("bin/deno"), Some(&home));
+        let private = std::slice::from_ref(&home);
+        let (real, linked) = super::interpreter_at(home.join("bin/deno"), private);
         // Any file in `/bin` stands in for `/bin/deno`.
-        let (_, system) = super::interpreter_at("/bin/sh".into(), Some(&home));
+        let (_, system) = super::interpreter_at("/bin/sh".into(), private);
+        // A data directory moved outside the home directory holds the login
+        // just the same, so a prefix holding it is not bound either.
+        std::fs::create_dir_all(home.join("opt/bin")).unwrap();
+        std::fs::write(home.join("opt/bin/deno"), "").unwrap();
+        let (moved, holding_data) = super::interpreter_at(home.join("opt/bin/deno"), &[home.join("opt/share")]);
         let _ = std::fs::remove_dir_all(&home);
         assert!(!system.contains(&std::path::PathBuf::from("/")), "the whole root was bound: {system:?}");
-        assert!(!linked.contains(&home), "the whole home directory was bound: {linked:?}");
-        assert!(linked.iter().any(|b| b.ends_with(".deno")), "the install prefix is still wanted: {linked:?}");
+        assert_eq!(linked, [real], "more of the home directory than the executable was bound");
+        assert_eq!(holding_data, [moved], "the prefix holding the data directory was bound");
     }
 
     /// The `$HOME`-relative candidates must actually be under the caller's

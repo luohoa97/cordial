@@ -44,8 +44,7 @@ pub fn confirm(window: &gtk::Window, config: &Rc<RefCell<ShellConfig>>, proceed:
     dialog.set_default_response(Some("cancel"));
     dialog.set_close_response("cancel");
     let config = config.clone();
-    dialog.connect_response(None, move |d, response| {
-        d.close();
+    dialog.connect_response(None, move |_, response| {
         if response == "proceed" {
             mark_seen(&config);
             proceed();

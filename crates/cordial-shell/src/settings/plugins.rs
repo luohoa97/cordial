@@ -337,7 +337,7 @@ fn build_plugin_row(
             let group = group.clone();
             let expander = expander.clone();
             let profile_for_forget = profile_dir_for_remove.clone();
-            dialog.connect_response(None, move |dialog, response| {
+            dialog.connect_response(None, move |_, response| {
                 if response == "remove" {
                     let forget = also_delete.as_ref().is_some_and(|c| c.is_active());
                     match remove_plugin(&root, &id, profile_for_forget.as_deref().filter(|_| forget)) {
@@ -345,7 +345,6 @@ fn build_plugin_row(
                         Err(e) => tracing::warn!(target: "plugins", "could not remove plugin {id}: {e}"),
                     }
                 }
-                dialog.close();
             });
             dialog.present(Some(&window));
         });
