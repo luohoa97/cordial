@@ -8,7 +8,9 @@ uniform sampler2DShadow shade;
 uniform vec3 light, eye;
 uniform vec2 drift;                 // the studio's turn, as a cosine and a sine
 uniform float extrusion;
-uniform vec4 low[9], high[9];       // the body as capsules: one end and the radius, the other end
+// The body as capsules: one end and the radius, the other end. Those before
+// CHEST_SLOT come near the logo, then there are the chest and the head.
+uniform vec4 low[CAPSULES], high[CAPSULES];
 
 bool outside() { return any(greaterThan(abs(s.xy), vec2(.97))); }
 float shadow(float facing) {        // 16 taps, each already blended over four texels

@@ -148,7 +148,7 @@ impl Renderer {
         let solid = logo::logo();
         let logo = (upload(&solid.corners, &solid.order), solid.order.len() as c_int);
         let backdrop = upload(&look::backdrop(), &[]);
-        let textures: Vec<u32> = avatar.pictures.iter().map(|p| picture(&gl, p)).collect();
+        let textures: Vec<u32> = avatar.pictures.iter().map(|p| picture(&gl, p)).collect::<Result<_, _>>()?;
         let mesh = |(part, p): (usize, &Part)| {
             let texture = *textures.get(p.picture?)?;
             let (array, corners) = (upload(&p.corners, &[]), p.corners.len() as c_int);
@@ -157,6 +157,7 @@ impl Renderer {
         let meshes = avatar.parts.iter().enumerate().filter_map(mesh).collect();
         let shadows = shadow_map(&gl);
         let [light, eye] = [math::unit(look::LIGHT), look::eye()].map(|v| v.map(|c| c as f32));
+        let stops = logo::stops(brand).map(|colour| colour.map(|c| c as f32));
         // SAFETY: the context is current, the programs are its own, and there are
         // three colours of three.
         unsafe {
@@ -167,7 +168,7 @@ impl Renderer {
                 gl.glUniform1i(uniform(&gl, program.id, "skin"), 0);
                 gl.glUniform1i(uniform(&gl, program.id, "shade"), 1);
             }
-            gl.glUniform3fv(uniform(&gl, logo_program.id, "stops"), 3, look::stops(brand).as_ptr());
+            gl.glUniform3fv(uniform(&gl, logo_program.id, "stops"), 3, stops.as_ptr().cast());
         }
         let (rig, canvas) = (avatar.rig.clone(), Canvas::default());
         let made = Renderer {
@@ -431,18 +432,19 @@ fn upload(gl: &Gl, corners: &[Corner], order: &[u16]) -> (u32, [u32; 2]) {
     (array, buffers)
 }
 
-fn picture(gl: &Gl, picture: &Picture) -> u32 {
+fn picture(gl: &Gl, picture: &Picture) -> Result<u32, String> {
     let mut texture = 0;
     let (w, h) = (picture.width as c_int, picture.height as c_int);
-    // A short one would be read past its end.
-    let mut rgba = picture.rgba.clone();
-    rgba.resize(w as usize * h as usize * 4, 255);
-    // SAFETY: `rgba` has just been made as long as the size says.
+    // `model::read` makes no such picture, but OpenGL would read past its end.
+    if picture.rgba.len() < picture.width as usize * picture.height as usize * 4 {
+        return Err("a picture is shorter than its size".into());
+    }
+    // SAFETY: the pixels are at least as many as the size says.
     unsafe {
         gl.glGenTextures(1, &mut texture);
         gl.glActiveTexture(gl::TEXTURE0);
         gl.glBindTexture(gl::TEXTURE_2D, texture);
-        let (inner, data) = (gl::SRGB8_ALPHA8 as c_int, rgba.as_ptr().cast());
+        let (inner, data) = (gl::SRGB8_ALPHA8 as c_int, picture.rgba.as_ptr().cast());
         gl.glTexImage2D(gl::TEXTURE_2D, 0, inner, w, h, 0, gl::RGBA, gl::UNSIGNED_BYTE, data);
         gl.glGenerateMipmap(gl::TEXTURE_2D);
         gl.glTexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::LINEAR_MIPMAP_LINEAR as c_int);
@@ -450,7 +452,7 @@ fn picture(gl: &Gl, picture: &Picture) -> u32 {
             gl.glTexParameteri(gl::TEXTURE_2D, side, gl::CLAMP_TO_EDGE as c_int);
         }
     }
-    texture
+    Ok(texture)
 }
 
 /// The framebuffer and its texture.

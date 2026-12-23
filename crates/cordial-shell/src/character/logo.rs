@@ -1,17 +1,24 @@
 //! The logo's solid: its outline given depth and rounded edges, and the light
 //! that reaches each of its corners.
+//!
+//! The flat logo, `draw_art` in `landing.rs`, takes its place, tilt and colours
+//! from here. The outline is there once more, as a path, and as a distance in
+//! `shaders/backdrop.glsl` and in the test below.
 
 use std::f64::consts::FRAC_PI_2;
 use std::sync::OnceLock;
+
+use crate::branding::Brand;
 
 use super::look::{world, STUD};
 use super::math::{self, Vec3};
 use super::model::Corner;
 
-/// The left and top of the logo's square on the page.
-pub const LOGO: [f64; 2] = [390.0, 16.0];
+/// The logo's square on the page: left, top, side.
+pub const LOGO: [f64; 3] = [390.0, 16.0, 1080.0];
 /// The logo's own units are those of its SVG, where the square is 380 across.
-pub const UNIT: f64 = 1080.0 / 380.0;
+pub const UNIT: f64 = LOGO[2] / 380.0;
+/// Degrees, clockwise.
 pub const TILT: f64 = 13.0;
 /// How thick the logo is, in studs. Its front is at z = 0.
 pub const DEPTH: f64 = 2.2;
@@ -19,6 +26,14 @@ pub const DEPTH: f64 = 2.2;
 pub const ROUND: f64 = 9.0;
 /// The back edge is rounded a little too, so it catches a line of light. Studs.
 const BACK: f64 = 3.0 / STUD;
+
+/// The gradient's colours.
+pub fn stops(brand: Brand) -> [[f64; 3]; 3] {
+    match brand {
+        Brand::Cordial => [[1.0, 0.106, 0.42], [1.0, 0.478, 0.094], [0.706, 0.902, 0.0]],
+        Brand::Frostbite => [[0.0, 0.894, 0.58], [0.0, 0.522, 0.906], [0.294, 0.098, 1.0]],
+    }
+}
 
 /// A corner of the outline and how far it is rounded.
 type Shape = [([f64; 2], f64); 8];

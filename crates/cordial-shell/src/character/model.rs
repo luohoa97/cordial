@@ -235,9 +235,9 @@ fn decode(png: &[u8]) -> Option<Picture> {
     let mut download = gdk::TextureDownloader::new(&texture);
     download.set_format(gdk::MemoryFormat::R8g8b8a8);
     let (bytes, stride) = download.download_bytes();
-    let row = width as usize * 4;
-    let rgba = bytes.chunks(stride).take(height as usize).filter_map(|r| r.get(..row)).flatten().copied().collect();
-    Some(Picture { width, height, rgba })
+    let (row, rows) = (width as usize * 4, height as usize);
+    let rgba: Vec<u8> = bytes.chunks(stride).take(rows).filter_map(|r| r.get(..row)).flatten().copied().collect();
+    (rgba.len() == row * rows).then_some(Picture { width, height, rgba })
 }
 
 /// Characters made of boxes, for the tests.

@@ -23,7 +23,7 @@ void main() {
     vec3 base = mix(plain / 12.92, pow((plain + .055) / 1.055, vec3(2.4)), step(.04045, plain));
 
     float open = mix(1., t.x, extrusion), seen = mix(1., t.y, extrusion), touch = 1.;
-    if (distance(p, low[7].xyz) < 5.) for (int i = 0; i < 7; i++) touch *= near(N, i);
+    if (distance(p, low[CHEST_SLOT].xyz) < 5.) for (int i = 0; i < CHEST_SLOT; i++) touch *= near(N, i);
     float facing = max(dot(N, light), 0.), lit = facing > 0. && seen > 0. ? seen * mix(1., thrown(facing), shadow_strength) : 0.;
     vec3 around = mix(vec3(.30, .29, .30), vec3(.56, .57, .60), N.y * .5 + .5);
     float o = open * mix(1., touch, shadow_strength);

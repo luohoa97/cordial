@@ -1,16 +1,15 @@
-//! What the picture looks like: the logo's colours, the light and where the camera
-//! and the character are.
+//! What the picture looks like: the light, and where the camera and the
+//! character are.
 //!
 //! The logo's front lies in the picture plane, so its outline is the flat logo's
 //! to a pixel, and with no depth at all the picture is the flat logo. "Page" is
 //! the launcher's page at the size it was designed for, 1024x754, in pixels from
 //! its top left.
 
-use crate::branding::Brand;
-
 use super::logo::{DEPTH, LOGO, TILT, UNIT};
 use super::math::{self, Mat, Vec3};
 use super::model::Corner;
+use super::rig::{CAPSULES, CHEST_SLOT};
 
 /// Page pixels to a stud.
 pub const STUD: f64 = 46.0;
@@ -45,7 +44,7 @@ pub fn eye() -> Vec3 {
 /// What the camera sees of the page: `[left, top, width, height]`.
 pub fn view([left, top, width, height]: [f64; 4]) -> Mat {
     let eye = eye();
-    let [l, t, _] = math::add_scaled(world([left, top], 0.0), eye, -1.0);
+    let [l, t, _] = math::sub(world([left, top], 0.0), eye);
     let (r, b, away) = (l + width / STUD, t - height / STUD, eye[2]);
     let (near, far) = (away - 6.0, away + 6.0);
     let lens = [
@@ -59,7 +58,7 @@ pub fn view([left, top, width, height]: [f64; 4]) -> Mat {
 
 /// From the stage's coordinates to the world, `drop` away from the seat.
 pub fn seat(drop: Vec3) -> Mat {
-    let [x, y, z] = math::add_scaled(world(SEAT, 0.0), drop, 1.0);
+    let [x, y, z] = math::add(world(SEAT, 0.0), drop);
     [[SIZE, 0.0, 0.0, x], [0.0, SIZE, 0.0, y], [0.0, 0.0, SIZE, z], [0.0, 0.0, 0.0, 1.0]]
 }
 
@@ -70,16 +69,8 @@ pub fn sun(drop: Vec3) -> Mat {
     let y = math::cross(z, x);
     let row = |v: Vec3, by: f64| [v[0] / by, v[1] / by, v[2] / by, 0.0];
     let turn = [row(x, REACH), row(y, REACH), row(z, -8.0), [0.0, 0.0, 0.0, 1.0]];
-    let centre = math::add_scaled(world([SEAT[0] + 5.0, SEAT[1] - 62.0], 0.1), drop, 1.0);
+    let centre = math::add(world([SEAT[0] + 5.0, SEAT[1] - 62.0], 0.1), drop);
     math::mul(&turn, &math::shift(centre.map(|c| -c)))
-}
-
-/// The gradient's colours, as in `landing.rs`, `draw_art`.
-pub fn stops(brand: Brand) -> [f32; 9] {
-    match brand {
-        Brand::Cordial => [1.0, 0.106, 0.42, 1.0, 0.478, 0.094, 0.706, 0.902, 0.0],
-        Brand::Frostbite => [0.0, 0.894, 0.58, 0.0, 0.522, 0.906, 0.294, 0.098, 1.0],
-    }
 }
 
 /// Two triangles in a strip half a stud behind the logo, for its shadow on the
@@ -92,8 +83,14 @@ pub fn backdrop() -> [Corner; 4] {
 /// What the shaders share with the Rust code. It goes between a `#version` line for
 /// the kind of OpenGL GTK chose and each of them.
 pub fn constants() -> String {
-    let [x, y] = LOGO;
-    format!("#define STUD {STUD:?}\n#define LOGO vec2({x:?}, {y:?})\n#define UNIT {UNIT:?}\n")
+    let ([x, y, _], (sin, cos)) = (LOGO, TILT.to_radians().sin_cos());
+    [
+        format!("#define STUD {STUD:?}\n#define LOGO vec2({x:?}, {y:?})\n#define UNIT {UNIT:?}\n"),
+        // Five digits, as before: with more a pixel of the shadow could round differently.
+        format!("#define TILT vec2({cos:.5}, {sin:.5})\n"),
+        format!("#define CAPSULES {CAPSULES}\n#define CHEST_SLOT {CHEST_SLOT}\n"),
+    ]
+    .concat()
 }
 
 #[cfg(test)]

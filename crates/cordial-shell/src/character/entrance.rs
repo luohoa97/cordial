@@ -44,6 +44,16 @@ pub struct State {
     pub air: Air,
 }
 
+#[cfg(test)]
+impl State {
+    /// A row of `rig_expected.json`, without its time.
+    pub fn numbers(&self) -> Vec<f64> {
+        let Air { hang, kick, arm, chest, head, level, give } = self.air;
+        let one = [self.extrusion, f64::from(u8::from(self.body)), self.shadow_strength, self.shadow_blur];
+        [&one[..], &self.drop, &hang, &kick, &arm, &[chest, head, level, give]].concat()
+    }
+}
+
 pub fn state(t: f64) -> State {
     let extrusion = even(t / GROW, RAMP);
     if t >= ENTRANCE {
@@ -122,12 +132,8 @@ fn dip(t: f64, start: f64, length: f64) -> f64 {
 mod tests {
     use super::*;
 
-    fn numbers(s: &State) -> Vec<f64> {
-        let Air { hang, kick, arm, chest, head, level, give } = s.air;
-        let one = [s.extrusion, f64::from(u8::from(s.body)), s.shadow_strength, s.shadow_blur];
-        [&one[..], &s.drop, &hang, &kick, &arm, &[chest, head, level, give]].concat()
-    }
-
+    /// The numbers and the way to write them anew are described in `rig.rs`, at
+    /// `it_comes_down_sits_and_waves_as_the_prototype_did`.
     #[test]
     fn it_goes_as_in_the_prototype() {
         let file: serde_json::Value = serde_json::from_str(include_str!("rig_expected.json")).unwrap();
@@ -135,7 +141,7 @@ mod tests {
         assert!(rows.len() > 8);
         for row in rows {
             let want: Vec<f64> = row.as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
-            let got = numbers(&state(want[0]));
+            let got = state(want[0]).numbers();
             assert_eq!(got.len(), want.len() - 1);
             assert!(got.iter().zip(&want[1..]).all(|(a, b)| (a - b).abs() < 1e-5), "{want:?} and not {got:?}");
         }
@@ -145,7 +151,7 @@ mod tests {
     fn it_starts_flat_and_alone_and_ends_in_the_loop() {
         let first = state(0.0);
         assert!(first.extrusion == 0.0 && !first.body);
-        let (last, looping) = (numbers(&state(ENTRANCE - 1e-6)), numbers(&state(ENTRANCE)));
+        let (last, looping) = (state(ENTRANCE - 1e-6).numbers(), state(ENTRANCE).numbers());
         assert!(last.iter().zip(&looping).all(|(a, b)| (a - b).abs() < 1e-6), "{last:?}");
     }
 }

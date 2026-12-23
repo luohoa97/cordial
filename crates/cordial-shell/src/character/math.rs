@@ -45,6 +45,14 @@ pub fn pin(turn: &Mat, rest: Vec3, on: Vec3) -> Mat {
     product(&[shift(on), *turn, shift(rest.map(|c| -c))])
 }
 
+pub fn add(a: Vec3, b: Vec3) -> Vec3 {
+    std::array::from_fn(|i| a[i] + b[i])
+}
+
+pub fn sub(a: Vec3, b: Vec3) -> Vec3 {
+    std::array::from_fn(|i| a[i] - b[i])
+}
+
 pub fn add_scaled(a: Vec3, b: Vec3, k: f64) -> Vec3 {
     std::array::from_fn(|i| a[i] + b[i] * k)
 }

@@ -23,16 +23,16 @@ use libadwaita::gtk::{self, gdk, glib};
 use libadwaita::prelude::*;
 use libadwaita::subclass::prelude::*;
 
-pub use entrance::ENTRANCE;
 pub use fetch::{files, is_robloxs, picture, Transport};
+pub use logo::{stops, LOGO, TILT};
 pub use model::{read, Avatar, Files};
-pub use render::{driver, Renderer};
 
 use crate::{branding, version};
+use entrance::ENTRANCE;
+use render::{driver, Renderer};
 
-/// The logo's square on the page this is drawn for, 1024x754: left, top, side.
-const LOGO: [f64; 3] = [390.0, 16.0, 1080.0];
-/// How far left of the logo the picture begins, in that page's pixels.
+/// How far left of the logo the picture begins, in pixels of the page this is
+/// drawn for, 1024x754.
 const MARGIN: f64 = 90.0;
 /// The character's right and lower end on that page, and how much of either may
 /// be cut off.
@@ -101,6 +101,22 @@ enum Doing {
     Waiting,
 }
 
+/// Whether the graphics card is quick enough. The last two stay until a restart,
+/// whatever is shown.
+enum Verdict {
+    /// Not known yet: how long each frame so far took.
+    Timing(Vec<Duration>),
+    Good,
+    /// It is too slow, or something went wrong.
+    Failed,
+}
+
+impl Default for Verdict {
+    fn default() -> Verdict {
+        Verdict::Timing(Vec::new())
+    }
+}
+
 mod imp {
     use super::*;
 
@@ -120,11 +136,7 @@ mod imp {
         doing: Cell<Doing>,
         pub(super) held: Cell<bool>,
         pub(super) busy: OnceCell<Box<dyn Fn() -> bool>>,
-        times: RefCell<Vec<Duration>>,
-        /// It was quick enough.
-        pub(super) good: Cell<bool>,
-        /// It was not, or something failed. Not tried again until a restart.
-        pub(super) failed: Cell<bool>,
+        pub(super) verdict: RefCell<Verdict>,
     }
 
     #[glib::object_subclass]
@@ -173,8 +185,7 @@ mod imp {
         /// Start drawing, if there is something to draw and nothing against it.
         pub(super) fn go(&self) {
             let obj = self.obj();
-            let ready = obj.is_mapped() && self.avatar.borrow().is_some() && !self.held.get();
-            if !ready || self.doing.get() != Doing::Nothing {
+            if !self.is_ready() || self.doing.get() != Doing::Nothing {
                 return;
             }
             if self.is_busy() {
@@ -193,18 +204,23 @@ mod imp {
             obj.add_tick_callback(|view, clock| view.imp().tick(clock.frame_time()));
         }
 
+        fn is_ready(&self) -> bool {
+            let stopped = self.held.get() || matches!(*self.verdict.borrow(), Verdict::Failed);
+            self.obj().is_mapped() && self.avatar.borrow().is_some() && !stopped
+        }
+
         fn is_busy(&self) -> bool {
             self.busy.get().is_some_and(|busy| busy())
         }
 
         fn tick(&self, now: i64) -> glib::ControlFlow {
             let obj = self.obj();
-            if !obj.is_mapped() || self.avatar.borrow().is_none() || self.held.get() || self.is_busy() {
+            if !self.is_ready() || self.is_busy() {
                 self.doing.set(Doing::Nothing);
                 self.go();
                 return glib::ControlFlow::Break;
             }
-            if !self.good.get() {
+            if matches!(*self.verdict.borrow(), Verdict::Timing(_)) {
                 obj.queue_render();
                 return glib::ControlFlow::Continue;
             }
@@ -235,11 +251,9 @@ mod imp {
             };
             let started = Instant::now();
             renderer.draw(self.t.get(), self.region.get(), self.size.get())?;
-            if self.good.get() {
-                return Ok(());
-            }
+            let mut verdict = self.verdict.borrow_mut();
+            let Verdict::Timing(times) = &mut *verdict else { return Ok(()) };
             renderer.finish();
-            let mut times = self.times.borrow_mut();
             times.push(started.elapsed());
             if times.len() < TRIED {
                 return Ok(());
@@ -253,13 +267,13 @@ mod imp {
                 remember_slow(&name, &slow_list());
                 return Err(format!("too slow with {name}"));
             }
-            self.good.set(true);
+            *verdict = Verdict::Good;
             Ok(())
         }
 
         /// Leave it to the flat logo.
         fn give_up(&self, why: &str) {
-            if self.failed.replace(true) {
+            if matches!(self.verdict.replace(Verdict::Failed), Verdict::Failed) {
                 return;
             }
             tracing::debug!(target: "window", "no 3D logo: {why}");
@@ -305,7 +319,7 @@ impl View {
     pub fn show_avatar(&self, avatar: Avatar) {
         let imp = self.imp();
         self.clear();
-        if imp.failed.get() {
+        if matches!(*imp.verdict.borrow(), Verdict::Failed) {
             return;
         }
         imp.avatar.replace(Some(avatar));
@@ -338,7 +352,8 @@ impl View {
     /// Whether this shows the logo, so that the flat one must not be under it:
     /// the solid one moves.
     pub fn shows_logo(&self) -> bool {
-        self.is_mapped() && self.imp().good.get() && self.imp().renderer.borrow().is_some()
+        let imp = self.imp();
+        self.is_mapped() && matches!(*imp.verdict.borrow(), Verdict::Good) && imp.renderer.borrow().is_some()
     }
 }
 
@@ -350,8 +365,8 @@ mod tests {
     fn placed(width: f64, height: f64) -> Option<(Rect, [f64; 4])> {
         let scale = (width / 1024.0).min(height / 754.0).clamp(0.7, 1.6);
         let side = if width < 600.0 { 24.0 } else { 64.0 };
-        let x = (width - 634.0 * scale).max(side + 130.0 + 12.0 + 112.0 - 18.0);
-        place([x.round(), (16.0 * scale).round(), (1080.0 * scale).round()], width, height)
+        let x = (width - (1024.0 - LOGO[0]) * scale).max(side + 130.0 + 12.0 + 112.0 - 18.0);
+        place([x.round(), (LOGO[1] * scale).round(), (LOGO[2] * scale).round()], width, height)
     }
 
     #[test]
