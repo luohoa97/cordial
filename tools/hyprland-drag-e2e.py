@@ -20,8 +20,8 @@ explicitly for every child and refuses to start if the private directory
 already holds a compositor.
 
 The virtual pointer is `zwlr_virtual_pointer_v1` into the *nested* Hyprland,
-which is the one form of injection AGENTS.md allows. It must exist before
-Cordial starts, because Cordial reads the seat's capabilities once.
+which is the one form of injection AGENTS.md allows. It exists before Cordial
+starts, as a real mouse would.
 
 What this measures, and the control. Each right drag is run and the readbacks
 are `cordial_pointerlock` (`requested`, `confirmed`, `held_for_lock`) and the
@@ -168,8 +168,33 @@ def start_stack():
         time.sleep(0.3)
     if not os.path.exists(f"{RT}/wayland-1"):
         sys.exit(f"FAIL: Hyprland never created its socket; see {OUT}/hypr.log")
-    sigs = os.listdir(f"{RT}/hypr")
-    return f"{RT}/wayland-1", sigs[0]
+    sig = os.listdir(f"{RT}/hypr")[0]
+    wait_for_output_and_keyboard(sig)
+    return f"{RT}/wayland-1", sig
+
+
+def wait_for_output_and_keyboard(sig, timeout=10):
+    """Fail here if the nested Hyprland came up with no monitor or no keyboard.
+
+    Hyprland 0.56.2 with aquamarine 0.15.1 sometimes never announces what KWin
+    gave it, and never recovers (11 of 114 parallel starts; none of 121 with
+    0.57.2 and aquamarine 0.16.0). The client then runs, and every pointer
+    assertion fails as though Cordial had lost the pointer. Polled, because a
+    good start can take a moment. The keyboard is the KWin seat's own, so it is
+    due before any virtual device exists.
+    """
+    want = {"monitor": ("monitors", "Monitor "), "keyboard": ("devices", "Keyboard at")}
+    deadline = time.time() + timeout
+    while True:
+        missing = [name for name, (query, mark) in want.items() if mark not in in_box(
+            f"XDG_RUNTIME_DIR={RT} HYPRLAND_INSTANCE_SIGNATURE={sig} hyprctl {query}").stdout]
+        if not missing:
+            return
+        if time.time() > deadline:
+            sys.exit(f"FAIL: the nested Hyprland has no {' and no '.join(missing)} after {timeout} s. "
+                     f"That is the nested compositor and not Cordial, which has not been started; "
+                     f"run it again, or use Hyprland 0.57 or later. See {OUT}/hypr.log")
+        time.sleep(0.3)
 
 
 def stop_stack():

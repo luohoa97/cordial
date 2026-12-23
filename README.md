@@ -133,7 +133,7 @@ Diagram and data flow: [`docs/architecture.md`](docs/architecture.md).
 
 x86-64 or aarch64 Linux. Wayland is the primary backend and X11 is supported
 ([`docs/adr/ADR-024-x11-is-supported-again.md`](docs/adr/ADR-024-x11-is-supported-again.md)).
-aarch64 is new and untested on real ARM64 hardware — see
+aarch64 is newer: games have been played on a Raspberry Pi 5 with the `.deb`. See
 [`docs/multiarch.md`](docs/multiarch.md) for what has and has not been
 checked. The Arch package is x86-64 only; Arch Linux itself does not build for
 aarch64.

@@ -48,8 +48,8 @@
 #
 # **appimage, deb and rpm are matrixed over x86_64 and aarch64; arch is not.**
 # GitHub gives free arm64 runners on a public repository (`ubuntu-24.04-arm`),
-# and the three container images these jobs already use --
-# `registry.fedoraproject.org/fedora:44`, `ubuntu:24.04`, `ubuntu:25.10` -- are
+# and the two container images these jobs already use --
+# `registry.fedoraproject.org/fedora:44` and `ubuntu:24.04` -- are
 # confirmed multi-arch (`podman manifest inspect` lists an arm64 entry for
 # each), so pointing the same container at an arm64 runner is not a new
 # assumption, just an unused one until now. `archlinux:base-devel` is not: Arch
@@ -366,20 +366,11 @@ jobs:
         run: python3 tools/appimage-web-check.py dist/*.AppImage
 
   deb:
-    # **This comment used to argue the LTS was impossible, and that argument is
-    # now wrong in both halves.** It said the `v4_20` gtk4 feature made
-    # `gtk4 >= 4.20` a hard floor, and that lowering it "would give up the
-    # libadwaita the shell is built on". The floor was never load-bearing: the
-    # code uses `CssProvider::load_from_string` and `ToplevelState::SUSPENDED`
-    # and nothing above 4.12, so the floor came down to `v4_12`/`v1_5` and
-    # gave up nothing. Ubuntu 24.04's 4.14.5 clears it, and both crates built
-    # clean with the webview feature against that LTS during ADR-032.
-    #
-    # The base is still 25.10 because moving it is a change to what this job
-    # produces, not a comment fix, and nobody has watched a 24.04 .deb job go
-    # green end to end. That is the only thing keeping it here -- not the
-    # dependency floor, which no longer excludes the LTS. See ADR-032.
-    name: .deb (Ubuntu 25.10, ${{ matrix.arch }})
+    # The oldest Ubuntu Cordial builds on, and an LTS, so the archive keeps
+    # serving its packages. This was 25.10 until five months after that release
+    # stopped being supported, when its packages could have left the archive
+    # and failed every release at `apt-get update`.
+    name: .deb (Ubuntu 24.04, ${{ matrix.arch }})
     needs: scope
     strategy:
       fail-fast: false
@@ -389,7 +380,7 @@ jobs:
           && '[{"arch":"x86_64","runner":"ubuntu-latest"},{"arch":"aarch64","runner":"ubuntu-24.04-arm"}]'
           || '[{"arch":"x86_64","runner":"ubuntu-latest"}]') }}
     runs-on: ${{ matrix.runner }}
-    container: ubuntu:25.10
+    container: ubuntu:24.04
     timeout-minutes: 60
     steps:
       - name: Install build dependencies

@@ -1,25 +1,21 @@
 //! Creating the window: the registry, the seat's capabilities and `open`.
 
 use std::ffi::{c_char, c_void, CStr, CString};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicPtr, AtomicU32, AtomicU64, Ordering};
 use std::sync::Mutex;
 
-use super::keyboard::KEYBOARD_LISTENER;
 use super::libs::{WlClient, WlEgl};
-use super::lock_state::LOCK;
-use super::pointer::{canvas_scale, pack_pointer_position, to_pixels, POINTER_LISTENER, WATCH_POINTER_LISTENER};
+use super::pointer::{canvas_scale, pack_pointer_position, to_pixels};
 use super::pointer_lock::{drag_lock_allowed, no_drag_lock, no_pointer_lock, on_hyprland};
 use super::protocol::{
-    no_canvas_clamp, KeyboardListener, PointerListener, RegistryListener, RelativePointerListener, SeatListener,
-    TextInputListener, TouchListener, WlInterface, POINTER_CONSTRAINTS_INTERFACE, RELATIVE_POINTER_INTERFACE,
-    RELATIVE_POINTER_MANAGER_GET_RELATIVE_POINTER, RELATIVE_POINTER_MANAGER_INTERFACE, TEXT_INPUT_INTERFACE,
+    no_canvas_clamp, RegistryListener, SeatListener, TextInputListener, TouchListener, WlInterface,
+    POINTER_CONSTRAINTS_INTERFACE, RELATIVE_POINTER_MANAGER_INTERFACE, TEXT_INPUT_INTERFACE,
     TEXT_INPUT_MANAGER_GET_TEXT_INPUT, TEXT_INPUT_MANAGER_INTERFACE, VIEWPORTER_GET_VIEWPORT, VIEWPORTER_INTERFACE,
     VIEWPORT_INTERFACE, VIEWPORT_SET_DESTINATION, WL_COMPOSITOR_CREATE_SURFACE, WL_DISPLAY_GET_REGISTRY,
     WL_REGISTRY_BIND, WL_SEAT_CAPABILITY_KEYBOARD, WL_SEAT_CAPABILITY_POINTER, WL_SEAT_CAPABILITY_TOUCH,
-    WL_SEAT_GET_KEYBOARD, WL_SEAT_GET_POINTER, WL_SEAT_GET_TOUCH, WL_SUBCOMPOSITOR_GET_SUBSURFACE,
-    WL_SUBSURFACE_SET_DESYNC, WL_SUBSURFACE_SET_POSITION, WL_SURFACE_COMMIT,
+    WL_SEAT_GET_TOUCH, WL_SUBCOMPOSITOR_GET_SUBSURFACE, WL_SUBSURFACE_SET_DESYNC, WL_SUBSURFACE_SET_POSITION,
+    WL_SURFACE_COMMIT,
 };
-use super::relative::RELATIVE_POINTER_LISTENER;
 use super::text_input::{ImeState, PendingImeGroup, TEXT_INPUT_LISTENER};
 use super::touch::TOUCH_LISTENER;
 use super::{current, Geometry, HostWindowCell, WaylandWindow, WINDOW};
@@ -33,21 +29,15 @@ static SEAT_CAPS: AtomicU32 = AtomicU32::new(0);
 ///
 /// **The later ones are the point.** This used to store and stop, and `open`
 /// read the atomic exactly once to decide which devices to ask for -- so a
-/// touchscreen (or a mouse, or a keyboard) plugged in after startup updated a
-/// number nothing looked at again, and was silently ignored for the life of the
-/// session. Touch is where that stops being theoretical: a tablet whose
-/// keyboard cover is folded back, or a screen on a USB-C dock, arrives long
-/// after the window is up.
+/// device plugged in after startup updated a number nothing looked at again,
+/// and was silently ignored for the life of the session. Touch was picked up
+/// first; a keyboard or mouse that arrived late stayed dead, on sway in every
+/// run, while GTK's own widgets went on hearing it.
 ///
-/// Only touch is picked up late here, and that is a stated limit rather than an
-/// oversight. Binding a `wl_pointer` from this callback would mean the pointer
-/// listener, the enter/leave canvas tracking and the pointer-lock objects all
-/// coming into existence halfway through a frame, and `open` currently owns
-/// that whole graph; a keyboard means an xkb state to build from a keymap event
-/// that has not arrived. Touch needs one proxy and one listener, and nothing
-/// downstream of it caches a null. So: **a touchscreen connected after startup
-/// works, a mouse or keyboard connected after startup still does not**, and the
-/// line printed below is how a user finds that out rather than wondering.
+/// A device can also go and come back, which is what a wireless keyboard does
+/// when it is the only one on the seat. The compositor may retire the old
+/// object when that happens and wlroots does, so a keyboard or pointer whose
+/// capability is withdrawn is dropped here and asked for afresh next time.
 unsafe extern "C" fn seat_capabilities(_data: *mut c_void, seat: *mut c_void, caps: u32) {
     let previous = SEAT_CAPS.swap(caps, Ordering::SeqCst);
     if previous == caps {
@@ -59,6 +49,23 @@ unsafe extern "C" fn seat_capabilities(_data: *mut c_void, seat: *mut c_void, ca
     // afterwards and binds from it.
     let _ = seat;
     let Some(w) = current() else { return };
+    tracing::info!(
+        target: "wayland",
+        "the seat's devices changed: pointer={} keyboard={} touch={}",
+        caps & WL_SEAT_CAPABILITY_POINTER != 0,
+        caps & WL_SEAT_CAPABILITY_KEYBOARD != 0,
+        caps & WL_SEAT_CAPABILITY_TOUCH != 0
+    );
+    if caps & WL_SEAT_CAPABILITY_POINTER != 0 {
+        w.bind_pointer();
+    } else {
+        w.drop_pointer();
+    }
+    if caps & WL_SEAT_CAPABILITY_KEYBOARD != 0 {
+        w.bind_keyboard();
+    } else {
+        w.drop_keyboard();
+    }
     if caps & WL_SEAT_CAPABILITY_TOUCH != 0 {
         w.bind_touch();
         // Deliberately not `input::report_touchscreen(true)`, which this used
@@ -69,14 +76,13 @@ unsafe extern "C" fn seat_capabilities(_data: *mut c_void, seat: *mut c_void, ca
         // while the engine went on waiting for input, and Bee Swarm Simulator
         // stayed on "Loading..." (3 of 3, docs/analysis/movement-keys.md).
     }
-    // A withdrawn touch capability leaves the `wl_touch` object in place, and
-    // that is a stated limit rather than a considered release policy:
-    // `wl_touch.release` arrives in `wl_seat` version 3 and this file binds the
-    // seat at 1, so there is no request to send and no `wl_proxy_destroy`
-    // wired here. A screen unplugged and plugged back in therefore reuses the
-    // same object. Whether a compositor resumes delivering to it is **not
-    // tested** -- nobody here has a touchscreen to unplug -- and if one does
-    // not, touch would stay dead until the client restarts.
+    // A withdrawn touch capability leaves the `wl_touch` object in place, where
+    // the keyboard and pointer above are dropped, and that is a stated limit
+    // rather than a considered release policy. A screen unplugged and plugged
+    // back in therefore reuses the same object. Whether a compositor resumes
+    // delivering to it is **not tested** -- nobody here has a touchscreen to
+    // unplug -- and if one does not, touch would stay dead until the client
+    // restarts.
     //
     // What must not be left in place is the engine's idea of what is on the
     // glass, so anything still down is cancelled. A contact nothing ever closes
@@ -89,6 +95,52 @@ unsafe extern "C" fn seat_capabilities(_data: *mut c_void, seat: *mut c_void, ca
 }
 
 unsafe extern "C" fn seat_name(_data: *mut c_void, _seat: *mut c_void, _name: *const std::ffi::c_char) {}
+
+impl WaylandWindow {
+    /// Ask `seat` for one of its devices and listen to it.
+    ///
+    /// Only for a capability the seat has advertised: asking for one it has not
+    /// disconnects the client rather than returning null.
+    pub(super) fn bind_seat_device<L>(
+        &self,
+        seat: *mut c_void,
+        request: u32,
+        interface: *const WlInterface,
+        version: u32,
+        listener: &'static L,
+    ) -> *mut c_void {
+        // SAFETY: `seat` is a live `wl_seat` proxy `open` bound at `version`,
+        // `interface` is the one `request` makes, and `listener` is a `'static`
+        // array with one slot per event of that interface.
+        unsafe {
+            let device = (self.wl.marshal_flags)(seat, request, interface, version, 0, std::ptr::null_mut::<c_void>());
+            if device.is_null() {
+                tracing::warn!(target: "wayland", "wl_seat request {request} returned nothing");
+                return device;
+            }
+            (self.wl.add_listener)(device, listener as *const L as *const c_void, std::ptr::null_mut());
+            (self.wl.flush)(self.display);
+            device
+        }
+    }
+
+    /// Forget a device whose capability the seat withdrew.
+    ///
+    /// Not only cleared: a compositor that kept the old object alive would
+    /// deliver to it and to its replacement, and every key would arrive twice
+    /// (`INFERRED`; wlroots retires the old one). A version 1 device has no
+    /// `release` request, so this is all there is to do, and libwayland discards
+    /// whatever is still sent to it. The watching pointer is version 5 and has
+    /// one; not sending it leaves the compositor one idle object.
+    pub(super) fn drop_seat_device(&self, slot: &AtomicPtr<c_void>) {
+        let device = slot.swap(std::ptr::null_mut(), Ordering::Relaxed);
+        if !device.is_null() {
+            // SAFETY: a live proxy this module made, and the slot was its only
+            // holder.
+            unsafe { (self.wl.proxy_destroy)(device) };
+        }
+    }
+}
 
 static SEAT_LISTENER: SeatListener = SeatListener { capabilities: seat_capabilities, name: seat_name };
 
@@ -273,25 +325,6 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
     let display =
         host.wl_display().ok_or_else(|| "GTK's display is not a Wayland display (GDK_BACKEND?)".to_string())?;
     let parent_surface = host.wl_surface().ok_or_else(|| "GTK's window has no wl_surface".to_string())?;
-    // This must be GDK's pointer, not another `wl_seat.get_pointer` object.
-    // GDK owns the desktop cursor visible over this GTK window; a constraint
-    // on Cordial's separate event pointer can be acknowledged as locked while
-    // leaving that real cursor free, which is the observed escape bug.
-    let capture_pointer = host.wl_pointer().unwrap_or(std::ptr::null_mut());
-    if !capture_pointer.is_null() {
-        // **Not "the KWin workaround", which is what this used to say.** The
-        // branch has no compositor test in it -- it fires wherever GDK exposes
-        // a pointer, which is everywhere -- so a GNOME session's log claimed a
-        // workaround for a compositor it was not running, in a report about
-        // something else entirely. The reason is the one in the comment above,
-        // and it is not specific to any compositor.
-        tracing::debug!(
-            target: "wayland",
-            "pointer capture uses GDK's own wl_pointer on the GTK \
-             toplevel; locking any other pointer object is acknowledged while leaving the \
-             desktop cursor free"
-        );
-    }
     let (cx, cy, cw, ch) = host.content_rect().ok_or_else(|| "GTK's window has no content allocation".to_string())?;
 
     // ---- registry: walk every global, remembering the ones this backend
@@ -531,53 +564,27 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
     // `pointer_enter`, in `pointer`, is what keeps this one from acting on the ones
     // aimed at the header bar.
     //
-    // Both are null when the seat does not advertise them, which the rest of
-    // this module already copes with -- every use downstream is behind an
-    // `is_null` guard, because a compositor can withdraw a capability at
-    // runtime and both were already optional in practice. A headless seat
-    // therefore loses input and keeps rendering, which is exactly what an
-    // agent's run wants and is a great deal better than dying at startup.
+    // Asked for at the end of `open`, by the same `bind_pointer` and
+    // `bind_keyboard` that `seat_capabilities` calls for a device plugged in
+    // later. A seat without them loses input and keeps rendering, which is a
+    // great deal better than dying at startup.
     let caps = SEAT_CAPS.load(Ordering::SeqCst);
-    let pointer = if caps & WL_SEAT_CAPABILITY_POINTER != 0 {
-        unsafe {
-            (wl.marshal_flags)(seat, WL_SEAT_GET_POINTER, wl.pointer_interface, 1, 0, std::ptr::null_mut::<c_void>())
-        }
-    } else {
-        tracing::warn!(target: "wayland", "the seat advertises no pointer; running without one");
-        std::ptr::null_mut()
-    };
-    let keyboard = if caps & WL_SEAT_CAPABILITY_KEYBOARD != 0 {
-        unsafe {
-            (wl.marshal_flags)(seat, WL_SEAT_GET_KEYBOARD, wl.keyboard_interface, 1, 0, std::ptr::null_mut::<c_void>())
-        }
-    } else {
-        tracing::warn!(target: "wayland", "the seat advertises no keyboard; running without one");
-        std::ptr::null_mut()
-    };
+    if caps & WL_SEAT_CAPABILITY_POINTER == 0 {
+        tracing::warn!(target: "wayland", "the seat advertises no pointer; running without one until it does");
+    }
+    if caps & WL_SEAT_CAPABILITY_KEYBOARD == 0 {
+        tracing::warn!(target: "wayland", "the seat advertises no keyboard; running without one until it does");
+    }
     // The frame-watching pointer, Hyprland only and only when the drag lock is
     // wanted there: a second seat object at version 5, because the first is
     // version 1 and a version 1 pointer is sent no frames. See [`DragHold`].
-    let watch_pointer = if on_hyprland()
+    // The seat is bound here whatever it has, because the registry is not kept.
+    let watch_seat = if on_hyprland()
         && drag_lock_allowed(true, std::env::var("CORDIAL_DRAG_LOCK").ok().as_deref())
         && !no_drag_lock()
-        && caps & WL_SEAT_CAPABILITY_POINTER != 0
         && seat_ver >= 5
     {
-        let watch_seat = bind(seat_name, 5, seat_ver, unsafe { &*wl.seat_interface }, "wl_seat");
-        if watch_seat.is_null() {
-            std::ptr::null_mut()
-        } else {
-            unsafe {
-                (wl.marshal_flags)(
-                    watch_seat,
-                    WL_SEAT_GET_POINTER,
-                    wl.pointer_interface,
-                    5,
-                    0,
-                    std::ptr::null_mut::<c_void>(),
-                )
-            }
-        }
+        bind(seat_name, 5, seat_ver, unsafe { &*wl.seat_interface }, "wl_seat")
     } else {
         std::ptr::null_mut()
     };
@@ -586,9 +593,9 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
     // `missing_capability` error and the compositor answers it by disconnecting
     // the client. The capability check is not politeness.
     //
-    // Bound here but *listened to* below, alongside the pointer and keyboard
-    // listeners, because `bind_touch` -- which is what a hot-plugged screen
-    // goes through -- needs the window to exist and this does not yet.
+    // Bound here but *listened to* below, once the window is published,
+    // because `bind_touch` -- which is what a hot-plugged screen goes through
+    // -- needs the window to exist and this does not yet.
     let touch = if caps & WL_SEAT_CAPABILITY_TOUCH != 0 && !super::input::no_touch() {
         unsafe { (wl.marshal_flags)(seat, WL_SEAT_GET_TOUCH, wl.touch_interface, 1, 0, std::ptr::null_mut::<c_void>()) }
     } else {
@@ -617,48 +624,24 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
     // that has stopped moving and reports nothing, which is worse than no lock
     // at all. So the constraints manager is only kept when the relative-pointer
     // manager is there too, and the pair is treated as one capability.
-    let relative_pointer = globals.relative_pointer_manager.and_then(|(name, ver)| {
-        let mgr = bind(name, 1, ver, &RELATIVE_POINTER_MANAGER_INTERFACE, "zwp_relative_pointer_manager_v1");
-        if mgr.is_null() || capture_pointer.is_null() {
-            return None;
-        }
-        // SAFETY: `mgr` is a live proxy and `capture_pointer` is GDK's live,
-        // borrowed pointer on this same connection. The argument list matches
-        // `get_relative_pointer`'s "no" signature.
-        let rp = unsafe {
-            (wl.marshal_flags)(
-                mgr,
-                RELATIVE_POINTER_MANAGER_GET_RELATIVE_POINTER,
-                &RELATIVE_POINTER_INTERFACE,
-                1,
-                0,
-                std::ptr::null_mut::<c_void>(),
-                capture_pointer,
-            )
-        };
-        (!rp.is_null()).then_some(rp)
+    //
+    // The relative pointer itself belongs to one `wl_pointer` of GDK's, so it is
+    // made by `bind_relative_pointer`, at the end of `open` or when GDK has one.
+    let relative_pointer_manager = globals.relative_pointer_manager.map_or(std::ptr::null_mut(), |(name, ver)| {
+        bind(name, 1, ver, &RELATIVE_POINTER_MANAGER_INTERFACE, "zwp_relative_pointer_manager_v1")
     });
-    let pointer_constraints = match (globals.pointer_constraints, relative_pointer) {
-        (Some((name, ver)), Some(_)) => {
+    let pointer_constraints = match globals.pointer_constraints {
+        Some((name, ver)) if !relative_pointer_manager.is_null() => {
             bind(name, 1, ver, &POINTER_CONSTRAINTS_INTERFACE, "zwp_pointer_constraints_v1")
         }
         _ => {
-            if capture_pointer.is_null() {
-                tracing::warn!(
-                    target: "wayland",
-                    "GDK exposed no wl_pointer for its default seat; \
-                     pointer capture is disabled rather than attaching a false lock to \
-                     Cordial's secondary pointer"
-                );
-            } else {
-                tracing::warn!(
-                    target: "wayland",
-                    "this compositor advertises no \
-                     zwp_pointer_constraints_v1/zwp_relative_pointer_manager_v1 pair; \
-                     the pointer cannot be captured, so first person and camera drags \
-                     will let the cursor leave the window"
-                );
-            }
+            tracing::warn!(
+                target: "wayland",
+                "this compositor advertises no \
+                 zwp_pointer_constraints_v1/zwp_relative_pointer_manager_v1 pair; \
+                 the pointer cannot be captured, so first person and camera drags \
+                 will let the cursor leave the window"
+            );
             std::ptr::null_mut()
         }
     };
@@ -715,13 +698,15 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         viewport_dest: Mutex::new((cw, ch)),
         parent_surface,
         seat,
-        pointer,
-        capture_pointer,
-        keyboard,
-        touch: std::sync::atomic::AtomicPtr::new(touch),
+        watch_seat,
+        pointer: AtomicPtr::new(std::ptr::null_mut()),
+        watch_pointer: AtomicPtr::new(std::ptr::null_mut()),
+        keyboard: AtomicPtr::new(std::ptr::null_mut()),
+        touch: AtomicPtr::new(touch),
         text_input: text_input.unwrap_or(std::ptr::null_mut()),
         pointer_constraints,
-        relative_pointer: relative_pointer.unwrap_or(std::ptr::null_mut()),
+        relative_pointer_manager,
+        relative_pointer: AtomicPtr::new(std::ptr::null_mut()),
         locked_pointer: Mutex::new(std::ptr::null_mut()),
         lock_requested_at: Mutex::new(None),
         lock_inactive_since: Mutex::new(None),
@@ -820,39 +805,14 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
     });
 
     // Listeners that dereference `current()` can only be installed now.
+    if caps & WL_SEAT_CAPABILITY_POINTER != 0 {
+        host.bind_pointer();
+    }
+    if caps & WL_SEAT_CAPABILITY_KEYBOARD != 0 {
+        host.bind_keyboard();
+    }
+    host.bind_relative_pointer();
     unsafe {
-        if !pointer.is_null() {
-            (host.wl.add_listener)(
-                pointer,
-                &POINTER_LISTENER as *const PointerListener as *const c_void,
-                std::ptr::null_mut(),
-            );
-            // The cursor is hidden from `pointer_enter`, not here — see
-            // `hide_pointer`. Sending it at setup was wrong twice over: there
-            // is no valid serial to send yet, and the request has to be
-            // repeated on every enter regardless.
-        }
-        if !watch_pointer.is_null() {
-            (host.wl.add_listener)(
-                watch_pointer,
-                &WATCH_POINTER_LISTENER as *const PointerListener as *const c_void,
-                std::ptr::null_mut(),
-            );
-            LOCK.watch_frames();
-            tracing::info!(
-                target: "wayland",
-                "Hyprland takes the camera button away when the pointer lock \
-                 activates and never reports its release; a version-5 pointer is watching for \
-                 the frame that does, so right-drag can hold the lock"
-            );
-        }
-        if !keyboard.is_null() {
-            (host.wl.add_listener)(
-                keyboard,
-                &KEYBOARD_LISTENER as *const KeyboardListener as *const c_void,
-                std::ptr::null_mut(),
-            );
-        }
         if !touch.is_null() {
             (host.wl.add_listener)(
                 touch,
@@ -860,13 +820,6 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
                 std::ptr::null_mut(),
             );
             tracing::info!(target: "wayland", "the seat has a touchscreen; wl_touch bound");
-        }
-        if !host.relative_pointer.is_null() {
-            (host.wl.add_listener)(
-                host.relative_pointer,
-                &RELATIVE_POINTER_LISTENER as *const RelativePointerListener as *const c_void,
-                std::ptr::null_mut(),
-            );
         }
         if !host.text_input.is_null() {
             (host.wl.add_listener)(

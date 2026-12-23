@@ -14,10 +14,9 @@ Three instruments here are different from that script's, and each replaces one
 that could not see a failure:
 
   * **sway, not cage.** cage advertises no `zwp_text_input_manager_v3` and its
-    seat never gains a keyboard. Cordial reads seat capabilities once, at
-    `open()`, so under cage it never binds its own `wl_keyboard` -- and the
-    guard that stops GDK and Cordial both inserting the same character never
-    runs. `docs/analysis/log-text-entry.md` labelled that guard `INFERRED` for exactly this
+    seat never gains a keyboard. Cordial binds its own `wl_keyboard` only when
+    the seat has one, so under cage it never does -- and the guard that stops
+    GDK and Cordial both inserting the same character never runs. `docs/analysis/log-text-entry.md` labelled that guard `INFERRED` for exactly this
     reason.
 
   * **A virtual keyboard that is held open from before the client starts**, so

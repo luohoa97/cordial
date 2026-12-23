@@ -10,8 +10,9 @@ problems reported with the other formats come from those libraries differing.
 
 ## What you need
 
-- **x86-64 Linux, or aarch64.** Nothing has been run on real ARM64 hardware;
-  [`multiarch.md`](multiarch.md) says what has been checked.
+- **x86-64 Linux, or aarch64.** On ARM, start with the `.deb` if your system can
+  install it: it is the package reported playing a game on a Raspberry Pi 5.
+  [`multiarch.md`](multiarch.md) says what else has been tried.
 - **A Wayland session.** Wayland is the primary backend. X11 works too
   ([ADR-024](adr/ADR-024-x11-is-supported-again.md)) and is the rougher one:
   what you type into a text box is drawn by a small window laid over the box
@@ -106,6 +107,18 @@ flatpak install cordial io.github.luohoa97.Cordial//stable
 ```
 
 To follow `main` on purpose, install `io.github.luohoa97.Cordial//master`.
+
+**The `.flatpak` file** on the
+[release page](https://github.com/luohoa97/cordial/releases/latest) installs the
+same thing from one download, and `flatpak update` then keeps it on `stable`:
+
+```bash
+flatpak install --user ./Cordial-*-x86_64.flatpak    # or -aarch64
+```
+
+The files on releases up to 0.36.2 never update and are labelled `master`. If you
+installed one, run `flatpak uninstall --user io.github.luohoa97.Cordial//master`
+first (drop `--user` if you installed it system-wide). Your profiles are kept.
 
 **Flatpak limitation.** The updater asks NetworkManager on the system bus
 whether your connection is metered. The sandbox has no system bus, so the check
