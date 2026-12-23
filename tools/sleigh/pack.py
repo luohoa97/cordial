@@ -1,7 +1,7 @@
 """Finishes the layers that sleigh.py renders: python3 pack.py RAW OUT
 
-Puts the shadow on the page into back.png and Santa's shadow on the sleigh into santa.png, clears what
-front.png hides, shrinks the files, and writes slot.json and place.json. Then checks that the
+Puts the shadow on the page into back.png and Santa's shadow on the sleigh into santa.png, and once more alone
+into shade.png for the player's character in 3D, clears what front.png hides, shrinks the files, and writes slot.json and place.json. Then checks that the
 layers add up to the render of the whole scene, and that the camera's numbers meet its dots.
 """
 import json
@@ -64,6 +64,7 @@ shade = black(np.where(shade > 5, shade, 0))
 whole = over(load(f"{raw}/full.png"), page_shadow)
 layers["back"] = over(layers["back"], page_shadow)
 layers["santa"] = over(layers["santa"], shade)
+layers["shade"] = shade
 
 # --- the files. What front.png hides goes, except near its edge, where scaling would show the hole.
 covered = np.array(Image.fromarray((layers["front"][..., 3] >= 254.5).astype(np.uint8)).filter(ImageFilter.MinFilter(9))) > 0
@@ -122,4 +123,4 @@ for (name, point), colour in zip(scene["marks"].items(), ((1, 0, 0), (0, 1, 0), 
 solid = np.where(over(layers["santa"], over(layers["front"], layers["back"]))[..., 3] > 200)
 print(f"on the page: x {left + solid[1].min() / k:.0f} to {left + solid[1].max() / k:.0f}, y {top + solid[0].min() / k:.0f} to {top + solid[0].max() / k:.0f}")
 sizes = [os.path.getsize(f"{out}/{n}.png") // 1000 for n in layers]
-print("back, santa, front:", sizes, "kB, together", sum(sizes))
+print("back, santa, front, shade:", sizes, "kB, together", sum(sizes))

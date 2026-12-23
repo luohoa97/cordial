@@ -92,11 +92,12 @@ pub fn in_flatpak() -> bool {
 /// for it to run. Read-only, all of them: a plugin gets to execute the
 /// interpreter, not to modify it.
 fn interpreter() -> Option<(PathBuf, Vec<PathBuf>)> {
-    which_deno().map(interpreter_at)
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    which_deno().map(|found| interpreter_at(found, home.as_deref()))
 }
 
 /// [`interpreter`] for a `deno` already found.
-fn interpreter_at(found: PathBuf) -> (PathBuf, Vec<PathBuf>) {
+fn interpreter_at(found: PathBuf, home: Option<&Path>) -> (PathBuf, Vec<PathBuf>) {
     let real = std::fs::canonicalize(&found).unwrap_or_else(|_| found.clone());
     let mut binds = vec![real.clone()];
 
@@ -119,6 +120,15 @@ fn interpreter_at(found: PathBuf) -> (PathBuf, Vec<PathBuf>) {
             binds.push(parent.to_path_buf());
         }
     }
+    // `/`, or anything holding the home directory, is nobody's install prefix,
+    // and binding it hands the plugin everything under it. `/bin/deno` through
+    // a merged `/usr` gives the first, a link in `~/bin` the second.
+    let whole = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let home = home.map(whole);
+    binds.retain(|b| {
+        let b = whole(b);
+        b.parent().is_some() && !home.as_ref().is_some_and(|h| h.starts_with(&b))
+    });
     (real, binds)
 }
 
@@ -277,10 +287,10 @@ pub fn command(sandbox: Sandbox, entry: &Path, reload: bool) -> Command {
 ///
 /// **It does not hide all of the user's home.** [`interpreter`] binds the
 /// interpreter's enclosing prefix read-only, since a versioned install keeps
-/// its libraries a level up, and nothing caps that to outside `$HOME`. A
-/// `deno` at `~/.local/bin/deno` binds `~/.local`, which contains
-/// `~/.local/share/cordial/profiles/` with the session token. Narrowing the
-/// bind is the fix and is not yet done.
+/// its libraries a level up. `/` and `$HOME` itself are never bound, but a
+/// prefix inside `$HOME` is. A `deno` at `~/.local/bin/deno` binds `~/.local`,
+/// which contains `~/.local/share/cordial/profiles/` with the session token.
+/// Narrowing the bind is the fix and is not yet done.
 ///
 /// `--die-with-parent` is needed: without it a sandboxed plugin outlives a
 /// Cordial that crashed, holding a pipe nothing reads.
@@ -383,11 +393,27 @@ mod tests {
         // parallel threads and were failing with "deno is not on PATH".
         let found = super::common_deno_locations(None).into_iter().find(|c| c.is_file());
         assert_eq!(found.as_deref(), Some(linuxbrew), "the Linuxbrew fallback must not need PATH or HOME");
-        let (_real, binds) = super::interpreter_at(linuxbrew.to_path_buf());
+        let (_real, binds) = super::interpreter_at(linuxbrew.to_path_buf(), None);
         assert!(
             binds.iter().any(|b| b == std::path::Path::new("/home/linuxbrew/.linuxbrew")),
             "the Cellar-relative prefix must be bound, not just the binary: {binds:?}"
         );
+    }
+
+    #[test]
+    fn the_root_and_the_home_directory_are_never_bound() {
+        let home = std::env::temp_dir().join(format!("cordial-sandbox-bind-{}", std::process::id()));
+        std::fs::create_dir_all(home.join(".deno/bin")).unwrap();
+        std::fs::create_dir_all(home.join("bin")).unwrap();
+        std::fs::write(home.join(".deno/bin/deno"), "").unwrap();
+        std::os::unix::fs::symlink(home.join(".deno/bin/deno"), home.join("bin/deno")).unwrap();
+        let (_, linked) = super::interpreter_at(home.join("bin/deno"), Some(&home));
+        // Any file in `/bin` stands in for `/bin/deno`.
+        let (_, system) = super::interpreter_at("/bin/sh".into(), Some(&home));
+        let _ = std::fs::remove_dir_all(&home);
+        assert!(!system.contains(&std::path::PathBuf::from("/")), "the whole root was bound: {system:?}");
+        assert!(!linked.contains(&home), "the whole home directory was bound: {linked:?}");
+        assert!(linked.iter().any(|b| b.ends_with(".deno")), "the install prefix is still wanted: {linked:?}");
     }
 
     /// The `$HOME`-relative candidates must actually be under the caller's

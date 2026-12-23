@@ -1,8 +1,8 @@
 //! The launcher's logo in 3D, with the player's own Roblox character on it.
 //!
-//! [`View`] lies over the flat logo and shows nothing until it has a character
-//! and has seen that the graphics card is quick enough. Whatever goes wrong
-//! leaves the flat logo as it was.
+//! [`View`] lies over the flat logo and shows nothing until it was given
+//! something to show and has seen that the graphics card is quick enough.
+//! Whatever goes wrong leaves the flat logo as it was.
 
 mod entrance;
 mod fetch;
@@ -12,11 +12,13 @@ mod look;
 mod math;
 mod model;
 mod render;
+mod riding;
 mod rig;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::ffi::c_int;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use libadwaita::gtk::{self, gdk, gio, glib};
@@ -26,18 +28,16 @@ use libadwaita::subclass::prelude::*;
 pub use fetch::{files, is_robloxs, picture, Transport};
 pub use logo::{stops, LOGO, TILT};
 pub use model::{read, Avatar, Files};
+pub use render::Scene;
+pub use riding::{place as place_rider, CANVAS as SLEIGH};
 
-use crate::{branding, version};
+use crate::version;
 use entrance::ENTRANCE;
 use render::{driver, Renderer};
 
 /// How far left of the logo the picture begins, in pixels of the page this is
-/// drawn for, 1024x754.
+/// drawn for, 1024x754. The logo's shadow is wider than the logo there.
 const MARGIN: f64 = 90.0;
-/// The character's right and lower end on that page, and how much of either may
-/// be cut off.
-const FIGURE: [f64; 2] = [1010.0, 740.0];
-const CUT: f64 = 12.0;
 
 /// Seconds between two frames once the entrance is over. A little under 0.03,
 /// or a 100 Hz screen would now and then wait for a fourth.
@@ -62,17 +62,15 @@ const LOOK_AGAIN: Duration = Duration::from_secs(2);
 type Rect = (f64, f64, f64, f64);
 
 /// Where the view goes in a page of this size with the logo's left, top and side
-/// at `logo`, and which part of the 1024x754 page it then shows.
-///
-/// `None` where the character would be cut off, and right to left, where the
-/// logo's other side is seen.
-pub fn place(logo: [f64; 3], width: f64, height: f64) -> Option<(Rect, [f64; 4])> {
+/// at `logo`, and which part of the 1024x754 page it then shows. From the top of the
+/// page, because the character comes in from there.
+pub fn place(logo: [f64; 3], width: f64, height: f64) -> (Rect, [f64; 4]) {
     let [x, y, side] = logo;
     let scale = side / LOGO[2];
     let left = (x - MARGIN * scale).max(0.0).floor();
-    let region = [LOGO[0] + (left - x) / scale, LOGO[1] - y / scale, (width - left) / scale, height / scale];
-    let whole = region[0] + region[2] >= FIGURE[0] - CUT && region[1] + region[3] >= FIGURE[1] - CUT;
-    (x >= 0.0 && whole).then_some(((left, 0.0, width - left, height), region))
+    let (right, down) = ((x + side).min(width).ceil(), (y + side).min(height).ceil());
+    let region = [LOGO[0] + (left - x) / scale, LOGO[1] - y / scale, (right - left) / scale, down / scale];
+    ((left, 0.0, right - left, down), region)
 }
 
 /// Whether to stay flat with this driver without trying it: it draws on the
@@ -123,8 +121,13 @@ impl Drop for Mark {
     }
 }
 
-fn marks() -> PathBuf {
-    cordial_update::install::cache_root().join("unfinished-3d-starts")
+/// One file for each view. The logo is done long before somebody sits in the
+/// sleigh, and with one for both its good frames deleted the line of a crash there.
+fn marks(scene: Scene) -> PathBuf {
+    cordial_update::install::cache_root().join(match scene {
+        Scene::Logo(_) => "unfinished-3d-starts",
+        Scene::Sleigh => "unfinished-3d-sleigh-starts",
+    })
 }
 
 fn has_crashed(marks: &Path) -> bool {
@@ -206,7 +209,10 @@ mod imp {
 
     #[derive(Default)]
     pub struct View {
+        pub(super) scene: OnceCell<Scene>,
+        /// Whether there is something to show, and who sits on the logo, if anybody.
         /// Kept, because the window may lose its OpenGL and get it again.
+        pub(super) wanted: Cell<bool>,
         pub(super) avatar: RefCell<Option<Avatar>>,
         pub(super) renderer: RefCell<Option<Renderer>>,
         pub(super) region: Cell<[f64; 4]>,
@@ -227,7 +233,7 @@ mod imp {
         /// When a frame was last timed.
         timed: Cell<Option<Instant>>,
         /// While the first frames are drawn.
-        pub(super) mark: RefCell<Option<Mark>>,
+        pub(super) mark: RefCell<Option<Rc<Mark>>>,
     }
 
     #[glib::object_subclass]
@@ -302,7 +308,7 @@ mod imp {
 
         fn is_ready(&self) -> bool {
             let stopped = self.held.get() || matches!(*self.verdict.borrow(), Verdict::Failed);
-            self.obj().is_mapped() && self.avatar.borrow().is_some() && !stopped
+            self.obj().is_mapped() && self.wanted.get() && !stopped
         }
 
         fn is_busy(&self) -> bool {
@@ -334,7 +340,8 @@ mod imp {
 
         fn draw(&self, context: &gdk::GLContext) -> Result<(), String> {
             if matches!(*self.verdict.borrow(), Verdict::Timing(_)) {
-                self.mark.borrow_mut().get_or_insert_with(|| Mark::new(marks()));
+                let scene = *self.scene.get().ok_or("no scene")?;
+                self.mark.borrow_mut().get_or_insert_with(|| Rc::new(Mark::new(marks(scene))));
             }
             let mut renderer = self.renderer.borrow_mut();
             let renderer = match &mut *renderer {
@@ -342,8 +349,8 @@ mod imp {
                 none => {
                     usable(context)?;
                     let avatar = self.avatar.borrow();
-                    let avatar = avatar.as_ref().ok_or("nobody to draw")?;
-                    let made = none.insert(Renderer::new(context, avatar, branding::current())?);
+                    let scene = *self.scene.get().ok_or("no scene")?;
+                    let made = none.insert(Renderer::new(context, avatar.as_ref(), scene)?);
                     if self.plain.get() {
                         made.cheapen();
                     }
@@ -373,9 +380,14 @@ mod imp {
                 }
                 Err(format!("{why} with {name}"))
             })?;
+            // The logo's first frames look like the flat one, but nobody is in the
+            // sleigh yet.
+            if trial && matches!(self.scene.get(), Some(Scene::Sleigh)) {
+                renderer.blank();
+            }
             if trial && matches!(*verdict, Verdict::Good { .. }) {
                 self.mark.take();
-                let _ = std::fs::remove_file(marks());
+                let _ = std::fs::remove_file(marks(*self.scene.get().ok_or("no scene")?));
             }
             Ok(())
         }
@@ -413,13 +425,14 @@ glib::wrapper! {
 
 impl View {
     /// It stands still while `busy` says so.
-    pub fn new(busy: impl Fn() -> bool + 'static) -> View {
+    pub fn new(scene: Scene, busy: impl Fn() -> bool + 'static) -> View {
         let view: View = glib::Object::builder()
             .property("auto-render", false)
             .property("can-target", false)
             .property("visible", false)
             .property("accessible-role", gtk::AccessibleRole::Presentation)
             .build();
+        let _ = view.imp().scene.set(scene);
         let _ = view.imp().busy.set(Box::new(busy));
         // Quitting does not unmap anything.
         if let Some(app) = gio::Application::default() {
@@ -434,10 +447,17 @@ impl View {
     pub fn can_draw(&self) -> bool {
         let imp = self.imp();
         let untried = matches!(&*imp.verdict.borrow(), Verdict::Timing(times) if times.is_empty());
-        if untried && has_crashed(&marks()) {
+        // Either's: from 26 December the character is on the logo again.
+        let crashed = || {
+            [Scene::Logo(crate::branding::Brand::Cordial), Scene::Sleigh]
+                .iter()
+                .any(|scene| has_crashed(&marks(*scene)))
+        };
+        if untried && crashed() {
             imp.give_up("the launcher crashed in it before");
         } else if untried {
-            let _mark = Mark::new(marks());
+            let scene = *imp.scene.get().expect("set in `new`");
+            let _mark = imp.mark.borrow().clone().unwrap_or_else(|| Rc::new(Mark::new(marks(scene))));
             let context = self.display().create_gl_context().and_then(|context| {
                 context.realize()?;
                 Ok(context)
@@ -448,18 +468,32 @@ impl View {
                 imp.give_up(&why);
             }
         }
-        let failed = matches!(*imp.verdict.borrow(), Verdict::Failed);
-        !failed
+        !self.has_failed()
+    }
+
+    /// Whether nothing is shown until a restart.
+    pub fn has_failed(&self) -> bool {
+        matches!(*self.imp().verdict.borrow(), Verdict::Failed)
     }
 
     /// Begin the entrance with this character.
     pub fn show_avatar(&self, avatar: Avatar) {
+        self.show_with(Some(avatar));
+    }
+
+    /// Begin the entrance with nobody on the logo.
+    pub fn show_logo(&self) {
+        self.show_with(None);
+    }
+
+    fn show_with(&self, avatar: Option<Avatar>) {
         let imp = self.imp();
         self.clear();
-        if matches!(*imp.verdict.borrow(), Verdict::Failed) {
+        if self.has_failed() {
             return;
         }
-        imp.avatar.replace(Some(avatar));
+        imp.avatar.replace(avatar);
+        imp.wanted.set(true);
         self.set_visible(true);
         imp.go();
     }
@@ -468,6 +502,7 @@ impl View {
     pub fn clear(&self) {
         let imp = self.imp();
         self.set_visible(false);
+        imp.wanted.set(false);
         imp.avatar.take();
         imp.forget_renderer();
         imp.t.set(0.0);
@@ -479,16 +514,16 @@ impl View {
         self.imp().go();
     }
 
-    /// The part of the page to show, from [`place`].
+    /// The part of the page to show, from [`place`] or [`place_rider`].
     pub fn set_region(&self, region: [f64; 4]) {
         if self.imp().region.replace(region) != region {
             self.queue_render();
         }
     }
 
-    /// Whether this shows the logo, so that the flat one must not be under it:
-    /// the solid one moves.
-    pub fn shows_logo(&self) -> bool {
+    /// Whether this shows its logo or its character, so that the flat one must not be
+    /// under it: the solid one moves.
+    pub fn is_solid(&self) -> bool {
         let imp = self.imp();
         self.is_mapped() && matches!(*imp.verdict.borrow(), Verdict::Good { .. }) && imp.renderer.borrow().is_some()
     }
@@ -498,48 +533,24 @@ impl View {
 mod tests {
     use super::*;
 
-    /// With the logo where `Layout::at` puts it, for buttons of the usual width.
-    fn placed(width: f64, height: f64) -> Option<(Rect, [f64; 4])> {
-        let scale = (width / 1024.0).min(height / 754.0).clamp(0.7, 1.6);
-        let side = if width < 600.0 { 24.0 } else { 64.0 };
-        let x = (width - (1024.0 - LOGO[0]) * scale).max(side + 130.0 + 12.0 + 112.0 - 18.0);
-        place([x.round(), (LOGO[1] * scale).round(), (LOGO[2] * scale).round()], width, height)
-    }
-
     #[test]
-    fn it_is_the_page_itself_at_the_designed_size() {
-        let (at, region) = placed(1024.0, 754.0).unwrap();
-        assert_eq!(at, (300.0, 0.0, 724.0, 754.0));
-        assert_eq!(region, [300.0, 0.0, 724.0, 754.0]);
-    }
-
-    #[test]
-    fn the_character_is_whole_and_not_stretched_at_any_size() {
-        let mut shown = 0;
-        for w in (320..2600).step_by(20) {
-            for h in (300..1500).step_by(25) {
-                let (w, h) = (f64::from(w), f64::from(h));
-                let Some(((x, y, across, down), [left, top, width, height])) = placed(w, h) else { continue };
-                shown += 1;
-                assert!(x >= 0.0 && y == 0.0 && x + across == w && down == h, "{w}x{h}");
-                assert!((across / width - down / height).abs() < 1e-9, "{w}x{h}");
-                assert!(left + width >= 998.0 && top + height >= 728.0, "{w}x{h}");
-                assert!(left <= LOGO[0] - MARGIN + 1e-9 || x == 0.0, "{w}x{h}");
+    fn the_logo_and_the_character_are_whole_and_not_stretched_at_any_size() {
+        // The character's left, right and lower end on the page it is drawn for.
+        let figure = [720.0, 1010.0, 740.0];
+        for side in (96..=1080).step_by(41) {
+            for (x, y) in [(0.0, 0.0), (24.0, 8.0), (517.0, 3.5), (1300.0, 260.0)] {
+                let side = f64::from(side);
+                // To the logo's own shape, which is a little inside its square.
+                let (w, h) = (x + side * 0.96, y + side * 0.96);
+                let ((left, top, across, down), region) = place([x, y, side], w, h);
+                assert!(left >= 0.0 && top == 0.0 && left + across < w + 1.0 && down < h + 1.0, "{side} at {x}");
+                assert!((across / region[2] - down / region[3]).abs() < 1e-9, "{side} at {x}");
+                assert!(left <= x && region[0] <= figure[0], "{side} at {x}");
+                assert!(region[0] + region[2] >= figure[1] && region[1] + region[3] >= figure[2], "{side} at {x}");
+                // The shape's right and lower end.
+                assert!(region[0] + region[2] >= 1419.0 && region[1] + region[3] >= 1045.0, "{side} at {x}");
             }
         }
-        assert!(shown > 1000, "{shown}");
-        // A small window, a very wide one, and two that would cut it off.
-        for (w, h, whole) in
-            [(820.0, 633.0, true), (2560.0, 754.0, true), (560.0, 754.0, false), (1024.0, 480.0, false)]
-        {
-            assert_eq!(placed(w, h).is_some(), whole, "{w}x{h}");
-        }
-    }
-
-    #[test]
-    fn right_to_left_it_stays_flat() {
-        // The logo then begins outside the page.
-        assert_eq!(place([1024.0 - 390.0 - 1080.0, 16.0, 1080.0], 1024.0, 754.0), None);
     }
 
     #[test]
@@ -619,7 +630,7 @@ mod tests {
         impl WidgetImpl for Under {
             fn snapshot(&self, snapshot: &gtk::Snapshot) {
                 let view = self.obj().first_child().and_downcast::<View>().unwrap();
-                self.left_out.borrow_mut().push(view.shows_logo());
+                self.left_out.borrow_mut().push(view.is_solid());
                 self.parent_snapshot(snapshot);
             }
         }
@@ -635,7 +646,7 @@ mod tests {
     #[ignore = "requires a GTK display and a graphics card; run alone"]
     fn the_flat_logo_is_back_after_a_late_failure() {
         gtk::init().unwrap();
-        let view = View::new(|| false);
+        let view = View::new(Scene::Logo(crate::branding::current()), || false);
         view.set_hexpand(true);
         view.set_vexpand(true);
         view.set_region([300.0, 0.0, 724.0, 754.0]);
@@ -650,10 +661,22 @@ mod tests {
                 glib::MainContext::default().iteration(false);
             }
         };
+        // Somebody sat in the sleigh in the last start, and the driver crashed.
+        std::mem::forget(Mark::new(marks(Scene::Sleigh)));
         let started = Instant::now();
         assert!(view.can_draw());
         println!("the driver was looked at in {:?}", started.elapsed());
         let left_out = || under.imp().left_out.borrow().last().copied();
+        view.show_logo();
+        until(&|| left_out() == Some(true));
+        // The logo's good frames say nothing about that. After a second crash
+        // neither view is tried.
+        std::mem::forget(Mark::new(marks(Scene::Sleigh)));
+        for scene in [Scene::Logo(crate::branding::current()), Scene::Sleigh] {
+            assert!(!View::new(scene, || false).can_draw(), "{scene:?} is tried again");
+        }
+        view.clear();
+        until(&|| left_out() == Some(false));
         let somebody = || read(&model::made_up::files(15)).unwrap();
         // Too slow at first, which is answered with a plainer character.
         view.imp().verdict.replace(Verdict::Timing(vec![Duration::from_secs(1); TRIED - 1]));

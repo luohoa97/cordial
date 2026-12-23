@@ -54,6 +54,12 @@ impl State {
     }
 }
 
+/// How many times as high to start with the picture's upper edge at `top` on the
+/// page. With the legs, the character is about four studs tall below the seat.
+pub fn higher(top: f64) -> f64 {
+    (((SEAT[1] - top) / STUD + 4.0) / HIGH).max(1.0)
+}
+
 pub fn state(t: f64) -> State {
     let extrusion = even(t / GROW, RAMP);
     if t >= ENTRANCE {

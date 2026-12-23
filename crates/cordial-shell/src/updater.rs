@@ -40,25 +40,25 @@ use cordial_update::version;
 use cordial_update::Unreachable;
 
 use crate::install;
-use crate::landing::{glyph, Glyph};
 use crate::settings::persist;
 use crate::shell_config::ShellConfig;
 
-/// The icon of the Updates page in Settings, whose tabs are all themed icons.
-const PACKAGE_ICON: &str = "package-x-generic-symbolic";
-
-/// The header button's resting icon: the Roblox build, nothing waiting.
+/// The resting icon, and the Updates page's in Settings: a build is a package,
+/// and most of the time there is nothing waiting.
+///
+/// Themed, unlike the drawn icons beside it. A drawn download arrow stood here
+/// in 0.37.0 and the package was asked for back.
 ///
 /// Worn whenever no update is known — which is Manual until somebody presses
 /// the button, every mode between launch and the answer arriving, and the
 /// ordinary steady state in all three.
-const RESTING: Glyph = Glyph::Build;
+const PACKAGE_ICON: &str = "package-x-generic-symbolic";
 
 /// The icon that *means* an update is waiting, worn only when one actually is.
 ///
-/// The same icon with a dot. Swapping between the two is what makes the header
-/// bar answer "is there anything new" without being opened.
-const WAITING: Glyph = Glyph::NewBuild;
+/// Swapping between the two is what makes the header bar answer "is there
+/// anything new" without being opened.
+const UPDATE_ICON: &str = "software-update-available-symbolic";
 
 /// How long after the window is up before the check starts.
 ///
@@ -175,8 +175,7 @@ impl Checked {
 /// picker it used to carry is on the Roblox page in Settings and nowhere else.
 pub fn header_button(parent: &impl IsA<gtk::Window>, config: Rc<RefCell<ShellConfig>>) -> gtk::Button {
     let parent = parent.as_ref().clone();
-    // Flat by hand: GTK only does it for a button holding a themed icon.
-    let button = gtk::Button::builder().css_classes(["flat"]).build();
+    let button = gtk::Button::from_icon_name(PACKAGE_ICON);
     let last: Rc<RefCell<Option<Checked>>> = Rc::new(RefCell::new(None));
     // **One process, one install, whichever control started it.** Background
     // mode can start a silent `update_store` on launch, and a person can
@@ -309,15 +308,15 @@ pub fn header_button(parent: &impl IsA<gtk::Window>, config: Rc<RefCell<ShellCon
 /// Which icon, tooltip and attention state the knowledge earns.
 ///
 /// Split out of [`dress`] so it can be tested: a `gtk::Button` cannot be
-/// constructed without `gtk::init`. The dot means an update is waiting and
+/// constructed without `gtk::init`. The arrow means an update is waiting and
 /// nothing else does; Manual looks like any other mode until a check finds
 /// something.
-fn dressing(last: &Option<Checked>, automatic: Automatic) -> (Glyph, &'static str, bool) {
+fn dressing(last: &Option<Checked>, automatic: Automatic) -> (&'static str, &'static str, bool) {
     match last {
-        Some(checked) if checked.update_available() => (WAITING, "Roblox has published a newer build", true),
-        Some(_) => (RESTING, "Roblox build", false),
-        None if automatic == Automatic::Manual => (RESTING, "Check for a Roblox update", false),
-        None => (RESTING, "Roblox build", false),
+        Some(checked) if checked.update_available() => (UPDATE_ICON, "Roblox has published a newer build", true),
+        Some(_) => (PACKAGE_ICON, "Roblox build", false),
+        None if automatic == Automatic::Manual => (PACKAGE_ICON, "Check for a Roblox update", false),
+        None => (PACKAGE_ICON, "Roblox build", false),
     }
 }
 
@@ -383,7 +382,7 @@ fn dress_banner(banner: &adw::Banner, last: &Option<Checked>, automatic: Automat
 /// button.
 fn dress(button: &gtk::Button, last: &Option<Checked>, automatic: Automatic) {
     let (icon, tooltip, _attention) = dressing(last, automatic);
-    button.set_child(Some(&glyph(icon)));
+    button.set_icon_name(icon);
     button.set_tooltip_text(Some(tooltip));
     // **No accent, deliberately.** `.suggested-action` is the interface
     // guidelines' style for the primary affirmative action -- the confirm
@@ -904,7 +903,17 @@ pub fn present(
         let action_for_click = action.clone();
         let meter = meter.clone();
         let installing_for_click = installing.clone();
-        action.connect_clicked(move |_| {
+        // What a press stops while this window's download runs. The one handler
+        // reads it: a second handler for Cancel ran after this one, so each
+        // cancel also reported a background install that did not exist.
+        let running = Rc::new(RefCell::new(None::<std::sync::Arc<cordial_update::provider::Cancel>>));
+        action.connect_clicked(move |b| {
+            if let Some(cancel) = running.borrow().as_ref() {
+                cancel.stop();
+                b.set_sensitive(false);
+                b.set_label("Stopping...");
+                return;
+            }
             if !last_for_click.borrow().as_ref().is_some_and(Checked::update_available) {
                 run_check();
                 return;
@@ -964,28 +973,8 @@ pub fn present(
             crate::download_progress::show_on_button(&button_for_badge, None);
             action_for_click.set_label("Cancel");
             action_for_click.remove_css_class("suggested-action");
-            // **The handler has to outlive this block**, because whoever
-            // finishes the download -- success, failure or cancel -- must
-            // disconnect it. It did not, and the button stayed wired to
-            // `cancel.stop()` afterwards: pressing what now read "Check for
-            // updates" stopped a fetch that was no longer running.
-            let cancel_handler: std::rc::Rc<std::cell::RefCell<Option<glib::SignalHandlerId>>> =
-                std::rc::Rc::new(std::cell::RefCell::new(None));
-            {
-                let handler = cancel_handler.clone();
-                let cancel = cancel.clone();
-                let id = action_for_click.connect_clicked(move |b| {
-                    cancel.stop();
-                    b.set_sensitive(false);
-                    b.set_label("Stopping...");
-                    // One press is enough; a second would stop a fetch already
-                    // unwinding.
-                    if let Some(id) = handler.borrow_mut().take() {
-                        b.disconnect(id);
-                    }
-                });
-                *cancel_handler.borrow_mut() = Some(id);
-            }
+            *running.borrow_mut() = Some(cancel.clone());
+            let running = running.clone();
 
             let button = action_for_click.clone();
             let line = status_line.clone();
@@ -1032,13 +1021,10 @@ pub fn present(
                     // -- must not find the flag still set.
                     installing_for_click.set(false);
                     // **Whatever happened, the button stops being Cancel.**
-                    // Leaving the handler attached wired the finished button to
-                    // `stop()`; leaving it insensitive after a cancel blocked
-                    // the only control on the window, which is how a stopped
-                    // download became a dead dialog.
-                    if let Some(id) = cancel_handler.borrow_mut().take() {
-                        button.disconnect(id);
-                    }
+                    // Left set, a press would stop a download that has ended;
+                    // left insensitive after a cancel, the only control on the
+                    // window is dead.
+                    running.borrow_mut().take();
                     button.set_sensitive(true);
                     match outcome {
                         Ok(version) => {
@@ -1889,7 +1875,7 @@ mod tests {
     /// never wrong; it was being asked about stale knowledge. So this pins the
     /// invariant at the level that has no GTK in it: the moment `installed`
     /// catches up with what Roblox published, the attention state is false and
-    /// the icon goes back to resting.
+    /// the icon goes back to the package.
     #[test]
     fn installing_the_update_puts_the_badge_out() {
         let automatic = Automatic::Ask;
@@ -1898,13 +1884,13 @@ mod tests {
         let mut state = checked(Some("0.700.1.7001000"), Some(732));
         let (icon, _, attention) = dressing(&Some(state.clone()), automatic);
         assert!(attention, "a build behind the published one must ask for attention");
-        assert_eq!(icon, WAITING);
+        assert_eq!(icon, UPDATE_ICON);
 
         // After: `reread_installed` would have picked this up off disk.
         state.installed = Some("0.732.23.7321040".to_string());
         let (icon, _, attention) = dressing(&Some(state), automatic);
         assert!(!attention, "the badge must go out once the update is installed");
-        assert_eq!(icon, RESTING, "and the icon goes back to resting");
+        assert_eq!(icon, PACKAGE_ICON, "and the icon goes back to the package");
     }
 
     #[test]
@@ -1913,18 +1899,18 @@ mod tests {
         // so wearing it in the resting state would be the attention state drawn
         // rather than written. Manual is deliberately not a case here: a mode
         // you cannot see from the header bar must not change what it looks like.
-        assert_ne!(RESTING, WAITING);
+        assert_ne!(PACKAGE_ICON, UPDATE_ICON);
         for automatic in [Automatic::Background, Automatic::Ask, Automatic::Manual] {
             let (icon, _, attention) = dressing(&None, automatic);
-            assert_eq!(icon, RESTING, "{automatic:?} resting");
+            assert_eq!(icon, PACKAGE_ICON, "{automatic:?} resting");
             assert!(!attention, "{automatic:?} resting");
 
             let (icon, _, attention) = dressing(&Some(checked(Some("0.732.23.7321040"), Some(732))), automatic);
-            assert_eq!(icon, RESTING, "{automatic:?} nothing newer");
+            assert_eq!(icon, PACKAGE_ICON, "{automatic:?} nothing newer");
             assert!(!attention, "{automatic:?} nothing newer");
 
             let (icon, _, attention) = dressing(&Some(checked(Some("0.700.1.7001000"), Some(732))), automatic);
-            assert_eq!(icon, WAITING, "{automatic:?} update waiting");
+            assert_eq!(icon, UPDATE_ICON, "{automatic:?} update waiting");
             assert!(attention, "{automatic:?} update waiting");
         }
     }
@@ -2080,5 +2066,57 @@ mod tests {
         // The same settings on an unmetered link download, which is what stops
         // "off" meaning "never" now that it is the only connection switch.
         assert_eq!(update_settings(&config).plan(Metered::No), Plan::CheckAndDownload);
+    }
+
+    /// The press that cancels a download is not also a press of Download. The
+    /// window's own handler ran first and said a background install was in the
+    /// way. The provider is a listener named as the proxy, so nothing leaves
+    /// this machine. Run it alone: it sets process-wide variables.
+    #[test]
+    #[ignore = "requires a GTK display; run alone with isolated XDG directories"]
+    fn cancel_in_the_update_window_does_not_claim_a_background_install() {
+        fn walk(widget: &gtk::Widget, found: &mut Vec<gtk::Widget>) {
+            found.push(widget.clone());
+            let mut child = widget.first_child();
+            while let Some(c) = child {
+                walk(&c, found);
+                child = c.next_sibling();
+            }
+        }
+        let widgets = || {
+            let mut found = Vec::new();
+            for top in gtk::Window::list_toplevels() {
+                walk(&top, &mut found);
+            }
+            found
+        };
+
+        let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        std::env::set_var("HTTPS_PROXY", format!("http://{}", proxy.local_addr().unwrap()));
+        std::env::remove_var("NO_PROXY");
+        std::env::remove_var(install::APK_OVERRIDE);
+
+        adw::init().unwrap();
+        present(
+            &gtk::Window::new(),
+            Rc::new(RefCell::new(ShellConfig::default())),
+            Rc::new(RefCell::new(Some(checked(Some("2.700.100"), Some(800))))),
+            gtk::Button::new(),
+            Rc::default(),
+        );
+        let action = widgets()
+            .into_iter()
+            .filter_map(|w| w.downcast::<gtk::Button>().ok())
+            .find(|b| b.label().as_deref() == Some(DOWNLOAD))
+            .expect("the window offers the download");
+
+        action.emit_clicked();
+        assert_eq!(action.label().as_deref(), Some("Cancel"));
+        action.emit_clicked();
+        assert_eq!(action.label().as_deref(), Some("Stopping..."));
+        assert!(!action.is_sensitive());
+        let said: Vec<String> =
+            widgets().into_iter().filter_map(|w| w.downcast::<gtk::Label>().ok()).map(|l| l.label().into()).collect();
+        assert!(!said.iter().any(|s| s.contains("already installing")), "{said:?}");
     }
 }

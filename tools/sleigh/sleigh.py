@@ -2,12 +2,14 @@
 
 blender -b -P sleigh.py -- OUT [PERCENT]    renders the layers into OUT, PERCENT of page size (200)
 
-render.sh runs it. Lay on top of each other: back.png, a rider (santa.png or the player's character), front.png.
+render.sh runs it. Lay on top of each other: back.png, shade.png, the player's character, front.png.
+Santa is only here to cast that shadow and for the checks: the launcher never shows him.
 Also writes full.png (all in one, to check the layers), marks.png (dots at the seat and hands), shade.png
 (back.png with Santa's shadow on it) and what pack.py needs to know in scene.json.
 
-The finished layers are kept in crates/cordial-shell/src/sleigh/. A new slot.json also changes SLOT in
-crates/cordial-shell/src/sleigh.rs, a new canvas SHAPE, and a new place.json ON_LOGO.
+The finished layers, without santa.png, are kept in crates/cordial-shell/src/sleigh/. A new slot.json also changes SLOT in
+crates/cordial-shell/src/sleigh.rs, a new canvas SHAPE, and a new place.json ON_LOGO. The canvas, the camera, the seat,
+the reins and how the sleigh is turned are in crates/cordial-shell/src/character/riding.rs as well.
 """
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
