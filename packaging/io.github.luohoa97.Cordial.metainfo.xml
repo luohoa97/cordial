@@ -78,6 +78,14 @@
       and is not this change. AppStream shows the newest entry as "what's new",
       so the important one is the top.
     -->
+    <release version="0.37.2" date="2026-12-23">
+      <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.37.2</url>
+      <description>
+        <p>
+          Downloads are safer, the launcher no longer disappears when a game ends, and Roblox's web windows really close. If you use plugins, you may need to download Deno again in Settings, Plugins.
+        </p>
+      </description>
+    </release>
     <release version="0.37.1" date="2026-12-23">
       <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.37.1</url>
       <description>
