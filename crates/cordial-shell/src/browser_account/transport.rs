@@ -133,6 +133,24 @@ fn playability_as(device: &str, cookie: &SessionCookie, universes: &[u64], endpo
     games.iter().all(|game| game.status != "GuestProhibited").then_some(games)
 }
 
+/// What Roblox says about `user`'s character in 3D, unread.
+pub(super) fn avatar_3d(cookie: &SessionCookie, user: u64) -> Option<Vec<u8>> {
+    avatar_3d_at(cookie, user, "https://thumbnails.roblox.com/v1/users/avatar-3d")
+}
+
+fn avatar_3d_at(cookie: &SessionCookie, user: u64, endpoint: &str) -> Option<Vec<u8>> {
+    let mut response = agent()
+        .get(format!("{endpoint}?userId={user}"))
+        .header("User-Agent", USER_AGENT)
+        .header("Cookie", &cookie.0)
+        .call()
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    response.body_mut().with_config().limit(64 * 1024).read_to_vec().ok()
+}
+
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(10))).max_redirects(0).build().into()
 }

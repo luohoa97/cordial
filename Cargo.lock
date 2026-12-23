@@ -476,6 +476,7 @@ dependencies = [
  "cordial-runtime-link",
  "cordial-update",
  "cordial-window",
+ "flate2",
  "gtk4",
  "libadwaita",
  "libc",

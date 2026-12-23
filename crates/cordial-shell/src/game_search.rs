@@ -12,9 +12,9 @@ use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
-use cordial_shell::network;
+use cordial_shell::{character, network};
 use cordial_update::http::{self, Answer};
-use cordial_update::{url_policy, Unreachable};
+use cordial_update::Unreachable;
 use libadwaita::gtk::{gdk, glib};
 use libadwaita::prelude::TextureExt;
 use serde_json::Value;
@@ -221,9 +221,10 @@ pub fn may_ask(profile_dir: &Path) -> bool {
     allowed(profile_dir, CHECK_LIMIT)
 }
 
-/// Roblox's picture of `user`, out of its answer about where that is.
-pub fn avatar(answer: &Value, user: u64) -> Option<gdk::Texture> {
-    let png = http::get_bytes(&icon_url(answer, user)?).ok()?;
+/// The picture of a player at this address, for Frostbite's sleigh. Blocking, and the
+/// caller checks the profile's VPN first (ADR-016).
+pub fn avatar(url: &str) -> Option<gdk::Texture> {
+    let png = http::get_bytes(Some(url).filter(|url| character::is_robloxs(url))?).ok()?;
     read_picture(png, LARGEST_PICTURE, 720).map(|(picture, _)| picture)
 }
 
@@ -671,13 +672,11 @@ fn listed(universes: &[u64]) -> String {
     universes.iter().map(u64::to_string).collect::<Vec<_>>().join(",")
 }
 
-/// The picture of a game, or of a user: both answers have this shape. Only
-/// Roblox's own image servers, because the address comes out of an answer.
-pub fn icon_url(icons: &Value, universe: u64) -> Option<String> {
+/// Where the picture of a game is, if it is on one of Roblox's image servers.
+fn icon_url(icons: &Value, universe: u64) -> Option<String> {
     let entry = icons["data"].as_array()?.iter().find(|entry| entry["targetId"] == universe)?;
     let url = entry["imageUrl"].as_str().filter(|_| entry["state"] == "Completed")?;
-    let host = url_policy::host_of(url).ok().filter(|_| url.starts_with("https://"))?;
-    host.ends_with(".rbxcdn.com").then(|| url.to_owned())
+    character::is_robloxs(url).then(|| url.to_owned())
 }
 
 /// `38699` as `38,699`.
@@ -1047,15 +1046,7 @@ mod tests {
     fn an_icon_comes_only_from_robloxs_image_servers() {
         let icons = |url: &str| json!({ "data": [{ "targetId": 1, "state": "Completed", "imageUrl": url }] });
         assert!(icon_url(&icons("https://tr.rbxcdn.com/x/150/150/Image/Png/noFilter"), 1).is_some());
-        for bad in [
-            "http://tr.rbxcdn.com/x",
-            "https://example.com/x",
-            "https://rbxcdn.com.example.com/x",
-            "https://example.com?.rbxcdn.com/x",
-            "",
-        ] {
-            assert_eq!(icon_url(&icons(bad), 1), None, "{bad}");
-        }
+        assert_eq!(icon_url(&icons("https://example.com/x"), 1), None);
         assert_eq!(icon_url(&icons("https://tr.rbxcdn.com/x"), 2), None);
     }
 

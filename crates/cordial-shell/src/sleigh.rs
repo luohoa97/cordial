@@ -7,8 +7,8 @@
 //! follow. The art is Cordial's own: nothing of Roblox's is shipped.
 
 use std::path::Path;
-use std::time::Duration;
 
+use cordial_shell::character;
 use cordial_update::http;
 use libadwaita::gtk::{self, gdk, glib, graphene, gsk};
 use libadwaita::prelude::*;
@@ -91,29 +91,10 @@ fn within(whole: &graphene::Rect, [x, y, w, h]: [f32; 4]) -> graphene::Rect {
 
 /// Roblox's picture of `user`, or `None`. Asked for without the account: these
 /// pictures are public. A profile that requires a VPN asks for nothing until its
-/// check passes (ADR-016). Blocking.
-pub fn rider(user: u64, profile_dir: &Path) -> Option<gdk::Texture> {
-    let asked = format!(
-        "https://thumbnails.roblox.com/v1/users/avatar?userIds={user}&size=720x720&format=Png&isCircular=false"
-    );
-    let mut answer = serde_json::Value::Null;
-    // Roblox draws the picture of a changed avatar when somebody asks for it.
-    // Asked only once, that player had Santa until the launcher started again.
-    for wait in [0, 2, 4, 8] {
-        std::thread::sleep(Duration::from_secs(wait));
-        if !game_search::may_ask(profile_dir) {
-            return None;
-        }
-        answer = http::get_json(&asked).ok()?;
-        if !pending(&answer) {
-            break;
-        }
-    }
-    game_search::avatar(&answer, user)
-}
-
-fn pending(answer: &serde_json::Value) -> bool {
-    answer["data"][0]["state"] == "Pending"
+/// check passes (ADR-016), also not again after a wait. Blocking.
+pub fn rider(profile_dir: &Path, user: u64) -> Option<gdk::Texture> {
+    let public = |url: &str| game_search::may_ask(profile_dir).then(|| http::get_bytes(url).ok())?;
+    game_search::avatar(&character::picture(user, &public, &std::thread::sleep)?)
 }
 
 #[cfg(test)]
@@ -145,14 +126,5 @@ mod tests {
         assert!(width > 0.9 * ON_LOGO[2] * size, "{width}");
         let (left, width) = place(820.0 - 288.0 - size, size, 820.0).unwrap();
         assert!(left + ART[1] * width <= 820.0 - TITLE + 0.01);
-    }
-
-    #[test]
-    fn only_a_picture_in_the_making_is_asked_for_again() {
-        let answer = |state| serde_json::json!({ "data": [{ "targetId": 156, "state": state, "imageUrl": "" }] });
-        assert!(pending(&answer("Pending")));
-        assert!(!pending(&answer("Completed")));
-        assert!(!pending(&answer("Blocked")));
-        assert!(!pending(&serde_json::json!({ "data": [] })));
     }
 }

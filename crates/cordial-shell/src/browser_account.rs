@@ -36,6 +36,13 @@ pub(crate) fn playability(profile_dir: &Path, universes: &[u64]) -> Option<Vec<P
     transport::playability(&profile::session(profile_dir, store())?, universes)
 }
 
+/// Roblox's answer about where the 3D files of `user`'s character are, which it
+/// gives only to somebody signed in. Blocking, and the caller checks the
+/// profile's VPN first (ADR-016).
+pub(crate) fn avatar_3d(profile_dir: &Path, user: u64) -> Option<Vec<u8>> {
+    transport::avatar_3d(&profile::session(profile_dir, store())?, user)
+}
+
 /// Where this launcher's profiles keep their sign-ins. Asked every time: Settings
 /// can change the answer while this process runs.
 fn store() -> Store {

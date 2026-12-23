@@ -10,12 +10,13 @@
 
 use std::cell::{Cell, RefCell};
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use cordial_shell::branding::{self, Brand};
+use cordial_shell::character;
 use cordial_shell::play_history::{self, Played};
 use cordial_shell::{profile, version};
 use cordial_update::store;
@@ -25,6 +26,7 @@ use libadwaita::gtk::{cairo, gdk, gio, glib, graphene, gsk, pango};
 use libadwaita::prelude::*;
 use libadwaita::subclass::prelude::*;
 
+use crate::avatar_3d;
 use crate::browser_account;
 use crate::deep_link::{self, Pasted};
 use crate::game_search::{self, Asker, Failed, Game};
@@ -312,9 +314,12 @@ impl Layout {
         // of it instead of putting text on top of it. The same goes for the
         // paint; the logo's own shape starts a little inside its square.
         let scale = (w / 1024.0).min(h / 754.0).clamp(0.7, 1.6);
+        let [logo_left, logo_top, logo_side] = character::LOGO;
         let (wider, taller) = Art::growth((text.0.min(w - 2.0 * side), text.1));
         let paint_right = side + art.right * wider;
-        let art_closed = (w - 634.0 * scale).max(join_x + join - 18.0).max(paint_right + 12.0 - 0.06 * 1080.0 * scale);
+        let art_closed = (w - (1024.0 - logo_left) * scale)
+            .max(join_x + join - 18.0)
+            .max(paint_right + 12.0 - 0.06 * logo_side * scale);
         let art_open = (art_closed + 290.0 * scale).max(side + bar_w + 36.0);
 
         let round = |r: Rect| (r.0.round(), r.1.round(), r.2.round(), r.3.round());
@@ -330,7 +335,7 @@ impl Layout {
                 art.size.0 * wider,
                 art.size.1 * taller,
             )),
-            art: round((mix(art_closed, art_open), 16.0 * scale, 1080.0 * scale, 1080.0 * scale)),
+            art: round((mix(art_closed, art_open), logo_top * scale, logo_side * scale, logo_side * scale)),
             text: (side, (buttons - 33.0 * taller - rise).round()),
             field: round((mix(join_x, side), mix(buttons, bar_y), mix(join, bar_w), mix(BUTTON_HEIGHT, FIELD_HEIGHT))),
             go: round((
@@ -459,10 +464,6 @@ fn channels(c: gdk::RGBA) -> Rgb {
 /// "missing image" when Cordial runs from a build directory, and this is a few
 /// fills. It also stays sharp at any window size and scale.
 fn draw_art(cr: &cairo::Context, size: f64) -> Result<(), cairo::Error> {
-    let stops = match branding::current() {
-        Brand::Cordial => [(1.0, 0.106, 0.42), (1.0, 0.478, 0.094), (0.706, 0.902, 0.0)],
-        Brand::Frostbite => [(0.0, 0.894, 0.58), (0.0, 0.522, 0.906), (0.294, 0.098, 1.0)],
-    };
     let box_at = |x: f64, y: f64, w: f64, h: f64, r: f64| {
         use std::f64::consts::{FRAC_PI_2, PI};
         cr.new_sub_path();
@@ -474,7 +475,7 @@ fn draw_art(cr: &cairo::Context, size: f64) -> Result<(), cairo::Error> {
     };
     let tilt = |on: bool| {
         cr.translate(340.0, 240.0);
-        cr.rotate(if on { 13f64 } else { -13f64 }.to_radians());
+        cr.rotate(if on { character::TILT } else { -character::TILT }.to_radians());
         cr.translate(-340.0, -240.0);
     };
     cr.scale(size / 380.0, size / 380.0);
@@ -485,7 +486,7 @@ fn draw_art(cr: &cairo::Context, size: f64) -> Result<(), cairo::Error> {
     // The gradients run along the page and not along the tilted square.
     tilt(false);
     let gradient = cairo::LinearGradient::new(140.0, 40.0, 540.0, 440.0);
-    for (at, (r, g, b)) in [0.0, 0.45, 1.0].into_iter().zip(stops) {
+    for (at, [r, g, b]) in [0.0, 0.45, 1.0].into_iter().zip(character::stops(branding::current())) {
         gradient.add_color_stop_rgb(at, r, g, b);
     }
     cr.set_source(&gradient)?;
@@ -617,6 +618,8 @@ pub fn glyph(which: Glyph) -> gtk::DrawingArea {
 
 struct Parts {
     art: adw::Bin,
+    /// The logo again, solid and with the player's character on it.
+    character: character::View,
     paint: gtk::Picture,
     text: gtk::Box,
     played: Slideshow,
@@ -652,8 +655,9 @@ mod imp {
         pub(super) logo_closed: Cell<f32>,
         /// The row of each of `games`, in the same order.
         pub(super) shown: RefCell<Vec<gtk::Button>>,
-        /// The profile whose character was asked for.
-        pub(super) rider_of: RefCell<Option<PathBuf>>,
+        pub(super) power: std::cell::OnceCell<gio::PowerProfileMonitor>,
+        /// The profile whose player was asked for, for the sleigh or the 3D logo.
+        pub(super) player_of: RefCell<Option<PathBuf>>,
         /// Who that turned out to be.
         pub(super) user: Cell<Option<u64>>,
         pub(super) config: std::cell::OnceCell<Rc<RefCell<ShellConfig>>>,
@@ -718,7 +722,8 @@ mod imp {
     impl WidgetImpl for Page {
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
             if let Some(at) = self.parts.get().and_then(|p| p.art.compute_bounds(&*self.obj())) {
-                if let Some(logo) = self.logo(f64::from(at.width())) {
+                let solid = self.parts.get().is_some_and(|p| p.character.shows_logo());
+                if let Some(logo) = (!solid).then(|| self.logo(f64::from(at.width()))).flatten() {
                     snapshot.append_texture(&logo, &at);
                 }
                 if let Some(sleigh) = &*self.sleigh.borrow() {
@@ -767,6 +772,13 @@ mod imp {
             put(p.art.upcast_ref(), at.art);
             let closed = if rtl { f64::from(width) - shut.art.2 - shut.art.0 } else { shut.art.0 };
             self.logo_closed.set(closed as f32);
+            // One size whatever the bar does, so that opening it only moves it.
+            let character = character::place([closed, shut.art.1, shut.art.2], width.into(), height.into());
+            p.character.set_child_visible(character.is_some());
+            if let Some(((x, y, w, h), region)) = character {
+                p.character.set_region(region);
+                put(p.character.upcast_ref(), (x + at.art.0 - shut.art.0, y, w, h));
+            }
             // Turned round as well: it is cut off where the window's edge is.
             let (x, y, w, h) = at.paint;
             let (x, turn) = if rtl { (f64::from(width) - x, -1.0) } else { (x, 1.0) };
@@ -904,8 +916,10 @@ impl Page {
             .build();
 
         let played = Slideshow::new();
+        let character = character::View::new(crate::live::any_running);
         // In this order, so Play is drawn over the field it slides into.
         art.set_parent(&page);
+        character.set_parent(&page);
         paint.set_parent(&page);
         text.set_parent(&page);
         played.set_parent(&page);
@@ -950,7 +964,8 @@ impl Page {
         let motion = adw::TimedAnimation::new(&page, 0.0, 1.0, MOTION_MS, target);
         motion.set_easing(adw::Easing::EaseOutQuart);
         let _ = page.imp().motion.set(motion);
-        let parts = Parts { art, paint, text, played, roblox, field, join, entry, go, go_label, result, rows };
+        let parts =
+            Parts { art, character, paint, text, played, roblox, field, join, entry, go, go_label, result, rows };
         let _ = page.imp().parts.set(parts);
 
         let click = gtk::GestureClick::new();
@@ -961,6 +976,23 @@ impl Page {
             }
         });
         page.add_controller(click);
+
+        // Both can change while this is open, and the monitor only learns what
+        // the desktop is set to a moment after it is made.
+        let power = gio::PowerProfileMonitor::get_default();
+        let weak = page.downgrade();
+        power.connect_power_saver_enabled_notify(move |_| {
+            if let Some(page) = weak.upgrade() {
+                page.show_player();
+            }
+        });
+        let _ = page.imp().power.set(power);
+        let weak = page.downgrade();
+        page.settings().connect_gtk_enable_animations_notify(move |_| {
+            if let Some(page) = weak.upgrade() {
+                page.show_player();
+            }
+        });
 
         // The accent and light or dark can both change while this is open.
         page.connect_map(|page| page.colour());
@@ -1001,9 +1033,7 @@ impl Page {
     pub fn describe(&self) {
         self.parts().roblox.set_text(&roblox_line(&self.config().borrow()));
         self.show_history();
-        if branding::current() == Brand::Frostbite {
-            self.show_sleigh();
-        }
+        self.show_player();
         // What was asked for one profile is not for the next, which may require a
         // VPN that the other did not.
         let before = self.imp().asker.borrow().clone();
@@ -1011,6 +1041,63 @@ impl Page {
             self.clear_rows();
             self.typed();
         }
+    }
+
+    /// The player's own character on the logo: in Frostbite's sleigh, where Santa
+    /// rides until there is one, or in 3D on the everyday logo, which stays flat
+    /// where that is not wanted.
+    fn show_player(&self) {
+        let imp = self.imp();
+        let in_sleigh = branding::current() == Brand::Frostbite;
+        let saving = imp.power.get().is_some_and(|power| power.is_power_saver_enabled());
+        let wanted =
+            in_sleigh || (self.config().borrow().logo_3d && self.settings().is_gtk_enable_animations() && !saving);
+        let dir = wanted.then(|| profile::dir(&self.config().borrow().profile).ok()).flatten();
+        if imp.player_of.replace(dir.clone()) == dir {
+            return;
+        }
+        self.parts().character.clear();
+        let Some(dir) = dir else { return };
+        imp.user.set(None);
+        if !in_sleigh {
+            // First, because asking for the character takes the login.
+            if !self.parts().character.can_draw() {
+                return;
+            }
+            return self.load_player(dir, avatar_3d::load, |page, avatar| page.parts().character.show_avatar(avatar));
+        }
+        match Sleigh::new() {
+            Ok(sleigh) => imp.sleigh.replace(Some(sleigh)),
+            Err(e) => return tracing::debug!(target: "window", "could not draw the sleigh: {e}"),
+        };
+        self.queue_draw();
+        self.load_player(dir, sleigh::rider, |page, rider| {
+            if let Some(sleigh) = page.imp().sleigh.borrow_mut().as_mut() {
+                sleigh.rider = Some(rider);
+            }
+            page.queue_draw();
+        });
+    }
+
+    /// `load` in a worker for whoever is signed in on this profile, then `show`.
+    fn load_player<T: Send + 'static>(
+        &self,
+        dir: PathBuf,
+        load: fn(&Path, u64) -> Option<T>,
+        show: impl FnOnce(&Page, T) + 'static,
+    ) {
+        let weak = self.downgrade();
+        glib::spawn_future_local(async move {
+            let asked = dir.clone();
+            let found =
+                gio::spawn_blocking(move || for_the_same(|| browser_account::user(&asked), |user| load(&asked, user)));
+            let Ok(Some((user, found))) = found.await else { return };
+            // Another profile may have been chosen since, or the switch turned off.
+            if let Some(page) = weak.upgrade().filter(|page| page.imp().player_of.borrow().as_ref() == Some(&dir)) {
+                page.imp().user.set(Some(user));
+                show(&page, found);
+            }
+        });
     }
 
     /// The chosen profile, to search for. The one before it is cancelled.
@@ -1025,10 +1112,10 @@ impl Page {
         asker.clone()
     }
 
-    /// Show another character if there is one now, or Santa after signing out.
+    /// Show another character if there is one now, or none after signing out.
     /// Both only happen in a game, so this is called when one has closed.
     pub fn look_again(&self) {
-        if branding::current() != Brand::Frostbite {
+        if self.imp().player_of.borrow().is_none() {
             return;
         }
         let Ok(dir) = profile::dir(&self.config().borrow().profile) else { return };
@@ -1036,41 +1123,9 @@ impl Page {
         glib::spawn_future_local(async move {
             let Ok(user) = gio::spawn_blocking(move || browser_account::user(&dir)).await else { return };
             if let Some(page) = weak.upgrade().filter(|page| page.imp().user.get() != user) {
-                page.imp().rider_of.take();
+                page.imp().player_of.take();
                 page.describe();
             }
-        });
-    }
-
-    fn show_sleigh(&self) {
-        let Ok(dir) = profile::dir(&self.config().borrow().profile) else { return };
-        if self.imp().rider_of.replace(Some(dir.clone())).as_ref() == Some(&dir) {
-            return;
-        }
-        self.imp().user.set(None);
-        match Sleigh::new() {
-            Ok(sleigh) => self.imp().sleigh.replace(Some(sleigh)),
-            Err(e) => return tracing::debug!(target: "window", "could not draw the sleigh: {e}"),
-        };
-        self.queue_draw();
-        let weak = self.downgrade();
-        glib::spawn_future_local(async move {
-            let asked = dir.clone();
-            let rider = gio::spawn_blocking(move || {
-                let user = browser_account::user(&asked)?;
-                Some((user, sleigh::rider(user, &asked)?))
-            });
-            let rider = rider.await;
-            // Another profile may have been chosen while Roblox answered.
-            let Some(page) = weak.upgrade().filter(|page| page.imp().rider_of.borrow().as_ref() == Some(&dir)) else {
-                return;
-            };
-            let Ok(Some((user, rider))) = rider else { return };
-            page.imp().user.set(Some(user));
-            if let Some(sleigh) = page.imp().sleigh.borrow_mut().as_mut() {
-                sleigh.rider = Some(rider);
-            }
-            page.queue_draw();
         });
     }
 
@@ -1168,6 +1223,7 @@ impl Page {
         p.result.set_can_target(open);
         p.result.set_can_focus(open);
         p.played.put_away(open);
+        p.character.hold(open);
         if open {
             self.add_css_class("open");
         } else {
@@ -1708,6 +1764,15 @@ fn with_date(version: &str, date: Option<&str>) -> String {
     }
 }
 
+/// What `load` finds for who `user` says is signed in, unless that is somebody else
+/// or nobody once it is done: it can take a while, and [`Page::look_again`] cannot
+/// take away what is not there yet.
+fn for_the_same<T>(user: impl Fn() -> Option<u64>, load: impl FnOnce(u64) -> Option<T>) -> Option<(u64, T)> {
+    let asked = user()?;
+    let found = load(asked)?;
+    (user() == Some(asked)).then_some((asked, found))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1831,6 +1896,43 @@ mod tests {
     fn the_roblox_line_is_short_and_dated_only_when_that_is_known() {
         assert_eq!(with_date("2.749.0.1427", Some("16 Dec 2026")), "Roblox 2.749  ·  updated 16 Dec 2026");
         assert_eq!(with_date("2.749.0.1427", None), "Roblox 2.749");
+    }
+
+    #[test]
+    fn a_character_is_not_shown_for_somebody_who_left_meanwhile() {
+        let signed_in = Cell::new(Some(1));
+        let load = |then| {
+            for_the_same(
+                || signed_in.get(),
+                |user| {
+                    signed_in.set(then);
+                    Some(user * 10)
+                },
+            )
+        };
+        assert_eq!(load(Some(1)), Some((1, 10)));
+        assert_eq!(load(Some(2)), None);
+        assert_eq!(load(None), None);
+        assert_eq!(load(Some(1)), None);
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run alone"]
+    fn signing_out_takes_the_character_off_the_logo() {
+        adw::init().unwrap();
+        let page = Page::new(&gtk::Label::new(None), Rc::default());
+        let dir = profile::dir(&page.config().borrow().profile).unwrap();
+        // As if somebody's were there. Nobody is signed in on this profile.
+        page.imp().player_of.replace(Some(dir));
+        page.imp().user.set(Some(156));
+        page.parts().character.set_visible(true);
+        page.look_again();
+        let started = std::time::Instant::now();
+        while page.parts().character.get_visible() {
+            assert!(started.elapsed() < Duration::from_secs(10));
+            glib::MainContext::default().iteration(false);
+        }
+        assert_eq!(page.imp().user.get(), None);
     }
 
     #[test]

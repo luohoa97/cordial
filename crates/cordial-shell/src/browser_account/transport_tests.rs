@@ -138,6 +138,32 @@ fn a_guests_answer_or_a_broken_one_says_nothing() {
     assert_eq!(asked(&["{}"]).0, None);
 }
 
+#[test]
+fn the_characters_address_is_asked_for_with_the_login_and_a_redirect_is_not_followed() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let elsewhere = format!("Location: {base}/elsewhere\r\n");
+    let server = std::thread::spawn(move || {
+        let answers = [("200 OK", ""), ("302 Found", elsewhere.as_str()), ("401 Unauthorized", "")];
+        let requests = answers.map(|(status, more)| {
+            let mut socket = accept(&listener);
+            let lines = BufReader::new(socket.try_clone().unwrap()).lines().map(Result::unwrap);
+            let request: Vec<String> = lines.take_while(|line| !line.is_empty()).collect();
+            write!(socket, "HTTP/1.1 {status}\r\n{more}Content-Length: 2\r\nConnection: close\r\n\r\n{{}}").unwrap();
+            request.join("\n")
+        });
+        requests
+    });
+    let cookie = SessionCookie::from_value("FAKE-SESSION").unwrap();
+    let got = [(); 3].map(|()| avatar_3d_at(&cookie, 7, &format!("{base}/avatar-3d")));
+    assert_eq!(got, [Some(b"{}".to_vec()), None, None]);
+    // One that followed the redirect would be the third.
+    for request in server.join().unwrap() {
+        assert!(request.starts_with("GET /avatar-3d?userId=7 "), "{request}");
+        assert!(request.contains(".ROBLOSECURITY=FAKE-SESSION"));
+    }
+}
+
 fn accept(listener: &TcpListener) -> std::net::TcpStream {
     // A regression that skips a request must fail instead of leaving join()
     // blocked forever. The deadline is a liveness guard, not synchronisation.

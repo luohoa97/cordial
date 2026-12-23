@@ -71,13 +71,19 @@ percent-encoding = "2"
 # Fedora 44 and nothing older. At 4.12 the base can be Ubuntu 24.04, whose
 # glibc 2.39 is exactly the floor `packaging/check-glibc-floor.sh` declares.
 # See ADR-032.
-gtk4 = { version = "0.11", features = ["v4_12"] }
+#
+# `gnome_42` is GLib 2.72, which GTK 4.12 needs anyway: the bindings only offer
+# `GPowerProfileMonitor` (2.70) when told so.
+gtk4 = { version = "0.11", features = ["v4_12", "gnome_42"] }
 # Getting `libroblox.so` out of the APK. On a split build it is inside
 # `split_config.x86_64.apk` rather than `base.apk`, so the shell has to open a
 # zip to set a user up rather than telling them to run `unzip` first. Same
 # version and the same minimal feature set `cordial-runtime` already pins, so
 # this adds an edge to an already-resolved dependency rather than a new one.
 zip = { version = "2", default-features = false, features = ["deflate"] }
+# Roblox's servers send a character's files as gzip whether asked or not. `zip`
+# already brings this one.
+flate2 = "1"
 # The floor was 1.4 for as long as AdwToolbarView and AdwSwitchRow were the
 # newest things used. `AdwDialog` moves it: it landed in 1.5 and it is what a
 # Roblox web window should be — attached to the client window, adaptive, and
