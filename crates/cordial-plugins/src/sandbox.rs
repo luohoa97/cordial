@@ -153,7 +153,7 @@ pub fn interpreter_present() -> bool {
 ///
 /// Pinned rather than tracking latest, so a plugin that works today does not
 /// stop working because somebody else cut a release. Bumping it is a commit.
-pub const MANAGED_DENO_VERSION: &str = "2.9.6";
+pub const MANAGED_DENO_VERSION: &str = "2.9.9";
 
 /// Where Cordial keeps an interpreter it fetched itself.
 ///
@@ -455,7 +455,7 @@ mod tests {
     /// the Flatpak's only kind.
     #[test]
     fn the_unconfined_command_runs_the_interpreter_that_was_found() {
-        let found = PathBuf::from("/data/cordial/deno/2.9.6/deno");
+        let found = PathBuf::from("/data/cordial/deno/2.9.9/deno");
         let c = command_with(Sandbox::None, Path::new("/plugins/x/main.ts"), false, Some((found.clone(), vec![])));
         assert_eq!(Path::new(c.get_program()), found.as_path());
         // With nothing found it still names `deno`, so the failure is the
