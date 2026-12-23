@@ -30,13 +30,14 @@ const FRESH: Duration = Duration::from_secs(5 * 60);
 pub const CSS: &str = "
 .landing-played { transition: opacity 180ms 90ms; }
 .landing.open .landing-played { opacity: 0; transition: opacity 80ms; }
-.landing button.landing-card { font-size: 9pt; font-weight: 400; padding: 0; border-radius: 20px; color: white;
-    background: #2b2b30; box-shadow: 0 8px 22px alpha(black, .32); }
-.landing-card-shade { padding: 12px; background: alpha(black, .62); transition: background 150ms; }
-.landing button.landing-card:hover .landing-card-shade { background: alpha(black, .52); }
-.landing-card-art { border-radius: 12px; background: alpha(white, .08); }
+.landing button.landing-card { font-size: 9pt; font-weight: 400; padding: 0; border-radius: 12px;
+    color: @popover_fg_color; background: @popover_bg_color;
+    box-shadow: 0 0 0 1px alpha(black, .06), 0 1px 3px 1px alpha(black, .1), 0 2px 6px 2px alpha(black, .06); }
+.landing button.landing-card:hover { background: mix(@popover_bg_color, @popover_fg_color, .05); }
+.landing-card-content { padding: 12px; }
+.landing-card-art { border-radius: 6px; background: alpha(@popover_fg_color, .1); }
 .landing-card-badge { font-size: 8.5pt; font-weight: 600; margin: 7px; padding: 2px 8px; border-radius: 99px;
-    background: alpha(black, .66); font-feature-settings: \"tnum\"; }
+    color: white; background: alpha(black, .7); font-feature-settings: \"tnum\"; }
 .landing-card-name { font-size: 13.5pt; font-weight: 800; }
 .landing-card-creator { font-size: 10.5pt; opacity: .85; }
 .landing-card-stat { opacity: .75; font-feature-settings: \"tnum\"; }
@@ -107,7 +108,6 @@ fn identity(game: &Played) -> (u64, u64, &str) {
 struct Card {
     button: gtk::Button,
     art: gtk::Image,
-    glow: gtk::Picture,
     name: gtk::Label,
     stats: [gtk::Label; 2],
     /// On the picture, and only when there is something to say.
@@ -483,12 +483,8 @@ impl Slideshow {
     fn show_icons(&self) {
         let icons = self.imp().icons.borrow();
         for card in self.imp().cards.borrow().iter() {
-            // Not again for the ones that are there: blurring takes a moment.
-            let shown = card.art.paintable();
-            let icon = icons.get(&card.game.universe).filter(|icon| shown.as_ref() != Some(icon.upcast_ref()));
-            if let Some(icon) = icon {
+            if let Some(icon) = icons.get(&card.game.universe) {
                 card.art.set_paintable(Some(icon));
-                card.glow.set_paintable(Some(&blurred(icon)));
             }
         }
     }
@@ -537,20 +533,15 @@ impl Slideshow {
         let below = column(1);
         stats.iter().for_each(|line| below.append(line));
         let content = column(7);
-        content.add_css_class("landing-card-shade");
+        content.add_css_class("landing-card-content");
         content.append(&picture);
         content.append(&lines);
         content.append(&below);
-        let glow = gtk::Picture::builder()
-            .content_fit(gtk::ContentFit::Fill)
-            .accessible_role(gtk::AccessibleRole::Presentation)
+        let button = gtk::Button::builder()
+            .child(&content)
+            .overflow(gtk::Overflow::Hidden)
+            .css_classes(["landing-card"])
             .build();
-        let sleeve = gtk::Overlay::builder().child(&glow).build();
-        sleeve.add_overlay(&content);
-        sleeve.set_measure_overlay(&content, true);
-
-        let button =
-            gtk::Button::builder().child(&sleeve).overflow(gtk::Overflow::Hidden).css_classes(["landing-card"]).build();
         // A click would leave the focus here, and the cards stop for that.
         button.set_focus_on_click(false);
         button.update_property(&[gtk::accessible::Property::KeyShortcuts("Left Right")]);
@@ -563,7 +554,7 @@ impl Slideshow {
                 let _ = show.activate_action("win.join", Some(&place.to_variant()));
             }
         });
-        Card { button, art, glow, name, stats, playing, updated, game: game.clone() }
+        Card { button, art, name, stats, playing, updated, game: game.clone() }
     }
 
     fn step(&self, by: f64) {
@@ -667,27 +658,6 @@ fn ago(days: i32) -> String {
         60..=729 => format!("{} months ago", days / 30),
         _ => format!("{} years ago", days / 365),
     }
-}
-
-/// `icon` as a few blocks of its colours. Drawn as big as a card, the scaling
-/// blends them into what a wide blur would give, without one in every frame.
-fn blurred(icon: &gdk::Texture) -> gdk::Texture {
-    const BLOCKS: usize = 5;
-    let (w, h) = (icon.width() as usize, icon.height() as usize);
-    let mut pixels = vec![0; w * h * 4];
-    icon.download(&mut pixels, w * 4);
-    let mut sums = [[0u64; 5]; BLOCKS * BLOCKS];
-    for (i, pixel) in pixels.chunks_exact(4).enumerate() {
-        let sum = &mut sums[i / w * BLOCKS / h * BLOCKS + i % w * BLOCKS / w];
-        for (total, channel) in sum.iter_mut().zip(pixel) {
-            *total += u64::from(*channel);
-        }
-        sum[4] += 1;
-    }
-    let small: Vec<u8> = sums.iter().flat_map(|s| [0, 1, 2, 3].map(|c| (s[c] / s[4].max(1)) as u8)).collect();
-    // What `download` writes is Cairo's ARGB32, which is this on x86-64 and ARM64.
-    let (side, bytes) = (BLOCKS as i32, glib::Bytes::from_owned(small));
-    gdk::MemoryTexture::new(side, side, gdk::MemoryFormat::B8g8r8a8Premultiplied, &bytes, BLOCKS * 4).upcast()
 }
 
 /// Two lines for the card. [`known`] is all of it, for the tooltip and a screen
@@ -808,17 +778,5 @@ mod tests {
         assert_eq!(shown, expected);
         let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
         assert_eq!([days_since(now), days_since(now - 3 * 86_400), days_since(0)], [Some(0), Some(3), None]);
-    }
-
-    #[test]
-    fn a_picture_is_blurred_into_its_own_colours() {
-        // The left half red and the right half blue, both opaque.
-        let row: Vec<u8> = (0..20).flat_map(|x| if x < 10 { [0, 0, 255, 255] } else { [255, 0, 0, 255] }).collect();
-        let bytes = glib::Bytes::from_owned(row.repeat(20));
-        let icon = gdk::MemoryTexture::new(20, 20, gdk::MemoryFormat::B8g8r8a8Premultiplied, &bytes, 80);
-        let small = blurred(icon.upcast_ref());
-        let mut pixels = vec![0; 100];
-        small.download(&mut pixels, 20);
-        assert_eq!((&pixels[..4], &pixels[16..20]), (&[0, 0, 255, 255][..], &[255, 0, 0, 255][..]));
     }
 }

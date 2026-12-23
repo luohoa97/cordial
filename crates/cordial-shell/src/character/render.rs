@@ -60,7 +60,6 @@ struct Program {
     extrusion: c_int,
     shadow_strength: c_int,
     shadow_blur: c_int,
-    bevel_px: c_int,
     drift: c_int,
     low: c_int,
     high: c_int,
@@ -81,8 +80,6 @@ struct Frame {
     extrusion: f64,
     shadow_strength: f64,
     shadow_blur: f64,
-    /// The front edge's radius in device pixels.
-    bevel_px: f64,
     drift: (f64, f64),
     low: [[f32; 4]; rig::CAPSULES],
     high: [[f32; 4]; rig::CAPSULES],
@@ -233,7 +230,7 @@ impl Renderer {
         Ok(made)
     }
 
-    fn frame(&self, t: f64, bevel_px: f64) -> Frame {
+    fn frame(&self, t: f64) -> Frame {
         let now = entrance::state(t);
         let mut frame = Frame {
             sun: match self.scene {
@@ -243,8 +240,7 @@ impl Renderer {
             extrusion: now.extrusion,
             shadow_strength: 0.0,
             shadow_blur: now.shadow_blur / (2.0 * look::REACH),
-            bevel_px,
-            // The studio sways a little, or the coat would look painted on.
+            // The studio sways a little, or the skin's shine would look painted on.
             drift: ((std::f64::consts::TAU * t.max(0.0) / rig::LENGTH).sin() * 2.5).to_radians().sin_cos(),
             // Far away and with no thickness.
             low: [[1e3, 1e3, 1e3, 0.0]; rig::CAPSULES],
@@ -279,7 +275,7 @@ impl Renderer {
     /// height of the page that is shown, in the pixels of the 1024x754 page, and
     /// `size` the framebuffer's.
     pub fn draw(&mut self, t: f64, region: [f64; 4], size: (c_int, c_int)) -> Result<(), String> {
-        let frame = self.frame(t, logo::ROUND * f64::from(size.0) / region[2]);
+        let frame = self.frame(t);
         let logo = matches!(self.scene, Scene::Logo(_));
         let view = if logo { look::view(region) } else { riding::view(region) };
         let gl = &self.gl;
@@ -353,7 +349,6 @@ impl Renderer {
             gl.glUniform1f(program.extrusion, frame.extrusion as f32);
             gl.glUniform1f(program.shadow_strength, frame.shadow_strength as f32);
             gl.glUniform1f(program.shadow_blur, frame.shadow_blur as f32);
-            gl.glUniform1f(program.bevel_px, frame.bevel_px as f32);
             gl.glUniform2f(program.drift, frame.drift.1 as f32, frame.drift.0 as f32);
             gl.glUniform4fv(program.low, count, frame.low.as_ptr().cast());
             gl.glUniform4fv(program.high, count, frame.high.as_ptr().cast());
@@ -461,7 +456,6 @@ fn program(gl: &Gl, version: &str, vertex: &str, fragment: &str) -> Result<Progr
             extrusion: at("extrusion"),
             shadow_strength: at("shadow_strength"),
             shadow_blur: at("shadow_blur"),
-            bevel_px: at("bevel_px"),
             drift: at("drift"),
             low: at("low"),
             high: at("high"),
