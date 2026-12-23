@@ -179,7 +179,8 @@ fn mark(
     // Not under the lock: it takes a request.
     if let Some(answer) = (!new.is_empty()).then(|| ask(&new)).flatten() {
         let mut asked = lock();
-        let kept = asked.take().filter(|_| why.is_some());
+        // Another profile may have asked in the meantime.
+        let kept = asked.take().filter(|kept| why.is_some() && kept.profile == profile);
         let mut kept =
             kept.unwrap_or_else(|| Asked { profile: profile.into(), since: Instant::now(), why: HashMap::new() });
         kept.why.extend(answer.iter().map(|game| (game.universe_id, why_not(game))));
@@ -448,6 +449,16 @@ mod tests {
         assert_eq!(shown("a", &|_| panic!("asked twice")), [1, 3, 4, 6, 7, 8, 2, 5]);
         // Another profile is another account.
         assert_eq!(shown("b", &|_| None), [1, 2, 3, 4, 5, 6]);
+        // Also when it is chosen while the first one's answer is on its way.
+        let row = |universe| Game { universe, ..Default::default() };
+        let late = |_: &[u64]| {
+            mark(&mut [row(1)], Path::new("b"), &asked, |_| Some(vec![said(1, "UnderReview")]));
+            Some(vec![said(30, "UnderReview")])
+        };
+        mark(&mut [row(30)], Path::new("a"), &asked, late);
+        let mut games = [row(30)];
+        mark(&mut games, Path::new("b"), &asked, |_| None);
+        assert_eq!(games[0].unavailable, None);
     }
 
     #[test]
