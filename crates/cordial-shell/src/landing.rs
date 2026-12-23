@@ -943,12 +943,13 @@ impl Page {
             return;
         }
         // Closed only when the join was accepted, so a refused paste can be
-        // corrected in place rather than retyped.
-        let accepted = deep_link::from_pasted(&text).is_ok();
-        let _ = self.activate_action("win.join", Some(&text.to_variant()));
-        if accepted {
+        // corrected in place rather than retyped. Closed first, because a
+        // dialog the join raises gives the focus back to whatever had it, and a
+        // closed bar cannot take it.
+        if deep_link::from_pasted(&text).is_ok() {
             self.collapse();
         }
+        let _ = self.activate_action("win.join", Some(&text.to_variant()));
     }
 
     fn typed(&self) {
