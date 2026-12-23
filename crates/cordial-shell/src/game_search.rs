@@ -8,11 +8,12 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
 
 use cordial_shell::network;
-use cordial_update::{http, url_policy, Unreachable};
+use cordial_update::http::{self, Answer};
+use cordial_update::{url_policy, Unreachable};
 use libadwaita::gtk::{gdk, glib};
 use serde_json::Value;
 
@@ -24,6 +25,14 @@ pub const MOST: usize = 6;
 /// How old a kept icon gets before it is asked for again. It is shown until then.
 const ICON_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 
+/// How long one request may take. Somebody is looking at the rows, so not the 20
+/// seconds `cordial_update` gives a download page.
+const LIMIT: Duration = Duration::from_secs(5);
+
+/// The longest Roblox may ask to be left alone for the search to be tried again.
+/// It said five seconds on 2026-12-22. Trying sooner than it says is no use.
+const LONGEST_PAUSE: Duration = Duration::from_secs(10);
+
 /// A row under the bar.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Game {
@@ -33,7 +42,8 @@ pub struct Game {
     pub players: Option<u64>,
     /// Percent, once anybody has voted.
     pub liked: Option<u64>,
-    /// Empty until [`decorate`], which is a second request, unless it was played.
+    /// The search says it for the first game or so. Empty for the others until
+    /// [`decorate`], which is a second request, unless it was played.
     pub creator: String,
     pub verified: bool,
     pub icon: Option<gdk::Texture>,
@@ -45,6 +55,9 @@ pub struct Game {
 pub enum Failed {
     /// The profile requires a VPN and its check did not pass (ADR-016).
     Vpn,
+    /// Roblox has had too many searches from here, and takes the next one after
+    /// this long.
+    Busy(Duration),
     NoAnswer,
 }
 
@@ -57,6 +70,83 @@ pub struct Details {
     pub playing: Option<u64>,
     /// Unix seconds. Roblox does not say what counts as an update.
     pub updated: Option<i64>,
+}
+
+/// How long the answer to a search is used again. It has the numbers of players
+/// in it.
+const ANSWER_AGE: Duration = Duration::from_secs(60);
+
+/// How many games stay known. A decoded icon is 90 KB.
+const MOST_KEPT: usize = 200;
+
+/// What Roblox has answered, since every few letters typed is a search for mostly
+/// the same games. In memory only: what somebody looked for is written nowhere.
+struct Kept {
+    answers: Vec<(String, SystemTime, Vec<Game>)>,
+    creators: Vec<(u64, Details)>,
+    icons: Vec<(u64, gdk::Texture)>,
+}
+
+static KEPT: Mutex<Kept> = Mutex::new(Kept::new());
+
+fn lock(kept: &Mutex<Kept>) -> MutexGuard<'_, Kept> {
+    kept.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Kept {
+    const fn new() -> Kept {
+        Kept { answers: Vec::new(), creators: Vec::new(), icons: Vec::new() }
+    }
+
+    /// The wall clock, as the monotonic one stands still while the machine sleeps.
+    fn answer(&mut self, query: &str, now: SystemTime) -> Option<Vec<Game>> {
+        self.answers.retain(|(_, at, _)| now.duration_since(*at).is_ok_and(|age| age < ANSWER_AGE));
+        self.answers.iter().find(|(kept, ..)| kept == query).map(|(.., games)| games.clone())
+    }
+
+    fn keep_creator(&mut self, universe: u64, details: Details) {
+        if !details.creator.is_empty() {
+            keep(&mut self.creators, universe, details);
+        }
+    }
+
+    fn fill(&self, games: &mut [Game]) {
+        for game in games {
+            if let Some((_, known)) = self.creators.iter().find(|(universe, _)| *universe == game.universe) {
+                (game.creator, game.verified) = (known.creator.clone(), known.verified);
+            }
+            // A played game has its card's, which is larger.
+            if game.icon.is_none() {
+                let kept = self.icons.iter().find(|(universe, _)| *universe == game.universe);
+                game.icon = kept.map(|(_, icon)| icon.clone());
+            }
+        }
+    }
+}
+
+fn keep<T>(list: &mut Vec<(u64, T)>, universe: u64, what: T) {
+    list.retain(|(other, _)| *other != universe);
+    list.push((universe, what));
+    if list.len() > MOST_KEPT {
+        list.remove(0);
+    }
+}
+
+/// Two queries Roblox gives the same answer to.
+fn normal(query: &str) -> String {
+    one_line(query).to_lowercase()
+}
+
+/// What sends a request. The tests have their own.
+type Fetch<'a> = &'a (dyn Fn(&str) -> Result<Answer, Unreachable> + Sync);
+
+fn fetch(url: &str) -> Result<Answer, Unreachable> {
+    http::get_within(url, LIMIT)
+}
+
+/// For the cards, which are there without it.
+fn fetch_slowly(url: &str) -> Result<Answer, Unreachable> {
+    http::get_within(url, Duration::from_secs(20))
 }
 
 /// Whether this profile may ask Roblox for anything now (ADR-016). One that
@@ -90,8 +180,9 @@ pub fn matches(query: &str, name: &str) -> bool {
 pub fn merge(mut played: Vec<Game>, mut found: Vec<Game>) -> Vec<Game> {
     for game in &mut played {
         if let Some(at) = found.iter().position(|other| other.universe == game.universe) {
-            let Game { name, players, liked, .. } = found.remove(at);
-            *game = Game { name, players, liked, ..std::mem::take(game) };
+            let Game { name, players, liked, icon, .. } = found.remove(at);
+            let icon = game.icon.take().or(icon);
+            *game = Game { name, players, liked, icon, ..std::mem::take(game) };
         }
     }
     let (unavailable, found): (Vec<_>, Vec<_>) = found.into_iter().partition(|game| game.unavailable.is_some());
@@ -101,36 +192,84 @@ pub fn merge(mut played: Vec<Game>, mut found: Vec<Game>) -> Vec<Game> {
     played
 }
 
-/// The games Roblox lists for `query`, without their creators and icons.
+/// The games Roblox lists for `query`. The creators and icons of the ones not seen
+/// before are for [`decorate`].
 ///
-/// The query goes in the log no more than a pasted link does: an [`Unreachable`]
-/// prints the address it failed on, which has the query in it.
+/// The VPN check comes before what is kept, so that a profile whose check fails
+/// is told so and never gets as far as [`decorate`].
 pub fn search(query: &str, profile_dir: &Path) -> Result<Vec<Game>, Failed> {
     if !allowed(profile_dir) {
         return Err(Failed::Vpn);
     }
+    let mut games = find(query, &KEPT, SystemTime::now(), &fetch)?;
+    // Not kept with the answer: it depends on the profile.
+    mark(&mut games, profile_dir, &ASKED, |new| browser_account::playability(profile_dir, new));
+    Ok(fitting(games))
+}
+
+/// Whether a [`search`] for `query` now would send nothing.
+pub fn is_kept(query: &str) -> bool {
+    lock(&KEPT).answer(&normal(query), SystemTime::now()).is_some()
+}
+
+fn find(query: &str, kept: &Mutex<Kept>, now: SystemTime, fetch: Fetch) -> Result<Vec<Game>, Failed> {
+    let same = normal(query);
+    let known = lock(kept).answer(&same, now);
+    let answer = match known {
+        Some(games) => Ok(games),
+        // Not under the lock: it takes a request.
+        None => ask(query, fetch).inspect(|games| {
+            let mut kept = lock(kept);
+            for game in games {
+                let Game { creator, verified, .. } = game.clone();
+                kept.keep_creator(game.universe, Details { creator, verified, ..Default::default() });
+            }
+            kept.answers.push((same, now, games.clone()));
+        }),
+    };
+    answer.map(|mut games| {
+        lock(kept).fill(&mut games);
+        games
+    })
+}
+
+/// The query goes in the log no more than a pasted link does: an [`Unreachable`]
+/// prints the address it failed on, which has the query in it.
+fn ask(query: &str, fetch: Fetch) -> Result<Vec<Game>, Failed> {
     let url = format!(
         "https://apis.roblox.com/search-api/omni-search?searchQuery={}&sessionId={}&pageType=all",
         percent_encoding::utf8_percent_encode(query, percent_encoding::NON_ALPHANUMERIC),
         // A new one each time, so searches are not tied together by it.
         glib::uuid_string_random(),
     );
-    match http::get_json(&url) {
-        Ok(answer) => {
-            let mut games = parse(&answer);
-            mark(&mut games, profile_dir, &ASKED, |new| browser_account::playability(profile_dir, new));
-            Ok(fitting(games))
+    let (failed, why) = match fetch(&url) {
+        Ok(Answer { status: 200, body, .. }) => match serde_json::from_slice(&body) {
+            Ok(answer) => return Ok(parse(&answer)),
+            Err(_) => (Failed::NoAnswer, "an answer that is not JSON".into()),
+        },
+        Ok(Answer { status, retry_after, .. }) => {
+            let pause = retry_after.filter(|&pause| status == 429 && pause <= LONGEST_PAUSE);
+            (pause.map_or(Failed::NoAnswer, Failed::Busy), format!("HTTP {status}"))
         }
-        Err(e) => {
-            let why = match e {
-                Unreachable::Status { status, .. } => format!("HTTP {status}"),
-                Unreachable::Malformed { .. } => "an answer that is not JSON".into(),
-                _ => "nothing answered".into(),
-            };
-            tracing::warn!(target: "launch", "the game search failed: {why}");
-            Err(Failed::NoAnswer)
-        }
+        Err(_) => (Failed::NoAnswer, "nothing answered".into()),
+    };
+    tracing::warn!(target: "launch", "the game search failed: {why}");
+    Err(failed)
+}
+
+fn json(url: &str, fetch: Fetch) -> Option<Value> {
+    let answer = fetch(url).ok().filter(|answer| answer.status == 200);
+    answer.and_then(|answer| serde_json::from_slice(&answer.body).ok())
+}
+
+/// An icon's file. The image servers sometimes answer 503 and then do not. After
+/// anything else a second request is one more for the same answer.
+fn image(url: &str, fetch: Fetch) -> Option<Vec<u8>> {
+    let mut answer = fetch(url).ok()?;
+    if answer.status == 503 {
+        answer = fetch(url).ok()?;
     }
+    (answer.status == 200).then_some(answer.body)
 }
 
 /// Why games cannot be played, by universe, `None` for one that can. Every letter
@@ -221,6 +360,8 @@ fn parse(answer: &Value) -> Vec<Game> {
                 name: one_line(game["name"].as_str()?),
                 players: Some(votes("playerCount")),
                 liked: (up + down > 0).then(|| (up * 100 + (up + down) / 2) / (up + down)),
+                creator: one_line(game["creatorName"].as_str().unwrap_or_default()),
+                verified: game["creatorHasVerifiedBadge"] == true,
                 ..Default::default()
             })
         })
@@ -233,25 +374,52 @@ fn one_line(name: &str) -> String {
     name.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Fill in who made each game and its icon. What does not arrive stays empty.
-pub fn decorate(mut games: Vec<Game>) -> Vec<Game> {
-    let all: Vec<u64> = games.iter().map(|game| game.universe).collect();
-    let plain: Vec<u64> = games.iter().filter(|game| game.icon.is_none()).map(|game| game.universe).collect();
+/// Find out who made each game and get its icon, and hand all of them to `show`
+/// again each time something arrives, so that a slow picture holds back nothing
+/// else. Nothing is asked for a game that is known, except how many are playing
+/// one that the search did not find.
+///
+/// Only right after a [`search`], whose VPN check is the one for this too.
+pub fn decorate(games: Vec<Game>, show: impl Fn(Vec<Game>) + Sync) {
+    decorate_with(games, &KEPT, &fetch, &show);
+}
+
+fn decorate_with(games: Vec<Game>, kept: &Mutex<Kept>, fetch: Fetch, show: &(dyn Fn(Vec<Game>) + Sync)) {
+    let lacking = |lacks: fn(&Game) -> bool| -> Vec<u64> {
+        games.iter().filter(|game| lacks(game)).map(|game| game.universe).collect()
+    };
+    let unknown = lacking(|game| game.creator.is_empty() || game.players.is_none());
+    let plain = lacking(|game| game.icon.is_none());
+    let games = Mutex::new(games);
+    let arrived = |learn: &dyn Fn(&mut Kept, &mut [Game])| {
+        // Held while they are shown, or an earlier state could come after a later one.
+        let mut games = games.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = lock(kept);
+        learn(&mut kept, &mut games);
+        kept.fill(&mut games);
+        drop(kept);
+        show(games.clone());
+    };
     std::thread::scope(|scope| {
-        let details = scope.spawn(|| details(&all).unwrap_or_default());
-        let mut icons = icons(&plain, 150);
-        let details = details.join().unwrap_or_default();
-        for game in &mut games {
-            if let Some((icon, _)) = icons.remove(&game.universe) {
-                game.icon = Some(icon);
+        scope.spawn(|| {
+            let found = details(&unknown, fetch).unwrap_or_default();
+            if found.is_empty() {
+                return;
             }
-            if let Some(details) = details.get(&game.universe) {
-                (game.creator, game.verified) = (details.creator.clone(), details.verified);
-                game.players = game.players.or(details.playing);
-            }
-        }
+            arrived(&|kept, games| {
+                for game in games {
+                    if let Some(about) = found.get(&game.universe) {
+                        kept.keep_creator(game.universe, about.clone());
+                        // Not out of what is kept, where the number may be hours old.
+                        game.players = game.players.or(about.playing);
+                    }
+                }
+            });
+        });
+        icons(&plain, 150, "Jpeg", fetch, &|universes, (icon, _)| {
+            arrived(&|kept, _| universes.iter().for_each(|&universe| keep(&mut kept.icons, universe, icon.clone())));
+        });
     });
-    games
 }
 
 /// What Roblox says now about games played before. `None` without an answer, or
@@ -261,15 +429,15 @@ pub fn details_for(universes: &[u64], profile_dir: &Path) -> Option<HashMap<u64,
     if !allowed(profile_dir) {
         return None;
     }
-    details(universes)
+    details(universes, &fetch_slowly)
 }
 
-fn details(universes: &[u64]) -> Option<HashMap<u64, Details>> {
+fn details(universes: &[u64], fetch: Fetch) -> Option<HashMap<u64, Details>> {
     if universes.is_empty() {
         return None;
     }
     let url = format!("https://games.roblox.com/v1/games?universeIds={}", listed(universes));
-    http::get_json(&url).ok().map(|answer| parse_details(&answer))
+    json(&url, fetch).map(|answer| parse_details(&answer))
 }
 
 fn parse_details(answer: &Value) -> HashMap<u64, Details> {
@@ -294,44 +462,17 @@ fn parse_details(answer: &Value) -> HashMap<u64, Details> {
 pub type Icon = (gdk::Texture, glib::Bytes);
 
 /// The icons of games played before, by universe, with [`details_for`]'s rule.
+/// PNG, since a card shows them large and they are asked for once a week.
 pub fn icons_for(universes: &[u64], size: u32, profile_dir: &Path) -> HashMap<u64, Icon> {
     if universes.is_empty() || !allowed(profile_dir) {
         return HashMap::new();
     }
-    icons(universes, size)
-}
-
-/// `size` is one Roblox has: 150, 256 or 512.
-fn icons(universes: &[u64], size: u32) -> HashMap<u64, Icon> {
-    if universes.is_empty() {
-        return HashMap::new();
-    }
-    let answer = http::get_json(&format!(
-        "https://thumbnails.roblox.com/v1/games/icons?universeIds={}\
-         &returnPolicy=PlaceHolder&size={size}x{size}&format=Png&isCircular=false",
-        listed(universes)
-    ))
-    .unwrap_or_default();
-    std::thread::scope(|scope| {
-        let fetches: Vec<_> = universes
-            .iter()
-            .map(|&universe| {
-                let url = icon_url(&answer, universe);
-                scope.spawn(move || {
-                    let url = url?;
-                    // The image servers sometimes answer 503 and then do not.
-                    let png = http::get_bytes(&url).or_else(|_| http::get_bytes(&url)).ok()?;
-                    Some((universe, read_icon(png)?))
-                })
-            })
-            .collect();
-        fetches.into_iter().filter_map(|fetch| fetch.join().ok().flatten()).collect()
-    })
-}
-
-fn read_icon(png: Vec<u8>) -> Option<Icon> {
-    let png = glib::Bytes::from_owned(png);
-    Some((gdk::Texture::from_bytes(&png).ok()?, png))
+    let found = Mutex::new(HashMap::new());
+    icons(universes, size, "Png", &fetch_slowly, &|universes, icon| {
+        let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
+        found.extend(universes.iter().map(|&universe| (universe, icon.clone())));
+    });
+    found.into_inner().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The icons kept in `dir`, and which of `universes` to ask Roblox for: those
@@ -374,6 +515,41 @@ pub fn keep_icon(universe: u64, size: u32, png: &[u8], dir: &Path) {
     }
 }
 
+/// Hand each icon to `got` with the games it is for. `size` is one Roblox has:
+/// 150, 256 or 512.
+fn icons(universes: &[u64], size: u32, format: &str, fetch: Fetch, got: &(dyn Fn(&[u64], Icon) + Sync)) {
+    if universes.is_empty() {
+        return;
+    }
+    let url = format!(
+        "https://thumbnails.roblox.com/v1/games/icons?universeIds={}\
+         &returnPolicy=PlaceHolder&size={size}x{size}&format={format}&isCircular=false",
+        listed(universes)
+    );
+    let answer = json(&url, fetch).unwrap_or_default();
+    // Two games can have the same picture.
+    let mut urls: HashMap<String, Vec<u64>> = HashMap::new();
+    for &universe in universes {
+        if let Some(url) = icon_url(&answer, universe) {
+            urls.entry(url).or_default().push(universe);
+        }
+    }
+    std::thread::scope(|scope| {
+        for (url, universes) in &urls {
+            scope.spawn(move || {
+                if let Some(icon) = image(url, fetch).and_then(read_icon) {
+                    got(universes, icon);
+                }
+            });
+        }
+    });
+}
+
+fn read_icon(file: Vec<u8>) -> Option<Icon> {
+    let file = glib::Bytes::from_owned(file);
+    Some((gdk::Texture::from_bytes(&file).ok()?, file))
+}
+
 fn listed(universes: &[u64]) -> String {
     universes.iter().map(u64::to_string).collect::<Vec<_>>().join(",")
 }
@@ -397,7 +573,10 @@ pub fn grouped(n: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use libadwaita::prelude::*;
     use serde_json::json;
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    use std::sync::mpsc;
 
     fn found(universe: u64, place: u64, up: u64, down: u64) -> Value {
         json!({ "contentGroupType": "Game", "contents": [{
@@ -415,6 +594,16 @@ mod tests {
         let games = parse(&answer);
         assert_eq!(games.iter().map(|g| g.place).collect::<Vec<_>>(), [10, 20]);
         assert_eq!((games[0].name.as_str(), games[0].liked, games[1].liked), ("A game", Some(91), None));
+        assert_eq!((games[0].creator.as_str(), games[0].verified), ("", false));
+    }
+
+    #[test]
+    fn a_creator_the_search_names_is_read() {
+        let mut first = found(1, 10, 1, 0);
+        first["contents"][0]["creatorName"] = json!(" Some\nbody ");
+        first["contents"][0]["creatorHasVerifiedBadge"] = json!(true);
+        let games = parse(&json!({ "searchResults": [first] }));
+        assert_eq!((games[0].creator.as_str(), games[0].verified), ("Some body", true));
     }
 
     #[test]
@@ -459,6 +648,66 @@ mod tests {
         let mut games = [row(30)];
         mark(&mut games, Path::new("b"), &asked, |_| None);
         assert_eq!(games[0].unavailable, None);
+    }
+
+    /// A Roblox that knows every game, and what it was asked.
+    #[derive(Default)]
+    struct Roblox {
+        asked: Mutex<Vec<String>>,
+        /// The ones the search finds.
+        finds: Vec<u64>,
+        /// What to answer 500 to.
+        broken: &'static str,
+        /// The games that share a picture.
+        alike: Vec<u64>,
+    }
+
+    impl Roblox {
+        fn answer(&self, url: &str) -> Said {
+            let about = url.split("universeIds=").nth(1).map(|rest| rest.split('&').next().unwrap());
+            let ids = || about.into_iter().flat_map(|ids| ids.split(',')).map(|id| id.parse::<u64>().unwrap());
+            let (what, answer) = if url.contains("/omni-search?") {
+                let found = self.finds.iter().map(|&id| found(id, id * 10, 1, 0));
+                ("search".into(), json!({ "searchResults": found.collect::<Vec<_>>() }))
+            } else if url.contains("/v1/games?") {
+                let entry = |id| {
+                    json!({ "id": id, "playing": 7,
+                    "creator": { "name": format!("Maker {id}"), "hasVerifiedBadge": true } })
+                };
+                (format!("creators {}", about.unwrap()), json!({ "data": ids().map(entry).collect::<Vec<_>>() }))
+            } else if url.contains("/v1/games/icons?") {
+                let picture = |id| if self.alike.contains(&id) { 0 } else { id };
+                let entry = |id| {
+                    json!({ "targetId": id, "state": "Completed",
+                    "imageUrl": format!("https://tr.rbxcdn.com/{}", picture(id)) })
+                };
+                (format!("icons {}", about.unwrap()), json!({ "data": ids().map(entry).collect::<Vec<_>>() }))
+            } else {
+                (format!("picture {}", url.rsplit('/').next().unwrap()), json!(null))
+            };
+            let status = if !self.broken.is_empty() && what.starts_with(self.broken) { 500 } else { 200 };
+            let picture = what.starts_with("picture");
+            self.asked.lock().unwrap().push(what);
+            says(status, &if picture { a_picture() } else { answer.to_string().into_bytes() })
+        }
+
+        /// Search and decorate as the page does, and what that asked, sorted.
+        fn after(&mut self, query: &str, finds: &[u64], seconds: u64, kept: &Mutex<Kept>) -> (Vec<Game>, Vec<String>) {
+            self.finds = finds.to_vec();
+            let now = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
+            let games = find(query, kept, now, &|url| self.answer(url)).unwrap_or_default();
+            let last = Mutex::new(games.clone());
+            decorate_with(games, kept, &|url| self.answer(url), &|games| *last.lock().unwrap() = games);
+            let games = last.into_inner().unwrap();
+            let mut asked = std::mem::take(self.asked.get_mut().unwrap());
+            asked.sort();
+            (games, asked)
+        }
+    }
+
+    fn a_picture() -> Vec<u8> {
+        let pixel = glib::Bytes::from_static(&[1, 2, 3]);
+        gdk::MemoryTexture::new(1, 1, gdk::MemoryFormat::R8g8b8, &pixel, 3).save_to_png_bytes().to_vec()
     }
 
     #[test]
@@ -522,7 +771,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let icons = dir.path().join("icons");
         assert_eq!(kept_icons(&[1], 256, &icons), (HashMap::new(), vec![1]));
-        use libadwaita::gtk::prelude::TextureExt;
         let pixel = glib::Bytes::from_static(&[255; 4]);
         let png = gdk::MemoryTexture::new(1, 1, gdk::MemoryFormat::R8g8b8a8, &pixel, 4).save_to_png_bytes();
         for universe in [1, 2, 3] {
@@ -537,6 +785,105 @@ mod tests {
         shown.sort_unstable();
         assert_eq!((shown, ask), (vec![1, 2], vec![2, 4]));
         assert!(!icons.join("3-256.png").exists());
+    }
+
+    #[test]
+    fn a_repeated_search_sends_nothing_for_a_minute() {
+        let (mut roblox, kept) = (Roblox::default(), Mutex::new(Kept::new()));
+        let (first, asked) = roblox.after("Phantom  Forces", &[1], 100, &kept);
+        assert_eq!(asked, ["creators 1", "icons 1", "picture 1", "search"]);
+        assert_eq!((first[0].creator.as_str(), first[0].verified, first[0].icon.is_some()), ("Maker 1", true, true));
+        assert_eq!(roblox.after(" phantom forces ", &[2], 159, &kept), (first.clone(), vec![]));
+        // Another word is another search, and the numbers of players go stale. A
+        // clock set back says nothing about how long it was.
+        for (query, seconds) in [("phantom", 159), ("phantom forces", 160), ("phantom", 100)] {
+            assert_eq!(roblox.after(query, &[1], seconds, &kept), (first.clone(), vec!["search".into()]), "{query}");
+        }
+    }
+
+    #[test]
+    fn only_what_is_missing_is_asked_for() {
+        let (mut roblox, kept) = (Roblox::default(), Mutex::new(Kept::new()));
+        roblox.after("a", &[1, 2, 3], 100, &kept);
+        let (games, asked) = roblox.after("ab", &[3, 4, 1], 100, &kept);
+        assert_eq!(asked, ["creators 4", "icons 4", "picture 4", "search"]);
+        let creators: Vec<_> = games.iter().map(|game| game.creator.as_str()).collect();
+        assert_eq!(creators, ["Maker 3", "Maker 4", "Maker 1"]);
+        assert!(games.iter().all(|game| game.icon.is_some()));
+        assert_eq!(roblox.after("abc", &[4, 2], 100, &kept).1, ["search"]);
+        // Where only one of the two is missing, only that is asked for.
+        lock(&kept).icons.clear();
+        assert_eq!(roblox.after("abcd", &[4], 100, &kept).1, ["icons 4", "picture 4", "search"]);
+    }
+
+    #[test]
+    fn what_failed_is_asked_for_again() {
+        let kept = Mutex::new(Kept::new());
+        for broken in ["search", "creators", "icons", "picture"] {
+            let mut roblox = Roblox { broken, ..Default::default() };
+            *lock(&kept) = Kept::new();
+            roblox.after("a", &[1], 100, &kept);
+            let asked = roblox.after("a", &[1], 100, &kept).1;
+            assert!(asked.iter().any(|what| what.starts_with(broken)), "{broken}: {asked:?}");
+        }
+    }
+
+    #[test]
+    fn a_played_game_the_search_did_not_find_gets_its_players_and_keeps_its_icon() {
+        let (roblox, kept) = (Roblox::default(), Mutex::new(Kept::new()));
+        let picture = || read_icon(a_picture()).unwrap().0;
+        keep(&mut lock(&kept).icons, 1, picture());
+        let card = Game { universe: 1, creator: "Me".into(), icon: Some(picture()), ..Default::default() };
+        let last = Mutex::new(Vec::new());
+        let games = vec![card.clone(), Game { universe: 2, ..Default::default() }];
+        decorate_with(games, &kept, &|url| roblox.answer(url), &|games| *last.lock().unwrap() = games);
+        let last = last.into_inner().unwrap();
+        assert_eq!((last[0].players, last[1].players), (Some(7), Some(7)));
+        assert!(last[0].icon == card.icon && last[1].icon.is_some());
+        // An old number of players is wrong, so no answer must not look like one.
+        assert_eq!(details(&[1], &|_| nothing()), None);
+        assert_eq!(details(&[1], &|_| says(500, b"{}")), None);
+    }
+
+    #[test]
+    fn a_slow_picture_holds_back_nothing_else() {
+        let (mut roblox, kept) = (Roblox::default(), Mutex::new(Kept::new()));
+        roblox.finds = vec![1, 2];
+        let games = find("a", &kept, SystemTime::now(), &|url| roblox.answer(url)).unwrap();
+        let (tell, told) = mpsc::channel();
+        let (told, seen) = (Mutex::new(told), Mutex::new(Vec::new()));
+        // Picture 1 does not come before everything else is on the page.
+        let slow = |url: &str| {
+            if url.ends_with("/1") {
+                let next = || told.lock().unwrap().recv_timeout(Duration::from_secs(5));
+                while next().is_ok_and(|shown| shown != (true, true)) {}
+            }
+            roblox.answer(url)
+        };
+        decorate_with(games, &kept, &slow, &|games| {
+            let _ = tell.send((games.iter().all(|game| !game.creator.is_empty()), games[1].icon.is_some()));
+            seen.lock().unwrap().push(games);
+        });
+        let seen = seen.into_inner().unwrap();
+        assert_eq!(seen.len(), 3);
+        assert!(seen[1].iter().all(|game| !game.creator.is_empty()) && seen[1][0].icon.is_none());
+        assert!(seen[2].iter().all(|game| game.icon.is_some()));
+    }
+
+    #[test]
+    fn one_picture_is_fetched_once() {
+        let mut roblox = Roblox { alike: vec![1, 2], ..Default::default() };
+        let (games, asked) = roblox.after("a", &[1, 2, 3], 100, &Mutex::new(Kept::new()));
+        assert_eq!(asked, ["creators 1,2,3", "icons 1,2,3", "picture 0", "picture 3", "search"]);
+        assert!(games.iter().all(|game| game.icon.is_some()));
+    }
+
+    #[test]
+    fn the_games_kept_are_bounded_and_the_oldest_go_first() {
+        let mut list = Vec::new();
+        (0..MOST_KEPT as u64 + 5).for_each(|universe| keep(&mut list, universe, ()));
+        keep(&mut list, 10, ());
+        assert_eq!((list.len(), list[0].0, list[MOST_KEPT - 1].0), (MOST_KEPT, 5, 10));
     }
 
     #[test]
@@ -555,6 +902,49 @@ mod tests {
         assert_eq!(icon_url(&icons("https://tr.rbxcdn.com/x"), 2), None);
     }
 
+    type Said = Result<Answer, Unreachable>;
+
+    fn says(status: u16, body: &[u8]) -> Said {
+        Ok(Answer { status, retry_after: None, body: body.to_vec() })
+    }
+
+    fn nothing() -> Said {
+        Err(Unreachable::Transport { url: String::new(), why: "it took too long".into() })
+    }
+
+    #[test]
+    fn an_icon_is_asked_for_again_only_after_503_and_once() {
+        /// What the server says each time, how often it is asked, and whether that gets an icon.
+        type Case = (&'static [fn() -> Said], usize, bool);
+        let cases: [Case; 6] = [
+            (&[|| says(200, b"icon")], 1, true),
+            (&[|| says(503, b""), || says(200, b"icon")], 2, true),
+            (&[|| says(503, b""), || says(503, b"")], 2, false),
+            (&[|| says(404, b"")], 1, false),
+            (&[|| says(429, b"")], 1, false),
+            (&[nothing], 1, false),
+        ];
+        for (i, (says, times, arrives)) in cases.into_iter().enumerate() {
+            let asked = AtomicUsize::new(0);
+            let icon = image("", &|_| says[asked.fetch_add(1, Relaxed).min(says.len() - 1)]());
+            assert_eq!((asked.into_inner(), icon.is_some()), (times, arrives), "case {i}");
+        }
+    }
+
+    #[test]
+    fn a_refusal_says_how_long_to_wait_only_when_that_is_short() {
+        let refused = |status, seconds: Option<u64>| {
+            let retry_after = seconds.map(Duration::from_secs);
+            ask("a", &|_| Ok(Answer { status, retry_after, body: Vec::new() })).unwrap_err()
+        };
+        assert_eq!(refused(429, Some(5)), Failed::Busy(Duration::from_secs(5)));
+        assert_eq!(refused(429, Some(3600)), Failed::NoAnswer);
+        assert_eq!(refused(429, None), Failed::NoAnswer);
+        assert_eq!(refused(503, Some(5)), Failed::NoAnswer);
+        assert_eq!(ask("a", &|_| nothing()), Err(Failed::NoAnswer));
+        assert_eq!(ask("a", &|_| says(200, b"<html>")), Err(Failed::NoAnswer));
+    }
+
     #[test]
     fn nothing_is_sent_when_the_profiles_vpn_check_fails() {
         let dir = tempfile::tempdir().unwrap();
@@ -566,6 +956,11 @@ mod tests {
         assert_eq!(search("anything", dir.path()), Err(Failed::Vpn));
         assert!(icons_for(&[13058], 256, dir.path()).is_empty());
         assert_eq!(details_for(&[13058], dir.path()), None);
+        // Also when the answer is already here, which another profile does get.
+        lock(&KEPT).answers.push(("anything".into(), SystemTime::now(), Vec::new()));
+        assert!(is_kept("Anything") && !is_kept("anything else"));
+        assert_eq!(search("Anything", dir.path()), Err(Failed::Vpn));
+        assert_eq!(search("Anything", tempfile::tempdir().unwrap().path()), Ok(Vec::new()));
     }
 
     #[test]

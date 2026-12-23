@@ -76,15 +76,20 @@ pub fn forget_connections() {
 /// ureq looks whether the server has closed a connection before it uses it
 /// again, but the server can still close it a moment later. So a quick failure
 /// on an old connection is tried once more on a new one.
-fn get(url: &str) -> Result<(String, ureq::http::Response<ureq::Body>), Unreachable> {
+///
+/// `limit` is for the two together, in place of [`TIMEOUT`].
+fn get(url: &str, limit: Option<Duration>) -> Result<(String, ureq::http::Response<ureq::Body>), Unreachable> {
     let allowed = url_policy::Allowed::exactly(url_policy::host_of(url)?);
     let (first, known) = agent(&mut last(), SystemTime::now());
     let started = Instant::now();
-    match url_policy::walk(&first, url, &allowed, &[]) {
-        Err(Unreachable::Transport { .. }) if known && started.elapsed() < CONNECT => {
+    // Running into the limit is not a quick failure.
+    let quick = limit.map_or(CONNECT, |limit| limit / 2);
+    match url_policy::walk_within(&first, url, &allowed, &[], limit) {
+        Err(Unreachable::Transport { .. }) if known && started.elapsed() < quick => {
             forget_connections();
             let (second, _) = agent(&mut last(), SystemTime::now());
-            url_policy::walk(&second, url, &allowed, &[])
+            let left = limit.map(|limit| limit.saturating_sub(started.elapsed()));
+            url_policy::walk_within(&second, url, &allowed, &[], left)
         }
         answer => answer,
     }
@@ -101,7 +106,7 @@ fn get(url: &str) -> Result<(String, ureq::http::Response<ureq::Body>), Unreacha
 /// host is exactly the thing [`url_policy::walk`] exists to refuse rather than
 /// follow.
 pub fn get_text(url: &str) -> Result<String, Unreachable> {
-    let (final_url, mut response) = get(url)?;
+    let (final_url, mut response) = get(url, None)?;
 
     let status = response.status().as_u16();
     let body = response
@@ -126,13 +131,17 @@ pub fn get_text(url: &str) -> Result<String, Unreachable> {
 /// so every existing caller, which does want text and the clearer error
 /// `get_text` gives on a genuine encoding problem, is untouched.
 pub fn get_bytes(url: &str) -> Result<Vec<u8>, Unreachable> {
-    let (final_url, mut response) = get(url)?;
+    let (final_url, mut response) = get(url, None)?;
 
     let status = response.status().as_u16();
     if !(200..300).contains(&status) {
         let body = response.body_mut().with_config().limit(MAX_BODY).read_to_string().unwrap_or_default();
         return Err(Unreachable::Status { url: final_url, status, body });
     }
+    read(&mut response, final_url)
+}
+
+fn read(response: &mut ureq::http::Response<ureq::Body>, final_url: String) -> Result<Vec<u8>, Unreachable> {
     // `read_to_vec` is not a thing on this ureq version's `BodyWithConfig`
     // (only `read_to_string`, text-shaped); `download.rs` already reads a
     // response this way for the same reason, via the plain `std::io::Read`
@@ -146,6 +155,26 @@ pub fn get_bytes(url: &str) -> Result<Vec<u8>, Unreachable> {
         .read_to_end(&mut buf)
         .map_err(|e| Unreachable::Transport { url: final_url, why: e.to_string() })?;
     Ok(buf)
+}
+
+/// What a server said, whatever its status.
+pub struct Answer {
+    pub status: u16,
+    /// How long it asks to be left alone, where it says so in seconds.
+    pub retry_after: Option<Duration>,
+    pub body: Vec<u8>,
+}
+
+/// GET `url` with `limit` in place of [`TIMEOUT`], for somebody who is watching
+/// and for whom a 429 and a 503 are not the same failure.
+pub fn get_within(url: &str, limit: Duration) -> Result<Answer, Unreachable> {
+    let (final_url, mut response) = get(url, Some(limit))?;
+    let seconds = response.headers().get("retry-after").and_then(|value| value.to_str().ok()?.trim().parse().ok());
+    Ok(Answer {
+        status: response.status().as_u16(),
+        retry_after: seconds.map(Duration::from_secs),
+        body: read(&mut response, final_url)?,
+    })
 }
 
 /// GET `url` and parse the body as JSON.
