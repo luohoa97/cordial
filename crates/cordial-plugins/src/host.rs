@@ -255,6 +255,7 @@ impl Plugin {
             return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "deno is not on PATH"));
         }
         let sandbox = crate::sandbox::available();
+        crate::sandbox::check_interpreter(sandbox)?;
         tracing::debug!(target: "plugins", "plugin {id}: {}", sandbox.describe());
         if reload {
             // Said, because a plugin restarting on its own is behaviour
