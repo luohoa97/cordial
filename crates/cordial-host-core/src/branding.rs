@@ -15,8 +15,6 @@
 //!
 //! `CORDIAL_BRAND=frostbite` forces it on at any time, from the environment or
 //! from Settings' environment variables, which the launcher reads for itself.
-//! `CORDIAL_MONTH=1` to `CORDIAL_MONTH=12` does the same for the month, which
-//! decides the paint behind the launcher's title (ADR-081).
 
 use std::sync::OnceLock;
 
@@ -107,19 +105,6 @@ pub fn current() -> Brand {
         let (month, day) = local_month_day();
         resolve(forced.as_deref(), month, day)
     })
-}
-
-/// The environment variable that forces the month, 1 to 12, for the same reason
-/// as [`BRAND_ENV`]. Anything else leaves the calendar in charge.
-pub const MONTH_ENV: &str = "CORDIAL_MONTH";
-
-/// The month, for whatever changes with it.
-pub fn month() -> u32 {
-    std::env::var(MONTH_ENV)
-        .ok()
-        .and_then(|v| v.trim().parse().ok())
-        .filter(|month| (1..=12).contains(month))
-        .unwrap_or_else(|| local_month_day().0)
 }
 
 /// Today's month and day in local time.

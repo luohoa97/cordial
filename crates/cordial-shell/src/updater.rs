@@ -40,25 +40,25 @@ use cordial_update::version;
 use cordial_update::Unreachable;
 
 use crate::install;
-use crate::landing::{glyph, Glyph};
 use crate::settings::persist;
 use crate::shell_config::ShellConfig;
 
-/// The icon of the Updates page in Settings, whose tabs are all themed icons.
-const PACKAGE_ICON: &str = "package-x-generic-symbolic";
-
-/// The header button's resting icon: the Roblox build, nothing waiting.
+/// The resting icon, and the Updates page's in Settings: a build is a package,
+/// and most of the time there is nothing waiting.
+///
+/// Themed, unlike the drawn icons beside it. A drawn download arrow stood here
+/// in 0.37.0 and the package was asked for back.
 ///
 /// Worn whenever no update is known — which is Manual until somebody presses
 /// the button, every mode between launch and the answer arriving, and the
 /// ordinary steady state in all three.
-const RESTING: Glyph = Glyph::Build;
+const PACKAGE_ICON: &str = "package-x-generic-symbolic";
 
 /// The icon that *means* an update is waiting, worn only when one actually is.
 ///
-/// The same icon with a dot. Swapping between the two is what makes the header
-/// bar answer "is there anything new" without being opened.
-const WAITING: Glyph = Glyph::NewBuild;
+/// Swapping between the two is what makes the header bar answer "is there
+/// anything new" without being opened.
+const UPDATE_ICON: &str = "software-update-available-symbolic";
 
 /// How long after the window is up before the check starts.
 ///
@@ -175,8 +175,7 @@ impl Checked {
 /// picker it used to carry is on the Roblox page in Settings and nowhere else.
 pub fn header_button(parent: &impl IsA<gtk::Window>, config: Rc<RefCell<ShellConfig>>) -> gtk::Button {
     let parent = parent.as_ref().clone();
-    // Flat by hand: GTK only does it for a button holding a themed icon.
-    let button = gtk::Button::builder().css_classes(["flat"]).build();
+    let button = gtk::Button::from_icon_name(PACKAGE_ICON);
     let last: Rc<RefCell<Option<Checked>>> = Rc::new(RefCell::new(None));
     // **One process, one install, whichever control started it.** Background
     // mode can start a silent `update_store` on launch, and a person can
@@ -309,15 +308,15 @@ pub fn header_button(parent: &impl IsA<gtk::Window>, config: Rc<RefCell<ShellCon
 /// Which icon, tooltip and attention state the knowledge earns.
 ///
 /// Split out of [`dress`] so it can be tested: a `gtk::Button` cannot be
-/// constructed without `gtk::init`. The dot means an update is waiting and
+/// constructed without `gtk::init`. The arrow means an update is waiting and
 /// nothing else does; Manual looks like any other mode until a check finds
 /// something.
-fn dressing(last: &Option<Checked>, automatic: Automatic) -> (Glyph, &'static str, bool) {
+fn dressing(last: &Option<Checked>, automatic: Automatic) -> (&'static str, &'static str, bool) {
     match last {
-        Some(checked) if checked.update_available() => (WAITING, "Roblox has published a newer build", true),
-        Some(_) => (RESTING, "Roblox build", false),
-        None if automatic == Automatic::Manual => (RESTING, "Check for a Roblox update", false),
-        None => (RESTING, "Roblox build", false),
+        Some(checked) if checked.update_available() => (UPDATE_ICON, "Roblox has published a newer build", true),
+        Some(_) => (PACKAGE_ICON, "Roblox build", false),
+        None if automatic == Automatic::Manual => (PACKAGE_ICON, "Check for a Roblox update", false),
+        None => (PACKAGE_ICON, "Roblox build", false),
     }
 }
 
@@ -383,7 +382,7 @@ fn dress_banner(banner: &adw::Banner, last: &Option<Checked>, automatic: Automat
 /// button.
 fn dress(button: &gtk::Button, last: &Option<Checked>, automatic: Automatic) {
     let (icon, tooltip, _attention) = dressing(last, automatic);
-    button.set_child(Some(&glyph(icon)));
+    button.set_icon_name(icon);
     button.set_tooltip_text(Some(tooltip));
     // **No accent, deliberately.** `.suggested-action` is the interface
     // guidelines' style for the primary affirmative action -- the confirm
@@ -1876,7 +1875,7 @@ mod tests {
     /// never wrong; it was being asked about stale knowledge. So this pins the
     /// invariant at the level that has no GTK in it: the moment `installed`
     /// catches up with what Roblox published, the attention state is false and
-    /// the icon goes back to resting.
+    /// the icon goes back to the package.
     #[test]
     fn installing_the_update_puts_the_badge_out() {
         let automatic = Automatic::Ask;
@@ -1885,13 +1884,13 @@ mod tests {
         let mut state = checked(Some("0.700.1.7001000"), Some(732));
         let (icon, _, attention) = dressing(&Some(state.clone()), automatic);
         assert!(attention, "a build behind the published one must ask for attention");
-        assert_eq!(icon, WAITING);
+        assert_eq!(icon, UPDATE_ICON);
 
         // After: `reread_installed` would have picked this up off disk.
         state.installed = Some("0.732.23.7321040".to_string());
         let (icon, _, attention) = dressing(&Some(state), automatic);
         assert!(!attention, "the badge must go out once the update is installed");
-        assert_eq!(icon, RESTING, "and the icon goes back to resting");
+        assert_eq!(icon, PACKAGE_ICON, "and the icon goes back to the package");
     }
 
     #[test]
@@ -1900,18 +1899,18 @@ mod tests {
         // so wearing it in the resting state would be the attention state drawn
         // rather than written. Manual is deliberately not a case here: a mode
         // you cannot see from the header bar must not change what it looks like.
-        assert_ne!(RESTING, WAITING);
+        assert_ne!(PACKAGE_ICON, UPDATE_ICON);
         for automatic in [Automatic::Background, Automatic::Ask, Automatic::Manual] {
             let (icon, _, attention) = dressing(&None, automatic);
-            assert_eq!(icon, RESTING, "{automatic:?} resting");
+            assert_eq!(icon, PACKAGE_ICON, "{automatic:?} resting");
             assert!(!attention, "{automatic:?} resting");
 
             let (icon, _, attention) = dressing(&Some(checked(Some("0.732.23.7321040"), Some(732))), automatic);
-            assert_eq!(icon, RESTING, "{automatic:?} nothing newer");
+            assert_eq!(icon, PACKAGE_ICON, "{automatic:?} nothing newer");
             assert!(!attention, "{automatic:?} nothing newer");
 
             let (icon, _, attention) = dressing(&Some(checked(Some("0.700.1.7001000"), Some(732))), automatic);
-            assert_eq!(icon, WAITING, "{automatic:?} update waiting");
+            assert_eq!(icon, UPDATE_ICON, "{automatic:?} update waiting");
             assert!(attention, "{automatic:?} update waiting");
         }
     }

@@ -75,7 +75,9 @@ pub(super) fn add_appearance_groups(
     logo.add_suffix(&detail(
         "Needs a signed-in profile. The launcher asks Roblox for your character with your saved login and keeps a copy.\n\n\
          The logo stays flat in a small window, on a slow graphics card, in power saver mode, and when your desktop's \
-         animations are off.",
+         animations are off.\n\n\
+         On Frostbite days (21 to 25 December and 1 April) it has winter colours, and your character rides in a \
+         sleigh on it.",
     ));
     {
         let (config, config_path) = (config_for_bar.clone(), config_path_for_bar.clone());

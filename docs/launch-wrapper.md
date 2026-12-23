@@ -31,7 +31,7 @@ These are set by Cordial for correctness, so a setting that names one is rejecte
 
 ## Frostbite
 
-From 21 to 25 December and on 1 April, Cordial calls itself Frostbite, changes its colours and shows a sleigh in the launcher with your character in it, or Santa when nobody is signed in. The launcher asks Roblox for your character's picture by your user ID, without signing in. To have that on any day, put `CORDIAL_BRAND=frostbite` in **Environment variables** and restart the launcher. `CORDIAL_BRAND=cordial` turns it off on those days. For one run, start Cordial with `CORDIAL_BRAND=frostbite cordial` or `cordial --set launch_env=CORDIAL_BRAND=frostbite`; the second replaces your other variables for that run.
+From 21 to 25 December and on 1 April, Cordial calls itself Frostbite, changes its colours and shows a sleigh on the launcher's logo with your character in it. It is empty when nobody is signed in. Your character is in 3D, as [on other days](join-box.md#your-character-on-the-logo). With **3D logo** off, or where 3D does not work, it is a flat picture, which the launcher asks Roblox for by your user ID, without signing in. To have that on any day, put `CORDIAL_BRAND=frostbite` in **Environment variables** and restart the launcher. `CORDIAL_BRAND=cordial` turns it off on those days. For one run, start Cordial with `CORDIAL_BRAND=frostbite cordial` or `cordial --set launch_env=CORDIAL_BRAND=frostbite`; the second replaces your other variables for that run.
 
 ## GameMode needs no wrapper
 

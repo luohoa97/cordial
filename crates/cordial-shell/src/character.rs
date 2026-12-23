@@ -1,8 +1,8 @@
 //! The launcher's logo in 3D, with the player's own Roblox character on it.
 //!
-//! [`View`] lies over the flat logo and shows nothing until it has a character
-//! and has seen that the graphics card is quick enough. Whatever goes wrong
-//! leaves the flat logo as it was.
+//! [`View`] lies over the flat logo and shows nothing until it was given
+//! something to show and has seen that the graphics card is quick enough.
+//! Whatever goes wrong leaves the flat logo as it was.
 
 mod entrance;
 mod fetch;
@@ -12,11 +12,13 @@ mod look;
 mod math;
 mod model;
 mod render;
+mod riding;
 mod rig;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::ffi::c_int;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use libadwaita::gtk::{self, gdk, gio, glib};
@@ -26,8 +28,10 @@ use libadwaita::subclass::prelude::*;
 pub use fetch::{files, is_robloxs, picture, Transport};
 pub use logo::{stops, LOGO, TILT};
 pub use model::{read, Avatar, Files};
+pub use render::Scene;
+pub use riding::{place as place_rider, CANVAS as SLEIGH};
 
-use crate::{branding, version};
+use crate::version;
 use entrance::ENTRANCE;
 use render::{driver, Renderer};
 
@@ -123,8 +127,13 @@ impl Drop for Mark {
     }
 }
 
-fn marks() -> PathBuf {
-    cordial_update::install::cache_root().join("unfinished-3d-starts")
+/// One file for each view. The logo is done long before somebody sits in the
+/// sleigh, and with one for both its good frames deleted the line of a crash there.
+fn marks(scene: Scene) -> PathBuf {
+    cordial_update::install::cache_root().join(match scene {
+        Scene::Logo(_) => "unfinished-3d-starts",
+        Scene::Sleigh => "unfinished-3d-sleigh-starts",
+    })
 }
 
 fn has_crashed(marks: &Path) -> bool {
@@ -206,7 +215,10 @@ mod imp {
 
     #[derive(Default)]
     pub struct View {
+        pub(super) scene: OnceCell<Scene>,
+        /// Whether there is something to show, and who sits on the logo, if anybody.
         /// Kept, because the window may lose its OpenGL and get it again.
+        pub(super) wanted: Cell<bool>,
         pub(super) avatar: RefCell<Option<Avatar>>,
         pub(super) renderer: RefCell<Option<Renderer>>,
         pub(super) region: Cell<[f64; 4]>,
@@ -227,7 +239,7 @@ mod imp {
         /// When a frame was last timed.
         timed: Cell<Option<Instant>>,
         /// While the first frames are drawn.
-        pub(super) mark: RefCell<Option<Mark>>,
+        pub(super) mark: RefCell<Option<Rc<Mark>>>,
     }
 
     #[glib::object_subclass]
@@ -302,7 +314,7 @@ mod imp {
 
         fn is_ready(&self) -> bool {
             let stopped = self.held.get() || matches!(*self.verdict.borrow(), Verdict::Failed);
-            self.obj().is_mapped() && self.avatar.borrow().is_some() && !stopped
+            self.obj().is_mapped() && self.wanted.get() && !stopped
         }
 
         fn is_busy(&self) -> bool {
@@ -334,7 +346,8 @@ mod imp {
 
         fn draw(&self, context: &gdk::GLContext) -> Result<(), String> {
             if matches!(*self.verdict.borrow(), Verdict::Timing(_)) {
-                self.mark.borrow_mut().get_or_insert_with(|| Mark::new(marks()));
+                let scene = *self.scene.get().ok_or("no scene")?;
+                self.mark.borrow_mut().get_or_insert_with(|| Rc::new(Mark::new(marks(scene))));
             }
             let mut renderer = self.renderer.borrow_mut();
             let renderer = match &mut *renderer {
@@ -342,8 +355,8 @@ mod imp {
                 none => {
                     usable(context)?;
                     let avatar = self.avatar.borrow();
-                    let avatar = avatar.as_ref().ok_or("nobody to draw")?;
-                    let made = none.insert(Renderer::new(context, avatar, branding::current())?);
+                    let scene = *self.scene.get().ok_or("no scene")?;
+                    let made = none.insert(Renderer::new(context, avatar.as_ref(), scene)?);
                     if self.plain.get() {
                         made.cheapen();
                     }
@@ -373,9 +386,14 @@ mod imp {
                 }
                 Err(format!("{why} with {name}"))
             })?;
+            // The logo's first frames look like the flat one, but nobody is in the
+            // sleigh yet.
+            if trial && matches!(self.scene.get(), Some(Scene::Sleigh)) {
+                renderer.blank();
+            }
             if trial && matches!(*verdict, Verdict::Good { .. }) {
                 self.mark.take();
-                let _ = std::fs::remove_file(marks());
+                let _ = std::fs::remove_file(marks(*self.scene.get().ok_or("no scene")?));
             }
             Ok(())
         }
@@ -413,13 +431,14 @@ glib::wrapper! {
 
 impl View {
     /// It stands still while `busy` says so.
-    pub fn new(busy: impl Fn() -> bool + 'static) -> View {
+    pub fn new(scene: Scene, busy: impl Fn() -> bool + 'static) -> View {
         let view: View = glib::Object::builder()
             .property("auto-render", false)
             .property("can-target", false)
             .property("visible", false)
             .property("accessible-role", gtk::AccessibleRole::Presentation)
             .build();
+        let _ = view.imp().scene.set(scene);
         let _ = view.imp().busy.set(Box::new(busy));
         // Quitting does not unmap anything.
         if let Some(app) = gio::Application::default() {
@@ -434,10 +453,17 @@ impl View {
     pub fn can_draw(&self) -> bool {
         let imp = self.imp();
         let untried = matches!(&*imp.verdict.borrow(), Verdict::Timing(times) if times.is_empty());
-        if untried && has_crashed(&marks()) {
+        // Either's: from 26 December the character is on the logo again.
+        let crashed = || {
+            [Scene::Logo(crate::branding::Brand::Cordial), Scene::Sleigh]
+                .iter()
+                .any(|scene| has_crashed(&marks(*scene)))
+        };
+        if untried && crashed() {
             imp.give_up("the launcher crashed in it before");
         } else if untried {
-            let _mark = Mark::new(marks());
+            let scene = *imp.scene.get().expect("set in `new`");
+            let _mark = imp.mark.borrow().clone().unwrap_or_else(|| Rc::new(Mark::new(marks(scene))));
             let context = self.display().create_gl_context().and_then(|context| {
                 context.realize()?;
                 Ok(context)
@@ -448,18 +474,32 @@ impl View {
                 imp.give_up(&why);
             }
         }
-        let failed = matches!(*imp.verdict.borrow(), Verdict::Failed);
-        !failed
+        !self.has_failed()
+    }
+
+    /// Whether nothing is shown until a restart.
+    pub fn has_failed(&self) -> bool {
+        matches!(*self.imp().verdict.borrow(), Verdict::Failed)
     }
 
     /// Begin the entrance with this character.
     pub fn show_avatar(&self, avatar: Avatar) {
+        self.show_with(Some(avatar));
+    }
+
+    /// Begin the entrance with nobody on the logo.
+    pub fn show_logo(&self) {
+        self.show_with(None);
+    }
+
+    fn show_with(&self, avatar: Option<Avatar>) {
         let imp = self.imp();
         self.clear();
-        if matches!(*imp.verdict.borrow(), Verdict::Failed) {
+        if self.has_failed() {
             return;
         }
-        imp.avatar.replace(Some(avatar));
+        imp.avatar.replace(avatar);
+        imp.wanted.set(true);
         self.set_visible(true);
         imp.go();
     }
@@ -468,6 +508,7 @@ impl View {
     pub fn clear(&self) {
         let imp = self.imp();
         self.set_visible(false);
+        imp.wanted.set(false);
         imp.avatar.take();
         imp.forget_renderer();
         imp.t.set(0.0);
@@ -486,9 +527,9 @@ impl View {
         }
     }
 
-    /// Whether this shows the logo, so that the flat one must not be under it:
-    /// the solid one moves.
-    pub fn shows_logo(&self) -> bool {
+    /// Whether this shows its logo or its character, so that the flat one must not be
+    /// under it: the solid one moves.
+    pub fn is_solid(&self) -> bool {
         let imp = self.imp();
         self.is_mapped() && matches!(*imp.verdict.borrow(), Verdict::Good { .. }) && imp.renderer.borrow().is_some()
     }
@@ -619,7 +660,7 @@ mod tests {
         impl WidgetImpl for Under {
             fn snapshot(&self, snapshot: &gtk::Snapshot) {
                 let view = self.obj().first_child().and_downcast::<View>().unwrap();
-                self.left_out.borrow_mut().push(view.shows_logo());
+                self.left_out.borrow_mut().push(view.is_solid());
                 self.parent_snapshot(snapshot);
             }
         }
@@ -635,7 +676,7 @@ mod tests {
     #[ignore = "requires a GTK display and a graphics card; run alone"]
     fn the_flat_logo_is_back_after_a_late_failure() {
         gtk::init().unwrap();
-        let view = View::new(|| false);
+        let view = View::new(Scene::Logo(crate::branding::current()), || false);
         view.set_hexpand(true);
         view.set_vexpand(true);
         view.set_region([300.0, 0.0, 724.0, 754.0]);
@@ -650,10 +691,22 @@ mod tests {
                 glib::MainContext::default().iteration(false);
             }
         };
+        // Somebody sat in the sleigh in the last start, and the driver crashed.
+        std::mem::forget(Mark::new(marks(Scene::Sleigh)));
         let started = Instant::now();
         assert!(view.can_draw());
         println!("the driver was looked at in {:?}", started.elapsed());
         let left_out = || under.imp().left_out.borrow().last().copied();
+        view.show_logo();
+        until(&|| left_out() == Some(true));
+        // The logo's good frames say nothing about that. After a second crash
+        // neither view is tried.
+        std::mem::forget(Mark::new(marks(Scene::Sleigh)));
+        for scene in [Scene::Logo(crate::branding::current()), Scene::Sleigh] {
+            assert!(!View::new(scene, || false).can_draw(), "{scene:?} is tried again");
+        }
+        view.clear();
+        until(&|| left_out() == Some(false));
         let somebody = || read(&model::made_up::files(15)).unwrap();
         // Too slow at first, which is answered with a plainer character.
         view.imp().verdict.replace(Verdict::Timing(vec![Duration::from_secs(1); TRIED - 1]));
