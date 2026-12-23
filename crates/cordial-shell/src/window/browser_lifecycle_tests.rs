@@ -242,3 +242,60 @@ fn changed_profile_after_account_resolution_falls_back_before_spawn() {
     }
     std::env::remove_var("CORDIAL_PROFILE_ROOT");
 }
+
+#[test]
+#[ignore = "requires a GTK display; run alone with isolated XDG directories"]
+fn a_launcher_reopened_during_a_game_outlives_that_game() {
+    // Given a game started from a launcher whose window is then closed.
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _profile_root = crate::PROFILE_ROOT_ENV.lock().unwrap_or_else(|e| e.into_inner());
+    adw::init().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let loader = root.path().join("cordial-run");
+    std::fs::write(&loader, "#!/bin/sh\n/usr/bin/sleep 1\n").unwrap();
+    std::fs::set_permissions(&loader, std::fs::Permissions::from_mode(0o755)).unwrap();
+    file_a_build(root.path());
+    let old_path = std::env::var_os("PATH");
+    std::env::set_var("PATH", root.path());
+    std::env::set_var("CORDIAL_PROFILE_ROOT", root.path().join("profiles"));
+    let app = adw::Application::builder()
+        .application_id("org.cordial.ReopenLifecycleTest")
+        .flags(gtk::gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    let mut shell_config = ShellConfig::default();
+    shell_config.automatic_updates = cordial_update::settings::Automatic::Manual;
+    shell_config.profile = "reopened".into();
+    let config = Rc::new(RefCell::new(shell_config));
+    let config_path = Rc::new(root.path().join("shell.json"));
+
+    // When it is opened again, as a second invocation does, and the game ends.
+    let kept = Rc::new(Cell::new(None));
+    {
+        let kept = kept.clone();
+        app.connect_activate(move |app| {
+            let shell = Rc::new(build(app, config.clone(), config_path.clone(), false));
+            shell.present();
+            WidgetExt::activate_action(&shell.window, "win.launch", None).unwrap();
+            let reopen = shell.clone();
+            glib::timeout_add_local_once(Duration::from_millis(300), move || {
+                reopen.window.close();
+                reopen.present();
+            });
+            let (app, kept) = (app.clone(), kept.clone());
+            glib::timeout_add_local_once(Duration::from_millis(2500), move || {
+                kept.set(Some(shell.window.is_visible() && shell.window.application().is_some()));
+                shell.window.close();
+                app.quit();
+            });
+        });
+    }
+    app.run_with_args(&["cordial-reopen-lifecycle-test"]);
+    match old_path {
+        Some(path) => std::env::set_var("PATH", path),
+        None => std::env::remove_var("PATH"),
+    }
+    std::env::remove_var("CORDIAL_PROFILE_ROOT");
+
+    // Then the window is still the application's own, and still up.
+    assert_eq!(kept.get(), Some(true), "None means the launcher quit with the reopened window on screen");
+}
