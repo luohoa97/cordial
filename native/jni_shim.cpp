@@ -256,3 +256,32 @@ jnivm::ENV* process_env() {
     return jnivm::ENV::FromJNIEnv(env);
 }
 } // namespace cordial
+
+extern "C" {
+
+/// Open a local reference frame on this thread. False, and nothing to pop, while
+/// there is no VM.
+///
+/// Every call into the engine parks its arguments, and whatever the engine
+/// allocates, in the thread's current frame. Android frees those when the native
+/// method returns; Cordial calls natives directly, so without a frame they are
+/// kept for the life of the process.
+int cordial_jni_push_local_frame() {
+    auto* env = cordial::process_env();
+    return env && env->GetJNIEnv()->PushLocalFrame(16) == 0;
+}
+
+void cordial_jni_pop_local_frame() {
+    if (auto* env = cordial::process_env()) env->GetJNIEnv()->PopLocalFrame(nullptr);
+}
+
+/// How many local references this thread is holding, for the test.
+size_t cordial_jni_local_refs() {
+    size_t n = 0;
+    if (auto* env = cordial::process_env()) {
+        for (const auto& frame : env->localframe) n += frame.size();
+    }
+    return n;
+}
+
+} // extern "C"

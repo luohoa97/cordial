@@ -308,6 +308,39 @@ pub mod jni {
         fn cordial_jni_env() -> *mut c_void;
         fn cordial_jni_dump_classes(path: *const c_char) -> c_int;
         fn cordial_jni_call_onload(f: *mut c_void, err: *mut c_char, err_len: usize) -> c_int;
+        fn cordial_jni_push_local_frame() -> c_int;
+        fn cordial_jni_pop_local_frame();
+        fn cordial_jni_local_refs() -> usize;
+    }
+
+    /// Frees, on drop, the local references the calling thread made since
+    /// [`local_frame`]. For a thread that loops calling into the engine, where
+    /// nothing else ever does.
+    pub struct LocalFrame {
+        pushed: bool,
+        /// The frame belongs to the thread that pushed it.
+        _not_send: std::marker::PhantomData<*const ()>,
+    }
+
+    pub fn local_frame() -> LocalFrame {
+        // SAFETY: takes no pointers, and answers zero when there is no VM.
+        let pushed = unsafe { cordial_jni_push_local_frame() } != 0;
+        LocalFrame { pushed, _not_send: std::marker::PhantomData }
+    }
+
+    impl Drop for LocalFrame {
+        fn drop(&mut self) {
+            if self.pushed {
+                // SAFETY: pairs with the push above, on the same thread.
+                unsafe { cordial_jni_pop_local_frame() }
+            }
+        }
+    }
+
+    /// How many local references the calling thread holds.
+    pub fn local_refs() -> usize {
+        // SAFETY: takes no pointers, and answers zero when there is no VM.
+        unsafe { cordial_jni_local_refs() }
     }
 
     /// Call Roblox's `JNI_OnLoad` with the process JavaVM.
