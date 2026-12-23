@@ -36,12 +36,8 @@ use entrance::ENTRANCE;
 use render::{driver, Renderer};
 
 /// How far left of the logo the picture begins, in pixels of the page this is
-/// drawn for, 1024x754.
+/// drawn for, 1024x754. The logo's shadow is wider than the logo there.
 const MARGIN: f64 = 90.0;
-/// The character's right and lower end on that page, and how much of either may
-/// be cut off.
-const FIGURE: [f64; 2] = [1010.0, 740.0];
-const CUT: f64 = 12.0;
 
 /// Seconds between two frames once the entrance is over. A little under 0.03,
 /// or a 100 Hz screen would now and then wait for a fourth.
@@ -66,17 +62,15 @@ const LOOK_AGAIN: Duration = Duration::from_secs(2);
 type Rect = (f64, f64, f64, f64);
 
 /// Where the view goes in a page of this size with the logo's left, top and side
-/// at `logo`, and which part of the 1024x754 page it then shows.
-///
-/// `None` where the character would be cut off, and right to left, where the
-/// logo's other side is seen.
-pub fn place(logo: [f64; 3], width: f64, height: f64) -> Option<(Rect, [f64; 4])> {
+/// at `logo`, and which part of the 1024x754 page it then shows. From the top of the
+/// page, because the character comes in from there.
+pub fn place(logo: [f64; 3], width: f64, height: f64) -> (Rect, [f64; 4]) {
     let [x, y, side] = logo;
     let scale = side / LOGO[2];
     let left = (x - MARGIN * scale).max(0.0).floor();
-    let region = [LOGO[0] + (left - x) / scale, LOGO[1] - y / scale, (width - left) / scale, height / scale];
-    let whole = region[0] + region[2] >= FIGURE[0] - CUT && region[1] + region[3] >= FIGURE[1] - CUT;
-    (x >= 0.0 && whole).then_some(((left, 0.0, width - left, height), region))
+    let (right, down) = ((x + side).min(width).ceil(), (y + side).min(height).ceil());
+    let region = [LOGO[0] + (left - x) / scale, LOGO[1] - y / scale, (right - left) / scale, down / scale];
+    ((left, 0.0, right - left, down), region)
 }
 
 /// Whether to stay flat with this driver without trying it: it draws on the
@@ -520,7 +514,7 @@ impl View {
         self.imp().go();
     }
 
-    /// The part of the page to show, from [`place`].
+    /// The part of the page to show, from [`place`] or [`place_rider`].
     pub fn set_region(&self, region: [f64; 4]) {
         if self.imp().region.replace(region) != region {
             self.queue_render();
@@ -539,48 +533,24 @@ impl View {
 mod tests {
     use super::*;
 
-    /// With the logo where `Layout::at` puts it, for buttons of the usual width.
-    fn placed(width: f64, height: f64) -> Option<(Rect, [f64; 4])> {
-        let scale = (width / 1024.0).min(height / 754.0).clamp(0.7, 1.6);
-        let side = if width < 600.0 { 24.0 } else { 64.0 };
-        let x = (width - (1024.0 - LOGO[0]) * scale).max(side + 130.0 + 12.0 + 112.0 - 18.0);
-        place([x.round(), (LOGO[1] * scale).round(), (LOGO[2] * scale).round()], width, height)
-    }
-
     #[test]
-    fn it_is_the_page_itself_at_the_designed_size() {
-        let (at, region) = placed(1024.0, 754.0).unwrap();
-        assert_eq!(at, (300.0, 0.0, 724.0, 754.0));
-        assert_eq!(region, [300.0, 0.0, 724.0, 754.0]);
-    }
-
-    #[test]
-    fn the_character_is_whole_and_not_stretched_at_any_size() {
-        let mut shown = 0;
-        for w in (320..2600).step_by(20) {
-            for h in (300..1500).step_by(25) {
-                let (w, h) = (f64::from(w), f64::from(h));
-                let Some(((x, y, across, down), [left, top, width, height])) = placed(w, h) else { continue };
-                shown += 1;
-                assert!(x >= 0.0 && y == 0.0 && x + across == w && down == h, "{w}x{h}");
-                assert!((across / width - down / height).abs() < 1e-9, "{w}x{h}");
-                assert!(left + width >= 998.0 && top + height >= 728.0, "{w}x{h}");
-                assert!(left <= LOGO[0] - MARGIN + 1e-9 || x == 0.0, "{w}x{h}");
+    fn the_logo_and_the_character_are_whole_and_not_stretched_at_any_size() {
+        // The character's left, right and lower end on the page it is drawn for.
+        let figure = [720.0, 1010.0, 740.0];
+        for side in (96..=1080).step_by(41) {
+            for (x, y) in [(0.0, 0.0), (24.0, 8.0), (517.0, 3.5), (1300.0, 260.0)] {
+                let side = f64::from(side);
+                // To the logo's own shape, which is a little inside its square.
+                let (w, h) = (x + side * 0.96, y + side * 0.96);
+                let ((left, top, across, down), region) = place([x, y, side], w, h);
+                assert!(left >= 0.0 && top == 0.0 && left + across < w + 1.0 && down < h + 1.0, "{side} at {x}");
+                assert!((across / region[2] - down / region[3]).abs() < 1e-9, "{side} at {x}");
+                assert!(left <= x && region[0] <= figure[0], "{side} at {x}");
+                assert!(region[0] + region[2] >= figure[1] && region[1] + region[3] >= figure[2], "{side} at {x}");
+                // The shape's right and lower end.
+                assert!(region[0] + region[2] >= 1419.0 && region[1] + region[3] >= 1045.0, "{side} at {x}");
             }
         }
-        assert!(shown > 1000, "{shown}");
-        // A small window, a very wide one, and two that would cut it off.
-        for (w, h, whole) in
-            [(820.0, 633.0, true), (2560.0, 754.0, true), (560.0, 754.0, false), (1024.0, 480.0, false)]
-        {
-            assert_eq!(placed(w, h).is_some(), whole, "{w}x{h}");
-        }
-    }
-
-    #[test]
-    fn right_to_left_it_stays_flat() {
-        // The logo then begins outside the page.
-        assert_eq!(place([1024.0 - 390.0 - 1080.0, 16.0, 1080.0], 1024.0, 754.0), None);
     }
 
     #[test]
