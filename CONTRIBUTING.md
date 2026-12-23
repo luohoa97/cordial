@@ -328,8 +328,12 @@ Install `pipewire-devel` (`libpipewire-0.3-dev` on Debian/Ubuntu) before
 building if you want to work on OpenSL ES audio — `native/CMakeLists.txt`
 detects it with `pkg-config` at configure time and prints which way it went.
 Without it the build still succeeds; `slCreateEngine` just reports failure, as
-it did before audio existed here. `webkitgtk6.0-devel` is the same shape for the
-web views.
+it did before audio existed here. `webkitgtk6.0-devel` (`libwebkitgtk-6.0-dev` on
+Debian/Ubuntu) is the same shape for the in-experience web window, which the
+`cordial-shell/webview` and `cordial-runtime/webview` features turn on; a plain
+`cargo build` leaves it out. The *runtime* library often ships already while the
+development package does not, which makes `pkg-config --modversion webkitgtk-6.0`
+the check that matters rather than `ldconfig -p`.
 
 **That optionality is a trap worth naming.** Those two probes mean the tree
 compiles either way and quietly produces a different Cordial, so two people on
@@ -355,59 +359,20 @@ Users install the Flatpak; this is a contributor's shell.
 The per-distro lists above stay first-class. Most contributors do not have Nix
 and should not need it.
 
-**What has been run, as of 2026-10-01.** `packages.default` was built from this
-tree on the developer's Fedora Atomic host and the result inspected, but not
-launched into a game. `cordial --help` and `cordial --diagnostics` ran from the
-built output, `ldd` on both binaries reports nothing `not found`, and
-`readelf -d` shows `cordial-run` linked WebKitGTK. The PipeWire, ALSA and
-PulseAudio backends are compiled in. `cargo test` is not run by the Nix build.
-Nobody has run the `devShells.default` shell end to end, and the remote form,
-`nix run "github:luohoa97/cordial?submodules=1"`, is `INFERRED` from the local
-build and has not been tried against a pushed commit.
-
-Two things the first build found. `eachDefaultSystem` evaluates x86_64-darwin,
-which current nixpkgs refuses to evaluate, so the flake lists Linux systems
-only. And `cargoBuildFeatures` is overwritten by nixpkgs' `buildFeatures`, so
-the first package built cleanly with no web view; the flake now sets
-`buildFeatures` and fails the build if `cordial-run` links no WebKitGTK.
-
-**The submodules need `?submodules=1`.** Flakes do not fetch them otherwise;
-from a checkout use `nix build '.?submodules=1#cordial'`. The package installs
-the same files as the AUR package, puts `deno` on the wrapper's `PATH`, and
-reports `Install unknown` in `cordial --diagnostics`, because nothing there
-recognises a `/nix/store` path yet.
-
-On an ostree host `nix` has no writable store to start with, and a bare
-`nix develop` fails with
-
-```text
-error: creating directory "/nix/store/.links": Read-only file system
-```
-
-`/nix` is inside the read-only composefs image and `nix-daemon` is inactive. The
-Determinate Systems installer handles ostree, or a systemd mount unit can bind a
-writable directory over `/nix`. **Neither is needed to build**: a store under
-your home directory works with no change to the host, and is how the build above
-was done:
+The flake's default package (`x86-64-linux`) can be built and run from your checkout:
 
 ```bash
-nix --store "local?root=$HOME/.cache/cordial-nix" build '.?submodules=1#cordial' -L
+nix build
+# or
+nix run
 ```
 
-The binaries it produces point at `/nix/store`, which only exists inside that
-store's namespace, so run them with `nix --store ... shell <store path>` rather
-than directly.
+The package's wrapper includes runtime dependencies: `deno`, the Vulkan loader,
+the PipeWire, ALSA and PulseAudio libraries, and GTK's usual environment. Running
+it from the repository without a checkout is in
+[`docs/install.md`](docs/install.md#nix).
 
-`webkitgtk6.0-devel` (`libwebkitgtk-6.0-dev` on Debian/Ubuntu) will be needed by
-whoever picks up the web view — Marketplace, Profile, Communities and most
-link-opening are web content, and none of it works today. Nothing in the tree
-requires it yet, so its absence breaks nothing; note that the *runtime* library
-often ships already while the development package does not, which makes
-`pkg-config --modversion webkitgtk-6.0` the check that matters rather than
-`ldconfig -p`. `docs/analysis/webview-surface.md` maps what would sit on top of
-it.
-
-Before opening a pull request:
+## Before opening a pull request
 
 - `cargo fmt --all -- --check` passes; CI fails if it does not
 - `cargo test --release` passes, with [Deno](https://deno.com) installed: without it the

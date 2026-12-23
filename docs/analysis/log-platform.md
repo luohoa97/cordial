@@ -130,9 +130,8 @@ there because there is no FHS -- no `/lib64/ld-linux-x86-64.so.2` for the
 interpreter to land on -- regardless of how new the host glibc is. The fix is
 the user's: `programs.appimage.enable = true` with binfmt. That belongs in the
 install documentation and is not written down yet. `flake.nix` builds
-Cordial for them (built and `--help` run on 2026-10-01, never launched into a
-game; see CONTRIBUTING.md), and it needs
-`nix run "github:luohoa97/cordial?submodules=1"`.
+Cordial for them, and games have been launched from it on NixOS; see
+[`install.md`](../install.md#nix).
 
 ## Open: the gamepad-ordinal probe ran; the pre-login shell is not a readout of `gamepadType`, 2026-08-30
 
