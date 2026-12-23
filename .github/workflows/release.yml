@@ -310,7 +310,7 @@ jobs:
           # upload-artifact@v4 refuses a second upload under a name already
           # used in this run, unlike v3's silent merge.
           name: cordial-appimage-${{ matrix.arch }}
-          path: dist/appimage/*.AppImage
+          path: dist/appimage/*.AppImage*
           if-no-files-found: error
 
   # Opens a page in the AppImage just built, on hosts that carry no WebKitGTK,
@@ -642,9 +642,9 @@ jobs:
       # run, so the glob is exactly the appimage/deb/rpm/arch jobs above and
       # nothing else, however many of them there end up being.
       artifact_pattern: cordial-*
-      file_globs: '*.AppImage *.deb *.rpm *.pkg.tar.zst'
-      # appimage x2 (x86_64, aarch64) + deb x2 + rpm x4 (two Fedoras) + arch x1
-      # (x86_64 only -- see that job's own comment) = 9. Update this arithmetic in the
-      # same commit as any change to which of the four jobs above are
-      # matrixed and over how many legs.
-      expected_count: 9
+      file_globs: '*.AppImage *.AppImage.zsync *.deb *.rpm *.pkg.tar.zst'
+      # appimage x2 (x86_64, aarch64), each with a .zsync, + deb x2 + rpm x4 (two
+      # Fedoras) + arch x1 (x86_64 only -- see that job's own comment) = 11.
+      # Update this arithmetic in the same commit as any change to which of the
+      # four jobs above are matrixed and over how many legs.
+      expected_count: 11

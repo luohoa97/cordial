@@ -145,7 +145,17 @@ It carries GTK4, libadwaita, WebKitGTK and its TLS module, and uses your
 system's graphics drivers and the `libwayland-client` they link. Delete the file
 to remove it; profiles stay in `~/.local/share` until you delete them. It needs
 FUSE; if it refuses to start, run it with `--appimage-extract-and-run` to unpack
-to a temporary directory instead. Updates are manual.
+to a temporary directory instead.
+
+To update, run
+[appimageupdatetool](https://github.com/AppImage/AppImageUpdate/releases) on the
+file. It downloads only what changed and puts the new version beside the old one,
+under its own name. If it says it could not find update information, your copy is
+from before this was added: download the new version by hand once.
+
+```bash
+./appimageupdatetool-x86_64.AppImage Cordial-<version>-<commit>-x86_64.AppImage
+```
 
 **On Ubuntu 24.04 and newer, use the Flatpak.** The AppImage's sign-in window
 needs unprivileged user namespaces, which Ubuntu restricts by default
