@@ -98,6 +98,40 @@ impl FormatTime for LocalClock {
     }
 }
 
+/// Stderr that never reports a failed write.
+///
+/// A client's stderr is a pipe the launcher reads, and a launcher that crashed
+/// or was killed leaves it broken. `tracing-subscriber` answers a failed write
+/// with `eprintln!`, which panics on the same pipe, and the game aborted at its
+/// next log line. Closing the launcher's window is not this case: ADR-031 holds
+/// the launcher open while a client runs.
+struct Stderr;
+
+impl Write for Stderr {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if let Err(e) = std::io::stderr().write_all(buf) {
+            if e.kind() == std::io::ErrorKind::BrokenPipe {
+                discard_stderr();
+            }
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Point stderr at `/dev/null`, for the prints that do not come through the
+/// subscriber (`stubs.rs` and the like) and would panic on the broken pipe.
+fn discard_stderr() {
+    use std::os::fd::AsRawFd;
+    if let Ok(null) = std::fs::OpenOptions::new().write(true).open("/dev/null") {
+        // SAFETY: both descriptors are open, and nothing owns fd 2.
+        unsafe { libc::dup2(null.as_raw_fd(), libc::STDERR_FILENO) };
+    }
+}
+
 /// The filter `CORDIAL_LOG=wanted` means.
 ///
 /// Directives that only name targets are added to [`DEFAULT_FILTER`], so
@@ -133,7 +167,7 @@ pub fn init(warn_removed: bool) {
     let installed = tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_timer(LocalClock)
-        .with_writer(std::io::stderr)
+        .with_writer(|| Stderr)
         .with_ansi(ansi)
         .try_init()
         .is_ok();

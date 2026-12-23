@@ -76,6 +76,11 @@ nothing, and `cordial-run` says so once at startup, naming the filter that
 replaces it. The launcher does not repeat it: it hands its environment to the
 client, and both saying it printed each warning twice.
 
+A failed write to stderr is ignored, and a broken pipe swaps stderr for
+`/dev/null`. `tracing-subscriber` would report the failure with `eprintln!`,
+which panics on the same pipe: a client whose launcher had died aborted at its
+next log line. ADR-031's hold on the launcher covers only a closed window.
+
 C++ logs through the same subscriber: `native/cordial_log.h` declares
 `cordial_log(level, target, message)` and `cordial_log_enabled(level, target)`,
 defined in `cordial-runtime`. The engine's `__android_log_*` calls arrive as
