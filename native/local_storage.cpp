@@ -382,7 +382,9 @@ private:
             return nullptr;
         }
         std::string k(*key);
-        std::vector<char> buf(kMaxValue);
+        // One more than `write` accepts: the Rust side keeps a byte for a NUL,
+        // so a value of exactly `kMaxValue` was stored and never read back.
+        std::vector<char> buf(kMaxValue + 1);
         int found = 0;
         size_t len = 0;
         int rc = cordial_local_storage_get(static_cast<long long>(userId), k.c_str(), buf.data(),

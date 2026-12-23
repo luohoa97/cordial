@@ -1472,7 +1472,7 @@ uint64_t CallbackStream::silence_cycles() const {
 
 namespace {
 
-/// Every capture stream currently holding a `pw_stream`. The privacy rule
+/// Every capture stream holding a `pw_stream`, or opening one. The privacy rule
 /// this file is written around is "zero unless Roblox asked to record", and
 /// a rule nobody can read the current value of is a rule nobody can check.
 std::atomic<uint32_t> g_open_capture_streams{0};
@@ -1560,13 +1560,23 @@ bool CaptureStream::open(uint32_t rate_hz, uint32_t channels, const std::string&
     // here, the one place they all funnel through. A hard refusal, not a queue or
     // a shared handle: a silently degraded second stream would be a stub that
     // lies.
-    if (g_open_capture_streams.load() != 0) {
+    //
+    // Claimed in the same step as it is checked: counted only once connected,
+    // two paths starting together both passed the check.
+    uint32_t open_now = 0;
+    if (!g_open_capture_streams.compare_exchange_strong(open_now, 1)) {
         cordial_logf(CORDIAL_LOG_ERROR, "audio",
             "refusing a second capture stream while %u is already "
             "open; Cordial does not support two microphone paths recording at once.",
-            g_open_capture_streams.load());
+            open_now);
         return false;
     }
+    struct Claim {
+        bool kept = false;
+        ~Claim() {
+            if (!kept) g_open_capture_streams.fetch_sub(1);
+        }
+    } claim;
 
     Session* session = get_session();
     if (!session) return false;
@@ -1659,7 +1669,7 @@ bool CaptureStream::open(uint32_t rate_hz, uint32_t channels, const std::string&
         return false;
     }
 
-    g_open_capture_streams.fetch_add(1);
+    claim.kept = true; // `close` gives it back from here on
     // After the unlock, for the lock order the registry's comment sets out.
     register_live_capture(impl_);
     cordial_logf(CORDIAL_LOG_INFO, "audio",

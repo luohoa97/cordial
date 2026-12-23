@@ -20,7 +20,7 @@ const pending = new Map<number, (r: any) => void>();
 (async () => {
   let buf = "";
   for await (const chunk of Deno.stdin.readable) {
-    buf += dec.decode(chunk);
+    buf += dec.decode(chunk, { stream: true });
     let i: number;
     while ((i = buf.indexOf("\n")) >= 0) {
       const line = buf.slice(0, i);

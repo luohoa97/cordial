@@ -132,9 +132,8 @@ fn capability_description(cap: Capability) -> &'static str {
 
 /// A capability switch's subtitle: what granting it does, and — if `denials`
 /// has ever recorded this exact plugin trying and failing — the one line that
-/// wires `Broker::denials()` to somewhere a person can actually read it.
+/// makes that record something a person can actually read.
 ///
-/// **This is the two-minute fix `broker.rs`'s own doc comment describes.**
 /// Without it, "not allowed" and "allowed and simply never called yet" look
 /// identical: both are a switch sitting off. `denials` only ever records a
 /// capability the plugin *asked for and was refused*, so this line is never

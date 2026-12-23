@@ -593,25 +593,6 @@ fn compose_replacement(field: &mut TextField, text: &str, replace_all: bool, max
     Ok(())
 }
 
-/// [`compose_replacement`] behind the one guard that cannot be tested through
-/// it alone: nothing to edit when no box has focus. `focused` is a parameter
-/// rather than a call to `game_activity::focused_textbox()` so a test can
-/// supply `None` directly instead of needing an engine to answer it; the live
-/// caller, [`devctl_replace_text`], passes the real answer straight through.
-fn replace_if_focused(
-    focused: Option<i64>,
-    field: &mut TextField,
-    text: &str,
-    replace_all: bool,
-    max_bytes: usize,
-) -> Result<usize, String> {
-    if focused.is_none() {
-        return Ok(0);
-    }
-    compose_replacement(field, text, replace_all, max_bytes)?;
-    Ok(field.len_chars())
-}
-
 /// The devctl `paste`/`settext` buffer path: X11 with `CORDIAL_X11_EDITOR=off`
 /// (ADR-062), and Wayland's own fallback if this is ever reached before a
 /// window exists. **Not what runs while a `gtk::Text` owns the field** -- see
@@ -623,25 +604,22 @@ fn replace_if_focused(
 /// `Ok(None)` means no box has focus. Otherwise the handle text was sent to,
 /// the field's new contents and its caret are returned for the caller to
 /// forward to the engine — this function does not touch the engine itself,
-/// so it stays as pure as `replace_if_focused` allows.
+/// so everything but the focus check is in [`compose_replacement`].
 pub fn devctl_replace_text(
     text: &str,
     replace_all: bool,
     max_bytes: usize,
 ) -> Result<Option<(i64, String, i32)>, String> {
-    let focused = cordial_linker_sys::game_activity::focused_textbox();
+    // Asked here and not read off an empty result: `settext` with no text empties
+    // the field, and the engine has to hear about that too.
+    let Some(focused) = cordial_linker_sys::game_activity::focused_textbox() else {
+        return Ok(None);
+    };
     let mut buf = TEXT_BUFFER.lock().unwrap_or_else(|e| e.into_inner());
     reseed_if_needed(&mut buf);
-    let n = replace_if_focused(focused, &mut buf, text, replace_all, max_bytes)?;
-    if n == 0 {
-        return Ok(None);
-    }
+    compose_replacement(&mut buf, text, replace_all, max_bytes)?;
     TEXT_REVISION.fetch_add(1, Ordering::Relaxed);
-    Ok(Some((
-        focused.expect("replace_if_focused only returns non-zero when focused is Some"),
-        buf.text.clone(),
-        buf.caret as i32,
-    )))
+    Ok(Some((focused, buf.text.clone(), buf.caret as i32)))
 }
 
 /// Cheap invalidation key for consumers which only need a fresh snapshot
@@ -996,18 +974,9 @@ mod tests {
 
     // -------------------------------------------------- devctl paste/settext
     //
-    // All five against `replace_if_focused` directly, with a throwaway
+    // All against `compose_replacement` directly, with a throwaway
     // `TextField` and no engine, no widget and no socket -- see its own doc
     // comment for why `focused` is a parameter rather than a live FFI call.
-
-    #[test]
-    fn devctl_replace_with_no_focus_does_nothing() {
-        let mut f = TextField::new();
-        f.seed("hello".into());
-        let n = replace_if_focused(None, &mut f, "ignored", true, 1 << 20).unwrap();
-        assert_eq!(n, 0);
-        assert_eq!(f.text, "hello", "no box focused must leave the field untouched");
-    }
 
     #[test]
     fn devctl_settext_clears_before_inserting() {
@@ -1016,10 +985,11 @@ mod tests {
         let mut f = TextField::new();
         f.seed("old content".into());
         f.move_caret(Caret::Home);
-        let n = replace_if_focused(Some(1), &mut f, "new", true, 1 << 20).unwrap();
+        compose_replacement(&mut f, "new", true, 1 << 20).unwrap();
         assert_eq!(f.text, "new");
         assert_eq!(f.caret, 3);
-        assert_eq!(n, 3);
+        compose_replacement(&mut f, "", true, 1 << 20).unwrap();
+        assert_eq!((f.text.as_str(), f.caret), ("", 0), "no text empties the field");
     }
 
     #[test]
@@ -1031,16 +1001,15 @@ mod tests {
         f.move_caret(Caret::Home);
         f.move_caret(Caret::Right);
         f.move_caret(Caret::Right); // caret between "he" and "llo"
-        let n = replace_if_focused(Some(1), &mut f, "XY", false, 1 << 20).unwrap();
+        compose_replacement(&mut f, "XY", false, 1 << 20).unwrap();
         assert_eq!(f.text, "heXYllo");
         assert_eq!(f.caret, 4);
-        assert_eq!(n, 7);
     }
 
     #[test]
     fn devctl_replace_rejects_a_payload_over_the_limit() {
         let mut f = TextField::new();
-        let err = replace_if_focused(Some(1), &mut f, "toolong", false, 3).unwrap_err();
+        let err = compose_replacement(&mut f, "toolong", false, 3).unwrap_err();
         assert!(err.contains("7 bytes"), "error should name the size it saw: {err}");
         assert_eq!(f.text, "", "a rejected payload must not touch the field");
     }
@@ -1054,9 +1023,8 @@ mod tests {
         // represent and becomes a space rather than vanishing the whole
         // insert. See `flatten_for_field`.
         let mut f = TextField::new();
-        let n = replace_if_focused(Some(1), &mut f, "a\nb\tc\r\nd", false, 1 << 20).unwrap();
+        compose_replacement(&mut f, "a\nb\tc\r\nd", false, 1 << 20).unwrap();
         assert_eq!(f.text, "a\nb c\nd", "CRLF should collapse to one LF, not two lines");
-        assert_eq!(n, 7);
     }
 
     #[test]
