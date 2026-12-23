@@ -47,11 +47,10 @@ false-to-true crossing this file simulates is not something that build was seen
 to do. See `wanted_before_drag` in `wayland/lock_state.rs`. The seam still tests the
 state machine; it no longer stands in for observed engine behaviour.
 
-And a headless nested sway never confirms a constraint: it answers no request
-with `locked`, which the protocol permits and gives it no way to announce. So
-`confirmed` is false throughout and every assertion is on `requested`, which is
-the half Cordial decides. Whether a real compositor then grants these requests
-is not tested here and is not what changed.
+Almost every assertion is on `requested`, the half Cordial decides. One checks
+`confirmed` during a right drag. This file used to say a headless sway never
+confirms a constraint; it does, but only for the surface with keyboard focus, and
+Cordial was asking on the canvas (#413).
 
 Usage:  tools/pointer-lock-e2e.py [--profile NAME] [--keep]
 """
@@ -208,7 +207,11 @@ def main():
             sys.exit("FAIL: the seat lacks a keyboard or a pointer; every reading below would be "
                      "taken with Cordial's own input paths switched off")
 
+        # What a client started from sway sees. The surface to lock on is chosen by
+        # desktop, and this process may be running under another one.
         env = comp.env({"GDK_BACKEND": "wayland",
+                        "SWAYSOCK": f"{comp.runtime_dir}/sway.sock",
+                        "XDG_CURRENT_DESKTOP": "", "XDG_SESSION_DESKTOP": "",
                         "CORDIAL_DEV_CONTROL": "1",
                         "CORDIAL_LOG": "info,engine=debug,input::mouse=trace"})
         log = open(log_path, "w")
@@ -266,12 +269,7 @@ def centre(ptr, args):
 
 
 def run_cases(case, dev, kbd, ptr, args):
-    # **`requested`, not `confirmed`, and the distinction is the whole test.**
-    # Cordial decides whether to ask for the lock; the compositor decides
-    # whether to grant it, and a headless nested sway grants nothing -- it
-    # never sends `locked` for any request, which the protocol allows and gives
-    # it no way to say. A first version of this file asserted on the granted
-    # state and reported four failures that were all sway declining. Every
+    # `requested` is Cordial's decision and `confirmed` the compositor's. Every
     # decision this file exists to test lands in `requested`.
     print("\n-- the pointer is free before anything touches it")
     centre(ptr, args)
@@ -292,6 +290,7 @@ def run_cases(case, dev, kbd, ptr, args):
     ptr.cmd("down right")
     during = dev.lock()
     case.check("requested during a right drag", during.get("requested"), "true")
+    case.check("and the compositor grants it", during.get("confirmed"), "true")
     case.check("the secondary button is what is down",
                str(int(during.get("buttons", "0")) & BUTTON_SECONDARY), str(BUTTON_SECONDARY))
     ptr.cmd("up right")
