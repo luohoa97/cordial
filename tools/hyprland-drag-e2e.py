@@ -20,8 +20,8 @@ explicitly for every child and refuses to start if the private directory
 already holds a compositor.
 
 The virtual pointer is `zwlr_virtual_pointer_v1` into the *nested* Hyprland,
-which is the one form of injection AGENTS.md allows. It must exist before
-Cordial starts, because Cordial reads the seat's capabilities once.
+which is the one form of injection AGENTS.md allows. It exists before Cordial
+starts, as a real mouse would.
 
 What this measures, and the control. Each right drag is run and the readbacks
 are `cordial_pointerlock` (`requested`, `confirmed`, `held_for_lock`) and the
