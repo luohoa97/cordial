@@ -8,6 +8,7 @@
 
 use std::path::Path;
 
+use cordial_shell::network;
 use cordial_update::{http, url_policy, Unreachable};
 use libadwaita::gtk::{gdk, glib};
 use serde_json::Value;
@@ -36,12 +37,23 @@ pub enum Failed {
     NoAnswer,
 }
 
+/// Whether this profile may ask Roblox for anything now (ADR-016). One that
+/// requires a VPN also gets new connections, since the ones there may have been
+/// opened by another profile before the VPN was up.
+pub fn allowed(profile_dir: &Path) -> bool {
+    let allowed = network::ensure_launchable(profile_dir).is_ok();
+    if allowed && network::load(profile_dir).mode == network::Mode::VpnRequired {
+        http::forget_connections();
+    }
+    allowed
+}
+
 /// The games Roblox lists for `query`, without their creators and icons.
 ///
 /// The query goes in the log no more than a pasted link does: an [`Unreachable`]
 /// prints the address it failed on, which has the query in it.
 pub fn search(query: &str, profile_dir: &Path) -> Result<Vec<Game>, Failed> {
-    if cordial_shell::network::ensure_launchable(profile_dir).is_err() {
+    if !allowed(profile_dir) {
         return Err(Failed::Vpn);
     }
     let url = format!(
