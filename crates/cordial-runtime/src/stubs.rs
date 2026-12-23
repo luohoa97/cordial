@@ -51,10 +51,11 @@ pub fn hit(index: usize) -> i64 {
     // not a gap -- listing it sends whoever reads the log to implement something
     // that is already correct, which is how ZSTD_trace_compress_begin came to be
     // reported as missing when it was answering properly.
-    if first && !answering_correctly(SYMBOLS[index].0) {
+    let gap = first && !answering_correctly(SYMBOLS[index].0);
+    if gap {
         crate::unimplemented::record(crate::unimplemented::Kind::LibcStub, SYMBOLS[index].0);
     }
-    if first && !quiet() {
+    if gap && !quiet() {
         // Not `eprintln!`, which panics if the launcher reading this pipe has died
         // and no log line has yet swapped stderr for `/dev/null` (ADR-075).
         let _ = writeln!(std::io::stderr(), "[stub] {}", SYMBOLS[index].0);

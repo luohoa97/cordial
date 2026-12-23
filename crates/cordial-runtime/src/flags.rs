@@ -549,6 +549,18 @@ fn builtin_layer() -> Layer {
     Layer { source: Source::Builtin, values: BUILTIN.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() }
 }
 
+/// Whether `dir`, whose id is already taken, is a plugin not yet reported.
+///
+/// The manifest is the test because [`write_plugin_layer`] makes a folder holding
+/// only `flags.json` for a built-in plugin, and warning about that accused the
+/// user of replacing a plugin with Cordial's own file. Once each, because
+/// [`collect`] runs again for every `flags.list`.
+fn newly_shadowing(dir: &std::path::Path) -> bool {
+    static REPORTED: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    dir.join("plugin.json").exists() && REPORTED.lock().unwrap_or_else(|e| e.into_inner()).insert(dir.to_path_buf())
+}
+
 /// Every layer, in precedence order: Cordial's own defaults first so anything
 /// can overrule them, then plugins (alphabetically, so the outcome does not
 /// depend on directory iteration order), then the user.
@@ -583,14 +595,16 @@ pub fn collect() -> Vec<Layer> {
             if let Some(kept) = seen.get(&id) {
                 // Loud, and naming both paths, because the quiet version of
                 // this is indistinguishable from the plugin simply working.
-                tracing::warn!(
-                    target: "plugins",
-                    "ignoring {} because the id {id} is already \
-                     provided by {} -- a user plugin may not replace a \
-                     first-party one, only be disabled",
-                    root.join(&id).display(),
-                    kept.display()
-                );
+                if newly_shadowing(&root.join(&id)) {
+                    tracing::warn!(
+                        target: "plugins",
+                        "ignoring {} because the id {id} is already \
+                         provided by {} -- a user plugin may not replace a \
+                         first-party one, only be disabled",
+                        root.join(&id).display(),
+                        kept.display()
+                    );
+                }
                 continue;
             }
             seen.insert(id, root.clone());
@@ -1113,6 +1127,17 @@ pub(crate) mod tests {
         let layer_b = read_layer(&root.join("plugin-b/flags.json"), Source::Plugin("plugin-b".into())).unwrap();
         assert!(!layer_a.values.contains_key("FFlagB"));
         assert!(!layer_b.values.contains_key("FFlagA"));
+    }
+
+    #[test]
+    fn only_a_real_plugin_is_reported_as_shadowing_and_only_once() {
+        let (root, _g) = scratch("shadow-report");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("flags.json"), "{}").unwrap();
+        assert!(!newly_shadowing(&root), "a folder of written flags shadows nothing");
+        std::fs::write(root.join("plugin.json"), "{}").unwrap();
+        assert!(newly_shadowing(&root));
+        assert!(!newly_shadowing(&root));
     }
 
     /// A user plugin may not take an id a first-party plugin already provides.

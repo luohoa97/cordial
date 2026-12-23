@@ -1483,6 +1483,9 @@ appears in a frozen run that does not appear in a healthy one, except Cordial's
 own stall warning. **There is no failed call, no unresolved symbol and no error
 anywhere in a frozen run** -- the difference is entirely what is missing.
 
+That line is no longer printed: zero is the documented answer for the zstd trace
+hooks, so a run without it now means nothing. The other markers above still hold.
+
 **It is the second Lua app start that never happens, not the first.** Both kinds
 of run call `nativeAppBridgeStartLuaAppDM` and reach
 `initializeLuaAppWithLoggedInUser` at t=0.56-0.57s, log `Lua app running status

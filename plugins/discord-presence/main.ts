@@ -308,7 +308,8 @@ async function onLifecycleEvent(event: string) {
     running = false;
     const res = await call("presence.clear");
     await log(`presence.clear on shutdown came back: ${res.status}`);
-  } else {
+  } else if (event !== "cordial/engine.version" && event !== "cordial/window.resized") {
+    // Those two are documented core events this plugin has no use for.
     await log(`ignoring unrecognised lifecycle event ${JSON.stringify(event)}`);
   }
 }
