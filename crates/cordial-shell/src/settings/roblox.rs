@@ -11,6 +11,8 @@ use libadwaita::prelude::*;
 
 use crate::install;
 use crate::shell_config::ShellConfig;
+use cordial_shell::profile;
+use cordial_shell::secrets::{self, Choice};
 
 use super::choose_file;
 
@@ -256,6 +258,97 @@ pub(crate) fn build_build_row(
     (vec![row, file_row, sober_row], meter)
 }
 
+/// The row's choices, in the order it shows them.
+const STORES: [(Choice, &str); 3] =
+    [(Choice::Automatic, "Automatic"), (Choice::Keyring, "Keyring only"), (Choice::File, "File only")];
+
+/// Where a sign-in goes under `requested`, the word `CORDIAL_SECRET_STORE` or
+/// the saved choice gives, when the keyring answers `keyring`.
+fn where_sign_in_is_kept(requested: &str, keyring: Result<(), String>) -> String {
+    match (requested, keyring) {
+        ("auto" | "keyring", Ok(())) => "Kept in the desktop keyring.".to_string(),
+        ("keyring", Err(why)) => format!("Not being saved, so you will be signed out: {why}."),
+        ("auto", Err(why)) => format!("Kept in a plain-text file in each profile, because {why}."),
+        _ => "Kept in a plain-text file in each profile.".to_string(),
+    }
+}
+
+fn show_where_sign_in_is_kept(row: &adw::ComboRow) {
+    let row = row.clone();
+    glib::spawn_future_local(async move {
+        // Off the GTK thread: a keyring that has to be started can take seconds.
+        let line = gtk::gio::spawn_blocking(|| {
+            let overridden = secrets::overridden();
+            let requested = secrets::requested();
+            let keyring = if requested == "file" { Ok(()) } else { secrets::usable() };
+            let line = where_sign_in_is_kept(&requested, keyring);
+            match overridden {
+                Some(v) => format!("{line} Set by CORDIAL_SECRET_STORE={v}, which overrides this."),
+                None => line,
+            }
+        })
+        .await;
+        if let Ok(line) = line {
+            row.set_subtitle(&line);
+        }
+    });
+}
+
+/// Move every profile's sign-in to where `choice` keeps it, holding each
+/// profile so that no client starts or is running meanwhile.
+fn change_sign_in_store(choice: Choice) -> Result<(), String> {
+    let mut claims = Vec::new();
+    for name in profile::list() {
+        claims.push(profile::acquire(&name).map_err(|e| format!("close Roblox first. {e}"))?);
+    }
+    let dirs: Vec<_> = claims.iter().map(|c| c.profile_dir().to_path_buf()).collect();
+    secrets::change(choice, &dirs)
+}
+
+fn sign_in_row(window: &gtk::Window) -> adw::ComboRow {
+    let row = adw::ComboRow::builder()
+        .title("Saved sign-in")
+        .model(&gtk::StringList::new(&STORES.map(|(_, label)| label)))
+        .build();
+    row.set_subtitle_lines(3);
+    let saved = || STORES.iter().position(|(c, _)| *c == secrets::saved()).unwrap_or(0) as u32;
+    row.set_selected(saved());
+    // The variable wins, so a choice made here would do nothing.
+    row.set_sensitive(secrets::overridden().is_none());
+    show_where_sign_in_is_kept(&row);
+
+    let window = window.clone();
+    row.connect_selected_notify(move |row| {
+        let selected = row.selected();
+        // Also how putting the row back after a failure does nothing.
+        let Some(&(choice, _)) = STORES.get(selected as usize).filter(|_| selected != saved()) else { return };
+        row.set_sensitive(false);
+        row.set_subtitle("Moving…");
+        let row = row.clone();
+        let window = window.clone();
+        glib::spawn_future_local(async move {
+            let moved = gtk::gio::spawn_blocking(move || change_sign_in_store(choice)).await;
+            let failed = match moved {
+                Ok(Ok(())) => None,
+                Ok(Err(why)) => Some(why),
+                Err(_) => Some("the move stopped unexpectedly".to_string()),
+            };
+            row.set_sensitive(true);
+            row.set_selected(saved());
+            show_where_sign_in_is_kept(&row);
+            if let Some(why) = failed {
+                let alert = adw::AlertDialog::builder()
+                    .heading("The sign-in was not moved")
+                    .body(format!("It is still where it was: {why}"))
+                    .build();
+                alert.add_response("ok", "OK");
+                alert.present(Some(&window));
+            }
+        });
+    });
+    row
+}
+
 /// "Roblox" — where the build is.
 ///
 /// The whole reason `cordial-shell` could not launch anything: nothing
@@ -304,17 +397,7 @@ pub(super) fn build_roblox_page(
         )
         .build();
 
-    let sign_in_storage = adw::ActionRow::builder()
-        .title("Saved sign-in")
-        .subtitle(match std::env::var("CORDIAL_SECRET_STORE").as_deref() {
-            Ok("file") => "Profile file, by request. Browser Play routing reads the same file.",
-            Ok("keyring") => "Desktop Secret Service only. A locked or unavailable keyring is left signed out.",
-            Ok("auto") | Err(_) => "Desktop Secret Service when available, otherwise a private profile file. Browser Play routing uses the selected backend.",
-            Ok(_) => "Profile file, because the configured secret backend is not recognised.",
-        })
-        .build();
-    sign_in_storage.set_subtitle_lines(3);
-    data_group.add(&sign_in_storage);
+    data_group.add(&sign_in_row(parent.as_ref()));
 
     let profile_name = config.borrow().profile.clone();
     let profile_dir = cordial_shell::profile::dir(&profile_name).ok();
@@ -415,6 +498,16 @@ You stay signed in, and your plugins and what you allowed them to do are untouch
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn the_sign_in_row_says_where_each_choice_keeps_it() {
+        let gone = || Err("the desktop keyring is locked".to_string());
+        assert!(where_sign_in_is_kept("auto", Ok(())).contains("keyring"));
+        assert!(where_sign_in_is_kept("auto", gone()).contains("file in each profile, because"));
+        assert!(where_sign_in_is_kept("keyring", gone()).contains("signed out"));
+        assert!(!where_sign_in_is_kept("keyring", gone()).contains("file"));
+        assert!(where_sign_in_is_kept("file", Ok(())).contains("plain-text file"));
+    }
 
     fn entry(version: &str, source: Option<cordial_update::store::Source>) -> cordial_update::store::Entry {
         cordial_update::store::Entry {

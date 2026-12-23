@@ -713,7 +713,9 @@ fn poll_loop(conn: Connection, children: ChildIds) {
         while let Some((event_type, class_name, text)) = ffi::next_event() {
             tracing::debug!(
                 target: "accessibility",
-                "event type={event_type} class={class_name:?} text={text:?} (not yet forwarded as an AT-SPI signal — see docs/analysis/log-platform.md)"
+                // The text is whatever the engine announces, chat included, so only its size.
+                "event type={event_type} class={class_name:?}, {} bytes of text (not yet forwarded as an AT-SPI signal — see docs/analysis/log-platform.md)",
+                text.len()
             );
         }
 
