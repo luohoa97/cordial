@@ -118,6 +118,8 @@ pub(crate) fn prepare(opt: &mut Options) -> Result<(), ExitCode> {
             }
         }
     }
+    let files = cordial_runtime::profile::engine_data().join("files");
+    crate::configure::remove_old_profiler_files(&files.join("appData/LocalStorage"));
     enter_run_dir(opt);
     Ok(())
 }

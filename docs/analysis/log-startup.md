@@ -95,7 +95,7 @@ whether a given runtime has the user's locale is `INFERRED`.
 a client and relaunching at once crashed with a write to an empty
 `LocalStorage/memProfStorage<previous pid>.json`, the killed client's own file:
 2 of 7 relaunches of the fixed build and 1 of 10 of the unfixed 0.34.1 package.
-Only reached by killing the client; not investigated further.
+Not only after a kill: explained below, 2026-12-23.
 
 **What those files are, 2026-12-23.** A `strace` of five signed-out launches of
 0.37.0 (Roblox 2.749.0.1427): each creates `memProfStorage<own pid>.json`, reads
@@ -104,9 +104,30 @@ after a kill and after a normal quit alike. The prefix is the site's name, so
 builds before 0.36.0, which had not told the engine its site by then, wrote
 `_memProfStorage<pid>.json`. The engine left two seeded ones alone. One profile
 held 267 of them, 27 MB, the newest from the day 0.36.0 was installed. Cordial
-deletes those at launch and leaves the plain ones to the engine. The cause is the
+deletes those at launch, and the plain ones too (next paragraph). The cause is the
 one behind `_appStorage.json` ([flag-init.md](flag-init.md)): 0.37.0 with
 `CORDIAL_EARLY_DIRS=files,cache`, which leaves the site out, wrote one again.
+
+**Why a leftover can crash a launch, 2026-12-23.** A healthy leftover does it, not
+an empty one: 0 of 4 launches with only zero-length files crashed. The engine opens
+a healthy one `O_TRUNC`, extends it with `posix_fallocate` and maps it, and 140 to
+400 ms later, as its Lua app comes up again, often truncates and extends it a second
+time with the first mapping still there. A write through that mapping in between is
+a `SIGBUS` on an empty file. Unaided it did not reproduce: 0 of 37 launches with
+healthy leftovers. With a test preload holding only the second `posix_fallocate`
+for a second, and three leftovers, 7 of 20 launches crashed, and 0 of 20 interleaved
+ones once Cordial deleted the leftovers. In a surviving launch that was logged the
+engine had not opened them at all; why it sometimes does not is not known. Two
+earlier runs crashed on the `HttpClient` thread at the libc offset of a real crash
+from 2026-12-19. That this is what #122 met, and so that it is fixed, is `INFERRED`;
+why it was as frequent there is not known. The cost is the engine's report on the
+last session's memory.
+
+The deletion has to come before the engine is loaded. Next to the engine's directory
+tree, where it first was, it won by luck: the engine had already mapped its own file,
+which went too, and in a `strace` of a launch without the deletion it opened the
+leftovers 12.6 ms after its own, against 7 ms for the deletion. From `host::prepare`
+the deletion is 1.4 s ahead.
 
 ## #92: two startup regimes, a stall that is Cordial's own sleep, and the freeze's window, 2026-10-16
 
