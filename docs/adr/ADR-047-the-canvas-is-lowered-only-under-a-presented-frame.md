@@ -185,7 +185,10 @@ private KWin, twice each, per second:
 It costs about 100 ms more of the processor's time at the start and 19 MB. The text
 and the buttons are the same to 1 of 255.
 
-So `gtk_renderer::choose_for_launcher` sets `GSK_RENDERER=ngl` in the launcher, and
+Only the 3D logo gains by it, so with its switch off in Settings the launcher keeps
+GTK's default. The switch counts for this from the next start.
+
+With it on, `gtk_renderer::choose_for_launcher` sets `GSK_RENDERER=ngl`, and
 `keep_from_game` takes it out of what the game inherits, or the failure this ADR is
 about would be back. A value the user set is left alone, in both. So are GTK before 4.16,
 which does not choose Vulkan by itself, and a machine with NVIDIA's own driver,
