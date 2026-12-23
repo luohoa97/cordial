@@ -904,7 +904,17 @@ pub fn present(
         let action_for_click = action.clone();
         let meter = meter.clone();
         let installing_for_click = installing.clone();
-        action.connect_clicked(move |_| {
+        // What a press stops while this window's download runs. The one handler
+        // reads it: a second handler for Cancel ran after this one, so each
+        // cancel also reported a background install that did not exist.
+        let running = Rc::new(RefCell::new(None::<std::sync::Arc<cordial_update::provider::Cancel>>));
+        action.connect_clicked(move |b| {
+            if let Some(cancel) = running.borrow().as_ref() {
+                cancel.stop();
+                b.set_sensitive(false);
+                b.set_label("Stopping...");
+                return;
+            }
             if !last_for_click.borrow().as_ref().is_some_and(Checked::update_available) {
                 run_check();
                 return;
@@ -964,28 +974,8 @@ pub fn present(
             crate::download_progress::show_on_button(&button_for_badge, None);
             action_for_click.set_label("Cancel");
             action_for_click.remove_css_class("suggested-action");
-            // **The handler has to outlive this block**, because whoever
-            // finishes the download -- success, failure or cancel -- must
-            // disconnect it. It did not, and the button stayed wired to
-            // `cancel.stop()` afterwards: pressing what now read "Check for
-            // updates" stopped a fetch that was no longer running.
-            let cancel_handler: std::rc::Rc<std::cell::RefCell<Option<glib::SignalHandlerId>>> =
-                std::rc::Rc::new(std::cell::RefCell::new(None));
-            {
-                let handler = cancel_handler.clone();
-                let cancel = cancel.clone();
-                let id = action_for_click.connect_clicked(move |b| {
-                    cancel.stop();
-                    b.set_sensitive(false);
-                    b.set_label("Stopping...");
-                    // One press is enough; a second would stop a fetch already
-                    // unwinding.
-                    if let Some(id) = handler.borrow_mut().take() {
-                        b.disconnect(id);
-                    }
-                });
-                *cancel_handler.borrow_mut() = Some(id);
-            }
+            *running.borrow_mut() = Some(cancel.clone());
+            let running = running.clone();
 
             let button = action_for_click.clone();
             let line = status_line.clone();
@@ -1032,13 +1022,10 @@ pub fn present(
                     // -- must not find the flag still set.
                     installing_for_click.set(false);
                     // **Whatever happened, the button stops being Cancel.**
-                    // Leaving the handler attached wired the finished button to
-                    // `stop()`; leaving it insensitive after a cancel blocked
-                    // the only control on the window, which is how a stopped
-                    // download became a dead dialog.
-                    if let Some(id) = cancel_handler.borrow_mut().take() {
-                        button.disconnect(id);
-                    }
+                    // Left set, a press would stop a download that has ended;
+                    // left insensitive after a cancel, the only control on the
+                    // window is dead.
+                    running.borrow_mut().take();
                     button.set_sensitive(true);
                     match outcome {
                         Ok(version) => {
@@ -2080,5 +2067,57 @@ mod tests {
         // The same settings on an unmetered link download, which is what stops
         // "off" meaning "never" now that it is the only connection switch.
         assert_eq!(update_settings(&config).plan(Metered::No), Plan::CheckAndDownload);
+    }
+
+    /// The press that cancels a download is not also a press of Download. The
+    /// window's own handler ran first and said a background install was in the
+    /// way. The provider is a listener named as the proxy, so nothing leaves
+    /// this machine. Run it alone: it sets process-wide variables.
+    #[test]
+    #[ignore = "requires a GTK display; run alone with isolated XDG directories"]
+    fn cancel_in_the_update_window_does_not_claim_a_background_install() {
+        fn walk(widget: &gtk::Widget, found: &mut Vec<gtk::Widget>) {
+            found.push(widget.clone());
+            let mut child = widget.first_child();
+            while let Some(c) = child {
+                walk(&c, found);
+                child = c.next_sibling();
+            }
+        }
+        let widgets = || {
+            let mut found = Vec::new();
+            for top in gtk::Window::list_toplevels() {
+                walk(&top, &mut found);
+            }
+            found
+        };
+
+        let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        std::env::set_var("HTTPS_PROXY", format!("http://{}", proxy.local_addr().unwrap()));
+        std::env::remove_var("NO_PROXY");
+        std::env::remove_var(install::APK_OVERRIDE);
+
+        adw::init().unwrap();
+        present(
+            &gtk::Window::new(),
+            Rc::new(RefCell::new(ShellConfig::default())),
+            Rc::new(RefCell::new(Some(checked(Some("2.700.100"), Some(800))))),
+            gtk::Button::new(),
+            Rc::default(),
+        );
+        let action = widgets()
+            .into_iter()
+            .filter_map(|w| w.downcast::<gtk::Button>().ok())
+            .find(|b| b.label().as_deref() == Some(DOWNLOAD))
+            .expect("the window offers the download");
+
+        action.emit_clicked();
+        assert_eq!(action.label().as_deref(), Some("Cancel"));
+        action.emit_clicked();
+        assert_eq!(action.label().as_deref(), Some("Stopping..."));
+        assert!(!action.is_sensitive());
+        let said: Vec<String> =
+            widgets().into_iter().filter_map(|w| w.downcast::<gtk::Label>().ok()).map(|l| l.label().into()).collect();
+        assert!(!said.iter().any(|s| s.contains("already installing")), "{said:?}");
     }
 }
