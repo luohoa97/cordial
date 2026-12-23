@@ -24,6 +24,7 @@ use libadwaita::gtk::{cairo, gdk, gio, glib, graphene, gsk, pango};
 use libadwaita::prelude::*;
 use libadwaita::subclass::prelude::*;
 
+use crate::browser_account;
 use crate::deep_link::{self, Pasted};
 use crate::game_search::{self, Failed, Game};
 use crate::played::{self, Slideshow};
@@ -1000,14 +1001,17 @@ impl Page {
         }
     }
 
-    /// Show another character if there is one now. Signing in only happens in a
-    /// game, so this is called when one has closed.
+    /// Show another character if there is one now, or Santa after signing out.
+    /// Both only happen in a game, so this is called when one has closed.
     pub fn look_again(&self) {
+        if branding::current() != Brand::Frostbite {
+            return;
+        }
         let Ok(dir) = profile::dir(&self.config().borrow().profile) else { return };
         let weak = self.downgrade();
         glib::spawn_future_local(async move {
-            let Ok(Some(user)) = gio::spawn_blocking(move || sleigh::user(&dir)).await else { return };
-            if let Some(page) = weak.upgrade().filter(|page| page.imp().user.get() != Some(user)) {
+            let Ok(user) = gio::spawn_blocking(move || browser_account::user(&dir)).await else { return };
+            if let Some(page) = weak.upgrade().filter(|page| page.imp().user.get() != user) {
                 page.imp().rider_of.take();
                 page.describe();
             }
@@ -1029,8 +1033,8 @@ impl Page {
         glib::spawn_future_local(async move {
             let asked = dir.clone();
             let rider = gio::spawn_blocking(move || {
-                let user = sleigh::user(&asked)?;
-                Some((user, sleigh::rider(user)?))
+                let user = browser_account::user(&asked)?;
+                Some((user, sleigh::rider(user, &asked)?))
             });
             let rider = rider.await;
             // Another profile may have been chosen while Roblox answered.

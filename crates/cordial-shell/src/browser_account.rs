@@ -23,6 +23,12 @@ pub(crate) fn resolve(ticket: LaunchTicket) -> Option<ProfileMatch> {
     matching_profile(&cordial_shell::profile::root(), account, store())
 }
 
+/// The user ID this profile is signed in as, or `None` when nobody is. Nothing is
+/// sent. Blocking.
+pub(crate) fn user(profile_dir: &Path) -> Option<u64> {
+    profile::account(profile_dir, store()).map(|account| account.0.get())
+}
+
 /// Whether this profile's account can play `universes`, or `None`: signed out, or
 /// Roblox did not say. Blocking, and the caller checks the profile's VPN first
 /// (ADR-016).
@@ -32,7 +38,7 @@ pub(crate) fn playability(profile_dir: &Path, universes: &[u64]) -> Option<Vec<P
 
 /// Where this launcher's profiles keep their sign-ins. Asked every time: Settings
 /// can change the answer while this process runs.
-pub(crate) fn store() -> Store {
+fn store() -> Store {
     cordial_shell::secrets::configured(&cordial_shell::profile::root().join("*/cookies"))
 }
 
