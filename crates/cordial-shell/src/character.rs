@@ -353,6 +353,11 @@ mod imp {
             renderer.finish();
             self.timed.set(Some(Instant::now()));
             verdict.take(started.elapsed()).or_else(|why| {
+                // A plainer character before none, and it is timed anew.
+                if renderer.cheapen() {
+                    *verdict = if trial { Verdict::default() } else { Verdict::Good { slow: 0 } };
+                    return Ok(());
+                }
                 let name = driver(context)?;
                 // Later it is not the driver's fault, so the next start tries again.
                 if trial {
@@ -642,8 +647,11 @@ mod tests {
         println!("the driver was looked at in {:?}", started.elapsed());
         let left_out = || under.imp().left_out.borrow().last().copied();
         let somebody = || read(&model::made_up::files(15)).unwrap();
+        // Too slow at first, which is answered with a plainer character.
+        view.imp().verdict.replace(Verdict::Timing(vec![Duration::from_secs(1); TRIED - 1]));
         view.show_avatar(somebody());
         until(&|| left_out() == Some(true));
+        assert!(!view.imp().renderer.borrow_mut().as_mut().unwrap().cheapen(), "it was not made plainer");
 
         view.imp().give_up("a test");
         until(&|| left_out() == Some(false));
