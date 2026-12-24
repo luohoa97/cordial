@@ -174,13 +174,9 @@ pub struct RawTextBoxInfo {
 ///
 /// # Safety
 ///
-/// `native` must be a live pointer to the exported JNI native this call
-/// names, obtained via [`Library::symbol`] (or the module-level dlsym
-/// equivalent) against a `libroblox.so` Cordial has `dlopen`'d and never
-/// `dlclose`s. The C shim supplies the `JNIEnv`/`jobject` it invokes the
-/// native with from the process's own `JavaVM`, not from anything passed
-/// here -- so the one thing this call cannot check is that `native` really
-/// is that resolved export and not a stale, null-masked, or wrong pointer.
+/// `native` must be the JNI export this call names, resolved with
+/// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
+/// Nothing here can check it.
 pub unsafe fn textbox_info_now(native: *mut c_void) -> Result<Option<RawTextBoxInfo>, String> {
     let mut info = RawTextBoxInfo::default();
     let mut err = vec![0u8; 512];
@@ -271,13 +267,9 @@ pub fn test_engine_text(text: &str) {
 ///
 /// # Safety
 ///
-/// `native` must be a live pointer to the exported JNI native this call
-/// names, obtained via [`Library::symbol`] (or the module-level dlsym
-/// equivalent) against a `libroblox.so` Cordial has `dlopen`'d and never
-/// `dlclose`s. The C shim supplies the `JNIEnv`/`jobject` it invokes the
-/// native with from the process's own `JavaVM`, not from anything passed
-/// here -- so the one thing this call cannot check is that `native` really
-/// is that resolved export and not a stale, null-masked, or wrong pointer.
+/// `native` must be the JNI export this call names, resolved with
+/// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
+/// Nothing here can check it.
 pub unsafe fn update_keyboard_size(
     native: *mut c_void,
     visible: bool,
@@ -312,13 +304,9 @@ pub unsafe fn update_keyboard_size(
 ///
 /// # Safety
 ///
-/// `native` must be a live pointer to the exported JNI native this call
-/// names, obtained via [`Library::symbol`] (or the module-level dlsym
-/// equivalent) against a `libroblox.so` Cordial has `dlopen`'d and never
-/// `dlclose`s. The C shim supplies the `JNIEnv`/`jobject` it invokes the
-/// native with from the process's own `JavaVM`, not from anything passed
-/// here -- so the one thing this call cannot check is that `native` really
-/// is that resolved export and not a stale, null-masked, or wrong pointer.
+/// `native` must be the JNI export this call names, resolved with
+/// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
+/// Nothing here can check it.
 pub unsafe fn sync_textbox(native: *mut c_void, text: &str, cursor: i32) -> Result<(), String> {
     let t = CString::new(text).map_err(|e| e.to_string())?;
     let mut err = vec![0u8; 512];
@@ -363,13 +351,9 @@ pub unsafe fn return_pressed(native: *mut c_void, which: i64) -> Result<(), Stri
 ///
 /// # Safety
 ///
-/// `native` must be a live pointer to the exported JNI native this call
-/// names, obtained via [`Library::symbol`] (or the module-level dlsym
-/// equivalent) against a `libroblox.so` Cordial has `dlopen`'d and never
-/// `dlclose`s. The C shim supplies the `JNIEnv`/`jobject` it invokes the
-/// native with from the process's own `JavaVM`, not from anything passed
-/// here -- so the one thing this call cannot check is that `native` really
-/// is that resolved export and not a stale, null-masked, or wrong pointer.
+/// `native` must be the JNI export this call names, resolved with
+/// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
+/// Nothing here can check it.
 pub unsafe fn pass_text(native: *mut c_void, which: i64, text: &str, flag: bool, cursor: i32) -> Result<(), String> {
     let t = CString::new(text).map_err(|e| e.to_string())?;
     let mut err = vec![0u8; 512];

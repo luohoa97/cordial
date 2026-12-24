@@ -114,11 +114,9 @@ extern "C" {
     fn cordial_accessibility_test_clear();
 }
 
-/// Tell `AccessibilityManager.isEnabled()` whether to answer true.
-/// `accessibility.rs` calls this once, after it knows whether it managed
-/// to attach to the AT-SPI bus — see that file for why the gate lives on
-/// this side of the boundary rather than the engine blocking a JNI call
-/// on a D-Bus round-trip.
+/// Tell `AccessibilityManager.isEnabled()` whether to answer true. The
+/// runtime's `accessibility.rs` calls this once it knows whether it attached to
+/// the AT-SPI bus, so no JNI call has to block the engine on D-Bus.
 pub fn set_bridge_connected(connected: bool) {
     // SAFETY: a plain atomic store on the C++ side, no aliasing concerns.
     unsafe { cordial_accessibility_set_bridge_connected(connected as c_int) };
@@ -128,10 +126,8 @@ pub fn set_bridge_connected(connected: bool) {
 /// registry — so callers should gate this on [`generation`] having
 /// changed rather than call it on a tight poll loop.
 pub fn snapshot() -> Vec<Node> {
-    // SAFETY: a first call establishes how many nodes exist; a second,
-    // sized to match, copies them. A node added between the two calls is
-    // simply missed until the next poll, which is fine for a bridge whose
-    // whole design is "poll and diff", not "exactly once".
+    // SAFETY: a first call establishes how many nodes exist; a second, sized to
+    // match, copies them. A node added in between is missed until the next poll.
     let count = unsafe { cordial_accessibility_node_count() };
     if count == 0 {
         return Vec::new();
@@ -181,10 +177,9 @@ pub fn next_event() -> Option<(i32, String, String)> {
     ))
 }
 
-/// Inject one synthetic node, bypassing JNI entirely. Test-only — see
-/// `cordial_accessibility_test_seed_node`'s own doc comment in
-/// `native/accessibility.cpp` for why this exists and why it is not a
-/// second way for Roblox to reach the registry. Returns the assigned id.
+/// Inject one synthetic node, bypassing JNI. Test-only, see
+/// `cordial_accessibility_test_seed_node` in `native/accessibility.cpp`.
+/// Returns the assigned id.
 pub fn test_seed_node(
     class_name: &str,
     text: &str,

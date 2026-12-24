@@ -10,21 +10,10 @@
 // [ADR-036](../../../docs/adr/ADR-036-unsafe-is-a-boundary-not-a-convention.md).
 #![allow(unsafe_code)]
 
-// Every public function in `game_activity` and `jni` that takes a resolved
-// native function pointer (`native`/`f`: `*mut c_void`) is `unsafe fn` with a
-// `# Safety` doc, rather than wrapping the pointer in a handle newtype. Both
-// were considered (see ADR-036's "A pre-existing clippy failure" section and
-// the issue it links): the newtype was rejected because the pointer is not
-// held here at all -- every call site in `cordial-runtime` resolves it once
-// via `Library::symbol` and stores it as a raw `usize` in its own long-lived
-// state (a bootstrap plan, a `OnceLock`, an `AtomicPtr`), re-casting it back
-// to `*mut c_void` at each call. A newtype would have to live in that storage
-// to buy anything, which means rewriting the zero-checks and struct fields
-// those 84 call sites already use rather than just marking the call unsafe --
-// a behaviour-risking change for a lint fix that is not supposed to change
-// behaviour at all. Marking the function `unsafe` and documenting the
-// contract puts the obligation where the pointer's real origin already is:
-// the caller that resolved it.
+// Functions here, in `game_activity` and in `jni` that take a resolved native
+// pointer are `unsafe fn` with a `# Safety` doc, not a handle newtype, because
+// callers keep the pointer as a raw `usize` in their own state. See ADR-036,
+// "A pre-existing clippy failure, fixed".
 
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 
@@ -112,12 +101,10 @@ pub type SymbolFilter = Box<dyn Fn(Library, &str, *mut c_void) -> Option<*mut c_
 
 static SYMBOL_FILTER: std::sync::OnceLock<SymbolFilter> = std::sync::OnceLock::new();
 
-/// Installs the process's [`SymbolFilter`], once. Under the arm64 guest
-/// (docs/vr/dynarmic-design.md §3.3) every caller of [`Library::symbol`] --
-/// `cordial-run`'s bring-up and the bridges that call engine natives -- calls
-/// the address it gets back as a host function, and a guest address called
-/// that way runs arm64 bytes as x86. The filter turns it into a host entry
-/// that runs the guest function, or refuses it.
+/// Installs the process's [`SymbolFilter`], once. Under the arm64 guest every
+/// caller of [`Library::symbol`] calls the address as a host function, which
+/// would run arm64 bytes as x86, so the filter wraps it in a host entry or
+/// refuses it. See docs/vr/dynarmic-design.md §3.3.
 pub fn set_symbol_filter(f: SymbolFilter) -> bool {
     SYMBOL_FILTER.set(f).is_ok()
 }
@@ -134,14 +121,9 @@ pub fn init() {
 /// `libEGL.so` and the rest — the loaded object's `DT_NEEDED` entries resolve
 /// against these instead of against anything on disk.
 pub fn register(name: &str, symbols: &[(String, *mut c_void)]) -> Result<Library, Error> {
-    // bionic's soinfo::set_soname() stores the pointer it is given rather than
-    // copying the string (linker_soinfo.cpp: `soname_ = soname`). AOSP gets away
-    // with it because callers pass string literals. A CString dropped at the end
-    // of this function would leave every registered library with a dangling
-    // soname, and DT_NEEDED lookups would then silently fail to match.
-    //
-    // So the name is leaked deliberately. There are a dozen of these for the
-    // process lifetime.
+    // bionic's soinfo::set_soname() keeps the pointer instead of copying the
+    // string, so a CString dropped here would leave a dangling soname and DT_NEEDED
+    // lookups would silently fail. The name is leaked on purpose.
     let cname: &'static CString = Box::leak(Box::new(CString::new(name)?));
 
     let cnames = symbols.iter().map(|(s, _)| CString::new(s.as_str())).collect::<Result<Vec<_>, _>>()?;
@@ -233,16 +215,6 @@ pub fn dlopen(soname: &str, flags: c_int) -> Result<Library, Error> {
     }
 }
 
-/// EXPERIMENTAL, cordial-agent-defer: make the *next* [`dlopen`] call map and
-/// relocate the object without running its ELF constructors. The caller must
-/// follow up with [`run_deferred_ctors`] on the returned [`Library`] once it
-/// wants them to run — nothing else runs them.
-///
-/// This exists to test whether `libroblox.so`'s constructors (which is where
-/// `RbxStorage::init` lives — see `docs/analysis/flag-init.md` §26) can be
-/// deferred past Cordial's own directory setup, which currently happens only
-/// after `dlopen` returns. It is not wired into the default load path in
-/// `cordial-run`; nothing calls this outside an explicit experiment.
 /// Whether this loader was built with `patches/0003`, without which
 /// [`defer_next_ctors`] does nothing.
 pub fn defer_available() -> bool {
@@ -250,14 +222,15 @@ pub fn defer_available() -> bool {
     unsafe { ffi::cordial_linker_defer_available() != 0 }
 }
 
+/// Make the next [`dlopen`] map and relocate without running ELF constructors.
+/// Nothing else runs them: the caller must call [`run_deferred_ctors`]. Used
+/// only by `CORDIAL_TIME_CTORS`, to time constructors apart from linking.
 pub fn defer_next_ctors(defer: bool) {
     unsafe { ffi::cordial_linker_defer_next_ctors(defer as c_int) }
 }
 
-/// EXPERIMENTAL, cordial-agent-defer: run whatever construction
-/// [`defer_next_ctors`] left pending for `lib`. Idempotent — the underlying
-/// `soinfo::call_constructors()` is itself guarded, so calling this on a
-/// library that was never deferred (or already constructed) is harmless.
+/// Run the constructors [`defer_next_ctors`] left pending for `lib`. Harmless
+/// on a library already constructed: `soinfo::call_constructors()` is guarded.
 pub fn run_deferred_ctors(lib: Library) {
     unsafe { ffi::cordial_linker_run_deferred_ctors(lib.0) }
 }
@@ -294,30 +267,19 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// The JNI virtual machine Roblox's native code calls back into.
-///
-/// Roblox registers 518 natives statically, but the traffic that matters runs the
-/// other way: native code reaching for Java classes it expects Android to
-/// provide. libjnivm answers those calls and records what was asked for, which is
-/// how the framework-API backlog stops being a guess.
+/// The JNI virtual machine Roblox's native code calls back into. libjnivm
+/// answers native code's requests for Java classes and records what was asked
+/// for.
 pub mod jni;
 
-/// Drive AGDK `GameActivity` bring-up.
-///
-/// On Android the platform calls `initializeNativeCode` from Java with a real
-/// Activity. Cordial builds the arguments through libjnivm and calls the
-/// exported JNI native directly. The returned handle is what every later
-/// callback carries — surface creation, resize, input.
+/// Drive AGDK `GameActivity` bring-up: build `initializeNativeCode`'s arguments
+/// through libjnivm and call the export directly. Every later callback (surface,
+/// resize, input) carries the handle it returns.
 pub mod game_activity;
 
-/// The accessibility mirror `native/accessibility.cpp` builds from whatever
-/// `AccessibilityNodeInfo`/`AccessibilityManager`/`AccessibilityEvent` calls
-/// Roblox's engine makes over JNI. Kept as its own top-level module rather
-/// than folded into [`game_activity`]: unlike everything else there, nothing
-/// here is on the render/input critical path, and
-/// `crates/cordial-runtime/src/android/accessibility.rs` is the only caller,
-/// so a clean boundary keeps that file's own header comment about what is and
-/// is not verified from getting lost among touch/key/IME plumbing.
+/// The accessibility mirror `native/accessibility.cpp` builds from the engine's
+/// `AccessibilityNodeInfo` and related JNI calls. Separate from
+/// [`game_activity`] because nothing here is on the render or input path.
 pub mod accessibility;
 
 /// `native/cordial_log.h`'s two functions, for this crate's own test binary.

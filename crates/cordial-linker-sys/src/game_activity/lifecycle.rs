@@ -37,13 +37,9 @@ pub fn start(handle: i64, width: i32, height: i32, format: i32) -> Result<(), St
 ///
 /// # Safety
 ///
-/// `native` must be a live pointer to the exported JNI native this call
-/// names, obtained via [`Library::symbol`] (or the module-level dlsym
-/// equivalent) against a `libroblox.so` Cordial has `dlopen`'d and never
-/// `dlclose`s. The C shim supplies the `JNIEnv`/`jobject` it invokes the
-/// native with from the process's own `JavaVM`, not from anything passed
-/// here -- so the one thing this call cannot check is that `native` really
-/// is that resolved export and not a stale, null-masked, or wrong pointer.
+/// `native` must be the JNI export this call names, resolved with
+/// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
+/// Nothing here can check it.
 pub unsafe fn activity_lifecycle(native: *mut c_void, activity: &str) -> Result<(), String> {
     let a = CString::new(activity).map_err(|e| e.to_string())?;
     let mut err = vec![0u8; 512];
@@ -58,13 +54,9 @@ pub unsafe fn activity_lifecycle(native: *mut c_void, activity: &str) -> Result<
 
 /// # Safety
 ///
-/// `native` must be a live pointer to the exported JNI native this call
-/// names, obtained via [`Library::symbol`] (or the module-level dlsym
-/// equivalent) against a `libroblox.so` Cordial has `dlopen`'d and never
-/// `dlclose`s. The C shim supplies the `JNIEnv`/`jobject` it invokes the
-/// native with from the process's own `JavaVM`, not from anything passed
-/// here -- so the one thing this call cannot check is that `native` really
-/// is that resolved export and not a stale, null-masked, or wrong pointer.
+/// `native` must be the JNI export this call names, resolved with
+/// [`crate::Library::symbol`] from a `libroblox.so` that is never `dlclose`d.
+/// Nothing here can check it.
 pub unsafe fn initialize(
     native: *mut c_void,
     internal_path: &str,
