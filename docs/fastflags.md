@@ -150,6 +150,12 @@ Drawing being pinned to your display's refresh is a separate lever: **Settings �
 > [!WARNING]
 > Do not set a target above your display's refresh. On a 60 Hz output a cap of 90 presented about 31 frames a second and 240 about 36, against 57 to 60 with nothing set. That is one headless environment, and on a fast monitor the opposite holds: on a 240 Hz output with an NVIDIA GPU, `DFIntTaskSchedulerTargetFps=240` presented 216-232 frames a second against a flat 59.9 with the engine's own target (measured 2026-10-03). A contributor on a 180 Hz monitor reported on 0.34.0 with Roblox 2.741.0.1061 that the engine held exactly 240 for any `DFIntTaskSchedulerTargetFps` up to 99999999, with a 4.2 ms median frame time, and from disassembly that the target is read as `min(value, 240)` (2.742.0.1059 has the same sequence) ([#101](https://github.com/luohoa97/cordial/issues/101)). That is one person's report and nobody here has reproduced it, so treat a target above 240 as doing nothing until it is measured.
 
+## Make frames more even (experimental)
+
+Start Cordial (android) with `CORDIAL_FRAME_SPACING=4` to hold frames that are ready early, for up to 4 ms, so they leave evenly spaced. It is off by default and takes `0` to `8`.
+
+It adds about 2 ms of delay at 60 fps, and lowers the frame rate by about a tenth in games that do not reach their limit, so use it only with a limit your PC holds. It does not remove freezes. It has been measured in one game, where frames got clearly more even at 60 fps, so if you compare it on and off, [say what you saw](https://github.com/luohoa97/cordial/issues/334). Why: [ADR-086](adr/ADR-086-early-frames-can-be-held-for-an-even-beat.md).
+
 ## Import a list from another launcher
 
 **Settings → FastFlags → Import…** reads a Bloxstrap or Fishstrap `ClientAppSettings.json`, or Sober's `config.json` (only its `fflags` object), and merges the flags into this profile's. From a terminal:

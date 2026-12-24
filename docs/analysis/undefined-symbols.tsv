@@ -486,6 +486,15 @@ libroblox.so	AConfiguration_getScreenWidthDp
 libroblox.so	AConfiguration_new
 libroblox.so	acos
 libroblox.so	acosf
+libroblox.so	AHardwareBuffer_acquire
+libroblox.so	AHardwareBuffer_release
+libroblox.so	AImage_delete
+libroblox.so	AImage_getHardwareBuffer
+libroblox.so	AImage_getTimestamp
+libroblox.so	AImageReader_acquireNextImage
+libroblox.so	AImageReader_delete
+libroblox.so	AImageReader_getWindow
+libroblox.so	AImageReader_newWithUsage
 libroblox.so	ALooper_acquire
 libroblox.so	ALooper_addFd
 libroblox.so	ALooper_forThread
@@ -493,7 +502,9 @@ libroblox.so	ALooper_pollOnce
 libroblox.so	ALooper_prepare
 libroblox.so	ALooper_release
 libroblox.so	ALooper_removeFd
+libroblox.so	ALooper_wake
 libroblox.so	AMediaCodec_configure
+libroblox.so	AMediaCodec_createCodecByName
 libroblox.so	AMediaCodec_createDecoderByType
 libroblox.so	AMediaCodec_createEncoderByType
 libroblox.so	AMediaCodec_delete
@@ -554,6 +565,7 @@ libroblox.so	bsearch
 libroblox.so	btowc
 libroblox.so	cbrt
 libroblox.so	cbrtf
+libroblox.so	ceilf
 libroblox.so	clearerr
 libroblox.so	clock
 libroblox.so	clock_gettime
@@ -625,9 +637,11 @@ libroblox.so	__FD_SET_chk
 libroblox.so	feof
 libroblox.so	ferror
 libroblox.so	fflush
+libroblox.so	fgetc
 libroblox.so	fgets
 libroblox.so	fileno
 libroblox.so	finitef
+libroblox.so	floorf
 libroblox.so	fmal
 libroblox.so	fmod
 libroblox.so	fmodf
@@ -757,6 +771,7 @@ libroblox.so	glViewport
 libroblox.so	gmtime
 libroblox.so	gmtime_r
 libroblox.so	__gnu_strerror_r
+libroblox.so	hypot
 libroblox.so	hypotf
 libroblox.so	if_indextoname
 libroblox.so	if_nametoindex
@@ -783,6 +798,7 @@ libroblox.so	ldiv
 libroblox.so	listen
 libroblox.so	llround
 libroblox.so	llroundf
+libroblox.so	llroundl
 libroblox.so	localeconv
 libroblox.so	localtime
 libroblox.so	localtime_r
@@ -843,6 +859,7 @@ libroblox.so	powl
 libroblox.so	prctl
 libroblox.so	pread
 libroblox.so	pread64
+libroblox.so	__pread_chk
 libroblox.so	printf
 libroblox.so	pthread_attr_destroy
 libroblox.so	pthread_attr_getstack
@@ -912,6 +929,8 @@ libroblox.so	remquof
 libroblox.so	rename
 libroblox.so	rmdir
 libroblox.so	round
+libroblox.so	roundl
+libroblox.so	scalbn
 libroblox.so	sched_getcpu
 libroblox.so	sched_getparam
 libroblox.so	sched_get_priority_max
@@ -1006,6 +1025,7 @@ libroblox.so	syscall
 libroblox.so	sysconf
 libroblox.so	sysinfo
 libroblox.so	syslog
+libroblox.so	system
 libroblox.so	__system_property_get
 libroblox.so	tan
 libroblox.so	tanf

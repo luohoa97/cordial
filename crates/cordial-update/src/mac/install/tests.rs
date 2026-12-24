@@ -104,6 +104,22 @@ fn live_install_keeps_a_verified_build_and_reuses_it() {
     );
 }
 
+#[test]
+fn a_second_download_is_refused_while_one_runs() {
+    let root = tmp("busy");
+    let version = ClientVersion { version: "0.1".into(), upload: UPLOAD.into() };
+    // Stopped already, so that nothing here can reach the network.
+    let cancel = Cancel::new();
+    cancel.stop();
+    let first = crate::provider::exclusive(&root.join(".downloading"), "").unwrap();
+    let refused = install_player(&root, &version, &cancel, &mut |_, _| {}).unwrap_err();
+    assert!(refused.to_string().contains("already downloading"), "{refused}");
+    drop(first);
+    let next = install_player(&root, &version, &cancel, &mut |_, _| {}).unwrap_err();
+    assert!(matches!(next, InstallError::Fetch(Unreachable::Cancelled)), "{next}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
 fn fake_kept(root: &Path, upload: &str) {
     let exe = root.join(upload).join(APP_NAME).join(EXECUTABLE);
     std::fs::create_dir_all(exe.parent().unwrap()).unwrap();

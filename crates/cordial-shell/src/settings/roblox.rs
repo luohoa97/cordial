@@ -156,7 +156,7 @@ pub(crate) fn build_build_row(
                     // only source (ADR-054): pressing this downloads the newest
                     // build and never copies Sober's.
                     cordial_update::provider::update_store(
-                        &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions()),
+                        &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions),
                         &cancel,
                         &mut |p| report(p),
                     )
@@ -227,7 +227,7 @@ pub(crate) fn build_build_row(
                 cordial_update::provider::import_and_tidy(
                     &found,
                     cordial_update::store::Source::Sober,
-                    &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions()),
+                    &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions),
                     &cordial_update::provider::Cancel::new(),
                     &mut |_| {},
                 )
@@ -245,7 +245,7 @@ pub(crate) fn build_build_row(
                     cordial_update::provider::import_and_tidy(
                         &found,
                         cordial_update::store::Source::for_path(&path),
-                        &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions()),
+                        &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions),
                         &cordial_update::provider::Cancel::new(),
                         &mut |_| {},
                     )
