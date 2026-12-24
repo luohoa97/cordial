@@ -61,8 +61,8 @@ pub enum Source {
     /// The engine's scheduler target raised to a display above 60 Hz, which the
     /// engine does not follow by itself. Sits just above the built-in defaults
     /// and below every plugin and the user's file, so a FastFlags override of
-    /// `DFIntTaskSchedulerTargetFps` always wins; Cordial offers no frame limit
-    /// of its own and leaves the cap to Roblox's in-game Max Frame Rate.
+    /// `DFIntTaskSchedulerTargetFps` always wins. Settings' Frame rate row
+    /// writes that override; on Automatic it writes nothing and this applies.
     /// Kept apart from [`Source::Builtin`] because the rate is only known once
     /// the window is on an output, and the report should say where it came from.
     DisplayRefresh,
@@ -403,7 +403,6 @@ pub fn performance_flags(mode: Performance, physical_cores: usize) -> Vec<(Strin
             owned("FIntSmoothClusterTaskQueueMaxParallelTasks", workers.to_string()),
             owned("FIntOcclusionWorkerThreadCount", workers.div_ceil(2).max(1).to_string()),
             owned("FFlagMovePrerenderV2", "True".into()),
-            owned("FFlagGcInParallelWithRenderPrepare3", "True".into()),
             owned("DFIntSimMidPhaseContactPipelineBatchSize", "128".into()),
         ],
         Performance::Latency => vec![
@@ -492,10 +491,8 @@ fn performance_layer() -> Layer {
 }
 
 /// `DFIntTaskSchedulerTargetFps` for a display above 60 Hz, and nothing
-/// otherwise. There is no user-facing frame limit: the engine's own in-game Max
-/// Frame Rate decides how fast it runs, and a power user who wants a fixed
-/// target sets `DFIntTaskSchedulerTargetFps` in the FastFlags editor, which
-/// beats this layer.
+/// otherwise. A fixed target is the same flag in the user's `flags.json`, from
+/// Settings' Frame rate row or the FastFlags editor, which beats this layer.
 ///
 /// **This used to set nothing and the engine did not follow the display.**
 /// On a 120 Hz output with `nativePassCurrentDisplayRefreshRate 120` in the log

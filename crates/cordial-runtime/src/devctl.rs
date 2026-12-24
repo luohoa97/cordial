@@ -277,6 +277,9 @@ fn handle(line: &str) -> String {
                     // anything Cordial has captured -- see the caveat above
                     // about not overlapping this with a real focus.
                     const SYNTHETIC_HANDLE: i64 = cordial_linker_sys::game_activity::SYNTHETIC_TEXTBOX_HANDLE;
+                    // Given in canvas pixels, like every other verb's; the
+                    // engine whose answer this stands in for gives dp.
+                    let [x, y, w, h] = [x, y, w, h].map(crate::android::px_to_dp);
                     let info = cordial_linker_sys::game_activity::RawTextBoxInfo {
                         x,
                         y,

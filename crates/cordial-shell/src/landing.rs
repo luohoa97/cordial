@@ -5,8 +5,9 @@
 //! and Play slides to its right end, so nothing is swapped in the middle of the
 //! motion. That needs every child placed from one number, which is what [`Page`]
 //! is for: [`Layout::at`] is the whole of the geometry and has no GTK in it. For the
-//! same reason both of its layouts are the same widgets in other places, so a
-//! window made smaller keeps its focus and what was typed.
+//! same reason all of its layouts are the same widgets in other places, so a
+//! window made smaller keeps its focus and what was typed. Settings chooses between
+//! them, and a small window has the pocket whatever that says.
 //!
 //! Both buttons only activate `win.launch` and `win.join`. What those mean, and
 //! refusing when they cannot be done, stays in `window.rs`.
@@ -34,10 +35,11 @@ use crate::browser_account;
 use crate::deep_link::{self, Pasted};
 use crate::game_search::{self, Asker, Failed, Game};
 use crate::played::{self, Shelf};
-use crate::shell_config::ShellConfig;
+use crate::shell_config::{LauncherLayout, ShellConfig};
 use crate::sleigh::{self, Sleigh};
 
 mod layout;
+mod others;
 
 use layout::{Layout, Rect, Wants};
 
@@ -99,7 +101,65 @@ button.landing-go.idle { opacity: .5; }
 .landing-more title > expander { margin-right: 6px; }
 /* Dimmed, but the reason has to be readable. */
 .landing-more button:disabled { filter: none; opacity: .7; }
+/* The other layouts. What is on the sidebar stays there beside the open bar. */
+.landing.open.as-sidebar .landing-text { opacity: 1; }
+.landing button.landing-home { border-radius: 23px; padding: 0 23px; background: alpha(@window_fg_color, .1);
+    transition: opacity 180ms 90ms; }
+.landing button.landing-home:hover { background: alpha(@window_fg_color, .15); }
+.landing button.landing-home:focus-visible { outline: 2px solid currentColor; outline-offset: -5px; }
+.landing.open button.landing-home { opacity: 0; transition: opacity 80ms; }
+.landing-figure { transition: opacity 180ms 90ms; }
+.landing.open:not(.as-player-card) .landing-figure { opacity: 0; transition: opacity 80ms; }
+.landing-panel.as-sidebar { color: @sidebar_fg_color; background: @sidebar_bg_color;
+    border-right: 1px solid alpha(@window_fg_color, .1); }
+.landing-panel.as-sidebar:dir(rtl) { border-right: none; border-left: 1px solid alpha(@window_fg_color, .1); }
+.landing-panel.as-player-card { border-radius: 20px; color: @card_fg_color; background: @card_bg_color;
+    box-shadow: 0 0 0 1px alpha(@window_fg_color, .09), 0 1px 3px alpha(black, .3); }
+.landing-panel.as-player-card .landing-scene {
+    background: linear-gradient(170deg, #ff7a18, mix(@window_bg_color, #f0561f, .45)); }
+.landing-panel.as-player-card .landing-scene.frostbite {
+    background: linear-gradient(170deg, #0a7cf0, mix(@window_bg_color, #006ae0, .55)); }
+.landing-who { padding: 16px 22px 18px; }
+.landing-who-name { font-size: 24pt; font-weight: 800; letter-spacing: -.8px; }
+.landing-who-played { font-size: 9.75pt; }
+.landing.as-backdrop .landing-about.large.narrow .landing-about-name { font-size: 46px; letter-spacing: -1px; }
+/* The three lines under the creator ran into each other at their own height. */
+.landing.as-sidebar .landing-about-lines { line-height: 1.35; }
+/* A list that goes on fades out where it is cut, or the row there reads as cut off by mistake. */
+.landing-games scrolledwindow undershoot.top, .landing-games scrolledwindow undershoot.bottom {
+    min-height: 44px; box-shadow: none; }
+.landing-games scrolledwindow undershoot.top {
+    background: linear-gradient(to bottom, @window_bg_color, alpha(@window_bg_color, 0)); }
+.landing-games scrolledwindow undershoot.bottom {
+    background: linear-gradient(to top, @window_bg_color, alpha(@window_bg_color, 0)); }
+.landing.as-sidebar .landing-games scrolledwindow undershoot.top {
+    background: linear-gradient(to bottom, @sidebar_bg_color, alpha(@sidebar_bg_color, 0)); }
+.landing.as-sidebar .landing-games scrolledwindow undershoot.bottom {
+    background: linear-gradient(to top, @sidebar_bg_color, alpha(@sidebar_bg_color, 0)); }
+/* On a dark picture, whatever the desktop's colours are. */
+.over-picture .launcher-bar, .landing.as-backdrop { color: white; }
+.landing.as-backdrop .landing-field { background: alpha(white, .17); }
+.landing.as-backdrop button.landing-home { background: alpha(white, .17); }
+.landing.as-backdrop button.landing-home:hover { background: alpha(white, .24); }
+.landing.as-backdrop button.landing-join:hover { background: alpha(white, .07); }
+.landing.as-backdrop .landing-result button.selected, .landing.as-backdrop .landing-place { background: alpha(white, .15); }
 ";
+
+/// The class for each of the other layouts, on the page while it has that one.
+const CLASSES: [(LauncherLayout, &str); 3] = [
+    (LauncherLayout::Sidebar, "as-sidebar"),
+    (LauncherLayout::Backdrop, "as-backdrop"),
+    (LauncherLayout::PlayerCard, "as-player-card"),
+];
+
+/// Put `class` on `widget`, or take it off.
+pub fn set_class(widget: &impl IsA<gtk::Widget>, class: &str, on: bool) {
+    if on {
+        widget.add_css_class(class);
+    } else {
+        widget.remove_css_class(class);
+    }
+}
 
 /// The application icon's artwork, from the numbers in its SVG.
 ///
@@ -250,7 +310,39 @@ pub fn glyph(which: Glyph) -> gtk::DrawingArea {
     area
 }
 
+/// The size the picture behind everything is blurred in. It is stretched over the
+/// window, and what is blurred has no detail to lose.
+const BLURRED: (f32, f32) = (480.0, 270.0);
+
+/// `picture` blurred and darkened, once, or every frame of the character in front of it
+/// would do it again.
+fn blurred(picture: &gdk::Texture, renderer: &gsk::Renderer) -> Option<gdk::Texture> {
+    let (w, h) = BLURRED;
+    let whole = graphene::Rect::new(0.0, 0.0, w, h);
+    let snapshot = gtk::Snapshot::new();
+    snapshot.push_clip(&whole);
+    snapshot.push_blur(3.5);
+    // Its edge blurs into nothing, and is left outside.
+    snapshot.append_texture(picture, &graphene::Rect::new(-10.0, -10.0, w + 20.0, h + 20.0));
+    snapshot.pop();
+    snapshot.append_color(&gdk::RGBA::new(0.0, 0.0, 0.0, 0.38), &whole);
+    snapshot.pop();
+    Some(renderer.render_texture(snapshot.to_node()?, Some(&whole)))
+}
+
 struct Parts {
+    /// The character standing by itself, and Roblox's picture of it where 3D does not
+    /// work. Only in the other layouts, like the ones below.
+    figure: character::View,
+    stand_in: gtk::Picture,
+    /// The sidebar, or the card with the player's name under the character.
+    panel: gtk::Box,
+    scene: gtk::Box,
+    who: gtk::Box,
+    who_name: gtk::Label,
+    who_played: gtk::Label,
+    /// Roblox without a game, where Play is for one.
+    home: gtk::Button,
     /// The logo again, solid and with the player's character on it.
     character: character::View,
     /// The character in Frostbite's sleigh.
@@ -286,6 +378,16 @@ mod imp {
         pub(super) watched: RefCell<Option<(PathBuf, gio::FileMonitor)>>,
         /// Which layout the text was last lined up for.
         pub(super) pocket: Cell<bool>,
+        /// Which of the other layouts the page has now, if any. A small window has
+        /// none of them.
+        pub(super) other: Cell<Option<LauncherLayout>>,
+        /// Whether a link waits for Play, which then opens it and joins nothing on
+        /// the page.
+        pub(super) waiting: Cell<bool>,
+        /// How far the page goes up under the header bar.
+        pub(super) top: Cell<f64>,
+        /// The picture behind everything, and the one it was made from.
+        pub(super) behind: RefCell<Option<(gdk::Texture, gdk::Texture)>>,
         /// The logo, and how many pixels across it was drawn, and where it goes.
         pub(super) logo: RefCell<Option<(i32, gdk::Texture)>>,
         pub(super) logo_at: Cell<Option<graphene::Rect>>,
@@ -296,8 +398,9 @@ mod imp {
         /// The row of each of `games`, in the same order.
         pub(super) shown: RefCell<Vec<gtk::Button>>,
         pub(super) power: std::cell::OnceCell<gio::PowerProfileMonitor>,
-        /// The profile whose player was asked for, and whether for one in 3D.
-        pub(super) player_of: RefCell<Option<(PathBuf, bool)>>,
+        /// The profile whose player was asked for, whether for one in 3D, and for which
+        /// layout.
+        pub(super) player_of: RefCell<Option<(PathBuf, bool, LauncherLayout)>>,
         /// Who that turned out to be.
         pub(super) user: Cell<Option<u64>>,
         pub(super) config: std::cell::OnceCell<Rc<RefCell<ShellConfig>>>,
@@ -364,18 +467,75 @@ mod imp {
             }
             Some(texture)
         }
-    }
 
-    impl WidgetImpl for Page {
-        fn snapshot(&self, snapshot: &gtk::Snapshot) {
+        /// The chosen game's picture over the whole window, darker where the words are.
+        fn draw_behind(&self, snapshot: &gtk::Snapshot) {
+            let obj = self.obj();
+            let (w, h) = (obj.width() as f32, obj.height() as f32);
+            let whole = graphene::Rect::new(0.0, 0.0, w, h);
+            snapshot.append_color(&gdk::RGBA::new(0.09, 0.09, 0.105, 1.0), &whole);
+            let picture = self.parts.get().and_then(|p| p.played.chosen_picture());
+            let mut behind = self.behind.borrow_mut();
+            if behind.as_ref().map(|(of, _)| of) != picture.as_ref() {
+                let renderer = obj.native().and_then(|native| native.renderer());
+                *behind = picture.zip(renderer).and_then(|(of, by)| Some((of.clone(), super::blurred(&of, &by)?)));
+            }
+            if let Some((_, blurred)) = &*behind {
+                let size = (w / super::BLURRED.0).max(h / super::BLURRED.1);
+                let (across, down) = (super::BLURRED.0 * size, super::BLURRED.1 * size);
+                let at = graphene::Rect::new((w - across) / 2.0, (h - down) / 2.0, across, down);
+                snapshot.push_clip(&whole);
+                snapshot.append_scaled_texture(blurred, gsk::ScalingFilter::Linear, &at);
+                snapshot.pop();
+            }
+            let shade = |alpha| gdk::RGBA::new(0.08, 0.08, 0.09, alpha);
+            let stops = [(0.12, 0.91), (0.52, 0.6), (1.0, 0.13)].map(|(at, a)| gsk::ColorStop::new(at, shade(a)));
+            let (mut from, mut to) = (graphene::Point::new(0.0, 0.0), graphene::Point::new(w, 0.0));
+            if obj.direction() == gtk::TextDirection::Rtl {
+                std::mem::swap(&mut from, &mut to);
+            }
+            snapshot.append_linear_gradient(&whole, &from, &to, &stops);
+        }
+
+        /// The character's shadow on the ground it stands on.
+        fn draw_ground(&self, snapshot: &gtk::Snapshot, p: &Parts) {
+            // It stays on the card beside the open bar, and is gone with the character
+            // elsewhere.
+            let on_card = self.other.get() == Some(LauncherLayout::PlayerCard);
+            // Roblox's flat picture is taken from higher up, and has its feet anywhere.
+            let there = p.figure.is_solid();
+            let Some(at) = p.figure.compute_bounds(&*self.obj()).filter(|_| there) else { return };
+            let strength = if on_card { 0.42 } else { 0.42 * (1.0 - self.t.get() as f32) };
+            let middle =
+                graphene::Point::new(at.x() + at.width() / 2.0, at.y() + at.height() * character::GROUND as f32);
+            let (across, down) = (at.width() * 0.34, at.height() * 0.035);
+            let whole = graphene::Rect::new(middle.x() - across, middle.y() - down, 2.0 * across, 2.0 * down);
+            let stops = [(0.0, strength), (0.55, strength * 0.55), (1.0, 0.0)]
+                .map(|(at, a)| gsk::ColorStop::new(at, gdk::RGBA::new(0.0, 0.0, 0.0, a)));
+            snapshot.append_radial_gradient(&whole, &middle, across, down, 0.0, 1.0, &stops);
+        }
+
+        fn draw_logo(&self, snapshot: &gtk::Snapshot) {
             if let Some(at) = self.logo_at.get() {
                 let solid = self.parts.get().is_some_and(|p| p.character.is_solid());
                 if let Some(logo) = (!solid).then(|| self.logo(f64::from(at.width()))).flatten() {
                     snapshot.append_texture(&logo, &at);
                 }
             }
+        }
+    }
+
+    impl WidgetImpl for Page {
+        fn snapshot(&self, snapshot: &gtk::Snapshot) {
+            let other = self.other.get();
+            match other {
+                Some(LauncherLayout::Backdrop) => self.draw_behind(snapshot),
+                Some(_) => {}
+                None => self.draw_logo(snapshot),
+            }
             let sleigh = self.sleigh.borrow();
-            let sleigh_at = self.logo_at.get().map(|logo| sleigh::on_logo(&logo));
+            // Not on the small icon of the other layouts.
+            let sleigh_at = self.logo_at.get().filter(|_| other.is_none()).map(|logo| sleigh::on_logo(&logo));
             let mut next = self.obj().first_child();
             while let Some(child) = next {
                 self.obj().snapshot_child(&child, snapshot);
@@ -387,6 +547,17 @@ mod imp {
                         sleigh.draw_front(snapshot, &at);
                     }
                 }
+                if let Some(p) = self.parts.get().filter(|_| other.is_some()) {
+                    if child == p.panel {
+                        // It fades with the name beside it, and on the sidebar both stay.
+                        let stays = other == Some(LauncherLayout::Sidebar);
+                        snapshot.push_opacity(if stays { 1.0 } else { 1.0 - self.t.get() });
+                        self.draw_logo(snapshot);
+                        snapshot.pop();
+                    } else if child == p.played.others().cover {
+                        self.draw_ground(snapshot, p);
+                    }
+                }
                 next = child.next_sibling();
             }
         }
@@ -394,11 +565,11 @@ mod imp {
         fn measure(&self, orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
             let least = self.parts.get().map_or((0.0, 0.0), |p| {
                 let text = p.text.measure(gtk::Orientation::Horizontal, -1).0;
-                self.wants(p, f64::MAX).least(text.into())
+                self.wants(p, LauncherLayout::Shelf, (f64::MAX, f64::MAX)).least(text.into())
             });
             let (least, wanted) = match orientation {
                 gtk::Orientation::Horizontal => (least.0.ceil() as i32, 1024),
-                _ => (least.1.ceil() as i32, 754),
+                _ => ((least.1 + self.top.get()).ceil() as i32, 754 + self.top.get() as i32),
             };
             (least, wanted.max(least), -1, -1)
         }
@@ -406,13 +577,18 @@ mod imp {
         fn size_allocate(&self, width: i32, height: i32, _baseline: i32) {
             let Some(p) = self.parts.get() else { return };
             let (w, h) = (f64::from(width), f64::from(height));
-            let wants = self.wants(p, w);
+            let (wants, at) = self.placed(p, w, h, self.t.get());
             // Placed as if the bar were closed: they fade and do not move.
-            let shut = Layout::at(w, h, 0.0, &wants);
-            let at = Layout::at(w, h, self.t.get(), &wants);
+            let (_, shut) = self.placed(p, w, h, 0.0);
             if self.pocket.replace(at.pocket) != at.pocket {
                 self.obj().line_up(at.pocket);
             }
+            if self.other.replace(at.other) != at.other {
+                self.obj().wear(at.other);
+            }
+            // At its large size a name was cut off in its second word in the smallest
+            // backdrop. From the width only, so it cannot go back and forth.
+            super::set_class(&p.played.others().about, "narrow", w < 880.0);
             // Mirrored here for right to left. GTK mirrors margins and labels
             // but not an allocation of one's own, so Play covered the text.
             let rtl = self.obj().direction() == gtk::TextDirection::Rtl;
@@ -435,9 +611,11 @@ mod imp {
             let rect = |[x, y, side]: [f64; 3]| graphene::Rect::new(x as f32, y as f32, side as f32, side as f32);
             self.logo_at.set(logo.map(rect));
             self.obj().queue_draw();
-            p.rider.set_child_visible(logo.is_some());
-            p.character.set_child_visible(logo.is_some());
-            if let (Some(logo), Some((x, y, side, _))) = (logo, shut.art) {
+            // The other layouts have it as a small flat icon.
+            let large = logo.filter(|_| at.other.is_none());
+            p.rider.set_child_visible(large.is_some());
+            p.character.set_child_visible(large.is_some());
+            if let (Some(logo), Some((x, y, side, _))) = (large, shut.art) {
                 let sleigh = sleigh::on_logo(&rect(logo));
                 let (at, page) = character::place_rider(sleigh.x().into(), sleigh.y().into(), sleigh.width().into());
                 p.rider.set_region(page);
@@ -454,15 +632,38 @@ mod imp {
             let to = graphene::Point::new(mirrored(x, across) as f32, y as f32);
             let to = gsk::Transform::new().translate(&to).scale(scale, scale);
             p.title.allocate(wants.title.0 as i32, wants.title.1 as i32, -1, Some(to));
-            put(p.text.upcast_ref(), at.text);
+            // The backdrop has no room for them beside its small name.
+            p.text.set_child_visible(at.text.3 > 0.0);
+            if at.text.3 > 0.0 {
+                put(p.text.upcast_ref(), at.text);
+            }
+            for (child, at) in [
+                (p.panel.upcast_ref::<gtk::Widget>(), at.panel),
+                (p.played.others().cover.upcast_ref(), at.cover),
+                (p.played.others().about.upcast_ref(), at.about),
+                (p.figure.upcast_ref(), at.figure),
+                // Roblox's picture is a square with the feet a little higher up.
+                (p.stand_in.upcast_ref(), at.figure.map(|(x, y, w, h)| (x - (h - w) / 2.0, y, h, h))),
+            ] {
+                child.set_child_visible(at.is_some());
+                if let Some(at) = at {
+                    put(child, at);
+                }
+            }
+            if let Some((_, _, across, down)) = at.figure {
+                p.figure.set_region([0.0, 0.0, across, down]);
+            }
 
             let (shelf, row) = (p.played.upcast_ref::<gtk::Widget>(), p.played.row().upcast_ref::<gtk::Widget>());
             // Asked before they are hidden: GTK only takes the focus away in the next
             // frame, and then gives it to the first button of the window.
-            let lost = [(shelf, at.shelf), (row, at.row)]
+            let list = p.played.others().view.upcast_ref::<gtk::Widget>();
+            let home = p.home.upcast_ref::<gtk::Widget>();
+            let come_and_go = [(shelf, at.shelf), (row, at.row), (list, at.games), (home, at.home)];
+            let lost = come_and_go
                 .into_iter()
-                .any(|(games, at)| at.is_none() && played::has_focus_inside(games));
-            for (games, at) in [(shelf, at.shelf), (row, at.row)] {
+                .any(|(games, at)| at.is_none() && (games.is_focus() || played::has_focus_inside(games)));
+            for (games, at) in come_and_go {
                 games.set_child_visible(at.is_some());
                 if let Some(at) = at {
                     put(games, at);
@@ -474,7 +675,10 @@ mod imp {
             // The other one stands for the same games.
             if lost {
                 let taken = at.shelf.is_some() && p.played.focus_first();
-                if !taken && !(at.row.is_some() && row.child_focus(gtk::DirectionType::TabForward)) {
+                let into = |games: &gtk::Widget, at: Option<Rect>| {
+                    at.is_some() && games.child_focus(gtk::DirectionType::TabForward)
+                };
+                if !taken && !into(row, at.row) && !into(list, at.games) {
                     p.go.grab_focus();
                 }
             }
@@ -482,7 +686,22 @@ mod imp {
     }
 
     impl Page {
-        fn wants(&self, p: &Parts, width: f64) -> Wants {
+        /// Where everything is on a page of this size, in the layout from Settings or,
+        /// where that does not fit, the one for the size.
+        fn placed(&self, p: &Parts, w: f64, h: f64, t: f64) -> (Wants, Layout) {
+            let (top, which) = (self.top.get(), self.obj().chosen_layout());
+            let h = h - top;
+            if which != LauncherLayout::Shelf && others::has_room(w, h) {
+                let wants = self.wants(p, which, (w, h));
+                if let Some(at) = Layout::chosen(which, w, h, top, t, &wants) {
+                    return (wants, at);
+                }
+            }
+            let wants = self.wants(p, LauncherLayout::Shelf, (w, h));
+            (wants, Layout::at(w, h, t, &wants).lowered(top))
+        }
+
+        fn wants(&self, p: &Parts, which: LauncherLayout, (width, height): (f64, f64)) -> Wants {
             let across = |child: &gtk::Widget| f64::from(child.measure(gtk::Orientation::Horizontal, -1).1);
             let down = |child: &gtk::Widget, width: f64| {
                 f64::from(child.measure(gtk::Orientation::Vertical, width.floor() as i32).1)
@@ -490,13 +709,39 @@ mod imp {
             let title = across(p.title.upcast_ref());
             let text = across(p.text.upcast_ref());
             let games = |child: &gtk::Widget| if p.played.is_empty() { 0.0 } else { down(child, -1.0) };
-            Wants {
+            let wants = Wants {
                 go: across(p.go.upcast_ref()),
                 join: across(p.join.upcast_ref()),
                 title: (title, down(p.title.upcast_ref(), title)),
-                text: (text, down(p.text.upcast_ref(), layout::text_room(width).min(text))),
+                text: (text, down(p.text.upcast_ref(), others::text_room(which, width).min(text))),
                 shelf: games(p.played.upcast_ref()),
                 row: games(p.played.row().upcast_ref()),
+                home: 0.0,
+                about: 0.0,
+                tiles: 0.0,
+                games: 0.0,
+                who: 0.0,
+            };
+            if which == LauncherLayout::Shelf {
+                return wants;
+            }
+            let list = games(p.played.others().view.upcast_ref());
+            Wants {
+                home: across(p.home.upcast_ref()),
+                about: match others::about_room(which, width, height) {
+                    0.0 => 0.0,
+                    room => {
+                        let lacks = match which {
+                            LauncherLayout::Sidebar => p.played.others().about_lacks(room.floor() as i32),
+                            _ => 0,
+                        };
+                        down(p.played.others().about.upcast_ref(), room) + f64::from(lacks)
+                    }
+                },
+                tiles: list,
+                games: list,
+                who: down(p.who.upcast_ref(), -1.0),
+                ..wants
             }
         }
     }
@@ -518,7 +763,7 @@ impl Page {
         page.set_overflow(gtk::Overflow::Hidden);
 
         let css = gtk::CssProvider::new();
-        css.load_from_string(&[CSS, played::CSS].concat());
+        css.load_from_string(&[CSS, played::CSS, played::OTHERS_CSS].concat());
         gtk::style_context_add_provider_for_display(
             &WidgetExt::display(&page),
             &css,
@@ -608,17 +853,74 @@ impl Page {
         let played = Shelf::new();
         let character = character::View::new(character::Scene::Logo(branding::current()), crate::live::any_running);
         let rider = character::View::new(character::Scene::Sleigh, crate::live::any_running);
+        let figure = character::View::new(character::Scene::Standing, crate::live::any_running);
+        figure.add_css_class("landing-figure");
+        let stand_in = gtk::Picture::builder()
+            .can_target(false)
+            .accessible_role(gtk::AccessibleRole::Presentation)
+            .css_classes(["landing-figure"])
+            .build();
+
+        // The logo again, large and faint behind the character.
+        let faint = gtk::Picture::builder()
+            .content_fit(gtk::ContentFit::Cover)
+            .accessible_role(gtk::AccessibleRole::Presentation)
+            .opacity(0.35)
+            .hexpand(true)
+            .vexpand(true)
+            .build();
+        if let Ok(logo) = logo_texture(720) {
+            faint.set_paintable(Some(&logo));
+        }
+        let scene = gtk::Box::builder().css_classes(["landing-scene"]).build();
+        if branding::current() == Brand::Frostbite {
+            scene.add_css_class("frostbite");
+        }
+        scene.append(&faint);
+        let (who_name, who_played) = (label("", "landing-who-name"), label("", "landing-who-played"));
+        who_played.add_css_class("dim-label");
+        let who = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["landing-who"]).build();
+        who.append(&who_name);
+        who.append(&who_played);
+        let panel = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .overflow(gtk::Overflow::Hidden)
+            .can_target(false)
+            .css_classes(["landing-panel"])
+            .build();
+        panel.append(&scene);
+        panel.append(&who);
+        let home = gtk::Button::builder()
+            .label("Home")
+            .tooltip_text("Open Roblox without joining a game")
+            .css_classes(["landing-home"])
+            .build();
+        // What the profile has to say changes what Play does, so it is there too.
+        let note_again = gtk::Label::builder().xalign(0.0).wrap(true).css_classes(["caption"]).build();
+        for property in ["label", "visible"] {
+            note.bind_property(property, &note_again, property).sync_create().build();
+        }
+        played.others().note.append(&note_again);
         // In this order, so Play is drawn over the field it slides into.
         character.set_parent(&page);
         rider.set_parent(&page);
-        let weak = page.downgrade();
-        rider.connect_visible_notify(move |rider| {
-            if let Some(page) = weak.upgrade().filter(|_| rider.has_failed()) {
-                page.show_picture();
-            }
-        });
+        for view in [&rider, &figure] {
+            let weak = page.downgrade();
+            view.connect_visible_notify(move |view| {
+                if let Some(page) = weak.upgrade().filter(|_| view.has_failed()) {
+                    page.show_picture();
+                }
+            });
+        }
+        panel.set_parent(&page);
+        played.others().cover.set_parent(&page);
+        stand_in.set_parent(&page);
+        figure.set_parent(&page);
         title.set_parent(&page);
         text.set_parent(&page);
+        played.others().about.set_parent(&page);
+        played.others().view.set_parent(&page);
+        home.set_parent(&page);
         played.set_parent(&page);
         played.row().set_parent(&page);
         result.set_parent(&page);
@@ -629,6 +931,18 @@ impl Page {
         join.connect_clicked(move |_| {
             if let Some(page) = weak.upgrade() {
                 page.expand("");
+            }
+        });
+        let weak = page.downgrade();
+        home.connect_clicked(move |_| {
+            if let Some(page) = weak.upgrade() {
+                let _ = page.activate_action("win.home", None);
+            }
+        });
+        let weak = page.downgrade();
+        played.connect_choice(move || {
+            if let Some(page) = weak.upgrade().filter(|page| page.imp().open.get()) {
+                page.collapse();
             }
         });
         let weak = page.downgrade();
@@ -662,8 +976,29 @@ impl Page {
         let motion = adw::TimedAnimation::new(&page, 0.0, 1.0, MOTION_MS, target);
         motion.set_easing(adw::Easing::EaseOutQuart);
         let _ = page.imp().motion.set(motion);
-        let parts =
-            Parts { character, rider, title, text, played, roblox, field, join, entry, go, go_label, result, rows };
+        let parts = Parts {
+            figure,
+            stand_in,
+            panel,
+            scene,
+            who,
+            who_name,
+            who_played,
+            home,
+            character,
+            rider,
+            title,
+            text,
+            played,
+            roblox,
+            field,
+            join,
+            entry,
+            go,
+            go_label,
+            result,
+            rows,
+        };
         let _ = page.imp().parts.set(parts);
         page.line_up(false);
 
@@ -713,6 +1048,78 @@ impl Page {
         }
     }
 
+    /// The layout from Settings as [`Page::describe`] last took it up, which a small
+    /// window does not have. Not the config's own: Settings writes that while it is
+    /// still open, and a resize then had the new places with the old lists.
+    fn chosen_layout(&self) -> LauncherLayout {
+        self.parts().played.layout()
+    }
+
+    /// Whether the page wants to go up under the header bar. By what Settings says and
+    /// not by what fits: the page's height would depend on that, and it on the height.
+    pub fn goes_under_the_bar(&self) -> bool {
+        self.chosen_layout() != LauncherLayout::Shelf
+    }
+
+    /// How much of the page the header bar is over.
+    pub fn set_top(&self, top: i32) {
+        if self.imp().top.replace(top.into()) != f64::from(top) {
+            self.colour_the_bar();
+            self.queue_resize();
+        }
+    }
+
+    /// The header bar's words are white only while the picture is under them. A
+    /// banner leaves the backdrop below the bar, where white could not be read in
+    /// light colours.
+    fn colour_the_bar(&self) {
+        if let Some(root) = self.root() {
+            let imp = self.imp();
+            let behind = imp.top.get() > 0.0 && imp.other.get() == Some(LauncherLayout::Backdrop);
+            set_class(&root, "over-picture", behind);
+        }
+    }
+
+    /// The colours for one of the other layouts. No sizes, which choose the layout.
+    fn wear(&self, other: Option<LauncherLayout>) {
+        let p = self.parts();
+        for (layout, class) in CLASSES {
+            set_class(self, class, other == Some(layout));
+            set_class(&p.panel, class, other == Some(layout));
+        }
+        self.colour_the_bar();
+        let on_card = other == Some(LauncherLayout::PlayerCard);
+        p.scene.set_visible(on_card);
+        p.who.set_visible(on_card);
+        self.describe_play();
+    }
+
+    /// Which game Play is for is only written beside it.
+    fn describe_play(&self) {
+        let p = self.parts();
+        // Not while the bar is open, where it says Join for what was found.
+        if self.plays_a_game() && !self.imp().open.get() {
+            let name = p.played.others().name.upcast_ref::<gtk::Accessible>();
+            p.go.update_relation(&[gtk::accessible::Relation::DescribedBy(&[name])]);
+        } else {
+            p.go.reset_relation(gtk::AccessibleRelation::DescribedBy);
+        }
+    }
+
+    /// Whether a link from outside waits for Play.
+    pub fn set_link_waiting(&self, waiting: bool) {
+        if self.imp().waiting.replace(waiting) != waiting {
+            self.describe_play();
+        }
+    }
+
+    /// Whether Play joins the game on the page, and does not only open Roblox.
+    fn plays_a_game(&self) -> bool {
+        let on_a_game = matches!(self.imp().other.get(), Some(LauncherLayout::Sidebar | LauncherLayout::Backdrop));
+        // Joining that would take the waiting link's place.
+        on_a_game && !self.imp().waiting.get()
+    }
+
     /// What the focus starts on.
     pub fn first_focus(&self) -> &gtk::Button {
         &self.parts().go
@@ -722,6 +1129,7 @@ impl Page {
     /// changes, and show what the profile has played.
     pub fn describe(&self) {
         self.parts().roblox.set_text(&roblox_line(&self.config().borrow()));
+        self.parts().played.set_layout(self.config().borrow().launcher_layout);
         self.show_history();
         self.show_player();
         // What was asked for one profile is not for the next, which may require a
@@ -748,8 +1156,10 @@ impl Page {
         } else if in_sleigh && !character.get_visible() && character.can_draw() {
             character.show_logo();
         }
-        let dir = (in_sleigh || solid).then(|| profile::dir(&self.config().borrow().profile).ok()).flatten();
-        let asked = dir.map(|dir| (dir, solid));
+        let layout = self.chosen_layout();
+        let stands = layout != LauncherLayout::Shelf;
+        let dir = (in_sleigh || solid || stands).then(|| profile::dir(&self.config().borrow().profile).ok()).flatten();
+        let asked = dir.map(|dir| (dir, solid, layout));
         if imp.player_of.replace(asked.clone()) == asked {
             return;
         }
@@ -757,19 +1167,32 @@ impl Page {
             character.clear();
         }
         self.parts().rider.clear();
+        self.parts().figure.clear();
+        self.parts().stand_in.set_paintable(gdk::Paintable::NONE);
         if asked.is_none() {
             return;
         }
         imp.user.set(None);
+        if layout == LauncherLayout::PlayerCard {
+            self.show_name();
+        }
         if !in_sleigh {
             // First, because asking for the character takes the login.
-            if !character.can_draw() {
-                return;
+            if !solid || !character.can_draw() {
+                return if stands {
+                    self.show_picture()
+                };
             }
-            return self.load_player(avatar_3d::load, |page, avatar| {
-                if let Some(avatar) = avatar {
-                    page.parts().character.show_avatar(avatar);
+            return self.load_player(avatar_3d::load, move |page, avatar| {
+                let Some(avatar) = avatar.map(Rc::new) else {
+                    return if stands {
+                        page.show_picture()
+                    };
+                };
+                if stands {
+                    page.stand(&avatar);
                 }
+                page.parts().character.show_avatar(avatar);
             });
         }
         match Sleigh::new() {
@@ -782,23 +1205,58 @@ impl Page {
         if !solid || character.has_failed() || self.parts().rider.has_failed() {
             return self.show_picture();
         }
-        self.load_player(avatar_3d::load, |page, avatar| {
+        self.load_player(avatar_3d::load, move |page, avatar| {
             let rider = &page.parts().rider;
-            match avatar.filter(|_| !rider.has_failed()) {
-                Some(avatar) => rider.show_avatar(avatar),
+            match avatar.filter(|_| !rider.has_failed()).map(Rc::new) {
+                Some(avatar) => {
+                    if stands {
+                        page.stand(&avatar);
+                    }
+                    rider.show_avatar(avatar);
+                }
                 None => page.show_picture(),
             }
         });
     }
 
-    /// Roblox's picture of the player in the sleigh, where 3D does not work.
+    /// The character by itself, for the other layouts. The logo has it as well, for a
+    /// window made smaller.
+    fn stand(&self, avatar: &Rc<character::Avatar>) {
+        let figure = &self.parts().figure;
+        figure.show_avatar(avatar.clone());
+        if figure.has_failed() {
+            self.show_picture();
+        }
+    }
+
+    /// Roblox's picture of the player in the sleigh, or standing in the other layouts,
+    /// where 3D does not work.
     fn show_picture(&self) {
-        self.load_player(sleigh::rider, |page, rider| {
+        self.load_player(sleigh::rider, |page, picture| {
+            if page.chosen_layout() != LauncherLayout::Shelf && !page.parts().figure.is_visible() {
+                page.parts().stand_in.set_paintable(picture.as_ref());
+            }
             if let Some(sleigh) = page.imp().sleigh.borrow_mut().as_mut() {
-                sleigh.rider = rider;
+                sleigh.rider = picture;
             }
             page.queue_draw();
         });
+    }
+
+    /// Who is signed in, on the player card.
+    fn show_name(&self) {
+        self.parts().who_name.set_text("");
+        self.load_player(
+            |dir, user| Some(game_search::player_name(dir, user)),
+            |page, name| {
+                let name = match name {
+                    None => "Not signed in".into(),
+                    // Without an answer, what the player calls the profile.
+                    Some(name) => name.unwrap_or_else(|| page.config().borrow().profile.clone()),
+                };
+                page.parts().who_name.set_text(&name);
+            },
+        );
     }
 
     /// `load` in a worker for whoever is signed in on the profile in `player_of`,
@@ -861,6 +1319,7 @@ impl Page {
             Vec::new()
         });
         self.parts().played.show(&games, &dir);
+        self.parts().who_played.set_text(&all_played(&games));
         self.imp().history.replace(games);
         self.queue_allocate();
 
@@ -950,6 +1409,11 @@ impl Page {
         p.played.put_away(open);
         p.character.hold(open);
         p.rider.hold(open);
+        p.figure.hold(open);
+        p.home.set_can_target(!open);
+        p.home.set_can_focus(!open);
+        p.home.update_state(&[gtk::accessible::State::Hidden(open)]);
+        self.describe_play();
         if open {
             self.add_css_class("open");
         } else {
@@ -968,7 +1432,11 @@ impl Page {
     fn go(&self) {
         let typed = self.parts().entry.text().to_string();
         if typed.trim().is_empty() {
-            let _ = self.activate_action("win.launch", None);
+            if self.plays_a_game() {
+                self.parts().played.join_chosen();
+            } else {
+                let _ = self.activate_action("win.launch", None);
+            }
             return;
         }
         let text = match self.selected() {
@@ -1098,7 +1566,7 @@ impl Page {
             .filter(|(_, name)| game_search::matches(query, name))
             .map(|(played, name)| Game {
                 universe: played.universe,
-                place: played.place,
+                place: cards.place(played),
                 name,
                 creator: played.creator.clone(),
                 icon: cards.picture(played.universe),
@@ -1485,6 +1953,16 @@ fn roblox_line(config: &ShellConfig) -> String {
     with_date(&entry.version, filed.as_deref())
 }
 
+/// The time in every game together, and how many there were.
+fn all_played(games: &[Played]) -> String {
+    let seconds = games.iter().map(|game| game.seconds).fold(0, u64::saturating_add);
+    match games.len() {
+        0 => "No games played yet".into(),
+        1 => format!("{} played  ·  1 game", play_history::time_played(seconds)),
+        n => format!("{} played  ·  {n} games", play_history::time_played(seconds)),
+    }
+}
+
 /// `2.749.0.1427` as `2.749`, which is what people call it.
 fn with_date(version: &str, date: Option<&str>) -> String {
     let short = version.split('.').take(2).collect::<Vec<_>>().join(".");
@@ -1511,6 +1989,14 @@ mod tests {
     fn the_roblox_line_is_short_and_dated_only_when_that_is_known() {
         assert_eq!(with_date("2.749.0.1427", Some("16 Dec 2026")), "Roblox 2.749  ·  updated 16 Dec 2026");
         assert_eq!(with_date("2.749.0.1427", None), "Roblox 2.749");
+    }
+
+    #[test]
+    fn the_time_played_is_every_games_together() {
+        let game = |seconds| Played { seconds, ..Default::default() };
+        assert_eq!(all_played(&[]), "No games played yet");
+        assert_eq!(all_played(&[game(2700)]), "45 min played  ·  1 game");
+        assert_eq!(all_played(&[game(2700), game(36_900)]), "11 h played  ·  2 games");
     }
 
     #[test]
@@ -1563,7 +2049,7 @@ mod tests {
         let page = Page::new(&gtk::Label::new(None), Rc::default());
         let dir = profile::dir(&page.config().borrow().profile).unwrap();
         // As if somebody's were there. Nobody is signed in on this profile.
-        page.imp().player_of.replace(Some((dir, true)));
+        page.imp().player_of.replace(Some((dir, true, LauncherLayout::Shelf)));
         page.imp().user.set(Some(156));
         page.parts().character.set_visible(true);
         page.look_again();
@@ -1651,6 +2137,89 @@ mod tests {
         page.parts().go.grab_focus();
         resize(480);
         assert!(page.parts().go.is_focus());
+    }
+
+    fn settle() {
+        let started = std::time::Instant::now();
+        while started.elapsed() < Duration::from_millis(300) {
+            glib::MainContext::default().iteration(false);
+        }
+    }
+
+    /// A page with one game played, in a window with room for every layout. Nothing
+    /// is asked for the profile the game is from, whose check fails.
+    fn shown(layout: LauncherLayout) -> (Page, Rc<RefCell<ShellConfig>>, gtk::Window, tempfile::TempDir) {
+        use cordial_shell::network;
+        let config = Rc::new(RefCell::new(ShellConfig::default()));
+        config.borrow_mut().launcher_layout = layout;
+        config.borrow_mut().logo_3d = false;
+        let page = Page::new(&gtk::Label::new(None), config.clone());
+        page.describe();
+        let dir = tempfile::tempdir().unwrap();
+        let refuses = network::NetworkConfig { mode: network::Mode::VpnRequired, check: vec!["false".into()] };
+        network::save(dir.path(), &refuses).unwrap();
+        page.parts().played.show(&[Played { universe: 1, place: 10, ..Default::default() }], dir.path());
+        let window = gtk::Window::builder().default_width(1024).default_height(754).child(&page).build();
+        window.present();
+        settle();
+        (page, config, window, dir)
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run alone"]
+    fn the_header_bar_is_white_only_while_the_picture_is_under_it() {
+        adw::init().unwrap();
+        let (page, _, window, _dir) = shown(LauncherLayout::Backdrop);
+        assert_eq!(page.imp().other.get(), Some(LauncherLayout::Backdrop));
+        // As with a banner up: the page stays under the header bar's own colour.
+        assert!(!window.has_css_class("over-picture"));
+        page.set_top(46);
+        settle();
+        assert!(window.has_css_class("over-picture"));
+        page.set_top(0);
+        assert!(!window.has_css_class("over-picture"));
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run alone"]
+    fn the_open_bar_does_not_leave_the_chosen_game_to_be_read() {
+        // To read back what a screen reader is told.
+        use libadwaita::glib::translate::ToGlibPtr;
+        std::env::set_var("GTK_A11Y", "test");
+        adw::init().unwrap();
+        let (page, _, _window, _dir) = shown(LauncherLayout::Sidebar);
+        let about = &page.parts().played.others().about;
+        let told = || {
+            (
+                gtk::test_accessible_has_relation(&page.parts().go, gtk::AccessibleRelation::DescribedBy),
+                // Whether it is true: GTK sets the state itself as well, to false.
+                // SAFETY: a boolean state takes one gboolean, and the answer is null
+                // where the value is that one.
+                unsafe {
+                    let about: *mut gtk::ffi::GtkAccessible = about.upcast_ref::<gtk::Accessible>().to_glib_none().0;
+                    gtk::ffi::gtk_test_accessible_check_state(about, gtk::ffi::GTK_ACCESSIBLE_STATE_HIDDEN, 1).is_null()
+                },
+            )
+        };
+        assert_eq!(told(), (true, false));
+        page.expand("");
+        assert_eq!(told(), (false, true));
+        page.collapse();
+        assert_eq!(told(), (true, false));
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run alone"]
+    fn a_layout_is_taken_up_when_settings_closes_and_not_at_a_resize_before() {
+        adw::init().unwrap();
+        let (page, config, _window, _dir) = shown(LauncherLayout::Shelf);
+        config.borrow_mut().launcher_layout = LauncherLayout::PlayerCard;
+        page.queue_resize();
+        settle();
+        assert_eq!(page.imp().other.get(), None);
+        page.describe();
+        settle();
+        assert_eq!(page.imp().other.get(), Some(LauncherLayout::PlayerCard));
     }
 
     #[test]

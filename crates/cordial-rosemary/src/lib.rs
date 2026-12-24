@@ -14,13 +14,13 @@
 //! macOS client, build a Rosemary prefix, or verify the client's code
 //! signature, so it is given an `.app` that is already there and refuses to
 //! start without one. Every setting is declared `unsupported`. Join and leave
-//! events come from the client's output (`events`, INFERRED, unmeasured), and
-//! no other event is
+//! events come from the client's output (`events`), and no other event is
 //! published. A runtime that claimed
 //! otherwise would be the stub that lies (AGENTS.md).
 
 pub mod events;
 pub mod gamemode;
+pub mod history;
 
 use cordial_protocol::msg::{ClientIdent, RuntimeIdent};
 use cordial_protocol::settings::{Applies, Update};
@@ -320,10 +320,13 @@ pub fn flatpak_library_path(conf: &Path, user: Option<&OsStr>) -> Option<OsStrin
 
 /// Processes of this user whose environment names `prefix` as their Rosemary
 /// prefix: the client, and the `rosemary server` it starts, which is not a
-/// child and outlives it. Found by the variable Cordial itself set, so nothing
-/// depends on a process name, and another Rosemary on another prefix is left
-/// alone. This crate has no unsafe code (ADR-036), so a subreaper is not an
-/// option; `/proc` is.
+/// child and outlives it. Found by the variable Cordial itself set, so another
+/// Rosemary on another prefix is left alone. This crate has no unsafe code
+/// (ADR-036), so a subreaper is not an option; `/proc` is.
+///
+/// The variable alone is not enough: a link opened from the game starts
+/// `xdg-open` with it, and a browser started that way would be killed with the
+/// game. So the process must also be running Rosemary.
 pub fn stragglers(prefix: &Path) -> Vec<u32> {
     let want = format!("ROSEMARY_PREFIX={}", prefix.display());
     let me = std::process::id();
@@ -336,7 +339,20 @@ pub fn stragglers(prefix: &Path) -> Vec<u32> {
                 .map(|raw| raw.split(|b| *b == 0).any(|entry| entry == want.as_bytes()))
                 .unwrap_or(false)
         })
+        .filter(|pid| runs_rosemary(*pid))
         .collect()
+}
+
+/// Whether `pid` has a program called `rosemary` mapped. Not `/proc/<pid>/exe`,
+/// which is the dynamic loader when the AppImage uses its own glibc. The second
+/// name is what the Nix package's wrapper runs.
+fn runs_rosemary(pid: u32) -> bool {
+    std::fs::read(format!("/proc/{pid}/maps")).is_ok_and(|maps| {
+        String::from_utf8_lossy(&maps).lines().any(|line| {
+            let line = line.trim_end_matches(" (deleted)");
+            line.ends_with("/rosemary") || line.ends_with("/.rosemary-wrapped")
+        })
+    })
 }
 
 /// End everything left on `prefix`: ask, wait a moment, then insist. Run when

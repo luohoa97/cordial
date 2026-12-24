@@ -1369,6 +1369,41 @@ Vulkan's buffer is the swapchain extent. GLES reports none, but its screenshots
 at 1.25 and 2 are as sharp as Vulkan's. Not tested: camera speed in an
 experience at a scale other than 1, and Mutter.
 
+**Corrected 2026-12-24: `NativeInputInterface` takes dp, not pixels.** Raising the
+density as well as the surface left the mouse behind. The engine multiplies the
+positions it is given by its density, so on a 200% screen its cursor was drawn off
+the window and clicks on the landing page missed; the checks above compared the
+numbers Cordial sent and not what a click hit. Measured on 2.749.0.1427, sway at
+scale 2, clicking Sign In at logical (640, 367) with one input path at a time:
+
+| Path | sent 1280, 734 | sent 640, 367 |
+|---|---|---|
+| `nativePassMouseMove` and `nativePassMouseButton` | nothing | opens the sign-in page |
+| `nativePassInput` | nothing | opens the sign-in page |
+| AGDK `onTouchEventNative`, touch | nothing | nothing |
+
+`nativeGetTextBoxInfo` answers in dp too: the username field is `x=470 w=340` at
+density 0.75, 1, 1.5, 2 and 4, and the text editor was drawn at that many pixels.
+Both are converted now (`px_to_dp`, `textbox_in_px`).
+
+**Camera speed was wrong too.** The engine does not multiply the mouse deltas by
+its density. It turns the camera half a degree for each unit, whatever the scale,
+so the hand's motion in canvas pixels turned it twice as fast at scale 2. Measured
+in The Mystery of Duvall Drive (first person, pointer locked), relative motion
+through a hidden KWin, matching pictures one full turn apart, four sweeps a launch:
+
+| Build | Canvas scale | Launches | Hand motion for a full turn, logical px |
+|---|---|---|---|
+| before | 1 | 1 | 720 |
+| before | 2 | 2 | **360** |
+| after | 1 | 1 | 720 |
+| after | 2 | 2 | 720 |
+| after | 0.75 | 1 | 720 |
+| after | 2, on a real 200% output | 1 | 720 |
+
+Every sweep was within 0.4 of these. `INFERRED`: up and down, third person and an
+unlocked pointer, which end in the same call.
+
 **The engine reads its density exactly once, and a resize does not make it read
 again.** Measured, not inferred: with a counter on every `DisplayMetrics`
 construction, one 46-second run printed

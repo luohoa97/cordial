@@ -168,6 +168,30 @@ above them, so any FastFlag overrides it. Whether it should stay at all, given
 the in-game setting, is `INFERRED` unanswered: nobody here has measured the
 in-game slider against a 120 Hz-plus output.
 
+## Update, 2026-12-23: a Frame rate row again, as a view of the user's flag
+
+The premise above was wrong: the in-game Max Frame Rate setting is not there on
+the Android client 2.749.0.1427 on a 180 Hz desktop (one report), so Settings had
+no way to raise or lower the rate short of typing a flag. Settings → General →
+Graphics → Frame rate now writes `DFIntTaskSchedulerTargetFps` into the profile's
+`flags.json`, and Automatic removes it.
+
+The old row's `shell.json` key, environment variable, wire key and flag layer stay
+gone. The user's file already beats the display-refresh default and every plugin,
+and this ADR already keeps it in force, so the row is a second editor of one value.
+So that a running game does not wait for the engine's next refresh, the client
+checks the file's timestamp once a second and asks for a re-apply when it changes.
+That covers any edit of the user's `flags.json`, not only the row's. As before, the
+engine does not unset a flag the document stops carrying until its own refresh,
+which matters for Automatic on a display at or below 60 Hz.
+
+Measured 2026-12-24 on 2.749.0.1427, signed out, a hidden 60 Hz KWin, pointer moving
+at 58 a second throughout, other builds running on the machine. Two-second windows
+read 52 to 57 presents a second with nothing set, 29.9 from the second window after
+`30` was written, and 44 to 45 from the second window after `45`. With the flag removed
+it stayed at 45 for the eight seconds watched, as expected at 60 Hz. One run, not in a
+game, and not above 60 Hz.
+
 ## Update, 2026-12-20: the re-apply follows the line at once, confirmed once
 
 The 250 ms wait costs frames. The engine's refresh, about 118 s after joining in

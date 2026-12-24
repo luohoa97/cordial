@@ -412,6 +412,7 @@ pub(super) fn send_mouse_move(x: f32, y: f32, dx: f32, dy: f32) {
         report_unregistered("nativePassMouseMove");
         return;
     }
+    let [x, y, dx, dy] = [x, y, dx, dy].map(crate::android::px_to_dp);
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
     let r = unsafe { cordial_linker_sys::game_activity::pass_mouse_move(f, x, y, dx, dy) };
     LAST_MOUSE_MOVE_MS.store(super::looper::clock_ms().saturating_add(1), Ordering::Relaxed);
@@ -432,6 +433,7 @@ pub fn pass_mouse_button(x: f32, y: f32, down: bool, android_button: i32) {
         report_unregistered("nativePassMouseButton");
         return;
     }
+    let [x, y] = [x, y].map(crate::android::px_to_dp);
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
     let r = unsafe { cordial_linker_sys::game_activity::pass_mouse_button(f, x, y, down, button) };
     if trace_mouse() {
@@ -461,6 +463,7 @@ pub fn wheel(handle: i64, x: f32, y: f32, hscroll: f32, vscroll: f32, event_time
     if f.is_null() {
         report_unregistered("nativePassMouseWheel");
     }
+    let [x, y] = [x, y].map(crate::android::px_to_dp);
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
     let passed = (!f.is_null()).then(|| unsafe { cordial_linker_sys::game_activity::pass_mouse_wheel(f, x, y, v) });
     if trace_wheel() {

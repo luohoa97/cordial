@@ -1,10 +1,10 @@
 //! The games played before: a shelf along the bottom of the launcher's page, and
 //! for a small window one row with the last of them.
 //!
-//! Both are made here, because both show the same games. `landing::layout` says
-//! which of the two there is room for.
+//! Both are made here, because both show the same games, and `others.rs` has what the
+//! layouts chosen in Settings show of them. `landing` says which there is room for.
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -18,6 +18,12 @@ use libadwaita::subclass::prelude::*;
 
 use crate::game_search::{self, Details};
 use crate::landing::{glyph, Glyph};
+use crate::shell_config::LauncherLayout;
+
+mod others;
+
+pub use others::CSS as OTHERS_CSS;
+use others::{Others, Told};
 
 const MOST: usize = 8;
 /// How old what Roblox says about the games gets before it is asked again, and how
@@ -27,6 +33,10 @@ const LOOK: Duration = Duration::from_secs(12);
 
 /// A game's picture on the shelf, and in a row.
 const WIDE: (i32, i32) = (250, 141);
+/// The sizes to ask Roblox for, less than twice as wide as they are shown, or they
+/// would look rough.
+const SMALL_PICTURE: (u32, u32) = (480, 270);
+const LARGE_PICTURE: (u32, u32) = (768, 432);
 const SQUARE: i32 = 46;
 /// Around a card's content, so that the pointer on it shows as more than its picture.
 const PADDING: i32 = 9;
@@ -67,6 +77,23 @@ pub fn frame(width: i32, height: i32) -> (gtk::Overlay, gtk::Picture) {
     (frame, picture)
 }
 
+/// Let the wheel move `row` in `view`, by `one` card a step. GTK does it only with
+/// Shift held, which nobody would guess.
+fn scroll_sideways(row: &gtk::Box, view: &gtk::ScrolledWindow, one: f64) {
+    let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+    let (at, weak) = (view.hadjustment(), row.downgrade());
+    wheel.connect_scroll(move |wheel, _, by| {
+        let Some(row) = weak.upgrade().filter(|_| at.upper() > at.page_size()) else {
+            return glib::Propagation::Proceed;
+        };
+        let one = if wheel.unit() == gdk::ScrollUnit::Wheel { one } else { 1.0 };
+        let way = if row.direction() == gtk::TextDirection::Rtl { -one } else { one };
+        at.set_value(at.value() + way * by);
+        glib::Propagation::Stop
+    });
+    row.add_controller(wheel);
+}
+
 /// What a card is built from once. The rest of a game is only text on it.
 fn identity(game: &Played) -> (u64, u64, &str) {
     (game.universe, game.place, &game.creator)
@@ -101,6 +128,14 @@ mod imp {
         pub(super) last: OnceCell<Last>,
         /// By universe, so a finished session does not ask for them all again.
         pub(super) pictures: RefCell<HashMap<u64, gdk::Texture>>,
+        /// Which of the sizes those have, and the square ones the other layouts show.
+        pub(super) size: Cell<(u32, u32)>,
+        pub(super) squares: RefCell<HashMap<u64, gdk::Texture>>,
+        pub(super) others: OnceCell<Others>,
+        pub(super) layout: Cell<LauncherLayout>,
+        /// The game chosen in the sidebar, by universe. The last one played until then.
+        pub(super) chosen: Cell<Option<u64>>,
+        pub(super) on_choice: OnceCell<Box<dyn Fn()>>,
         /// What Roblox last said about the games, by universe.
         pub(super) now: RefCell<HashMap<u64, Details>>,
         /// When it was last asked, and about which.
@@ -169,19 +204,7 @@ impl Shelf {
         shelf.append(&title);
         shelf.append(&cards);
 
-        // GTK moves these only with Shift held, which nobody would guess.
-        let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
-        let (at, weak) = (cards.hadjustment(), shelf.downgrade());
-        wheel.connect_scroll(move |wheel, _, by| {
-            let Some(shelf) = weak.upgrade().filter(|_| at.upper() > at.page_size()) else {
-                return glib::Propagation::Proceed;
-            };
-            let one = if wheel.unit() == gdk::ScrollUnit::Wheel { f64::from(WIDE.0 + 2 * PADDING) } else { 1.0 };
-            let way = if shelf.direction() == gtk::TextDirection::Rtl { -one } else { one };
-            at.set_value(at.value() + way * by);
-            glib::Propagation::Stop
-        });
-        row.add_controller(wheel);
+        scroll_sideways(row, &cards, f64::from(WIDE.0 + 2 * PADDING));
 
         let (frame, art) = frame(SQUARE, SQUARE);
         frame.add_css_class("landing-last-art");
@@ -206,6 +229,7 @@ impl Shelf {
         list.update_property(&[gtk::accessible::Property::Label("Last game you played")]);
         list.append(&row);
         let _ = shelf.imp().last.set(Last { list, row, art });
+        let _ = shelf.imp().others.set(Others::new());
 
         let weak = shelf.downgrade();
         glib::timeout_add_local(LOOK, move || {
@@ -228,6 +252,92 @@ impl Shelf {
         &self.last().list
     }
 
+    /// The widgets of the chosen layout, for the page to place.
+    pub fn others(&self) -> &Others {
+        self.imp().others.get().expect("set before new() returns")
+    }
+
+    /// `then` is called when somebody chooses a game in the sidebar.
+    pub fn connect_choice(&self, then: impl Fn() + 'static) {
+        let _ = self.imp().on_choice.set(Box::new(then));
+    }
+
+    /// What [`Shelf::set_layout`] was last given.
+    pub fn layout(&self) -> LauncherLayout {
+        self.imp().layout.get()
+    }
+
+    /// Show the games for this layout from now on.
+    pub fn set_layout(&self, layout: LauncherLayout) {
+        if self.imp().layout.replace(layout) == layout {
+            return;
+        }
+        self.build_others();
+        // It may want them larger, or square.
+        self.fetch_pictures(self.universes());
+    }
+
+    fn build_others(&self) {
+        let imp = self.imp();
+        let games = imp.cards.borrow().len();
+        let (choose, join) = (self.downgrade(), self.downgrade());
+        // Its widgets are made anew, and the one with the focus goes with the old.
+        let focused = has_focus_inside(&self.others().view);
+        self.others().build(
+            imp.layout.get(),
+            games,
+            move |which| {
+                if let Some(shelf) = choose.upgrade() {
+                    shelf.choose(which);
+                }
+            },
+            move |which| {
+                if let Some(shelf) = join.upgrade() {
+                    shelf.join(which);
+                }
+            },
+        );
+        self.others().select(self.chosen());
+        self.show_now();
+        self.show_pictures();
+        if focused {
+            self.others().view.child_focus(gtk::DirectionType::TabForward);
+        }
+    }
+
+    /// Which game Play is for, in the layouts where it is for one.
+    fn chosen(&self) -> usize {
+        // Everywhere else it is the last one, whatever was chosen before.
+        let sidebar = self.imp().layout.get() == LauncherLayout::Sidebar;
+        let chosen = self.imp().chosen.get().filter(|_| sidebar);
+        self.imp().cards.borrow().iter().position(|card| Some(card.game.universe) == chosen).unwrap_or(0)
+    }
+
+    fn choose(&self, which: usize) {
+        // Also said when the list is made.
+        if which == self.chosen() {
+            return;
+        }
+        let universe = self.imp().cards.borrow().get(which).map(|card| card.game.universe);
+        self.imp().chosen.set(universe);
+        self.show_now();
+        self.show_pictures();
+        if let Some(then) = self.imp().on_choice.get() {
+            then();
+        }
+    }
+
+    /// Join the chosen game.
+    pub fn join_chosen(&self) {
+        self.join(self.chosen());
+    }
+
+    /// The chosen game's wide picture.
+    pub fn chosen_picture(&self) -> Option<gdk::Texture> {
+        let universe = self.imp().cards.borrow().get(self.chosen())?.game.universe;
+        self.picture(universe)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.imp().cards.borrow().is_empty()
     }
@@ -239,8 +349,15 @@ impl Shelf {
         first.is_some_and(|first| first.grab_focus())
     }
 
+    /// Where joining `game` goes: its first place, when Roblox has said. The
+    /// macOS client's history has the place that was joined, which may be one
+    /// Roblox only lets a teleport into.
+    pub fn place(&self, game: &Played) -> u64 {
+        self.imp().now.borrow().get(&game.universe).and_then(|details| details.root_place).unwrap_or(game.place)
+    }
+
     fn join(&self, i: usize) {
-        let place = self.imp().cards.borrow().get(i).map(|card| card.game.place.to_string());
+        let place = self.imp().cards.borrow().get(i).map(|card| self.place(&card.game).to_string());
         if let Some(place) = place {
             // `win.join` reads it like a pasted place ID.
             let _ = self.activate_action("win.join", Some(&place.to_variant()));
@@ -262,6 +379,10 @@ impl Shelf {
             }
             return self.show_now();
         }
+        // A game chosen on one profile is not chosen on another that played it too.
+        if *imp.profile_dir.borrow() != *profile_dir {
+            imp.chosen.set(None);
+        }
         let focused = has_focus_inside(self);
         for card in imp.cards.take() {
             imp.row.remove(&card.button);
@@ -280,8 +401,7 @@ impl Shelf {
             view.scroll_to(&first, None);
         }
         imp.profile_dir.replace(profile_dir.to_owned());
-        self.show_pictures();
-        self.show_now();
+        self.build_others();
         self.refresh();
     }
 
@@ -315,31 +435,62 @@ impl Shelf {
 
     /// The pictures that are not here yet, from the last start and then from Roblox.
     fn fetch_pictures(&self, universes: Vec<u64>) {
-        if universes.iter().all(|universe| self.imp().pictures.borrow().contains_key(universe)) {
+        // Also how the page starts, before it has a profile's folder to look in.
+        if universes.is_empty() {
             return;
         }
+        let layout = self.imp().layout.get();
+        let large = self.scale_factor() > 1 || layout == LauncherLayout::Sidebar;
+        let size = if large { LARGE_PICTURE } else { SMALL_PICTURE };
+        let another = self.imp().size.replace(size) != size;
+        let missing = |size| !universes.iter().all(|universe| self.sized(size).borrow().contains_key(universe));
+        if another || missing(size) {
+            self.fetch_sized(universes.clone(), size);
+        }
+        if layout != LauncherLayout::Shelf && missing(game_search::SQUARE) {
+            self.fetch_sized(universes, game_search::SQUARE);
+        }
+    }
+
+    /// Where the pictures of this size are.
+    fn sized(&self, size: (u32, u32)) -> &RefCell<HashMap<u64, gdk::Texture>> {
+        if size == game_search::SQUARE {
+            &self.imp().squares
+        } else {
+            &self.imp().pictures
+        }
+    }
+
+    fn fetch_sized(&self, universes: Vec<u64>, size: (u32, u32)) {
         let (weak, profile_dir) = (self.downgrade(), self.imp().profile_dir.borrow().clone());
-        let dir = play_history::icons_dir(&profile_dir);
-        // Less than twice as wide as it is shown, or it would look rough.
-        let size = if self.scale_factor() > 1 { (768, 432) } else { (480, 270) };
+        // In a folder of their own, because whatever is in it in another size is deleted.
+        let folder = move |profile_dir: &Path| {
+            let dir = play_history::icons_dir(profile_dir);
+            if size == game_search::SQUARE {
+                dir.join("square")
+            } else {
+                dir
+            }
+        };
+        let dir = folder(&profile_dir);
         glib::spawn_future_local(async move {
             let from = dir.clone();
             let kept = gio::spawn_blocking(move || game_search::kept_pictures(&universes, size, &from)).await;
             let Ok((kept, ask)) = kept else { return };
             let Some(shelf) = weak.upgrade() else { return };
-            shelf.imp().pictures.borrow_mut().extend(kept);
+            shelf.sized(size).borrow_mut().extend(kept);
             shelf.show_pictures();
             drop(shelf);
             let found = gio::spawn_blocking(move || game_search::pictures_for(&ask, size, &profile_dir)).await;
             let (Ok(found), Some(shelf)) = (found, weak.upgrade()) else { return };
             // Not for a game that was cleared from the history meanwhile.
             let shown = shelf.universes();
-            let same = play_history::icons_dir(&shelf.imp().profile_dir.borrow()) == dir;
+            let same = folder(&shelf.imp().profile_dir.borrow()) == dir;
             for (universe, (picture, file)) in found {
                 if same && shown.contains(&universe) {
                     game_search::keep_picture(universe, size, &file, &dir);
                 }
-                shelf.imp().pictures.borrow_mut().insert(universe, picture);
+                shelf.sized(size).borrow_mut().insert(universe, picture);
             }
             shelf.show_pictures();
         });
@@ -362,6 +513,7 @@ impl Shelf {
 
     /// Everything about the games that Roblox or the calendar can change.
     fn show_now(&self) {
+        let chosen = self.chosen();
         let (cards, now) = (self.imp().cards.borrow(), self.imp().now.borrow());
         for (i, card) in cards.iter().enumerate() {
             let details = now.get(&card.game.universe);
@@ -387,6 +539,19 @@ impl Shelf {
                 gtk::accessible::Property::Label(&format!("Join {title}, {} of {}", i + 1, cards.len())),
                 gtk::accessible::Property::Description(&known.join(", ")),
             ]);
+            self.others().tell(
+                i,
+                i == chosen,
+                &Told {
+                    name: title.clone(),
+                    creator: card.game.creator.clone(),
+                    playing: card.playing.label().into(),
+                    time: time_of(&card.game),
+                    ago: days.map(ago).unwrap_or_default(),
+                    ran: ran(&card.game),
+                    tooltip: tooltip.clone(),
+                },
+            );
             if i == 0 {
                 let row = &self.last().row;
                 row.set_title(&title);
@@ -397,13 +562,19 @@ impl Shelf {
     }
 
     fn show_pictures(&self) {
-        let pictures = self.imp().pictures.borrow();
+        let chosen = self.chosen();
+        let (pictures, squares) = (self.imp().pictures.borrow(), self.imp().squares.borrow());
         for (i, card) in self.imp().cards.borrow().iter().enumerate() {
             let picture = pictures.get(&card.game.universe);
             card.art.set_paintable(picture);
+            self.others().show_picture(i, i == chosen, squares.get(&card.game.universe), picture);
             if i == 0 {
                 self.last().art.set_paintable(picture);
             }
+        }
+        // The page paints one behind everything.
+        if let Some(page) = self.parent() {
+            page.queue_draw();
         }
     }
 
@@ -448,11 +619,16 @@ impl Shelf {
 
     /// The bar is open over them, so they must not be clicked, focused or read.
     pub fn put_away(&self, away: bool) {
-        for widget in [self.upcast_ref::<gtk::Widget>(), self.row().upcast_ref()] {
+        // The sidebar stays beside the bar, and choosing a game there closes it.
+        let list = Some(self.others().view.upcast_ref::<gtk::Widget>());
+        let list = list.filter(|_| !away || self.imp().layout.get() != LauncherLayout::Sidebar);
+        for widget in [self.upcast_ref(), self.row().upcast_ref()].into_iter().chain(list) {
             widget.set_can_target(!away);
             widget.set_can_focus(!away);
             widget.update_state(&[gtk::accessible::State::Hidden(away)]);
         }
+        // Its words fade out in every layout. It never takes a click or the focus.
+        self.others().about.update_state(&[gtk::accessible::State::Hidden(away)]);
     }
 }
 
@@ -501,8 +677,21 @@ fn dotted<'a>(parts: impl Iterator<Item = &'a str>) -> String {
 /// The line under a game. [`known`] is all of it, for the tooltip and a screen
 /// reader.
 fn in_short(game: &Played, days: Option<i32>) -> String {
-    let played = if game.seconds > 0 { play_history::time_played(game.seconds) } else { String::new() };
-    dotted([played, days.map(ago).unwrap_or_default()].iter().map(String::as_str))
+    dotted([time_of(game), days.map(ago).unwrap_or_default()].iter().map(String::as_str))
+}
+
+fn time_of(game: &Played) -> String {
+    if game.seconds > 0 {
+        play_history::time_played(game.seconds)
+    } else {
+        String::new()
+    }
+}
+
+/// How the last session ran, as far as that is known.
+fn ran(game: &Played) -> String {
+    let (ping, fps) = (game.ping_ms.map(|ms| format!("{ms} ms")), game.fps.map(|fps| format!("{fps} FPS")));
+    dotted([ping, fps].iter().flatten().map(String::as_str))
 }
 
 /// The time played in every session together, then where the last one was and how
@@ -560,6 +749,50 @@ mod tests {
 
     #[test]
     #[ignore = "requires a GTK display; run alone with isolated XDG directories"]
+    fn a_new_order_leaves_the_focus_on_the_games_in_the_other_layouts() {
+        use cordial_shell::network::{save, Mode, NetworkConfig};
+        adw::init().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        save(dir.path(), &NetworkConfig { mode: Mode::VpnRequired, check: vec!["false".into()] }).unwrap();
+        let games = |order: [u64; 3]| order.map(|universe| Played { universe, place: universe, ..Default::default() });
+        for layout in [LauncherLayout::Sidebar, LauncherLayout::Backdrop, LauncherLayout::PlayerCard] {
+            let shelf = Shelf::new();
+            shelf.set_layout(layout);
+            shelf.show(&games([1, 2, 3]), dir.path());
+            let view = &shelf.others().view;
+            let window = gtk::Window::builder().child(view).build();
+            window.present();
+            while !view.is_mapped() || view.width() == 0 {
+                glib::MainContext::default().iteration(true);
+            }
+            assert!(view.child_focus(gtk::DirectionType::TabForward) && has_focus_inside(view), "{layout:?}");
+            shelf.show(&games([2, 1, 3]), dir.path());
+            assert!(has_focus_inside(view), "{layout:?}");
+            window.destroy();
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run alone with isolated XDG directories"]
+    fn another_profile_starts_with_its_own_last_game_chosen() {
+        use cordial_shell::network::{save, Mode, NetworkConfig};
+        adw::init().unwrap();
+        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let refuses = NetworkConfig { mode: Mode::VpnRequired, check: vec!["false".into()] };
+        dirs.iter().for_each(|dir| save(dir.path(), &refuses).unwrap());
+        let games = [1, 2].map(|universe| Played { universe, place: universe, ..Default::default() });
+        let shelf = Shelf::new();
+        shelf.set_layout(LauncherLayout::Sidebar);
+        shelf.show(&games, dirs[0].path());
+        shelf.choose(1);
+        shelf.show(&games, dirs[0].path());
+        assert_eq!(shelf.chosen(), 1);
+        shelf.show(&games, dirs[1].path());
+        assert_eq!(shelf.chosen(), 0);
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run alone with isolated XDG directories"]
     fn tab_goes_from_the_last_game_to_the_oldest_in_either_direction() {
         use cordial_shell::network::{save, Mode, NetworkConfig};
         adw::init().unwrap();
@@ -584,6 +817,28 @@ mod tests {
             assert_eq!(order, expected, "{direction:?}");
             window.destroy();
         }
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run alone with isolated XDG directories"]
+    fn joining_a_game_goes_to_its_first_place_once_roblox_has_said_which() {
+        use cordial_shell::network::{save, Mode, NetworkConfig};
+        adw::init().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        save(dir.path(), &NetworkConfig { mode: Mode::VpnRequired, check: vec!["false".into()] }).unwrap();
+        let shelf = Shelf::new();
+        let joined = std::rc::Rc::new(RefCell::new(Vec::new()));
+        let join = gio::SimpleAction::new("join", Some(glib::VariantTy::STRING));
+        let into = joined.clone();
+        join.connect_activate(move |_, place| into.borrow_mut().push(place.unwrap().get::<String>().unwrap()));
+        let actions = gio::SimpleActionGroup::new();
+        actions.add_action(&join);
+        shelf.insert_action_group("win", Some(&actions));
+        shelf.show(&[Played { universe: 1, place: 111, ..Default::default() }], dir.path());
+        shelf.join_chosen();
+        shelf.imp().now.borrow_mut().insert(1, Details { root_place: Some(100), ..Default::default() });
+        shelf.join_chosen();
+        assert_eq!(*joined.borrow(), ["111", "100"]);
     }
 
     #[test]

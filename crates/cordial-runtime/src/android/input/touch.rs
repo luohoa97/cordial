@@ -566,14 +566,14 @@ fn dispatch_touch(handle: i64, dispatch: Option<TouchDispatch>, surface: (i32, i
         if trace_touch() {
             tracing::trace!(target: "input::touch", "nativePassInput(id={}, action={action}) ...", contact.id);
         }
+        let [x, y] = [contact.x, contact.y].map(crate::android::px_to_dp);
         // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-        let r =
-            unsafe { cordial_linker_sys::game_activity::pass_input(f, contact.id, contact.x, contact.y, action, w, h) };
+        let r = unsafe { cordial_linker_sys::game_activity::pass_input(f, contact.id, x, y, action, w, h) };
         if trace_touch() {
             tracing::trace!(target: "input::touch",
-                "nativePassInput(id={}, x={}, y={}, action={action}, w={w}, h={h}) \
+                "nativePassInput(id={}, x={x}, y={y}, action={action}, w={w}, h={h}) \
                  -> {r:?}",
-                contact.id, contact.x, contact.y
+                contact.id
             );
         }
     }

@@ -394,11 +394,13 @@ name = "cordial-rosemary"
 version = "0.37.3"
 dependencies = [
  "cordial-autostart",
+ "cordial-host-core",
  "cordial-log",
  "cordial-protocol",
  "cordial-runtime-core",
  "cordial-update",
  "serde_json",
+ "signal-hook",
  "tracing",
 ]
 

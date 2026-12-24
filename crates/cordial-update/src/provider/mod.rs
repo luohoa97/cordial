@@ -596,7 +596,9 @@ pub fn import_and_tidy(
 /// three-component name and the engine's four are compared as one build
 /// ([`crate::version::same_build`]), because fetching 230 MB to discover an
 /// entry already holds it would be the whole cost of an Update press that
-/// changes nothing. Returns the store's key for the build.
+/// changes nothing. It is read through first, though, and a damaged one is
+/// downloaded again: pressing Download is what somebody does about a build that
+/// does not start. Returns the store's key for the build.
 pub fn update_store(
     store: &crate::install::Store,
     cancel: &Cancel,
@@ -607,11 +609,15 @@ pub fn update_store(
         store,
         &crate::apk_signature::pinned(),
         &crate::install::engine_dir(),
+        &|dir| crate::store::damage(dir, &crate::apk_signature::pinned()),
         cancel,
         progress,
     )
 }
 
+/// `damage` is a parameter because no test here can sign an archive that would
+/// pass the real one.
+///
 /// `slot` is a parameter so a test can hand it a scratch one: the filing
 /// re-points it, and a test that was given the real `engine_dir()` re-pointed
 /// the developer's own `$XDG_CACHE_HOME/cordial/lib/<abi>` into a temp dir that
@@ -621,13 +627,22 @@ pub(crate) fn update_store_from(
     store: &crate::install::Store,
     trusted: &[String],
     slot: &Path,
+    damage: &dyn Fn(&Path) -> Option<String>,
     cancel: &Cancel,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<String, Unreachable> {
     cancel.check()?;
     let newest = source.newest(progress)?;
     let kept = crate::store::list_in(&store.root);
-    let version = match kept.iter().find(|e| e.launchable() && crate::version::same_build(&newest.name, &e.version)) {
+    let have = kept.iter().find(|e| e.launchable() && crate::version::same_build(&newest.name, &e.version));
+    let sound = have.filter(|e| {
+        progress(Progress::Verifying { file: format!("Roblox {}", e.version) });
+        let Some(why) = damage(&e.dir) else { return true };
+        tracing::warn!(target: "update", "the kept Roblox {} is damaged, downloading it again: {why}", e.version);
+        crate::store::forget_signer(&e.dir);
+        false
+    });
+    let version = match sound {
         Some(have) => have.version.clone(),
         None => obtain_into_store_from(source, &newest, &store.root, trusted, cancel, progress)?,
     };
@@ -838,9 +853,64 @@ mod tests {
         let store = crate::install::Store { root: root.clone(), protect: Vec::new };
         // The mirror says three components, the store keeps four: one build.
         let slot = dir.join("lib/x86_64");
-        let version = update_store_from(&Never("2.738.1397"), &store, &[], &slot, &Cancel::new(), &mut |_| {}).unwrap();
+        let version =
+            update_store_from(&Never("2.738.1397"), &store, &[], &slot, &|_| None, &Cancel::new(), &mut |_| {})
+                .unwrap();
         assert_eq!(version, "2.738.0.1397");
         assert!(std::fs::symlink_metadata(&slot).is_ok(), "the scratch slot was the one pointed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A mirror that answers a version and says when it is asked for the files.
+    struct Asked(&'static str);
+    impl Provider for Asked {
+        fn name(&self) -> &'static str {
+            "asked"
+        }
+        fn needs_network(&self) -> bool {
+            false
+        }
+        fn newest(&self, _: &mut dyn FnMut(Progress)) -> Result<Available, Unreachable> {
+            Ok(Available { name: self.0.to_string(), code: 1 })
+        }
+        fn fetch(
+            &self,
+            _: &Available,
+            _: &Cancel,
+            _: &Path,
+            _: &mut dyn FnMut(Progress),
+        ) -> Result<Archives, Unreachable> {
+            Err(Unreachable::NoSource { why: "asked to fetch".into() })
+        }
+    }
+
+    /// The control is the test above. The entry's archive also stops being
+    /// vouched for, which is what lets the filing replace it.
+    #[test]
+    fn a_damaged_build_the_store_keeps_is_downloaded_again() {
+        let dir = std::env::temp_dir().join(format!("cordial-update-damaged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = dir.join("builds");
+        let entry = kept_entry(&root, "2.738.0.1397");
+        crate::store::ensure_content_hash(&entry).unwrap();
+        std::fs::write(entry.join("libroblox.so"), "2.738.0.1398").unwrap();
+        assert!(crate::store::list_in(&root)[0].launchable(), "no record shows the damage");
+        let store = crate::install::Store { root: root.clone(), protect: Vec::new };
+        let damage = |dir: &Path| crate::store::damage(dir, &[]);
+        assert!(damage(&entry).unwrap().contains("libroblox.so"));
+
+        let e = update_store_from(
+            &Asked("2.738.1397"),
+            &store,
+            &[],
+            &dir.join("lib/x86_64"),
+            &damage,
+            &Cancel::new(),
+            &mut |_| {},
+        )
+        .unwrap_err();
+        assert!(e.to_string().contains("asked to fetch"), "{e}");
+        assert!(crate::store::signer_of(&entry).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1056,6 +1126,44 @@ mod tests {
         assert!(matches!(e, Unreachable::Refused { .. }), "refused over its signature: {e}");
         assert!(crate::store::list_in(&root).is_empty());
         assert!(!root.join(".fetching").exists(), "staging is not left behind");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Cancel pressed part way through a fetch: nothing that counts as a build,
+    /// and no staging directory with half of one.
+    #[test]
+    fn a_cancel_during_a_fetch_leaves_the_store_empty() {
+        struct Halfway;
+        impl Provider for Halfway {
+            fn name(&self) -> &'static str {
+                "halfway"
+            }
+            fn needs_network(&self) -> bool {
+                false
+            }
+            fn newest(&self, _: &mut dyn FnMut(Progress)) -> Result<Available, Unreachable> {
+                Ok(Available { name: "9999.9.9".into(), code: 1 })
+            }
+            fn fetch(
+                &self,
+                _: &Available,
+                cancel: &Cancel,
+                into: &Path,
+                _: &mut dyn FnMut(Progress),
+            ) -> Result<Archives, Unreachable> {
+                std::fs::write(into.join("base.apk"), b"half").unwrap();
+                cancel.stop();
+                cancel.check()?;
+                unreachable!("the cancel was not seen")
+            }
+        }
+        let root = std::env::temp_dir().join(format!("cordial-cancelled-store-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let version = Available { name: "9999.9.9".into(), code: 1 };
+        let e = obtain_into_store_from(&Halfway, &version, &root, &[], &Cancel::new(), &mut |_| {}).unwrap_err();
+        assert_eq!(e, Unreachable::Cancelled);
+        assert!(crate::store::list_in(&root).is_empty());
+        assert!(!root.join(".fetching").exists(), "half a build is left behind");
         let _ = std::fs::remove_dir_all(&root);
     }
 

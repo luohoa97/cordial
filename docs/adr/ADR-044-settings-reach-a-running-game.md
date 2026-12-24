@@ -83,7 +83,7 @@ did not answer and the check that no `shell.json` key was left undecided.
 | `title_bar` | live | revealed, hidden or restyled on the game window in place |
 | `roblox`, `profile`, `fullscreen_accel`, `game_runtime`, `rosemary_build`, `vr_openxr_runtime` | next launch | built or chosen at launch |
 | `unpacked_plugins` | next launch | the reconciler never sees unpacked plugins, by design (ADR-038) |
-| `appearance`, `logo_3d`, `automatic_updates`, `download_on`, `marketplace_*`, `multi_instance_warning_seen` | shell | read by the shell itself |
+| `appearance`, `launcher_layout`, `logo_3d`, `automatic_updates`, `download_on`, `marketplace_*`, `multi_instance_warning_seen` | shell | read by the shell itself |
 
 ## Audio output
 

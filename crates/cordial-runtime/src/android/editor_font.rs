@@ -184,7 +184,7 @@ fn log_resolved(id: i32, face: &Face) {
     let seen = SEEN.get_or_init(|| Mutex::new(HashSet::new()));
     let mut seen = seen.lock().unwrap_or_else(|e| e.into_inner());
     if seen.insert(id) {
-        tracing::debug!(target: "fonts", "editor font: {}", describe_resolved(id, face));
+        tracing::info!(target: "fonts", "editor font: {}", describe_resolved(id, face));
     }
 }
 
@@ -1041,6 +1041,36 @@ mod tests {
         let t = shipped_shape();
         assert_eq!(describe_resolved(6, &t[&6]), "id 6 is drawn in Source Sans Pro weight 400 italic");
         assert_eq!(describe_resolved(46, &t[&46]), "id 46 is drawn in Builder Sans weight 400");
+    }
+
+    /// The line has to be in the log Report a Problem saves (#94), and the
+    /// default filter drops Cordial's own `debug` lines.
+    #[test]
+    fn the_resolved_line_is_logged_at_info() {
+        use std::sync::{Arc, Mutex};
+        use tracing::span;
+
+        struct Levels(Arc<Mutex<Vec<tracing::Level>>>);
+        impl tracing::Subscriber for Levels {
+            fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+                true
+            }
+            fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
+                span::Id::from_u64(1)
+            }
+            fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
+            fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
+            fn event(&self, event: &tracing::Event<'_>) {
+                self.0.lock().unwrap().push(*event.metadata().level());
+            }
+            fn enter(&self, _: &span::Id) {}
+            fn exit(&self, _: &span::Id) {}
+        }
+
+        let said = Arc::new(Mutex::new(Vec::new()));
+        // An id of its own: each is logged once per process.
+        tracing::subscriber::with_default(Levels(said.clone()), || log_resolved(i32::MIN, &Face::default_face()));
+        assert_eq!(*said.lock().unwrap(), [tracing::Level::INFO]);
     }
 
     /// The Login-screen capture the default rests on, kept as a regression: if
