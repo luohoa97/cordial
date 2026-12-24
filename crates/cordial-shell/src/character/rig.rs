@@ -317,8 +317,9 @@ pub struct Rig {
     /// From the file's coordinates to those of `boxes`.
     rest: Mat,
     capsules: Vec<Capsule>,
-    /// How far anything reaches up, and to either side.
-    reach: [f64; 2],
+    /// How far anything reaches up from the ground and to either side, accessories
+    /// included.
+    pub reach: [f64; 2],
 }
 
 impl Rig {
@@ -434,11 +435,6 @@ impl Rig {
             at(&m[hand], [(low[0] + high[0]) / 2.0, low[1] + up, (low[2] + high[2]) / 2.0])
         });
         (self.follows.iter().map(|&role| mul(&m[role], &self.rest)).collect(), hands)
-    }
-
-    /// How far it reaches up from the ground and to either side, accessories included.
-    pub fn reach_of(&self) -> [f64; 2] {
-        self.reach
     }
 
     /// The same standing on y = 0, waving soon after 0 and once in every round.

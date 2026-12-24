@@ -274,8 +274,8 @@ impl Renderer {
             parts: Vec::new(),
             reins: Vec::new(),
         };
-        let on_logo = matches!(self.scene, Scene::Logo(_));
-        if let Some(rig) = self.rig.as_ref().filter(|_| !on_logo || now.body) {
+        if let Some(rig) = self.rig.as_ref().filter(|_| !matches!(self.scene, Scene::Logo(_)) || now.body) {
+            frame.shadow_strength = now.shadow_strength;
             let (seat, scale, parts) = match self.scene {
                 Scene::Logo(_) => (look::seat(now.drop), look::SIZE, rig.pose(t.max(0.0), &now.air)),
                 Scene::Sleigh => {
@@ -284,14 +284,12 @@ impl Renderer {
                     (riding::seat(), look::SIZE, parts)
                 }
                 Scene::Standing => {
-                    let k = standing::size(rig.reach_of());
+                    // There is no way down for one that stands there from the start.
+                    (frame.shadow_strength, frame.shadow_blur) = (1.0, 0.0);
+                    let k = standing::size(rig.reach);
                     (math::scaled(k), k, rig.stand(t.max(0.0)))
                 }
             };
-            // There is no way down for one that stands there from the start.
-            let stands = matches!(self.scene, Scene::Standing);
-            frame.shadow_strength = if stands { 1.0 } else { now.shadow_strength };
-            frame.shadow_blur = if stands { 0.0 } else { frame.shadow_blur };
             frame.parts = parts.iter().map(|m| math::mul(&seat, m)).collect();
             for c in rig.capsules() {
                 let [[x, y, z], [a, b, d]] = c.ends.map(|p| math::at(&frame.parts[c.part], p));
