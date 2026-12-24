@@ -451,7 +451,7 @@ public:
         return 0;
     }
 
-    /// **One of exactly two places in Cordial that open the microphone.**
+    /// **This opens the microphone.** See the rule at the top of this file.
     static void startRecording(ENV*, Object* self) {
         auto* r = as(self);
         if (!r || r->sampleRate <= 0) return;

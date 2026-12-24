@@ -160,9 +160,8 @@ public:
     /// **`Insets`, not `Object`, or it never binds**: the dex declares
     /// `()Landroidx/core/graphics/Insets;`, and libjnivm silently never calls a
     /// hook whose descriptor differs (#11; `tools/hook_descriptors.py` reports
-    /// these). `getWindowInsets` above stays
-    /// `Object` because the dex does not declare it on `GameActivity`, so there
-    /// is no descriptor to match.
+    /// these). `getWindowInsets` above stays `Object` because the dex does not
+    /// declare it on `GameActivity`, so there is no descriptor to match.
     std::shared_ptr<Insets> getWaterfallInsets(ENV* env) {
         return cordial_make_zero_insets(env);
     }
