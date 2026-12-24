@@ -400,17 +400,6 @@ pub fn ime_state_generation() -> u32 {
     unsafe { cordial_ime_state_generation() }
 }
 
-/// Whether the engine last asked for a soft keyboard via
-/// `InputConnection.setSoftKeyboardActive`. Not currently wired to
-/// anything — `updateKeyboardSize` remains the outbound acknowledgement
-/// path (see `android::input`'s `keyboard_report_enabled` doc) — kept
-/// available for whichever future change replaces it, so that decision
-/// does not also have to rediscover how to read this flag.
-pub fn ime_soft_keyboard_active() -> bool {
-    // SAFETY: a plain atomic load on the C++ side.
-    unsafe { cordial_ime_soft_keyboard_active() != 0 }
-}
-
 /// The text `InputConnection.setState` last reported, i.e. what the engine
 /// itself currently believes the focused field contains — the "real"
 /// contents `android::input`'s reseed should prefer over `showKeyboard`'s

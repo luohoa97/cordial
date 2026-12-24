@@ -60,7 +60,6 @@ using jnivm::Object;
 using jnivm::String;
 
 jnivm::ENV* process_env();
-std::shared_ptr<String> jstr_shared(const char* v);
 
 /// Who is signed in — defined in `android_classes.cpp`, beside the
 /// `NativeUserJavaInterface` mirror it also answers.
@@ -134,7 +133,6 @@ void set_display_physical_mm(int width_mm, int height_mm) {
 }
 
 class AndroidActivity;
-std::shared_ptr<Object> make_display_metrics(ENV* env);
 /// Defined below with `Insets`; declared here so game_activity.cpp can
 /// return one without duplicating the class.
 std::shared_ptr<Insets> cordial_make_zero_insets(ENV* env);
@@ -1182,8 +1180,6 @@ public:
     }
 };
 
-std::shared_ptr<Object> make_resources(ENV* env) { return Resources::Create(env); }
-
 /// `android.app.Activity`
 ///
 /// Both parameter objects carry one, typed `Landroid/app/Activity;`, and it is
@@ -1720,13 +1716,6 @@ public:
 #undef G
     }
 };
-
-
-
-
-std::shared_ptr<Object> make_display_metrics(ENV* env) {
-    return DisplayMetrics::Create(env, g_width, g_height);
-}
 
 /// Hook `getResources` onto the Activity classes registered elsewhere.
 ///
@@ -2615,32 +2604,6 @@ int cordial_call_static_activity(void* fn, const char* class_name, char* err, si
         auto activity = cordial::AndroidActivity::Create(env);
         reinterpret_cast<Call>(fn)(env->GetJNIEnv(), (jobject)cordial::to_jni(env, cls),
                                    (jobject)cordial::to_jni(env, activity));
-        return 0;
-    } catch (const std::exception& e) {
-        snprintf(err, err_len, "%s", e.what());
-        return -1;
-    } catch (...) {
-        snprintf(err, err_len, "non-standard C++ exception");
-        return -1;
-    }
-}
-
-/// A no-argument native on an arbitrary class.
-///
-/// `nativeAppBridgeAppStart` lives on `NativeAppBridgeInterface`, not
-/// `NativeGLInterface` — which is why searching the GL interface for it kept
-/// coming up empty. The Waydroid capture shows the real client calling it first,
-/// before `nativeAppBridgeV2Init`.
-int cordial_appbridge_call_bare_cls(void* fn, const char* class_name, char* err, size_t err_len) {
-    using Call = void (*)(JNIEnv*, jobject);
-    auto* env = cordial::process_env();
-    if (!fn || !env || !class_name) {
-        snprintf(err, err_len, "no JavaVM, or the native is not exported");
-        return -1;
-    }
-    try {
-        auto cls = env->GetClass(class_name);
-        reinterpret_cast<Call>(fn)(env->GetJNIEnv(), (jobject)cordial::to_jni(env, cls));
         return 0;
     } catch (const std::exception& e) {
         snprintf(err, err_len, "%s", e.what());

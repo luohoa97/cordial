@@ -42,13 +42,10 @@ struct CordialTouchContact {
 };
 
 namespace cordial {
-std::shared_ptr<jnivm::Object> make_display_metrics(jnivm::ENV* env);
 /// Defined beside `Insets` in init_params.cpp. Declared rather than
-/// duplicated for the same reason make_display_metrics is: one class, one
-/// definition, and the insets the engine gets here are the same object the
-/// rest of the framework layer hands out.
+/// duplicated: one class, one definition, and the insets the engine gets here
+/// are the same object the rest of the framework layer hands out.
 std::shared_ptr<Insets> cordial_make_zero_insets(jnivm::ENV* env);
-std::shared_ptr<jnivm::Object> make_resources(jnivm::ENV* env);
 void set_display_size(int width, int height);
 
 /// What `GameActivity.bootstrapTheApp()` runs, installed by the host side.
@@ -522,7 +519,6 @@ int g_ime_composing_end = -1;
 /// `g_textbox_generation`: lets a reader tell "the engine pushed new state"
 /// from "nothing changed" without comparing the state itself.
 std::atomic<unsigned> g_ime_state_generation{0};
-std::atomic<int> g_ime_soft_keyboard_active{0};
 } // namespace
 
 extern "C" void cordial_ime_set_state(const char* text, int sel_start, int sel_end,
@@ -543,7 +539,6 @@ extern "C" void cordial_ime_set_state(const char* text, int sel_start, int sel_e
 
 extern "C" void cordial_ime_set_soft_keyboard_active(int active, int flags) {
     cordial_logf(CORDIAL_LOG_TRACE, "input::text", "InputConnection.setSoftKeyboardActive(%d, flags=%d)", active, flags);
-    g_ime_soft_keyboard_active.store(active, std::memory_order_release);
 }
 
 extern "C" void cordial_ime_restart_input() {
@@ -558,9 +553,6 @@ extern "C" void cordial_ime_restart_input() {
 /// Read-side, for `crates/cordial-linker-sys` to expose to `android::input`.
 extern "C" unsigned cordial_ime_state_generation() {
     return g_ime_state_generation.load(std::memory_order_acquire);
-}
-extern "C" int cordial_ime_soft_keyboard_active() {
-    return g_ime_soft_keyboard_active.load(std::memory_order_acquire);
 }
 extern "C" int cordial_ime_state_text(char* buf, int n) {
     if (!buf || n <= 0) return 0;

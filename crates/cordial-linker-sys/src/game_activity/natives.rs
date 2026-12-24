@@ -328,25 +328,6 @@ pub unsafe fn call_static_activity(native: *mut c_void, class_name: &str) -> Res
     }
 }
 
-/// A no-argument native on a named class. `nativeAppBridgeAppStart` is on
-/// `NativeAppBridgeInterface`, not `NativeGLInterface`.
-///
-/// # Safety
-///
-/// As for [`call_static_activity`].
-pub unsafe fn call_bare_on(native: *mut c_void, class_name: &str) -> Result<(), String> {
-    let cls = CString::new(class_name).map_err(|e| e.to_string())?;
-    let mut err = vec![0u8; 512];
-    // SAFETY: `native` is the exported JNI native; buffers outlive the call.
-    let rc =
-        unsafe { cordial_appbridge_call_bare_cls(native, cls.as_ptr(), err.as_mut_ptr() as *mut c_char, err.len()) };
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(take_err(err))
-    }
-}
-
 /// A native taking nothing but the JNI pair — `nativeRetryInit`.
 ///
 /// # Safety

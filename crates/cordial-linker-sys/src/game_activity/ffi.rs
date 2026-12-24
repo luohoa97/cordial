@@ -58,12 +58,6 @@ extern "C" {
     ) -> c_int;
     pub(super) fn cordial_appbridge_call_bare(f: *mut c_void, err: *mut c_char, n: usize) -> c_int;
     pub(super) fn cordial_read_local_flags(f: *mut c_void, err: *mut c_char, n: usize) -> c_int;
-    pub(super) fn cordial_appbridge_call_bare_cls(
-        f: *mut c_void,
-        class_name: *const c_char,
-        err: *mut c_char,
-        n: usize,
-    ) -> c_int;
     pub(super) fn cordial_call_static_activity(
         f: *mut c_void,
         class_name: *const c_char,
@@ -508,7 +502,6 @@ extern "C" {
     pub(super) fn cordial_game_activity_surface_redraw_needed(handle: i64, err: *mut c_char, err_len: usize) -> c_int;
     pub(super) fn cordial_game_activity_set_input_connection(handle: i64, err: *mut c_char, err_len: usize) -> c_int;
     pub(super) fn cordial_ime_state_generation() -> u32;
-    pub(super) fn cordial_ime_soft_keyboard_active() -> c_int;
     pub(super) fn cordial_ime_state_text(buf: *mut c_char, n: c_int) -> c_int;
     pub(super) fn cordial_ime_state_selection(start: *mut c_int, end: *mut c_int);
 }

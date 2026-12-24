@@ -1988,8 +1988,8 @@ extern "C" void cordial_register_android_classes(void* env_ptr) {
 // forward-declared usefully.
 
 namespace cordial {
-/// Defined in `game_activity.cpp`; declared rather than duplicated for the
-/// same reason `make_display_metrics` is declared there.
+/// Defined in `game_activity.cpp`; declared rather than duplicated, so there is
+/// one definition.
 jnivm::ENV* process_env();
 } // namespace cordial
 
