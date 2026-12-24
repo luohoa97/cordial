@@ -40,9 +40,8 @@ struct fmt_args {
 
 const char *guest_fmt(void) { return FMT; }
 
-/* The `%*d` width is the random `c` cut to three digits. Whole, it had the host's
- * snprintf pad by up to two thousand million characters a call: a minute of
- * libc counting spaces, through the same varargs path either way. */
+/* The `%*d` width is the random `c` cut to three digits: whole, it had snprintf
+ * pad by up to two billion characters a call. */
 int guest_snprintf(int (*f)(char *, size_t, const char *, ...), char *buf, size_t n,
                    const struct fmt_args *x) {
     return f(buf, n, FMT, x->a, x->b, x->c, x->d, x->s, x->e, x->g, x->h, x->i, x->j, x->k,

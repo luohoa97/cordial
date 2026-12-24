@@ -25,10 +25,9 @@ fn m0_add_returns_through_the_ret_stub() {
     assert_eq!(r.pc, rt.ret_stub() + 4, "halted somewhere other than just past svc #RET");
 }
 
-/// The control as design §8 wrote it expected `ExceptionRaised(Unallocated
-/// Encoding)`. It is not what this dynarmic does: `udf #0` has no decoder
-/// entry, and an instruction with no entry goes to `InterpreterFallback`.
-/// Either way it stops, at the right PC, having executed nothing.
+/// Design §8 expected `ExceptionRaised(UnallocatedEncoding)`, but `udf #0` has
+/// no decoder entry in this dynarmic, so it is an `InterpreterFallback`. Either
+/// way it stops, at the right PC, having executed nothing.
 #[test]
 fn m0_control_zero_word_stops() {
     let rt = Runtime::new(Options::default());
@@ -50,9 +49,8 @@ fn m0_control_fp16_is_unallocated_encoding() {
     assert_eq!(r.unwrap_err(), Fault::Exception { pc: code.addr(), kind: Exception::UnallocatedEncoding });
 }
 
-/// Design §1.3/§8 (M3's control) expect an LSE atomic to raise
-/// `UnallocatedEncoding`. Its decoder lines are commented out, so it is an
-/// `InterpreterFallback` too. Still a stop, still at the helper.
+/// An LSE atomic, which design §1.3 also expects as `UnallocatedEncoding`, is an
+/// `InterpreterFallback` too: its decoder lines are commented out.
 #[test]
 fn m0_lse_atomic_stops_at_the_instruction() {
     let rt = Runtime::new(Options::default());
