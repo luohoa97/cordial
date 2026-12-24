@@ -570,7 +570,8 @@ type Size = (u32, u32);
 pub const SQUARE: Size = (150, 150);
 
 /// The pictures of games played before, by universe, with [`details_for`]'s rule: in
-/// [`SQUARE`] their icons, and in any other size the wide ones. The first one on each game's page, or Roblox's own where it has none.
+/// [`SQUARE`] their icons, and in any other size the wide ones, the first one on each
+/// game's page, or Roblox's own where it has none.
 ///
 /// JPEG: ten of them in the smaller size were 0.4 MB on 2026-12-23, and 1.9 MB as PNG.
 pub fn pictures_for(universes: &[u64], size: Size, profile_dir: &Path) -> HashMap<u64, Icon> {

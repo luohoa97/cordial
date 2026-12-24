@@ -884,18 +884,14 @@ impl Page {
         // In this order, so Play is drawn over the field it slides into.
         character.set_parent(&page);
         rider.set_parent(&page);
-        let weak = page.downgrade();
-        rider.connect_visible_notify(move |rider| {
-            if let Some(page) = weak.upgrade().filter(|_| rider.has_failed()) {
-                page.show_picture();
-            }
-        });
-        let weak = page.downgrade();
-        figure.connect_visible_notify(move |figure| {
-            if let Some(page) = weak.upgrade().filter(|_| figure.has_failed()) {
-                page.show_picture();
-            }
-        });
+        for view in [&rider, &figure] {
+            let weak = page.downgrade();
+            view.connect_visible_notify(move |view| {
+                if let Some(page) = weak.upgrade().filter(|_| view.has_failed()) {
+                    page.show_picture();
+                }
+            });
+        }
         panel.set_parent(&page);
         played.others().cover.set_parent(&page);
         stand_in.set_parent(&page);

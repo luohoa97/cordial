@@ -2,8 +2,7 @@
 //! for a small window one row with the last of them.
 //!
 //! Both are made here, because both show the same games, and `others.rs` has what the
-//! layouts chosen in Settings show of them. `landing::layout` says which there is room
-//! for.
+//! layouts chosen in Settings show of them. `landing` says which there is room for.
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
@@ -424,11 +423,11 @@ impl Shelf {
         let large = self.scale_factor() > 1 || layout == LauncherLayout::Sidebar;
         let size = if large { LARGE_PICTURE } else { SMALL_PICTURE };
         let another = self.imp().size.replace(size) != size;
-        if another || !universes.iter().all(|universe| self.imp().pictures.borrow().contains_key(universe)) {
+        let missing = |size| !universes.iter().all(|universe| self.sized(size).borrow().contains_key(universe));
+        if another || missing(size) {
             self.fetch_sized(universes.clone(), size);
         }
-        let squares = !universes.iter().all(|universe| self.imp().squares.borrow().contains_key(universe));
-        if squares && layout != LauncherLayout::Shelf {
+        if layout != LauncherLayout::Shelf && missing(game_search::SQUARE) {
             self.fetch_sized(universes, game_search::SQUARE);
         }
     }
