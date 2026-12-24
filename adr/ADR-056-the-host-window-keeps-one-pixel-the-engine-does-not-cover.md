@@ -72,6 +72,36 @@ seconds (294 moves) the engine presented 176 to 179 frames in fullscreen with
 the pixel off, against 173 to 178 windowed. Whatever freezes #99's game is not
 this.
 
+**KWin does not need it (added 2026-12-24).** KWin 6.8.4, virtual 1280x800 output,
+Roblox 2.749.0.1427, signed out, three launches per arm with two fullscreen and
+windowed cycles in each; KWin's own window list confirmed fullscreen every time.
+
+| Compositor, pixel off | Extent | Editor visible | After leaving fullscreen |
+|---|---|---|---|
+| KWin, its own title bar | 1280x800 | 6 of 6 | bar back, engine resized, 6 of 6 |
+| KWin, Cordial's header bar | 1280x800 | 6 of 6 | bar back, engine resized, 6 of 6 |
+| KWin, Hidden, maximised | 1280x800 | 6 of 6 | editor visible, 6 of 6 |
+| sway, same script | 1280x800 | 0 of 6 | bar missing, 6 of 6 |
+
+With the pixel on, KWin gave the same counts at 1280x799. Its source agrees: it
+sends frame callbacks without asking whether something covers the surface. The
+pixel stays there anyway, because a virtual output cannot show what happens once
+KWin scans the game out directly.
+
+## What it costs
+
+Read from source, not measured (issue #446): on GNOME (Mutter 50.7) a window that
+is not wholly covered gets neither direct scanout nor variable refresh rate, on
+sway (wlroots 0.20.3) no direct scanout, and on Hyprland 0.57.2 no direct scanout
+or tearing.
+
+If a real GNOME session confirms it, the pixel could be uncovered only while a
+text box is open or fullscreen is ending. `clamp_canvas_to_frame` already sets the
+engine surface's `wp_viewport` destination on every tick, and the subsurface is
+desynchronised, so a shorter one would take effect without a GTK frame. Not
+tried. `INFERRED`: the extra commit could land inside the driver's present, which
+under explicit sync can end the connection.
+
 ## Decision
 
 1. While no header bar is revealed, `HostWindow` shows a one-pixel black
@@ -109,7 +139,7 @@ near white under a light theme.
 
 - The game loses one row of pixels in fullscreen and with the bar hidden. At the
   common sizes that is a black line at the bottom edge.
-- `INFERRED`: that Hyprland and KWin behave like sway and Mutter here. #53's
+- `INFERRED`: that Hyprland behaves like sway and Mutter here. #53's
   Hyprland report did not say whether the window was fullscreen or had its
   title bar hidden. KWin's grey screen in the same issue was a different cause
   (GTK's GL renderer in a process whose engine is on GLES), which ADR-047

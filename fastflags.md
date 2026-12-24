@@ -211,9 +211,11 @@ On Wayland there is nothing to set: Cordial renders at your display's scale, fra
 
 <Note>
 
-A HiDPI display means more pixels to draw: four times as many at 200%, about 1.6 times at 125%. If games run slower than you would like, start Cordial with `CORDIAL_RENDER_SCALE=1` for the lower, blurrier resolution, or a value in between.
+A HiDPI display means more pixels to draw: four times as many at 200% (about three times for the 3D world), about 1.6 times at 125%. If games run slower than you would like, lower **Settings → General → Graphics → Render scale** ([Render scale](/settings#render-scale)).
 
 </Note>
+
+`CORDIAL_RENDER_SCALE` does the same for Cordial started from a terminal. `75%` is a share of your screen's scale, like the setting. A bare number is pixels per logical pixel whatever the screen, so `1` on a 200% screen is half its resolution. The setting beats it, except at 100%.
 
 Roblox reads the interface size once, at launch. If you drag the window to a display with a different scale, the interface changes size until you restart Cordial.
 
@@ -227,4 +229,6 @@ cordial-run --lib-dir /path/to/lib/x86_64 --apk /path/to/base.apk \
 
 `CORDIAL_DPI_SCALE` works on Wayland too. On its own it makes the interface larger, not sharper.
 
-Roblox's graphics-quality flags (`DebugFRMQualityLevelOverride` and the MSAA overrides) change nothing here, because they govern 3D scenes and the signed-out landing page is a 2D interface.
+## If edges look jagged
+
+Roblox smooths edges with 4x MSAA at graphics quality 10 already, and not at 8. `FIntDebugForceMSAASamples` set to `4` in the FastFlags editor turns it on at 8 too. It needs more of the graphics card; how much, and how much better it looks, is not measured.
