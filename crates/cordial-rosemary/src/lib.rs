@@ -344,10 +344,14 @@ pub fn stragglers(prefix: &Path) -> Vec<u32> {
 }
 
 /// Whether `pid` has a program called `rosemary` mapped. Not `/proc/<pid>/exe`,
-/// which is the dynamic loader when the AppImage uses its own glibc.
+/// which is the dynamic loader when the AppImage uses its own glibc. The second
+/// name is what the Nix package's wrapper runs.
 fn runs_rosemary(pid: u32) -> bool {
     std::fs::read(format!("/proc/{pid}/maps")).is_ok_and(|maps| {
-        String::from_utf8_lossy(&maps).lines().any(|line| line.trim_end_matches(" (deleted)").ends_with("/rosemary"))
+        String::from_utf8_lossy(&maps).lines().any(|line| {
+            let line = line.trim_end_matches(" (deleted)");
+            line.ends_with("/rosemary") || line.ends_with("/.rosemary-wrapped")
+        })
     })
 }
 

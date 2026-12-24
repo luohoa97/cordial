@@ -15,6 +15,13 @@ fn stand_in_server() {
 
 #[test]
 fn a_signal_sweeps_the_prefix_and_saves_the_game() {
+    // The second is the program's name in the Nix package.
+    for server_name in ["rosemary", ".rosemary-wrapped"] {
+        a_signal_ends(server_name);
+    }
+}
+
+fn a_signal_ends(server_name: &str) {
     let dir = std::env::temp_dir().join(format!("cordial-rose-stop-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -23,10 +30,20 @@ fn a_signal_sweeps_the_prefix_and_saves_the_game() {
     // it. The `sleep` stands for the browser, holding the same pipes open.
     let server = dir.join("server");
     std::fs::create_dir(&server).unwrap();
-    std::fs::copy(std::env::current_exe().unwrap(), server.join("rosemary")).unwrap();
+    std::fs::copy(std::env::current_exe().unwrap(), server.join(server_name)).unwrap();
     std::fs::write(
         &fake,
-        "#!/bin/sh\nd=$(dirname \"$0\")\n\"$d/server/rosemary\" --ignored --exact stand_in_server >/dev/null &\necho $! > \"$d/server.pid\"\nsleep 60 &\necho $! > \"$d/browser.pid\"\necho '[FLog::GameJoinLoadTime] Report game_join_loadtime: placeid:1818, userid:1, universeid:13058, '\nexec sleep 60\n",
+        format!(
+            r#"#!/bin/sh
+d=$(dirname "$0")
+"$d/server/{server_name}" --ignored --exact stand_in_server >/dev/null &
+echo $! > "$d/server.pid"
+sleep 60 &
+echo $! > "$d/browser.pid"
+echo '[FLog::GameJoinLoadTime] Report game_join_loadtime: placeid:1818, userid:1, universeid:13058, '
+exec sleep 60
+"#
+        ),
     )
     .unwrap();
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -66,7 +83,7 @@ fn a_signal_sweeps_the_prefix_and_saves_the_game() {
     let games = cordial_host_core::play_history::load(&dir).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
 
-    assert!(!server, "the server is still on the prefix");
+    assert!(!server, "{server_name} is still on the prefix");
     assert!(browser, "the browser was killed with the game");
     assert!(status.success(), "a requested stop is not a crash: {status}");
     assert_eq!(games.iter().map(|game| game.universe).collect::<Vec<_>>(), [13058]);
