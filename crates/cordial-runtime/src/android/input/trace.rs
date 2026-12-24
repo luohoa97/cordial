@@ -118,8 +118,6 @@ pub(super) fn no_pass_input() -> bool {
 /// engine build may start reading it.
 pub(super) fn no_agdk_key() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    // Inverted: the default is now *not* to send. `CORDIAL_NO_AGDK_KEY` is still
-    // honoured so anything scripted against it keeps working.
     *ON.get_or_init(|| std::env::var_os("CORDIAL_AGDK_KEY").is_none())
 }
 
