@@ -1292,6 +1292,11 @@ that appears on blur can only have arrived through the per-keystroke
 `syncTextboxTextAndCursorPosition2` calls. The engine held it the whole time and
 withheld the *drawing*, deliberately.
 
+**`nativePassText` per keystroke, retried 2026-08-24.** It had once been seen to
+blur the box after every character. Nine runs with `CORDIAL_PASS_TEXT_ON_KEY=1`
+showed no early blur, and the focused field still rendered empty, so it stays off
+for want of any benefit.
+
 **Why.** On Android the editing-time display is not the engine's job. It belongs
 to a real `android.widget.EditText` laid over the GL surface:
 
