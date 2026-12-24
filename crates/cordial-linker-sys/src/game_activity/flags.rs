@@ -20,10 +20,8 @@ pub unsafe fn init_flags(native: *mut c_void, settings_json: &str) -> Result<(),
     }
 }
 
-/// `NativeGLInterface.readLocalFlags()` — the offline counterpart to the
-/// network `ClientSettings` fetch. Not on the `ActivityNativeMain` chain
-/// Cordial drives (its only dex caller is a different startup path), so
-/// nothing else here calls it unless a caller in `bin/load/` does.
+/// `NativeGLInterface.readLocalFlags()`, the offline counterpart to the network
+/// `ClientSettings` fetch. Not on the `ActivityNativeMain` chain Cordial drives.
 ///
 /// # Safety
 ///
@@ -41,11 +39,9 @@ pub unsafe fn read_local_flags(native: *mut c_void) -> Result<(), String> {
     }
 }
 
-/// `NativeGLInterface.nativeInitClientSettings(String, String, String)I` —
-/// what the real app calls after fetching client settings itself. Cordial
-/// *is* the host app in this architecture, so this is the legitimate
-/// interface, not a workaround. Returns the engine's own `int` result
-/// code, which is a better signal than anything printed to the log.
+/// `NativeGLInterface.nativeInitClientSettings(String, String, String)I`, what
+/// the real app calls after fetching client settings itself. Returns the
+/// engine's result code.
 ///
 /// # Safety
 ///
@@ -77,13 +73,10 @@ pub unsafe fn init_client_settings(native: *mut c_void, a: &str, b: &str, c: &st
     }
 }
 
-/// `NativeGLInterface.nativeInitClientSettingsCachedCompressed(...)I` —
-/// hand the engine back the compressed flag cache it wrote itself.
-///
-/// Cordial has only ever used the plain three-string form, so every launch
-/// has looked cold to the engine even with `flag_cache.dat` on disk beside
-/// it. Returns the engine's own `int`, on the same reasoning as
-/// [`init_client_settings`]: the result code is a better signal than the log.
+/// `NativeGLInterface.nativeInitClientSettingsCachedCompressed(...)I`: hand the
+/// engine back the compressed flag cache it wrote itself (`flag_cache.dat`),
+/// without which every launch looks cold to it. Returns the engine's result
+/// code.
 #[allow(clippy::too_many_arguments)]
 /// # Safety
 ///
@@ -128,13 +121,9 @@ pub unsafe fn init_client_settings_cached_compressed(
     }
 }
 
-/// `FlagJniInterface.nativeGetFInt(String, int)I` — ask the engine what a
-/// flag actually holds, rather than inferring it from behaviour.
-///
-/// `fallback` comes back when the name is not a registered flag, so a
-/// sentinel separates "the engine has this set to 0" from "the engine has
-/// never heard of it". Cordial spent a session unable to tell those apart
-/// for `FLogNativeDM`; see docs/analysis/flag-init.md §22.
+/// `FlagJniInterface.nativeGetFInt(String, int)I`: what a flag actually holds.
+/// An unregistered name returns `fallback`, so a sentinel tells "set to 0" from
+/// "never heard of it". See docs/analysis/flag-init.md §22.
 ///
 /// # Safety
 ///
@@ -183,9 +172,8 @@ pub unsafe fn post_client_settings_loaded(native: *mut c_void) -> Result<(), Str
     }
 }
 
-/// `MainGameActivity.nativePreloadFlagOverrides(String)V` — takes whatever
-/// JSON text is given and hands it straight through, so candidate shapes
-/// can be compared by their effect on the flags verdict / JNI trace.
+/// `MainGameActivity.nativePreloadFlagOverrides(String)V`, passed the JSON text
+/// unchanged.
 ///
 /// # Safety
 ///
