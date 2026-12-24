@@ -143,7 +143,7 @@ pub(super) fn add_appearance_groups(
         // unsupported (ADR-066), so a row left unlabelled would save a value
         // and change nothing, which is a stub that reports success.
         const APPLIES_NEXT_PLAY: &str = "Applies the next time you press Play.";
-        const ROSEMARY_LIMITS: &str = "Experimental, and off unless you choose it. Applies the next time you press Play. Settings Cordial (rosemary) cannot use yet are greyed out below with the reason. MangoHUD, shaders, plugins and quit when you leave a game apply to it.";
+        const ROSEMARY_LIMITS: &str = "Experimental, and off unless you choose it. Applies the next time you press Play. Settings Cordial (rosemary) cannot use yet are greyed out below with the reason. Shaders, plugins and quit when you leave a game apply to it.";
         const VR_NOTE: &str = "Play starts Roblox's Quest build in an OpenXR session. Import the build on the Version page first. Text entry, haptics and leaving a game are not finished; use an alt account.";
         let subtitle_for = |value: Option<&str>| match value {
             Some("rosemary") => ROSEMARY_LIMITS,

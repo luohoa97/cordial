@@ -125,13 +125,14 @@ fn save_logs(
 
 /// Builds the report screen. Nothing is shown until it is presented.
 pub fn build(config: Rc<RefCell<ShellConfig>>) -> adw::Dialog {
-    let block = crate::diagnostics::report();
-    // What Copy and Save hand over. Starts as the block alone and gains the
-    // doctor's checks when they finish, so a press before that still copies
+    // What Copy and Save hand over. The block alone at first, and the doctor's
+    // checks are added when they finish, so a press before that still copies
     // something true rather than waiting on a driver.
-    let text = Rc::new(RefCell::new(block.clone()));
+    let text = Rc::new(RefCell::new(String::new()));
 
-    let page = adw::PreferencesPage::new();
+    // Off until the block is there: before that every button here would copy or
+    // save an empty report.
+    let page = adw::PreferencesPage::builder().sensitive(false).build();
 
     let group = adw::PreferencesGroup::builder()
         .title("Diagnostics")
@@ -159,7 +160,7 @@ pub fn build(config: Rc<RefCell<ShellConfig>>) -> adw::Dialog {
         .left_margin(12)
         .right_margin(12)
         .build();
-    view.buffer().set_text(&block);
+    view.buffer().set_text("Collecting…");
     let frame = gtk::Frame::new(None);
     frame.set_child(Some(&view));
     frame.set_margin_top(6);
@@ -247,19 +248,26 @@ pub fn build(config: Rc<RefCell<ShellConfig>>) -> adw::Dialog {
     group.add(&frame);
     page.add(&group);
 
-    // The doctor's checks. Filled in when they finish: the Vulkan question
-    // runs a child process and the D-Bus ones can wait on a session bus, so
-    // they are asked on a worker and the screen opens at once.
+    // The block and the doctor's checks. Filled in when they finish: the block
+    // asks the package manager who installed Cordial, which took pacman up to 8 s
+    // on a busy PC for a copy no package owns, the Vulkan question runs a child
+    // process and the D-Bus ones can wait on a session bus. So they are asked on
+    // workers and the screen opens at once.
     let checks_group = adw::PreferencesGroup::builder().title("This machine").description("Checking…").build();
     page.add(&checks_group);
     {
         let checks_group = checks_group.clone();
-        let text = text.clone();
+        let (text, page) = (text.clone(), page.clone());
         glib::MainContext::default().spawn_local(async move {
+            let block = gtk::gio::spawn_blocking(crate::diagnostics::report);
             // Offline: opening a report screen is not a reason to make a
             // network request. `cordial --doctor` asks the mirror; this does not.
-            let result = gtk::gio::spawn_blocking(|| crate::doctor_run::checks(true)).await;
-            match result {
+            let checks = gtk::gio::spawn_blocking(|| crate::doctor_run::checks(true));
+            let block = block.await.unwrap_or_else(|_| "The diagnostics could not be collected.\n".into());
+            view.buffer().set_text(&block);
+            text.borrow_mut().clone_from(&block);
+            page.set_sensitive(true);
+            match checks.await {
                 Ok(checks) => {
                     checks_group.set_description(Some(&cordial_shell::doctor::verdict(&checks)));
                     for check in &checks {
@@ -389,6 +397,32 @@ pub fn present(parent: &impl IsA<gtk::Widget>, config: &Rc<RefCell<ShellConfig>>
 mod tests {
     use super::*;
     use cordial_shell::version::Origin;
+
+    /// The block waits for the package manager, and the launcher must not.
+    #[test]
+    #[ignore = "requires a GTK display; run alone"]
+    fn the_screen_opens_before_the_diagnostics_are_collected() {
+        adw::init().unwrap();
+        fn text_view(from: &gtk::Widget) -> Option<gtk::TextView> {
+            from.clone()
+                .downcast()
+                .ok()
+                .or_else(|| std::iter::successors(from.first_child(), |w| w.next_sibling()).find_map(|w| text_view(&w)))
+        }
+        let screen = build(Default::default());
+        let view = text_view(&screen.child().unwrap()).unwrap();
+        let shown = || {
+            let buffer = view.buffer();
+            buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string()
+        };
+        assert_eq!((shown().as_str(), view.is_sensitive()), ("Collecting…", false));
+
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !view.is_sensitive() && std::time::Instant::now() < until {
+            glib::MainContext::default().iteration(false);
+        }
+        assert!(view.is_sensitive() && shown().starts_with("Cordial "), "{}", shown());
+    }
 
     #[test]
     fn an_official_build_reports_upstream_with_no_note() {
