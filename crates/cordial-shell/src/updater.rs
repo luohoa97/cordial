@@ -838,6 +838,11 @@ pub fn present(
             dress(&button, checked, automatic);
         })
     };
+    // Setup and the Version page install without this window, so what the last
+    // check saw on this disk may be out of date.
+    if let Some(checked) = last.borrow_mut().as_mut() {
+        checked.reread_installed();
+    }
     paint(&last.borrow());
 
     // Manual's whole promise: this checks once, now, and if it finds something

@@ -374,7 +374,7 @@ fn import_flags_file(
         return;
     }
     if let Ok(pretty) = serde_json::to_string_pretty(&flags) {
-        buffer.set_text(&format!("{pretty}\n"));
+        buffer.set_text(shown(&format!("{pretty}\n")));
     }
     let summary = format!("{} Applies at the next launch.", fd::summary(&imported, added, changed));
     if imported.skipped.is_empty() && imported.unrecognised.is_empty() {
