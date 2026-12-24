@@ -83,11 +83,9 @@ fn main() {
 
 /// Compiles `tests/guest/*.c` into one flat arm64 image the tests map and run.
 ///
-/// Compiled rather than hand-assembled so that the variadic calls, the
-/// callback and the LL/SC loops the tests exercise are the ones a real AAPCS64
-/// compiler emits -- the point of M1 is to find where the design's reading of
-/// the ABI is wrong, and hand-written guest code would only encode the same
-/// reading twice.
+/// Compiled rather than hand-assembled: the point of the tests is to find where
+/// the design misreads AAPCS64, and hand-written guest code would encode the
+/// same reading.
 fn build_test_guest(manifest: &Path) {
     let src = manifest.join("tests/guest");
     println!("cargo:rerun-if-changed={}", src.display());
@@ -105,19 +103,11 @@ fn build_test_guest(manifest: &Path) {
             which(name)
         }
     };
-    // The image is only for this crate's tests, and a packaging build that
-    // never runs them should not need an arm64-capable clang, lld and the
-    // LLVM binutils for it. The Flatpak SDK's clang is the case that found
-    // this: it is built for x86 only, and rejects `--target=aarch64-linux-gnu`
-    // with "No available targets are compatible". So anything missing leaves
-    // the library alone and the tests that run the image ignored, with this
-    // warning saying why. They used to fail to compile instead, which made
-    // `cargo test --workspace` from a checkout fail for want of a tool only
-    // these tests use. CI's test job has all of it.
-    //
-    // The ignored tests still compile, so they need every `GUEST_*` name: the
-    // sources' `guest_*` identifiers, a superset of the image's symbols that
-    // includes the ones defined in inline assembly, each as 0.
+        // The image is only for this crate's tests, and a packaging build should not
+        // need an arm64-capable clang, lld and llvm for it (the Flatpak SDK's clang
+        // is x86 only). So anything missing leaves the library alone, warns, and
+        // ignores the tests that run the image. Ignored tests still compile, so
+        // every `guest_*` name in the sources is defined, as 0.
     let skip = |why: String| {
         println!(
             "cargo:warning=cordial-guest's arm64 test image was not built ({why}); the tests that run it are ignored"
