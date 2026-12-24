@@ -262,6 +262,11 @@ impl Shelf {
         let _ = self.imp().on_choice.set(Box::new(then));
     }
 
+    /// What [`Shelf::set_layout`] was last given.
+    pub fn layout(&self) -> LauncherLayout {
+        self.imp().layout.get()
+    }
+
     /// Show the games for this layout from now on.
     pub fn set_layout(&self, layout: LauncherLayout) {
         if self.imp().layout.replace(layout) == layout {

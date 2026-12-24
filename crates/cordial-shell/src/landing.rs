@@ -1031,9 +1031,11 @@ impl Page {
         }
     }
 
-    /// The layout from Settings, which a small window does not have.
+    /// The layout from Settings as [`Page::describe`] last took it up, which a small
+    /// window does not have. Not the config's own: Settings writes that while it is
+    /// still open, and a resize then had the new places with the old lists.
     fn chosen_layout(&self) -> LauncherLayout {
-        self.config().borrow().launcher_layout
+        self.parts().played.layout()
     }
 
     /// Whether the page wants to go up under the header bar. By what Settings says and
@@ -1110,7 +1112,7 @@ impl Page {
     /// changes, and show what the profile has played.
     pub fn describe(&self) {
         self.parts().roblox.set_text(&roblox_line(&self.config().borrow()));
-        self.parts().played.set_layout(self.chosen_layout());
+        self.parts().played.set_layout(self.config().borrow().launcher_layout);
         self.show_history();
         self.show_player();
         // What was asked for one profile is not for the next, which may require a
@@ -2161,6 +2163,20 @@ mod tests {
         assert_eq!(told(), (false, true));
         page.collapse();
         assert_eq!(told(), (true, false));
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run alone"]
+    fn a_layout_is_taken_up_when_settings_closes_and_not_at_a_resize_before() {
+        adw::init().unwrap();
+        let (page, config, _window, _dir) = shown(LauncherLayout::Shelf);
+        config.borrow_mut().launcher_layout = LauncherLayout::PlayerCard;
+        page.queue_resize();
+        settle();
+        assert_eq!(page.imp().other.get(), None);
+        page.describe();
+        settle();
+        assert_eq!(page.imp().other.get(), Some(LauncherLayout::PlayerCard));
     }
 
     #[test]
