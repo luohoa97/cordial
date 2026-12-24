@@ -48,6 +48,17 @@ claims, not measured here (INFERRED).**
    fetches the base once, silently. Cordial showing its own progress and
    checking the hash is still to do.
 
+**Amended 2026-12-23: the profile's sign-in is handed over, first run
+included.** The launcher writes the profile's `.ROBLOSECURITY` into the
+prefix's cookie file before starting the runtime. On a profile's first run there
+is no prefix yet, so it makes `root/Users/<passwd name>/Library/Cookies` itself.
+Measured with Rosemary 0.5.31: `rosemary run` sets a prefix up around that,
+installs the Darwin base, leaves the file and its 0600 mode alone, and
+`prefix verify` answers OK. The name must be the passwd one, which Rosemary
+uses even when `$USER` differs; any other leaves two homes. A client seeded this
+way into an existing prefix, on a real account, reached Home signed in and
+joined two games.
+
 ## Licences and what was read
 
 - Rosemary is GPL-3.0-only, and Cordial is GPL-3.0-or-later. A separate
