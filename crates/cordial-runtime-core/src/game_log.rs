@@ -1,10 +1,6 @@
 //! What a Roblox client's own log says happened: joined, left, server address.
-//!
-//! Runtime-agnostic. The Android runtime tails the engine's log file and the
-//! macOS client's lines are expected to read the same, so the format knowledge
-//! lives here once and each runtime only decides where its lines come from.
-//! Moved out of `cordial-runtime` so the Rosemary parser stops being a second
-//! copy that can drift from it.
+//! Runtime-agnostic, so the format knowledge lives once and each runtime only
+//! decides where its lines come from.
 
 /// The marker a `[BloxstrapRPC]` line carries; decoded elsewhere.
 pub const RPC_MARKER: &str = "[BloxstrapRPC]";
@@ -12,62 +8,31 @@ pub const RPC_MARKER: &str = "[BloxstrapRPC]";
 /// Something worth knowing that happened in a game.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
-    /// A game was joined. Both ids come off the same line.
-    ///
-    /// `universe_id` is the one to resolve to a title -- Roblox's
-    /// `games?universeIds=` takes universes, not places -- and `place_id` is
-    /// the one a `roblox://` deep link uses. Neither is looked up here.
+    /// A game was joined. Resolve `universe_id` for a title; `place_id` is what a
+    /// `roblox://` deep link uses.
     Joined { place_id: u64, universe_id: u64, user_id: u64 },
-    /// The server instance being joined, from the line before the join.
-    ///
-    /// `job_id` is what a `roblox://experiences/start?...&gameInstanceId=`
-    /// deep link needs to put somebody in *this* server rather than a fresh
-    /// one, which is how Bloxstrap's "Join server" button works -- a plain URL
-    /// button, not Discord's join-secret machinery. Adapted from Bloxstrap
-    /// (MIT, Bloxstrap Labs): the marker and the shape, not its implementation.
+    /// The server instance being joined, from the line before the join. A deep
+    /// link with `gameInstanceId=job_id` puts somebody in this server. Marker and
+    /// shape adapted from Bloxstrap (MIT, Bloxstrap Labs).
     Joining { job_id: String, place_id: u64 },
-    /// The address the client is connected through, from the same join.
-    ///
-    /// Reported separately from [`Event::Joined`] because it arrives on its own
-    /// line a few milliseconds later, and because a consumer that wants the
-    /// join does not necessarily want the address.
+    /// The address the client is connected through. It arrives on its own line
+    /// after [`Event::Joined`].
     Server { address: String, port: u16 },
-    /// The user left the game and went back to the app.
-    ///
-    /// `leaveUGCGameInternal`, not a disconnect. The log carries several
-    /// disconnects per session -- a websocket giving up, a teleport between
-    /// places, the peer going away -- and treating any of those as "left"
-    /// would close the client mid-teleport. This one fires when the engine
-    /// returns to its own home screen, twice in the capture and both times
-    /// after the user actually left.
+    /// The user left the game for the app (`leaveUGCGameInternal`). Disconnects
+    /// do not count: a session has several (teleports, websockets), and closing
+    /// on one would close mid-teleport.
     Left,
-    /// A `[BloxstrapRPC]` line, handed on verbatim for
-    /// `bloxstrap_rpc::parse_line` in the Android runtime to decode.
-    ///
-    /// Passed through rather than parsed here so that this module stays "what
-    /// the log said" and the protocol stays in the module that documents it.
+    /// A `[BloxstrapRPC]` line, verbatim, for `bloxstrap_rpc::parse_line` in the
+    /// Android runtime.
     Rpc(String),
-    /// The engine's settings reloader ran and applied Roblox's settings document.
-    ///
-    /// Not about a game at all, and here because this is the one place that
-    /// already tails the engine's log. It is what `flag_reapply` waits for: the
-    /// refresh reverts every `DF*` override, so the overrides go back in
-    /// straight after it. The line is the last of the refresh, written after
-    /// the flag cache is, and has been in every log that ran past two minutes
-    /// at about 120, 241 and 362 seconds.
-    ///
-    /// `Could not fetch settings` means the fetch failed, which reverts nothing
-    /// and is deliberately not this event. The `Skipping flag cache write`
-    /// wording was found in a contributor's log (pull request 73).
+    /// The settings reloader applied Roblox's settings document, which reverts
+    /// every `DF*` override, so `flag_reapply` puts them back. It runs about every
+    /// two minutes. A failed fetch reverts nothing and is not this event.
     SettingsRefreshed,
 }
 
-/// One log line, or `None` if it is not one of the four.
-///
-/// Pure, and the whole of the format knowledge. Every field is found by name
-/// rather than by position: the join line has eight comma-separated fields
-/// today and a build that adds a ninth must not shift the meaning of the ones
-/// before it.
+/// One log line as an [`Event`], or `None`. Pure, and fields are found by name,
+/// so a build that adds one does not shift the others.
 pub fn parse_line(line: &str) -> Option<Event> {
     if line.contains(RPC_MARKER) {
         return Some(Event::Rpc(line.to_owned()));
@@ -75,11 +40,9 @@ pub fn parse_line(line: &str) -> Option<Event> {
     if line.contains("[FLog::SingleSurfaceApp] leaveUGCGameInternal") {
         return Some(Event::Left);
     }
-    // Two wordings of the end of a refresh: `finished flag fetch`, seen in every
-    // log that ran past two minutes, and `Skipping flag cache write: ...`, which
-    // a contributor's log shows in its place in a session on another channel.
-    // The failed fetch (`Could not fetch settings`) and the rollout-time line
-    // after it apply no document and revert nothing, so they are not events.
+    // Two wordings end a refresh: `finished flag fetch`, and on another channel
+    // `Skipping flag cache write` (pull request 73). A failed fetch applies
+    // nothing.
     if line.contains("[FLog::DynamicFastVariableReloader]")
         && (line.contains("finished flag fetch") || line.contains("Skipping flag cache write"))
     {
@@ -99,10 +62,8 @@ pub fn parse_line(line: &str) -> Option<Event> {
     // server" button can only start a *new* server, which is not joining.
     if line.contains("! Joining game '") {
         let job_id = field_after(line, "! Joining game '", &['\''])?.to_owned();
-        // A job id is a UUID. Checked rather than trusted because it goes into
-        // a URL handed to another program: 36 characters of hex and dashes is
-        // the same shape Bloxstrap's own pattern requires, and anything else
-        // means this line is not what it looks like.
+        // Checked because it goes into a URL handed to another program: a job id
+        // is 36 characters of hex and dashes.
         if job_id.len() != 36 || !job_id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
             return None;
         }

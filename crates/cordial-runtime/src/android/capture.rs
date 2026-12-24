@@ -1,15 +1,11 @@
-//! Reading the frame the engine just presented, out of the swapchain itself.
+//! Reads the frame the engine just presented out of the swapchain itself, the
+//! one way to photograph a native Wayland window (ADR-019), and unaffected by
+//! occlusion or the compositor's colour management.
 //!
-//! Nothing else here can photograph a native Wayland window (ADR-019), and the
-//! swapchain image is better than a screen grab anyway: it is what the engine
-//! drew, unaffected by occlusion, by the window being off-screen or by the
-//! compositor's colour management.
-//!
-//! The copy runs inside `vkQueuePresentKHR`, *before* the frame is handed on,
-//! because that is the one moment the image is complete and its layout known
+//! The copy runs inside `vkQueuePresentKHR`, before the frame is handed on:
+//! the one moment the image is complete and its layout known
 //! (`VK_IMAGE_LAYOUT_PRESENT_SRC_KHR`). Everything is created and destroyed per
-//! capture. That is deliberately wasteful: a screenshot is rare, and nothing here
-//! can leak into a run that never takes one.
+//! capture, so nothing can leak into a run that never takes one.
 
 use std::ffi::{c_void, CStr};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -46,11 +42,8 @@ const QUEUE_FAMILY_IGNORED: u32 = u32::MAX;
 
 // ------------------------------------------------------------------ structs
 //
-// Laid out by hand rather than bindgen'd for the same reason the rest of this
-// directory is: the whole Vulkan surface Cordial touches is a dozen calls, and
-// a generated crate would bring a build-time dependency and a version to keep
-// aligned for no gain. Every field order and padding below follows the Vulkan
-// specification's C layout, which is what the driver reads.
+// Laid out by hand to the Vulkan specification's C layout: a dozen calls do not
+// justify a generated crate.
 
 #[repr(C)]
 struct BufferCreateInfo {
@@ -191,10 +184,8 @@ struct SubmitInfo {
 
 // -------------------------------------------------------- recorded per swapchain
 //
-// Filled by `vulkan.rs` as it interposes the calls that already pass through
-// it, so nothing extra is hooked for this: the device and queue family come
-// from `vkCreateDevice`, and the swapchain's handle, extent and format from
-// `vkCreateSwapchainKHR`.
+// Filled by `vulkan.rs` as `vkCreateDevice` and `vkCreateSwapchainKHR` pass
+// through it.
 
 pub static DEVICE: AtomicUsize = AtomicUsize::new(0);
 pub static QUEUE_FAMILY: AtomicU64 = AtomicU64::new(0);
@@ -236,10 +227,8 @@ pub fn take_result() -> Option<Result<String, String>> {
     RESULT.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
-/// Give up on the pending capture, so a requester waiting on it is told why
-/// rather than timing out. Without this every setup failure looked identical
-/// to a wedged engine, which is the one thing this surface exists to tell
-/// apart.
+/// Give up on the pending capture and tell the requester why, so a setup failure
+/// does not look like a wedged engine.
 pub fn abandon(why: &str) {
     let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
     let had_request = pending.take().is_some();
@@ -254,10 +243,8 @@ fn finish(r: Result<String, String>) {
     *RESULT.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
 }
 
-/// Whether a capture is waiting, checked once per present.
-///
-/// The full request is mutex-protected, but the normal (no capture) case is a
-/// single atomic load so presenting frames never contends with the harness.
+/// Whether a capture is waiting, checked once per present: one atomic load, so
+/// presenting never contends on the request's mutex.
 pub fn pending() -> bool {
     PENDING_FAST.load(Ordering::Acquire)
 }
@@ -427,16 +414,11 @@ pub fn capture_target(
     finish(r);
 }
 
-/// Reads one image back into host memory, and keeps what it allocated to do it.
+/// Reads one image back into host memory, keeping what it allocated to do it:
+/// [`Readback::new`] allocates and [`Readback::read`] records and submits.
 ///
-/// Allocates a buffer, a memory allocation, a command pool and a command
-/// buffer for one copy: [`Readback::new`] allocates, and [`Readback::read`]
-/// records and submits. The screenshot path builds one, reads once and drops it,
-/// so nothing is carried between screenshots.
-///
-/// Sized for one extent. A swapchain that is recreated at another size needs a
-/// new `Readback`; reading a different rectangle into this one is refused
-/// rather than overrun.
+/// Sized for one extent. A swapchain recreated at another size needs a new
+/// `Readback`; reading a different rectangle is refused rather than overrun.
 pub struct Readback {
     f: DeviceFns,
     device: u64,
@@ -519,10 +501,8 @@ impl Readback {
             pool: 0,
             cb: 0,
             mapped: std::ptr::null(),
-            // Four bytes a pixel: every format a swapchain is created with on
-            // this path is a 32-bit BGRA or RGBA, and `FORMAT` records which
-            // so the channel order can be fixed up on the way out rather than
-            // guessed.
+            // Four bytes a pixel: every swapchain format on this path is 32-bit
+            // BGRA or RGBA, and `FORMAT` says which.
             size: width as usize * height as usize * 4,
             width,
             height,
@@ -628,10 +608,8 @@ impl Readback {
         }
         let (image, cb) = (t.image, self.cb);
         let f = &self.f;
-        // The pool is transient and the buffer one-time-submit, so recording
-        // again means resetting first. Without it the second frame's
-        // `vkBeginCommandBuffer` is a use of a buffer the specification says is
-        // invalid, which a driver is free to tolerate on the first run only.
+        // Transient pool and one-time-submit buffer, so reset before recording
+        // again. A driver may tolerate the invalid reuse only the first time.
         (f.reset_command_pool)(self.device, self.pool, 0);
 
         let begin = CommandBufferBeginInfo {
@@ -644,10 +622,8 @@ impl Readback {
         };
         (f.begin_command_buffer)(cb, &begin);
 
-        // The image arrives in PRESENT_SRC because the engine has just finished
-        // with it, and it must go back in PRESENT_SRC because the present that
-        // this capture is sitting inside is about to use it. Both barriers are
-        // therefore mandatory, and the second one is the easier to forget.
+        // The image arrives in PRESENT_SRC and must go back to it, because the
+        // present this capture sits inside is about to use it.
         let to_src = ImageMemoryBarrier {
             s_type: ST_IMAGE_MEMORY_BARRIER,
             _pad: 0,
@@ -758,12 +734,9 @@ fn copy_to_png(
     write_png(path, width, height, pixels, t.format).map(|_| format!("{path} {width}x{height}"))
 }
 
-/// Whether a swapchain format stores blue first.
-///
-/// 44/50 are B8G8R8A8_UNORM/SRGB, 37/43 are R8G8B8A8_UNORM/SRGB. Anything else
-/// is reported rather than guessed at, because a silently swapped red and blue
-/// channel is exactly the kind of wrong-but-plausible output this project keeps
-/// having to retract.
+/// Whether a swapchain format stores blue first. 44/50 are
+/// B8G8R8A8_UNORM/SRGB, 37/43 are R8G8B8A8_UNORM/SRGB; anything else is
+/// reported, since swapped red and blue would look plausible.
 pub fn is_bgra(format: u32) -> Result<bool, String> {
     match format {
         44 | 50 => Ok(true),
@@ -772,12 +745,8 @@ pub fn is_bgra(format: u32) -> Result<bool, String> {
     }
 }
 
-/// Write the pixels out as a PNG, with no encoder dependency.
-///
-/// Stored uncompressed, in zlib's "stored" block form, which every PNG reader
-/// accepts. A 1920x1200 frame lands around 9 MB, which is fine for something a
-/// harness looks at and deletes; pulling in a deflate implementation to make it
-/// smaller would add a dependency to the runtime crate for a development aid.
+/// Write the pixels out as a PNG. It uses zlib's "stored" block form, which
+/// needs no deflate dependency (about 9 MB at 1920x1200).
 fn write_png(path: &str, width: u32, height: u32, pixels: &[u8], format: u32) -> Result<(), String> {
     let bgra = is_bgra(format)?;
 
@@ -857,15 +826,7 @@ fn crc_table() -> &'static [u32; 256] {
 }
 
 fn crc32(data: &[u8]) -> u32 {
-    // `crc32_continue` takes the *previous finished* CRC and undoes the
-    // final XOR-out (`prev ^ 0xffff_ffff`) to recover the raw running
-    // register before folding more data in -- see below. For a first call
-    // that raw register must start at the standard 0xffff_ffff, which is
-    // `prev = 0`. This used to be spelled `0xffff_ffff ^ 0xffff_ffff`, which
-    // clippy's `eq_op` flagged as a likely typo; it was not one -- verified
-    // against the standard CRC-32/ISO-HDLC check value, `crc32(b"123456789")
-    // == 0xcbf4_3926` -- but the constant it reduces to is the honest way to
-    // write it.
+    // `prev` is a finished CRC, so a first call passes 0.
     crc32_continue(0, data)
 }
 

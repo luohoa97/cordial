@@ -1,33 +1,17 @@
 use super::*;
 
-/// Start the hot-swap reconciler (ADR-038): a thread that notices when a
-/// plugin was installed, removed, updated, enabled, disabled or granted
-/// something new in this profile, and starts, stops or restarts exactly that
-/// plugin so a running client matches what a fresh launch would.
-///
-/// Always started, whether or not `start_all` found anything to run --
-/// installing the *first* plugin while Cordial is already open has to be
-/// noticed too, and a thread that mostly sleeps costs nothing worth guarding
-/// behind a flag most users would never think to set. `CORDIAL_PLUGIN_RECONCILE=0`
-/// exists anyway, for the same reason `CORDIAL_DEV_CONTROL` is opt-out-able
-/// rather than assumed safe: a developer chasing something else entirely
-/// should be able to rule this out as the cause without reading its source
-/// first.
+/// Start the hot-swap reconciler (ADR-038): a thread that starts, stops or
+/// restarts exactly the plugins that changed in this profile, so a running
+/// client matches what a fresh launch would. Started even with no plugins, to
+/// notice the first install. `CORDIAL_PLUGIN_RECONCILE=0` turns it off.
 pub fn start_reconciler() {
     if std::env::var("CORDIAL_PLUGIN_RECONCILE").as_deref() == Ok("0") {
         tracing::info!(target: "plugins", "hot-swap reconciler disabled (CORDIAL_PLUGIN_RECONCILE=0)");
         return;
     }
-    // A poll, not `inotify`. `refresh_grant` above already established the
-    // house pattern for "did this change under a running plugin" -- an
-    // `mtime` check cheap enough to make on every request -- and this is
-    // the same idea widened to a fixed interval instead of "whenever a
-    // request happens to arrive", because unlike a grant change, a plugin
-    // appearing, disappearing or being disabled has no in-flight request to
-    // piggyback the check on. A dedicated interval env var rather than
-    // reusing anything millisecond-shaped that already existed, so a test
-    // can run this loop hundreds of times a second without also speeding up
-    // something unrelated.
+    // A poll, not `inotify`: a plugin appearing or disappearing has no request to
+    // piggyback a check on. The interval has its own variable so tests can run
+    // the loop fast.
     let interval_ms: u64 =
         std::env::var("CORDIAL_PLUGIN_RECONCILE_INTERVAL_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(1000);
     let system_root = manifest::system_plugin_root();
@@ -46,14 +30,9 @@ pub fn start_reconciler() {
         .ok();
 }
 
-/// One pass: compare what is running against what this profile now wants,
-/// and start, stop or restart exactly the ids that differ.
-///
-/// Retries any kill a previous tick issued but has not yet seen finish, and
-/// excludes those ids from this tick's `diff` entirely before doing anything
-/// else -- see [`Shared::stopping`]'s doc for the bug a first version of this
-/// function shipped without that guard, found live rather than reasoned out
-/// in advance.
+/// One pass: start, stop or restart the ids where what runs differs from what
+/// the profile wants. Kills not yet seen to finish are retried first and their
+/// ids left out of the `diff`, see [`Shared::stopping`].
 fn reconcile_tick(
     system_root: &Path,
     user_root: &Path,
@@ -104,14 +83,10 @@ pub(super) struct Hooks<'a> {
 }
 
 /// Leave `want` stopped because its update asks for nothing this profile has
-/// granted, and say so where Settings will show it.
-///
-/// **Recorded, not just skipped.** Skipping this tick's start is not enough:
-/// the plugin is absent from `running`, still in `desired`, and `diff` reads
-/// that as `Start` on the next tick and every one after it. The
-/// [`BlockKind::NeedsApproval`](cordial_plugins::reconcile::BlockKind)
-/// record is what stops that, and it lifts by itself when the grant or the
-/// files change.
+/// granted, and say so in Settings. Recorded, not just skipped: otherwise the
+/// next tick's `diff` says `Start`. The record
+/// ([`BlockKind::NeedsApproval`](cordial_plugins::reconcile::BlockKind)) lifts
+/// when the grant or files change.
 fn wait_for_approval(want: &cordial_plugins::reconcile::Desired, shared: &Shared, hooks: &Hooks) {
     let detail = cordial_plugins::reconcile::approval_message(&want.plugin.requested, &want.granted);
     (hooks.health)(&want.plugin.manifest.id, Some(&detail));
@@ -132,11 +107,8 @@ pub(super) fn reconcile_tick_with(
     hooks: &Hooks,
     shared: &Shared,
 ) {
-    // Cheap and idempotent: a process group that already died answers with
-    // ESRCH, which `kill_process_group` already swallows, and a process
-    // group still dying just gets signalled again -- SIGKILL cannot be
-    // caught, so a second one changes nothing about a kill already in
-    // flight, only shortens the wait for one that had not landed yet.
+    // Idempotent: a dead group answers ESRCH, which `kill_process_group`
+    // swallows.
     {
         let running = shared.running.lock().unwrap_or_else(|e| e.into_inner());
         let stopping = shared.stopping.lock().unwrap_or_else(|e| e.into_inner());
@@ -155,13 +127,8 @@ pub(super) fn reconcile_tick_with(
         .iter()
         .map(|(id, running)| (id.clone(), running.snapshot.clone()))
         .collect();
-    // Frozen out of both sides of the diff, not left to compare as
-    // "unchanged" -- an id whose kill has not been confirmed is not safely
-    // re-startable (two processes could end up answering to the same id) and
-    // must not be read as matching `desired_state` just because nothing on
-    // disk has moved since it was asked to stop. It re-enters ordinary
-    // diffing the moment `serve`'s cleanup tail actually removes it from
-    // `shared.running`, which also clears it from `shared.stopping`.
+    // An unconfirmed kill is out of both sides of the diff: restarting it could
+    // put two processes on one id. It rejoins once `serve`'s cleanup removes it.
     let busy = shared.stopping.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if !busy.is_empty() {
         previous.retain(|id, _| !busy.contains(id));
@@ -200,13 +167,9 @@ pub(super) fn reconcile_tick_with(
         match change {
             cordial_plugins::reconcile::Change::Start => {
                 let Some(want) = desired.get(&id) else { continue };
-                // **Not running is not, on its own, a reason to try.** `diff`
-                // says `Start` for every wanted plugin that is not running,
-                // including one whose last attempt failed a moment ago, and
-                // acting on that once a second was a log flood and a wasted
-                // spawn per plugin, for as long as the reason for the
-                // failure stood. Only what the record says has changed
-                // earns another attempt.
+                // `diff` says `Start` for every wanted plugin not running, one that
+                // just failed included, so retry only when what the record
+                // holds has changed.
                 let retry = shared
                     .blocked
                     .lock()
@@ -249,32 +212,19 @@ pub(super) fn reconcile_tick_with(
                 // replacement can start this plugin on the raw grant.
                 shared.updating.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone());
                 if !stop_one(&id, shared, &reason) {
-                    // Its own teardown has not finished inside the wait
-                    // `stop_one` gives it -- see that function's doc. Spawning
-                    // the replacement anyway would race the old process's
-                    // cleanup for the maps `spawn_one` is about to write into,
-                    // so this tick leaves it and the next one tries again;
-                    // `desired`'s fingerprint has not moved, so the next tick
-                    // sees the same `Restart` and is not fooled into thinking
-                    // nothing changed.
+                    // Teardown not finished: spawning now would race its cleanup
+                    // of the shared maps. The next tick sees the same `Restart`.
                     continue;
                 }
-                // ADR-038's safety rule, and the one place in this whole
-                // module it applies: a plugin whose files just changed gets
-                // only what its *new* manifest actually requests, never the
-                // full raw grant a stale request list would otherwise still
-                // read as approved. `want.granted` (used for `Start`, and for
-                // `tracked_granted` below) stays the raw grants-file entry on
-                // purpose -- see `intersect_for_restart`'s own doc.
+                // ADR-038's safety rule: a plugin whose files changed gets only
+                // what its new manifest requests, never the raw grant.
+                // `want.granted` stays raw on purpose, see
+                // `intersect_for_restart`.
                 let effective =
                     cordial_plugins::reconcile::intersect_for_restart(&want.granted, &want.plugin.requested);
                 if effective.is_empty() {
-                    // Matches `start_all`'s own invariant, continuously: a
-                    // plugin holding nothing does not run. It is left
-                    // stopped and recorded as waiting for approval, because
-                    // a bare `continue` here let the next tick start it on
-                    // the raw grants-file entry -- the exact set this
-                    // function exists to keep an update from inheriting.
+                    // A plugin holding nothing does not run. A bare `continue`
+                    // would let the next tick start it on the raw grant.
                     wait_for_approval(want, shared, hooks);
                     continue;
                 }
@@ -282,11 +232,8 @@ pub(super) fn reconcile_tick_with(
                 settle(shared, want, outcome, false, (hooks.now)(), hooks.say);
             }
             cordial_plugins::reconcile::Change::Regrant => {
-                // No action: `refresh_grant` already carries this plugin's
-                // own next request to the fresh grant it will find on its
-                // own `mtime` check. Logged so the change is visible even if
-                // the plugin is idle for a while, without pretending this
-                // reconciler did anything to cause it.
+                // No action: `refresh_grant` picks the grant up on the plugin's
+                // next request. Logged in case it is idle.
                 (hooks.say)(&format!("  plugin {id}: capability grant changed; already in effect for its next call"));
             }
         }
@@ -294,12 +241,9 @@ pub(super) fn reconcile_tick_with(
     announce_waiting(shared, hooks.say);
 }
 
-/// Kill `id`'s process group and wait briefly for its serving thread to finish teardown (see
-/// `serve`'s tail). Returns whether that was observed.
-///
-/// **`false` means "not yet", not failure.** `id` goes into [`Shared::stopping`] before the
-/// kill and stays there on timeout, so `reconcile_tick` retries. The wait is only a latency
-/// optimisation, letting a restart spawn the replacement in the same tick.
+/// Kill `id`'s process group and wait briefly for its serving thread's teardown.
+/// `false` means "not yet": `id` stays in [`Shared::stopping`] and
+/// `reconcile_tick` retries. The wait only lets a restart spawn in the same tick.
 fn stop_one(id: &str, shared: &Shared, why: &str) -> bool {
     let pid = shared.running.lock().unwrap_or_else(|e| e.into_inner()).get(id).map(|r| r.pid);
     let Some(pid) = pid else {

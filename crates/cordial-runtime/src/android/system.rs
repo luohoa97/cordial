@@ -1,18 +1,10 @@
-//! Android's `/system` tree, built from what the host already has.
+//! Android's `/system` tree, built from what the host has.
 //!
-//! Roblox asks for `/system/fonts/NotoSansCJK-Regular.ttc` during app startup.
-//! On Android that file is always there. On a Linux host `/system` does not
-//! exist, and the engine converts the failed lookup into an empty path and
-//! throws `Path does not exist: ""` — an exception that names nothing, because
-//! by the time it is raised there is no path left to name.
-//!
-//! Providing `/system` is the runtime's job, the same way `AAssetManager` and
-//! `ALooper` are. The redirect itself lives at the libc boundary in
-//! `native/system_paths.cpp`; this module builds the directory it points at.
-//!
-//! `/` is read-only on an image-based host, so a real `/system` is not an
-//! option even with privileges — which is the other reason to do this in the
-//! symbol table rather than on the filesystem.
+//! Roblox asks for `/system/fonts/NotoSansCJK-Regular.ttc` at app startup.
+//! Where the lookup fails the engine throws `Path does not exist: ""`, which
+//! names nothing. The redirect is at the libc boundary, in
+//! `native/system_paths.cpp`, because `/` may be read-only; this module builds
+//! the directory it points at.
 
 use std::collections::BTreeMap;
 use std::ffi::CString;
@@ -23,14 +15,9 @@ extern "C" {
     fn cordial_set_files_dir(dir: *const std::ffi::c_char);
 }
 
-/// Tell the framework layer which files directory this profile uses.
-///
-/// `native/android_classes.cpp`'s `files_dir()` computed
-/// `cordial/instances/default/data` — the layout ADR-012 replaced — and followed
-/// no `--profile`, so `Context.getFilesDir()` answered about a directory the
-/// client was not using, identically for every profile. Call this with the same
-/// path handed to `nativeSetFilesDirectory`, and before anything asks: the C++
-/// side caches on first use.
+/// Tell the framework layer which files directory this profile uses. Pass the
+/// same path as to `nativeSetFilesDirectory`, and do it before anything asks,
+/// because the C++ side caches on first use (ADR-012).
 pub fn set_files_dir(dir: &Path) {
     if let Ok(c) = CString::new(dir.to_string_lossy().as_bytes()) {
         // SAFETY: the callee copies the string; `c` need not outlive the call.
@@ -42,13 +29,9 @@ pub fn set_files_dir(dir: &Path) {
 /// override earlier ones, so a user font never shadows a system one by accident.
 const FONT_DIRS: &[&str] = &["/usr/share/fonts", "/usr/local/share/fonts", "/run/host/usr/share/fonts"];
 
-/// Android font file names worth answering for, and the host fonts that will
-/// stand in when the exact name is missing.
-///
-/// Only the first of these is confirmed to be requested — the engine asked for
-/// it by name, which is how this whole path was found. The rest are the ordinary
-/// AOSP font set; answering them costs a symlink each and turns a future hard
-/// failure into a slightly wrong glyph.
+/// Android font file names worth answering for, with host fonts to stand in.
+/// Only the first is known to be requested; the rest of the AOSP set costs a
+/// symlink each and turns a hard failure into a slightly wrong glyph.
 const ALIASES: &[(&str, &[&str])] = &[
     ("NotoSansCJK-Regular.ttc", &["NotoSansCJK-Regular.ttc", "NotoSansCJKjp-Regular.otf"]),
     ("Roboto-Regular.ttf", &["NotoSans-Regular.ttf", "DejaVuSans.ttf"]),
@@ -114,14 +97,9 @@ fn resolve<'a>(candidates: &[&str], fonts: &'a BTreeMap<String, PathBuf>) -> Opt
     candidates.iter().find_map(|c| fonts.get(*c))
 }
 
-/// Build the tree and arm the redirect. Returns the directory serving `/system`.
-///
-/// Never fails the launch: a client that starts with the wrong glyphs is more
-/// useful than one that refuses to start because a font was missing. If nothing
-/// can be linked the redirect is still armed, so the engine's lookups land in a
-/// directory Cordial controls and show up under `linker::paths` tracing as a miss
-/// there — which is a far better diagnostic than a miss in a `/system` that
-/// cannot exist.
+/// Build the tree and arm the redirect, returning the directory serving
+/// `/system`. Never fails the launch: wrong glyphs beat refusing to start, and
+/// with the redirect armed a miss shows under `linker::paths` tracing.
 pub fn install() -> PathBuf {
     let root = cache_root();
     let fonts_dir = root.join("fonts");

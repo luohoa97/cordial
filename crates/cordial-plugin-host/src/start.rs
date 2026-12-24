@@ -1,16 +1,11 @@
 use super::*;
 
-/// Start every approved plugin. Returns how many are running.
-///
-/// Never fails the launch. A plugin that will not start is reported and skipped:
-/// the client working without a plugin is a much better outcome than a plugin
-/// stopping the client.
+/// Start every approved plugin and return how many are running. Never fails the
+/// launch: a plugin that will not start is reported and skipped.
 pub fn start_all() -> usize {
-    // **Both roots, and the system one first**: reading only the user root leaves every
-    // built-in listed and granted but never started. System first also means a directory in a
-    // writable location cannot take a first-party id (Cordial ships the web-view interceptor as
-    // a plugin); `flags::collect` reads them in the same order, pinned by
-    // `flags::tests::a_user_plugin_cannot_shadow_a_first_party_id`.
+    // Both roots, the system one first, so that a directory in a writable
+    // location cannot take a first-party id. `flags::collect` reads them in the
+    // same order (`flags::tests::a_user_plugin_cannot_shadow_a_first_party_id`).
     let mut found = manifest::discover(&manifest::system_plugin_root());
     let builtin = found.len();
     for plugin in manifest::discover(&manifest::plugin_root()) {
@@ -28,12 +23,9 @@ pub fn start_all() -> usize {
     if builtin > 0 {
         tracing::info!(target: "plugins", "{builtin} built-in, {} installed", found.len() - builtin);
     }
-    // Developer-mode folders, loaded where they live (see `manifest::discover_unpacked`).
-    //
-    // **Deduplicated here**, because `discover`'s `seen_ids` is internal to one call. Two
-    // processes under one id would share a grant set, a writer slot and an event namespace. The
-    // installed one wins, and the loser is named so a developer knows why their copy is
-    // ignored.
+    // Developer-mode folders (`manifest::discover_unpacked`), deduplicated here
+    // because two processes under one id would share a grant set, writer slot
+    // and event namespace. The installed one wins.
     for plugin in manifest::discover_unpacked() {
         let id = plugin.manifest.id.clone();
         if found.iter().any(|p| p.manifest.id == id) {
@@ -51,17 +43,13 @@ pub fn start_all() -> usize {
         return 0;
     }
 
-    // Plugin *code* is installed once for the machine; what a plugin is
-    // allowed to do, and anything it remembers, belong to the profile
-    // (ADR-013). An approval given in a throwaway profile is not an approval
-    // here, so the grants are read from this profile and nowhere else.
+    // Code is installed once per machine, but grants belong to the profile
+    // (ADR-013), so they are read from this one only.
     let profile = env().profile();
     grants::migrate_legacy_into(&profile);
     let grants_path = grants::path_in(&profile);
-    // Where a plugin that will not start says so, for the settings window to
-    // read. See `cordial_plugins::health`: a plugin whose process fails is
-    // otherwise indistinguishable in Settings from one that works and has not
-    // done anything yet.
+    // Where a plugin that will not start says so, for Settings
+    // (`cordial_plugins::health`).
     let health_path = cordial_plugins::health::path_in(&profile);
     let approved = grants::load(&grants_path);
     let store = Store::new(&profile);
@@ -74,27 +62,15 @@ pub fn start_all() -> usize {
     for plugin in found {
         let id = plugin.manifest.id.clone();
 
-        // Checked before anything about grants, and before the process is
-        // spawned at all. The bug this fixes was `start_all` never reading
-        // `plugin-enabled.json` in the first place, so Settings' switch wrote
-        // a file nothing consulted; a plugin that started and then had every
-        // request refused would still be the "stub that lies" shape AGENTS.md
-        // warns about, just moved into a process. Absence in the file means
-        // enabled — `enablement::is_enabled` already encodes that, and a
-        // plugin nobody has an opinion about must keep running subject to its
-        // grants, the same as before this change, or turning this bug off
-        // would quietly turn a different one on.
+        // Checked before grants and before spawning. Absence in
+        // `plugin-enabled.json` means enabled (`enablement::is_enabled`).
         if !enabled_in_profile(&profile, &id) {
             tracing::debug!(target: "plugins", "plugin {id}: disabled in Settings, not started");
             continue;
         }
 
-        // A plugin with no entry module is data — a texture pack, a flag
-        // preset, a set of preferences — and there is nothing to spawn. Said
-        // plainly rather than falling through to "no capabilities granted",
-        // which would report a working asset pack as a failed plugin and send
-        // its author looking for a permission that was never involved.
-        // ADR-021: code is a property read off the manifest, not a category.
+        // No entry module means data only (a texture pack, a flag preset), which
+        // is not a failed plugin (ADR-021).
         if !plugin.has_code() {
             tracing::debug!(target: "plugins", "plugin {id}: data only, nothing to start");
             continue;
@@ -114,15 +90,9 @@ pub fn start_all() -> usize {
             continue;
         }
 
-        // **Unpacked plugins reload as they are edited; installed ones do
-        // not.** An installed plugin does not change under a running client,
-        // so watching one is a thread doing nothing; an unpacked one is by
-        // definition the thing somebody is working on. Deno's own `--watch`
-        // does the reloading -- see `sandbox::command`. It is also why an
-        // unpacked plugin is invisible to the hot-swap reconciler below:
-        // `reconcile::desired_state` never returns one, so this flag is the
-        // one thing `spawn_one` cannot recompute from `plugin` alone and has
-        // to be told.
+        // Unpacked plugins reload as they are edited, by Deno's `--watch`
+        // (`sandbox::command`). The reconciler never sees them, so `spawn_one`
+        // has to be told.
         let unpacked = manifest::unpacked_dirs().contains(&plugin.dir);
         let want = cordial_plugins::reconcile::Desired {
             fingerprint: cordial_plugins::reconcile::fingerprint_of(&plugin),
@@ -139,16 +109,11 @@ pub fn start_all() -> usize {
     started
 }
 
-/// Turn one attempt's outcome into the bookkeeping the reconciler reads next tick, and log it.
-/// Returns whether it started.
-///
-/// **The record is what stops a retry storm**: a failure goes into [`Shared::blocked`] and is
-/// not retried until [`cordial_plugins::reconcile::Blocked::allows_retry`] says something
-/// relevant changed. A plugin waiting for Deno is not reported here: [`announce_waiting`] names
-/// them all in one line.
-///
-/// An unpacked plugin is reported every time and never recorded, since the reconciler never
-/// sees it.
+/// Turn one attempt's outcome into what the reconciler reads next tick, log it,
+/// and return whether it started. A failure goes into [`Shared::blocked`] and is
+/// not retried until [`cordial_plugins::reconcile::Blocked::allows_retry`] says
+/// so. Plugins waiting for Deno are reported by [`announce_waiting`] instead,
+/// and unpacked ones are reported but never recorded.
 pub(super) fn settle(
     shared: &Shared,
     want: &cordial_plugins::reconcile::Desired,
@@ -196,15 +161,9 @@ pub(super) fn log_waiting(line: &str) {
     tracing::warn!(target: "plugins", "{line}");
 }
 
-/// Name every plugin currently waiting for Deno, once, when the set gains a
-/// member the log has not yet mentioned.
-///
-/// **This is the only place that says "Deno is missing" in the log.** It
-/// carries the advice, and the sentence about restarting is here because it is
-/// checkable: `reconcile_tick` looks for the interpreter on every pass while
-/// anything is waiting and starts those plugins the tick it appears, so
-/// installing Deno needs no restart. It used to tell the user to restart,
-/// which was true only because nothing had ever been tested the other way.
+/// Name every plugin waiting for Deno, when the set gains a member. It is the
+/// only place the log says Deno is missing, and no restart is needed:
+/// `reconcile_tick` looks for the interpreter while anything waits.
 pub(super) fn announce_waiting(shared: &Shared, say: &dyn Fn(&str)) {
     use cordial_plugins::reconcile::BlockKind;
     let mut map = shared.blocked.lock().unwrap_or_else(|e| e.into_inner());
@@ -227,18 +186,13 @@ pub(super) fn announce_waiting(shared: &Shared, say: &dyn Fn(&str)) {
     ));
 }
 
-/// Bring one plugin up: resolve its entry, spawn it, run the handshake, register it in every
-/// map in [`Shared`] and start its serving thread. [`settle`] turns the result into bookkeeping
-/// and log.
-///
-/// **Fresh launch and hot swap both use this**, so they cannot drift on what "started" means.
-/// Deciding *whether* to call it (enabled, has code, holds a capability, grant intersection) is
-/// the caller's job.
+/// Bring one plugin up: spawn it, run the handshake, register it in every map in
+/// [`Shared`] and start its serving thread. Fresh launch and hot swap both use
+/// this; deciding whether to call it is the caller's job.
 ///
 /// `effective_granted` is what the broker enforces. `tracked_granted` is what
-/// `RunningPlugin::snapshot` remembers for the next tick's comparison with the raw grants file.
-/// They differ only when a hot-swap restart gives the broker `intersect_for_restart`'s narrower
-/// set; recording that instead would misfire every tick after (see [`RunningPlugin`]).
+/// `RunningPlugin::snapshot` remembers, and differs only on a hot-swap restart
+/// (see [`RunningPlugin`]).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn spawn_one(
     plugin: &manifest::Plugin,
@@ -269,37 +223,24 @@ pub(super) fn spawn_one(
             // pid rather than a handle on `proc` itself.
             let pid = proc.pid();
 
-            // The handshake, before the plugin has asked for anything, so
-            // that reading its own configuration — the first thing most
-            // plugins do — costs no round trip. Best effort: a plugin that
-            // died on startup is reported by its stdout closing, not here.
+            // The handshake, so the plugin's first read of its configuration
+            // costs no round trip. Best effort.
             let _ = proc.push(&settings::init_push(Some(store), &plugin.manifest.preferences, &id, &effective_granted));
 
-            // Registered before the process is handed to its own thread:
-            // another plugin's `events.publish` has to be able to find
-            // this writer immediately, not only once this thread gets
-            // around to inserting it, which would be a race against
-            // whichever plugin started first getting to publish first.
+            // Registered before the process goes to its thread, so another
+            // plugin's `events.publish` cannot race it.
             shared.writers.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), proc.writer());
 
-            // The core bus's end of the same plugin, registered at the
-            // same moment and for the same reason: a `client.launch`
-            // published the instant `start_all` returns must find this
-            // plugin, not race the thread that is about to serve it.
-            //
-            // A `Pump` rather than the `Writer` above -- see
-            // `publish_core`. Its own thread does the blocking write, so
-            // the client thread that published never touches this pipe.
+            // The core bus's end, registered now so a `client.launch` published
+            // as soon as `start_all` returns finds it. A `Pump`, so the
+            // publishing client thread never touches the pipe.
             shared.listeners.lock().unwrap_or_else(|e| e.into_inner()).insert(
                 id.clone(),
                 Listener { pump: Arc::new(Pump::start(proc.writer())), granted: effective_granted.clone() },
             );
 
-            // The reconciler's own record. `fingerprint_of` reads the same
-            // two small files `desired_state` already read to decide this
-            // plugin was worth starting; a third read a moment later is the
-            // price of `spawn_one` not being handed a `Desired` directly --
-            // `start_all` has no such value, only a bare `manifest::Plugin`.
+            // The reconciler's own record, fingerprinted afresh because
+            // `start_all` has no `Desired` to hand over.
             shared.running.lock().unwrap_or_else(|e| e.into_inner()).insert(
                 id.clone(),
                 RunningPlugin {
@@ -324,31 +265,19 @@ pub(super) fn spawn_one(
                 .spawn(move || serve(proc, broker, store, shared, plugin_dir, declared, grants_path))
                 .ok();
             tracing::debug!(target: "plugins", "plugin {id}: started");
-            // **Clearing matters as much as recording.** A warning left
-            // behind after the thing is fixed teaches people to ignore
-            // warnings, which costs more than the one it was pointing at.
-            // Writes nothing when there was nothing to clear.
+            // Clear the old warning, or people learn to ignore warnings.
             let _ = cordial_plugins::health::clear(health_path, &id);
             Spawn::Started
         }
         Err(e) => {
-            // **Name Deno**, because a missing interpreter is the common case: only Arch
-            // packages it, and the bare errno names no file.
-            //
-            // **Missing means "no interpreter anywhere", not "the spawn said ENOENT".** A
-            // `NotFound` with an interpreter present is something else (a vanished `bwrap`, an
-            // unreadable entry), and telling that user to install Deno would mislead.
+            // Name Deno, the common case (only Arch packages it). Missing means
+            // no interpreter anywhere, not merely `NotFound`, which could be a
+            // vanished `bwrap`.
             let missing = e.kind() == std::io::ErrorKind::NotFound && !cordial_plugins::sandbox::interpreter_present();
             let (kind, detail) = if missing {
-                // Inside the Flatpak there is no route to a host package
-                // manager or to https://deno.com's installer -- the
-                // sandbox has no host filesystem access at all -- so the
-                // native install advice is not something a Flatpak user
-                // can act on. Settings already has a "Deno is not
-                // installed" row with a Download button for exactly this
-                // case (see `settings/plugins.rs`'s "Plugin runtime" group), so
-                // point there instead. Neither says "restart": the
-                // reconciler starts the plugin when Deno appears.
+                // The Flatpak sandbox has no route to a host package manager or
+                // installer, so point at Settings' Download button
+                // (`settings/plugins.rs`). No restart is needed.
                 let how = if cordial_plugins::sandbox::in_flatpak() {
                     "Open Settings \u{2192} Plugins and use Download to fetch it"
                 } else {
@@ -369,17 +298,13 @@ pub(super) fn spawn_one(
     }
 }
 
-/// Register every enabled plugin's `overlay/` directory with the asset resolver, before the
-/// engine asks for anything.
+/// Register every enabled plugin's `overlay/` with the asset resolver before the
+/// engine asks for anything. A shipped overlay needs no capability, because
+/// enabling the plugin is the consent; `assets.override` gates a running process
+/// registering a directory of its choosing (ADR-007, ADR-021).
 ///
-/// **A shipped overlay directory needs no capability**: like `flags.json` in `flags::collect`,
-/// it is what the plugin *is*, and enabling it is the consent. `assets.override` gates
-/// something else, a **running** process asking to register a directory of its choosing
-/// (ADR-007). Without this, a data-only plugin could not overlay anything (ADR-021).
-///
-/// System root first, then user, sorted within each, matching `flags::collect` including that a
-/// user plugin may not shadow a first-party id. Registration order is precedence order: last
-/// wins.
+/// Same order as `flags::collect`, system then user, sorted, no shadowing of
+/// first-party ids. Later registrations win.
 pub fn register_static_overlays() -> usize {
     let profile = env().profile();
     let mut claimed: std::collections::BTreeSet<String> = Default::default();
@@ -404,13 +329,8 @@ pub fn register_static_overlays() -> usize {
     registered
 }
 
-/// Whether `id` is allowed to run in `profile_dir`, per Settings' plugin
-/// toggle (`cordial_plugins::enablement`).
-///
-/// A thin wrapper rather than calling `enablement::is_enabled` straight from
-/// `start_all`, so this file's own tests can exercise the decision on a
-/// scratch profile directory without going through manifest discovery and
-/// process spawning to do it.
+/// Whether Settings' toggle lets `id` run in `profile_dir`, apart so tests need
+/// no discovery or spawning.
 pub(super) fn enabled_in_profile(profile_dir: &std::path::Path, id: &str) -> bool {
     enablement::is_enabled(profile_dir, id)
 }

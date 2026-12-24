@@ -1,21 +1,13 @@
-//! Decisions about a game window that must be the same for every runtime.
-//!
-//! The Android window and Rosemary's GTK host each re-implemented these and
-//! drifted: Rosemary had Ctrl+Q and no F11, Android had F11 and no Ctrl+Q.
-//! Everything here is pure -- no GTK, no Wayland objects, no engine -- so both
-//! hosts can depend on it and a test pins the behaviour once. The lock state
-//! machine and key translation stay with each host because they touch its
-//! own objects (ADR-001: nothing here reaches into an engine).
+//! Game window decisions that must be the same for every runtime. Pure: no GTK,
+//! Wayland objects or engine (ADR-001). The lock state machine and key
+//! translation stay with each host.
 
-/// Which surface a pointer lock should be requested on.
-///
-/// A lock on the canvas subsurface is the default, but KWin only behaves with
-/// one on the toplevel, and sway activates one only on the surface with keyboard
-/// focus, which is always the toplevel, so both get that. `chosen` is the user's
-/// override (`toplevel` or `canvas`). Returns true for the toplevel.
-///
-/// Hyprland changed sides in 0.57 and is not decided here: the Android window
-/// starts on the canvas and tries the toplevel when nothing answers (ADR-060).
+/// Which surface to request a pointer lock on, `true` for the toplevel. The
+/// canvas subsurface is the default, but KWin only behaves with the toplevel, and
+/// sway only activates a lock on the focused surface, which is the toplevel.
+/// `chosen` is the user's override (`toplevel` or `canvas`). Hyprland 0.57 is not
+/// decided here: the Android window starts on the canvas and tries the toplevel
+/// if nothing answers (ADR-060).
 pub fn lock_on_toplevel(chosen: &str, desktop: &str, session: &str) -> bool {
     match chosen {
         "toplevel" => return true,
@@ -29,39 +21,29 @@ pub fn lock_on_toplevel(chosen: &str, desktop: &str, session: &str) -> bool {
     named("kde") || named("plasma") || named("sway")
 }
 
-/// How much of a monitor to leave for whatever else is on it.
-///
-/// Wayland offers no work area, so a panel's space is allowed for rather than
-/// read: GNOME's top bar is 37 logical pixels, this is roughly twice that.
+/// How much of a monitor to leave for panels. Wayland offers no work area, so
+/// this is about twice GNOME's 37 px top bar.
 pub const MONITOR_ALLOWANCE: i32 = 96;
 
-/// Clamp a requested window size (logical pixels) to fit one monitor.
-///
-/// The floors matter: a monitor smaller than the allowance would otherwise give
-/// a zero or negative size, which GTK reads as "no default size at all".
+/// Clamp a requested window size (logical pixels) to one monitor. The floors
+/// stop a tiny monitor giving zero or less, which GTK reads as no default size.
 pub fn fit_within(requested: (i32, i32), monitor: (i32, i32)) -> (i32, i32) {
     let max_w = (monitor.0 - MONITOR_ALLOWANCE).max(320);
     let max_h = (monitor.1 - MONITOR_ALLOWANCE).max(240);
     (requested.0.min(max_w), requested.1.min(max_h))
 }
 
-/// The smallest of the monitors, by width then height, if any are attached.
-///
-/// A Wayland client cannot choose or learn in advance which output its
-/// toplevel lands on, so only the smallest bound fits whichever it is.
+/// The smallest monitor, by width then height. A Wayland client cannot know which
+/// output its toplevel lands on, so only the smallest bound fits them all.
 pub fn smallest_monitor(monitors: &[(i32, i32)]) -> Option<(i32, i32)> {
     monitors.iter().copied().min_by_key(|&(w, h)| (w, h))
 }
 
-/// Whether the toplevel's input region should cover the canvas too.
-///
-/// A dialog over the canvas is modal. On KWin and Hyprland the pointer lock is
-/// constrained on the toplevel and activates only where the pointer is inside
-/// that surface's input region, so while the lock path wants the canvas in the
-/// region the usual cut-out must go; the engine's subsurface keeps its own
-/// input region above the parent, so clicks still reach the game. Not while
-/// the canvas is see-through (an editor or dialog drawn through it), which
-/// wants the usual cut-out for the editor's own rectangle.
+/// Whether the toplevel's input region should cover the canvas too: for a modal
+/// dialog, or while the pointer lock is on the toplevel, which activates only
+/// inside its input region (KWin, Hyprland). The engine's subsurface keeps its
+/// own region above, so clicks still reach the game. Not while the canvas is
+/// see-through, which needs the cut-out for the editor.
 pub fn claims_whole_window(dialog_up: bool, canvas_in_input_region: bool, see_through: bool) -> bool {
     dialog_up || (canvas_in_input_region && !see_through)
 }
@@ -73,15 +55,10 @@ pub struct RegionSizes {
     pub surface: (i32, i32),
 }
 
-/// Whether the regions want writing again because the window or its surface
-/// changed size.
-///
-/// GDK resends the last opaque region with every configure, so a shrinking
-/// drag leaves the compositor holding one sized for the previous, wider
-/// window: its corner squares sit past the new right edge, the real corner
-/// is claimed opaque, and the buffer's transparent pixels there show as black.
-/// Regions written only when the canvas moves miss this, because the canvas
-/// can keep its size while the window around it does not.
+/// Whether the regions want writing again because a size changed. GDK resends the
+/// last opaque region with every configure, so a shrinking drag leaves a stale,
+/// wider one and black corners. Writing only when the canvas moves misses this,
+/// as the window can resize while the canvas does not.
 pub fn region_sizes_changed(last: Option<RegionSizes>, now: RegionSizes) -> bool {
     last != Some(now)
 }
@@ -106,12 +83,9 @@ pub enum HostChord {
 const KEYVAL_F11: u32 = 0xffc8;
 const KEYVAL_Q: u32 = 0x071;
 
-/// The host chord in a GTK key press, if any.
-///
-/// F11 toggles fullscreen with no modifiers other than the locks. Ctrl+Q quits
-/// with nothing else held. Ctrl+W is deliberately not one: Control is crouch
-/// or sprint in many games and W is forward, so closing on it would end a
-/// session in the middle of play.
+/// The host chord in a GTK key press: F11 (fullscreen) or Ctrl+Q (quit), with
+/// nothing else held but locks. Not Ctrl+W, since Control and W are crouch or
+/// sprint and forward in many games.
 pub fn host_chord(keyval: u32, state: u32) -> Option<HostChord> {
     use gdk_state::*;
     let others = SHIFT | ALT | SUPER | HYPER | META;
