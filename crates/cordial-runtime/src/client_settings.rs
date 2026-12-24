@@ -5,9 +5,11 @@
 //! engine also fetches it itself about every two minutes, which costs overrides
 //! (see [`apply_overrides`]).
 //!
-//! `nativeInitClientSettings(String, String, String)` returns 0 on success. The
-//! document goes in the *first* argument with its `applicationSettings` wrapper;
-//! the other two are left empty, their meaning not established.
+//! `nativeInitClientSettings(String, String, String)` returns **0 on success**
+//! and 1 for a document it cannot use. The document goes in the *first* argument
+//! with its `applicationSettings` wrapper. The second takes an overrides document
+//! (`docs/analysis/handover.md`) and is left empty, as is the third, whose
+//! meaning is not established.
 //!
 //! The engine's `FLog`, in `appData/logs/*.log`, is the best diagnostic there is.
 
