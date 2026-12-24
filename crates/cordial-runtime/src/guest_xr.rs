@@ -898,10 +898,11 @@ const HAPTIC_FREQUENCY: usize = 24;
 const HAPTIC_AMPLITUDE: usize = 28;
 const XR_TYPE_HAPTIC_VIBRATION: u32 = 13;
 
+type LastBuzz = HashMap<(u64, u64), (i64, u32, u32, Instant)>;
+
 /// The last vibration forwarded per (action, subaction path): its duration,
 /// frequency and amplitude, and when.
-static HAPTICS: std::sync::LazyLock<Mutex<HashMap<(u64, u64), (i64, u32, u32, Instant)>>> =
-    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+static HAPTICS: std::sync::LazyLock<Mutex<LastBuzz>> = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 static HAPTIC_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static HAPTIC_DROPPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -1274,6 +1275,8 @@ struct Swapchain {
 
 /// x, y, width, height.
 type Rect = (i32, i32, u32, u32);
+/// One eye of a projection layer: swapchain, array index, rect, field of view.
+type Eye = (u64, u32, Rect, [f32; 4]);
 
 #[derive(Default)]
 struct XrState {
@@ -1286,7 +1289,7 @@ struct XrState {
     /// Both eyes of the last projection layer submitted, for the window
     /// mirror (`xr_mirror`): swapchain, array index, rect and field of view
     /// (angleLeft, angleRight, angleUp, angleDown), left first.
-    mirror: Option<[Option<(u64, u32, Rect, [f32; 4])>; 2]>,
+    mirror: Option<[Option<Eye>; 2]>,
 }
 
 static XR: std::sync::LazyLock<Mutex<XrState>> = std::sync::LazyLock::new(|| Mutex::new(XrState::default()));
@@ -1480,7 +1483,7 @@ unsafe fn end_frame(info: u64) {
         return;
     }
     let mut left = None;
-    let mut eyes: [Option<(u64, u32, Rect, [f32; 4])>; 2] = [None, None];
+    let mut eyes: [Option<Eye>; 2] = [None, None];
     let f = |m: &str| info as usize + off("XrFrameEndInfo", m);
     // SAFETY: as the caller promises, and the layer array it points at.
     let (count, layers) = unsafe { (*(f("layerCount") as *const u32), *(f("layers") as *const u64)) };

@@ -230,7 +230,7 @@ pub(crate) fn init_storage_manager(lib: linker::Library, dirs: &EngineDirs) {
     let EngineDirs { files, cache, .. } = dirs;
     if let Some(f) = lib.symbol("Java_com_roblox_client_LocalStorageManager_initStorageManagerNativeV3") {
         // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-        match unsafe { linker::game_activity::init_storage_manager(f, &files, &cache) } {
+        match unsafe { linker::game_activity::init_storage_manager(f, files, cache) } {
             Ok(()) => {
                 tracing::debug!(target: "startup", "storage manager initialised")
             }

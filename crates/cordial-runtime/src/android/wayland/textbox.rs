@@ -5,6 +5,9 @@ use std::sync::Mutex;
 
 use super::WaylandWindow;
 
+/// The editor's rectangle and the name of the source that placed it.
+pub(crate) type EditorRect = (f32, f32, f32, f32, &'static str);
+
 /// Where the editor was last actually put, for anything outside the pump that
 /// needs to know -- which today is the development control surface.
 ///
@@ -14,7 +17,7 @@ use super::WaylandWindow;
 /// editor sits correctly on the box from a polled answer. A test that read the
 /// spec would conclude the editor was nowhere, which is what happened on
 /// 2026-08-25 before this existed.
-pub(crate) static LAST_EDITOR_RECT: Mutex<Option<(f32, f32, f32, f32, &'static str)>> = Mutex::new(None);
+pub(crate) static LAST_EDITOR_RECT: Mutex<Option<EditorRect>> = Mutex::new(None);
 
 /// Which source put the editor where it is.
 ///

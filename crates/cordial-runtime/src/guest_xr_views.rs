@@ -199,6 +199,9 @@ fn turn(q: [f32; 4], p: [f32; 3]) -> [f32; 3] {
 }
 
 #[cfg(test)]
+pub(super) use tests::odd_eyes;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -263,5 +266,3 @@ mod tests {
         assert!(parallel([View { pose: [0.0; 7], ..v[0] }; 2]).is_none(), "a zero orientation is left alone");
     }
 }
-#[cfg(test)]
-pub(super) use tests::odd_eyes;

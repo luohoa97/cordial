@@ -741,6 +741,9 @@ struct View {
     fov: [f32; 4],
 }
 
+/// Four coordinates of a source or destination rectangle.
+type Quad = (i32, i32, i32, i32);
+
 /// The blit that fits the left eye into a `dw`x`dh` window with black bars:
 /// (layer, source corners, destination corners).
 ///
@@ -750,7 +753,7 @@ struct View {
 /// two-eye composite in SteamVR's style was tried and taken out again at the
 /// user's request; the left eye alone is what a person in the headset sees
 /// with that eye.
-fn compose(eye: View, dw: u32, dh: u32) -> Vec<(u32, (i32, i32, i32, i32), (i32, i32, i32, i32))> {
+fn compose(eye: View, dw: u32, dh: u32) -> Vec<(u32, Quad, Quad)> {
     let [l, r, u, d] = eye.fov;
     let mut t = [l.tan(), r.tan(), d.tan(), u.tan()];
     // A view with no usable field of view is taken as symmetric about its

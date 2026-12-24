@@ -883,7 +883,7 @@ mod inner_tests {
             Symbol { name: c"first".as_ptr(), addr: 0x10 as *mut c_void },
             Symbol { name: c"second".as_ptr(), addr: 0x20 as *mut c_void },
             // Not UTF-8: the name reads as empty rather than stopping the load.
-            Symbol { name: b"\xff\xfe\0".as_ptr() as *const c_char, addr: 0x30 as *mut c_void },
+            Symbol { name: c"\xff\xfe".as_ptr(), addr: 0x30 as *mut c_void },
         ]);
         // SAFETY: the real accessors do exactly this with their own count.
         unsafe { *count = TABLE.0.len() };
