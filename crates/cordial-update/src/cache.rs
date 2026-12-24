@@ -1,12 +1,19 @@
 //! Stamping the extracted engine with the APK it came from.
 //!
-//! **Presence alone must never be the test** for `~/.cache/cordial/lib/<abi>`: a new build would
-//! leave the old engine running against the new APK's assets, a silent mismatch that does not look
-//! like a caching problem.
+//! `~/.cache/cordial/lib/x86_64` holds `libroblox.so`, usually a symlink into the keyed store
+//! ([`crate::store`], ADR-033), where the stamp travels with the entry. **Presence alone must never
+//! be the test:** a new build would leave the old engine running against the new APK's assets, a
+//! silent mismatch that does not look like a caching problem.
 //!
-//! The stamp is the string `justfile`'s `client` recipe writes, `stat -c '%s %Y %n'` of the APK
-//! with no trailing newline. The two share the directory, and differing formats would make each
-//! re-extract 115 MB in turn. A relative `--apk` stamps differently, which costs one extraction.
+//! The stamp is the string `justfile`'s `client` recipe writes, with no trailing newline:
+//!
+//! ```text
+//! stamp="$cache/.from"
+//! want="$(stat -c '%s %Y %n' "$apk")"
+//! ```
+//!
+//! The two share the directory, and differing formats would make each re-extract 115 MB in turn.
+//! A relative `--apk` stamps differently, which costs one extraction.
 //! The extracted file's mtime cannot be used: zip preserves the stored timestamp, around 1981.
 //! Size and mtime rather than a hash, which would add half a second to every cold start to catch
 //! only a forged timestamp.
