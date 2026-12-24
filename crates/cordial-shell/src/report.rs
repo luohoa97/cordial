@@ -13,6 +13,7 @@
 //! launcher's X11 notice has to land on exactly this screen. The About dialog
 //! links here instead of carrying a second copy.
 
+use crate::settings::suffix_button;
 use crate::shell_config::ShellConfig;
 use cordial_shell::doctor::{Check, Level};
 use libadwaita as adw;
@@ -134,17 +135,25 @@ pub fn build(config: Rc<RefCell<ShellConfig>>) -> adw::Dialog {
     // save an empty report.
     let page = adw::PreferencesPage::builder().sensitive(false).build();
 
-    let group = adw::PreferencesGroup::builder()
-        .title("Diagnostics")
-        // One line. The block says what it contains by containing it, and the
-        // reasoning about what is deliberately absent lives in `diagnostics.rs`
-        // next to the code that decides it.
-        .description("Paste this into a GitHub issue, and attach the logs.")
-        .build();
+    let toasts = adw::ToastOverlay::new();
+    let (group, view) = diagnostics_group(&config, &text, &toasts);
+    page.add(&group);
+    page.add(&checks_group(&page, view, &text));
+    page.add(&issue_group(&config, &text, &toasts));
 
-    // Monospace and selectable: the columns only line up in a fixed-width font,
-    // and somebody who wants one line rather than the block should be able to
-    // take it without the button's all-or-nothing.
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(&adw::HeaderBar::new());
+    toolbar.set_content(Some(&page));
+
+    toasts.set_child(Some(&toolbar));
+
+    adw::Dialog::builder().title("Report a Problem").content_width(520).content_height(680).child(&toasts).build()
+}
+
+/// Monospace and selectable: the columns only line up in a fixed-width font,
+/// and somebody who wants one line rather than the block should be able to
+/// take it without the button's all-or-nothing.
+fn report_view() -> (gtk::TextView, gtk::Frame) {
     let view = gtk::TextView::builder()
         .editable(false)
         .monospace(true)
@@ -164,9 +173,27 @@ pub fn build(config: Rc<RefCell<ShellConfig>>) -> adw::Dialog {
     let frame = gtk::Frame::new(None);
     frame.set_child(Some(&view));
     frame.set_margin_top(6);
+    (view, frame)
+}
 
-    let copy = gtk::Button::with_label("Copy");
-    copy.set_valign(gtk::Align::Center);
+/// The block itself and the ways to take it: copy, save, and the log archive.
+fn diagnostics_group(
+    config: &Rc<RefCell<ShellConfig>>,
+    text: &Rc<RefCell<String>>,
+    toasts: &adw::ToastOverlay,
+) -> (adw::PreferencesGroup, gtk::TextView) {
+    let group = adw::PreferencesGroup::builder()
+        .title("Diagnostics")
+        // One line. The block says what it contains by containing it, and the
+        // reasoning about what is deliberately absent lives in `diagnostics.rs`
+        // next to the code that decides it.
+        .description("Paste this into a GitHub issue, and attach the logs.")
+        .build();
+
+    let (view, frame) = report_view();
+
+    let copy_row = adw::ActionRow::builder().title("Copy diagnostics").build();
+    let copy = suffix_button(&copy_row, "Copy");
     let copied = text.clone();
     copy.connect_clicked(move |b| {
         if let Some(display) = gtk::gdk::Display::default() {
@@ -178,15 +205,13 @@ pub fn build(config: Rc<RefCell<ShellConfig>>) -> adw::Dialog {
             glib::timeout_add_seconds_local_once(2, move || b.set_label("Copy"));
         }
     });
-    let copy_row = adw::ActionRow::builder().title("Copy diagnostics").build();
-    copy_row.add_suffix(&copy);
     group.add(&copy_row);
 
     // Kept from the About dialog's Troubleshooting page, which had it and the
     // Settings page did not: a report attached to an issue as a file survives
     // a paste box that mangles columns.
-    let save = gtk::Button::with_label("Save…");
-    save.set_valign(gtk::Align::Center);
+    let save_row = adw::ActionRow::builder().title("Save to a file").build();
+    let save = suffix_button(&save_row, "Save…");
     let saved = text.clone();
     save.connect_clicked(move |b| {
         let parent = b.root().and_downcast::<gtk::Window>();
@@ -210,21 +235,14 @@ pub fn build(config: Rc<RefCell<ShellConfig>>) -> adw::Dialog {
             },
         );
     });
-    let save_row = adw::ActionRow::builder().title("Save to a file").build();
-    save_row.add_suffix(&save);
     group.add(&save_row);
-
-    // The toasts live on the dialog's own overlay, created below with the rest
-    // of the layout, and this needs them before then: both buttons that save
-    // the archive report back through it.
-    let toasts = adw::ToastOverlay::new();
 
     // **The one thing a bug report needed that this screen did not offer.**
     // Issue threads kept asking for terminal output, the engine's log and a
     // coredump by hand, from people who were not running anything in a
     // terminal. See `log_export` for what goes in and what is taken out.
-    let logs = gtk::Button::with_label("Save logs…");
-    logs.set_valign(gtk::Align::Center);
+    let logs_row = adw::ActionRow::builder().title("Save logs").subtitle(LOGS_SUBTITLE).build();
+    let logs = suffix_button(&logs_row, "Save logs…");
     {
         let (toasts, config, text) = (toasts.clone(), config.clone(), text.clone());
         logs.connect_clicked(move |b| {
@@ -242,19 +260,18 @@ pub fn build(config: Rc<RefCell<ShellConfig>>) -> adw::Dialog {
         .build();
     detailed.connect_active_notify(|row| crate::launch::set_detailed_log(row.is_active()));
     group.add(&detailed);
-    let logs_row = adw::ActionRow::builder().title("Save logs").subtitle(LOGS_SUBTITLE).build();
-    logs_row.add_suffix(&logs);
     group.add(&logs_row);
     group.add(&frame);
-    page.add(&group);
+    (group, view)
+}
 
-    // The block and the doctor's checks. Filled in when they finish: the block
-    // asks the package manager who installed Cordial, which took pacman up to 8 s
-    // on a busy PC for a copy no package owns, the Vulkan question runs a child
-    // process and the D-Bus ones can wait on a session bus. So they are asked on
-    // workers and the screen opens at once.
+/// The block and the doctor's checks. Filled in when they finish: the block
+/// asks the package manager who installed Cordial, which took pacman up to 8 s
+/// on a busy PC for a copy no package owns, the Vulkan question runs a child
+/// process and the D-Bus ones can wait on a session bus. So they are asked on
+/// workers and the screen opens at once.
+fn checks_group(page: &adw::PreferencesPage, view: gtk::TextView, text: &Rc<RefCell<String>>) -> adw::PreferencesGroup {
     let checks_group = adw::PreferencesGroup::builder().title("This machine").description("Checking…").build();
-    page.add(&checks_group);
     {
         let checks_group = checks_group.clone();
         let (text, page) = (text.clone(), page.clone());
@@ -279,7 +296,15 @@ pub fn build(config: Rc<RefCell<ShellConfig>>) -> adw::Dialog {
             }
         });
     }
+    checks_group
+}
 
+/// The way to the issue tracker, offering the log archive first.
+fn issue_group(
+    config: &Rc<RefCell<ShellConfig>>,
+    text: &Rc<RefCell<String>>,
+    toasts: &adw::ToastOverlay,
+) -> adw::PreferencesGroup {
     let where_group = adw::PreferencesGroup::builder().title("Bugs and feature requests").build();
     // A link row rather than prose with a URL in it: this is the last place
     // somebody is before they give up, and it should take one press to get from
@@ -336,15 +361,7 @@ pub fn build(config: Rc<RefCell<ShellConfig>>) -> adw::Dialog {
         });
     }
     where_group.add(&issues);
-    page.add(&where_group);
-
-    let toolbar = adw::ToolbarView::new();
-    toolbar.add_top_bar(&adw::HeaderBar::new());
-    toolbar.set_content(Some(&page));
-
-    toasts.set_child(Some(&toolbar));
-
-    adw::Dialog::builder().title("Report a Problem").content_width(520).content_height(680).child(&toasts).build()
+    where_group
 }
 
 /// **`GtkUriLauncher`, not `cordial_plugins::urlopen`, and the difference is
