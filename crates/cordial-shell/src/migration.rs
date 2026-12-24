@@ -1,29 +1,17 @@
 //! The first launch after ADR-054: moving what the old layout held into the
-//! store, once.
+//! store, once, before the window exists, so the same build keeps launching.
 //!
-//! Before it, a launch followed the slot `lib/<abi>`, so a Sober-only machine
-//! had no entry in the store and one with a chosen file had that file as its
-//! only source. Both must keep launching the same build, so this runs before the
-//! window exists and files them.
+//! First a store left in `~/.cache/cordial/builds` moves to `$XDG_DATA_HOME`
+//! (`store::relocate`), since cleaners delete caches. Then, per
+//! `store::migration_plan`, a slot or Sober build with nothing in the store is
+//! verified and copied in (never linked: a Flatpak sees Sober's directory
+//! read-only), and a file chosen in Settings is filed, unpinned profiles pinned
+//! to it and the setting cleared. Last, the old slot is re-pointed at the
+//! newest entry, for `just client` and `--lib-dir`.
 //!
-//! In order:
-//!
-//! 1. Moves a store left in `~/.cache/cordial/builds` to `$XDG_DATA_HOME/cordial/builds`
-//!    (`cordial_update::store::relocate`), because a cache is what cleaners
-//!    delete and a pinned build may not be obtainable again.
-//! 2. Does what `cordial_update::store::migration_plan` says is owed: a slot or
-//!    Sober build with nothing in the store is verified, **copied** (never
-//!    linked: a Flatpak sees Sober's directory through a read-only grant) and
-//!    filed with its provenance; a file chosen in Settings is filed, every
-//!    profile with no pin is pinned to it, and the setting is cleared.
-//! 3. Re-points the old slot at the newest entry, for `just client` and
-//!    hand-typed `--lib-dir`.
-//!
-//! **Once, by construction**: success removes every condition that triggered it.
-//! A failure (an archive that does not verify) leaves them, is reported here and
-//! on the first-run screen, and is tried again next time.
-//!
-//! **Nothing of Sober's is deleted, moved or written to, in any path.**
+//! Success removes what triggered it; a failure leaves it, is reported and is
+//! retried next time. Nothing of Sober's is deleted, moved or written, on any
+//! path.
 
 use cordial_update::provider::{self, import};
 use cordial_update::store::{self, Legacy, Slot, Source, Step};
@@ -173,10 +161,8 @@ fn file(apk: &Path, source: Source, env: &Env) -> Result<String, String> {
     .map_err(|e| e.to_string())
 }
 
-/// Pin every profile that has no pin to `version`. Returns who was pinned.
-///
-/// A user who chose a file meant that file, and Latest would otherwise move
-/// every such profile onto whatever the store holds newest.
+/// Pin every profile without a pin to `version` and return them. A user who
+/// chose a file meant it, and Latest would move them to the newest entry.
 pub fn pin_unpinned(profile_dirs: &[PathBuf], version: &str) -> Vec<String> {
     let mut pinned = Vec::new();
     for dir in profile_dirs {
@@ -208,10 +194,9 @@ pub fn slot_state(slot: &Path, store_root: &Path) -> Slot {
     }
 }
 
-/// The archive the slot's engine was extracted from, if it still exists.
-///
-/// The stamp is `size mtime path` (see `cordial_update::cache`), and a path may
-/// hold spaces, so it is everything after the second field.
+/// The archive the slot's engine was extracted from, if it still exists. The
+/// stamp is `size mtime path` (`cordial_update::cache`) and a path may hold
+/// spaces.
 pub fn slot_archive(slot: &Path) -> Option<PathBuf> {
     let stamp = cordial_update::cache::stamp_of(slot)?;
     let mut fields = stamp.splitn(3, ' ');
@@ -221,25 +206,19 @@ pub fn slot_archive(slot: &Path) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
-/// The archive an entry kept without its own archives was taken from.
-///
-/// The 0.24.1 Flatpak extracts Sober's engine into an entry and then fails to
-/// hard link Sober's archives across the read-only mount (`EXDEV`), keeping the
-/// entry "without its archives". The entry is moved with the rest of the cache
-/// store, which is correct, and it is then the only record left of what the
-/// old launch was running: the slot link into the cache now dangles. Its own
-/// `.from` stamp names the archive, in the slot's format; Sober's directory is
-/// the fallback for a stamp whose file has since been replaced or is unreadable,
-/// and only because an entry like this exists, so Sober alone still files nothing.
+/// The archive of an entry kept without its own. The 0.24.1 Flatpak could not
+/// hard link Sober's archives across the read-only mount and kept such an
+/// entry, leaving the slot link dangling after the move. Its `.from` stamp
+/// names the archive; Sober's directory is the fallback, only because such an
+/// entry exists, so Sober alone still files nothing.
 pub fn orphan_archive(entries: &[store::Entry], sober: Option<&Path>) -> Option<PathBuf> {
     let newest = entries.iter().filter(|e| !e.complete).max_by(|a, b| store::compare(&a.version, &b.version))?;
     slot_archive(&newest.dir).or_else(|| sober.map(Path::to_path_buf))
 }
 
-/// Point the old slot at the newest entry, when it is free to be pointed:
-/// absent, or a link (including a dangling one left by the move). A real
-/// directory is somebody's engine -- the override's, or `just client`'s -- and
-/// is left alone.
+/// Point the old slot at the newest entry when it is absent or a link. A real
+/// directory is somebody's engine (the override's or `just client`'s) and is
+/// left alone.
 fn repoint_slot(slot: &Path, store_root: &Path) {
     let free = match std::fs::symlink_metadata(slot) {
         Ok(m) => m.file_type().is_symlink(),
@@ -248,10 +227,9 @@ fn repoint_slot(slot: &Path, store_root: &Path) {
     if !free {
         return;
     }
-    // The newest *complete* entry, not the newest launchable one: entries the
-    // old layout left have not been checked yet (the first launch does that),
-    // and the slot is for `just client` and hand-typed `--lib-dir`, which read
-    // nothing but an engine and its archive.
+    // The newest complete entry, not the newest launchable one: old entries are
+    // not yet verified, and the slot's users read only an engine and its
+    // archive.
     let newest = store::list_in(store_root)
         .into_iter()
         .filter(|e| e.complete)
@@ -464,12 +442,10 @@ mod tests {
         assert_eq!(slot_state(&slot, &store_root), Slot::Absent, "dangling");
     }
 
-    /// What the 0.24.1 Flatpak leaves for a user whose Roblox came from Sober:
-    /// an engine-only entry in the cache store (the hard link across Sober's
-    /// read-only mount failed), a slot link into it, and Sober's archives where
-    /// they always were. The first launch after the upgrade must complete that
-    /// entry from them, say so, and offer the update once; it used to move the
-    /// entry, file nothing, and refuse every launch.
+    /// What the 0.24.1 Flatpak leaves a Sober user: an engine-only entry in the
+    /// cache store, a slot link into it and Sober's archives. The next launch
+    /// must complete the entry from them, not file nothing and refuse to
+    /// launch.
     #[test]
     fn an_engine_only_entry_the_old_flatpak_kept_from_sober_is_completed_from_sober() {
         let dir = scratch("engine-only");

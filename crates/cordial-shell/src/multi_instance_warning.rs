@@ -1,22 +1,12 @@
-//! Two Cordial clients, on two different profiles, running at once.
+//! Two clients on two different profiles at once. ADR-012's `flock` refuses two
+//! on one profile, but two profiles are allowed although Roblox watches for two
+//! sessions from one machine, so this warns: Cordial cannot tell which second
+//! account it would flag.
 //!
-//! ADR-012's `flock` refuses two clients on *one* profile, which would corrupt
-//! storage. Two different profiles are allowed, but Roblox's own enforcement
-//! watches for two sessions from one machine and the account is what is at
-//! risk. So this warns rather than refuses: Cordial cannot tell a legitimate
-//! second profile from one Roblox would flag.
-//!
-//! Unlike `root_warning`, it is shown once and remembered. It is a plain
-//! sentence that stays understood, people who multi-instance do so every
-//! session, and a dialog on each launch would be clicked past. Root's hazards
-//! are silent and technical and cost a fresh hour each time.
-//!
-//! The flag is `ShellConfig::multi_instance_warning_seen` in `shell.json`, above
-//! every profile: kept per profile like `plugin-consent-seen.json`, it would
-//! fire again exactly when somebody creates a second one.
-//!
-//! Detection is `profile::other_profile_is_running`, which asks the kernel
-//! whether a lock is held rather than whether a `.lock` file was left behind.
+//! Shown once, unlike `root_warning`, or people who multi-instance would click
+//! past it every time. The flag is `ShellConfig::multi_instance_warning_seen`,
+//! above every profile, or it would fire again when somebody creates a second
+//! one.
 
 use crate::shell_config::ShellConfig;
 use libadwaita as adw;
@@ -25,10 +15,8 @@ use libadwaita::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// Ask before launching a second profile alongside one already running.
-/// `proceed` runs only if the user accepts, and acceptance is written to
-/// `shell.json` before it runs so the dialog does not return on the next
-/// launch.
+/// Ask before launching a second profile alongside a running one. `proceed`
+/// runs only on accept, after acceptance is written to `shell.json`.
 pub fn confirm(window: &gtk::Window, config: &Rc<RefCell<ShellConfig>>, proceed: impl Fn() + 'static) {
     let dialog = adw::AlertDialog::builder()
         .heading("Warning")
@@ -53,12 +41,7 @@ pub fn confirm(window: &gtk::Window, config: &Rc<RefCell<ShellConfig>>, proceed:
     dialog.present(Some(window));
 }
 
-/// Record acceptance so the warning does not show again. Best-effort: a
-/// write that fails leaves the in-memory flag set for the rest of this
-/// process (so this launch and this session do not re-ask), and only a
-/// failure to persist would bring the dialog back on a later run — reported
-/// rather than escalated, on the same footing as every other `shell.json`
-/// write in this crate.
+/// Record acceptance. If the write fails, this session still does not re-ask.
 fn mark_seen(config: &Rc<RefCell<ShellConfig>>) {
     config.borrow_mut().multi_instance_warning_seen = true;
     let path = crate::shell_config::path();
