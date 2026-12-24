@@ -94,6 +94,8 @@ pub struct Details {
     pub playing: Option<u64>,
     /// Unix seconds. Roblox does not say what counts as an update.
     pub updated: Option<i64>,
+    /// The place the game starts in.
+    pub root_place: Option<u64>,
 }
 
 /// How long the answer to a search is used again. It has the numbers of players
@@ -554,6 +556,7 @@ fn parse_details(answer: &Value) -> HashMap<u64, Details> {
                 verified: entry["creator"]["hasVerifiedBadge"] == true,
                 playing: entry["playing"].as_u64(),
                 updated: updated.map(|at| at.to_unix()),
+                root_place: entry["rootPlaceId"].as_u64().filter(|&place| place > 0),
             };
             Some((entry["id"].as_u64()?, details))
         })
@@ -946,7 +949,7 @@ mod tests {
     #[test]
     fn details_are_read_by_id_and_a_date_is_a_time() {
         let answer = json!({ "data": [
-            { "id": 7, "name": " A\ngame ", "playing": 12, "updated": "1970-01-02T00:00:00.007Z",
+            { "id": 7, "name": " A\ngame ", "playing": 12, "updated": "1970-01-02T00:00:00.007Z", "rootPlaceId": 70,
               "creator": { "name": "Right", "hasVerifiedBadge": true } },
             { "id": 8, "updated": "soon" }, { "name": "no id" },
         ] });
@@ -957,6 +960,7 @@ mod tests {
             verified: true,
             playing: Some(12),
             updated: Some(86_400),
+            root_place: Some(70),
         };
         assert_eq!((details.len(), &details[&7], &details[&8]), (2, &expected, &Details::default()));
         assert!(parse_details(&json!(null)).is_empty());

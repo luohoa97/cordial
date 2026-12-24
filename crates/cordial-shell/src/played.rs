@@ -349,8 +349,15 @@ impl Shelf {
         first.is_some_and(|first| first.grab_focus())
     }
 
+    /// Where joining `game` goes: its first place, when Roblox has said. The
+    /// macOS client's history has the place that was joined, which may be one
+    /// Roblox only lets a teleport into.
+    pub fn place(&self, game: &Played) -> u64 {
+        self.imp().now.borrow().get(&game.universe).and_then(|details| details.root_place).unwrap_or(game.place)
+    }
+
     fn join(&self, i: usize) {
-        let place = self.imp().cards.borrow().get(i).map(|card| card.game.place.to_string());
+        let place = self.imp().cards.borrow().get(i).map(|card| self.place(&card.game).to_string());
         if let Some(place) = place {
             // `win.join` reads it like a pasted place ID.
             let _ = self.activate_action("win.join", Some(&place.to_variant()));
@@ -810,6 +817,28 @@ mod tests {
             assert_eq!(order, expected, "{direction:?}");
             window.destroy();
         }
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run alone with isolated XDG directories"]
+    fn joining_a_game_goes_to_its_first_place_once_roblox_has_said_which() {
+        use cordial_shell::network::{save, Mode, NetworkConfig};
+        adw::init().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        save(dir.path(), &NetworkConfig { mode: Mode::VpnRequired, check: vec!["false".into()] }).unwrap();
+        let shelf = Shelf::new();
+        let joined = std::rc::Rc::new(RefCell::new(Vec::new()));
+        let join = gio::SimpleAction::new("join", Some(glib::VariantTy::STRING));
+        let into = joined.clone();
+        join.connect_activate(move |_, place| into.borrow_mut().push(place.unwrap().get::<String>().unwrap()));
+        let actions = gio::SimpleActionGroup::new();
+        actions.add_action(&join);
+        shelf.insert_action_group("win", Some(&actions));
+        shelf.show(&[Played { universe: 1, place: 111, ..Default::default() }], dir.path());
+        shelf.join_chosen();
+        shelf.imp().now.borrow_mut().insert(1, Details { root_place: Some(100), ..Default::default() });
+        shelf.join_chosen();
+        assert_eq!(*joined.borrow(), ["111", "100"]);
     }
 
     #[test]
