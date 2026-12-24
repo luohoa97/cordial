@@ -251,22 +251,45 @@ pub fn file_into_store(
             if store::ensure_content_hash(&entry).as_ref() != Some(&incoming) {
                 return Err(Failed::Conflict { version });
             }
-            // Already kept, and byte for byte this engine. Only the archives an
-            // entry kept without them is missing are added; an entry that
-            // already holds its own `base.apk` is not re-vouched for with a
-            // signature taken from a different file.
-            let had_base = entry.join(BASE_APK).is_file();
+            // Kept already, going by the hash recorded when it was filed. The
+            // file can have been damaged since, and trusting the record alone
+            // made "Download Roblox" fetch a good engine and throw it away. A
+            // rename, so that a client running the old file keeps it.
+            let library = entry.join(engine::LIBRARY);
+            if store::hash_file(&library).ok().as_ref() != Some(&incoming) {
+                std::fs::rename(&engine, &library).map_err(|e| io(&library, e))?;
+            }
+            // An entry whose own `base.apk` is vouched for keeps it, and is not
+            // re-vouched for with a signature taken from a different file; only
+            // an archive it lacks is added. One that nothing vouches for is
+            // missing, changed or was never checked, so the archives that were
+            // just checked replace it, records and all.
+            if store::signer_of(&entry).is_some() {
+                for (name, path) in fetched {
+                    let target = entry.join(name);
+                    if !target.exists() {
+                        land(path, &target)?;
+                    }
+                }
+                let _ = store::record_source(&entry, filing.source);
+                return Ok(version);
+            }
+            // Every copy is made before the first rename, so a full disk leaves
+            // the entry as it was.
             for (name, path) in fetched {
+                land(path, &gathering.join(name))?;
+            }
+            for (name, _) in fetched {
                 let target = entry.join(name);
-                if !target.exists() {
-                    land(path, &target)?;
+                std::fs::rename(gathering.join(name), &target).map_err(|e| io(&target, e))?;
+            }
+            // The other half of an older download is not half of this one.
+            for name in [BASE_APK, SPLIT_APK] {
+                if !fetched.iter().any(|(n, _)| *n == name) {
+                    let _ = std::fs::remove_file(entry.join(name));
                 }
             }
-            if !had_base {
-                store::write_records(&entry, filing).map_err(|e| io(&entry, e))?;
-            } else {
-                let _ = store::record_source(&entry, filing.source);
-            }
+            store::write_records(&entry, filing).map_err(|e| io(&entry, e))?;
             return Ok(version);
         }
 
@@ -431,6 +454,45 @@ mod tests {
         let entries = store::list_in(&root);
         assert_eq!(entries.len(), 1, "linked, not duplicated");
         assert_eq!(entries[0].signer, signer, "an entry that holds its own archive is not re-vouched for");
+    }
+
+    /// The recorded hash still names the build, so only reading the file tells
+    /// a damaged engine from a good one.
+    #[test]
+    fn a_damaged_engine_is_replaced_by_the_same_build_downloaded_again() {
+        let dir = scratch("file-repair-engine");
+        let root = dir.join("builds");
+        let good = engine_bytes("2.730.0.790");
+        let first = stage(&root, "a.apk", &good, b"{}");
+        file_into_store(&[(BASE_APK, first)], &root, &filing(), &no_cancel()).unwrap();
+        let library = root.join("2.730.0.790").join(engine::LIBRARY);
+        std::fs::write(&library, &good[..good.len() / 2]).unwrap();
+
+        let again = stage(&root, "b.apk", &good, b"{}");
+        assert_eq!(file_into_store(&[(BASE_APK, again)], &root, &filing(), &no_cancel()).unwrap(), "2.730.0.790");
+        assert_eq!(std::fs::read(&library).unwrap(), good);
+    }
+
+    /// The launcher refuses such an entry and says to download Roblox again,
+    /// which used to keep the damaged archive because one was there.
+    #[test]
+    fn an_archive_nothing_vouches_for_is_replaced_by_the_one_just_checked() {
+        let dir = scratch("file-repair-archive");
+        let root = dir.join("builds");
+        let good = engine_bytes("2.730.0.790");
+        let first = stage(&root, "a.apk", &good, b"{}");
+        file_into_store(&[(BASE_APK, first)], &root, &filing(), &no_cancel()).unwrap();
+        let entry = root.join("2.730.0.790");
+        std::fs::write(entry.join(BASE_APK), b"cut short").unwrap();
+        std::fs::write(entry.join(SPLIT_APK), b"from another download").unwrap();
+        assert!(!store::list_in(&root)[0].launchable(), "the damage is seen");
+
+        let again = stage(&root, "b.apk", &good, b"{}");
+        let sound = std::fs::read(&again).unwrap();
+        file_into_store(&[(BASE_APK, again)], &root, &filing(), &no_cancel()).unwrap();
+        assert!(store::list_in(&root)[0].launchable());
+        assert_eq!(std::fs::read(entry.join(BASE_APK)).unwrap(), sound);
+        assert!(!entry.join(SPLIT_APK).exists(), "a half of another download is not kept beside it");
     }
 
     /// The mistake this module exists to make impossible. `base.apk` alone
