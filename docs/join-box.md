@@ -21,17 +21,19 @@ Why: [ADR-082](adr/ADR-082-the-launcher-searches-games.md).
 
 The last eight games you played on the selected profile are in a row along the bottom of the launcher, under **Jump back in**. Click one to join it again. If they do not all fit, scroll with the mouse wheel or swipe. With the keyboard, Tab to a game, then use the Left and Right arrows and Enter.
 
-In another [layout](#layouts) the games are in a list or in a row of small pictures instead. A window narrower than 700 pixels shows only the last game, under **Join**. It shows none if it is also lower than about 660 pixels, and neither does any window lower than 600. The games are also hidden while the bar is open.
+That is the default layout. In the [others](#layouts) the games are in a list or in a row of small pictures. A window narrower than 700 pixels shows only the last game, under **Join**. It shows none if it is also lower than about 660 pixels, and neither does any window lower than 600. The games are also hidden while the bar is open, except Sidebar's list.
 
-Under each game is how long you have played it and when you last did. Hold the pointer over it for the rest, such as where the server was (left out when Cordial cannot place it):
+Each game says how long you have played it and when you last did. Sidebar's list only says when, and Backdrop's small pictures have no words. Hold the pointer over a game for the rest, such as where the server was (left out when Cordial cannot place it):
 
 | Shown | What it is |
 |---|---|
 | Played | Your time in every session together, and when you last played. |
 | ms | The time to a Roblox machine near the server. That is not exactly the ping the game shows. |
-| Playing, on the picture | How many people are in the game now. |
-| Updated, on the picture | Roblox lists an update to the game since you last played. It can be a small one. |
+| Playing | How many people are in the game now. |
+| Updated | Roblox lists an update to the game since you last played. It can be a small one. |
 | FPS | The average over the whole session, without the loading, the time you touched nothing and the time the window was hidden. "1% lows" means 99 of 100 frames were at least that fast. |
+
+Shelf marks Playing and Updated on the picture. Sidebar and Backdrop write how many are playing beside the chosen game.
 
 Search results also show how long you have played a game.
 
