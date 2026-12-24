@@ -1782,8 +1782,13 @@ int cordial_call_static_strings(void* fn, const char* class_name, const char* co
 /// A static native taking `(boolean, String)`.
 ///
 /// Used for `NativeGLInterface.setTaskSchedulerBackgroundMode`, which the real
-/// client calls with `false` just before `nativeAppBridgeV2StartApp`: a
-/// scheduler left in background mode does not render.
+/// client calls just before starting the app bridge, since a scheduler left in
+/// background mode does not render:
+///
+/// ```text
+/// [FLog::AndroidGLView] rbx.datamodel: setTaskSchedulerBackgroundMode() enable:false context:ASMA.start
+/// [FLog::JNIAppBridge] nativeAppBridgeV2StartApp:
+/// ```
 int cordial_call_static_bool_string(void* fn, const char* class_name, int flag, const char* text,
                                     char* err, size_t err_len) {
     using Call = void (*)(JNIEnv*, jobject, jboolean, jstring);
