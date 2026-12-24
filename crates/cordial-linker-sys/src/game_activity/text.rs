@@ -76,8 +76,8 @@ pub struct RawTextBoxInfo {
     pub height: f32,
     /// `INFERRED`; see [`RawTextBoxInfo::height`].
     pub font_size: f32,
-    /// Roblox's `TextBox.MultiLine`, slot 5: mocktail's constructor puts
-    /// `textWrapped` at 13, which leaves 5.
+    /// Roblox's `TextBox.MultiLine`. Slot 5 comes from mocktail's constructor
+    /// order; Cordial's own captures could not place it.
     pub multiline: i32,
     /// Roblox's `Enum.TextXAlignment`, slot 6: `Left` = 0, `Right` = 1,
     /// `Center` = 2. Not alphabetical order, and `gtk_xalign` in
@@ -100,9 +100,9 @@ pub struct RawTextBoxInfo {
     /// here, Next against Done. Slot 11.
     pub return_key_type: i32,
     /// Slot 12. Both single-line login boxes report 1, so this is not
-    /// `multiline`.
+    /// `multiline`, which is slot 5.
     pub manual_focus_release: i32,
-    /// Slot 13, which is what settles [`RawTextBoxInfo::multiline`].
+    /// Roblox's `TextBox.TextWrapped`, slot 13, also from mocktail's order.
     pub text_wrapped: i32,
     /// The fifteenth slot, a third trailing boolean of unknown meaning. Leaving
     /// it out makes the whole hook fail to match.
