@@ -161,6 +161,14 @@ pub fn install_player(
     progress: &mut dyn FnMut(u64, Option<u64>),
 ) -> Result<Installed, InstallError> {
     build_dir(root, &version.upload)?;
+    // Two downloads of one build write one `.partial` and unpack into one
+    // staging directory. Taken before the look at what is kept, so the second
+    // does not fetch again what the first has just finished.
+    let _lock = crate::provider::exclusive(
+        &root.join(".downloading"),
+        "another Cordial window is already downloading a macOS build. Wait for it to finish.",
+    )
+    .map_err(InstallError::Fetch)?;
     if let Some(app) = installed_app(root, &version.upload) {
         let report = verify_app(&app, &Trust::ROBLOX)?;
         return Ok(Installed { upload: version.upload.clone(), app, report });

@@ -467,7 +467,7 @@ fn ensure_room(dir: &Path) -> Result<(), Unreachable> {
 /// dependency at all, but it only stabilised in Rust 1.89 and this workspace
 /// pins `rust-version = "1.75"` for the Flatpak runtime — see
 /// [ADR-036](../../../docs/adr/ADR-036-unsafe-is-a-boundary-not-a-convention.md).
-fn exclusive(path: &Path, busy: &str) -> Result<crate::store::Held, Unreachable> {
+pub(crate) fn exclusive(path: &Path, busy: &str) -> Result<crate::store::Held, Unreachable> {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }

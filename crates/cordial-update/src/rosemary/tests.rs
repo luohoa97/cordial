@@ -164,10 +164,11 @@ fn a_good_release_is_installed_executable_with_a_current_pointer() {
     // The marker records what was and was not checked.
     let marker = std::fs::read_to_string(root.join("0.1.0").join(MARKER)).unwrap();
     assert!(marker.contains("\"signature_chain_verified\": false"), "{marker}");
-    // Nothing is left behind in the root but the version, and the pointer.
+    // Nothing is left behind in the root but the version, the pointer and the
+    // lock, which stays so that everybody locks the same file.
     let names: Vec<_> =
         std::fs::read_dir(&root).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-    assert!(names.iter().all(|n| n == "0.1.0" || n == CURRENT), "{names:?}");
+    assert!(names.iter().all(|n| n == "0.1.0" || n == CURRENT || n == ".downloading"), "{names:?}");
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -369,6 +370,18 @@ fn a_release_whose_bundle_vouches_for_another_file_is_refused() {
     let err = run(&root, &net, false).unwrap_err();
     assert!(matches!(err, RosemaryError::Refused { .. }) && err.to_string().contains("provenance"), "{err}");
     assert!(current_appimage(&root).is_none());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_second_download_is_refused_while_one_runs() {
+    let root = tmp("busy");
+    let net = net_with(&[good("0.1.0")], &[], false);
+    let first = crate::provider::exclusive(&root.join(".downloading"), "").unwrap();
+    let refused = run(&root, &net, false).unwrap_err();
+    assert!(refused.to_string().contains("already being downloaded"), "{refused}");
+    drop(first);
+    run(&root, &net, false).expect("the first has finished");
     let _ = std::fs::remove_dir_all(root);
 }
 
