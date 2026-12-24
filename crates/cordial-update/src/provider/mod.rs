@@ -895,7 +895,7 @@ mod tests {
         crate::store::ensure_content_hash(&entry).unwrap();
         std::fs::write(entry.join("libroblox.so"), "2.738.0.1398").unwrap();
         assert!(crate::store::list_in(&root)[0].launchable(), "no record shows the damage");
-        let store = crate::install::Store { root: root.clone(), protect: vec![] };
+        let store = crate::install::Store { root: root.clone(), protect: Vec::new };
         let damage = |dir: &Path| crate::store::damage(dir, &[]);
         assert!(damage(&entry).unwrap().contains("libroblox.so"));
 
