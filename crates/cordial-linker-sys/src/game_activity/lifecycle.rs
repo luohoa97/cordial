@@ -137,6 +137,9 @@ pub fn surface_resized(handle: i64, format: i32, width: i32, height: i32) -> Res
     }
 }
 
+/// `onWindowFocusChangedNative(hasFocus)`. [`start`] already sends `true` at
+/// bring-up; this is for the `false` Android sends just before `onPauseNative`
+/// when a run ends.
 pub fn window_focus(handle: i64, focused: bool) -> Result<Option<()>, String> {
     let mut err = vec![0u8; 512];
     // SAFETY: `handle` came from `initialize`; `err` is a live buffer.

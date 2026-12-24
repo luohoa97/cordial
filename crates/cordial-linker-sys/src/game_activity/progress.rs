@@ -1,17 +1,8 @@
 use super::*;
 
-/// The focused box's spec, or `None` when nothing is focused or the engine
-/// gave Cordial no `NativeTextBoxInfo` for it.
-///
-/// `None` is not a zeroed box. A caller must not fall back to drawing an
-/// editor at the origin: an editor in the wrong place reads as a layout bug
-/// and hides the fact that the value never arrived.
-/// How many times the engine has reported a place finished loading.
-///
-/// Both `gameLoadedCallback` and `onGameLoaded` bump it, because either
-/// means the join completed and different builds have been seen to call
-/// different ones. The join watchdog waits for this to move; it is a count
-/// rather than a flag so a second join in the same session is visible.
+/// How many times the engine has reported a place finished loading, through
+/// either `gameLoadedCallback` or `onGameLoaded` (builds differ). A count, not a
+/// flag, so the join watchdog sees a second join in the same session.
 pub fn games_loaded() -> u32 {
     // SAFETY: a plain atomic load on the C++ side.
     unsafe { cordial_games_loaded() }

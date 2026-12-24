@@ -1,8 +1,8 @@
 use super::*;
 
-/// `MainGameActivity.nativeAppBridgeSetInitParams` — where the service lives,
-/// what the device is, and what the viewport looks like. The engine renders
-/// its own app shell and draws nothing until it has these.
+/// `MainGameActivity.nativeAppBridgeSetInitParams`: where the service lives, what
+/// the device is and what the viewport looks like. The engine draws nothing
+/// until it has these.
 ///
 /// # Safety
 ///
