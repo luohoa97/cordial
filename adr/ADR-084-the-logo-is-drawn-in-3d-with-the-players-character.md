@@ -62,9 +62,10 @@ only to somebody signed in.
     crash leaves it there. Two of them, and the logo stays flat until Cordial is
     updated, without OpenGL being started for it. Not one, because somebody may
     have stopped the launcher just then. Twelve good frames delete the file. A
-    crash later than that is not noticed. The sleigh's view (decision 12) has a
-    file of its own, `unfinished-3d-sleigh-starts`, because the logo's good frames
-    come first, and two crashes in either keep both flat.
+    crash later than that is not noticed. The views of decisions 12 and 13 have
+    files of their own, `unfinished-3d-sleigh-starts` and
+    `unfinished-3d-standing-starts`, because the logo's good frames come first,
+    and two crashes in any of the three keep all of them flat.
 11. **On Frostbite days it is drawn too, in Frostbite's colours and with the sleigh
     on it** (2026-12-23). Before, those days always had the flat logo, so the switch
     was on and did nothing. The sleigh is where the character would sit, so nobody
@@ -77,6 +78,13 @@ only to somebody signed in.
     sleigh has Roblox's flat picture (ADR-083, decision 12). It is empty until
     either is there, and with nobody signed in: Santa, who used to stand in, was not
     wanted. It is timed like the logo.
+13. **In the launcher's other layouts the character stands and waves** (2026-12-23;
+    ADR-081, decision 8), in a third view with a camera and a shadow of its own
+    (`character::standing`). Those layouts have only a small logo, which is drawn
+    flat. It is the same model under decisions 2 to 5, timed like the logo, and its
+    file is `unfinished-3d-standing-starts`. Where it cannot be drawn, or with the
+    switch off, Roblox's public picture of the player is there instead, asked for
+    without the account. So decision 9's "nothing is asked" is true of the shelf only.
 
 ## Evidence
 
