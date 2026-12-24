@@ -25,7 +25,7 @@ pub(super) struct PendingImeGroup {
 pub(super) struct ImeState {
     /// The composing string currently shown, spliced into the committed text
     /// at the caret — `None` when nothing is being composed. Kept apart from
-    /// `input::edit_text_buffer`'s buffer on purpose: see the `wayland` module doc.
+    /// `input::edit_text_buffer`'s buffer on purpose: preedit is not committed.
     pub(super) preedit: Option<(String, i32, i32)>,
     pub(super) pending: PendingImeGroup,
     /// Whether `enable()` has been sent for the currently focused box, so
@@ -43,9 +43,6 @@ pub(super) struct ImeState {
 }
 
 // -------------------------------------------------------------------- IME
-//
-// See the `wayland` module doc's "double-buffered" and "preedit and committed text"
-// paragraphs before changing anything below.
 
 /// Splice a composing string into committed text at the caret and report where
 /// the caret should appear.

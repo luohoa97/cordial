@@ -163,8 +163,8 @@ impl WaylandWindow {
             font_family: face.as_ref().map(|(_, f)| f.family.as_str()),
             font_weight: face.as_ref().map_or(400, |(_, f)| f.weight),
             font_italic: face.as_ref().is_some_and(|(_, f)| f.italic),
-            // Slot 10 is `textInputType`, named on 2026-09-04; the three
-            // values are the ones observed on boxes that masked their text.
+            // Slot 10 is `textInputType`; the three values are the ones
+            // observed on boxes that masked their text.
             // Roblox's own enum, not Android's `InputType` -- see the field.
             password: matches!(info.text_input_type, 5 | 9 | 10),
             // Picks the widget -- see `TextOverlay::multiline`.

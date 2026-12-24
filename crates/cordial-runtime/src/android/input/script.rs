@@ -138,7 +138,7 @@ mod tests {
     use super::*;
 
     /// `devctl text` with no box focused must still release every key it
-    /// pressed. It used to skip the release, leaving the key in `KEYS_HELD`.
+    /// pressed, or one stays in `KEYS_HELD`.
     #[test]
     fn scripted_typing_with_no_box_releases_its_keys() {
         // 'q' is evdev 16; no other test in `input` presses it.

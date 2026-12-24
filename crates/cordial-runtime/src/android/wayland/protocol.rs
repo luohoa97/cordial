@@ -98,7 +98,7 @@ static TEXT_INPUT_EVENTS: [WlMessage; 9] = [
 pub(super) static TEXT_INPUT_INTERFACE: WlInterface = WlInterface {
     name: c"zwp_text_input_v3".as_ptr(),
     // Must equal the manager's, because that is what the compositor gives this
-    // object — see the `wayland` module doc.
+    // object.
     version: 2,
     method_count: 11,
     methods: TEXT_INPUT_METHODS.as_ptr(),

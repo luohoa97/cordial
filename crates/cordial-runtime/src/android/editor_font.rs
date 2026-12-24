@@ -133,16 +133,14 @@ pub fn default_face() -> Option<&'static Face> {
 }
 
 /// Every candidate slot, in the order the trace prints them. Slot 8 is
-/// `textColor` and 0 to 4 are floats. Slot 10 is listed although
-/// `wayland/textbox.rs` reads it as `textInputType`, because that reading is
-/// itself `INFERRED`.
+/// `textColor` and 0 to 4 are floats. Slot 10 (`textInputType` in
+/// `RawTextBoxInfo`) stays listed so that reading can be tested.
 pub const CANDIDATE_SLOTS: [u8; 5] = [6, 7, 9, 10, 11];
 
 /// The slot `native/android_classes.cpp` guesses, and this module's default.
 ///
-/// **`INFERRED`, and weakly**: slot 9 read 46 (`BuilderSans-Regular.otf`) on two
-/// login-screen boxes, but slot 6 reading 0 (`Enum.Font.Legacy`) fits too
-/// (`docs/analysis/log-text-entry.md`).
+/// **`INFERRED`**: slot 9 read 46 (`BuilderSans-Regular.otf`) on two login-screen
+/// boxes, and mocktail's constructor order agrees (see `RawTextBoxInfo`).
 const DEFAULT_FONT_SLOT: u8 = 9;
 
 /// Which constructor slot to read the font id out of.

@@ -22,9 +22,9 @@ pub(super) struct XkbState {
     alt_idx: u32,
     caps_idx: u32,
 }
-// SAFETY: only ever touched from the input-pump thread (see the `wayland` module doc
-// on `pump_input_events` never running concurrently with itself); the
-// pointers are opaque libxkbcommon handles this runtime owns exclusively.
+// SAFETY: only ever touched from the input-pump thread, where `pump_input_events`
+// never runs concurrently with itself; the pointers are opaque libxkbcommon
+// handles this runtime owns exclusively.
 unsafe impl Send for XkbState {}
 unsafe impl Sync for XkbState {}
 
