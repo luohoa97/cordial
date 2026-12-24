@@ -149,7 +149,12 @@ pub fn report() {
     };
 
     let mut called: Vec<(usize, u32)> = hits.order.iter().map(|&i| (i, hits.counts[i])).collect();
+    called.retain(|&(i, _)| !answering_correctly(SYMBOLS[i].0));
     called.sort_by_key(|c| std::cmp::Reverse(c.1));
+    if called.is_empty() {
+        eprintln!("\n=== no unanswered stubs were called ===");
+        return;
+    }
 
     eprintln!("\n=== stubs called: {} distinct of {} ===", called.len(), SYMBOLS.len());
     for (i, count) in called {

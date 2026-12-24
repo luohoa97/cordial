@@ -57,7 +57,7 @@ mod tests {
 
     #[test]
     fn an_unknown_plugin_has_nothing() {
-        let mut b = Broker::new();
+        let b = Broker::new();
         assert!(!b.allows("nobody", Capability::Log));
         assert!(b.granted("nobody").is_empty());
     }
