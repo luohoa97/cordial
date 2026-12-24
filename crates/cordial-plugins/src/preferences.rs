@@ -1,8 +1,8 @@
 //! What a plugin declares it wants asked, and the answers Cordial keeps.
 //!
-//! A plugin cannot draw (ADR-003), so it declares fields in its `plugin.json` and Cordial
-//! renders an `AdwPreferencesPage` from them: the effect-not-channel shape of ADR-007. See
-//! [ADR-020](../../../docs/adr/ADR-020-declarative-plugin-preferences.md).
+//! A plugin cannot draw (ADR-003), so it declares fields in its `plugin.json` and Cordial renders
+//! an `AdwPreferencesPage` from them
+//! ([ADR-020](../../../docs/adr/ADR-020-declarative-plugin-preferences.md)).
 //!
 //! ```json
 //! {
@@ -16,43 +16,30 @@
 //! }
 //! ```
 //!
-//! **The declaration is the signal.** There is no `has-preferences` key or capability: a plugin
-//! has a page exactly when it declares at least one field, so the two cannot disagree.
+//! A plugin has a page exactly when it declares a field; there is no separate flag to disagree.
 //!
 //! **Cordial is the only writer, and this is not `settings.json`.** [`crate::settings`] is
-//! replaced whole by the plugin's `settings.set`, which would lose anything a user typed.
-//! Preferences live beside it at `<profile>/plugins/<id>/preferences.json` and there is
-//! deliberately no `preferences.set`: a plugin that could rewrite its values could show its own
-//! choice back to the user as theirs. Per profile (ADR-013).
+//! replaced whole by the plugin's `settings.set`, which would lose what a user typed. Preferences
+//! live beside it at `<profile>/plugins/<id>/preferences.json` (ADR-013) with deliberately no
+//! `preferences.set`: a plugin that rewrote them could show its own choice back as the user's.
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-/// How many fields one plugin may declare.
-///
-/// A preferences page is a page a person reads. Past a certain length that
-/// stops being true, and the failure is not a crash — it is a wall of switches
-/// nobody can find anything in. The cap is also what stops a malformed or
-/// generated manifest from asking Cordial to build ten thousand widgets on the
-/// GTK thread, which would present as the launcher hanging on a button press.
+/// How many fields one plugin may declare: a longer page is unusable, and a generated manifest
+/// must not have the GTK thread build ten thousand widgets.
 pub const MAX_FIELDS: usize = 64;
 
-/// How long a `text` answer may be.
-///
-/// Not a security boundary: the whole document is capped at [`MAX_BYTES`] as well.
-/// It exists so a single-line `AdwEntryRow` cannot be pasted into until the
-/// document is megabytes of one string, which is the ordinary accident rather
-/// than the hostile one.
+/// How long a `text` answer may be, so one paste cannot make the document megabytes. Not a
+/// security boundary: the whole document is capped at [`MAX_BYTES`] as well.
 pub const MAX_TEXT_BYTES: usize = 4 * 1024;
 
 /// One declared field, as it appears in `plugin.json`.
 ///
-/// `title` is what the row says and `description` is its subtitle. Both are the
-/// plugin author's words shown in Cordial's own window, which is the reason
-/// [`Declaration::check`] refuses control characters in them: a title carrying
-/// a newline draws over the row beneath it, and a row that can draw outside
-/// itself is the beginning of the thing ADR-020 exists to prevent.
+/// `title` and `description` are the author's words shown in Cordial's own window, so
+/// [`Declaration::check`] refuses control characters: a row that can draw outside itself is what
+/// ADR-020 exists to prevent.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Declaration {
     pub key: String,
@@ -68,14 +55,8 @@ pub struct Declaration {
     pub field: Field,
 }
 
-/// The four shapes a field can have, and the row each becomes.
-///
-/// Four rather than "whatever the plugin sends" because every variant here is a
-/// widget Cordial has to build, and a type nobody can render is a type that
-/// cannot be declared. Adding one is a change to this enum *and* to the
-/// renderer, together, which is the property that keeps the two from drifting
-/// apart — a schema that can express something the page cannot draw would
-/// present to the user as a field that silently does not appear.
+/// The four shapes a field can have, and the row each becomes. Adding one changes this enum and
+/// the renderer together, or a field would silently not appear.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum Field {
@@ -106,12 +87,8 @@ pub enum Field {
     },
 }
 
-/// One entry of a [`Field::Choice`]: the value stored, and the words shown.
-///
-/// Split because they are not the same thing and conflating them is a
-/// translation and a rename waiting to break saved answers. `value` is what
-/// lands in the document and what the plugin's code compares against; `label`
-/// is prose, and changing it must not silently reset everybody's choice.
+/// One entry of a [`Field::Choice`]. `value` is what is stored and the plugin compares against;
+/// `label` is prose, and changing it must not reset anyone's choice.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Choice {
     pub value: String,
@@ -130,16 +107,11 @@ impl Field {
         }
     }
 
-    /// The spin range for an `Int`, with the declaration's own default inside
-    /// it. `None` for every other shape.
+    /// The spin range for an `Int`, with the declared default inside it; `None` for every other
+    /// shape.
     ///
-    /// An unbounded integer still has to be given an adjustment, and picking
-    /// the bound here rather than in the renderer means the value a plugin can
-    /// be handed and the value the row can produce are decided in one place. A
-    /// declaration with no `minimum` gets a range wide enough to be no
-    /// practical constraint and narrow enough that the row's own arithmetic
-    /// stays in `i32`, which is what GTK's adjustment reduces to on the way to
-    /// the screen.
+    /// Decided here rather than in the renderer so that what a row can produce and what a plugin
+    /// can be handed agree. A missing bound is wide but keeps the arithmetic within `i32`.
     pub fn bounds(&self) -> Option<(i64, i64)> {
         let Field::Int { default, minimum, maximum, .. } = self else {
             return None;
@@ -149,12 +121,8 @@ impl Field {
         Some((low, high))
     }
 
-    /// Whether `value` is something this field could have produced.
-    ///
-    /// Deliberately strict about JSON types. A `true` where an integer belongs
-    /// is not coerced to `1`, because the plugin reading the document is
-    /// entitled to assume the type it declared, and a coercion here is a
-    /// surprise there.
+    /// Whether `value` is something this field could have produced. Strict about JSON types,
+    /// because the plugin assumes the type it declared.
     pub fn accepts(&self, value: &serde_json::Value) -> bool {
         match self {
             Field::Bool { .. } => value.is_boolean(),
@@ -179,32 +147,20 @@ impl Field {
     }
 }
 
-/// Whether a string may be a preference key.
-///
-/// The same alphabet [`crate::manifest::is_valid_id`] allows, and for a related
-/// reason: a key is a JSON object key that Cordial writes, a plugin reads, and
-/// a person may well have to type into a bug report. It never becomes a path
-/// component — the document is one file per plugin — so this is about being
-/// legible rather than about traversal.
+/// Whether a string may be a preference key: the [`crate::manifest::is_valid_id`] alphabet, for
+/// legibility. A key never becomes a path component.
 pub fn is_valid_key(key: &str) -> bool {
     !key.is_empty() && key.len() <= 64 && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// Text that can be drawn in a row without escaping it.
-///
-/// A newline in a title makes one row overlap the next, and a control character
-/// can do stranger things depending on the font. Refused at parse rather than
-/// stripped at render, so the plugin author is told rather than quietly
-/// corrected into something they did not write.
+/// Text that can be drawn in a row without escaping. Refused at parse rather than stripped at
+/// render, so the author is told.
 fn is_drawable(text: &str) -> bool {
     !text.is_empty() && text.len() <= 200 && !text.chars().any(|c| c.is_control())
 }
 
 impl Declaration {
-    /// Whether this one declaration is coherent on its own.
-    ///
-    /// Uniqueness across a plugin's whole list is [`check_all`]'s job, because
-    /// it is the only thing here that one field cannot know about itself.
+    /// Whether this one declaration is coherent on its own. Uniqueness is [`check_all`]'s job.
     pub fn check(&self) -> Result<(), String> {
         if !is_valid_key(&self.key) {
             return Err(format!(
@@ -239,10 +195,8 @@ impl Declaration {
                         return Err(format!("preference {:?} has minimum {lo} above maximum {hi}", self.key));
                     }
                 }
-                // A default outside its own range is the mistake that would
-                // otherwise show a row already holding an impossible value, or
-                // silently clamp on first open and save something the author
-                // never chose.
+                // A default outside its range would show an impossible value, or clamp and save
+                // one the author never chose.
                 if !self.field.accepts(&serde_json::Value::from(*default)) {
                     return Err(format!(
                         "preference {:?} defaults to {default}, which is outside its own range",
@@ -293,12 +247,8 @@ impl Declaration {
     }
 }
 
-/// Whether a whole declaration list is usable, refusing rather than pruning.
-///
-/// A bad field is refused with the plugin, the same way
-/// [`crate::manifest::parse`] refuses an unknown capability rather than
-/// skipping it. Pruning would install a plugin whose page is quietly missing
-/// the row it needs most, and the author would be debugging their own code.
+/// Whether a whole declaration list is usable. A bad field refuses the plugin rather than being
+/// pruned, which would leave a page quietly missing a row.
 pub fn check_all(fields: &[Declaration]) -> Result<(), String> {
     if fields.len() > MAX_FIELDS {
         return Err(format!("{} preferences declared; the limit is {MAX_FIELDS}", fields.len()));
@@ -313,16 +263,12 @@ pub fn check_all(fields: &[Declaration]) -> Result<(), String> {
     Ok(())
 }
 
-/// The complete, valid set of answers for `fields`, given whatever is saved.
+/// The complete, valid set of answers for `fields`, given whatever is saved: every declared key is
+/// present and fits, so a plugin never has to default or type-check.
 ///
-/// Every declared key is present and every value fits its declaration, so a plugin never has to
-/// default or type-check.
-///
-/// A saved value that no longer fits (the plugin narrowed a range or renamed an option) falls
-/// back to the default and is **reported**: a preference that quietly reverts looks like one
-/// that never saved.
-///
-/// Keys in `saved` that nothing declares are dropped.
+/// A saved value that no longer fits (a narrowed range, a renamed option) falls back to the
+/// default and is **reported**, since a silent revert looks like one that never saved. Keys that
+/// nothing declares are dropped.
 pub fn effective(
     fields: &[Declaration],
     saved: &serde_json::Value,
@@ -348,24 +294,16 @@ pub fn effective(
     out
 }
 
-/// Cordial's hold on every plugin's answers within one profile.
-///
-/// Deliberately shaped like [`crate::settings::Store`] rather than merged into
-/// it: same directory, same atomic write, different file and — the part that
-/// matters — a different writer. That one is the plugin's, this one is
-/// Cordial's.
+/// Cordial's hold on every plugin's answers within one profile. Shaped like
+/// [`crate::settings::Store`] but with a different writer: that one is the plugin's.
 #[derive(Debug, Clone)]
 pub struct Store {
     profile_dir: PathBuf,
 }
 
-/// How large a preferences document may be.
-///
-/// Smaller than `settings.json`'s megabyte because this document is bounded by
-/// construction: at most [`MAX_FIELDS`] keys, each at most [`MAX_TEXT_BYTES`].
-/// The cap is the backstop for a file edited by hand or left behind by an
-/// older, wider declaration, so that a page opening never has to parse
-/// something enormous on the GTK thread.
+/// How large a preferences document may be. The fields are bounded by construction; this is the
+/// backstop for a hand-edited or stale file, so opening a page never parses something huge on the
+/// GTK thread.
 const MAX_BYTES: usize = 512 * 1024;
 
 impl Store {
@@ -377,13 +315,8 @@ impl Store {
         &self.profile_dir
     }
 
-    /// Where `plugin_id`'s answers live, refusing an id that could name
-    /// anything else.
-    ///
-    /// Checked here as well as upstream for the reason
-    /// [`crate::settings::Store::path_for`] gives: this is the function that
-    /// turns a string into a path, and a check kept somewhere else is a check
-    /// a later caller can skip without noticing.
+    /// Where `plugin_id`'s answers live, refusing an id that could name anything else. Checked in
+    /// the function that turns the string into a path, so no caller can skip it.
     pub fn path_for(&self, plugin_id: &str) -> Result<PathBuf, String> {
         if !crate::manifest::is_valid_id(plugin_id) {
             return Err(format!("{plugin_id:?} is not a usable plugin id, so it has no preferences"));
@@ -393,10 +326,8 @@ impl Store {
 
     /// What is saved for this plugin, or an empty document.
     ///
-    /// A missing file is a first launch, not a failure. A present but
-    /// unreadable one is reported, for [`crate::settings::Store::read`]'s
-    /// reason: answering "you have nothing saved" invites the caller to write a
-    /// fresh document straight over whatever the user actually had.
+    /// A missing file is a first launch. A present but unreadable one is an error, because "nothing
+    /// saved" invites the caller to write over what the user had.
     pub fn read(&self, plugin_id: &str) -> Result<serde_json::Value, String> {
         let path = self.path_for(plugin_id)?;
         let text = match std::fs::read_to_string(&path) {
@@ -411,12 +342,8 @@ impl Store {
         }
     }
 
-    /// The answers a plugin should be handed: saved where valid, declared
-    /// defaults everywhere else.
-    ///
-    /// The one call both the renderer and the plugin host should use, so the
-    /// page a user is looking at and the document the plugin was given cannot
-    /// disagree about what a preference currently is.
+    /// The answers a plugin should be handed: saved where valid, defaults elsewhere. The renderer
+    /// and the plugin host both use this, so the page and the plugin cannot disagree.
     pub fn effective_for(
         &self,
         plugin_id: &str,
@@ -431,18 +358,10 @@ impl Store {
         Ok(values)
     }
 
-    /// Save one answer, leaving every other key alone.
+    /// Save one answer, leaving every other key alone: the writer is one row and knows one key,
+    /// so replacing the document would discard the rest.
     ///
-    /// Read-modify-write rather than a whole-document replace, which is the
-    /// opposite of what [`crate::settings::Store::write`] does and is right for
-    /// the opposite reason: there, the plugin knows the complete state it means
-    /// to leave behind. Here the writer is one row in a page, it knows about
-    /// exactly one key, and replacing the document would discard every other
-    /// answer the moment a switch was flipped.
-    ///
-    /// Refuses a value the declaration would not accept, so the file can never
-    /// hold something [`effective`] will only report and discard on the next
-    /// read.
+    /// Refuses a value the declaration would not accept.
     pub fn set(
         &self,
         plugin_id: &str,
@@ -460,17 +379,11 @@ impl Store {
             ));
         }
 
-        // Read the file rather than a cached copy: the page may have been open
-        // while something else wrote, and losing an answer because a stale map
-        // was written back is precisely the failure this method's shape exists
-        // to avoid.
+        // Read the file, not a cached copy: writing back a stale map would lose an answer.
         let mut document = match self.read(plugin_id) {
             Ok(d) => d,
-            // A document too broken to parse is replaced rather than refused.
-            // The alternative is a preferences page that cannot be used at all
-            // until somebody finds the file and deletes it by hand, and the
-            // answers in an unparseable file are not recoverable anyway. Said
-            // out loud so it is not discovered as data loss.
+            // An unparseable document is replaced, or the page would be unusable until somebody
+            // deleted the file. Logged so it is not discovered as data loss.
             Err(why) => {
                 tracing::warn!(target: "plugins", "plugin {plugin_id}: starting a fresh preferences document ({why})");
                 serde_json::json!({})
@@ -481,23 +394,18 @@ impl Store {
         };
         object.insert(key.to_string(), value);
 
-        // Keys nothing declares are dropped on the way out, so the document
-        // does not accumulate the leavings of every field the plugin has ever
-        // had. `effective` already ignores them; this is what stops the file
-        // itself from growing forever.
+        // Undeclared keys are dropped on write, or the file grows with every field the plugin
+        // ever had.
         let declared: BTreeSet<&str> = fields.iter().map(|f| f.key.as_str()).collect();
         object.retain(|k, _| declared.contains(k.as_str()));
 
         self.write_document(plugin_id, &document)
     }
 
-    /// Forget every answer for this plugin, so the page returns to its
-    /// declared defaults.
+    /// Forget every answer for this plugin.
     ///
-    /// Deleting the file rather than writing the defaults into it: a plugin
-    /// that later changes a default should govern a preference the user never
-    /// set, and a file full of yesterday's defaults would pin it to the old
-    /// one with nothing to show why.
+    /// Deletes the file rather than writing the defaults, so a plugin that later changes a default
+    /// still governs what the user never set.
     pub fn reset(&self, plugin_id: &str) -> Result<(), String> {
         let path = self.path_for(plugin_id)?;
         match std::fs::remove_file(&path) {
@@ -526,15 +434,9 @@ impl Store {
 
 /// Answer one already-authorised `preferences.get`.
 ///
-/// There is no `preferences.set` here and there is not going to be one. The
-/// answers on this page are the user's, and a plugin able to rewrite them could
-/// set them to whatever it liked and have Cordial show the result back as
-/// though the user had chosen it. Writing is the launcher's, through
-/// [`Store::set`], which is reached only from a row the user touched.
-///
-/// `plugin_id` is Cordial's own record of which process is on the pipe, never
-/// a field of the request -- `settings.rs` makes the argument at length and it
-/// applies here unchanged.
+/// There is no `preferences.set` and there will not be one (module documentation); writing is
+/// [`Store::set`], reached only from a row the user touched. `plugin_id` is Cordial's record of
+/// which process is on the pipe, never a field of the request.
 pub fn serve(
     store: Option<&Store>,
     fields: &[Declaration],
@@ -566,12 +468,7 @@ pub fn serve(
 mod tests {
     use super::*;
 
-    /// A schema invented for these tests and belonging to no real plugin.
-    ///
-    /// Deliberately so. A renderer or a store tested against the one plugin
-    /// somebody happened to be writing at the time grows to fit that plugin,
-    /// and the next author finds out which parts were general and which were
-    /// coincidence. Everything below exercises the contract, not a customer.
+    /// A schema belonging to no real plugin, so the code cannot grow to fit one.
     fn fabricated() -> Vec<Declaration> {
         serde_json::from_value(serde_json::json!([
             {"key": "loud", "type": "bool", "title": "Be loud", "default": true},
@@ -635,10 +532,8 @@ mod tests {
 
     #[test]
     fn a_saved_answer_that_no_longer_fits_falls_back_and_says_so() {
-        // The plugin narrowed a range or renamed an option in an update. The
-        // value must not be handed over — the plugin declared it impossible —
-        // and the fallback must not be silent, because a preference that
-        // quietly reverts looks exactly like one that never saved.
+        // A narrowed range or renamed option: the value is not handed over and the fallback is
+        // not silent.
         let fields = fabricated();
         let mut said = Vec::new();
         let values = effective(&fields, &serde_json::json!({"level": 99, "mode": "instant"}), &mut |line| {
@@ -725,12 +620,9 @@ mod tests {
 
     #[test]
     fn markup_in_a_title_is_accepted_and_must_therefore_be_drawn_literally() {
-        // The other half of the test above, and the one that says what the
-        // renderer owes. `<b>` is ordinary text a plugin author might
-        // reasonably write, so refusing it here would be wrong -- which means
-        // `plugin_preferences.rs` is what has to stop libadwaita parsing it as
-        // Pango markup in Cordial's own chrome. If this test is ever "fixed"
-        // by refusing markup here, that renderer guard is what to check first.
+        // Markup is ordinary text an author may write, so `plugin_preferences.rs` is what must
+        // stop libadwaita parsing it as Pango. If this is ever "fixed" by refusing markup here,
+        // check that guard first.
         let fields: Vec<Declaration> = serde_json::from_value(serde_json::json!([
             {"key": "k", "type": "bool",
              "title": "<b>Bold</b> & <span size='xx-large'>huge</span>",
