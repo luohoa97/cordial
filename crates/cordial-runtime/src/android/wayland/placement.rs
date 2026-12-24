@@ -2,6 +2,7 @@
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, Ordering};
+use std::sync::{Mutex, TryLockError};
 
 use super::pointer::{canvas_scale, to_pixels};
 use super::protocol::{
@@ -17,6 +18,69 @@ use super::{instr_on, WaylandWindow};
 fn redraw_nudge_disabled() -> bool {
     static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *OFF.get_or_init(|| std::env::var_os("CORDIAL_NO_REDRAW_NUDGE").is_some())
+}
+
+/// Keeps Cordial's own commits of the engine's surface out of the middle of a
+/// present.
+///
+/// The driver stages a frame with several requests (explicit sync points,
+/// buffer, damage) and then commits. A commit from the main thread between two
+/// of them sends half a frame, and with explicit sync that is a protocol error
+/// which ends the client: "Release or Acquire point set but no buffer
+/// attached", seen while toggling fullscreen on Mutter.
+///
+/// The main thread never waits. If a present is running, the thread making it
+/// sends the commit when the driver is done.
+struct CanvasCommits {
+    presenting: Mutex<()>,
+    owed: AtomicBool,
+}
+
+static CANVAS_COMMITS: CanvasCommits = CanvasCommits::new();
+
+impl CanvasCommits {
+    const fn new() -> Self {
+        CanvasCommits { presenting: Mutex::new(()), owed: AtomicBool::new(false) }
+    }
+
+    fn owe(&self) {
+        self.owed.store(true, Ordering::SeqCst);
+    }
+
+    /// Send the owed commit, unless a present is running. The presenting thread
+    /// calls this again when it is done, and the main thread on its next pump.
+    fn settle(&self, commit: impl FnOnce()) {
+        if !self.owed.load(Ordering::SeqCst) {
+            return;
+        }
+        let _free = match self.presenting.try_lock() {
+            Ok(g) => g,
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(TryLockError::WouldBlock) => return,
+        };
+        if self.owed.swap(false, Ordering::SeqCst) {
+            commit();
+        }
+    }
+
+    fn present<R>(&self, present: impl FnOnce() -> R, commit: impl FnOnce()) -> R {
+        let rc = {
+            let _busy = self.presenting.lock().unwrap_or_else(|e| e.into_inner());
+            present()
+        };
+        self.settle(commit);
+        rc
+    }
+}
+
+/// Run a driver call that commits the engine's surface: a Vulkan present or an
+/// EGL swap. Every such call goes through here; see [`CanvasCommits`].
+pub(crate) fn present_canvas<R>(present: impl FnOnce() -> R) -> R {
+    CANVAS_COMMITS.present(present, || {
+        if let Some(w) = super::current() {
+            w.commit_canvas();
+        }
+    })
 }
 
 impl WaylandWindow {
@@ -169,12 +233,20 @@ impl WaylandWindow {
             }
             *last = (w, h);
         }
-        // SAFETY: `viewport` and `surface` are live proxies for the process's
-        // lifetime; `set_destination` is "ii" and `commit` takes nothing. The
-        // engine's subsurface is desynchronised, so the commit applies at once.
+        // SAFETY: `viewport` is a live proxy for the process's lifetime and
+        // `set_destination` is "ii".
+        unsafe { (self.wl.marshal_flags)(self.viewport, VIEWPORT_SET_DESTINATION, std::ptr::null(), 1, 0, w, h) };
+        CANVAS_COMMITS.owe();
+    }
+
+    /// Commit what [`Self::clamp_canvas_to_frame`] left pending. The engine's
+    /// subsurface is desynchronised, so it applies at once.
+    fn commit_canvas(&self) {
+        // SAFETY: `surface` and `display` are live for the process's lifetime
+        // and `commit` takes nothing.
         unsafe {
-            (self.wl.marshal_flags)(self.viewport, VIEWPORT_SET_DESTINATION, std::ptr::null(), 1, 0, w, h);
             (self.wl.marshal_flags)(self.surface, WL_SURFACE_COMMIT, std::ptr::null(), 1, 0);
+            (self.wl.flush)(self.display);
         }
     }
 
@@ -209,6 +281,7 @@ impl WaylandWindow {
         // on screen to say why.
         self.host.0.set_canvas_cutout(x, y, w, h);
         self.clamp_canvas_to_frame(w, h);
+        CANVAS_COMMITS.settle(|| self.commit_canvas());
 
         // The other half of the same signal: a rectangle that came back after
         // there was none, and the size it came back with.
@@ -714,3 +787,34 @@ static EVER_PLACED: AtomicBool = AtomicBool::new(false);
 // TEMPORARY INSTRUMENTATION -- not for commit. See the session notes.
 pub(super) static INSTR_SET_POSITIONS: AtomicI64 = AtomicI64::new(0);
 pub(super) static INSTR_QUEUE_COMMITS: AtomicI64 = AtomicI64::new(0);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_commit_asked_for_during_a_present_waits_for_its_end() {
+        let commits = CanvasCommits::new();
+        let log = Mutex::new(Vec::new());
+        let say = |what| log.lock().unwrap().push(what);
+        commits.present(
+            || {
+                say("sync points");
+                std::thread::scope(|s| {
+                    s.spawn(|| {
+                        commits.owe();
+                        commits.settle(|| say("main thread"));
+                    });
+                });
+                say("buffer");
+            },
+            || say("ours"),
+        );
+        commits.settle(|| say("again"));
+        assert_eq!(*log.lock().unwrap(), ["sync points", "buffer", "ours"]);
+
+        commits.owe();
+        commits.settle(|| say("idle"));
+        assert_eq!(log.lock().unwrap().last(), Some(&"idle"));
+    }
+}
