@@ -648,6 +648,10 @@ bool cache_audio_parameters(ENV* env, Object* self, jlong native_audio_manager);
 
 // ------------------------------------- org.webrtc.voiceengine.WebRtcAudioManager
 
+/// Set by `WebRtcAudioManager.setMicrophoneMute` and honoured by
+/// `WebRtcAudioRecord`'s pump. Process-wide, as real WebRTC's is.
+std::atomic<bool> microphoneMuted{false};
+
 /// `org.webrtc.voiceengine.WebRtcAudioManager`
 ///
 /// WebRTC's voice engine asks Java for the platform's audio parameters once, at
@@ -705,6 +709,11 @@ public:
 
     static void dispose(ENV*, Object*) {}
 
+    static void setMicrophoneMute(ENV*, Object*, jboolean mute) {
+        microphoneMuted.store(mute);
+        cordial_logf(CORDIAL_LOG_DEBUG, "audio", "WebRtcAudioManager.setMicrophoneMute(%d)", mute != 0);
+    }
+
     static jint getNativeOutputSampleRate(ENV*, Object*) { return DEFAULT_SAMPLE_RATE; }
     static jint getSampleRateForApiLevel(ENV*, Object*) { return DEFAULT_SAMPLE_RATE; }
 
@@ -755,6 +764,7 @@ public:
     // derived descriptor against the dex; the dex marks these ACC_STATIC.
         c->HookInstanceFunction(env, "init", &WebRtcAudioManager::init);
         c->HookInstanceFunction(env, "dispose", &WebRtcAudioManager::dispose);
+        c->HookInstanceFunction(env, "setMicrophoneMute", &WebRtcAudioManager::setMicrophoneMute);
         c->HookInstanceFunction(env, "getNativeOutputSampleRate",
                                 &WebRtcAudioManager::getNativeOutputSampleRate);
         c->HookInstanceFunction(env, "getSampleRateForApiLevel",
@@ -846,9 +856,6 @@ bool cache_audio_parameters(ENV* env, Object* self, jlong native_audio_manager) 
 /// Method descriptors are from the dex. That `initRecording` returns the capacity
 /// of a 10 ms direct buffer and a thread calls `nativeDataIsRecorded` once per
 /// full frame is **`INFERRED`** from WebRTC's public `WebRtcAudioRecord.java`.
-///
-/// `setMicrophoneMute` is recorded and not acted on (real WebRTC zeroes the buffer
-/// while muted).
 class WebRtcAudioRecord : public Object {
 public:
     audio::CaptureStream capture;
@@ -871,13 +878,6 @@ public:
     std::thread pump;
     std::atomic<bool> recording{false};
     std::string targetNode;
-
-    /// Process-wide, not per-instance, because `setMicrophoneMute` is static
-    /// in the dex -- there is no receiver to hang it off. It was previously
-    /// stored on the instance and set through a `dynamic_cast` of the receiver,
-    /// which could never have fired: the hook was registered as an instance
-    /// method and so never bound at all.
-    static inline std::atomic<bool> microphoneMuted{false};
 
     static std::shared_ptr<WebRtcAudioRecord> ctor(ENV*, Class*, jlong native_audio_record) {
         auto r = std::make_shared<WebRtcAudioRecord>();
@@ -1011,10 +1011,6 @@ public:
         if (auto* r = as(self)) r->stop();
     }
 
-    static void setMicrophoneMute(ENV*, Class*, jboolean mute) {
-        microphoneMuted.store(mute);
-    }
-
     // Both report that the hardware effect is unavailable, matching
     // WebRtcAudioManager above. WebRTC falls back to its own software AEC/NS,
     // which is the outcome that actually works here.
@@ -1034,7 +1030,6 @@ public:
         c->HookInstanceFunction(env, "stopRecording", &WebRtcAudioRecord::stopRecording);
         c->HookInstanceFunction(env, "releaseAudioResources",
                                 &WebRtcAudioRecord::releaseAudioResources);
-        c->Hook(env, "setMicrophoneMute", &WebRtcAudioRecord::setMicrophoneMute);
         c->HookInstanceFunction(env, "enableBuiltInAEC", &WebRtcAudioRecord::enableBuiltInAEC);
         c->HookInstanceFunction(env, "enableBuiltInNS", &WebRtcAudioRecord::enableBuiltInNS);
         c->Hook(env, "getDefaultAudioSource", &WebRtcAudioRecord::getDefaultAudioSource);
@@ -1116,6 +1111,9 @@ private:
                 std::this_thread::sleep_for(std::chrono::milliseconds(2));
                 continue;
             }
+            // Muted is silence rather than no callback, which is what WebRTC's
+            // own record thread does: the engine's audio clock keeps running.
+            if (microphoneMuted.load()) std::memset(recordBuffer.get(), 0, bufferBytes);
             // The engine reads fresh samples straight out of `recordBuffer` --
             // the same address `initRecording` cached with it -- so nothing
             // beyond the byte count and the handle is passed back.

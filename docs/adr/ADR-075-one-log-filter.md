@@ -20,7 +20,14 @@ Unset, it is `info,engine=debug`. A filter that only names targets is added to
 that default; one that names a bare level replaces it, as `RUST_LOG` does. Plain
 `EnvFilter` semantics would make `input=trace` turn every other line off,
 warnings included, which was measured in the first migration run and is not
-what anybody asking for more input detail means. Every line has one shape, written to stderr:
+what anybody asking for more input detail means.
+
+One engine listing is demoted: the flag-by-flag lines of
+`nativeInitializeNativeFlags` are 139 a launch, so they are at trace
+(`CORDIAL_LOG=engine=trace`), which the detailed log does not include either.
+The provider registration and the flag count stay where the engine put them.
+
+Every line has one shape, written to stderr:
 
 ```
 2026-12-21T13:37:52.580-05:00  INFO audio: backend: pipewire

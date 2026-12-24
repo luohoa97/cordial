@@ -1,0 +1,29 @@
+# How a package's test step builds: `cargo --config packaging/check.toml test --release`.
+#
+# Dependencies keep the release profile, so the ones the package build just
+# compiled are reused. Cordial's own crates are not optimised, because
+# optimising them for the tests cost more than the reuse saved, and they keep
+# the overflow and debug checks a release build drops.
+#
+# One line per crate, and not a `package."*"` rule for the dependencies: that
+# also changes build scripts and macros, and then nearly everything compiles
+# again. A crate missing here still works, optimised. cordial-linker-sys and
+# cordial-guest are left out on purpose, because a changed profile compiles
+# their C++ again.
+[profile.release.package]
+cordial-autostart = { opt-level = 0, debug = "line-tables-only", debug-assertions = true, overflow-checks = true }
+cordial-host-core = { opt-level = 0, debug = "line-tables-only", debug-assertions = true, overflow-checks = true }
+cordial-log = { opt-level = 0, debug = "line-tables-only", debug-assertions = true, overflow-checks = true }
+cordial-plugin-host = { opt-level = 0, debug = "line-tables-only", debug-assertions = true, overflow-checks = true }
+cordial-plugins = { opt-level = 0, debug = "line-tables-only", debug-assertions = true, overflow-checks = true }
+cordial-protocol = { opt-level = 0, debug = "line-tables-only", debug-assertions = true, overflow-checks = true }
+cordial-rosemary = { opt-level = 0, debug = "line-tables-only", debug-assertions = true, overflow-checks = true }
+cordial-runtime = { opt-level = 0, debug = "line-tables-only", debug-assertions = true, overflow-checks = true }
+cordial-runtime-core = { opt-level = 0, debug = "line-tables-only", debug-assertions = true, overflow-checks = true }
+cordial-runtime-link = { opt-level = 0, debug = "line-tables-only", debug-assertions = true, overflow-checks = true }
+cordial-session = { opt-level = 0, debug = "line-tables-only", debug-assertions = true, overflow-checks = true }
+cordial-shell = { opt-level = 0, debug = "line-tables-only", debug-assertions = true, overflow-checks = true }
+cordial-update = { opt-level = 0, debug = "line-tables-only", debug-assertions = true, overflow-checks = true }
+cordial-webview-core = { opt-level = 0, debug = "line-tables-only", debug-assertions = true, overflow-checks = true }
+cordial-window = { opt-level = 0, debug = "line-tables-only", debug-assertions = true, overflow-checks = true }
+cordial-window-policy = { opt-level = 0, debug = "line-tables-only", debug-assertions = true, overflow-checks = true }

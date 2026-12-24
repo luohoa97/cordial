@@ -51,6 +51,4 @@ fn main() {
 
     let dest = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("generated_stubs.rs");
     std::fs::write(&dest, out).unwrap();
-
-    println!("cargo:warning=generated {} stubs", symbols.len());
 }

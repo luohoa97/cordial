@@ -70,11 +70,12 @@ pub fn changed(have: &[Update], wanted: &[Update]) -> Vec<Update> {
     wanted.iter().filter(|w| !have.contains(w)).cloned().collect()
 }
 
-/// Parse `shell.json` strictly. `None` for a missing, unreadable or malformed
-/// file; see the module comment for why that is not "defaults".
+/// Read `shell.json`. `None` for a missing file or one that is not JSON; see the
+/// module comment for why that is not "defaults". One value this Cordial does
+/// not know is not that: the rest of the file still counts.
 pub fn read_strict(path: &Path) -> Option<ShellConfig> {
     let text = std::fs::read_to_string(path).ok()?;
-    serde_json::from_str(&text).ok()
+    shell_config::parse(&text).ok()
 }
 
 // ---- what is running, and what it has been told ----------------------------
@@ -828,6 +829,9 @@ mod tests {
         assert!(read_strict(&p).is_none(), "cut off mid-write");
         std::fs::write(&p, br#"{"pointer_acceleration":"unlockedcursor"}"#).unwrap();
         let c = read_strict(&p).expect("a valid partial file fills the rest from defaults");
+        assert_eq!(c.pointer_acceleration, shell_config::PointerAcceleration::UnlockedCursor);
+        std::fs::write(&p, br#"{"pointer_acceleration":"unlockedcursor","appearance":"sepia"}"#).unwrap();
+        let c = read_strict(&p).expect("one unknown value does not cost the file");
         assert_eq!(c.pointer_acceleration, shell_config::PointerAcceleration::UnlockedCursor);
         let _ = std::fs::remove_dir_all(&dir);
     }
