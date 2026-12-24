@@ -1404,8 +1404,8 @@ extern "C" fn looper_poll_once(
 
     // The idle backoff, only for the zero timeout the engine spins on. Making
     // each call cheaper does not help, since the loop free-runs
-    // (`docs/analysis/startup-and-idle-cost.md`): once enough polls in a row are empty,
-    // sleep before looking. Any event or wake resets the streak.
+    // (`docs/analysis/startup-and-idle-cost.md`): once enough polls in a row are
+    // empty, sleep before looking. Any event or wake resets the streak.
     let backoff_ns = zero_timeout_coalesce_ns();
     if timeout_millis == 0
         && backoff_ns > 0

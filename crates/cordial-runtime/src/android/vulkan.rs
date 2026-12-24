@@ -1593,7 +1593,8 @@ const RESIZE_SETTLE: std::time::Duration = std::time::Duration::from_millis(120)
 /// The longest a changing extent is held back since the previous commit, or a
 /// drag, which sends a new size every frame, would never commit under
 /// [`RESIZE_SETTLE`]. 100 ms is about ten rebuilds a second and above the 48 ms
-/// animation steps; a judgement, not a measurement.
+/// animation steps; below about 50 ms it limits nothing. A judgement, not a
+/// measurement.
 /// `CORDIAL_RESIZE_MAX_LAG_MS` overrides it.
 const RESIZE_MAX_LAG: std::time::Duration = std::time::Duration::from_millis(100);
 
