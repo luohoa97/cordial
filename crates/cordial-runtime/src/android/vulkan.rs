@@ -32,6 +32,7 @@
 //! Everything else, every `vkCmd*` and the whole per-frame surface, is forwarded
 //! untouched.
 
+use crate::ffi_util::fn_from_address;
 use std::ffi::{c_char, c_ulong, c_void, CStr};
 use std::sync::OnceLock;
 
@@ -290,14 +291,10 @@ fn load_host() -> Option<HostVulkan> {
         return None;
     }
 
-    // SAFETY: `handle` is open; the name is the Vulkan loader's own
-    // documented export.
-    let gipa = unsafe { dlsym(handle, c"vkGetInstanceProcAddr".as_ptr()) };
-    if gipa.is_null() {
-        return None;
-    }
-    // SAFETY: resolved from the host loader for exactly this name.
-    let gipa: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void = unsafe { std::mem::transmute(gipa) };
+    // SAFETY: `handle` is open, and the name is the Vulkan loader's own
+    // documented export with the signature annotated here.
+    let gipa: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void =
+        unsafe { fn_from_address(dlsym(handle, c"vkGetInstanceProcAddr".as_ptr())) }?;
 
     // `vkCreateInstance` and `vkEnumerateInstanceExtensionProperties` are the
     // two "global" commands Roblox needs before any `VkInstance` exists. Per
@@ -309,16 +306,15 @@ fn load_host() -> Option<HostVulkan> {
     // documented way to ask for global commands.
     let create_instance = unsafe { gipa(std::ptr::null_mut(), c"vkCreateInstance".as_ptr()) };
     let enum_ext = unsafe { gipa(std::ptr::null_mut(), c"vkEnumerateInstanceExtensionProperties".as_ptr()) };
-    if create_instance.is_null() || enum_ext.is_null() {
-        return None;
+    // SAFETY: resolved from the host loader for exactly these names, and each
+    // field of `HostVulkan` has the specification's signature for its own.
+    unsafe {
+        Some(HostVulkan {
+            get_instance_proc_addr: gipa,
+            create_instance: fn_from_address(create_instance)?,
+            enumerate_instance_extension_properties: fn_from_address(enum_ext)?,
+        })
     }
-
-    Some(HostVulkan {
-        get_instance_proc_addr: gipa,
-        // SAFETY: resolved from the host loader for exactly these names.
-        create_instance: unsafe { std::mem::transmute(create_instance) },
-        enumerate_instance_extension_properties: unsafe { std::mem::transmute(enum_ext) },
-    })
 }
 
 // --------------------------------------------------------------- registration

@@ -35,9 +35,11 @@
 //! adds to the swapchains it reads and writes (`guest_xr` and `vulkan.rs`), so
 //! the control is the build without it.
 
-use std::ffi::{c_char, c_void};
+use std::ffi::{c_char, c_void, CStr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
+
+use crate::ffi_util::fn_from_address;
 
 const VK_SUCCESS: i32 = 0;
 const VK_SUBOPTIMAL_KHR: i32 = 1_000_001_003;
@@ -212,43 +214,46 @@ struct Fns {
     queue_present: extern "C" fn(u64, *const Present) -> i32,
 }
 
-macro_rules! load {
-    ($get:expr, $dev:expr, $name:literal) => {{
-        let p = $get($dev, concat!($name, "\0").as_ptr() as *const c_char);
-        if p.is_null() {
-            return Err(concat!("the driver has no ", $name).to_string());
-        }
-        // SAFETY: the loader returned a function for exactly this name, whose
-        // signature is the one the Vulkan specification gives it.
-        unsafe { std::mem::transmute::<*mut c_void, _>(p) }
-    }};
+/// One device-level entry point from the driver.
+///
+/// # Safety
+/// `F` must be the signature the Vulkan specification gives `name`.
+unsafe fn load<F: Copy>(gdpa: Gdpa, device: u64, name: &CStr) -> Result<F, String> {
+    // SAFETY: the loader answers with a function for exactly this name, and
+    // its type is the caller's contract.
+    unsafe { fn_from_address(gdpa(device, name.as_ptr())) }
+        .ok_or_else(|| format!("the driver has no {}", name.to_string_lossy()))
 }
 
 impl Fns {
     fn load(gdpa: Gdpa, d: u64) -> Result<Fns, String> {
-        Ok(Fns {
-            get_device_queue: load!(gdpa, d, "vkGetDeviceQueue"),
-            get_swapchain_images: load!(gdpa, d, "vkGetSwapchainImagesKHR"),
-            acquire_next_image: load!(gdpa, d, "vkAcquireNextImageKHR"),
-            create_fence: load!(gdpa, d, "vkCreateFence"),
-            create_semaphore: load!(gdpa, d, "vkCreateSemaphore"),
-            get_fence_status: load!(gdpa, d, "vkGetFenceStatus"),
-            reset_fences: load!(gdpa, d, "vkResetFences"),
-            create_command_pool: load!(gdpa, d, "vkCreateCommandPool"),
-            allocate_command_buffers: load!(gdpa, d, "vkAllocateCommandBuffers"),
-            reset_command_buffer: load!(gdpa, d, "vkResetCommandBuffer"),
-            begin_command_buffer: load!(gdpa, d, "vkBeginCommandBuffer"),
-            end_command_buffer: load!(gdpa, d, "vkEndCommandBuffer"),
-            cmd_pipeline_barrier: load!(gdpa, d, "vkCmdPipelineBarrier"),
-            cmd_clear_color_image: load!(gdpa, d, "vkCmdClearColorImage"),
-            cmd_blit_image: load!(gdpa, d, "vkCmdBlitImage"),
-            queue_submit: load!(gdpa, d, "vkQueueSubmit"),
-            // The host's own, not `vulkan.rs`'s counting wrapper: these are
-            // Cordial's presents, not the engine's, and counting them there
-            // would make `cordial_info`'s present count -- the wedge test --
-            // read as though the engine were presenting.
-            queue_present: load!(gdpa, d, "vkQueuePresentKHR"),
-        })
+        // SAFETY: each field of `Fns` is declared with the signature the
+        // specification gives the command it is loaded from.
+        unsafe {
+            Ok(Fns {
+                get_device_queue: load(gdpa, d, c"vkGetDeviceQueue")?,
+                get_swapchain_images: load(gdpa, d, c"vkGetSwapchainImagesKHR")?,
+                acquire_next_image: load(gdpa, d, c"vkAcquireNextImageKHR")?,
+                create_fence: load(gdpa, d, c"vkCreateFence")?,
+                create_semaphore: load(gdpa, d, c"vkCreateSemaphore")?,
+                get_fence_status: load(gdpa, d, c"vkGetFenceStatus")?,
+                reset_fences: load(gdpa, d, c"vkResetFences")?,
+                create_command_pool: load(gdpa, d, c"vkCreateCommandPool")?,
+                allocate_command_buffers: load(gdpa, d, c"vkAllocateCommandBuffers")?,
+                reset_command_buffer: load(gdpa, d, c"vkResetCommandBuffer")?,
+                begin_command_buffer: load(gdpa, d, c"vkBeginCommandBuffer")?,
+                end_command_buffer: load(gdpa, d, c"vkEndCommandBuffer")?,
+                cmd_pipeline_barrier: load(gdpa, d, c"vkCmdPipelineBarrier")?,
+                cmd_clear_color_image: load(gdpa, d, c"vkCmdClearColorImage")?,
+                cmd_blit_image: load(gdpa, d, c"vkCmdBlitImage")?,
+                queue_submit: load(gdpa, d, c"vkQueueSubmit")?,
+                // The host's own, not `vulkan.rs`'s counting wrapper: these are
+                // Cordial's presents, not the engine's, and counting them there
+                // would make `cordial_info`'s present count -- the wedge test --
+                // read as though the engine were presenting.
+                queue_present: load(gdpa, d, c"vkQueuePresentKHR")?,
+            })
+        }
     }
 }
 
@@ -492,17 +497,19 @@ fn setup(w: &Window, eye: &Eye) -> Result<Live, String> {
     let f = Fns::load(gdpa, w.device)?;
     let phys = eye.physical_device;
 
+    // SAFETY: the annotation is this command's signature in the specification.
     let supported: extern "C" fn(u64, u32, u64, *mut u32) -> i32 =
         super::vulkan::instance_fn(c"vkGetPhysicalDeviceSurfaceSupportKHR")
-            .map(|p| unsafe { std::mem::transmute::<*mut c_void, _>(p) })
+            .and_then(|p| unsafe { fn_from_address(p) })
             .ok_or("no vkGetPhysicalDeviceSurfaceSupportKHR")?;
     let mut ok = 0u32;
     if supported(phys, eye.queue_family, w.surface, &mut ok) != VK_SUCCESS || ok == 0 {
         return Err(format!("queue family {} cannot present to the window surface", eye.queue_family));
     }
+    // SAFETY: as above.
     let props: extern "C" fn(u64, i32, *mut [u32; 3]) =
         super::vulkan::instance_fn(c"vkGetPhysicalDeviceFormatProperties")
-            .map(|p| unsafe { std::mem::transmute::<*mut c_void, _>(p) })
+            .and_then(|p| unsafe { fn_from_address(p) })
             .ok_or("no vkGetPhysicalDeviceFormatProperties")?;
     let mut src = [0u32; 3];
     let mut dst = [0u32; 3];
@@ -734,6 +741,9 @@ struct View {
     fov: [f32; 4],
 }
 
+/// Four coordinates of a source or destination rectangle.
+type Quad = (i32, i32, i32, i32);
+
 /// The blit that fits the left eye into a `dw`x`dh` window with black bars:
 /// (layer, source corners, destination corners).
 ///
@@ -743,7 +753,7 @@ struct View {
 /// two-eye composite in SteamVR's style was tried and taken out again at the
 /// user's request; the left eye alone is what a person in the headset sees
 /// with that eye.
-fn compose(eye: View, dw: u32, dh: u32) -> Vec<(u32, (i32, i32, i32, i32), (i32, i32, i32, i32))> {
+fn compose(eye: View, dw: u32, dh: u32) -> Vec<(u32, Quad, Quad)> {
     let [l, r, u, d] = eye.fov;
     let mut t = [l.tan(), r.tan(), d.tan(), u.tan()];
     // A view with no usable field of view is taken as symmetric about its

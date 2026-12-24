@@ -270,7 +270,7 @@ fn attach_touch_stand_in(
     // lands after this module's own `hide_pointer` and puts the system cursor
     // back over the engine's own.
     stand_in.set_cursor(gtk4::gdk::Cursor::from_name("none", None).as_ref());
-    // SAFETY: `canvas` is the live `wl_surface` proxy created in `open`, and
+    // SAFETY: `canvas` is the live `wl_surface` proxy created in `create_canvas`, and
     // the pointer stored is the `GdkSurface` just made, which `TouchStandIn`
     // keeps alive for the life of the process. GDK only ever compares and
     // dereferences it as a `GdkSurface`.
@@ -278,12 +278,37 @@ fn attach_touch_stand_in(
     TouchStandIn(stand_in)
 }
 
-pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWindow, String> {
-    if let Some(w) = WINDOW.get() {
-        return Ok(w);
-    }
-    let wl = WlClient::load()?;
+/// What GTK gave us to build inside.
+struct Toplevel {
+    host: cordial_window::host_window::HostWindow,
+    display: *mut c_void,
+    parent_surface: *mut c_void,
+    /// x, y, width, height of the content area, in logical pixels.
+    content: (i32, i32, i32, i32),
+}
 
+/// The globals nothing works without, bound.
+struct Core {
+    compositor: *mut c_void,
+    subcompositor: *mut c_void,
+    seat: *mut c_void,
+    /// Kept for the second seat object `open` binds at another version.
+    seat_name: u32,
+    seat_ver: u32,
+}
+
+struct Canvas {
+    surface: *mut c_void,
+    subsurface: *mut c_void,
+    viewport: *mut c_void,
+    touch_stand_in: TouchStandIn,
+    scale: f32,
+    pixel_width: i32,
+    pixel_height: i32,
+}
+
+/// GTK's half: the toplevel, mapped, and where the canvas goes inside it.
+fn open_toplevel(width: u32, height: u32, title: &str) -> Result<Toplevel, String> {
     // ---- the window itself. GTK opens the connection, owns the
     // `xdg_toplevel`, draws the header bar and answers configure/ack; this
     // module's job starts at the content area and stops there. See the module
@@ -327,113 +352,131 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
     let parent_surface = host.wl_surface().ok_or_else(|| "GTK's window has no wl_surface".to_string())?;
     let (cx, cy, cw, ch) = host.content_rect().ok_or_else(|| "GTK's window has no content allocation".to_string())?;
 
-    // ---- registry: walk every global, remembering the ones this backend
-    // needs, then roundtrip so the walk is known to be complete before
-    // anything tries to bind from it.
-    //
-    // This runs on GDK's connection and its default queue, so the roundtrip
-    // also dispatches whatever GTK had waiting. That is fine — it is the same
-    // thread GTK's main loop runs on — but it is why nothing here may assume
-    // it is the only code touching the connection.
-    let registry = unsafe {
-        (wl.marshal_flags)(
-            display,
-            WL_DISPLAY_GET_REGISTRY,
-            wl.registry_interface,
-            1,
-            0,
-            std::ptr::null_mut::<c_void>(),
-        )
-    };
-    if registry.is_null() {
-        return Err("wl_display_get_registry failed".into());
-    }
-    // Leaked on purpose, and this is not tidiness that got away.
-    //
-    // The registry proxy is never destroyed, so its listener stays registered
-    // for the process's whole life, and `wl_registry.global` fires again
-    // whenever the compositor adds one — a monitor hotplug, a seat appearing.
-    // A `&mut` to a local here would have `open()`'s stack frame under it,
-    // long since returned and reused, and `registry_global` writes through
-    // that pointer. That is the *exact* shape of §1a's bug 2, where a
-    // stack-local `XdgSurfaceListener` stayed registered and the first
-    // configure that arrived afterwards jumped through reused stack bytes; the
-    // only difference is that this one writes rather than calls, so it would
-    // corrupt something instead of crashing where it happened. Not observed to
-    // fire — a global has to arrive that this file matches on — which is why
-    // it is worth fixing now rather than after it does.
-    let globals: &'static mut Globals = Box::leak(Box::new(Globals::default()));
-    unsafe {
-        (wl.add_listener)(
-            registry,
-            &REGISTRY_LISTENER as *const RegistryListener as *const c_void,
-            globals as *mut Globals as *mut c_void,
-        );
-        if (wl.roundtrip)(display) < 0 {
-            return Err("wl_display_roundtrip failed while enumerating globals".into());
+    Ok(Toplevel { host, display, parent_surface, content: (cx, cy, cw, ch) })
+}
+
+/// The registry proxy and what it advertised.
+struct Registry<'a> {
+    wl: &'a WlClient,
+    proxy: *mut c_void,
+    globals: &'static mut Globals,
+}
+
+impl<'a> Registry<'a> {
+    fn enumerate(wl: &'a WlClient, display: *mut c_void) -> Result<Self, String> {
+        // ---- registry: walk every global, remembering the ones this backend
+        // needs, then roundtrip so the walk is known to be complete before
+        // anything tries to bind from it.
+        //
+        // This runs on GDK's connection and its default queue, so the roundtrip
+        // also dispatches whatever GTK had waiting. That is fine — it is the same
+        // thread GTK's main loop runs on — but it is why nothing here may assume
+        // it is the only code touching the connection.
+        let proxy = unsafe {
+            (wl.marshal_flags)(
+                display,
+                WL_DISPLAY_GET_REGISTRY,
+                wl.registry_interface,
+                1,
+                0,
+                std::ptr::null_mut::<c_void>(),
+            )
+        };
+        if proxy.is_null() {
+            return Err("wl_display_get_registry failed".into());
         }
+        // Leaked on purpose, and this is not tidiness that got away.
+        //
+        // The registry proxy is never destroyed, so its listener stays registered
+        // for the process's whole life, and `wl_registry.global` fires again
+        // whenever the compositor adds one — a monitor hotplug, a seat appearing.
+        // A `&mut` to a local here would have this stack frame under it,
+        // long since returned and reused, and `registry_global` writes through
+        // that pointer. That is the *exact* shape of §1a's bug 2, where a
+        // stack-local `XdgSurfaceListener` stayed registered and the first
+        // configure that arrived afterwards jumped through reused stack bytes; the
+        // only difference is that this one writes rather than calls, so it would
+        // corrupt something instead of crashing where it happened. Not observed to
+        // fire — a global has to arrive that this file matches on — which is why
+        // it is worth fixing now rather than after it does.
+        let globals: &'static mut Globals = Box::leak(Box::new(Globals::default()));
+        unsafe {
+            (wl.add_listener)(
+                proxy,
+                &REGISTRY_LISTENER as *const RegistryListener as *const c_void,
+                globals as *mut Globals as *mut c_void,
+            );
+            if (wl.roundtrip)(display) < 0 {
+                return Err("wl_display_roundtrip failed while enumerating globals".into());
+            }
+        }
+
+        Ok(Registry { wl, proxy, globals })
     }
 
-    let Some((compositor_name, compositor_ver)) = globals.compositor else {
+    fn bind(
+        &self,
+        name: u32,
+        want_version: u32,
+        target_ver: u32,
+        interface: &WlInterface,
+        iface_name: &str,
+    ) -> *mut c_void {
+        let version = want_version.min(target_ver);
+        let iface_c = CString::new(iface_name).unwrap();
+        // SAFETY: every proxy bound here comes from a global
+        // the registry roundtrip confirmed exists, at a version clamped to
+        // what the compositor actually advertised. Binding a global GTK has also
+        // bound is ordinary — a global may be bound any number of times, and the
+        // resulting objects are independent.
+        unsafe {
+            (self.wl.marshal_flags)(
+                self.proxy,
+                WL_REGISTRY_BIND,
+                interface as *const WlInterface,
+                version,
+                0,
+                name,
+                iface_c.as_ptr(),
+                version,
+                std::ptr::null_mut::<c_void>(),
+            )
+        }
+    }
+}
+
+/// Bind the three globals nothing works without, and hear what the seat has.
+fn bind_core(registry: &Registry, display: *mut c_void) -> Result<Core, String> {
+    let wl = registry.wl;
+    let Some((compositor_name, compositor_ver)) = registry.globals.compositor else {
         return Err("compositor advertises no wl_compositor".into());
     };
-    let Some((subcompositor_name, subcompositor_ver)) = globals.subcompositor else {
+    let Some((subcompositor_name, subcompositor_ver)) = registry.globals.subcompositor else {
         // Every desktop compositor has one — it is core protocol, not an
         // extension — but saying so plainly beats a null-pointer failure three
         // calls later if one ever does not.
         return Err("compositor advertises no wl_subcompositor; the engine's surface cannot be embedded".into());
     };
-    let Some((seat_name, seat_ver)) = globals.seat else {
+    let Some((seat_name, seat_ver)) = registry.globals.seat else {
         return Err("compositor advertises no wl_seat".into());
     };
-    // The text-input manager is the whole point of choosing Wayland (see the
-    // `wayland` module doc), but its absence should not make the window fail to open —
-    // a compositor with no `zwp_text_input_v3` support still renders and
-    // takes mouse/keyboard input correctly through everything else here, and
-    // failing outright would make "no IME protocol" look like "no Wayland at
-    // all". Text entry simply will not compose through an IME on such a
-    // compositor, which is reported once, not hidden.
-    let text_input_manager_global = globals.text_input_manager;
-    let presentation_reported = globals.presentation;
-    if text_input_manager_global.is_none() {
-        tracing::info!(
-            target: "wayland",
-            "compositor advertises no zwp_text_input_manager_v3; \
-             text entry will not have IME composition (see ADR-011)"
-        );
-    }
 
-    let bind = |name: u32, want_version: u32, target_ver: u32, interface: &WlInterface, iface_name: &str| unsafe {
-        let version = want_version.min(target_ver);
-        let iface_c = CString::new(iface_name).unwrap();
-        (wl.marshal_flags)(
-            registry,
-            WL_REGISTRY_BIND,
-            interface as *const WlInterface,
-            version,
-            0,
-            name,
-            iface_c.as_ptr(),
-            version,
-            std::ptr::null_mut::<c_void>(),
-        )
-    };
-
-    // SAFETY (this whole block): every proxy bound below comes from a global
-    // this same roundtrip just confirmed exists, at a version clamped to
-    // what the compositor actually advertised. Binding a global GTK has also
-    // bound is ordinary — a global may be bound any number of times, and the
-    // resulting objects are independent.
-    let compositor = bind(compositor_name, 1, compositor_ver, unsafe { &*wl.compositor_interface }, "wl_compositor");
+    let compositor =
+        registry.bind(compositor_name, 1, compositor_ver, unsafe { &*wl.compositor_interface }, "wl_compositor");
     if compositor.is_null() {
         return Err("binding wl_compositor failed".into());
     }
-    let subcompositor =
-        bind(subcompositor_name, 1, subcompositor_ver, unsafe { &*wl.subcompositor_interface }, "wl_subcompositor");
+    let subcompositor = registry.bind(
+        subcompositor_name,
+        1,
+        subcompositor_ver,
+        unsafe { &*wl.subcompositor_interface },
+        "wl_subcompositor",
+    );
     if subcompositor.is_null() {
         return Err("binding wl_subcompositor failed".into());
     }
-    let seat = bind(seat_name, 1, seat_ver, unsafe { &*wl.seat_interface }, "wl_seat");
+    let seat = registry.bind(seat_name, 1, seat_ver, unsafe { &*wl.seat_interface }, "wl_seat");
     if seat.is_null() {
         return Err("binding wl_seat failed".into());
     }
@@ -460,15 +503,14 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         }
     }
 
-    // The version asked for comes from the table, not from a literal repeated
-    // here. Those two numbers being allowed to disagree is the whole of the
-    // freeze recorded in the `wayland` module doc: this call said 2, `TEXT_INPUT_EVENTS`
-    // described 1, and the compositor sent event 8 to a six-slot listener.
-    let text_input_manager = text_input_manager_global.and_then(|(name, ver)| {
-        let want = TEXT_INPUT_MANAGER_INTERFACE.version as u32;
-        let m = bind(name, want, ver, &TEXT_INPUT_MANAGER_INTERFACE, "zwp_text_input_manager_v3");
-        (!m.is_null()).then_some(m)
-    });
+    Ok(Core { compositor, subcompositor, seat, seat_name, seat_ver })
+}
+
+/// The engine's own surface, placed over the toplevel's content and committed.
+fn create_canvas(registry: &Registry, core: &Core, toplevel: &Toplevel) -> Result<Canvas, String> {
+    let wl = registry.wl;
+    let &Core { compositor, subcompositor, .. } = core;
+    let &Toplevel { ref host, parent_surface, content: (cx, cy, cw, ch), .. } = toplevel;
 
     // ---- the canvas: a plain `wl_surface` given the subsurface role against
     // GTK's toplevel. No `xdg_surface`, no configure handshake, no ack — a
@@ -487,7 +529,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
     if surface.is_null() {
         return Err("wl_compositor.create_surface failed".into());
     }
-    let touch_stand_in = attach_touch_stand_in(&wl, &host, surface);
+    let touch_stand_in = attach_touch_stand_in(wl, host, surface);
     let subsurface = unsafe {
         (wl.marshal_flags)(
             subcompositor,
@@ -503,9 +545,9 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
     if subsurface.is_null() {
         return Err("wl_subcompositor.get_subsurface failed".into());
     }
-    let viewport = match globals.viewporter {
+    let viewport = match registry.globals.viewporter {
         Some((name, ver)) if !no_canvas_clamp() => {
-            let viewporter = bind(name, 1, ver, &VIEWPORTER_INTERFACE, "wp_viewporter");
+            let viewporter = registry.bind(name, 1, ver, &VIEWPORTER_INTERFACE, "wp_viewporter");
             if viewporter.is_null() {
                 std::ptr::null_mut()
             } else {
@@ -526,7 +568,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         }
         _ => std::ptr::null_mut(),
     };
-    let scale = canvas_scale(&host, viewport);
+    let scale = canvas_scale(host, viewport);
     let (pixel_width, pixel_height) = (to_pixels(cw, scale), to_pixels(ch, scale));
     if !viewport.is_null() {
         // Before the engine's first buffer, which would otherwise show at its
@@ -556,6 +598,116 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
          rendered at {pixel_width}x{pixel_height} (scale {scale})"
     );
 
+    Ok(Canvas { surface, subsurface, viewport, touch_stand_in, scale, pixel_width, pixel_height })
+}
+
+/// The relative-pointer manager and the constraints manager, null where absent.
+fn bind_pointer_capture(registry: &Registry) -> (*mut c_void, *mut c_void) {
+    // ---- pointer capture. Both halves are optional and independent of each
+    // other only in principle: a lock with no relative pointer is a pointer
+    // that has stopped moving and reports nothing, which is worse than no lock
+    // at all. So the constraints manager is only kept when the relative-pointer
+    // manager is there too, and the pair is treated as one capability.
+    //
+    // The relative pointer itself belongs to one `wl_pointer` of GDK's, so it is
+    // made by `bind_relative_pointer`, at the end of `open` or when GDK has one.
+    let relative_pointer_manager =
+        registry.globals.relative_pointer_manager.map_or(std::ptr::null_mut(), |(name, ver)| {
+            registry.bind(name, 1, ver, &RELATIVE_POINTER_MANAGER_INTERFACE, "zwp_relative_pointer_manager_v1")
+        });
+    let pointer_constraints = match registry.globals.pointer_constraints {
+        Some((name, ver)) if !relative_pointer_manager.is_null() => {
+            registry.bind(name, 1, ver, &POINTER_CONSTRAINTS_INTERFACE, "zwp_pointer_constraints_v1")
+        }
+        _ => {
+            tracing::warn!(
+                target: "wayland",
+                "this compositor advertises no \
+                 zwp_pointer_constraints_v1/zwp_relative_pointer_manager_v1 pair; \
+                 the pointer cannot be captured, so first person and camera drags \
+                 will let the cursor leave the window"
+            );
+            std::ptr::null_mut()
+        }
+    };
+
+    (relative_pointer_manager, pointer_constraints)
+}
+
+fn create_text_input(wl: &WlClient, seat: *mut c_void, manager: Option<*mut c_void>) -> Option<*mut c_void> {
+    // ---- text-input-v3: created against the seat, listener wired once the
+    // window exists (below), since its handlers use `current()`.
+    manager.and_then(|mgr| {
+        // The child's version is the manager's, read back rather than assumed:
+        // this used to pass a literal 1 while the manager was bound at 2, which
+        // made every version check on this side answer for a protocol the
+        // compositor was not speaking.
+        // SAFETY: `mgr`/`seat` are live proxies bound above.
+        let version = unsafe { (wl.get_version)(mgr) };
+        let ti = unsafe {
+            (wl.marshal_flags)(
+                mgr,
+                TEXT_INPUT_MANAGER_GET_TEXT_INPUT,
+                &TEXT_INPUT_INTERFACE,
+                version,
+                0,
+                std::ptr::null_mut::<c_void>(),
+                seat,
+            )
+        };
+        (!ti.is_null()).then_some(ti)
+    })
+}
+
+fn load_egl() -> Option<WlEgl> {
+    match WlEgl::load() {
+        Ok(e) => Some(e),
+        Err(e) => {
+            // Not fatal here — the caller only needs a window and Vulkan does
+            // not go through `wl_egl_window` at all (see `vulkan.rs`). A
+            // GLES-only host without `libwayland-egl.so.1` (unlikely, but not
+            // impossible on a minimal install) still gets a working Vulkan
+            // path this way.
+            tracing::warn!(target: "wayland", "{e}; GLES window surfaces will not be available");
+            None
+        }
+    }
+}
+
+fn bind_text_input_manager(registry: &Registry) -> Option<*mut c_void> {
+    // The text-input manager is the whole point of choosing Wayland (see the
+    // `wayland` module doc), but its absence should not make the window fail to open —
+    // a compositor with no `zwp_text_input_v3` support still renders and
+    // takes mouse/keyboard input correctly through everything else here, and
+    // failing outright would make "no IME protocol" look like "no Wayland at
+    // all". Text entry simply will not compose through an IME on such a
+    // compositor, which is reported once, not hidden.
+    let text_input_manager_global = registry.globals.text_input_manager;
+    if text_input_manager_global.is_none() {
+        tracing::info!(
+            target: "wayland",
+            "compositor advertises no zwp_text_input_manager_v3; \
+             text entry will not have IME composition (see ADR-011)"
+        );
+    }
+
+    // The version asked for comes from the table, not from a literal repeated
+    // here. Those two numbers being allowed to disagree is the whole of the
+    // freeze recorded in the `wayland` module doc: this call said 2, `TEXT_INPUT_EVENTS`
+    // described 1, and the compositor sent event 8 to a six-slot listener.
+    text_input_manager_global.and_then(|(name, ver)| {
+        let want = TEXT_INPUT_MANAGER_INTERFACE.version as u32;
+        let m = registry.bind(name, want, ver, &TEXT_INPUT_MANAGER_INTERFACE, "zwp_text_input_manager_v3");
+        (!m.is_null()).then_some(m)
+    })
+}
+
+/// Read what the seat said it has and make the objects `open` needs before the
+/// window exists: the capabilities, the frame-watching seat and the touchscreen.
+fn seat_devices(registry: &Registry, core: &Core) -> (u32, *mut c_void, *mut c_void) {
+    let wl = registry.wl;
+    let &Core { seat, seat_name, seat_ver, .. } = core;
+
     // ---- wl_seat: pointer + keyboard. Cordial takes input from the seat
     // directly rather than through GTK, because what the engine wants is
     // Android `MotionEvent`/`KeyEvent` shapes and GTK's controllers would only
@@ -584,7 +736,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         && !no_drag_lock()
         && seat_ver >= 5
     {
-        bind(seat_name, 5, seat_ver, unsafe { &*wl.seat_interface }, "wl_seat")
+        registry.bind(seat_name, 5, seat_ver, unsafe { &*wl.seat_interface }, "wl_seat")
     } else {
         std::ptr::null_mut()
     };
@@ -619,85 +771,49 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
     let desk = WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD;
     super::input::report_touchscreen(caps & WL_SEAT_CAPABILITY_TOUCH != 0, caps & desk == desk);
 
-    // ---- pointer capture. Both halves are optional and independent of each
-    // other only in principle: a lock with no relative pointer is a pointer
-    // that has stopped moving and reports nothing, which is worse than no lock
-    // at all. So the constraints manager is only kept when the relative-pointer
-    // manager is there too, and the pair is treated as one capability.
-    //
-    // The relative pointer itself belongs to one `wl_pointer` of GDK's, so it is
-    // made by `bind_relative_pointer`, at the end of `open` or when GDK has one.
-    let relative_pointer_manager = globals.relative_pointer_manager.map_or(std::ptr::null_mut(), |(name, ver)| {
-        bind(name, 1, ver, &RELATIVE_POINTER_MANAGER_INTERFACE, "zwp_relative_pointer_manager_v1")
-    });
-    let pointer_constraints = match globals.pointer_constraints {
-        Some((name, ver)) if !relative_pointer_manager.is_null() => {
-            bind(name, 1, ver, &POINTER_CONSTRAINTS_INTERFACE, "zwp_pointer_constraints_v1")
-        }
-        _ => {
-            tracing::warn!(
-                target: "wayland",
-                "this compositor advertises no \
-                 zwp_pointer_constraints_v1/zwp_relative_pointer_manager_v1 pair; \
-                 the pointer cannot be captured, so first person and camera drags \
-                 will let the cursor leave the window"
-            );
-            std::ptr::null_mut()
-        }
-    };
+    (caps, watch_seat, touch)
+}
 
-    // ---- text-input-v3: created against the seat, listener wired once the
-    // window exists (below), since its handlers use `current()`.
-    let text_input = text_input_manager.and_then(|mgr| {
-        // The child's version is the manager's, read back rather than assumed:
-        // this used to pass a literal 1 while the manager was bound at 2, which
-        // made every version check on this side answer for a protocol the
-        // compositor was not speaking.
-        // SAFETY: `mgr`/`seat` are live proxies bound above.
-        let version = unsafe { (wl.get_version)(mgr) };
-        let ti = unsafe {
-            (wl.marshal_flags)(
-                mgr,
-                TEXT_INPUT_MANAGER_GET_TEXT_INPUT,
-                &TEXT_INPUT_INTERFACE,
-                version,
-                0,
-                std::ptr::null_mut::<c_void>(),
-                seat,
-            )
-        };
-        (!ti.is_null()).then_some(ti)
-    });
+pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWindow, String> {
+    if let Some(w) = WINDOW.get() {
+        return Ok(w);
+    }
+    let wl = WlClient::load()?;
+    let toplevel = open_toplevel(width, height, title)?;
+    let (cx, cy, cw, ch) = toplevel.content;
 
-    let conn_fd = unsafe { (wl.get_fd)(display) };
+    let registry = Registry::enumerate(&wl, toplevel.display)?;
+    let core = bind_core(&registry, toplevel.display)?;
 
-    let egl = match WlEgl::load() {
-        Ok(e) => Some(e),
-        Err(e) => {
-            // Not fatal here — the caller only needs a window and Vulkan does
-            // not go through `wl_egl_window` at all (see `vulkan.rs`). A
-            // GLES-only host without `libwayland-egl.so.1` (unlikely, but not
-            // impossible on a minimal install) still gets a working Vulkan
-            // path this way.
-            tracing::warn!(target: "wayland", "{e}; GLES window surfaces will not be available");
-            None
-        }
-    };
+    let text_input_manager = bind_text_input_manager(&registry);
+    let presentation_reported = registry.globals.presentation;
+
+    let canvas = create_canvas(&registry, &core, &toplevel)?;
+
+    let (caps, watch_seat, touch) = seat_devices(&registry, &core);
+
+    let (relative_pointer_manager, pointer_constraints) = bind_pointer_capture(&registry);
+
+    let text_input = create_text_input(&wl, core.seat, text_input_manager);
+
+    let conn_fd = unsafe { (wl.get_fd)(toplevel.display) };
+
+    let egl = load_egl();
 
     let host = WaylandWindow {
         wl,
         egl,
-        display,
-        host: HostWindowCell(host),
-        _touch_stand_in: touch_stand_in,
-        compositor,
-        subcompositor,
-        surface,
-        subsurface,
-        viewport,
+        display: toplevel.display,
+        host: HostWindowCell(toplevel.host),
+        _touch_stand_in: canvas.touch_stand_in,
+        compositor: core.compositor,
+        subcompositor: core.subcompositor,
+        surface: canvas.surface,
+        subsurface: canvas.subsurface,
+        viewport: canvas.viewport,
         viewport_dest: Mutex::new((cw, ch)),
-        parent_surface,
-        seat,
+        parent_surface: toplevel.parent_surface,
+        seat: core.seat,
         watch_seat,
         pointer: AtomicPtr::new(std::ptr::null_mut()),
         watch_pointer: AtomicPtr::new(std::ptr::null_mut()),
@@ -712,11 +828,11 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         lock_inactive_since: Mutex::new(None),
         conn_fd,
         buffers: Mutex::new(Geometry {
-            width: pixel_width,
-            height: pixel_height,
+            width: canvas.pixel_width,
+            height: canvas.pixel_height,
             format: super::window::WINDOW_FORMAT_RGBA_8888,
         }),
-        scale: AtomicU32::new(scale.to_bits()),
+        scale: AtomicU32::new(canvas.scale.to_bits()),
         placed_at: Mutex::new((cx, cy)),
         egl_window: Mutex::new(std::ptr::null_mut()),
         xkb: Mutex::new(None),
@@ -744,8 +860,21 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         engine_lock_poll: Mutex::new(None),
         focused_seen: Mutex::new(None),
     };
+
     let host = WINDOW.get_or_init(|| host);
 
+    wire_editor(host);
+    attach_input(host, caps, touch);
+
+    if !host.pointer_constraints.is_null() && !no_pointer_lock() && WaylandWindow::constrain_toplevel() {
+        host.host.0.set_canvas_in_input_region(true);
+    }
+
+    Ok(host)
+}
+
+/// The editor widget's font and its two ways back to the engine.
+fn wire_editor(host: &'static WaylandWindow) {
     // Roblox's own font for the editor, out of the APK the user supplied. Done
     // here rather than at window construction because it needs the asset
     // manager, which is configured by the time the engine asks for a window.
@@ -762,7 +891,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
     // same key to the widget through its own `wl_keyboard`.
     //
     // Installed here rather than where the window is built because it needs
-    // `WINDOW`, and `WINDOW` is what `get_or_init` above has just produced.
+    // `WINDOW`, and `WINDOW` is what `get_or_init` in `open` has just produced.
     // The closure captures nothing and reads the static, so it cannot outlive
     // what it points at.
     host.host.0.connect_editor_changed(|text, caret| {
@@ -803,7 +932,10 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
         w.send_current_text(which);
         super::input::return_pressed(which);
     });
+}
 
+/// Ask the seat for its devices and listen to them.
+fn attach_input(host: &'static WaylandWindow, caps: u32, touch: *mut c_void) {
     // Listeners that dereference `current()` can only be installed now.
     if caps & WL_SEAT_CAPABILITY_POINTER != 0 {
         host.bind_pointer();
@@ -828,12 +960,6 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static WaylandWind
                 std::ptr::null_mut(),
             );
         }
-        (host.wl.flush)(display);
+        (host.wl.flush)(host.display);
     }
-
-    if !host.pointer_constraints.is_null() && !no_pointer_lock() && WaylandWindow::constrain_toplevel() {
-        host.host.0.set_canvas_in_input_region(true);
-    }
-
-    Ok(host)
 }

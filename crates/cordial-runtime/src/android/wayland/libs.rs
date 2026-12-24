@@ -1,8 +1,9 @@
 //! The host libraries this backend dlopens: libwayland-client, libwayland-egl and libxkbcommon.
 
-use std::ffi::{c_char, c_int, c_void, CString};
+use std::ffi::{c_char, c_int, c_void};
 
 use super::protocol::WlInterface;
+use crate::ffi_util::HostLibrary;
 
 // --------------------------------------------------------------- dlopen'd API
 
@@ -93,10 +94,7 @@ pub(super) struct Xkb {
 unsafe impl Send for Xkb {}
 unsafe impl Sync for Xkb {}
 
-const RTLD_NOW: c_int = 2;
-
 extern "C" {
-    fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
     pub(super) fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
     pub(super) fn mmap(addr: *mut c_void, len: usize, prot: c_int, flags: c_int, fd: c_int, off: i64) -> *mut c_void;
     pub(super) fn munmap(addr: *mut c_void, len: usize) -> c_int;
@@ -105,76 +103,53 @@ extern "C" {
 
 impl WlClient {
     pub(super) fn load() -> Result<Self, String> {
-        // SAFETY: a literal soname; the handle is never closed, matching
-        // every other host library this runtime dlopen's.
-        let lib = unsafe { dlopen(c"libwayland-client.so.0".as_ptr(), RTLD_NOW) };
-        if lib.is_null() {
-            return Err("libwayland-client.so.0 is not available".into());
+        // SAFETY: the host's own libwayland-client, and each name below is one of its
+        // documented exports, declared on the struct above with its C signature
+        // (the `*_interface` ones are data, and only their address is taken).
+        unsafe {
+            let lib = HostLibrary::open(c"libwayland-client.so.0")?;
+            Ok(WlClient {
+                // Deliberately no `wl_display_connect`: the one connection in this
+                // process is GTK's, and opening a second would give the engine a
+                // surface whose buffers can never be attached to the window's. See
+                // the `wayland` module doc.
+                get_fd: lib.function(c"wl_display_get_fd")?,
+                flush: lib.function(c"wl_display_flush")?,
+                dispatch_pending: lib.function(c"wl_display_dispatch_pending")?,
+                prepare_read: lib.function(c"wl_display_prepare_read")?,
+                read_events: lib.function(c"wl_display_read_events")?,
+                cancel_read: lib.function(c"wl_display_cancel_read")?,
+                roundtrip: lib.function(c"wl_display_roundtrip")?,
+                marshal_flags: lib.function(c"wl_proxy_marshal_flags")?,
+                add_listener: lib.function(c"wl_proxy_add_listener")?,
+                proxy_destroy: lib.function(c"wl_proxy_destroy")?,
+                get_version: lib.function(c"wl_proxy_get_version")?,
+                set_user_data: lib.function(c"wl_proxy_set_user_data")?,
+                get_error: lib.function(c"wl_display_get_error")?,
+                get_protocol_error: lib.function(c"wl_display_get_protocol_error")?,
+                registry_interface: lib.data(c"wl_registry_interface")?,
+                compositor_interface: lib.data(c"wl_compositor_interface")?,
+                subcompositor_interface: lib.data(c"wl_subcompositor_interface")?,
+                subsurface_interface: lib.data(c"wl_subsurface_interface")?,
+                surface_interface: lib.data(c"wl_surface_interface")?,
+                seat_interface: lib.data(c"wl_seat_interface")?,
+                pointer_interface: lib.data(c"wl_pointer_interface")?,
+                keyboard_interface: lib.data(c"wl_keyboard_interface")?,
+                touch_interface: lib.data(c"wl_touch_interface")?,
+                region_interface: lib.data(c"wl_region_interface")?,
+            })
         }
-        macro_rules! sym {
-            ($name:literal) => {{
-                let name = CString::new($name).unwrap();
-                // SAFETY: the handle is open and the name is one of
-                // libwayland-client's documented exports (function or data
-                // symbol), so the transmuted type is the one that name has.
-                let p = unsafe { dlsym(lib, name.as_ptr()) };
-                if p.is_null() {
-                    return Err(format!("libwayland-client has no {}", $name));
-                }
-                unsafe { std::mem::transmute(p) }
-            }};
-        }
-        Ok(WlClient {
-            // Deliberately no `wl_display_connect`: the one connection in this
-            // process is GTK's, and opening a second would give the engine a
-            // surface whose buffers can never be attached to the window's. See
-            // the `wayland` module doc.
-            get_fd: sym!("wl_display_get_fd"),
-            flush: sym!("wl_display_flush"),
-            dispatch_pending: sym!("wl_display_dispatch_pending"),
-            prepare_read: sym!("wl_display_prepare_read"),
-            read_events: sym!("wl_display_read_events"),
-            cancel_read: sym!("wl_display_cancel_read"),
-            roundtrip: sym!("wl_display_roundtrip"),
-            marshal_flags: sym!("wl_proxy_marshal_flags"),
-            add_listener: sym!("wl_proxy_add_listener"),
-            proxy_destroy: sym!("wl_proxy_destroy"),
-            get_version: sym!("wl_proxy_get_version"),
-            set_user_data: sym!("wl_proxy_set_user_data"),
-            get_error: sym!("wl_display_get_error"),
-            get_protocol_error: sym!("wl_display_get_protocol_error"),
-            registry_interface: sym!("wl_registry_interface"),
-            compositor_interface: sym!("wl_compositor_interface"),
-            subcompositor_interface: sym!("wl_subcompositor_interface"),
-            subsurface_interface: sym!("wl_subsurface_interface"),
-            surface_interface: sym!("wl_surface_interface"),
-            seat_interface: sym!("wl_seat_interface"),
-            pointer_interface: sym!("wl_pointer_interface"),
-            keyboard_interface: sym!("wl_keyboard_interface"),
-            touch_interface: sym!("wl_touch_interface"),
-            region_interface: sym!("wl_region_interface"),
-        })
     }
 }
 
 impl WlEgl {
     pub(super) fn load() -> Result<Self, String> {
-        // SAFETY: as `WlClient::load`.
-        let lib = unsafe { dlopen(c"libwayland-egl.so.1".as_ptr(), RTLD_NOW) };
-        if lib.is_null() {
-            return Err("libwayland-egl.so.1 is not available".into());
+        // SAFETY: libwayland-egl, and its two documented exports with the
+        // signatures `wayland-egl-core.h` gives them.
+        unsafe {
+            let lib = HostLibrary::open(c"libwayland-egl.so.1")?;
+            Ok(WlEgl { create: lib.function(c"wl_egl_window_create")?, resize: lib.function(c"wl_egl_window_resize")? })
         }
-        macro_rules! sym {
-            ($name:literal) => {{
-                let name = CString::new($name).unwrap();
-                let p = unsafe { dlsym(lib, name.as_ptr()) };
-                if p.is_null() {
-                    return Err(format!("libwayland-egl has no {}", $name));
-                }
-                unsafe { std::mem::transmute(p) }
-            }};
-        }
-        Ok(WlEgl { create: sym!("wl_egl_window_create"), resize: sym!("wl_egl_window_resize") })
     }
 }
 
@@ -188,33 +163,23 @@ pub(super) const XKB_STATE_MODS_EFFECTIVE: u32 = 1 << 3;
 
 impl Xkb {
     pub(super) fn load() -> Result<Self, String> {
-        // SAFETY: as `WlClient::load`.
-        let lib = unsafe { dlopen(c"libxkbcommon.so.0".as_ptr(), RTLD_NOW) };
-        if lib.is_null() {
-            return Err("libxkbcommon.so.0 is not available".into());
+        // SAFETY: libxkbcommon, and each name below is one of its documented
+        // exports, declared on the struct above with its C signature.
+        unsafe {
+            let lib = HostLibrary::open(c"libxkbcommon.so.0")?;
+            Ok(Xkb {
+                context_new: lib.function(c"xkb_context_new")?,
+                context_unref: lib.function(c"xkb_context_unref")?,
+                keymap_new_from_string: lib.function(c"xkb_keymap_new_from_string")?,
+                keymap_unref: lib.function(c"xkb_keymap_unref")?,
+                keymap_mod_get_index: lib.function(c"xkb_keymap_mod_get_index")?,
+                state_new: lib.function(c"xkb_state_new")?,
+                state_unref: lib.function(c"xkb_state_unref")?,
+                state_update_mask: lib.function(c"xkb_state_update_mask")?,
+                state_key_get_one_sym: lib.function(c"xkb_state_key_get_one_sym")?,
+                state_key_get_utf8: lib.function(c"xkb_state_key_get_utf8")?,
+                state_mod_index_is_active: lib.function(c"xkb_state_mod_index_is_active")?,
+            })
         }
-        macro_rules! sym {
-            ($name:literal) => {{
-                let name = CString::new($name).unwrap();
-                let p = unsafe { dlsym(lib, name.as_ptr()) };
-                if p.is_null() {
-                    return Err(format!("libxkbcommon has no {}", $name));
-                }
-                unsafe { std::mem::transmute(p) }
-            }};
-        }
-        Ok(Xkb {
-            context_new: sym!("xkb_context_new"),
-            context_unref: sym!("xkb_context_unref"),
-            keymap_new_from_string: sym!("xkb_keymap_new_from_string"),
-            keymap_unref: sym!("xkb_keymap_unref"),
-            keymap_mod_get_index: sym!("xkb_keymap_mod_get_index"),
-            state_new: sym!("xkb_state_new"),
-            state_unref: sym!("xkb_state_unref"),
-            state_update_mask: sym!("xkb_state_update_mask"),
-            state_key_get_one_sym: sym!("xkb_state_key_get_one_sym"),
-            state_key_get_utf8: sym!("xkb_state_key_get_utf8"),
-            state_mod_index_is_active: sym!("xkb_state_mod_index_is_active"),
-        })
     }
 }

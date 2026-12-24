@@ -126,7 +126,7 @@ mod tests {
 
     #[test]
     fn constructor_refuses_and_nulls_the_out_pointer() {
-        let mut reader = 1usize as *mut c_void;
+        let mut reader = std::ptr::dangling_mut::<c_void>();
         let rc = reader_new_with_usage(640, 360, 0x22, 0x100, 2, &mut reader);
         assert_eq!(rc, AMEDIA_ERROR_UNSUPPORTED);
         assert!(reader.is_null());

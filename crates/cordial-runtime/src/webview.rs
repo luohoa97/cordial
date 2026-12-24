@@ -32,7 +32,7 @@
 //! subscribe against yet. [`arm`] does the real work, later, once the AGDK handle
 //! exists.
 
-use std::ffi::{c_char, c_int, c_void, CString};
+use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::OnceLock;
 
@@ -898,21 +898,9 @@ extern "C" fn on_open_window(json: *const c_char) {
     }
 }
 
-/// Subscribe to the engine's `openWindow` message.
-///
-/// Three calls, each depending on the last: `getMessageId` composes the bus id
-/// rather than guessing a constant that changes between builds (see
-/// [`read_vocabulary`]), `doSubscribeRaw` installs [`on_open_window`], and
-/// `Connection.isConnected` is the only honest way to say the subscription is
-/// live.
-///
-/// Call this once the AGDK handle exists and the app bridge has started, as
-/// `android::clipboard::arm` is, because the bus has to exist before anything can
-/// subscribe; `bin/load/` calls it right before handing control to `looper::pump`.
-///
-/// **Also arms the other direction**, resolving what [`report_window_closed`]
-/// needs to tell the engine a window closed.
-pub fn arm(mut symbol: impl FnMut(&str) -> Option<*mut c_void>) {
+/// The protocol's direct natives, each resolved on its own so that one missing
+/// export costs only what needs it.
+fn resolve_direct_natives(symbol: &mut impl FnMut(&str) -> Option<*mut c_void>) {
     // Called first and unconditionally, because it is a lifecycle call on
     // this protocol. The dex declares `initializeAndroidWebViewProtocol()V`.
     // **Whether calling it is required is not established**: `openWindow`
@@ -959,6 +947,218 @@ pub fn arm(mut symbol: impl FnMut(&str) -> Option<*mut c_void>) {
              security check will not hand focus back to the engine"
         ),
     }
+}
+
+/// The bus id for `protocol`.`method`, composed by the engine.
+///
+/// # Safety
+/// `get_message_id` is `MessageBus.getMessageId` from the loaded libroblox.so.
+unsafe fn message_id(get_message_id: *mut c_void, protocol: &str, method: &str) -> Result<String, String> {
+    // SAFETY: `get_message_id` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
+    unsafe {
+        cordial_linker_sys::game_activity::call_static_two_strings_ret_string(get_message_id, BUS, protocol, method)
+    }
+}
+
+/// `MessageBus.doSubscribeRaw` on `id`, with `sink` receiving each message.
+///
+/// # Safety
+/// `do_subscribe_raw` is that native, resolved under its own name.
+unsafe fn subscribe(
+    do_subscribe_raw: *mut c_void,
+    id: &CStr,
+    sink: extern "C" fn(*const c_char),
+) -> Result<(), String> {
+    let mut err = vec![0u8; 512];
+    // SAFETY: `do_subscribe_raw` resolved under its own name, so it is the
+    // native `cordial_messagebus_subscribe` expects; every buffer outlives
+    // the call.
+    let rc = unsafe {
+        cordial_messagebus_subscribe(
+            do_subscribe_raw,
+            id.as_ptr(),
+            Some(sink),
+            err.as_mut_ptr() as *mut c_char,
+            err.len(),
+        )
+    };
+    if rc != 0 {
+        return Err(take_err(err));
+    }
+    Ok(())
+}
+
+/// Subscribe to `openWindow`. Returns `doSubscribeRaw` once the subscription
+/// was accepted, for the other subscription to use.
+fn subscribe_open_window(
+    symbol: &mut impl FnMut(&str) -> Option<*mut c_void>,
+    get_message_id: *mut c_void,
+    protocol: &str,
+    open_window_id: &str,
+) -> Option<*mut c_void> {
+    // SAFETY: `get_message_id` is the native resolved under that name.
+    let bus_id = match unsafe { message_id(get_message_id, protocol, open_window_id) } {
+        Ok(id) => id,
+        Err(e) => {
+            tracing::warn!(target: "webview", "getMessageId({protocol:?}, {open_window_id:?}) failed: {e}");
+            return None;
+        }
+    };
+
+    let Some(do_subscribe_raw) = symbol("Java_com_roblox_universalapp_messagebus_MessageBus_doSubscribeRaw") else {
+        tracing::warn!(
+            target: "webview",
+            "MessageBus.doSubscribeRaw is not exported; openWindow will do nothing"
+        );
+        return None;
+    };
+    let Ok(id) = CString::new(bus_id.clone()) else {
+        tracing::warn!(target: "webview", "the bus id getMessageId returned has a NUL in it: {bus_id:?}");
+        return None;
+    };
+    // SAFETY: `do_subscribe_raw` resolved under its own name just above.
+    if let Err(e) = unsafe { subscribe(do_subscribe_raw, &id, on_open_window) } {
+        tracing::warn!(target: "webview", "doSubscribeRaw failed: {e}");
+        return None;
+    }
+    // SAFETY: reads a value the subscribe call above stored, keyed by the
+    // same message id.
+    let ptr = unsafe { cordial_messagebus_connection_ptr(id.as_ptr()) };
+    CONNECTION.store(ptr, Ordering::Relaxed);
+    if let Some(f) = symbol("Java_com_roblox_universalapp_messagebus_Connection_isConnected") {
+        let _ = IS_CONNECTED_NATIVE.set(f as usize);
+    }
+    match connected() {
+        Some(true) => tracing::debug!(
+            target: "webview",
+            "subscribed to {bus_id} ({protocol}.{open_window_id}); the bus says it \
+             is live"
+        ),
+        Some(false) => tracing::warn!(
+            target: "webview",
+            "subscribed to {bus_id}, but the bus says the connection is not live"
+        ),
+        None => tracing::debug!(
+            target: "webview",
+            "subscribed to {bus_id}; nothing here can confirm it (no Connection came \
+             back)"
+        ),
+    }
+    Some(do_subscribe_raw)
+}
+
+fn subscribe_close_window(
+    get_message_id: *mut c_void,
+    do_subscribe_raw: *mut c_void,
+    protocol: &str,
+    close_window_id: &str,
+) {
+    // The other host-facing command in the same trio as `openWindow`: the
+    // engine asking Cordial to close a window it opened. Best-effort and
+    // deliberately not a reason to bail the rest of `arm` out -- a build
+    // missing `getCloseWindowId`, or one where this particular subscribe
+    // fails, still leaves `openWindow` working, which matters more.
+    // SAFETY: `get_message_id` is the native resolved under that name.
+    let close_window_bus_id = match unsafe { message_id(get_message_id, protocol, close_window_id) } {
+        Ok(id) => id,
+        Err(e) => {
+            tracing::warn!(
+                target: "webview",
+                "getMessageId({protocol:?}, {close_window_id:?}) failed: {e}"
+            );
+            return;
+        }
+    };
+    let Ok(id) = CString::new(close_window_bus_id.clone()) else {
+        tracing::warn!(
+            target: "webview",
+            "the close-window bus id getMessageId returned has a NUL in \
+             it: {close_window_bus_id:?}"
+        );
+        return;
+    };
+    // SAFETY: `do_subscribe_raw` resolved under its own name, and used the same way as the `openWindow` subscription.
+    match unsafe { subscribe(do_subscribe_raw, &id, on_close_window) } {
+        Ok(()) => tracing::debug!(
+            target: "webview",
+            "subscribed to {close_window_bus_id} \
+             ({protocol}.{close_window_id}); a closeWindow message will now \
+             close the open window"
+        ),
+        Err(e) => tracing::warn!(
+            target: "webview",
+            "subscribing to {close_window_bus_id} failed: {e}"
+        ),
+    }
+}
+
+/// Cache what [`report_window_closed`] publishes with.
+fn arm_close_report(
+    symbol: &mut impl FnMut(&str) -> Option<*mut c_void>,
+    get_message_id: *mut c_void,
+    protocol: &str,
+    handle_close_id: Option<String>,
+) {
+    // The close report's bus id, from the same class as `openWindow`'s.
+    //
+    // **`getHandleWindowCloseId` is the id used here, and that choice is
+    // `INFERRED`.** The dex does not label which of `getCloseWindowId` and
+    // `getHandleWindowCloseId` is which direction. `get{Open,Close,
+    // Mutate}WindowId` are grouped in `libroblox.so`'s export order
+    // (`docs/analysis/webview-surface.md` §3c) and in `STRING_GETTERS`,
+    // which reads as three engine-to-host commands; "handle" names the thing
+    // that consumes a report. If the canvas is still blank after this
+    // publishes, that reading is wrong.
+    let Some(handle_close_id) = handle_close_id else {
+        tracing::warn!(
+            target: "webview",
+            "no getHandleWindowCloseId in this build's vocabulary; a closed window \
+             will not be reported to the engine"
+        );
+        return;
+    };
+    // SAFETY: `get_message_id` is the native resolved under that name.
+    let close_bus_id = match unsafe { message_id(get_message_id, protocol, &handle_close_id) } {
+        Ok(id) => id,
+        Err(e) => {
+            tracing::warn!(target: "webview", "getMessageId({protocol:?}, {handle_close_id:?}) failed: {e}");
+            return;
+        }
+    };
+    let Some(publish_raw) = symbol("Java_com_roblox_universalapp_messagebus_MessageBus_publishRaw") else {
+        tracing::warn!(
+            target: "webview",
+            "MessageBus.publishRaw is not exported; a closed window will not be \
+             reported to the engine"
+        );
+        return;
+    };
+    if CLOSE_BUS_ID.set(close_bus_id.clone()).is_err() {
+        tracing::debug!(target: "webview", "arm() called twice; keeping the first build's close-report bus id");
+    }
+    let _ = PUBLISH_RAW_NATIVE.set(publish_raw as usize);
+    tracing::debug!(
+        target: "webview",
+        "armed to report a closed window on {close_bus_id} ({protocol}.{handle_close_id})"
+    );
+}
+
+/// Subscribe to the engine's `openWindow` message.
+///
+/// Three calls, each depending on the last: `getMessageId` composes the bus id
+/// rather than guessing a constant that changes between builds (see
+/// [`read_vocabulary`]), `doSubscribeRaw` installs [`on_open_window`], and
+/// `Connection.isConnected` is the only honest way to say the subscription is
+/// live.
+///
+/// Call this once the AGDK handle exists and the app bridge has started, as
+/// `android::clipboard::arm` is, because the bus has to exist before anything can
+/// subscribe; `bin/load/` calls it right before handing control to `looper::pump`.
+///
+/// **Also arms the other direction**, resolving what [`report_window_closed`]
+/// needs to tell the engine a window closed.
+pub fn arm(mut symbol: impl FnMut(&str) -> Option<*mut c_void>) {
+    resolve_direct_natives(&mut symbol);
 
     let vocabulary = read_vocabulary(&mut symbol);
     match OpenWindowKeys::from_vocabulary(&vocabulary) {
@@ -984,135 +1184,17 @@ pub fn arm(mut symbol: impl FnMut(&str) -> Option<*mut c_void>) {
         );
         return;
     };
-
     let Some(get_message_id) = symbol("Java_com_roblox_universalapp_messagebus_MessageBus_getMessageId") else {
         tracing::warn!(target: "webview", "MessageBus.getMessageId is not exported; not subscribing");
         return;
     };
-    // SAFETY: `get_message_id` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-    let bus_id = match unsafe {
-        cordial_linker_sys::game_activity::call_static_two_strings_ret_string(
-            get_message_id,
-            BUS,
-            &protocol,
-            &open_window_id,
-        )
-    } {
-        Ok(id) => id,
-        Err(e) => {
-            tracing::warn!(target: "webview", "getMessageId({protocol:?}, {open_window_id:?}) failed: {e}");
-            return;
-        }
+
+    let Some(do_subscribe_raw) = subscribe_open_window(&mut symbol, get_message_id, &protocol, &open_window_id) else {
+        return;
     };
 
-    let Some(do_subscribe_raw) = symbol("Java_com_roblox_universalapp_messagebus_MessageBus_doSubscribeRaw") else {
-        tracing::warn!(
-            target: "webview",
-            "MessageBus.doSubscribeRaw is not exported; openWindow will do nothing"
-        );
-        return;
-    };
-    let Ok(id) = CString::new(bus_id.clone()) else {
-        tracing::warn!(target: "webview", "the bus id getMessageId returned has a NUL in it: {bus_id:?}");
-        return;
-    };
-    let mut err = vec![0u8; 512];
-    // SAFETY: `do_subscribe_raw` resolved under its own name, so it is the
-    // native `cordial_messagebus_subscribe` expects; every buffer outlives
-    // the call.
-    let rc = unsafe {
-        cordial_messagebus_subscribe(
-            do_subscribe_raw,
-            id.as_ptr(),
-            Some(on_open_window),
-            err.as_mut_ptr() as *mut c_char,
-            err.len(),
-        )
-    };
-    if rc != 0 {
-        tracing::warn!(target: "webview", "doSubscribeRaw failed: {}", take_err(err));
-        return;
-    }
-    // SAFETY: reads a value the subscribe call above stored, keyed by the
-    // same message id.
-    let ptr = unsafe { cordial_messagebus_connection_ptr(id.as_ptr()) };
-    CONNECTION.store(ptr, Ordering::Relaxed);
-    if let Some(f) = symbol("Java_com_roblox_universalapp_messagebus_Connection_isConnected") {
-        let _ = IS_CONNECTED_NATIVE.set(f as usize);
-    }
-    match connected() {
-        Some(true) => tracing::debug!(
-            target: "webview",
-            "subscribed to {bus_id} ({protocol}.{open_window_id}); the bus says it \
-             is live"
-        ),
-        Some(false) => tracing::warn!(
-            target: "webview",
-            "subscribed to {bus_id}, but the bus says the connection is not live"
-        ),
-        None => tracing::debug!(
-            target: "webview",
-            "subscribed to {bus_id}; nothing here can confirm it (no Connection came \
-             back)"
-        ),
-    }
-
-    // The other host-facing command in the same trio as `openWindow`: the
-    // engine asking Cordial to close a window it opened. Best-effort and
-    // deliberately not a reason to bail the rest of `arm` out -- a build
-    // missing `getCloseWindowId`, or one where this particular subscribe
-    // fails, still leaves `openWindow` working, which matters more.
     match get("close-window") {
-        Some(close_window_id) => {
-            // SAFETY: `get_message_id` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-            match unsafe {
-                cordial_linker_sys::game_activity::call_static_two_strings_ret_string(
-                    get_message_id,
-                    BUS,
-                    &protocol,
-                    &close_window_id,
-                )
-            } {
-                Ok(close_window_bus_id) => match CString::new(close_window_bus_id.clone()) {
-                    Ok(id) => {
-                        let mut err = vec![0u8; 512];
-                        // SAFETY: `do_subscribe_raw` resolved under its own name above, and used the same way as the `openWindow` subscription; every buffer outlives the call.
-                        let rc = unsafe {
-                            cordial_messagebus_subscribe(
-                                do_subscribe_raw,
-                                id.as_ptr(),
-                                Some(on_close_window),
-                                err.as_mut_ptr() as *mut c_char,
-                                err.len(),
-                            )
-                        };
-                        if rc == 0 {
-                            tracing::debug!(
-                                target: "webview",
-                                "subscribed to {close_window_bus_id} \
-                                 ({protocol}.{close_window_id}); a closeWindow message will now \
-                                 close the open window"
-                            );
-                        } else {
-                            tracing::warn!(
-                                target: "webview",
-                                "subscribing to {close_window_bus_id} failed: {}",
-                                take_err(err)
-                            );
-                        }
-                    }
-                    Err(_) => tracing::warn!(
-                        target: "webview",
-                        "the close-window bus id getMessageId returned has a NUL in \
-                         it: {close_window_bus_id:?}"
-                    ),
-                },
-                Err(e) => tracing::warn!(
-                    target: "webview",
-                    "getMessageId({protocol:?}, {close_window_id:?}) failed: {e}"
-                ),
-            }
-        }
+        Some(close_window_id) => subscribe_close_window(get_message_id, do_subscribe_raw, &protocol, &close_window_id),
         None => tracing::warn!(
             target: "webview",
             "no getCloseWindowId in this build's vocabulary; a closeWindow message \
@@ -1120,55 +1202,7 @@ pub fn arm(mut symbol: impl FnMut(&str) -> Option<*mut c_void>) {
         ),
     }
 
-    // The close report's bus id, from the same class as `openWindow`'s.
-    //
-    // **`getHandleWindowCloseId` is the id used here, and that choice is
-    // `INFERRED`.** The dex does not label which of `getCloseWindowId` and
-    // `getHandleWindowCloseId` is which direction. `get{Open,Close,
-    // Mutate}WindowId` are grouped in `libroblox.so`'s export order
-    // (`docs/analysis/webview-surface.md` §3c) and in `STRING_GETTERS`,
-    // which reads as three engine-to-host commands; "handle" names the thing
-    // that consumes a report. If the canvas is still blank after this
-    // publishes, that reading is wrong.
-    let Some(handle_close_id) = get("handle-window-close") else {
-        tracing::warn!(
-            target: "webview",
-            "no getHandleWindowCloseId in this build's vocabulary; a closed window \
-             will not be reported to the engine"
-        );
-        return;
-    };
-    // SAFETY: `get_message_id` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-    let close_bus_id = match unsafe {
-        cordial_linker_sys::game_activity::call_static_two_strings_ret_string(
-            get_message_id,
-            BUS,
-            &protocol,
-            &handle_close_id,
-        )
-    } {
-        Ok(id) => id,
-        Err(e) => {
-            tracing::warn!(target: "webview", "getMessageId({protocol:?}, {handle_close_id:?}) failed: {e}");
-            return;
-        }
-    };
-    let Some(publish_raw) = symbol("Java_com_roblox_universalapp_messagebus_MessageBus_publishRaw") else {
-        tracing::warn!(
-            target: "webview",
-            "MessageBus.publishRaw is not exported; a closed window will not be \
-             reported to the engine"
-        );
-        return;
-    };
-    if CLOSE_BUS_ID.set(close_bus_id.clone()).is_err() {
-        tracing::debug!(target: "webview", "arm() called twice; keeping the first build's close-report bus id");
-    }
-    let _ = PUBLISH_RAW_NATIVE.set(publish_raw as usize);
-    tracing::debug!(
-        target: "webview",
-        "armed to report a closed window on {close_bus_id} ({protocol}.{handle_close_id})"
-    );
+    arm_close_report(&mut symbol, get_message_id, &protocol, get("handle-window-close"));
 }
 
 /// Tell the engine a web window closed.

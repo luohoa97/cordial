@@ -230,7 +230,8 @@ fn xr_image_arg(name: &str) -> Option<usize> {
 /// image, and a copy, leave bytes as written; a blit, resolve or clear into
 /// an sRGB image would encode them.
 fn note_xr_image_use(name: &'static str, c: &cordial_guest::Call, at: usize) {
-    static SAID: Mutex<Option<std::collections::HashSet<(&'static str, i64, i64)>>> = Mutex::new(None);
+    type Said = std::collections::HashSet<(&'static str, i64, i64)>;
+    static SAID: Mutex<Option<Said>> = Mutex::new(None);
     let (image, viewed) = if at == usize::MAX {
         let info = c.x(1);
         if info == 0 {

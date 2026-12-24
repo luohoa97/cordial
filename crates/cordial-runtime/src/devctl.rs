@@ -21,6 +21,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
+use std::str::SplitWhitespace;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -225,7 +226,6 @@ fn serve(stream: UnixStream) {
 fn handle(line: &str) -> String {
     let mut it = line.split_whitespace();
     let Some(verb) = it.next() else { return "ok".into() };
-    let num = |s: Option<&str>| s.and_then(|v| v.parse::<f32>().ok());
     match verb {
         "ping" => "ok".into(),
         "info" => info_line(),
@@ -235,6 +235,73 @@ fn handle(line: &str) -> String {
         // `wayland::pointer_lock_report` for why reading a trace line instead
         // was not a measurement.
         "pointerlock" => crate::android::wayland::pointer_lock_report(),
+        // `natives <class>` -- what the engine registered on a Java class, as
+        // opposed to what it exported. See `registered_natives`' own doc for
+        // the weeks-old wrong conclusion this exists to settle.
+        "natives" => match it.next() {
+            Some(class) => {
+                let list = cordial_linker_sys::game_activity::registered_natives(class);
+                if list.is_empty() {
+                    format!("ok class={class} natives=0")
+                } else {
+                    format!("ok class={class} natives={} {list}", list.split_whitespace().count())
+                }
+            }
+            None => "err natives <java/class/Name>".into(),
+        },
+        "loopers" => loopers_line(),
+        // `logfilter [filter|default]`: say or change what this client logs,
+        // for a bug that would not survive a restart with `CORDIAL_LOG` set.
+        "logfilter" => {
+            let changed = match it.next() {
+                None => Ok(()),
+                Some("default") => cordial_log::set_filter(""),
+                Some(filter) => cordial_log::set_filter(filter),
+            };
+            match changed {
+                Ok(()) => format!("ok logfilter {}", cordial_log::active_filter()),
+                Err(e) => format!("err logfilter: {e}"),
+            }
+        }
+        // `leavegame` -- what Android's Java calls when the player leaves a
+        // game, so leaving can be tested without a hand on the Leave button.
+        "leavegame" => match crate::game_launch::request_leave() {
+            Ok(()) => "ok leavegame queued for the looper".into(),
+            Err(e) => format!("err leavegame: {e}"),
+        },
+        // `joinplace <placeId>` -- the deep link `--join-url` publishes, but
+        // into a running client, so a join after a leave can be tested.
+        "joinplace" => match it.next().and_then(|v| v.parse::<u64>().ok()) {
+            Some(place) => match crate::game_launch::request_join(place) {
+                Ok(()) => "ok joinplace queued for the looper".into(),
+                Err(e) => format!("err joinplace: {e}"),
+            },
+            None => "err joinplace <placeId>".into(),
+        },
+        // The capture the compositor would not give us. See `vulkan::capture`.
+        "screenshot" => match it.next() {
+            Some(path) => match crate::android::vulkan::request_capture(path) {
+                Ok(desc) => format!("ok {desc}"),
+                Err(e) => format!("err {e}"),
+            },
+            None => "err screenshot <path>".into(),
+        },
+        _ => test_seam_verb(verb, &mut it, line)
+            .or_else(|| pointer_verb(verb, &mut it))
+            .or_else(|| gamepad_verb(verb, &mut it))
+            .or_else(|| typing_verb(verb, &mut it, line))
+            .or_else(|| window_verb(verb, &mut it))
+            .unwrap_or_else(|| format!("err unknown verb {verb:?}")),
+    }
+}
+
+fn num(token: Option<&str>) -> Option<f32> {
+    token.and_then(|v| v.parse::<f32>().ok())
+}
+
+/// Seams that stand in for what only a real game produces.
+fn test_seam_verb(verb: &str, it: &mut SplitWhitespace, line: &str) -> Option<String> {
+    Some(match verb {
         // A test seam for the one input to the lock decision that cannot be
         // produced from outside a game. See `input::FAKE_ENGINE_LOCK` for what
         // a reading taken with it set does and does not establish.
@@ -263,7 +330,7 @@ fn handle(line: &str) -> String {
             let multiline = match it.next() {
                 Some("1") => 1,
                 Some("0") => 0,
-                _ => return "err fakefocus <0|1> <x> <y> <w> <h> [text]".into(),
+                _ => return Some("err fakefocus <0|1> <x> <y> <w> <h> [text]".into()),
             };
             match (num(it.next()), num(it.next()), num(it.next()), num(it.next())) {
                 (Some(x), Some(y), Some(w), Some(h)) => {
@@ -339,49 +406,13 @@ fn handle(line: &str) -> String {
             cordial_linker_sys::game_activity::test_engine_text(rest);
             format!("ok enginetext synthetic bytes={}", rest.len())
         }
-        // `natives <class>` -- what the engine registered on a Java class, as
-        // opposed to what it exported. See `registered_natives`' own doc for
-        // the weeks-old wrong conclusion this exists to settle.
-        "natives" => match it.next() {
-            Some(class) => {
-                let list = cordial_linker_sys::game_activity::registered_natives(class);
-                if list.is_empty() {
-                    format!("ok class={class} natives=0")
-                } else {
-                    format!("ok class={class} natives={} {list}", list.split_whitespace().count())
-                }
-            }
-            None => "err natives <java/class/Name>".into(),
-        },
-        "loopers" => loopers_line(),
-        // `logfilter [filter|default]`: say or change what this client logs,
-        // for a bug that would not survive a restart with `CORDIAL_LOG` set.
-        "logfilter" => {
-            let changed = match it.next() {
-                None => Ok(()),
-                Some("default") => cordial_log::set_filter(""),
-                Some(filter) => cordial_log::set_filter(filter),
-            };
-            match changed {
-                Ok(()) => format!("ok logfilter {}", cordial_log::active_filter()),
-                Err(e) => format!("err logfilter: {e}"),
-            }
-        }
-        // `leavegame` -- what Android's Java calls when the player leaves a
-        // game, so leaving can be tested without a hand on the Leave button.
-        "leavegame" => match crate::game_launch::request_leave() {
-            Ok(()) => "ok leavegame queued for the looper".into(),
-            Err(e) => format!("err leavegame: {e}"),
-        },
-        // `joinplace <placeId>` -- the deep link `--join-url` publishes, but
-        // into a running client, so a join after a leave can be tested.
-        "joinplace" => match it.next().and_then(|v| v.parse::<u64>().ok()) {
-            Some(place) => match crate::game_launch::request_join(place) {
-                Ok(()) => "ok joinplace queued for the looper".into(),
-                Err(e) => format!("err joinplace: {e}"),
-            },
-            None => "err joinplace <placeId>".into(),
-        },
+        _ => return None,
+    })
+}
+
+/// The mouse.
+fn pointer_verb(verb: &str, it: &mut SplitWhitespace) -> Option<String> {
+    Some(match verb {
         "move" => match (num(it.next()), num(it.next())) {
             (Some(x), Some(y)) => {
                 push(Cmd::Move { x, y });
@@ -402,6 +433,28 @@ fn handle(line: &str) -> String {
             }
             _ => "err click <x> <y> [button]".into(),
         },
+        "down" | "up" => match (num(it.next()), num(it.next())) {
+            (Some(x), Some(y)) => {
+                let button = it.next().and_then(|b| b.parse::<i32>().ok()).unwrap_or(1);
+                push(Cmd::Button { x, y, down: verb == "down", button });
+                "ok".into()
+            }
+            _ => format!("err {verb} <x> <y> [button]"),
+        },
+        "scroll" => match (num(it.next()), num(it.next()), num(it.next())) {
+            (Some(x), Some(y), Some(d)) => {
+                push(Cmd::Scroll { x, y, detents: d });
+                "ok".into()
+            }
+            _ => "err scroll <x> <y> <detents>".into(),
+        },
+        _ => return None,
+    })
+}
+
+/// The gamepad natives.
+fn gamepad_verb(verb: &str, it: &mut SplitWhitespace) -> Option<String> {
+    Some(match verb {
         // The three `pad*` verbs call the gamepad natives with exactly the
         // arguments given, so the call shape the engine wants can be found by
         // sending candidates at a running client with no controller attached.
@@ -448,14 +501,13 @@ fn handle(line: &str) -> String {
             }
             _ => "err padbutton <id> <android-keycode> <down|up>".into(),
         },
-        "down" | "up" => match (num(it.next()), num(it.next())) {
-            (Some(x), Some(y)) => {
-                let button = it.next().and_then(|b| b.parse::<i32>().ok()).unwrap_or(1);
-                push(Cmd::Button { x, y, down: verb == "down", button });
-                "ok".into()
-            }
-            _ => format!("err {verb} <x> <y> [button]"),
-        },
+        _ => return None,
+    })
+}
+
+/// Keys and text.
+fn typing_verb(verb: &str, it: &mut SplitWhitespace, line: &str) -> Option<String> {
+    Some(match verb {
         // Keys are evdev codes, matching `input::pass_key_event` and every
         // other caller in the tree. Naming them would mean a second keymap to
         // keep correct, and the one that already exists is the compositor's.
@@ -482,7 +534,7 @@ fn handle(line: &str) -> String {
         "text" => {
             let rest = line.split_once(char::is_whitespace).map(|x| x.1).unwrap_or("").trim();
             if rest.is_empty() {
-                return "err text <string>".into();
+                return Some("err text <string>".into());
             }
             push(Cmd::Text(rest.to_string()));
             "ok".into()
@@ -499,7 +551,7 @@ fn handle(line: &str) -> String {
         "paste" | "settext" => {
             let path = line.split_once(char::is_whitespace).map(|x| x.1).unwrap_or("").trim();
             if path.is_empty() {
-                return format!("err {verb} <path>");
+                return Some(format!("err {verb} <path>"));
             }
             match std::fs::read_to_string(path) {
                 Ok(text) => {
@@ -513,17 +565,17 @@ fn handle(line: &str) -> String {
                 Err(e) => format!("err reading {path}: {e}"),
             }
         }
+        _ => return None,
+    })
+}
+
+/// The window, the surface and what the engine is told about them.
+fn window_verb(verb: &str, it: &mut SplitWhitespace) -> Option<String> {
+    Some(match verb {
         "fullscreen" | "windowed" => {
             push(Cmd::Fullscreen(verb == "fullscreen"));
             "ok".into()
         }
-        "scroll" => match (num(it.next()), num(it.next()), num(it.next())) {
-            (Some(x), Some(y), Some(d)) => {
-                push(Cmd::Scroll { x, y, detents: d });
-                "ok".into()
-            }
-            _ => "err scroll <x> <y> <detents>".into(),
-        },
         // See `Cmd::Redraw`'s own doc for why this exists as a live verb
         // rather than only a `CORDIAL_SCRIPT` timeline action.
         "redraw" => {
@@ -559,16 +611,8 @@ fn handle(line: &str) -> String {
             }
             _ => "err updatesurface [app|game|both]".into(),
         },
-        // The capture the compositor would not give us. See `vulkan::capture`.
-        "screenshot" => match it.next() {
-            Some(path) => match crate::android::vulkan::request_capture(path) {
-                Ok(desc) => format!("ok {desc}"),
-                Err(e) => format!("err {e}"),
-            },
-            None => "err screenshot <path>".into(),
-        },
-        _ => format!("err unknown verb {verb:?}"),
-    }
+        _ => return None,
+    })
 }
 
 /// Counters worth having in one place, so a harness can tell a frozen client
@@ -795,6 +839,17 @@ mod tests {
     // here used to say this was the only test that touched the queue, which
     // stopped being true when the second was added beside it.
     static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// A verb missing from its group would fall through to "unknown verb".
+    /// Each of these is answered with its usage line, so nothing is queued.
+    #[test]
+    fn every_verb_group_is_reached() {
+        for verb in ["fakefont", "click", "padjs", "tap", "scroll"] {
+            let reply = handle(verb);
+            assert!(reply.starts_with(&format!("err {verb} ")), "{reply}");
+        }
+        assert_eq!(handle("nope"), "err unknown verb \"nope\"");
+    }
 
     // `QUEUE` is process-global, so this drains it first rather than assuming
     // it starts empty.

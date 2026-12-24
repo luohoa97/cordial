@@ -1,5 +1,6 @@
 //! Keysyms, key events and the keyboard the engine is told about.
 
+use crate::ffi_util::HostLibrary;
 use std::ffi::c_ulong;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -96,23 +97,8 @@ pub fn keysym_to_char(keysym: c_ulong) -> Option<char> {
     }
     static FN: std::sync::OnceLock<Option<unsafe extern "C" fn(u32) -> u32>> = std::sync::OnceLock::new();
     let f = FN.get_or_init(|| {
-        extern "C" {
-            fn dlopen(filename: *const std::ffi::c_char, flag: std::ffi::c_int) -> *mut std::ffi::c_void;
-            fn dlsym(handle: *mut std::ffi::c_void, symbol: *const std::ffi::c_char) -> *mut std::ffi::c_void;
-        }
-        unsafe {
-            let lib = dlopen(b"libxkbcommon.so.0\0".as_ptr() as *const std::ffi::c_char, 2);
-            if lib.is_null() {
-                None
-            } else {
-                let p = dlsym(lib, b"xkb_keysym_to_utf32\0".as_ptr() as *const std::ffi::c_char);
-                if p.is_null() {
-                    None
-                } else {
-                    Some(std::mem::transmute(p))
-                }
-            }
-        }
+        // SAFETY: libxkbcommon, and `uint32_t xkb_keysym_to_utf32(xkb_keysym_t)`.
+        unsafe { HostLibrary::open(c"libxkbcommon.so.0").and_then(|lib| lib.function(c"xkb_keysym_to_utf32")).ok() }
     });
     if let Some(to_utf32) = f {
         let cp = unsafe { to_utf32(k) };

@@ -136,6 +136,9 @@ struct HostWindowCell(cordial_window::host_window::HostWindow);
 unsafe impl Send for HostWindowCell {}
 unsafe impl Sync for HostWindowCell {}
 
+/// What the editor overlay was last drawn from, to skip redrawing it unchanged.
+type TextOverlayKey = (u32, u64, String, i32, cordial_linker_sys::game_activity::RawTextBoxInfo);
+
 pub struct WaylandWindow {
     wl: WlClient,
     egl: Option<WlEgl>,
@@ -264,7 +267,7 @@ pub struct WaylandWindow {
     /// Whether the compositor has `wp_presentation`, so GDK's frame timings can
     /// say a frame reached the screen.
     presentation_reported: bool,
-    text_overlay_cache: Mutex<Option<(u32, u64, String, i32, cordial_linker_sys::game_activity::RawTextBoxInfo)>>,
+    text_overlay_cache: Mutex<Option<TextOverlayKey>>,
     /// What `nativeGetTextBoxInfo` last said, for the focus generation it said
     /// it about. See [`WaylandWindow::polled_textbox_info`] — this exists so
     /// the ticks between polls keep drawing the editor where the last poll put

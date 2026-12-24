@@ -140,10 +140,6 @@ pub fn set_apk(path: &Path) -> Result<(), String> {
         .map_err(|_| "an APK is already set".to_string())
 }
 
-pub fn is_configured() -> bool {
-    MANAGER.get().is_some()
-}
-
 /// Read `assets/<name>` the same way the engine's own `AAssetManager_open`
 /// does, overlays and all.
 ///

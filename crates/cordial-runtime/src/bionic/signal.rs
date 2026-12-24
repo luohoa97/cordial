@@ -415,9 +415,9 @@ mod tests {
         let mut old: BionicSigaction = BionicSigaction {
             sa_flags: -1,
             _pad: 0,
-            sa_handler: 1 as *mut c_void,
+            sa_handler: std::ptr::dangling_mut(),
             sa_mask: u64::MAX,
-            sa_restorer: 1 as *mut c_void,
+            sa_restorer: std::ptr::dangling_mut(),
         };
         assert_eq!(b_sigaction(SIG, &new, &mut old), 0);
         assert_eq!(old.sa_handler as usize, original.sa_sigaction, "the previous handler must come back");
