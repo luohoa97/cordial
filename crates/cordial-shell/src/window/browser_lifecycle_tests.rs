@@ -299,3 +299,73 @@ fn a_launcher_reopened_during_a_game_outlives_that_game() {
     // Then the window is still the application's own, and still up.
     assert_eq!(kept.get(), Some(true), "None means the launcher quit with the reopened window on screen");
 }
+
+#[test]
+#[ignore = "requires a GTK display; run alone with isolated XDG directories"]
+fn play_during_close_it_and_launch_asks_nothing_and_the_old_client_is_no_crash() {
+    // Given a client that takes a moment to stop and then fails, as a killed one does.
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _profile_root = crate::PROFILE_ROOT_ENV.lock().unwrap_or_else(|e| e.into_inner());
+    adw::init().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let (loader, starts) = (root.path().join("cordial-run"), root.path().join("starts"));
+    let script = format!(
+        "#!/bin/sh\necho start >> {0}\n[ $(/usr/bin/wc -l < {0}) = 1 ] || exit 0\n\
+         trap '/usr/bin/sleep 1; exit 1' TERM\nwhile :; do /usr/bin/sleep .1; done\n",
+        starts.display()
+    );
+    std::fs::write(&loader, script).unwrap();
+    std::fs::set_permissions(&loader, std::fs::Permissions::from_mode(0o755)).unwrap();
+    file_a_build(root.path());
+    let old_path = std::env::var_os("PATH");
+    std::env::set_var("PATH", root.path());
+    std::env::set_var("CORDIAL_PROFILE_ROOT", root.path().join("profiles"));
+    let app = adw::Application::builder()
+        .application_id("org.cordial.CloseAndLaunchTest")
+        .flags(gtk::gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    app.register(None::<&gtk::gio::Cancellable>).unwrap();
+    let mut shell_config = ShellConfig::default();
+    shell_config.automatic_updates = cordial_update::settings::Automatic::Manual;
+    shell_config.profile = "closing".into();
+    let shell = build(&app, Rc::new(RefCell::new(shell_config)), Rc::new(root.path().join("shell.json")), false);
+    shell.present();
+    let started = || std::fs::read_to_string(&starts).map_or(0, |s| s.lines().count());
+    let wait = |what: &str, done: &dyn Fn() -> bool| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !done() {
+            assert!(std::time::Instant::now() < deadline, "timed out waiting for {what}");
+            glib::MainContext::default().iteration(false);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    let play = || WidgetExt::activate_action(&shell.window, "win.launch", None).unwrap();
+    play();
+    wait("the first client", &|| started() == 1);
+    play();
+    let dialog = shell.window.visible_dialog().expect("the profile is in use");
+
+    // When it is asked to close, and Play is pressed again while it does.
+    dialog.downcast_ref::<adw::AlertDialog>().unwrap().emit_by_name::<()>("response", &[&"stop"]);
+    dialog.force_close();
+    wait("the dialog to go", &|| shell.window.visible_dialog().is_none());
+    play();
+    assert!(shell.window.visible_dialog().is_none(), "a second question about a client already closing");
+
+    // Then one new client starts, with no crash page about the old one.
+    wait("the second client", &|| started() == 2);
+    let settled = std::time::Instant::now() + Duration::from_millis(700);
+    wait("anything more", &|| std::time::Instant::now() > settled);
+    assert_eq!(started(), 2);
+    assert!(shell.window.visible_dialog().is_none());
+    let titles: Vec<_> =
+        gtk::Window::list_toplevels().into_iter().filter_map(|w| w.downcast::<gtk::Window>().ok()?.title()).collect();
+    assert!(!titles.iter().any(|t| t == "Roblox stopped"), "{titles:?}");
+    draw_windows();
+    shell.window.close();
+    match old_path {
+        Some(path) => std::env::set_var("PATH", path),
+        None => std::env::remove_var("PATH"),
+    }
+    std::env::remove_var("CORDIAL_PROFILE_ROOT");
+}
