@@ -1,26 +1,10 @@
-//! Read the undefined symbols out of an ELF64 shared object.
+//! Read the undefined symbols out of an ELF64 shared object, so symbol resolution
+//! asks the library what it needs rather than a checked-in list that a Roblox
+//! update outdates (#15).
 //!
-//! **This exists so symbol resolution asks the library what it needs instead of
-//! asking a file somebody remembered to update.** `docs/analysis/undefined-symbols.tsv`
-//! is a snapshot of what one build imported, and twice now a Roblox update has
-//! added an import that was not in it and stopped the client loading outright:
-//! `hypotf` in 2.734.0.917 and `getpwuid_r` in 2.738.0.1393. Both are ordinary C
-//! library functions the host has always provided. See issue #15.
-//!
-//! Only `.dynsym` is read, and only the `SHN_UNDEF` entries with a name -- that
-//! is exactly the set `readelf --dyn-syms -W | awk '$7=="UND"'` prints, which is
-//! the recipe AGENTS.md already gives for this question.
-//!
-//! Section headers rather than `PT_DYNAMIC`: the entry count then comes from
-//! `sh_size / sh_entsize` and is exact. Walking `DT_SYMTAB` instead means
-//! recovering the count from `DT_HASH`'s `nchain` or by walking `DT_GNU_HASH`'s
-//! bucket chains, which is more code and more ways to be subtly wrong. If a
-//! future build ships with its section headers stripped this returns an error
-//! naming that, rather than silently finding nothing -- a silent empty answer
-//! here would look exactly like "this build imports nothing new".
-//!
-//! The file is read in pieces rather than slurped. `libroblox.so` is 118 MB and
-//! the three regions this needs total well under a megabyte.
+//! Only `.dynsym`'s named `SHN_UNDEF` entries, via section headers: the count is
+//! then exact, and a stripped table is an error rather than a silent empty
+//! answer. Read in pieces, since `libroblox.so` is over 100 MB.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -40,15 +24,9 @@ const EHDR_LEN: usize = 64;
 const SHDR_LEN: usize = 64;
 const SYM_LEN: usize = 24;
 
-/// Whether the linker must resolve an import or may leave it null.
-///
-/// This distinction is not decoration. `libroblox.so` imports eight symbols
-/// weakly -- `__gcov_dump`, `__gcov_flush`, `getentropy`,
-/// `__cxa_thread_atexit_impl` and four `ZSTD_trace_*` hooks -- and a weak
-/// import nothing provides is resolved to zero rather than being an error.
-/// Reporting those as "the load will fail" would be a false alarm on every
-/// single launch, which is the fastest way to teach everyone to ignore the
-/// warning that matters.
+/// Whether the linker must resolve an import or may leave it null. `libroblox.so`
+/// imports a few symbols weakly, and reporting those as fatal would be a false
+/// alarm on every launch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Binding {
     /// Must resolve, or the load fails.
@@ -76,13 +54,8 @@ fn bad(msg: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg.into())
 }
 
-/// Read exactly `len` bytes at `off`, and say which region ran off the end.
-///
-/// `read_exact`'s own message is "failed to fill whole buffer", which names
-/// neither the file nor what was being read -- and the first test written
-/// against this hit exactly that, on a 46-byte file that is simply not an ELF
-/// object. A truncated or half-downloaded `libroblox.so` is a real thing to
-/// meet, and the error should say so.
+/// Read exactly `len` bytes at `off`, naming the region if it runs off the end,
+/// as a truncated download does.
 fn read_at(f: &mut File, off: u64, len: usize, what: &str) -> io::Result<Vec<u8>> {
     f.seek(SeekFrom::Start(off))?;
     let mut buf = vec![0u8; len];
@@ -96,13 +69,8 @@ fn read_at(f: &mut File, off: u64, len: usize, what: &str) -> io::Result<Vec<u8>
     Ok(buf)
 }
 
-/// Every symbol the object imports: `.dynsym` entries with `st_shndx == SHN_UNDEF`
-/// and a non-empty name, each with its binding.
-///
-/// Version suffixes are not stripped because `.dynsym` does not carry them --
-/// `readelf`'s `hypotf@GLIBC_2.2.5` spelling comes from `.gnu.version`, which is
-/// a parallel table this deliberately does not read. The bare name is what the
-/// linker resolves on and what the host lookup wants.
+/// Every imported symbol with its binding. Version suffixes live in
+/// `.gnu.version`, deliberately not read.
 pub fn undefined_symbols(path: &Path) -> io::Result<Imports> {
     read_dynsym(path).map(|(imports, _, _)| imports)
 }
@@ -114,13 +82,9 @@ pub fn defined_symbols(path: &Path) -> io::Result<BTreeSet<String>> {
     read_dynsym(path).map(|(_, exports, _)| exports)
 }
 
-/// The imports that are data rather than code: `STT_OBJECT`, `STT_COMMON` and
-/// `STT_TLS`. A linker hands both kinds the same address-sized answer, so it
-/// cannot tell them apart, but whoever supplies the answer must: a data
-/// import needs storage laid out as the defining library lays it out, and a
-/// function's address there would be read as the value. For the arm64 guest
-/// that is the difference between a stub and a variable
-/// (docs/vr/dynarmic-design.md §3.1, "Data imports").
+/// The imports that are data (`STT_OBJECT`, `STT_COMMON`, `STT_TLS`). Whoever
+/// answers one must supply storage, or a function's address would be read as the
+/// value (docs/vr/dynarmic-design.md §3.1).
 pub fn undefined_data_symbols(path: &Path) -> io::Result<BTreeSet<String>> {
     read_dynsym(path).map(|(_, _, data)| data)
 }
@@ -287,17 +251,8 @@ fn read_dynsym(path: &Path) -> io::Result<(Imports, BTreeSet<String>, BTreeSet<S
     Ok((out, exports, data))
 }
 
-/// Every `*.so` directly inside `dir`, unioned.
-///
-/// A directory rather than one file because the TSV's first column records
-/// eleven consumer libraries, not one -- `libbacktrace-native.so` alone
-/// contributes 312 of its rows. Only `libroblox.so` is extracted here today,
-/// but a build that starts shipping a second library should not need this
-/// function changed.
-///
-/// A file that cannot be parsed is reported and skipped rather than fatal: one
-/// unreadable object in the directory should not stop the client, and the
-/// caller prints what was skipped.
+/// The imports of every `*.so` directly inside `dir`, unioned. An unparsable file
+/// is reported and skipped.
 pub fn undefined_symbols_in_dir(dir: &Path) -> (Imports, Vec<(String, String)>) {
     let mut all = Imports::new();
     let mut skipped = Vec::new();
@@ -329,15 +284,9 @@ pub fn undefined_symbols_in_dir(dir: &Path) -> (Imports, Vec<(String, String)>) 
     (all, skipped)
 }
 
-/// Every name some `*.so` directly inside `dir` exports.
-///
-/// The Quest build ships its own OpenXR loader and Meta's platform loader beside
-/// `libroblox.so`, and the engine's 73 `xr*` and `ovr_*` imports are answered by
-/// those two. Without this the pre-load report counted every one of them as
-/// something nothing could answer and predicted a failure that never came from
-/// them -- the real one was three `AAssetDir` calls further down the list.
-/// Used only to quieten that report: resolution itself is left to the linker,
-/// which already searches the siblings.
+/// Every name some `*.so` directly inside `dir` exports, such as the Quest
+/// build's own OpenXR and Meta loaders. Only quietens the pre-load report;
+/// resolution is the linker's.
 pub fn defined_symbols_in_dir(dir: &Path) -> BTreeSet<String> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return BTreeSet::new();
@@ -382,11 +331,8 @@ mod tests {
         }
     }
 
-    /// A hand-built ELF64 with one `.dynsym` holding four entries: the
-    /// mandatory null one, a defined symbol, a strong undefined one and a weak
-    /// undefined one. Synthetic rather than a fixture from the host, because
-    /// the host's libraries differ between the machines this runs on and a test
-    /// that reads one asserts on whatever glibc happens to export.
+    /// A hand-built ELF64 rather than a host library, whose exports differ
+    /// between machines.
     fn synthetic(tag: &str, strip_sections: bool) -> (Scratch, PathBuf, &'static str) {
         // Layout: ehdr | strtab | dynsym | shdrs
         let strtab: Vec<u8> = {

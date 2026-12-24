@@ -1,26 +1,11 @@
 //! Turning Roblox ids into the name and pictures a presence needs.
 //!
-//! **Why Cordial makes these requests at all.** A Discord activity carries an
-//! image as a URL, and neither an experience nor Cordial knows the URL: what
-//! BloxstrapRPC sends is a Roblox asset id, and what the engine's log names on
-//! a join is a universe id. Only Roblox can turn either into a picture, so
-//! something has to ask it. Bloxstrap asks the same two services from
-//! `UniverseDetails`, and the endpoints and their query strings here are its
-//! (MIT, Bloxstrap Labs) -- the shape adapted, not the implementation.
+//! Discord wants an image URL, and only Roblox can turn an asset or universe id
+//! into one. The endpoints and query strings are Bloxstrap's (MIT, Bloxstrap
+//! Labs), shape only. Each request asks Roblox about a place already joined, and
+//! only while a presence plugin runs in a game.
 //!
-//! This is a narrower disclosure than it first looks. Every request here names
-//! a place the player has *already joined*, to Roblox, while connected to
-//! Roblox, from a client Roblox is talking to anyway. That is the test
-//! `SessionState`'s module comment applies when it refuses to look up a
-//! username: the objection there is a call made "for a plugin's convenience"
-//! that "a third party would see", and neither half holds for asking Roblox
-//! about the game you are visibly in. Nothing here is called unless a presence
-//! plugin is running and the player is in a game.
-//!
-//! **Everything fails soft.** A presence with no picture is worth having; a
-//! presence delayed behind a hung HTTP request is not, and one that panics is
-//! worse than either. Every function answers `None` on any failure and says so
-//! once rather than per retry.
+//! **Everything fails soft**: `None` on any failure, said once.
 
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -38,17 +23,9 @@ pub struct GameDetails {
     pub root_place: Option<u64>,
 }
 
-/// Resolved answers, kept for the life of the process.
-///
-/// **Cached because the alternative is a request every twenty seconds.** The
-/// presence heartbeat re-sends the whole activity on a timer, and re-resolving
-/// an id that cannot have changed would turn one lookup into a hundred and
-/// eighty an hour. A negative answer is cached too -- an id Roblox will not
-/// resolve now will not resolve on the next heartbeat either, and retrying it
-/// forever is how a soft failure becomes a hard one.
-///
-/// A request that got no answer says nothing about the id, so it is only left
-/// alone for [`RETRY_AFTER`].
+/// Resolved answers, kept for the life of the process, since the presence
+/// heartbeat would otherwise re-resolve them constantly. Negative answers too; a
+/// request that got no answer is retried after [`RETRY_AFTER`].
 static CACHE: Mutex<Option<Caches>> = Mutex::new(None);
 
 #[derive(Default)]
@@ -98,16 +75,10 @@ fn cached<K: Eq + Hash + Clone, V: Clone>(
     answer
 }
 
-/// The CDN URL for one Roblox asset id, for a picture a game asked for.
+/// The CDN URL for one Roblox asset id.
 ///
-/// **The endpoint matters and the obvious one is wrong.**
-/// `www.roblox.com/asset-thumbnail/image?assetId=...` reads like the answer and
-/// returns **404**; it was shipped here on the strength of Discord *accepting*
-/// the URL, which it does for any URL at all -- it rewrites whatever it is
-/// given into its `mp:external/...` proxy form without fetching it. The result
-/// was a broken-image placeholder where Cordial's own icon had been, which is
-/// worse than the bug it replaced. Accepting is not fetching, and the check
-/// that settles it is `curl` against the URL, not the reply from Discord.
+/// `roblox.com/asset-thumbnail/image` returns 404, and Discord accepting a URL
+/// proves nothing since it does not fetch it: check with `curl`.
 pub fn asset_image_url(asset_id: &str) -> Option<String> {
     if asset_id.is_empty() || !asset_id.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -119,11 +90,8 @@ pub fn asset_image_url(asset_id: &str) -> Option<String> {
     cached(|c| &mut c.assets, asset_id.to_string(), Instant::now(), || first_image_url(&url, "asset"))
 }
 
-/// The experience's own icon, which is Cordial's default picture for a game.
-///
-/// Query string is Bloxstrap's, `returnPolicy=PlaceHolder` included: that asks
-/// Roblox for its own placeholder rather than an empty answer for a game whose
-/// icon is still moderating, so a new experience shows *something*.
+/// The experience's own icon. `returnPolicy=PlaceHolder` gives a picture even
+/// while a new game's icon is moderating.
 pub fn game_icon_url(universe_id: u64) -> Option<String> {
     let url = format!(
         "https://thumbnails.roblox.com/v1/games/icons?universeIds={universe_id}\
@@ -175,17 +143,9 @@ fn image_in(value: &serde_json::Value) -> Result<Option<String>, NoAnswer> {
     }
 }
 
-/// **The house client, not a second one.** `cordial_update::http::get_text`
-/// is what this project already uses for every Roblox metadata fetch, and
-/// `client_settings` reuses it for the same stated reason: its connect and
-/// total timeouts were chosen for exactly this shape of request and a second
-/// set here would drift apart from them. It also carries `url_policy`'s
-/// host-locked redirect handling, which a bare `ureq::get` does not.
-///
-/// These calls are made off the poll thread by the caller, which is what makes
-/// a twenty-second worst case acceptable -- see `game_log`.
-///
-/// `Ok(None)` is Roblox refusing the id, which it will do again.
+/// Fetched with `cordial_update::http`, for its timeouts and host-locked
+/// redirects. Call off the poll thread: the worst case is 20 s. `Ok(None)` is
+/// Roblox refusing the id.
 fn fetch_json(url: &str, what: &str) -> Result<Option<serde_json::Value>, NoAnswer> {
     cordial_update::http::get_json(url).map(Some).or_else(|e| {
         tracing::warn!(target: "presence", "could not look up the {what}: {e}");
@@ -196,11 +156,8 @@ fn fetch_json(url: &str, what: &str) -> Result<Option<serde_json::Value>, NoAnsw
     })
 }
 
-/// Cordial's key for a Roblox asset's picture.
-///
-/// Prefixed so an asset id and a universe id cannot collide in the one map the
-/// presence broker looks pictures up in -- they are separate id spaces and
-/// `13913198647` could plausibly be both.
+/// Cordial's key for an asset's picture, prefixed so it cannot collide with a
+/// universe id.
 pub fn asset_key(asset_id: &str) -> String {
     format!("a{asset_id}")
 }
@@ -212,10 +169,7 @@ pub fn universe_key(universe_id: u64) -> String {
 
 /// Resolve an experience's name, creator and icon, and register the icon.
 ///
-/// **Blocking, and called from a thread of the caller's making.** Three HTTP
-/// requests behind the log-watcher's poll loop would stall the watcher for as
-/// long as Roblox took to answer; `game_log` spawns for this and republishes
-/// when it returns.
+/// **Blocking**: `game_log` spawns a thread for it.
 pub fn resolve_game(universe_id: u64) -> Option<GameDetails> {
     if let Some(icon) = game_icon_url(universe_id) {
         cordial_plugins::presence::remember_image(&universe_key(universe_id), &icon);

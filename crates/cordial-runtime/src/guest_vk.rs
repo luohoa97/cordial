@@ -1,39 +1,17 @@
-//! The arm64 guest's `libvulkan.so` (docs/vr/dynarmic-design.md §3.2, M5).
+//! The arm64 guest's `libvulkan.so` (docs/vr/dynarmic-design.md §3.2).
 //!
-//! The Quest build ships only Vulkan shader packs, so under dynarmic Vulkan is
-//! the only renderer it can draw with (§9.3). It reaches Vulkan exactly as the
-//! phone build does: `dlopen("libvulkan.so")`, `dlsym("vkGetInstanceProcAddr")`,
-//! and everything else through that. So the guest library has one export,
-//! as Cordial's native virtual library does (`android::vulkan`), and every
-//! pointer `vkGetInstanceProcAddr`/`vkGetDeviceProcAddr` hands back is a stub
-//! made for that command from its generated signature
-//! (`tools/vr/gen-guest-vk.py`, from Khronos's `vk.xml`), made once per
-//! (name, host function) -- the device-level pointers differ per device.
+//! Like the phone build it `dlopen`s Vulkan and takes everything through
+//! `vkGetInstanceProcAddr`, the one export; every pointer handed back is a stub
+//! from the command's generated signature (`tools/vr/gen-guest-vk.py`), over
+//! Cordial's own `vkGetInstanceProcAddr`, so surface translation, present mode
+//! and capture stay where they are.
 //!
-//! **Behind every stub is what the native engine would have called**: the
-//! host pointer comes from Cordial's own `vkGetInstanceProcAddr`, so
-//! `VK_KHR_android_surface`'s translation to the host's surface extension,
-//! the swapchain's present mode and the capture behind `cordial_screenshot`
-//! all stay where they are, and everything else is the host loader and ICD.
-//!
-//! Plain-data structs cross unchanged: the layout-diff gate
-//! (`tests::layout_gate`, over `guest_vk_probe.c`) shows every struct and union
-//! in `vulkan_core.h`, `vulkan_android.h` and `vulkan_wayland.h` identical in
-//! size, alignment, member offsets and bitfield placement on aarch64-android
-//! and x86-64 Linux. What cannot cross is a function pointer the host would
-//! call: the guest's is arm64 code. Those are
-//!
-//! * `VkAllocationCallbacks`, whose five functions are each put behind a
-//!   host-to-guest entry. The specification does not let an implementation
-//!   ignore a `pAllocator` it was given, so it is translated, never dropped;
-//! * a debug-report, debug-utils or device-memory-report callback in a create
-//!   info or anywhere in its `pNext` chain. The chain is copied up to the last
-//!   such link, each copy relinked to the next, the callback replaced by an
-//!   entry, and the rest of the guest's chain left where it is. The guest's
-//!   own structs are never written;
-//! * `VkDirectDriverLoadingListLUNARG`, which hands the loader a
-//!   `vkGetInstanceProcAddr` to call, and is refused by name: there is no
-//!   guest driver to load.
+//! Plain-data structs cross unchanged (`tests::layout_gate`). Function pointers
+//! cannot, the guest's being arm64 code: `VkAllocationCallbacks` is translated
+//! (never dropped, as the specification requires it to be honoured), debug and
+//! memory-report callbacks in a `pNext` chain are replaced in a host copy (the
+//! guest's structs are never written), and `VkDirectDriverLoadingListLUNARG` is
+//! refused by name.
 
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr};
@@ -67,11 +45,10 @@ pub fn get_instance_proc_addr(native: usize) -> Handler {
 
 static NATIVE_GIPA: OnceLock<usize> = OnceLock::new();
 
-/// The host function behind a guest `vkGetInstanceProcAddr` pointer, if that
-/// pointer is one of this layer's own stubs for it: Cordial's native getter.
-/// This is how `XR_KHR_vulkan_enable2`'s `pfnGetInstanceProcAddr`, which the
-/// engine fills with what `dlsym` gave it, reaches the runtime as something
-/// the runtime can call (`guest_xr`). Anything else is arm64 code, and `None`.
+/// The host function behind a guest `vkGetInstanceProcAddr` stub: Cordial's
+/// native getter. This is how `XR_KHR_vulkan_enable2`'s
+/// `pfnGetInstanceProcAddr` reaches the runtime (`guest_xr`). Anything else is
+/// arm64 code, and `None`.
 pub(crate) fn host_gipa_for(rt: &Runtime, guest: u64) -> Option<usize> {
     match rt.stub_name(guest).as_deref() {
         Some("vkGetInstanceProcAddr") => NATIVE_GIPA.get().copied(),
@@ -79,10 +56,8 @@ pub(crate) fn host_gipa_for(rt: &Runtime, guest: u64) -> Option<usize> {
     }
 }
 
-/// `vkGet{Instance,Device}ProcAddr(handle, name)`: the host's answer, handed
-/// back as a stub. A name the host does not have is null either way; one the
-/// host has but the table cannot describe is null too, said once, since the
-/// guest would otherwise jump to x86 code.
+/// `vkGet{Instance,Device}ProcAddr`: the host's answer as a stub. A name the table
+/// cannot describe is null too, or the guest would jump to x86 code.
 fn proc_addr(which: &'static str, host: usize) -> Handler {
     Box::new(move |c| {
         let name_ptr = c.x(1) as *const c_char;
@@ -186,10 +161,8 @@ fn call(name: &'static str, host: usize, args: &'static [Ty], ret: Ret) -> Handl
     })
 }
 
-/// Says, once per command and format, which formats the engine creates
-/// images, views and window swapchains in -- whether it ever asks the
-/// hardware for an sRGB encode or decode, which is what says how the bytes it
-/// writes are encoded (design §9.7).
+/// Says, once per command and format, which formats the engine creates images in,
+/// to show whether it asks for an sRGB encode (design §9.7).
 fn note_format(name: &'static str, c: &cordial_guest::Call) {
     static SAID: Mutex<Option<std::collections::HashSet<(&'static str, i32)>>> = Mutex::new(None);
     // Offset of the format in the create info: VkImageCreateInfo 24,
@@ -223,12 +196,9 @@ fn xr_image_arg(name: &str) -> Option<usize> {
     })
 }
 
-/// Says, once per command and format pair, when the engine views or writes
-/// an OpenXR swapchain image, and in what format: what decides whether the
-/// sRGB swapchain `guest_xr::create_swapchain` makes keeps the engine's bytes
-/// unchanged. A view in the image's own format or a UNORM view of an sRGB
-/// image, and a copy, leave bytes as written; a blit, resolve or clear into
-/// an sRGB image would encode them.
+/// Says when the engine views or writes an OpenXR swapchain image and in what
+/// format: views and copies leave bytes as written, but a blit, resolve or clear
+/// into an sRGB image would encode them (`guest_xr::create_swapchain`).
 fn note_xr_image_use(name: &'static str, c: &cordial_guest::Call, at: usize) {
     type Said = std::collections::HashSet<(&'static str, i64, i64)>;
     static SAID: Mutex<Option<Said>> = Mutex::new(None);
@@ -275,10 +245,8 @@ fn callback_entry(rt: &Arc<Runtime>, pfn: &str, pc: u64) -> Result<u64, Fault> {
     Ok(e)
 }
 
-/// `const VkAllocationCallbacks*` from the guest: a host copy whose five
-/// functions are host entries into the guest's, made once per distinct
-/// struct content and kept for the process, since an object must be
-/// destroyed with an allocator compatible with the one that created it.
+/// A host copy of the guest's `VkAllocationCallbacks`, made once per content and
+/// kept, since an object must be destroyed with a compatible allocator.
 pub(crate) fn allocator(rt: &Arc<Runtime>, guest: u64) -> Result<u64, Fault> {
     type Copies = HashMap<[u64; 6], Box<[u64; 6]>>;
     static COPIES: Mutex<Option<Copies>> = Mutex::new(None);
@@ -310,9 +278,8 @@ fn stype_size(stype: u32) -> Option<(&'static str, usize)> {
         .map(|i| (table::STYPE_SIZES[i].1, table::STYPE_SIZES[i].2))
 }
 
-/// Walks a create info's `pNext` chain and, if any link holds a callback,
-/// returns a host copy of the chain up to the last such link with each
-/// callback behind an entry; otherwise the guest's own pointer.
+/// A host copy of a create info's `pNext` chain up to the last link holding a
+/// callback, or the guest's own pointer.
 ///
 /// # Safety
 ///
@@ -377,12 +344,9 @@ pub(crate) unsafe fn translate_chain(
     Ok(head)
 }
 
-/// Why this machine cannot run the layout gates, here and in `guest_xr`, if
-/// it cannot: no `clang`, or one that cannot compile for a target the gates
-/// compare. The Flatpak SDK's clang is x86 only, and `cargo test --workspace`
-/// failed on it for want of a cross-compiler only these two tests use; they
-/// skip and say so instead, as they do against other Vulkan headers. Asked
-/// with an empty file, so a probe that does not compile still fails the gate.
+/// Why the layout gates cannot run here (no `clang`, or no cross target, as in
+/// the Flatpak SDK), so they skip. Asked with an empty file, so a probe that does
+/// not compile still fails.
 #[cfg(test)]
 pub(crate) fn layout_gate_cannot_compile() -> Option<String> {
     for target in ["aarch64-linux-android26", "x86_64-linux-gnu", "i686-linux-gnu"] {
@@ -542,20 +506,13 @@ mod tests {
         d
     }
 
-    /// The gate design §3.2 asks for: every struct and union the guest could
-    /// hand the host, as the Quest engine's compiler lays it out and as the
-    /// host's does, with 0 differences. The control is a target that lays
-    /// the same headers out differently (i686: 4-byte pointers and 4-byte
-    /// aligned `uint64_t`), which must show differences, or the diff could be
-    /// comparing nothing. It also checks the sizes and callback offsets the
-    /// runtime was generated with against these headers.
+    /// Every struct the guest could hand the host must lay out identically. The
+    /// i686 control must differ, or the diff could be comparing nothing.
     #[test]
     fn layout_gate() {
-        // The probe asserts the exact header version the table was generated
-        // from, so it cannot say anything against other headers. Arch's
-        // rolling vulkan-headers (357 on 2026-10-02, against 341 here) made
-        // this a packaging failure rather than a finding; skipping says so
-        // instead. Point CORDIAL_VK_INCLUDE at matching headers to run it.
+        // The probe asserts the header version the table was generated from, so
+        // other headers are skipped. `CORDIAL_VK_INCLUDE` points at matching
+        // ones.
         let host = std::fs::read_to_string(include_dir().join("vulkan/vulkan_core.h")).ok().and_then(|h| {
             h.lines()
                 .find_map(|l| l.strip_prefix("#define VK_HEADER_VERSION "))
@@ -694,10 +651,8 @@ mod tests {
         assert_eq!(g, [0x1234, alloc.addr(), 0, free.addr(), 0, 0]);
     }
 
-    /// A VkInstanceCreateInfo whose chain holds a validation-features link and
-    /// then a debug-utils messenger: the copy reaches the same links, its
-    /// callback is an entry that runs the guest's, and the tail beyond the
-    /// last callback link is the guest's own.
+    /// A callback deep in a chain is translated, and the tail beyond it stays the
+    /// guest's own.
     #[test]
     fn a_callback_deep_in_a_chain_is_translated() {
         let rt = Runtime::new(cordial_guest::Options::default());
@@ -756,12 +711,7 @@ mod tests {
         }
     }
 
-    /// The whole path on the real host, entered as the guest enters it: the
-    /// guest `vkGetInstanceProcAddr` over Cordial's native one, then
-    /// `vkCreateInstance` with a debug-utils messenger in its chain whose
-    /// callback is arm64 code, the physical devices, and `vkCreateDevice` on
-    /// the first discrete GPU -- every call through a generated stub. Needs a
-    /// Vulkan ICD, so it is not in the default run:
+    /// The whole path on the real host, every call through a generated stub:
     /// `cargo test -p cordial-runtime --lib guest_vk -- --ignored --nocapture`.
     #[test]
     #[ignore = "needs a Vulkan driver on the host"]
@@ -831,23 +781,12 @@ mod tests {
     }
 }
 
-/// The image views and swapchains the engine holds, so a second destroy of
-/// one is not handed to the driver.
-///
-/// Joining a game again after leaving one tears the VR render view down
-/// (`pauseLuaAppAndDestroyIfNeeded destroySurfaceView:true` in its FLog), and
-/// that teardown calls `vkDestroyImageView` twice on every view of the OpenXR
-/// swapchain's images, from two call sites, with nothing in between. NVIDIA's
-/// driver dereferences the freed view on the second call and faults, in every
-/// run (docs/vr/play-button.md). Destroying a handle that is no longer valid
-/// is undefined behaviour, so what a driver does with it is its own; that
-/// Quest's driver survives it is INFERRED from the build shipping.
-///
-/// A destroy returns nothing, so not forwarding one the engine already made
-/// changes nothing the engine can observe: the object is gone either way. It
-/// is said in the log rather than hidden, and a handle this layer never saw
-/// created is forwarded as before, since only a handle known to be dead is
-/// known to be invalid. `CORDIAL_NO_VK_LIVE=1` is the control.
+/// The image views and swapchains the engine holds, so a second destroy of one is
+/// not handed to the driver. Rejoining a game makes the engine destroy every
+/// OpenXR image view twice, and NVIDIA's driver faults on the second
+/// (docs/vr/play-button.md). A destroy returns nothing, so dropping it changes
+/// nothing the engine can see; a handle never seen created is still forwarded.
+/// `CORDIAL_NO_VK_LIVE=1` is the control.
 mod live {
     use super::*;
 

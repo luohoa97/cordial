@@ -1,23 +1,12 @@
-//! The arm64 guest's `libovrplatformloader.so`: Meta's Platform SDK, answered
-//! as a host where Meta platform services do not exist (docs/vr/dynarmic-design.md
-//! §3.2).
+//! The arm64 guest's `libovrplatformloader.so`: Meta's Platform SDK, answered as
+//! a host without Meta platform services (docs/vr/dynarmic-design.md §3.2).
 //!
-//! The Quest engine reaches the SDK once `initMaquettesSDK` runs: it starts
-//! `ovr_PlatformInitializeAndroidAsynchronous` and pumps `ovr_PopMessage`.
-//! Every call here fails, and fails the way the SDK's public reference says a
-//! failure arrives: a request function returns a request id and puts a message
-//! of its own `ovrMessageType` on the queue with `ovr_Message_IsError` true and
-//! an `ovrError` saying the services are absent. `ovr_PopMessage` returns null
-//! when the queue is empty, and `ovr_GetLoggedInUserID` returns 0, "if there is
-//! none". Nothing here ever reports a successful entitlement check, user proof,
-//! integrity token or purchase: those requests are queued as errors like every
-//! other, and a payload accessor on an error message returns null, so there is
-//! no success shape for the engine to read even by accident.
-//!
-//! The message type values are the public `OVR_MessageType.h` ones. The error
-//! code is Cordial's own: the SDK documents `ovr_Error_GetCode` but no fixed
-//! code for "no platform", so a value is chosen that no real server response
-//! would produce and said so here rather than borrowed from a meaning it lacks.
+//! Every request fails the way the SDK's reference says failures arrive: a
+//! request id, then a queued message with `ovr_Message_IsError` true. **Nothing
+//! reports a successful entitlement, user proof, integrity token or purchase**,
+//! and an error message's payload accessors return null. Message types are
+//! `OVR_MessageType.h`'s; the error code is Cordial's own, as the SDK documents
+//! none for "no platform".
 
 use std::collections::{BTreeSet, VecDeque};
 use std::ffi::{c_char, CStr, CString};

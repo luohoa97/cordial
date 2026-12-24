@@ -1,18 +1,7 @@
 //! The input log, `CORDIAL_XR_INPUT_LOG=1`: what the engine reads of its
-//! controllers, frame by frame, beside the haptics it asks for.
-//!
-//! Under WiVRn a hover over one UI element buzzed continuously, where the
-//! same hover on the Quest's own runtime gives one tick, and the bridge log
-//! showed the engine itself calling `xrApplyHapticFeedback` 20 to 36 times a
-//! second while hovering. So something the engine reads changes every frame
-//! or two -- an action state, a pose's flags, the interaction profile -- and
-//! this names which. Every line is timestamped from one clock so the read
-//! that precedes each pulse is visible beside it.
-//!
-//! Off, nothing here runs: `hook` is asked once per command when its stub is
-//! made, and answers `None`. On, it logs only changes, with a one-second
-//! summary of everything counted, so a still controller produces a quiet log
-//! and a jittering one a loud, specific one.
+//! controllers beside the haptics it asks for, to find why a hover buzzes
+//! continuously under WiVRn. Logs only changes, plus a one-second summary. Off,
+//! `hook` answers `None` and nothing here runs.
 
 use std::collections::HashMap;
 use std::ffi::{c_char, CStr};
@@ -301,10 +290,8 @@ fn name_path(instance: u64, path: u64) -> String {
     }
 }
 
-/// Asks the runtime which interaction profile each hand has, and logs any
-/// that differ from the last answer. The engine never calls
-/// `xrGetCurrentInteractionProfile` itself, so a profile flip that came
-/// without an event would otherwise be invisible.
+/// Logs each hand's interaction profile when it changes. The engine never asks,
+/// so a flip without an event would be invisible.
 fn check_profiles() {
     type F = unsafe extern "C" fn(u64, u64, *mut u8) -> i32;
     type S = unsafe extern "C" fn(u64, *const c_char, *mut u64) -> i32;

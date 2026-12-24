@@ -1,10 +1,6 @@
 //! `native/cordial_log.h`: C++ logs through the same subscriber and filter as
-//! Rust (ADR-075).
-//!
-//! A `tracing` target is part of a callsite's static metadata, so a target
-//! string arriving from C cannot be handed to it directly. Each known target
-//! gets its own callsites here, five per target, one per level; anything else
-//! is logged as `native` with its name at the front of the message.
+//! Rust (ADR-075). A `tracing` target is static callsite metadata, so each known
+//! target gets its own callsites; anything else is logged as `native`.
 
 use std::ffi::{c_char, c_int, CStr};
 

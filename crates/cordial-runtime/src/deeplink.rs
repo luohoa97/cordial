@@ -1,41 +1,18 @@
 //! `roblox-player://` and `roblox://`: a URL from a browser click, into the
-//! engine.
+//! engine. The shell registers the handler and passes `--join-url <url>`.
 //!
-//! The shell registers Cordial as the handler for both schemes and hands the
-//! client whatever the browser passed, as `cordial-run --join-url <url>`.
+//! The engine never asks for a URL: on Android Roblox's Java calls inward, so
+//! Cordial makes those calls (`native/deeplink.cpp`,
+//! `docs/analysis/deep-links.md`). It takes `roblox://` and `robloxmobile://`
+//! only, so [`translate`] rewrites the desktop `roblox-player:` link.
 //!
-//! **The engine never asks for a URL.** On Android Roblox's own Java receives it
-//! and calls inward, and Cordial is the Java side here, so those calls are the
-//! interface (`native/deeplink.cpp`; how that was established and everything
-//! measured is in `docs/analysis/deep-links.md`). Publishing `{"url": …}` on
-//! `Linking.detectURL` makes the app shell answer with a `Game.launch`;
-//! `CORDIAL_DEEPLINK_NO_PUBLISH=1` is the control.
+//! **The URL is hostile input.** [`validate`] caps its length, scheme and
+//! character set before anything else sees it. It never reaches a shell, a path
+//! or a format string, only a JNI `String` argument.
 //!
-//! **The engine takes `roblox://` and `robloxmobile://` only**
-//! (`FStringGameLaunchLinkURL`), and roblox.com's desktop play button emits
-//! `roblox-player:`, so [`translate`] rewrites it
-//! (`CORDIAL_DEEPLINK_NO_TRANSLATE=1` is the control). When it refuses, Cordial
-//! says which parameter stopped it and warns that the link will not reach an
-//! experience.
-//!
-//! The desktop link's `gameinfo`, a one-time authentication ticket, is not
-//! carried by default ([`carry_ticket`]). Whether this engine would redeem one is
-//! unverified, not impossible, and it is a live credential.
-//!
-//! **Not verified here: an actual join.** `Game.launch` is the engine asking to
-//! launch an experience; every run behind this ended signed out.
-//!
-//! **The URL is hostile input.** It is length-capped, checked for one of the two
-//! schemes Cordial claims, and restricted to printable ASCII before anything
-//! else sees it (so it cannot carry a newline into the log and forge a line). It
-//! is never interpolated into a shell command, used to build a filesystem path or
-//! used as a format string. It goes to one place: a `String` argument of a JNI
-//! native.
-//!
-//! **Its contents are not printed.** A Roblox query can carry a private-server
-//! `accessCode` or `linkCode`, which is a capability, and `gameinfo` is a live
-//! ticket. Report the scheme, the parameter *names* and the length, never a value
-//! ([`JoinUrl::describe`]).
+//! **Its contents are not printed**: `accessCode` and `linkCode` are
+//! private-server capabilities and `gameinfo` is a live ticket. Report only the
+//! scheme, parameter names and length ([`JoinUrl::describe`]).
 
 use cordial_linker_sys as linker;
 
@@ -48,8 +25,8 @@ const LINKING: &str = "com/roblox/universalapp/linking/JNILinkingProtocol";
 /// `com.roblox.universalapp.messagebus.MessageBus`.
 const BUS: &str = "com/roblox/universalapp/messagebus/MessageBus";
 
-/// The engine's own names for the messages a URL travels on, read out of a
-/// running engine by [`probe`] rather than guessed:
+/// The engine's own names for the messages a URL travels on, read from a running
+/// engine by [`probe`] (deep-links.md §4):
 ///
 /// ```text
 /// getProtocolName      -> "Linking"
@@ -60,8 +37,7 @@ const BUS: &str = "com/roblox/universalapp/messagebus/MessageBus";
 /// getUrlKey            -> "url"
 /// ```
 ///
-/// `Linking.detectURL` is the one Cordial publishes on: a game link there
-/// produces a `Game.launch`, and the three siblings produced no further one.
+/// A game link published on `Linking.detectURL` produces a `Game.launch`.
 const DETECT_URL: &str = "Linking.detectURL";
 
 /// `JNIExperienceProtocol.getLaunchId()` answers with this, read from a running
@@ -69,22 +45,11 @@ const DETECT_URL: &str = "Linking.detectURL";
 /// experience launched, so it is the observable that says a link was understood.
 const GAME_LAUNCH: &str = "Game.launch";
 
-/// The longest URL Cordial will carry.
-///
-/// A `roblox://` link's `launchData` is developer-supplied and can be long;
-/// Roblox's own documented ceiling for it is 200 characters, and the rest of a
-/// join link is short. 2048 is well clear of any real link and well under the
-/// ~8 kB a browser would hand over, which is the point: the cap exists so that
-/// a megabyte of query cannot be walked into a JNI `String` on the strength of
-/// somebody else's web page.
+/// The longest URL Cordial will carry: well clear of any real link, and it stops
+/// a web page walking a megabyte of query into a JNI `String`.
 const MAX_LEN: usize = 2048;
 
-/// The two schemes Cordial claims as a handler.
-///
-/// Both, because Roblox's own site emits both: `roblox-player://` from the web
-/// site's play button and `roblox://` from older links and from the mobile
-/// deep-link surface. A handler that took only one would leave half the links
-/// on the machine pointing at nothing.
+/// The two schemes Cordial claims. roblox.com emits both.
 const SCHEMES: [&str; 2] = ["roblox-player", "roblox"];
 
 /// A URL that has passed [`validate`]. Construct it no other way.
@@ -95,11 +60,8 @@ pub struct JoinUrl {
 }
 
 impl JoinUrl {
-    /// The URL itself, for the one caller that hands it to the engine.
-    ///
-    /// Named rather than a `Deref`, and separate from `Display`, so that every
-    /// place the raw value escapes is greppable — the same shape
-    /// [`crate::cookies::Jar::expose`] uses for the same reason.
+    /// The URL itself. Named rather than a `Deref` or `Display`, so every place
+    /// the raw value escapes is greppable.
     pub fn expose(&self) -> &str {
         &self.raw
     }
@@ -109,20 +71,8 @@ impl JoinUrl {
         self.scheme
     }
 
-    /// What is safe to print: the scheme, the parameter names, and the length.
-    ///
-    /// Never a parameter value. `accessCode` and `linkCode` are private-server
-    /// capabilities, `launchData` is arbitrary developer payload, and the
-    /// desktop form's `gameinfo` is a one-time authentication ticket; a log line
-    /// that carried any of them would hand a shoulder-surfer or a pasted
-    /// terminal transcript a working credential.
-    ///
-    /// **This printed the ticket until 2026-08-03**, and it printed it under the
-    /// words "values not shown". The desktop form separates its parameters with
-    /// `+` and `:`, neither of which the old splitter knew about, so a whole
-    /// `roblox-player:1+launchmode:play+gameinfo:…` payload came out as a single
-    /// "parameter name". That is the exact link this module is for, so the bug
-    /// was live on the only input that carries a credential.
+    /// What is safe to print: the scheme, the parameter names, and the length,
+    /// never a parameter value (deep-links.md §6.3).
     pub fn describe(&self) -> String {
         let names = self.parameter_names();
         if names.is_empty() {
@@ -131,15 +81,9 @@ impl JoinUrl {
         format!("{}:// with {} ({} bytes; values not shown)", self.scheme, names.join(", "), self.raw.len())
     }
 
-    /// The parameter names in this link, in the order they appear, and nothing
-    /// else.
-    ///
-    /// Fails closed in both directions. A token that carries no separator is
-    /// dropped rather than reported as a name, because in the desktop form a
-    /// separatorless token is either the leading version number or a fragment of
-    /// a value that happened to contain the separator this form splits on — and
-    /// `gameinfo` is the value most likely to. Anything that does not look like
-    /// an identifier is dropped for the same reason.
+    /// The parameter names in this link, in order. Fails closed: a token with no
+    /// separator, or a name that is not identifier-shaped, may be a fragment of a
+    /// value such as `gameinfo` and is dropped.
     fn parameter_names(&self) -> Vec<&str> {
         let mut names: Vec<&str> = match self.desktop_payload() {
             // `key:value` joined by `+`. The version number leads and carries no
@@ -162,32 +106,21 @@ impl JoinUrl {
         names
     }
 
-    /// Everything after the scheme, with any leading slashes removed.
-    ///
-    /// The slashes are stripped rather than required because both shapes reach
-    /// here: `roblox://experiences/start?…` has two, the desktop form has none,
-    /// and a desktop link that has been through GIO has three — `GFile::uri`
-    /// turns `roblox-player:1+…` into `roblox-player:///1+…`, which
-    /// `cordial-shell`'s own tests pin down. The shell hands over `argv`
-    /// precisely so that does not happen, but a link typed by hand or produced
-    /// by some other launcher can still arrive reshaped.
+    /// Everything after the scheme, leading slashes stripped: `roblox://` has
+    /// two, the desktop form none, and GIO turns it into three.
     fn payload(&self) -> &str {
         self.raw.split_once(':').map(|(_, rest)| rest.trim_start_matches('/')).unwrap_or_default()
     }
 
-    /// The payload, when this link is in the desktop launcher's form.
+    /// The payload, when this link is in the desktop launcher's form:
     ///
     /// ```text
     /// roblox-player:1+launchmode:play+gameinfo:<ticket>+placelauncherurl:<encoded>+…
     /// ```
     ///
-    /// A version number, then `+`-separated `key:value` pairs. Recognised by
-    /// that leading all-digits token rather than by the scheme alone, because
-    /// `roblox-player://placeId=1818` is also a link somebody can produce and it
-    /// is the query shape, not this one. Anything that does not match falls
-    /// through to the query shape, which is the safe direction: the query
-    /// splitter treats an unrecognised desktop payload as one nameless token and
-    /// prints nothing of it.
+    /// Recognised by the leading all-digits version, because
+    /// `roblox-player://placeId=1818` is the query shape. Anything else falls
+    /// through to that shape, which prints nothing it cannot name.
     fn desktop_payload(&self) -> Option<&str> {
         if self.scheme != "roblox-player" {
             return None;
@@ -199,13 +132,8 @@ impl JoinUrl {
     }
 }
 
-/// Whether a name is safe to print as a parameter name.
-///
-/// The names in a link come from somebody else's web page, so "it appeared
-/// before a separator" is not by itself a reason to believe a string is a key.
-/// Requiring an identifier shape, and a short one, is what keeps a fragment of a
-/// value out of a log line if a value ever contains a separator this module
-/// splits on.
+/// Whether a name is safe to print: identifier-shaped and short, so a fragment of
+/// a value split on a separator does not reach a log.
 fn is_identifier(s: &str) -> bool {
     !s.is_empty() && s.len() <= 40 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
@@ -218,11 +146,7 @@ impl std::fmt::Debug for JoinUrl {
     }
 }
 
-/// Accept a URL, or say precisely why not.
-///
-/// Deliberately strict and deliberately dull. Every rejection is a string the
-/// user sees, because the alternative — a handler that starts, says nothing and
-/// lands on the home page — is the failure this whole path exists to avoid.
+/// Accept a URL, or say why not. Every rejection is a string the user sees.
 pub fn validate(raw: &str) -> Result<JoinUrl, String> {
     if raw.is_empty() {
         return Err("--join-url was given an empty string".into());
@@ -230,10 +154,8 @@ pub fn validate(raw: &str) -> Result<JoinUrl, String> {
     if raw.len() > MAX_LEN {
         return Err(format!("--join-url is {} bytes and the limit is {MAX_LEN}", raw.len()));
     }
-    // Printable ASCII only. Rejecting control characters is what stops a URL
-    // forging a log line, and rejecting spaces and non-ASCII bytes is what a
-    // browser would already have percent-encoded — so anything else here did
-    // not come from a browser.
+    // Printable ASCII only: control characters could forge a log line, and a
+    // browser would have percent-encoded anything else.
     if let Some(bad) = raw.bytes().position(|b| !(0x21..=0x7e).contains(&b)) {
         return Err(format!("--join-url has a character that is not printable ASCII at byte {bad}"));
     }
@@ -248,26 +170,14 @@ pub fn validate(raw: &str) -> Result<JoinUrl, String> {
     Ok(JoinUrl { raw: raw.to_string(), scheme })
 }
 
-/// Parameters in a `PlaceLauncher.ashx` query that choose a *particular server*
-/// rather than an experience.
-///
-/// Lower-cased, and compared lower-cased, because the desktop launcher's own
-/// keys are not consistently cased.
-///
-/// A link naming a place *and* one of these must not be flattened to the place,
-/// which would join a different server from the one clicked. [`translate`]
-/// carries each under the engine's own name (see [`server_key`]); a value it
-/// cannot pass on safely refuses the whole link.
-///
-/// The desktop launcher's `request` kind is deliberately not consulted: its names
-/// have not been measured, and every kind worth refusing carries one of these or
-/// no `placeId` at all.
+/// `PlaceLauncher.ashx` parameters that pick a *particular server*, compared
+/// lower-cased. Flattening such a link to its place would join a different server
+/// from the one clicked, so [`translate`] carries each or refuses the link. The
+/// launcher's `request` kind is not consulted: its names are unmeasured.
 const SERVER_SELECTING: [&str; 5] = ["accesscode", "linkcode", "reservedserveraccesscode", "gameid", "jobid"];
 
-/// The engine's own name for a server-picking launcher parameter, as its
-/// `FStringGameLaunchLinkURL` grammar and `publish_hybrid_game_launch` spell
-/// it. `gameid` and `jobid` both name a running server, which the mobile link
-/// calls `gameInstanceId`.
+/// The engine's own name for a server-picking launcher parameter. `gameid` and
+/// `jobid` both name a running server, `gameInstanceId`.
 fn server_key(launcher_key: &str) -> Option<&'static str> {
     match launcher_key {
         "accesscode" => Some("accessCode"),
@@ -294,15 +204,9 @@ pub enum Translated {
 
 /// `CORDIAL_DEEPLINK_CARRY_TICKET=1`: pass the browser's sign-in ticket on.
 ///
-/// **Off unless asked for, because it moves a live credential.** A desktop launch
-/// link's `gameinfo` is a one-time authentication ticket, and whether this engine
-/// takes one is unverified (`docs/analysis/deep-links.md` §6.2). Turning it on is
-/// choosing to hand a credential to the engine in exchange for not typing a
-/// password, which is a trade to offer and not one to make for somebody.
-///
-/// The environment gives the starting value; the shell's `settings.set` can
-/// change it afterwards ([`set_carry_ticket`], ADR-044). It is consulted each
-/// time a link is translated, so a change applies to the next link.
+/// **Off unless asked for, because `gameinfo` is a live one-time credential**, and
+/// whether this engine redeems it is unverified (deep-links.md §6.2). The shell's
+/// `settings.set` can change it for the next link (ADR-044).
 pub fn carry_ticket() -> bool {
     carry_ticket_cell().load(std::sync::atomic::Ordering::Relaxed)
 }
@@ -323,16 +227,8 @@ pub fn set_carry_ticket(on: bool) {
 }
 
 /// Whether a ticket is shaped like one, and so may be formatted into a URL.
-///
-/// **The same rule the place id has: nothing from a browser may add a
-/// parameter to this URL.** A Roblox authentication ticket is URL-safe
-/// base64-ish, so the permitted set is alphanumerics and `-._~` and nothing
-/// else -- no `&`, no `?`, no `#`, no space. A value that fails this drops the
-/// ticket and keeps the link, because a join without a sign-in is what Cordial
-/// has always done and is a better failure than refusing to launch.
-///
-/// A named function rather than a closure at the one call site, so that the
-/// test exercises the check the code uses instead of a copy of it.
+/// **Nothing from a browser may add a parameter to this URL**, so no `&`, `?`,
+/// `#` or space. A ticket that fails is dropped and the link kept.
 fn ticket_shaped(ticket: &str) -> bool {
     !ticket.is_empty()
         && ticket.len() <= 2048
@@ -340,22 +236,17 @@ fn ticket_shaped(ticket: &str) -> bool {
 }
 
 /// Rewrite roblox.com's desktop launch link into the mobile one the engine
-/// matches, or say why not.
-///
-/// The play button emits `roblox-player:`, which is not a URL query at all:
+/// matches, or say why not. The play button emits:
 ///
 /// ```text
 /// roblox-player:1+launchmode:play+gameinfo:<ticket>+placelauncherurl:<encoded>+launchtime:…
 /// ```
 ///
-/// The `placelauncherurl` decodes to a `PlaceLauncher.ashx` request whose query
-/// names a `placeId`. That id, and any server it picks ([`SERVER_SELECTING`]),
-/// are carried into `roblox://experiences/start?placeId=<id>`, which is measured
-/// to produce a `Game.launch`. Everything else is named in the log and dropped.
-///
-/// **`gameinfo` is dropped unless [`carry_ticket`] says otherwise.** It is **not
-/// established** that a join succeeds with or without it; see
-/// `docs/analysis/deep-links.md`.
+/// The `placelauncherurl` decodes to a `PlaceLauncher.ashx` query; its `placeId`
+/// and any server it picks ([`SERVER_SELECTING`]) go into
+/// `roblox://experiences/start`, and the rest is dropped. `gameinfo` is dropped
+/// unless [`carry_ticket`] is on, and it is not established whether a join needs
+/// it (`docs/analysis/deep-links.md`).
 pub fn translate(url: &JoinUrl) -> Translated {
     let Some(payload) = url.desktop_payload() else {
         return Translated::AsIs;
@@ -381,12 +272,8 @@ pub fn translate(url: &JoinUrl) -> Translated {
         }
     }
 
-    // `play` is the only mode that means "join an experience". `app` opens the
-    // client and `edit` is Studio, and turning either into a join would send
-    // somebody somewhere they did not click. The value is not printed: it is
-    // short and harmless today, but this whole module's rule is that a value
-    // from a browser click does not reach a log line, and one exception is how
-    // the rule stops being one.
+    // Only `play` asks to join an experience (`app` opens the client, `edit` is
+    // Studio). The value is not printed: nothing from a browser click is.
     if let Some(mode) = launch_mode {
         if !mode.eq_ignore_ascii_case("play") {
             return Translated::Refused(
@@ -418,10 +305,7 @@ pub fn translate(url: &JoinUrl) -> Translated {
         if lower == "placeid" {
             place = Some(value);
         } else if let Some(known) = SERVER_SELECTING.iter().find(|s| **s == lower) {
-            // A server-picking parameter is carried under the name the
-            // engine's own link grammar uses, or the whole translation is
-            // refused: never flattened to the place alone, which would join
-            // a different server from the one clicked.
+            // Carried under the engine's own name, or the link is refused.
             match (server_key(known), url_value_safe(value)) {
                 (Some(engine_key), true) => server.push((engine_key, value)),
                 _ => blocking.push(known),
@@ -441,30 +325,20 @@ pub fn translate(url: &JoinUrl) -> Translated {
     let Some(place) = place else {
         return Translated::Refused("its placelauncherurl names no placeId, so there is nothing to join".into());
     };
-    // Digits only, and short. This is what makes the line below safe to build by
-    // formatting: a place id that is anything other than a run of digits cannot
-    // reach the synthesised link, so nothing from the browser can add a
-    // parameter to it. Roblox's place ids are 64-bit, so 20 digits is every one
-    // that will ever exist and then some.
+    // Digits only and short (place ids are 64-bit), which is what makes building
+    // the link by formatting safe.
     if place.is_empty() || place.len() > 20 || !place.bytes().all(|b| b.is_ascii_digit()) {
         return Translated::Refused(
             "its placelauncherurl's placeId is not a number, and Cordial will not invent one".into(),
         );
     }
 
-    // `roblox://experiences/start?placeId=<id>` rather than any of the shorter
-    // forms the engine's pattern also admits, because this is the exact string
-    // that was measured to produce a `Game.launch` naming the place.
-    // The ticket, when the setting is on and the link carried a usable one.
-    // See `ticket_shaped` for why anything else is dropped rather than refused.
+    // This exact form is the one measured to produce a `Game.launch`.
     let carried = ticket.filter(|_| carry_ticket()).filter(|t| ticket_shaped(t));
     let suffix = match carried {
-        // `ticket` because that is the key this build knows: it appears as a
-        // bare query key in `libroblox.so` beside `accessCode`, `linkCode`,
-        // `gameInstanceId` and `launchData`, and the engine's own deeplink
-        // pattern admits arbitrary `\w+=value` pairs. **A guess with evidence
-        // rather than a measurement** -- see the module comment for the
-        // experiment that would settle it.
+        // `ticket` is a query key this build's `libroblox.so` names and its link
+        // pattern admits. **A guess with evidence, not a measurement**
+        // (deep-links.md §6.2).
         Some(t) => format!("&ticket={t}"),
         None => String::new(),
     };
@@ -485,15 +359,9 @@ pub fn translate(url: &JoinUrl) -> Translated {
     }
 }
 
-/// Undo the percent-encoding on a desktop link's `placelauncherurl`.
-///
-/// Hand-rolled rather than a dependency because it decodes one field, and strict
-/// rather than lenient because this arrives from a browser click: a malformed
-/// escape means the link is not the shape this claims to understand, and the
-/// honest answer to that is to refuse the translation rather than to salvage
-/// what parses. The decoded bytes are held to the same printable-ASCII rule
-/// [`validate`] applies to the link itself, with the space allowed because a
-/// launcher query can legitimately contain one once decoded.
+/// Percent-decode `placelauncherurl`. Strict, since a malformed escape means the
+/// link is not the shape claimed: the result must be printable ASCII, space
+/// included.
 fn percent_decode(s: &str) -> Result<String, String> {
     let bytes = s.as_bytes();
     let mut out = String::with_capacity(bytes.len());
@@ -519,13 +387,8 @@ fn percent_decode(s: &str) -> Result<String, String> {
     Ok(out)
 }
 
-/// What was *done* with the link at cold start.
-///
-/// Deliberately not a verdict on whether the link worked. Nothing at this point
-/// in a launch knows that: the app shell does not exist yet, and the answer
-/// arrives at `APP_READY`, which is [`tick`]'s job to report. An enum that said
-/// "not handled" here would be a lie with a thirty-second head start on the
-/// truth, and that is exactly the shape of report this path exists to avoid.
+/// What was *done* with the link at cold start, not whether it worked: that is
+/// only known once the app shell is up ([`tick`]).
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
     /// A `maybeHandleColdStartProtocolLaunch` claimed the URL outright. Nothing
@@ -544,25 +407,16 @@ pub enum Outcome {
 
 /// Hand the URL to the engine.
 ///
-/// Called during bring-up, after `nativeAppBridgeV2InitWithParams`, because the
-/// protocol machinery does not exist until that call has built it. By default the
-/// link is armed here and published once, by [`tick`], after sign-in: on a
-/// restored sign-in the shell judges a cold-start publish before `DID_LOG_IN` and
-/// drops it (#151). A second publish would produce a second `Game.launch`.
+/// Called after `nativeAppBridgeV2InitWithParams`, which builds the protocol
+/// machinery. The link is armed here and published once by [`tick`] after
+/// sign-in; a second publish would produce a second `Game.launch`.
 ///
-/// `app_starts` is how many times this launch starts the Lua app: see
+/// `app_starts` is how many times this launch starts the Lua app, see
 /// [`AGDK_APP_STARTS`].
-///
-/// Everything below [`translate`] works on the translated link, so a desktop
-/// link's ticket never crosses into the engine at all and there is one link in
-/// play.
 pub fn deliver(lib: linker::Library, url: &JoinUrl, app_starts: u32) -> Outcome {
     tracing::info!(target: "deeplink", "delivering {}", url.describe());
 
-    // `CORDIAL_DEEPLINK_NO_TRANSLATE=1` is the control for the translation, the
-    // way `CORDIAL_DEEPLINK_NO_PUBLISH=1` is the control for the publish: same
-    // link, same launch, the rewrite suppressed, and the desktop link goes to
-    // the engine as it arrived.
+    // `CORDIAL_DEEPLINK_NO_TRANSLATE=1` is the control for the translation.
     let translated = if std::env::var_os("CORDIAL_DEEPLINK_NO_TRANSLATE").is_some() {
         tracing::info!(target: "deeplink", "not translating (CORDIAL_DEEPLINK_NO_TRANSLATE)");
         Translated::AsIs
@@ -593,15 +447,8 @@ pub fn deliver(lib: linker::Library, url: &JoinUrl, app_starts: u32) -> Outcome 
         }
     };
 
-    // Said up front rather than after thirty seconds of nothing happening.
-    //
-    // The engine carries its own pattern for what a game link looks like, as
-    // the client setting `FStringGameLaunchLinkURL`, and that pattern admits
-    // `roblox://` and `robloxmobile://` and no other scheme. Measured: the same
-    // link published under `roblox-player://` produces no `Game.launch` at all,
-    // where under `roblox://` it produces one naming the place. So reaching this
-    // with a `roblox-player://` link still in hand means the translation above
-    // declined it, and the click is not going to reach an experience.
+    // The engine's `FStringGameLaunchLinkURL` pattern admits `roblox://` and
+    // `robloxmobile://` only, so say so now rather than fail silently.
     if url.scheme() == "roblox-player" {
         tracing::warn!(
             target: "deeplink",
@@ -615,11 +462,7 @@ pub fn deliver(lib: linker::Library, url: &JoinUrl, app_starts: u32) -> Outcome 
         probe(lib);
     }
 
-    // `init(Context)` first on each class that has one. Whether it is required
-    // before `maybeHandleColdStartProtocolLaunch` is not established; it is
-    // driven because a native that needs setting up and did not get it is the
-    // kind of silence this path cannot afford, and because a failure here is
-    // printed rather than assumed away.
+    // `init(Context)` first. Whether it is required is not established.
     let mut any_surface = false;
     for (class, tag) in [(BASE_URL, "JNIBaseUrlProtocol"), (WEB_LOGIN, "JNIWebLoginProtocol")] {
         let sym = format!("Java_{}_init", class.replace('/', "_"));
@@ -648,16 +491,11 @@ pub fn deliver(lib: linker::Library, url: &JoinUrl, app_starts: u32) -> Outcome 
         }
     }
 
-    // Neither claimed it, so it goes on the message bus, where the engine's own
-    // deep-link handling lives. The engine holds the pattern it matches game links
-    // against (`FStringGameLaunchLinkURL`), so the URL is parsed inside the engine.
-    //
-    // **The publish is held until the app shell has signed in.** Published at
-    // `APP_READY`, on a restored sign-in the link arrives a few hundred ms before
-    // `DID_LOG_IN` and is dropped as "Signing in is required" (#151,
-    // `docs/analysis/deep-links.md` §6.4). `CORDIAL_DEEPLINK_COLD_PUBLISH=1`
-    // restores the cold-start publish, as the control. A link carrying a sign-in
-    // `ticket` ([`carry_ticket`]) is not held: the ticket exists to sign in.
+    // Neither claimed it, so it goes on the message bus, where the engine parses
+    // it. **The publish is held until the app shell has signed in**: published
+    // earlier on a restored sign-in, it is dropped (#151, deep-links.md §6.4).
+    // `CORDIAL_DEEPLINK_COLD_PUBLISH=1` is the control. A link with a sign-in
+    // `ticket` is not held, since the ticket exists to sign in.
     let hold =
         std::env::var_os("CORDIAL_DEEPLINK_COLD_PUBLISH").is_none() && !url.parameter_names().contains(&"ticket");
     if hold {
@@ -683,43 +521,30 @@ pub fn deliver(lib: linker::Library, url: &JoinUrl, app_starts: u32) -> Outcome 
         return Outcome::Held;
     }
 
-    // Reading the result back is deferred, not the publish. The bus takes the
-    // message at cold start and the app shell acts on it when it comes up, so
-    // the answer does not exist yet at this point in the sequence; [`tick`]
-    // reports it once `APP_READY` arrives.
+    // Only reading the result back is deferred: [`tick`] reports it once
+    // `APP_READY` arrives.
     arm(lib, url, Stage::Published);
     tracing::debug!(target: "deeplink", "handed to the engine; the app shell will act on it when it starts");
     Outcome::Published
 }
 
-/// The link, waiting for something to confirm the engine acted on it.
-///
-/// A `Mutex` rather than a channel because there is exactly one of these per
-/// process and it is consumed once: the looper takes it, reports, and leaves
-/// `None` behind, so the second and third `APP_READY` of an ordinary launch
-/// (`PlatformAccountRouter`, `Startup`, `Landing` — all three fire) cannot
-/// report the same link three times.
+/// The link, waiting for something to confirm the engine acted on it. Taken once,
+/// so the several `APP_READY`s of one launch cannot report it several times.
 static ARMED: std::sync::Mutex<Option<(linker::Library, JoinUrl, Stage)>> = std::sync::Mutex::new(None);
 
-/// Where the armed link is. A held link is published by [`tick`] as
-/// `Game.launch`, and not reported afterwards: reading back the payload Cordial
-/// itself just published would prove nothing, and the engine's own log says
-/// whether it joined. A held link that falls back to `Linking.detectURL` is
-/// reported a pass later, so the `Game.launch` it may produce has landed first.
+/// Where the armed link is. A held link published as `Game.launch` is not
+/// reported afterwards: reading back our own payload proves nothing. One that
+/// falls back to `Linking.detectURL` is reported a pass later.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stage {
     AwaitingSignIn { app_starts: u32 },
     Published,
 }
 
-/// How many times a launch through GameActivity starts the Lua app: Cordial's
-/// `nativeAppBridgeStartLuaAppDM` is the first, and the engine's own
-/// `initEngine_`, once its flags are in, tears that app down for the second.
-/// All 83 launch logs read for this had both.
-///
-/// A slow start lets the first app reach Home and sign in, and a link published
-/// to that one starts a join the teardown then runs into: the user is left on
-/// Home, or the client hangs (docs/analysis/deep-links.md §6.5).
+/// How many times a GameActivity launch starts the Lua app: Cordial's
+/// `nativeAppBridgeStartLuaAppDM`, then the engine's `initEngine_`, which tears
+/// that one down. A link published to the first app leaves the user on Home or
+/// hangs the client (deep-links.md §6.5).
 pub const AGDK_APP_STARTS: u32 = 2;
 
 /// How long after a sign-in to wait for the app start that has not come. A build
@@ -772,13 +597,11 @@ fn arm(lib: linker::Library, url: &JoinUrl, stage: Stage) {
     linker::game_activity::app_ready_set_sink(Some(on_app_ready));
 }
 
-/// Called from the looper each pass. Does nothing at all until the engine has
-/// reported `APP_READY` and a link is waiting.
+/// Called from the looper each pass. Does nothing until the engine has reported
+/// `APP_READY` and a link is waiting.
 ///
-/// A link [`deliver`] held for the sign-in is published here, once; any other
-/// link is only reported, never re-delivered. Publishing a second time produces
-/// a second `Game.launch` with a second `joinAttemptId` — measured — and two
-/// join attempts for one click is a worse failure than a slow one.
+/// A link [`deliver`] held is published here, once; any other is only reported.
+/// A second publish makes a second join attempt for one click.
 pub fn tick() {
     if !APP_READY.load(std::sync::atomic::Ordering::Acquire) {
         return;
@@ -804,19 +627,11 @@ pub fn tick() {
             tracing::info!(target: "deeplink", "a game was started while the link waited; the link is dropped");
             return;
         }
-        // `Game.launch` itself, not `Linking.detectURL` again. Measured on
-        // 2.745.0.1142 with a restored sign-in: a `detectURL` published once
-        // the shell is signed in -- at `DID_LOG_IN`, and again three seconds
-        // after `HOME_PAGE_INTERACTIVE` -- produced no launch request at all,
-        // because the Lua shell is up by then and does not turn it into one. The
-        // engine's own launch listener answers `Game.launch` directly, which is
-        // what a Play press reaches (`(messageBus callback): ... experience-launch
-        // request`, then `launchUGCGame`), and app-bridge.md §9 measured it
-        // joining 8/8 with nothing else subscribed.
-        //
-        // Skipped under `CORDIAL_DEEPLINK_NO_PUBLISH`, so that control still
-        // suppresses every publish: [`publish_url`] below honours it, says so,
-        // and the link is reported as one nothing acted on.
+        // `Game.launch`, not `Linking.detectURL` again: once the shell is signed
+        // in, a `detectURL` produces no launch request, while the engine's launch
+        // listener answers `Game.launch` as it does a Play press (deep-links.md
+        // §6.4). `CORDIAL_DEEPLINK_NO_PUBLISH` must still suppress every publish,
+        // so it skips this too.
         let payload =
             std::env::var_os("CORDIAL_DEEPLINK_NO_PUBLISH").is_none().then(|| game_launch_payload(url.expose()));
         match payload {
@@ -876,16 +691,10 @@ pub fn tick() {
     }
 }
 
-/// The `Game.launch` payload a `roblox://experiences/start` link stands for,
-/// in the shape the app shell itself publishes for a deep link
-/// (`{"placeId":…,"referralPage":"DeepLink","joinAttemptId":…}`, deep-links.md
-/// §5), with the server-selecting keys [`hybrid_launch_url`] can put in a link
-/// carried under `StartGameParams`' names. A key with no such field refuses
-/// the payload rather than being dropped, for the reason [`translate`] refuses:
-/// a join into a different server from the one asked for is worse than none.
-///
-/// Only an `experiences/start` link: another path with a `placeId` in it asks
-/// for something other than a join, and refusing publishes it as
+/// The `Game.launch` payload a `roblox://experiences/start` link stands for, with
+/// server keys under `StartGameParams`' names (deep-links.md §5). A key with no
+/// such field refuses the payload, since joining the wrong server is worse than
+/// not joining. Any other path is refused too, and published as
 /// `Linking.detectURL` instead.
 fn game_launch_payload(url: &str) -> Result<String, String> {
     let rest = url.split_once(':').map_or("", |(_, r)| r.trim_start_matches('/'));
@@ -957,18 +766,9 @@ fn publish_game_launch(lib: linker::Library, payload: &str) -> bool {
     }
 }
 
-/// The loaded engine, kept for [`publish_hybrid_game_launch`] to reach --
-/// [`deliver`]'s own `lib` argument only lives as long as the cold-start call
-/// that has it, and a live join click arrives long after that call returns.
-/// Set once, from `bin/load/`, at the same point `cordial_runtime::webview::arm`
-/// is -- both exist so something resolved once at startup can be reached from
-/// a webview bridge callback arbitrarily later, the same shape for the same
-/// reason.
-/// A `Mutex`, not a `OnceLock`, for the same reason [`ARMED`] above is one and
-/// not the other: `Library` wraps a bare `*mut c_void` and is `Send` but not
-/// `Sync` (`crates/cordial-linker-sys/src/lib.rs`), so a bare `OnceLock<Library>`
-/// static does not compile -- `Mutex`'s own synchronization does not need the
-/// contained type to be `Sync` in the first place.
+/// The loaded engine, for a join click that arrives long after [`deliver`]'s own
+/// `lib` is gone. A `Mutex` rather than a `OnceLock` because `Library` is `Send`
+/// but not `Sync`.
 static LIVE_LIB: std::sync::Mutex<Option<linker::Library>> = std::sync::Mutex::new(None);
 
 /// Called once from `bin/load/`, alongside `cordial_runtime::webview::arm`, so
@@ -978,16 +778,9 @@ pub fn arm_live(lib: linker::Library) {
     *LIVE_LIB.lock().expect("no other thread panics holding this") = Some(lib);
 }
 
-/// Whether `s` is safe to format directly into a `roblox://` query value.
-///
-/// The same rule [`ticket_shaped`] applies to a ticket, applied here to every
-/// field a live launch payload supplies: alphanumerics and `-._~` only. Every
-/// field round 6 actually observed (a place id, a UUID-shaped instance and
-/// join-attempt id, a short alphabetic origin tag, a numeric tracker id) is
-/// exactly this shape; anything that is not gets dropped rather than
-/// formatted in unescaped, because nothing here is prepared to percent-encode
-/// a value a web page supplied into a URL Cordial then asks the engine to
-/// parse.
+/// Whether `s` is safe to format into a `roblox://` query value: alphanumerics
+/// and `-._~` only. A page-supplied value that is not is dropped, because nothing
+/// here percent-encodes.
 fn url_value_safe(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 256
@@ -1008,30 +801,17 @@ pub struct HybridLaunch<'a> {
 }
 
 /// Deliver a live `Roblox.Hybrid.Game.launchGame` interception, carrying the
-/// whole payload the page supplied.
+/// payload the page supplied; unlike [`translate`]'s browser link it has more
+/// than a place id.
 ///
-/// This does not go through [`translate`]: a browser link only ever gave a bare
-/// place id, whereas the page's own call (intercepted in
-/// `crates/cordial-window/src/webview.rs`, `hybrid_launch_enabled`) hands over
-/// everything.
+/// `placeId` is required, digits only, at most 20. `instanceId` goes as
+/// `gameInstanceId`. `browserTrackerId` is carried on trial, unconfirmed.
+/// `requestType` and `isPlayTogetherGame` have no counterpart in the engine's link
+/// grammar and are dropped. A field [`url_value_safe`] refuses is dropped and
+/// named.
 ///
-/// `placeId` is required and validated as strictly as [`translate`]'s (digits
-/// only, capped at 20). `instanceId`, naming a running server, is carried as
-/// `gameInstanceId`; `joinAttemptId` and `joinAttemptOrigin` under their own
-/// names, both seen in a real `Game.launch` payload
-/// (`docs/analysis/deep-links.md` §6.1). `browserTrackerId` is carried on a
-/// try-and-measure basis; nothing has confirmed the engine's pattern names it.
-/// **`requestType` and `isPlayTogetherGame` are dropped**: neither has a
-/// counterpart in the engine's link grammar or in `StartGameParams`
-/// (`docs/analysis/app-bridge.md`).
-///
-/// A field [`url_value_safe`] refuses is dropped individually and reported by
-/// name.
-///
-/// **A private or reserved server's codes are carried too** (`accessCode`,
-/// `linkCode`, `reservedServerAccessCode`): a private-server Join from the Servers
-/// list sends `RequestPrivateGame` with them and did nothing without them. Only
-/// their names are ever logged, never their values.
+/// Private and reserved server codes are carried too, since a private-server Join
+/// does nothing without them. **Only their names are logged, never their values.**
 pub fn publish_hybrid_game_launch(launch: &HybridLaunch<'_>) -> Result<(), String> {
     let place_id = launch.place_id;
     let Some(lib) = *LIVE_LIB.lock().expect("no other thread panics holding this") else {
@@ -1089,17 +869,10 @@ fn hybrid_launch_url(launch: &HybridLaunch<'_>) -> (String, Vec<&'static str>, V
     (url, carried, dropped)
 }
 
-/// Put the URL on the engine's message bus.
-///
-/// Returns whether the bus was reachable at all — not whether the link worked.
-/// The difference matters: a build that does not export `publishRaw` is a
-/// Roblox update to chase, and a bus that took the message and did nothing is
-/// a link nobody claimed.
-///
-/// `CORDIAL_DEEPLINK_NO_PUBLISH=1` suppresses the publish and is the control:
-/// with it set, and everything else identical, `Game.launch` stays empty and
-/// `isColdStartDeeplinkToGame()` stays false. That is what establishes that
-/// this publish, and not something else in the launch, is what carries the link.
+/// Put the URL on the engine's message bus. Returns whether the bus was
+/// reachable, not whether the link worked: a missing `publishRaw` is a Roblox
+/// update to chase, a silent bus is a link nobody claimed.
+/// `CORDIAL_DEEPLINK_NO_PUBLISH=1` suppresses the publish and is the control.
 fn publish_url(lib: linker::Library, url: &JoinUrl, phase: &str) -> bool {
     let Some(publish) = lib.symbol("Java_com_roblox_universalapp_messagebus_MessageBus_publishRaw") else {
         tracing::warn!(target: "deeplink", "MessageBus.publishRaw is not exported by this build");
@@ -1107,11 +880,8 @@ fn publish_url(lib: linker::Library, url: &JoinUrl, phase: &str) -> bool {
     };
     let last = lib.symbol("Java_com_roblox_universalapp_messagebus_MessageBus_getLastRaw");
 
-    // `getUrlKey()` answers `"url"`, read from the running engine rather than
-    // guessed. Built by hand rather than with a JSON library because there is
-    // exactly one field — but escaped, because [`validate`] admits every
-    // printable ASCII byte including `"` and `\`, and this payload is built
-    // from text somebody else's web page chose.
+    // Built by hand for one field, but escaped: [`validate`] admits `"` and `\`,
+    // and the text comes from somebody's web page.
     let payload = format!("{{\"url\":\"{}\"}}", escape_json(url.expose()));
 
     let verbose = std::env::var_os("CORDIAL_DEEPLINK_PROBE").is_some();
@@ -1163,12 +933,8 @@ fn read_last(f: *mut std::ffi::c_void, id: &str) -> Option<String> {
     }
 }
 
-/// The two characters that would break out of a JSON string literal.
-///
-/// [`validate`] admits every printable ASCII byte, which includes `"` and `\`,
-/// so a URL is entitled to carry both and the payload above is built from
-/// attacker-influenced text. Escaping is cheaper than a JSON dependency and
-/// exact for this one field, because nothing else in printable ASCII needs it.
+/// Escape the two printable ASCII characters that would break out of a JSON
+/// string, since a URL from a web page may carry them.
 fn escape_json(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -1180,28 +946,17 @@ fn escape_json(s: &str) -> String {
     out
 }
 
-/// `NativeGLInterface.isColdStartDeeplinkToGame()` — the engine's own answer to
-/// "was this launch a deep link into an experience".
-///
-/// An eleven-byte tail call to an internal getter, so it reads engine state and
-/// decides nothing. On Android it is what `ActivityNativeMain` consults between
-/// initialising the app bridge and starting the Lua app shell, which places it
-/// exactly where Cordial hands the URL over.
+/// `NativeGLInterface.isColdStartDeeplinkToGame()`, the engine's own answer to
+/// whether this launch was a deep link into an experience. It only reads state.
 fn cold_start_flag(lib: linker::Library) -> Option<bool> {
     let f = lib.symbol("Java_com_roblox_engine_jni_NativeGLInterface_isColdStartDeeplinkToGame")?;
     // SAFETY: `f` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
     unsafe { linker::game_activity::call_static_bare_bool(f, "com/roblox/engine/jni/NativeGLInterface") }.ok()
 }
 
-/// Read the linking protocol's own vocabulary out of the running engine.
-///
-/// Every one of these is a zero-argument `String` getter on
-/// `JNILinkingProtocol` — the message names and JSON field names the engine
-/// uses on its own MessageBus. Reading them is how the protocol is learned from
-/// a running engine rather than guessed at from symbol names, which is the
-/// mistake this project has paid for nine times over (AGENTS.md).
-///
-/// `CORDIAL_DEEPLINK_PROBE=1`. Diagnostic only: it passes nothing in.
+/// Read the linking protocol's message names and JSON keys out of the running
+/// engine, rather than guessing them from symbol names. Diagnostic only, under
+/// `CORDIAL_DEEPLINK_PROBE=1`.
 fn probe(lib: linker::Library) {
     const GETTERS: [&str; 18] = [
         "getProtocolName",
@@ -1342,11 +1097,7 @@ mod tests {
     }
 
     /// A ticket that is not ticket-shaped is dropped, and the link still works.
-    ///
-    /// **This calls [`ticket_shaped`] rather than restating it.** The first
-    /// version of this test re-implemented the byte check inline, which would
-    /// have passed just as happily with the production check deleted -- the
-    /// broken instrument AGENTS.md opens on, in a test.
+    /// Calls [`ticket_shaped`] so that deleting the production check fails this.
     #[test]
     fn a_ticket_with_url_syntax_in_it_cannot_add_a_parameter() {
         for bad in ["a&b=c", "x?y", "has space", "semi;colon", "hash#frag", "", "sla/sh"] {
@@ -1459,9 +1210,7 @@ mod tests {
         assert_eq!(validate(SAMPLE).unwrap().expose(), SAMPLE);
     }
 
-    /// The bus payload is one JSON field built from a URL somebody else's web
-    /// page chose, and a quote is a printable ASCII character that [`validate`]
-    /// admits. Without this, `roblox://a=","x":"` would add a field to a message
+    /// Without escaping, `roblox://a=","x":"` would add a field to the message
     /// going into the engine.
     #[test]
     fn a_quote_cannot_add_a_field_to_the_payload() {
@@ -1499,11 +1248,8 @@ mod tests {
     const LAUNCHER: &str = "https://assetgame.roblox.com/game/PlaceLauncher.ashx?request=RequestGame\
          &browserTrackerId=1&placeId=1818&isPlayTogetherGame=false";
 
-    /// **The bug this fix exists for, as a test.** Until 2026-08-03 `describe`
-    /// split only on `&` and `?`, so a desktop payload — which uses `+` and `:`
-    /// — came back as one giant "parameter name" carrying the `gameinfo`
-    /// ticket, printed under the words "values not shown". The ticket is a live
-    /// credential and this is the only input that carries one.
+    /// A desktop payload uses `+` and `:`, and splitting only on `&` and `?` once
+    /// printed the `gameinfo` ticket as a "parameter name" (deep-links.md §6.3).
     #[test]
     fn a_desktop_link_never_prints_its_ticket() {
         let u = validate(&desktop(LAUNCHER)).unwrap();
@@ -1517,10 +1263,8 @@ mod tests {
         }
     }
 
-    /// The desktop format splits on `+`, and a ticket is entitled to contain
-    /// one. A splitter that reported every `+`-separated token's leading text as
-    /// a parameter name would print a slice of the ticket; requiring a `:` and
-    /// an identifier shape is what stops it.
+    /// A ticket may contain a `+`, so a name needs a `:` and an identifier shape,
+    /// or a slice of the ticket would be printed.
     #[test]
     fn a_plus_inside_a_ticket_does_not_become_a_parameter_name() {
         let u = validate("roblox-player:1+gameinfo:AAAA+BBBB==+launchmode:play").unwrap();
@@ -1545,10 +1289,8 @@ mod tests {
         }
     }
 
-    /// GIO turns `roblox-player:1+…` into `roblox-player:///1+…`, which
-    /// `cordial-shell`'s own tripwire pins down. The shell reads `argv` so that
-    /// does not happen, but a link from a hand-typed command or another launcher
-    /// can still arrive reshaped, and it is the same link.
+    /// GIO turns `roblox-player:1+…` into `roblox-player:///1+…`; a link that
+    /// arrives reshaped is the same link.
     #[test]
     fn a_desktop_link_reshaped_into_a_url_still_translates() {
         let reshaped = desktop(LAUNCHER).replacen("roblox-player:", "roblox-player:///", 1);
@@ -1560,11 +1302,8 @@ mod tests {
         }
     }
 
-    /// A link that picks a server — a private server's access or link code, a
-    /// reserved server, a running server's job id — joins *that* server: the
-    /// code is carried under the engine's own name for it. Opening a private
-    /// server in the browser used to be refused here, because only the place
-    /// id could be carried and that would have joined a public server instead.
+    /// A link that picks a server joins *that* server, the code carried under the
+    /// engine's own name.
     #[test]
     fn a_link_that_picks_a_particular_server_carries_it() {
         for (query, engine_key) in [
@@ -1584,10 +1323,8 @@ mod tests {
         }
     }
 
-    /// The honest refusal survives for a code that cannot be carried safely:
-    /// flattening to the place alone would join a different server from the
-    /// one clicked, which is worse than not joining (AGENTS.md on a stub that
-    /// returns success).
+    /// A code that cannot be carried safely refuses the link rather than joining
+    /// a different server.
     #[test]
     fn a_server_code_that_cannot_be_carried_is_refused_by_name() {
         let query = "https://x/PlaceLauncher.ashx?placeId=1818&accessCode=ab/cd";

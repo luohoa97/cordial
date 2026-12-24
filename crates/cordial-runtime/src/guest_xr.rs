@@ -1,41 +1,18 @@
-//! The arm64 guest's `libopenxr_loader.so` (docs/vr/dynarmic-design.md §3.2, M6).
+//! The arm64 guest's `libopenxr_loader.so` (docs/vr/dynarmic-design.md §3.2).
 //!
-//! The Quest engine imports its core OpenXR commands from the loader and
-//! fetches the rest through `xrGetInstanceProcAddr`. Under dynarmic every one
-//! of them is a stub whose arguments move from AAPCS64 registers into a SysV
-//! call to the **host's own loader** (`libopenxr_loader.so.1`), which finds
-//! the runtime the ordinary desktop way, `XR_RUNTIME_JSON` or the active
-//! runtime file. The signatures are generated from Khronos's `xr.xml`
-//! (`tools/vr/gen-guest-xr.py`), and so is the probe the layout-diff gate
-//! compiles: every struct `openxr.h` and `openxr_platform.h` declare for
-//! Android and Vulkan is the same on aarch64-android and x86-64 Linux
-//! (`tests::layout_gate`), so plain data crosses unchanged, including the
-//! nested pointers in `xrEndFrame`'s layer arrays -- identity mapping (§2).
+//! Every OpenXR command is a stub that moves AAPCS64 arguments into a call on the
+//! **host's own loader**. Signatures are generated from `xr.xml`
+//! (`tools/vr/gen-guest-xr.py`); structs lay out identically
+//! (`tests::layout_gate`), so plain data crosses unchanged.
 //!
-//! What cannot cross unchanged is written out below, one command at a time:
+//! The exceptions: `xrInitializeLoaderKHR` is accepted here, the desktop loader
+//! needing nothing. `xrCreateInstance` drops
+//! `XR_KHR_android_create_instance` from a copy and wraps a debug callback.
+//! `pfnGetInstanceProcAddr` becomes Cordial's native one, with the nested Vulkan
+//! chains translated by `guest_vk`, so the handles work with the guest's stubs.
+//! Frames are counted at `xrEndFrame`, since an XR engine never presents.
 //!
-//! * `xrInitializeLoaderKHR`. Android's loader needs the `JavaVM` and the
-//!   activity; a desktop loader needs nothing, so accepting it is the truthful
-//!   answer. The Android structure is recorded and never handed to the host.
-//! * `xrCreateInstance`. `XR_KHR_android_create_instance` and its
-//!   `XrInstanceCreateInfoAndroidKHR` link are removed from a copy, the same
-//!   substitution `vulkan.rs` makes for `VK_KHR_android_surface`, and a
-//!   debug-utils messenger's callback is put behind a host-to-guest entry.
-//!   Every other extension is passed through, so one the runtime lacks fails
-//!   the call with `XR_ERROR_EXTENSION_NOT_PRESENT`, honestly.
-//! * `XR_KHR_vulkan_enable2`'s `pfnGetInstanceProcAddr`, which the engine
-//!   fills with the guest `vkGetInstanceProcAddr` stub, becomes Cordial's
-//!   native one, so the runtime's `VkInstance` and `VkDevice` are created
-//!   through the same interposition as the engine's own Vulkan (Android
-//!   surface translated) and are handles the guest's Vulkan stubs work with.
-//!   The nested `VkInstanceCreateInfo`/`VkDeviceCreateInfo` chains and
-//!   allocator go through `guest_vk`'s translation.
-//! * Frames are counted and timed at `xrEndFrame`, since an XR engine never
-//!   presents, and `cordial_screenshot` reads the projection layer's
-//!   left-eye image as the engine releases it (`capture`).
-//!
-//! No guest memory is written except where a command's own contract writes
-//! it (output structs and arrays the engine passed).
+//! No guest memory is written except where a command's contract writes it.
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::ffi::{c_char, c_void, CStr};
@@ -212,15 +189,11 @@ struct Fetched {
     slot: Slot,
 }
 
-/// Every stub `xrGetInstanceProcAddr` has handed the guest, one per command.
-///
-/// A host pointer is good for its own instance only: the desktop loader
-/// unloads the runtime with the last instance and loads it elsewhere for the
-/// next. Joining a game makes the Quest engine do exactly that and then call
-/// `xrRequestDisplayRefreshRateFB` through the pointer it fetched first, so the
-/// guest's stub outlives the instance and what is behind it does not. Keeping
-/// the library loaded instead (`RTLD_NODELETE`, until issue 154) kept SteamVR's
-/// record of the destroyed `VkInstance` too, and the Vulkan loader aborted on it.
+/// Every stub `xrGetInstanceProcAddr` has handed the guest, one per command. A
+/// host pointer is good for its own instance only, but the engine keeps the
+/// guest's stub across instances, so what is behind it is re-resolved. Keeping
+/// the loader library loaded instead (`RTLD_NODELETE`) kept SteamVR's record of
+/// the destroyed `VkInstance` and aborted the Vulkan loader (#154).
 static FETCHED: std::sync::LazyLock<Mutex<HashMap<&'static str, Fetched>>> =
     std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -352,10 +325,8 @@ fn handler(_rt: &Arc<Runtime>, name: &'static str, host: usize) -> Handler {
     }
 }
 
-/// Whether a result is new enough to log. Once per code, errors included: a
-/// call that fails every frame wrote some 500 lines a second, and a saved log
-/// keeps only its end, so a headset report lost the eye placement it was asked
-/// for (issue 154).
+/// Whether a result is new enough to log: once per code, errors included, or a
+/// per-frame failure pushes everything else out of a saved log (#154).
 fn worth_saying(said: &mut BTreeSet<i32>, r: i32, quiet_success: bool) -> bool {
     said.insert(r) && (r < 0 || !quiet_success)
 }
@@ -561,10 +532,8 @@ fn observer(name: &str) -> Observer {
 
 // --------------------------------------------------------- special commands
 
-/// `xrGetInstanceProcAddr(instance, name, function)`: the host loader's
-/// answer, handed back as a stub made from the command's generated
-/// signature. `xrInitializeLoaderKHR` is answered here (see
-/// `initialize_loader`) and never asked of the host.
+/// `xrGetInstanceProcAddr`: the host's answer as a stub.
+/// `xrInitializeLoaderKHR` is answered here (see `initialize_loader`).
 fn get_instance_proc_addr(host: usize) -> Handler {
     Box::new(move |c| {
         let (inst, name_ptr, out) = (c.x(0), c.x(1), c.x(2) as *mut u64);
@@ -600,10 +569,8 @@ fn get_instance_proc_addr(host: usize) -> Handler {
     })
 }
 
-/// `xrInitializeLoaderKHR(const XrLoaderInitInfoBaseHeaderKHR*)`. Android's
-/// loader needs the `JavaVM` and the application context to find the runtime
-/// broker; the desktop loader this bridges to needs no initialisation at all,
-/// so success is the truthful answer. The structure is recorded, not passed.
+/// `xrInitializeLoaderKHR`. The desktop loader needs no initialisation, so success
+/// is truthful; the Android structure is recorded, not passed.
 fn initialize_loader() -> Handler {
     Box::new(|c| {
         let info = c.x(0);
@@ -637,11 +604,10 @@ fn initialize_loader() -> Handler {
     })
 }
 
-/// Host copies of a `next` chain's links, each relinked to the next copy,
-/// with the links of type `strip` left out and any callback member put behind
-/// a host-to-guest entry. The top structure is always copied, so the caller
-/// can edit it. Every link must be a type the headers declare, since its size
-/// is needed; anything else refuses by name.
+/// Host copies of a `next` chain's links, dropping those of type `strip` and
+/// wrapping callback members. The top structure is always copied, so the caller
+/// can edit it. A link type the headers do not declare is refused by name, since
+/// its size is needed.
 ///
 /// # Safety
 ///
@@ -807,23 +773,11 @@ fn create_instance(host: usize) -> Handler {
 
 // ------------------------------------------------------------ swapchains
 //
-// The engine asks for `VK_FORMAT_R8G8B8A8_UNORM` (37) and never calls
-// `xrEnumerateSwapchainFormats`, on Monado and on WiVRn alike, so the
-// runtime's preference order never reaches it. OpenXR reads a UNORM
-// swapchain as linear and sRGB-encodes it for the display. The engine's
-// bytes are already display-referred (design §9.7: the left eye blitted
-// straight to Cordial's window is the right colour), so a runtime that
-// follows the specification encodes them twice, which is the washed-out
-// picture in Monado's preview and in the headset.
-//
-// So the runtime's swapchain is made as the sRGB twin of what the engine
-// asked for -- a format the runtime lists -- with
-// `XR_SWAPCHAIN_USAGE_MUTABLE_FORMAT_BIT`, which makes the image
-// `VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT` so the engine's own UNORM views of it
-// stay valid. Written through those views the bytes land unchanged; what
-// changes is only what the runtime is told they mean, and that is now true.
-// `CORDIAL_XR_SWAPCHAIN_AS_ASKED=1` passes the request through unchanged: the
-// control.
+// The engine asks for `VK_FORMAT_R8G8B8A8_UNORM` without enumerating formats.
+// OpenXR reads UNORM as linear and sRGB-encodes it, but the engine's bytes are
+// already display-referred, giving a washed-out picture (design §9.7). So the
+// runtime's swapchain is the sRGB twin with `MUTABLE_FORMAT`, which keeps the
+// engine's UNORM views valid. `CORDIAL_XR_SWAPCHAIN_AS_ASKED=1` is the control.
 
 const XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT: u64 = 0x1;
 const XR_SWAPCHAIN_USAGE_MUTABLE_FORMAT_BIT: u64 = 0x40;
@@ -887,10 +841,8 @@ fn runtime_formats(session: u64) -> Option<Vec<i64>> {
     Some(v)
 }
 
-// XrHapticActionInfo { type, next, XrAction action, XrPath subactionPath } and
-// XrHapticVibration { type, next, XrDuration duration, float frequency, float
-// amplitude }: 32 bytes each on both architectures by the layout gate, which
-// `tests::haptic_structs_are_the_sizes_these_offsets_assume` holds this to.
+// Offsets into XrHapticActionInfo and XrHapticVibration, 32 bytes each on both
+// architectures (`tests::haptic_structs_are_the_sizes_these_offsets_assume`).
 const HAPTIC_ACTION: usize = 16;
 const HAPTIC_SUBACTION: usize = 24;
 const HAPTIC_DURATION: usize = 16;
@@ -906,22 +858,15 @@ static HAPTICS: std::sync::LazyLock<Mutex<LastBuzz>> = std::sync::LazyLock::new(
 static HAPTIC_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static HAPTIC_DROPPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// `xrApplyHapticFeedback(session, const XrHapticActionInfo*, const
-/// XrHapticBaseHeader*)`, with a repeat of the vibration still playing
-/// answered here.
+/// `xrApplyHapticFeedback`, answering a repeat of the vibration still playing.
 ///
-/// A hover tick buzzed constantly through WiVRn. That this is the engine
-/// re-applying one vibration every frame, each call restarting it, is INFERRED
-/// (docs/vr/dynarmic-design.md §9.12). So a call identical to the last one for
-/// the same action and path is answered with success, which is what the runtime
-/// would have said, while less than half its duration has passed; after that it
-/// is forwarded, so a vibration sustained on purpose stays continuous. A
-/// non-positive duration is taken as Monado's minimum pulse, 100 ms.
-/// `CORDIAL_XR_HAPTIC_COALESCE=0` forwards every call, as the control.
-///
-/// The engine's UI tick is 1000 ns long, so that rule never fires on it.
-/// `CORDIAL_XR_HAPTIC_HOLD_MS=<n>` widens the window for identical repeats; it is
-/// a diagnostic, off by default.
+/// A hover tick buzzed constantly through WiVRn; that this is one vibration
+/// re-applied every frame is INFERRED (design §9.12). An identical call for the
+/// same action and path within half its duration is answered with success, then
+/// forwarded, so a sustained vibration stays continuous. A non-positive duration
+/// counts as 100 ms. `CORDIAL_XR_HAPTIC_COALESCE=0` is the control;
+/// `CORDIAL_XR_HAPTIC_HOLD_MS` widens the window, since the engine's 1000 ns UI
+/// tick never matches.
 fn apply_haptic(host: usize) -> Handler {
     let coalesce = std::env::var_os("CORDIAL_XR_HAPTIC_COALESCE").is_none_or(|v| v != "0");
     let hold = std::env::var("CORDIAL_XR_HAPTIC_HOLD_MS")
@@ -1056,10 +1001,8 @@ fn create_swapchain(host: usize) -> Handler {
         let twin = srgb_twin(asked).filter(|t| formats.as_ref().is_some_and(|fs| fs.contains(t)));
         let left_as_asked = as_asked && twin.is_some();
         let twin = twin.filter(|_| !as_asked);
-        // The window mirror blits out of the left eye, which needs
-        // TRANSFER_SRC; the engine asks for COLOR_ATTACHMENT | SAMPLED, and
-        // Monado grants exactly the usage asked. Added in the same host copy
-        // as the sRGB twin, never in the guest's struct.
+        // The window mirror blits from the left eye, which needs TRANSFER_SRC.
+        // Added to the host copy only, never the guest's struct.
         let transfer_src = crate::android::xr_mirror::XR_USAGE_TRANSFER_SRC;
         let widen = crate::android::xr_mirror::enabled() && usage & XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT != 0;
         let mut new_usage = usage;
@@ -1156,12 +1099,9 @@ fn create_messenger(host: usize) -> Handler {
     })
 }
 
-/// `xrCreateVulkanInstanceKHR`/`xrCreateVulkanDeviceKHR(instance, const
-/// Xr*CreateInfoKHR*, Vk* out, VkResult* out)`: the runtime calls
-/// `pfnGetInstanceProcAddr` and creates the Vulkan object from the nested
-/// create info, adding what it needs. The guest's getter becomes Cordial's
-/// native one and the nested chain and allocator are translated as
-/// `guest_vk` translates them.
+/// `xrCreateVulkanInstanceKHR`/`DeviceKHR`: the guest's getter becomes Cordial's
+/// native one and the nested chain and allocator are translated as `guest_vk`
+/// does.
 fn create_vulkan(cmd: &'static str, host: usize, sname: &'static str) -> Handler {
     Box::new(move |c| {
         let rt = c.runtime();
@@ -1459,10 +1399,9 @@ unsafe fn view_config_text(n: u32, arr: u64) -> String {
     (0..n as usize).map(one).collect::<Vec<_>>().join(", ")
 }
 
-/// Before `xrEndFrame`: count and time it, say the first frame's layers, and
-/// note which image is the left eye, for a pending capture and for the window
-/// mirror. The eye is read at the *next* release of that swapchain, since the
-/// engine releases its images before it ends the frame.
+/// Before `xrEndFrame`: count, time and note the left eye. The eye is read at the
+/// *next* release of that swapchain, since the engine releases images before it
+/// ends the frame.
 ///
 /// # Safety
 ///
@@ -1561,12 +1500,9 @@ unsafe fn end_frame(info: u64) {
     }
 }
 
-/// Before `xrReleaseSwapchainImage`: the image the engine is handing back is
-/// complete and in `COLOR_ATTACHMENT_OPTIMAL` on its queue, which is the XR
-/// equivalent of the moment a present is captured at. If it is the left eye
-/// a pending capture asked for, read it now; if it is the left eye at all,
-/// mirror it into the window (`xr_mirror`, whose module doc says why the
-/// session's queue is safe to submit on here).
+/// Before `xrReleaseSwapchainImage`: the image is complete and in
+/// `COLOR_ATTACHMENT_OPTIMAL`, XR's equivalent of a present. Capture or mirror the
+/// left eye here (`xr_mirror` says why its queue is safe to submit on).
 fn release(swapchain: u64) {
     let mut st = XR.lock().unwrap();
     let binding = st.binding;
@@ -1803,12 +1739,9 @@ mod tests {
         assert!(!worth_saying(&mut said, 0, true));
     }
 
-    /// The OpenXR half of design §3.2's gate: every struct and union
-    /// `openxr.h` and `openxr_platform.h` declare with the Android and Vulkan
-    /// parts on, as the Quest engine's compiler lays them out and as the
-    /// host's does, with 0 differences. The control is i686, which must show
-    /// differences, or the diff could be comparing nothing. The generated
-    /// sizes and offsets the bridge reads are checked against these headers.
+    /// Every struct in `openxr.h` and `openxr_platform.h` must lay out the same
+    /// for the Quest's compiler and the host's. The i686 control must differ, or
+    /// the diff could be comparing nothing.
     #[test]
     fn layout_gate() {
         // Skipped, not failed, without a clang that can target all three
@@ -2077,11 +2010,8 @@ mod tests {
         assert_eq!((info, messenger, android, tail), before, "the guest's chain was written");
     }
 
-    /// A pointer the guest fetched under its first instance: it calls the
-    /// second instance's function once there is one, and fails between the two,
-    /// when the first's is unmapped. `xrRequestDisplayRefreshRateFB` is the one
-    /// the engine keeps; `xrGetDisplayRefreshRateFB` stands for a command the
-    /// second instance does not have.
+    /// A pointer fetched under the first instance calls the second's once there is
+    /// one, and fails between, when the first's is unmapped.
     #[test]
     fn a_pointer_kept_from_the_first_instance_follows_the_second() {
         static LIVE: AtomicU64 = AtomicU64::new(0);
@@ -2161,10 +2091,9 @@ mod tests {
         assert_eq!(call(request, &[7], &hz), XR_ERROR_HANDLE_INVALID);
     }
 
-    /// The same, through the host's loader and the runtime it finds, so the
-    /// pointer that goes stale is a real one. The kept command is an extension's,
-    /// which the loader hands out as the runtime's own function, not one of the
-    /// loader's exports that stay mapped.
+    /// The same through the host's loader and runtime, with an extension command,
+    /// which the loader hands out as the runtime's own function and so does go
+    /// stale.
     #[test]
     #[ignore = "needs a host OpenXR loader and a runtime with a headset"]
     fn a_kept_pointer_follows_a_real_runtime() {
@@ -2217,11 +2146,8 @@ mod tests {
         assert_eq!(call(destroy, &[inst]), XR_SUCCESS);
     }
 
-    /// Issue 154, one eye's picture higher than the other's: what the runtime
-    /// answers for each eye reaches an arm64 engine, and what the engine submits
-    /// reaches the runtime, bit for bit. The eyes differ in everything a Quest's
-    /// share. The control is a guest that gives both eyes the left's field of
-    /// view, which must be seen both here and by the log's comparison.
+    /// Issue 154: each eye's answer must reach the engine, and its submission the
+    /// runtime, bit for bit. The control gives both eyes the left's field of view.
     #[test]
     fn each_eye_reaches_the_runtime_unchanged() {
         use views::{odd_eyes, View};

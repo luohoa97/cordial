@@ -1,14 +1,9 @@
-//! `POPCNT` and `PCMPGTQ` for processors that do not have them.
+//! `POPCNT` and `PCMPGTQ` for processors without them.
 //!
-//! Android's x86-64 ABI guarantees SSE4.2 and POPCNT, so the engine uses both
-//! without asking. A Core 2 has SSE4.1 and neither, and died with `SIGILL`
-//! while `libroblox.so` was still running its constructors (issue 174). Those
-//! two are the whole gap: every other newer instruction in 2.749.0.1427 sits in
-//! code written for AVX, BMI or AES, which checks `cpuid` first.
-//!
-//! The instruction is read and its effect applied to the thread's saved
-//! registers. Nothing is written into the engine's code (ADR-001), so each one
-//! costs a signal every time it runs, about 2 us on a Ryzen 5 7600.
+//! Android's x86-64 ABI guarantees SSE4.2 and POPCNT, so the engine does not ask,
+//! and a Core 2 died with `SIGILL` (#174). The instruction is emulated on the
+//! thread's saved registers; nothing is written into the engine's code (ADR-001),
+//! so each use costs a signal.
 
 use std::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -100,8 +95,7 @@ const GREGS: [c_int; 16] = [
     libc::REG_R15,
 ];
 
-/// Apply the instruction at `rip` to `regs` and step over it, or leave `regs`
-/// alone and say no.
+/// Apply the instruction at `rip` to `regs` and step over it, or say no.
 ///
 /// # Safety
 /// `rip` must point at a whole instruction, its memory operand must be

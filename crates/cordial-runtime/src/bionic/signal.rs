@@ -1,25 +1,16 @@
-//! Signal types, which bionic and glibc disagree about more violently than
-//! anything else in this shim.
+//! Signal types, where bionic and glibc disagree badly.
 //!
 //! | type              | bionic (LP64) | glibc | |
 //! |-------------------|--------------:|------:|-|
 //! | `sigset_t`        |    **8** bytes | **128** bytes | a plain `unsigned long` bitmask vs an opaque array |
 //! | `struct sigaction`|   **32** bytes | **152** bytes | and the fields are in a different *order* |
 //!
-//! Roblox imports `sigemptyset`, `sigfillset`, `sigaddset`, `sigaction`,
-//! `sigprocmask` and `pthread_sigmask`. Passed straight through, every one of
-//! them writes 120 bytes past the end of the caller's object — usually a stack
-//! local, since masks almost always are. `sigaction` is worse than an overrun:
-//! the field order differs, so glibc reads the handler out of what bionic put
-//! the flags in.
+//! Passed straight through, the engine's signal calls write 120 bytes past the
+//! caller's object, usually a stack local, and `sigaction` reads the handler out
+//! of bionic's flags.
 //!
-//! Nothing about this failure is localised. It corrupts whatever happened to be
-//! adjacent, and the damage surfaces later somewhere unrelated — which is the
-//! shape of every bug this shim has had to chase.
-//!
-//! bionic's mask is the kernel's: bit `n-1` means signal `n`. glibc's is opaque,
-//! so conversion goes through its own `sigaddset`/`sigismember` rather than
-//! assuming a layout.
+//! bionic's mask is the kernel's (bit `n-1` is signal `n`). glibc's is opaque, so
+//! convert through `sigaddset`/`sigismember`.
 
 use std::ffi::{c_int, c_void};
 use std::sync::{Mutex, PoisonError};
@@ -174,22 +165,15 @@ extern "C" fn b_pthread_sigmask(how: c_int, set: *const BionicSigset, old: *mut 
 
 // ------------------------------------------------------------------ sigaction
 
-/// glibc's `struct sigaction`, by offset rather than by name.
-///
-/// Written through raw offsets on purpose: the layout is
-/// `{ handler; sigset_t mask; int flags; restorer }`, which is *not* bionic's
-/// order, and naming the fields in Rust would only invite someone to reorder
-/// them to match the bionic struct above.
+/// glibc's `struct sigaction`, by offset: `{ handler, mask, flags, restorer }` is
+/// *not* bionic's order, and named fields would invite someone to "fix" it.
 const GLIBC_SA_HANDLER: usize = 0;
 const GLIBC_SA_MASK: usize = 8;
 const GLIBC_SA_FLAGS: usize = 136;
 const GLIBC_SA_RESTORER: usize = 144;
 
-/// bionic's `struct sigaction` as glibc's, laid out at glibc's offsets.
-///
-/// No pointer in sight: the layout is plain bytes at named offsets, so the
-/// translation is ordinary Rust that a test can drive and compare against the
-/// real `libc::sigaction`.
+/// bionic's `struct sigaction` as glibc's, as plain bytes so a test can compare
+/// it with the real `libc::sigaction`.
 fn sigaction_to_glibc(a: &BionicSigaction) -> [u8; GLIBC_SIGACTION_BYTES] {
     let mut buf = [0u8; GLIBC_SIGACTION_BYTES];
     let mut mask = [0u8; GLIBC_SIGSET_BYTES];
