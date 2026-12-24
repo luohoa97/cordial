@@ -32,12 +32,11 @@ pub(super) struct PointerLock {
     /// at the header bar. Without this the engine reacts to a click on the close
     /// button.
     on_canvas: AtomicBool,
-    /// The engine holds the lock (shift lock or first person), not a right-button drag,
-    /// so its pointer is kept at the canvas centre. Only ever set where the toplevel is
-    /// the constrained surface; see `engine_owns_lock`.
-    ///
-    /// That recentring while locked puts the cursor back at the centre on release is
-    /// shown on KWin and `INFERRED` on Hyprland.
+    /// The engine holds the lock (shift lock or first person), not a right-button
+    /// drag, so its pointer is kept at the canvas centre. Only set where the
+    /// toplevel is the constrained surface (`engine_owns_lock`). That this puts
+    /// the cursor back at centre on release is shown on KWin and `INFERRED` on
+    /// Hyprland.
     engine_owns: AtomicBool,
     /// Whether the lock has moved to the surface `constrain_toplevel` did not start
     /// with. Only Hyprland sets it; see
@@ -47,14 +46,12 @@ pub(super) struct PointerLock {
     surface_proven: AtomicBool,
     /// A copy of `WaylandWindow::pointer_buttons`, for `pointer_lock_report`.
     buttons: AtomicI32,
-    /// Whether the engine already wanted the pointer before the right button went down.
-    ///
-    /// mocktail's `src/window/window_pointer_capture_owner.cc` records that the engine
-    /// starts asking as soon as it sees the right button, so its `true` outlives the
-    /// drag and would keep the pointer captured. The state machine in `right_pressed`,
-    /// `right_released` and `ignores_engine` is adapted from it (Apache-2.0; the state
-    /// machine, not the code). The premise did not reproduce in the one session that
-    /// looked for it; ADR-080 says why it is kept.
+    /// Whether the engine already wanted the pointer before the right button went
+    /// down: it starts asking as soon as it sees the button, so its `true` would
+    /// outlive the drag. State machine (`right_pressed`, `right_released`,
+    /// `ignores_engine`) adapted from mocktail's
+    /// `src/window/window_pointer_capture_owner.cc`, Apache-2.0, not its code.
+    /// ADR-080 says why it is kept although the premise did not reproduce.
     wanted_before_drag: AtomicBool,
     /// Shift went down during a right drag. That engages shift lock, which must survive
     /// the button coming up.
