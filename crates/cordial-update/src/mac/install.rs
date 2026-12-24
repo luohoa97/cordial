@@ -78,11 +78,39 @@ pub fn installed_app(root: &Path, upload: &str) -> Option<PathBuf> {
     (dir.join(MARKER).is_file() && dir.join(APP_NAME).join(EXECUTABLE).is_file()).then(|| dir.join(APP_NAME))
 }
 
+/// Marks the kept build `app` belongs to as in use, until every copy of the
+/// returned file is closed. Hand one to the client: with nothing to stage it
+/// runs out of this directory, and [`remove`] would delete it underneath.
+///
+/// The directory itself is locked, because a lock file made in it would change
+/// the time [`kept`] sorts by and make a build newest by playing it. A bare
+/// file and not [`crate::store::Held`], which unlocks when it is dropped, and
+/// that releases the client's copy as well.
+pub fn hold_in_use(app: &Path) -> std::io::Result<std::fs::File> {
+    let dir = std::fs::File::open(app.parent().unwrap_or(app))?;
+    rustix::fs::flock(&dir, rustix::fs::FlockOperation::NonBlockingLockShared)?;
+    Ok(dir)
+}
+
+/// The other side of [`hold_in_use`]: succeeds only when no client holds the
+/// build in `dir`, and keeps one from starting while the answer is held.
+fn claim_unused(dir: &Path) -> std::io::Result<std::fs::File> {
+    let lock = std::fs::File::open(dir)?;
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).map_err(|e| match e {
+        rustix::io::Errno::WOULDBLOCK => {
+            std::io::Error::new(std::io::ErrorKind::WouldBlock, "It is running in a client. Close it first.")
+        }
+        e => e.into(),
+    })?;
+    Ok(lock)
+}
+
 /// Deletes one kept build. Refuses a name that is not a valid upload key, so a
-/// crafted id cannot point this outside `root`.
+/// crafted id cannot point this outside `root`, and a build a client is running.
 pub fn remove(root: &Path, upload: &str) -> std::io::Result<()> {
     let dir = build_dir(root, upload)
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a kept macOS build"))?;
+    let _unused = claim_unused(&dir)?;
     std::fs::remove_dir_all(dir)
 }
 
@@ -129,12 +157,17 @@ pub(crate) fn install_archive(
     trust: &Trust<'_>,
 ) -> Result<Installed, InstallError> {
     let dest = build_dir(root, upload)?;
+    // First, because the way out below takes the marker away, and a build that a
+    // client started on during the download has to stay listed.
+    let _unused = if dest.exists() { Some(claim_unused(&dest)?) } else { None };
     let staging = root.join(format!(".staging-{upload}"));
     let _ = std::fs::remove_dir_all(&staging);
     let result = (|| {
         let unpacked = extract::extract_app(zip, &staging).map_err(InstallError::Unpack)?;
         let report = verify_app(&unpacked, trust)?;
-        let _ = std::fs::remove_dir_all(&dest);
+        if dest.exists() {
+            std::fs::remove_dir_all(&dest)?;
+        }
         std::fs::create_dir_all(&dest)?;
         let app = dest.join(APP_NAME);
         std::fs::rename(&unpacked, &app)?;
@@ -153,7 +186,9 @@ pub(crate) fn install_archive(
 }
 
 /// Download `version`, verify it as Roblox's, and keep it under `root`. A build
-/// that is already kept is returned without a download.
+/// that is already kept is returned without a download, unless its executable no
+/// longer passes: returning that refusal left Download with nothing to offer but
+/// the same refusal again.
 pub fn install_player(
     root: &Path,
     version: &ClientVersion,
@@ -170,8 +205,14 @@ pub fn install_player(
     )
     .map_err(InstallError::Fetch)?;
     if let Some(app) = installed_app(root, &version.upload) {
-        let report = verify_app(&app, &Trust::ROBLOX)?;
-        return Ok(Installed { upload: version.upload.clone(), app, report });
+        match verify_app(&app, &Trust::ROBLOX) {
+            Ok(report) => return Ok(Installed { upload: version.upload.clone(), app, report }),
+            Err(why) => {
+                // Asked before 166 MB that could not replace it.
+                drop(claim_unused(&root.join(&version.upload))?);
+                tracing::warn!(target: "update", "the kept macOS build {} is damaged, downloading it again: {why}", version.upload);
+            }
+        }
     }
     let downloads = root.join(".downloads");
     let zip = fetch::fetch_archive(version, &downloads, cancel, progress).map_err(InstallError::Fetch)?;

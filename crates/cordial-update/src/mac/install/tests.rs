@@ -144,3 +144,58 @@ fn playable_follows_the_pin_and_falls_back_to_the_newest_kept() {
     );
     assert_eq!(playable(&tmp("empty"), Some(old)), None);
 }
+
+#[test]
+fn a_build_in_use_is_not_removed_and_playing_one_does_not_make_it_the_newest() {
+    let root = tmp("in-use");
+    let (old, new) = ("version-aaaaaaaaaaaaaaaa", "version-bbbbbbbbbbbbbbbb");
+    fake_kept(&root, old);
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    fake_kept(&root, new);
+
+    let app = installed_app(&root, old).unwrap();
+    let first = hold_in_use(&app).unwrap();
+    let second = hold_in_use(&app).expect("two clients may run one build");
+    assert_eq!(kept(&root), [old, new], "holding a build does not refile it");
+    drop(first);
+    let refused = remove(&root, old).unwrap_err();
+    assert_eq!(refused.kind(), std::io::ErrorKind::WouldBlock, "{refused}");
+    assert!(app.join(EXECUTABLE).is_file(), "nothing was deleted");
+    remove(&root, new).expect("another build is not in use");
+    drop(second);
+    remove(&root, old).expect("nobody runs it now");
+    assert!(kept(&root).is_empty());
+}
+
+#[test]
+fn a_damaged_build_is_downloaded_again_unless_a_client_runs_it() {
+    let root = tmp("damaged");
+    fake_kept(&root, UPLOAD);
+    let version = ClientVersion { version: "0.1".into(), upload: UPLOAD.into() };
+    // Stopped already, so that reaching the download is all this can do.
+    let cancel = Cancel::new();
+    cancel.stop();
+    let app = installed_app(&root, UPLOAD).unwrap();
+    let held = hold_in_use(&app).unwrap();
+    let refused = install_player(&root, &version, &cancel, &mut |_, _| {}).unwrap_err();
+    assert!(refused.to_string().contains("running in a client"), "{refused}");
+    drop(held);
+    let asked = install_player(&root, &version, &cancel, &mut |_, _| {}).unwrap_err();
+    assert!(matches!(asked, InstallError::Fetch(Unreachable::Cancelled)), "{asked}");
+    assert!(installed_app(&root, UPLOAD).is_some(), "a download that did not happen takes nothing away");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_build_started_during_its_repair_download_stays_listed() {
+    let root = tmp("repair-started");
+    fake_kept(&root, UPLOAD);
+    let zip = root.join("p.zip");
+    zip_with(&zip, &[("RobloxPlayer.app/Contents/MacOS/RobloxPlayer", b"bad")]);
+    let held = hold_in_use(&installed_app(&root, UPLOAD).unwrap()).unwrap();
+    let refused = install_archive(&root, UPLOAD, &zip, &Trust::ROBLOX).unwrap_err();
+    assert!(refused.to_string().contains("running in a client"), "{refused}");
+    assert_eq!(kept(&root), [UPLOAD]);
+    drop(held);
+    let _ = std::fs::remove_dir_all(root);
+}

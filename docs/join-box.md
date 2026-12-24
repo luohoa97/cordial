@@ -21,17 +21,19 @@ Why: [ADR-082](adr/ADR-082-the-launcher-searches-games.md).
 
 The last eight games you played on the selected profile are in a row along the bottom of the launcher, under **Jump back in**. Click one to join it again. If they do not all fit, scroll with the mouse wheel or swipe. With the keyboard, Tab to a game, then use the Left and Right arrows and Enter.
 
-A window narrower than 700 pixels shows only the last game, under **Join**. It shows none if it is also lower than about 660 pixels, and neither does any window lower than 600. The games are also hidden while the bar is open.
+That is the default layout. In the [others](#layouts) the games are in a list or in a row of small pictures. A window narrower than 700 pixels shows only the last game, under **Join**. It shows none if it is also lower than about 660 pixels, and neither does any window lower than 600. The games are also hidden while the bar is open, except Sidebar's list.
 
-Under each game is how long you have played it and when you last did. Hold the pointer over it for the rest, such as where the server was (left out when Cordial cannot place it):
+Each game says how long you have played it and when you last did. Sidebar's list only says when, and Backdrop's small pictures have no words. Hold the pointer over a game for the rest, such as where the server was (left out when Cordial cannot place it):
 
 | Shown | What it is |
 |---|---|
 | Played | Your time in every session together, and when you last played. |
 | ms | The time to a Roblox machine near the server. That is not exactly the ping the game shows. |
-| Playing, on the picture | How many people are in the game now. |
-| Updated, on the picture | Roblox lists an update to the game since you last played. It can be a small one. |
+| Playing | How many people are in the game now. |
+| Updated | Roblox lists an update to the game since you last played. It can be a small one. |
 | FPS | The average over the whole session, without the loading, the time you touched nothing and the time the window was hidden. "1% lows" means 99 of 100 frames were at least that fast. |
+
+Shelf marks Playing and Updated on the picture. Sidebar and Backdrop write how many are playing beside the chosen game.
 
 Search results also show how long you have played a game.
 
@@ -40,6 +42,26 @@ Search results also show how long you have played a game.
 - Cordial (rosemary) does not record games yet, and there is no FPS with OpenGL ES.
 
 Why: [ADR-083](adr/ADR-083-the-server-is-placed-from-a-shipped-table.md).
+
+## Layouts
+
+To arrange the launcher differently, go to Settings → General → Theme → **Launcher layout**. It changes when you close Settings.
+
+| Layout | What it looks like | Play |
+|---|---|---|
+| Shelf (default) | The large logo, with the games you played along the bottom. | Opens Roblox |
+| Sidebar | Your games in a list, and the one you choose large beside it. | Joins the chosen game |
+| Backdrop | The last game you played fills the window, with the others along the bottom. | Joins that game again |
+| Player card | Your character, name and time played, beside your games. | Opens Roblox |
+
+- In Sidebar, click a game to choose it and double-click it to join. In the others one click joins.
+- In Sidebar and Backdrop, **Home** opens Roblox without joining a game. Both look like Shelf until you have played a game on the profile.
+- While a link from your browser is waiting, **Play** opens that link in every layout, and **Home** leaves it waiting. Clicking a game joins the game instead. A game that could not start waits the same way, so **Play** tries it again even after you choose another.
+- A window narrower than 700 or lower than 600 pixels has one column in every layout.
+- In the three others your character stands and waves instead of sitting on the logo. With **3D logo** off it is Roblox's flat picture of you.
+- Player card asks Roblox for your public name, without your account. A profile that requires a VPN asks only while its check passes.
+
+Why: [ADR-081](adr/ADR-081-the-launcher-is-play-and-join.md).
 
 ## Your character on the logo
 

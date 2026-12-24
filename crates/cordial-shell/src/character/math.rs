@@ -22,6 +22,10 @@ pub fn shift([x, y, z]: Vec3) -> Mat {
     [[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, y], [0.0, 0.0, 1.0, z], [0.0, 0.0, 0.0, 1.0]]
 }
 
+pub fn scaled(k: f64) -> Mat {
+    [[k, 0.0, 0.0, 0.0], [0.0, k, 0.0, 0.0], [0.0, 0.0, k, 0.0], [0.0, 0.0, 0.0, 1.0]]
+}
+
 /// Degrees. Positive tips the top towards the viewer.
 pub fn rx(a: f64) -> Mat {
     let (s, c) = a.to_radians().sin_cos();
