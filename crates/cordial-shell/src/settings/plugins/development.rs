@@ -17,19 +17,10 @@ use crate::shell_config::{self, ShellConfig};
 
 use super::{build_plugin_row, discover_tiers, display_name, govern, row_tag, Tier};
 
-/// "Developing a plugin" — load one from where it is being written.
-///
-/// **There is no separate "developer mode" switch, and that is deliberate.** A
-/// switch that was on with no folders loaded would be a setting that does
-/// nothing, which is the shape AGENTS.md rules out; adding a folder *is*
-/// turning it on, and removing the last one turns it off. The group says so
-/// rather than leaving somebody hunting for the toggle.
-///
-/// Each entry is one plugin's own folder -- the one with `plugin.json` in it --
-/// not a folder that plugins are kept in. That is the distinction "load
-/// unpacked" turns on elsewhere too, and getting it backwards would mean
-/// making a containing directory to hold your one plugin, which is the
-/// packaging step this removes.
+/// "Developing a plugin": load one from where it is being written. No
+/// developer-mode switch: adding a folder turns it on and removing the last
+/// turns it off. Each entry is the plugin's own folder, the one with
+/// `plugin.json`, not a folder of plugins.
 pub(in crate::settings) fn add_developer_group(
     parent: &impl IsA<gtk::Window>,
     dialog: &adw::PreferencesDialog,
@@ -70,10 +61,8 @@ pub(in crate::settings) fn add_developer_group(
             picker.select_folder(Some(&parent), gtk::gio::Cancellable::NONE, move |result| {
                 let Ok(file) = result else { return };
                 let Some(path) = file.path() else { return };
-                // Refused here rather than at launch, because a folder with no
-                // manifest is a mistake somebody can fix while the picker is
-                // still in mind -- and `discover_unpacked` would otherwise
-                // report it to a log nobody is reading.
+                // Refused now, while the picker is in mind, rather than logged
+                // at launch.
                 if !path.join("plugin.json").is_file() {
                     add_row.set_subtitle(&format!(
                         "{} has no plugin.json in it. Choose the plugin's own folder.",
@@ -92,11 +81,8 @@ pub(in crate::settings) fn add_developer_group(
                 }
                 persist(&config, &config_path);
 
-                // The same row the page builds for it at startup, so a folder
-                // added now can be switched, granted and removed without
-                // closing the window. The first version of this added a bare
-                // row with no way to remove it until the next time Settings
-                // was opened.
+                // The same row startup builds, so it can be switched, granted
+                // and removed at once.
                 let profile_dir = cordial_shell::profile::dir(&config.borrow().profile).ok();
                 let entries =
                     cordial_shell::plugin_listing::dev_entries(&config.borrow().unpacked_plugins, &installed_ids());
@@ -128,15 +114,9 @@ fn installed_ids() -> BTreeSet<String> {
     system.iter().chain(user.iter()).map(|p| p.manifest.id.clone()).collect()
 }
 
-/// One development folder's row on the Installed list.
-///
-/// A folder that loads gets the full plugin row, marked Development. One that
-/// does not -- deleted since it was added, a manifest that no longer parses,
-/// an id somebody else already holds -- still gets a row, with the reason,
-/// because the alternative is a list entry that vanishes from the page while
-/// staying in `shell.json`, which is a thing nobody can remove. Either way it
-/// carries the remove control, and no update or uninstall, because neither
-/// exists for a folder.
+/// One development folder's row. A folder that no longer loads still gets one,
+/// with the reason and Remove, or it would stay in `shell.json` with nothing to
+/// remove it by.
 pub(super) fn build_development_row(
     dialog: &adw::PreferencesDialog,
     config: &Rc<RefCell<ShellConfig>>,
@@ -202,14 +182,9 @@ pub(super) fn build_development_row(
     row
 }
 
-/// Ask, then take the folder out of Cordial's list. Never touches the folder.
-///
-/// **Applies at the next launch, and the dialog says so.** `unpacked_plugins`
-/// is classified next-launch in `live.rs` (ADR-044): the folder list is an
-/// environment variable of the client, and the hot-swap reconciler is built
-/// never to see unpacked plugins (ADR-038). A client already running keeps the
-/// plugin until it exits; saying "removed" without that would be the stub that
-/// reports success.
+/// Ask, then take the folder out of Cordial's list without touching it. Applies
+/// at next launch and the dialog says so: the list is an environment variable
+/// of the client (ADR-044), and hot swap never sees unpacked plugins (ADR-038).
 fn confirm_remove_dev_folder(
     window: &adw::PreferencesDialog,
     config: &Rc<RefCell<ShellConfig>>,
