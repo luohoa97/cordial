@@ -178,8 +178,8 @@ pub fn stop_clients() -> usize {
     for (pid, own_group) in pids {
         let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { continue };
         if live_child_of(&stat, me) {
-            // SAFETY: `kill` takes two integers and touches no memory of ours.
             let target = if own_group { -(pid as libc::pid_t) } else { pid as libc::pid_t };
+            // SAFETY: `kill` takes two integers and touches no memory of ours.
             if unsafe { libc::kill(target, libc::SIGTERM) } == 0 {
                 signalled += 1;
             }
