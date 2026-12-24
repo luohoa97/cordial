@@ -1,13 +1,21 @@
 //! What Cordial tells the engine about the battery, read from
-//! `/sys/class/power_supply` and passed to
-//! `NativeGLInterface.reportBatteryStateChanged(II)` and
-//! `reportBatteryStatus(BatteryStatus)`, the job Android's application does.
+//! `/sys/class/power_supply`, the job Android's application does:
+//!
+//! ```text
+//! NativeGLInterface.reportBatteryStateChanged(II)V
+//! NativeGLInterface.reportBatteryStatus(Lcom/roblox/engine/jni/model/BatteryStatus;)V
+//! ```
 //!
 //! **The meaning and numbering of the two ints is `INFERRED`**, from Android's
 //! `BatteryManager` `BATTERY_STATUS_*` and `BATTERY_PLUGGED_*`: the dex's
 //! `BatteryStatus` enums have exactly their member sets, and a real-device trace
 //! (`docs/traces/waydroid-roblox-startup.log.gz`) logs the pair about every
-//! fifteen seconds.
+//! fifteen seconds:
+//!
+//! ```text
+//! I BatteryStatusObserver: startObserving
+//! I rbx.perfdata: perfdata battery AC CHARGING 0uAmps 0mW
+//! ```
 //!
 //! A field the kernel does not expose is `None`, never a made-up number, and a
 //! desktop has no battery rather than a full one. With two batteries `scan` takes

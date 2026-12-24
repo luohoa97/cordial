@@ -25,9 +25,19 @@ const LINKING: &str = "com/roblox/universalapp/linking/JNILinkingProtocol";
 /// `com.roblox.universalapp.messagebus.MessageBus`.
 const BUS: &str = "com/roblox/universalapp/messagebus/MessageBus";
 
-/// The engine's own name for this message, read from a running engine by
-/// [`probe`] (deep-links.md §4). A game link published here produces a
-/// `Game.launch`.
+/// The engine's own names for the messages a URL travels on, read from a running
+/// engine by [`probe`] (deep-links.md §4):
+///
+/// ```text
+/// getProtocolName      -> "Linking"
+/// getDetectURLId       -> "Linking.detectURL"
+/// getPendingURLId      -> "Linking.pendingURL"
+/// getHandleLuaURLId    -> "Linking.handleLuaURL"
+/// getHandlePlatformURLId -> "Linking.handlePlatformURL"
+/// getUrlKey            -> "url"
+/// ```
+///
+/// A game link published on `Linking.detectURL` produces a `Game.launch`.
 const DETECT_URL: &str = "Linking.detectURL";
 
 /// `JNIExperienceProtocol.getLaunchId()` answers with this, read from a running
@@ -226,7 +236,11 @@ fn ticket_shaped(ticket: &str) -> bool {
 }
 
 /// Rewrite roblox.com's desktop launch link into the mobile one the engine
-/// matches, or say why not.
+/// matches, or say why not. The play button emits:
+///
+/// ```text
+/// roblox-player:1+launchmode:play+gameinfo:<ticket>+placelauncherurl:<encoded>+launchtime:…
+/// ```
 ///
 /// The `placelauncherurl` decodes to a `PlaceLauncher.ashx` query; its `placeId`
 /// and any server it picks ([`SERVER_SELECTING`]) go into

@@ -1,6 +1,11 @@
 //! What Cordial tells the engine about the display's refresh:
-//! `nativePassSupportedRefreshRates` and `nativePassCurrentDisplayRefreshRate`,
-//! called by `bin/load/`'s `wire_refresh_rate` at startup and on monitor changes.
+//!
+//! ```text
+//! nativePassSupportedRefreshRates([F)V     every rate it may be asked to run at
+//! nativePassCurrentDisplayRefreshRate(F)V  the one in force now
+//! ```
+//!
+//! `bin/load/`'s `wire_refresh_rate` calls both at startup and on monitor changes.
 //! Telling the engine does not change its frame rate, which follows its scheduler
 //! target (ADR-044). The two-monitor path is `UNVERIFIED`.
 //!

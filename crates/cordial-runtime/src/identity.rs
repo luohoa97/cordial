@@ -5,9 +5,16 @@
 //! without touching the network, whatever cookie [`crate::cookies`] restored
 //! (`docs/design/sign-in.md` §9).
 //!
-//! The identity comes from the engine's `DID_LOG_IN` notification. That fires on
-//! a login, not on a restore, so the launch that signs in is the one that
-//! captures it.
+//! The identity comes from the engine's `DID_LOG_IN` notification:
+//!
+//! ```text
+//! onDataModelNotification: Received type(DID_LOG_IN, 28), data({"username":…,
+//!   "membershipType":0,"isUnder13":false,"hasRobloxSubscription":false,
+//!   "countryCode":…,"userId":…,"displayName":…})
+//! ```
+//!
+//! It fires on a login, not on a restore, so the launch that signs in is the one
+//! that captures it.
 //!
 //! **Never print a username or user id** at any verbosity: [`Identity`]'s `Debug`
 //! reports lengths. The store is [`crate::secrets`] (ADR-012).

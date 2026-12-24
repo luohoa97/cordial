@@ -7,11 +7,15 @@
 //! cure is to call `nativeInitClientSettings` again with the overrides merged in,
 //! which the engine accepts (ADR-001: nothing new reaches into the process).
 //!
-//! It is triggered by the reloader's `finished flag fetch` log line, at once,
-//! since any delay costs frame hitches. A worker thread does the work: building
-//! the document (about 1.3 MB of JSON) does not belong on the pump. **The early
-//! apply is confirmed once**, [`MIN_GAP`] later, in case the engine's own
-//! bookkeeping overwrites it.
+//! It is triggered, at once since any delay costs frame hitches, by this line:
+//!
+//! ```text
+//! 120.525764 [FLog::DynamicFastVariableReloader] DynamicFastVariableReloader finished flag fetch. Tombstone status: invalid
+//! ```
+//!
+//! A worker thread does the work: building the document (about 1.3 MB of JSON)
+//! does not belong on the pump. **The early apply is confirmed once**, [`MIN_GAP`]
+//! later, in case the engine's own bookkeeping overwrites it.
 //!
 //! If the line is never seen, a timer re-applies every [`FALLBACK_AFTER`]; one
 //! refresh line switches it off for good. A change to `flags.json` is a trigger
