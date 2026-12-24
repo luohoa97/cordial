@@ -20,20 +20,14 @@ fn scratch_plugin_dir(tag: &str) -> PathBuf {
     dir
 }
 
-// XDG_RUNTIME_DIR is process-wide, and cargo runs this file's tests on
-// multiple threads by default; presence.rs's own tests take the same
-// lock for the same reason. Held for as long as the env var points at a
-// scratch directory, so the two tests below cannot race each other's
-// socket search.
+// XDG_RUNTIME_DIR is process-wide and tests run in parallel, so tests that point
+// it at a scratch directory take this.
 static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[test]
 fn presence_set_fails_honestly_when_discord_is_not_running() {
-    // AGENTS.md: a stub must never claim success it did not have. With
-    // no Discord IPC socket present, dispatch must answer Error, not Ok
-    // — the exact failure this dispatch arm exists to reach past the
-    // "not implemented yet" catch-all in dispatch's `other` arm, and the
-    // failure it must still report honestly now that it does.
+    // With no Discord IPC socket, dispatch must answer Error, never claim a
+    // success it did not have.
     let _guard = ENV_LOCK.lock().unwrap();
     let dir = std::env::temp_dir().join(format!("cordial-plugin-host-no-discord-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -106,13 +100,8 @@ fn an_unimplemented_method_still_says_so_rather_than_pretending() {
     let mut presence = DiscordPresence::new();
     let shared = Shared::new();
     let plugin_dir = scratch_plugin_dir("unimplemented");
-    // `flags.setDynamic` is the one capability with nowhere to route to:
-    // it would need a live write into the running engine's own `DFFlag`
-    // table, which nothing in this project reaches into (ADR-001,
-    // ADR-003). Every other method this test used to check here —
-    // notify.send, url.open, events.*, assets.override, flags.set — is
-    // wired for real below and is no longer a stand-in for "not written
-    // yet".
+    // `flags.setDynamic` has nowhere to route (ADR-001, ADR-003), so it answers
+    // "not implemented".
     let req = call("flags.setDynamic", serde_json::json!({"key": "DFFlagX", "value": "true"}));
     let res = dispatch("some-plugin", &req, &store, &mut presence, &shared, &plugin_dir, &[]);
     match res {
@@ -123,10 +112,8 @@ fn an_unimplemented_method_still_says_so_rather_than_pretending() {
 
 #[test]
 fn notify_send_without_a_summary_is_refused_before_touching_the_bus() {
-    // The one part of `notify.send` this file can check without a real
-    // session bus — the shape check happens before `notify::send` ever
-    // opens a connection, matching `notify.rs`'s own coverage of the
-    // same rule.
+    // The shape check comes before `notify::send` opens a connection, so this
+    // needs no session bus.
     let store = scratch_store("notify-no-summary");
     let mut presence = DiscordPresence::new();
     let shared = Shared::new();
@@ -141,10 +128,8 @@ fn notify_send_without_a_summary_is_refused_before_touching_the_bus() {
 
 #[test]
 fn url_open_refuses_a_non_http_scheme_through_the_real_dispatch() {
-    // The exact case ADR-007's doc comment on `UrlOpen` calls out, proven
-    // past the capability gate this time — a granted-but-malicious call
-    // reaching the real host's dispatch, not only `urlopen.rs`'s own
-    // unit tests.
+    // ADR-007's `UrlOpen` case: granted but malicious, refused by the real
+    // dispatch.
     let store = scratch_store("url-open-bad-scheme");
     let mut presence = DiscordPresence::new();
     let shared = Shared::new();
@@ -279,10 +264,7 @@ fn assets_override_refuses_a_directory_that_would_escape_the_plugin() {
 #[test]
 fn a_plugin_removed_from_the_writer_map_stops_receiving_its_overlay() {
     fake();
-    // `serve` unregisters unconditionally when a plugin's process ends;
-    // this exercises the same call `serve` makes, proving the overlay
-    // genuinely stops resolving rather than lingering because nothing
-    // ever tore it down.
+    // The same call `serve` makes when a plugin's process ends.
     let store = scratch_store("assets-teardown");
     let mut presence = DiscordPresence::new();
     let shared = Shared::new();
@@ -372,15 +354,9 @@ fn a_plugin_may_declare_then_publish_on_its_own_type_through_the_real_dispatch()
     assert!(matches!(published, Response::Ok { .. }), "{published:?}");
 }
 
-/// The property the `Shared`/`Writer` refactor exists for, proven against
-/// a real Deno process and the exact `dispatch` a running Cordial calls —
-/// not `cordial_plugins::host::Session::handle`, which is still
-/// constructed nowhere outside that crate's own tests and still never
-/// serves a request inside the real client. (Its `Pump` now does: the
-/// core bus below reuses it rather than growing a second one. `Session`
-/// itself remains test-only.) If this regressed, `events.publish` would
-/// answer `Ok` while silently reaching nobody: exactly the "recorded but
-/// not enforced" shape this file's wiring exists to close.
+/// A published event reaches a real Deno subscriber through the `dispatch` a
+/// running Cordial calls and the shared writer map. Without it `events.publish`
+/// could answer `Ok` and reach nobody.
 #[test]
 fn a_published_event_reaches_a_real_subscriber_through_the_shared_writer_map() {
     if std::process::Command::new("deno").arg("--version").output().is_err() {
@@ -392,13 +368,8 @@ fn a_published_event_reaches_a_real_subscriber_through_the_shared_writer_map() {
     let store = scratch_store("events-cross-process");
     let plugin_dir = scratch_plugin_dir("events-cross-process");
 
-    // The publisher is simulated from the Rust side — declaring and
-    // publishing are pure `dispatch` calls with no process behind
-    // them — the same choice `cordial-plugins`' own
-    // `events_integration.rs` makes, and for the same reason: a second
-    // Deno process that only ever declares and publishes would test
-    // nothing this file does not already exercise by calling `dispatch`
-    // directly.
+    // The publisher is simulated by calling `dispatch`: declaring and publishing
+    // need no process.
     let mut publisher_presence = DiscordPresence::new();
     let declared = dispatch(
         "flag-manager",
@@ -414,12 +385,8 @@ fn a_published_event_reaches_a_real_subscriber_through_the_shared_writer_map() {
         other => panic!("flag-manager should have been able to declare its own type, got {other:?}"),
     };
 
-    // The subscriber has to be a real process: receiving a push over
-    // stdio, from a thread that made no request for it, is the part that
-    // cannot be faked without a genuine second pipe on the other end.
-    // Reuses `cordial-plugins`' own fixture rather than a copy of it —
-    // it declares nothing this crate does, only what a subscriber-only
-    // plugin does.
+    // The subscriber must be a real process, to receive a push over stdio from a
+    // thread that made no request. `cordial-plugins`' fixture is reused.
     let entry =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../cordial-plugins/tests/fixtures/events_subscriber.ts");
     let mut launcher = PluginProc::spawn("launcher", &entry).expect("deno should start");
@@ -445,10 +412,7 @@ fn a_published_event_reaches_a_real_subscriber_through_the_shared_writer_map() {
 
         if subscribed_ok && !published {
             published = true;
-            // Now that the subscriber is actually registered, publish —
-            // this is the call that should write a `Push` into
-            // `launcher`'s stdin from a completely different thread's
-            // point of view than the one reading it here.
+            // The subscriber is registered now, so publish.
             let pub_res = dispatch(
                 "flag-manager",
                 &call("events.publish", serde_json::json!({"type": event_type, "payload": {"slot": 3}})),
@@ -507,12 +471,8 @@ fn a_subscriber_that_stops_reading_does_not_hold_the_writers_lock() {
     assert!(free, "the writers lock was held across the write");
 }
 
-/// The process-global `SHARED` is one map for the whole test binary, and
-/// `cargo test` runs these on parallel threads. A second test registering
-/// a listener holding `lifecycle.read` while the first counts recipients
-/// would make `sent` two -- a failure that has nothing to do with what
-/// either test is about and would appear only sometimes. Every test that
-/// touches the global map takes this first.
+/// `SHARED` is one map for the whole test binary, so a second test's listener
+/// would skew another's recipient count. Tests that touch it take this first.
 static GLOBAL_MAP: Mutex<()> = Mutex::new(());
 
 /// A core event published through `publish_core` reaches a real Deno subscriber, using
@@ -536,10 +496,8 @@ fn a_core_event_reaches_the_plugin_holding_its_capability_and_no_other() {
     let mut listener = PluginProc::spawn("core-listener", &entry).expect("deno should start");
     let mut deaf = PluginProc::spawn("core-deaf", &entry).expect("deno should start");
 
-    // Everything except lifecycle.read for the control, so the only
-    // difference between the two plugins is the one capability under
-    // test. Granting it nothing at all would leave "it was ignored
-    // because it holds nothing" as an alternative explanation.
+    // The control lacks only `lifecycle.read`, so holding nothing is not an
+    // alternative explanation.
     let hearing: BTreeSet<Capability> = [Capability::LifecycleRead, Capability::Log].into_iter().collect();
     let deafened: BTreeSet<Capability> =
         Capability::all().iter().copied().filter(|c| *c != Capability::LifecycleRead).collect();
@@ -560,11 +518,8 @@ fn a_core_event_reaches_the_plugin_holding_its_capability_and_no_other() {
         "the queue should have drained well inside five seconds"
     );
 
-    // Written after the flush, so it cannot overtake the core event on
-    // the way down either pipe — which is what lets the control below
-    // assert an absence rather than merely a timeout. It also guarantees
-    // both processes say *something*, so a regression fails this test
-    // rather than hanging it on a `next_request` that never returns.
+    // Sent after the flush, so it cannot overtake the core event, which lets the
+    // control assert an absence without hanging.
     let sentinel = Push { event: "test/sentinel".into(), payload: serde_json::Value::Null };
     for id in ["core-listener", "core-deaf"] {
         let writers = shared().writers.lock().unwrap_or_else(|e| e.into_inner());
@@ -597,11 +552,8 @@ fn a_core_event_reaches_the_plugin_holding_its_capability_and_no_other() {
     assert!(ignored.contains("push: test/sentinel"), "the control should still be alive, got:\n{ignored}");
 }
 
-/// The direction `core_events.rs` asserts, held to at this end too: an
-/// event with no entry in the closed table requires a capability nobody
-/// holds, so it reaches nobody — rather than falling through to a prefix
-/// check that happens to pass. Needs no plugin at all, which is the
-/// point: the refusal happens before anything is looked up.
+/// An event with no entry in the closed capability table reaches nobody, rather
+/// than falling through to a prefix check.
 #[test]
 fn a_core_event_missing_from_the_capability_table_reaches_nobody() {
     fake();
@@ -658,19 +610,9 @@ fn publishing_a_core_event_is_bounded_time_however_far_behind_the_plugin_is() {
     eprintln!("published 4000 in {took:?}, {dropped} dropped");
 }
 
-/// **The shutdown budget is the whole budget, not each plugin's share.**
-///
-/// `Pump::flush` takes a fresh deadline per call, so the obvious loop over
-/// it costs `limit` times however many plugins are running -- a number the
-/// user chooses by installing plugins -- while `bin/load/` prints a line
-/// promising 500 ms. That is a bound the code could not keep, and this is
-/// the test that would notice it coming back: two plugins that cannot take
-/// what they were sent, one budget, and an elapsed time closer to one
-/// budget than to two.
-///
-/// The margin is wide on purpose. What it has to separate is 400 ms from
-/// 800 ms, so a slow machine has to be twice as slow before this becomes
-/// a false failure, and the sleep inside `Pump::flush` is 2 ms.
+/// The shutdown budget covers all plugins together: `Pump::flush` takes a fresh
+/// deadline per call, so a naive loop costs `limit` per plugin. The margin
+/// separates 400 ms from 800 ms.
 #[test]
 fn the_shutdown_flush_is_bounded_once_rather_than_once_per_plugin() {
     if std::process::Command::new("deno").arg("--version").output().is_err() {
@@ -688,11 +630,8 @@ fn the_shutdown_flush_is_bounded_once_rather_than_once_per_plugin() {
         procs.push(proc);
     }
 
-    // Enough to fill both pipes and both queues, so each has something
-    // outstanding when the flush runs. Against `events_subscriber.ts` this
-    // drained in 35 ms and the test proved nothing: it reads as fast as the
-    // pump writes. `deaf_plugin.ts` never reads at all, which is what puts
-    // and keeps a queue in the state being measured.
+    // Enough to fill both pipes and queues. `deaf_plugin.ts` never reads, so each
+    // stays outstanding; a reading fixture drains in 35 ms and proves nothing.
     let big = serde_json::json!({ "pad": "x".repeat(4096) });
     for _ in 0..1000 {
         publish_core(cordial_plugins::core_events::CLIENT_LAUNCH, big.clone());
@@ -770,14 +709,8 @@ fn resolve_within_refuses_a_path_that_would_escape_the_base() {
     assert_eq!(resolve_within(&base, "a/b").unwrap(), base.join("a/b"));
 }
 
-// The bug this file exists to fix: `start_all` discovered every plugin
-// with a nonempty grant and never once asked `enablement::is_enabled`,
-// so Settings' switch wrote `plugin-enabled.json` and nothing read it
-// back. These exercise the same decision `start_all` now makes —
-// `enabled_in_profile`, called before a plugin's grants are even looked
-// at — on a scratch profile directory, rather than against real
-// discovered plugins and spawned processes, which is what `start_all`
-// itself talks to and is not something a unit test should stand up.
+// `start_all` must honour Settings' plugin switch. These test
+// `enabled_in_profile` on a scratch profile, without spawning anything.
 
 fn scratch_profile(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("cordial-plugin-host-enablement-{tag}"));
@@ -806,13 +739,7 @@ fn a_plugin_explicitly_enabled_does_start() {
 
 #[test]
 fn a_plugin_absent_from_the_file_defaults_to_enabled() {
-    // The design question this change had to answer: an installed
-    // plugin the user has never touched must not be silently disabled
-    // by wiring `start_all` up to enablement. `enablement.rs`'s own
-    // contract is "absence means enabled" (see its module docs and
-    // `is_enabled`); this asserts that `start_all`'s call site actually
-    // gets that answer, rather than assuming the wrapper forwards it
-    // correctly.
+    // A plugin nobody has touched is enabled: absence means enabled.
     let dir = scratch_profile("absent");
     assert!(!std::path::Path::new(&enablement::path_in(&dir)).exists());
     assert!(enabled_in_profile(&dir, "a-plugin-nobody-has-an-opinion-about"));
@@ -820,12 +747,8 @@ fn a_plugin_absent_from_the_file_defaults_to_enabled() {
 
 #[test]
 fn a_grant_written_after_the_broker_was_built_still_reaches_it() {
-    // The bug: `start_all` used to read the grants file exactly once and
-    // never again, so a capability switched on in Settings while a
-    // plugin was already running had no effect until the next launch.
-    // This pins `refresh_grant`, the fix, against exactly that sequence:
-    // build a broker with nothing granted, write a grant afterwards, and
-    // check the broker sees it without being told to.
+    // A capability granted after the broker was built must be seen by
+    // `refresh_grant`, or a switch flipped in Settings waits for the next launch.
     let dir = scratch_profile("live-grant");
     let path = grants::path_in(&dir);
     let mut broker = Broker::new();
@@ -834,10 +757,7 @@ fn a_grant_written_after_the_broker_was_built_still_reaches_it() {
     refresh_grant(&path, "discord-presence", &mut broker, &shared, &mut last_seen);
     assert!(!broker.allows("discord-presence", Capability::PresenceSet));
 
-    // Sleep past filesystem mtime resolution before writing, or a grant
-    // fast enough to land in the same tick as the first read could keep
-    // the same `mtime` and be missed by the very check this test exists
-    // to prove works.
+    // Past `mtime` resolution, or the write could keep the same one.
     std::thread::sleep(std::time::Duration::from_millis(1050));
     grants::set(&path, "discord-presence", Capability::PresenceSet, true).unwrap();
 
@@ -848,26 +768,12 @@ fn a_grant_written_after_the_broker_was_built_still_reaches_it() {
     );
 }
 
-// `refresh_grant` also updates `shared`'s `Listener` for this plugin, so
-// that a live grant reaches `flush_core_events`'s gate and not only
-// `broker`'s -- see the function's own doc comment for why the second
-// snapshot matters as much as the first. That half is exercised by
-// review rather than by a test here: constructing a `Listener` needs a
-// real `Writer`, which this crate can only obtain from a spawned Deno
-// process (`PluginProc::spawn`), and every test in this file that pays
-// that cost already does so to test something Deno-shaped -- adding one
-// solely to observe a `BTreeSet` field copy would be the heaviest
-// possible test for the smallest possible claim. The two tests below
-// cover the `broker` half, which shares the same `modified != last_seen`
-// gate and the same `grants::load` call as the `Listener` half.
+// `refresh_grant` also updates the plugin's `Listener`. That half is not tested,
+// because a `Listener` needs a `Writer`, which only a spawned Deno process gives.
+// The tests below cover the `broker` half, behind the same `mtime` check.
 #[test]
 fn refresh_grant_does_nothing_when_the_file_has_not_changed() {
-    // The other half of the same fix: this runs on every request a
-    // plugin makes, so it must not re-read and re-grant when nothing
-    // changed — that would be a stat and a parse on every call for no
-    // reason, and `Broker::grant` replaces rather than accumulates, so a
-    // spurious regrant would at least be harmless but is still work this
-    // function exists to avoid doing needlessly.
+    // This runs on every request, so an unchanged file must not be re-read.
     let dir = scratch_profile("live-grant-unchanged");
     let path = grants::path_in(&dir);
     grants::set(&path, "p", Capability::Log, true).unwrap();
@@ -884,11 +790,7 @@ fn refresh_grant_does_nothing_when_the_file_has_not_changed() {
 
 #[test]
 fn a_denial_is_recorded_once_even_if_the_call_is_retried() {
-    // `denials::record` is idempotent on disk, but this pins the other
-    // half: the serving loop's own `denied_already` set must stop it
-    // from opening and rewriting the file for a plugin that keeps
-    // asking for something it does not have, which is exactly what a
-    // plugin retrying a refused call would do.
+    // A plugin retrying a refused call must not rewrite the denials file.
     let dir = scratch_profile("denial-once");
     let path = denials::path_in(&dir);
     let mut denied_already: BTreeSet<Capability> = BTreeSet::new();
@@ -952,11 +854,8 @@ fn a_full_plugin_log_is_moved_aside_and_only_one_is_kept() {
 
 // ---- the reconciler must not retry a start that cannot succeed --------
 //
-// Measured live: three plugins and no Deno gave a "now wanted, starting"
-// attempt and a failure line for every plugin every second, for the
-// whole session. These drive `reconcile_tick_with` with a stand-in for
-// the spawn, the interpreter lookup and the log, so what is being counted
-// is the reconciler's decision and not a process.
+// These drive `reconcile_tick_with` with stand-ins for the spawn, interpreter
+// lookup and log, so what is counted is the reconciler's decision.
 
 use std::cell::{Cell, RefCell};
 
@@ -1228,10 +1127,8 @@ fn grant(profile: &Path, id: &str, caps: &[&str]) {
     std::fs::write(grants::path_in(profile), serde_json::json!({ id: caps }).to_string()).unwrap();
 }
 
-/// One plugin, `alpha`, running with `running` granted and holding
-/// `granted` in the profile, then rewritten to request `requested` at
-/// 2.0.0. The stand-in spawn records what it was given and reports
-/// success.
+/// One plugin, `alpha`, running with `running` granted and holding `granted` in
+/// the profile, then rewritten to request `requested` at 2.0.0.
 struct Update {
     root: PathBuf,
     system: PathBuf,

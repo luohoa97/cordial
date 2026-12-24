@@ -12,15 +12,10 @@ pub struct FlagEntry {
     pub source: String,
 }
 
-/// Everything this crate used to reach for by naming the Android runtime's
-/// modules, behind one seam. It exists so the plugin host can run in a process
-/// that has no engine, no AOSP linker and no GTK: `cordial-session` for
-/// Rosemary, and `cordial-runtime` for Android, which supplies its own.
-///
-/// ADR-070. The host's globals (`SHARED`, the core queues) are per process, so
-/// the environment is too: [`install`] once, before anything else here is
-/// called. Every method is something the host already did before the seam
-/// existed, with the same arguments; none of them is new behaviour.
+/// The seam to the Android runtime, so the plugin host can run in a process with
+/// no engine, linker or GTK: `cordial-session` for Rosemary, `cordial-runtime`
+/// for Android (ADR-070). The host's globals are per process, so [`install`]
+/// once, before anything else here is called.
 pub trait HostEnv: Send + Sync + 'static {
     /// The profile directory grants, settings and the health file live in.
     fn profile(&self) -> PathBuf;
