@@ -12,10 +12,10 @@ use std::collections::BTreeSet;
 
 use cordial_plugins::manifest;
 
-use crate::settings::persist;
+use crate::settings::{notice, persist};
 use crate::shell_config::{self, ShellConfig};
 
-use super::{build_plugin_row, discover_tiers, display_name, govern, Tier};
+use super::{build_plugin_row, discover_tiers, display_name, govern, row_tag, Tier};
 
 /// "Developing a plugin" — load one from where it is being written.
 ///
@@ -173,11 +173,7 @@ pub(super) fn build_development_row(
                 .title(&name)
                 .subtitle(cordial_shell::plugin_listing::dev_subtitle(&entry.dir, &reason))
                 .build();
-            let tag = gtk::Label::new(Some("Development"));
-            tag.add_css_class("accent");
-            tag.add_css_class("caption");
-            tag.set_valign(gtk::Align::Center);
-            action.add_suffix(&tag);
+            action.add_suffix(&row_tag("Development", "accent"));
             (action.clone().upcast(), name)
         }
     };
@@ -259,12 +255,11 @@ fn confirm_remove_dev_folder(
                         // would come back next launch with no explanation.
                         config.borrow_mut().unpacked_plugins = previous;
                         tracing::warn!(target: "settings", "could not save {}: {e}", config_path.display());
-                        let failed = adw::AlertDialog::builder()
-                            .heading("Could not remove it")
-                            .body(format!("Cordial could not save its settings: {e}"))
-                            .build();
-                        failed.add_response("ok", "OK");
-                        failed.present(Some(&window_for_error));
+                        notice(
+                            &window_for_error,
+                            "Could not remove it",
+                            &format!("Cordial could not save its settings: {e}"),
+                        );
                     }
                 }
             }
