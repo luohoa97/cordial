@@ -635,88 +635,473 @@ fn present_with(
         return;
     }
     let automatic = config.borrow().automatic_updates;
-    // The header-bar button, kept under a name of its own because `button` is
-    // shadowed further down by this window's own action button and the two
-    // being confused is how the badge would get cleared on the wrong widget.
-    let button_for_badge = button.clone();
-    let last_for_badge = last.clone();
+    let changelog = Changelog::new();
+    let (footer, status_line, meter, action) = update_footer();
+    let window = update_window(parent);
+    let banner = updates_banner();
+    let ui = Rc::new(UpdateWindow {
+        window: window.downgrade(),
+        banner: banner.clone(),
+        changelog,
+        status_line,
+        meter,
+        action: action.clone(),
+        badge: button,
+        last,
+        installing,
+        running: Rc::default(),
+        automatic,
+        job,
+    });
+    // Setup and the Version page install without this window, so what the last
+    // check saw on this disk may be out of date.
+    if let Some(checked) = ui.last.borrow_mut().as_mut() {
+        checked.reread_installed();
+    }
+    ui.paint(&ui.last.borrow());
+    ui.connect(&window);
+    // Opening this window is a check in every mode, which is what makes the
+    // refresh button in Manual do what its icon says. It costs a second request
+    // if the launch check is still in flight, and that is one small GET against
+    // a forum rather than a reason to build a way for two dialogs to share one
+    // in-flight answer.
+    if ui.last.borrow().is_none() {
+        ui.check();
+    }
 
-    // Two things in this window: the changelog, and the one control that acts
-    // on it. It used to open with three `PreferencesGroup`s — a status row, the
-    // installed build, then the notes last and below the fold. The changelog is
-    // the only reason anyone opens this, and it was the thing you had to scroll
-    // past two paragraphs of caveat to reach.
-    //
-    // The caveats did not become untrue, so they are not gone: the one that
-    // matters is a dim line above the button, and the rest is its tooltip. What
-    // went is the framing that gave a permanently-unavailable version number
-    // the same weight as the text people came to read.
-    // `title-2` rather than `title-1`: at this window's width a full release
-    // heading on one line is most of the card, and the larger size wrapped it
-    // across two before the notes had said anything.
-    let notes_title = gtk::Label::builder().xalign(0.0).wrap(true).css_classes(["title-2"]).label("Fetching…").build();
+    let header = adw::HeaderBar::new();
+    header.pack_end(&ui.changelog.open);
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(&header);
+    toolbar.add_top_bar(&banner);
+    toolbar.set_content(Some(&ui.changelog.scroller));
+    // A bottom bar rather than the last child of the scrolled pane: the button
+    // has to stay put while a long changelog moves under it, or the control
+    // this window exists to offer scrolls off the bottom of it.
+    toolbar.add_bottom_bar(&footer);
+    window.set_content(Some(&toolbar));
+    // The button, not the changelog — see `notes_body.set_can_focus(false)`.
+    GtkWindowExt::set_focus(&window, Some(&action));
+    crate::window::close_on_escape(&window);
+    OPEN.with(|open| *open.borrow_mut() = Some(window.downgrade()));
+    window.present();
+}
 
-    // Selectable so a line can be quoted into an issue without a screenshot,
-    // and the full text rather than the eight lines a row used to allow.
-    // `use_markup` because `changelog::render_entries` returns Pango markup —
-    // bold headings, `<tt>` for the API names Roblox writes in code spans. It
-    // escapes everything it interpolates; see that function.
-    let notes_body = gtk::Label::builder()
-        .xalign(0.0)
-        .yalign(0.0)
-        .wrap(true)
-        .selectable(true)
-        .use_markup(true)
-        .label("Roblox's release notes, from the DevForum.")
-        .build();
+/// The update window's widgets and state, which its check and its download
+/// both act on.
+struct UpdateWindow {
+    window: glib::WeakRef<adw::Window>,
+    banner: adw::Banner,
+    changelog: Changelog,
+    status_line: gtk::Label,
+    meter: Rc<crate::download_progress::Meter>,
+    action: gtk::Button,
+    /// The header-bar button and the knowledge behind it, so a finished
+    /// download can put both right.
+    badge: gtk::Button,
+    last: Rc<RefCell<Option<Checked>>>,
+    installing: Rc<std::cell::Cell<bool>>,
+    /// What a press stops while this window's download runs. The one handler
+    /// reads it: a second handler for Cancel ran after this one, so each
+    /// cancel also reported a background install that did not exist.
+    running: Rc<RefCell<Option<std::sync::Arc<cordial_update::provider::Cancel>>>>,
+    automatic: Automatic,
+    job: fn() -> DownloadJob,
+}
 
-    // A selectable `GtkLabel` takes focus when the window opens and selects its
-    // whole contents, so the changelog arrived highlighted end to end and had to
-    // be clicked off before it could be read. Selection is worth keeping — a
-    // line goes into an issue without a screenshot — so what moves is the focus:
-    // the button gets it, and the selection is cleared each time the text is
-    // replaced, since setting a label's text re-selects it all over again.
-    notes_body.set_can_focus(false);
+impl UpdateWindow {
+    /// Everything the answer touches, in one place, so a check started from
+    /// this dialog and one started at launch put the window into the same state.
+    fn paint(&self, checked: &Option<Checked>) {
+        // **Which build is here, not a verdict on it.** This line used to
+        // carry the outcome — "Up to date", or the longer "Whether this
+        // build is current cannot be established" — and a verdict is the one
+        // thing it is not entitled to give: Roblox serves no version for the
+        // Android build, so there is nothing to compare against. Saying so
+        // in four words above a changelog reads as a complaint, and saying
+        // "Up to date" instead would be a guess.
+        //
+        // So the line answers the question it can: which build you have. The
+        // reasoning behind the missing verdict is still one hover away on
+        // the button, where somebody who wants it will look for it.
+        dress_banner(&self.banner, checked, self.automatic);
+        let (_, subtitle) = status_lines(checked, self.automatic);
+        let installed = match checked {
+            Some(checked) => version_line(checked.installed.clone(), checked.missing),
+            // Before the first check has landed: the same gate `check`'s
+            // worker applies, so this provisional line and the one that
+            // replaces it once the check answers cannot disagree.
+            None => version_line(installed_version(), nothing_installed()),
+        };
+        self.status_line.set_label(&installed);
+        self.action.set_tooltip_text(Some(&format!("{subtitle}\n\n{INSTALLED_DESCRIPTION}")));
+        let available = checked.as_ref().is_some_and(Checked::offers_download);
+        self.action.set_label(action_label(checked));
+        self.action.set_sensitive(true);
+        // The attention the header-bar button wears, on the control that
+        // acts on it. Removed again in the other direction because a check
+        // can turn this window back into the nothing-newer state while it
+        // is open, and a suggested-action Check reads as an update waiting.
+        if available {
+            self.action.add_css_class("suggested-action");
+        } else {
+            self.action.remove_css_class("suggested-action");
+        }
 
-    // The notes sit in a `card`, which is libadwaita's own container for "this
-    // is one document" — the same shape a system updater puts its changelog in.
-    // Loose text on the window background left the release notes and the status
-    // caption looking like two halves of one column, when one is what Roblox
-    // published and the other is what Cordial can tell you about it.
-    //
-    // `card` draws the background and the rounded corner and no padding, so the
-    // inset is this inner box's margins.
-    let notes_inner = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    notes_inner.set_margin_top(16);
-    notes_inner.set_margin_bottom(16);
-    notes_inner.set_margin_start(16);
-    notes_inner.set_margin_end(16);
-    notes_inner.append(&notes_title);
-    notes_inner.append(&notes_body);
+        self.changelog.show(checked);
+        dress(&self.badge, checked, self.automatic);
+    }
 
-    let notes_card = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    notes_card.add_css_class("card");
-    notes_card.append(&notes_inner);
+    /// Manual's whole promise: this checks once, now, and if it finds something
+    /// the button and this window both become the update one. The same method
+    /// serves the Check Now button and the window opening with nothing known
+    /// yet, so a manual check and a first look cannot behave differently.
+    fn check(self: &Rc<Self>) {
+        // The progress goes on the control that started it, rather than on
+        // a line above it that then has to be put back. One thing changes,
+        // and it is the thing you just pressed.
+        self.action.set_sensitive(false);
+        self.action.set_label(CHECKING);
+        // A finished download leaves the bar full and reading "Installed
+        // Roblox <version>", which is the right receipt for that download
+        // and the wrong thing to leave sitting under the next check.
+        self.meter.widget().set_visible(false);
+        let ui = self.clone();
+        check(move |checked| {
+            *ui.last.borrow_mut() = Some(checked);
+            ui.paint(&ui.last.borrow());
+            // **After `paint`, because `paint` owns this label** and sets
+            // it to the installed-build line. The outcome of the press goes
+            // under it rather than replacing it: which build you have and
+            // what the check found are both wanted, and neither answers the
+            // other.
+            ui.show_check_outcome();
+        });
+    }
 
-    let notes_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    notes_box.set_margin_top(18);
-    notes_box.set_margin_bottom(6);
-    notes_box.set_margin_start(18);
-    notes_box.set_margin_end(18);
-    notes_box.append(&notes_card);
+    fn show_check_outcome(&self) {
+        let Some(checked) = self.last.borrow().as_ref().cloned() else { return };
+        let (outcome, is_error) = check_outcome(&checked);
+        let mut text = version_line(checked.installed.clone(), checked.missing);
+        if !outcome.is_empty() {
+            text.push('\n');
+            text.push_str(&outcome);
+        }
+        // A degraded check is not a failed one and must not be styled
+        // as either silence or a failure. The version number arrived;
+        // it is the Creator Hub's changelog that came back with a
+        // caveat or not at all, and `entries_why` already carries
+        // whichever sentence that was -- "unavailable" for the second,
+        // and a plainer note for the first, since a fallback that
+        // found something is not the same claim as one that found
+        // nothing. When neither applies -- the ordinary case, showing
+        // whatever Roblox calls the current release -- `entries_why`
+        // is `None` and this prints nothing, because a line explaining
+        // a non-problem is noise.
+        if let Some(why) = &checked.entries_why {
+            text.push('\n');
+            text.push_str(why);
+        }
+        self.status_line.set_label(&text);
+        self.status_line.set_visible(true);
+        if is_error {
+            self.status_line.add_css_class("error");
+        } else {
+            self.status_line.remove_css_class("error");
+        }
+    }
 
-    let scroller = gtk::ScrolledWindow::builder()
-        .hscrollbar_policy(gtk::PolicyType::Never)
-        .vexpand(true)
-        .child(&notes_box)
-        .build();
+    fn connect(self: &Rc<Self>, window: &adw::Window) {
+        // **Closing this window does not stop a download**: somebody may close it
+        // on purpose and expect the build to arrive. It is hidden instead, so
+        // that opening it again has the bar and Cancel still on it. It goes with
+        // the launcher, so that a hidden one cannot keep the application alive.
+        window.set_destroy_with_parent(true);
+        window.connect_close_request({
+            let running = self.running.clone();
+            move |window| {
+                if running.borrow().is_none() {
+                    return glib::Propagation::Proceed;
+                }
+                window.set_visible(false);
+                glib::Propagation::Stop
+            }
+        });
+        let ui = self.clone();
+        self.action.connect_clicked(move |_| ui.press());
+    }
 
-    // The DevForum link, out of the notes row and into the header bar. It is a
-    // second way to read what is already on screen, which does not deserve to
-    // sit beside the button that does something.
-    let open = gtk::LinkButton::with_label("https://devforum.roblox.com/c/updates/release-notes", "Read");
-    open.set_visible(false);
+    fn press(self: &Rc<Self>) {
+        // The whole of what the one button does, and which branch it takes is
+        // the state rather than a mode the user has to have selected. Check
+        // re-asks the DevForum; Download fetches the build.
+        //
+        // **The download happens here rather than in a dialog this opens.**
+        // There was a second dialog, and before that a third, both of them
+        // explaining that Cordial could not fetch a build. Once it could, a
+        // dialog whose only content is an apology for a missing feature had
+        // nothing left to say, and stacking a working button behind a window
+        // that has to be opened first is two clicks for one action. This is
+        // the window somebody opened to see what changed; the button under
+        // the changelog is where they will press to get it.
+        if let Some(cancel) = self.running.borrow().as_ref() {
+            cancel.stop();
+            self.action.set_sensitive(false);
+            self.action.set_label("Stopping...");
+            return;
+        }
+        if !self.last.borrow().as_ref().is_some_and(Checked::offers_download) {
+            self.check();
+            return;
+        }
 
+        // **Refused before a byte moves, not after.** `CORDIAL_APK` names
+        // the build for this run, so fetching here would spend a few
+        // hundred megabytes on a build the launch would then decline to
+        // use -- a success that changes nothing, which is worse than a
+        // failure that says so.
+        if let Some(why) = install::updates_blocked() {
+            self.status_line.set_visible(true);
+            self.status_line.set_label(why);
+            self.status_line.add_css_class("error");
+            return;
+        }
+
+        // **Refused here too, before this races the background install.**
+        // Background mode can already be running `update_store` on
+        // its own worker thread when this window is opened -- the flock
+        // in `update_store` only stops a *second process*, so a
+        // second call from inside this one process reached it and lost,
+        // and the refusal it got back named "another Cordial", which was
+        // this same one. Checked and cleared around every call in this
+        // file, so the collision is caught here, honestly, instead of by
+        // a lock that has no way to tell the two callers apart.
+        if self.installing.get() {
+            self.status_line.set_visible(true);
+            self.status_line.set_label(
+                "Cordial is already installing a build in the background. Wait for it to \
+                     finish, then try again.",
+            );
+            self.status_line.add_css_class("error");
+            return;
+        }
+        self.installing.set(true);
+        self.download();
+    }
+
+    fn download(self: &Rc<Self>) {
+        // Disabled for the duration. A 229 MB fetch pressed twice is two
+        // downloads into one staging directory, and the second one refuses
+        // -- correctly, and confusingly, since the first is still working.
+        // The button goes and the bar takes its place, which is the same
+        // treatment the first-run screen gives it -- see
+        // `crate::download_progress`. A disabled button reading
+        // "Downloading…" with a sentence under it was two widgets saying
+        // one thing and neither of them a bar.
+        // **The control stays, and becomes the one that stops it.** That
+        // is the interface guideline and it is also the only way out of a
+        // 229 MB fetch on a slow line that does not involve killing the
+        // client. The first version of this hid the button entirely, which
+        // is the half of the pattern that looks tidy and leaves the user
+        // stuck.
+        let cancel = std::sync::Arc::new(cordial_update::provider::Cancel::new());
+        self.status_line.set_visible(false);
+        self.meter.start();
+        // And the header button, which outlives this window: close it
+        // mid-download and the bar in the header bar is what is left.
+        crate::download_progress::show_on_button(&self.badge, None);
+        self.action.set_label("Cancel");
+        self.action.remove_css_class("suggested-action");
+        *self.running.borrow_mut() = Some(cancel.clone());
+        let job = (self.job)();
+        let ui = self.clone();
+        on_worker_reporting(
+            move |report: &dyn Fn(cordial_update::provider::Progress)| job(report, &cancel),
+            {
+                let header = self.badge.clone();
+                let meter = self.meter.clone();
+                move |step| {
+                    crate::download_progress::show_on_button(&header, Some(&step));
+                    meter.step(&step);
+                }
+            },
+            move |outcome| ui.download_finished(outcome),
+        );
+    }
+
+    fn download_finished(&self, outcome: Result<String, String>) {
+        // Whatever happened, this attempt is over and the next
+        // press -- from this window or a future background check
+        // -- must not find the flag still set.
+        self.installing.set(false);
+        // **Whatever happened, the button stops being Cancel.**
+        // Left set, a press would stop a download that has ended;
+        // left insensitive after a cancel, the only control on the
+        // window is dead.
+        self.running.borrow_mut().take();
+        self.action.set_sensitive(true);
+        match outcome {
+            Ok(version) => {
+                self.meter.finish(&version);
+                // **The badge is cleared here and nowhere else.**
+                // Nothing else re-runs the comparison: `last` holds the
+                // answer from a check that ran before this download
+                // existed, so without this the header button keeps its
+                // arrow and its accent for the rest of the session --
+                // still pointing at an update the user has just
+                // installed. Local and free: no request, just the
+                // version now on disk.
+                if let Some(checked) = self.last.borrow_mut().as_mut() {
+                    checked.reread_installed();
+                }
+                dress(&self.badge, &self.last.borrow(), self.automatic);
+                // **And this window, not only the header button.**
+                // `paint` is the one place that turns a `Checked` into
+                // what is on screen, so a refresh that skips it leaves
+                // the installed-build line reading the version that was
+                // there before the download -- the update visibly
+                // succeeds and the window goes on insisting nothing has
+                // changed. Reported exactly that way: Cordial does not
+                // get the memo the APK was updated.
+                self.paint(&self.last.borrow());
+                // Closed while it ran, and there is nothing left
+                // to say. A failure stays, to be read on reopening.
+                if let Some(window) = self.window.upgrade().filter(|w| !w.is_visible()) {
+                    window.destroy();
+                }
+            }
+            Err(why) if why == cordial_update::Unreachable::Cancelled.to_string() => {
+                // **A cancel is not a failure and must not look like
+                // one.** It used to take the error path: red text, and
+                // STORES underneath explaining where Roblox publishes
+                // its builds -- advice for somebody who could not
+                // download, shown to somebody who chose not to.
+                self.meter.stopped();
+                dress(&self.badge, &self.last.borrow(), self.automatic);
+                self.action.set_label(DOWNLOAD);
+                self.action.add_css_class("suggested-action");
+                self.status_line.set_visible(true);
+            }
+            Err(why) => {
+                // Verbatim, then what to do about it. A mirror being
+                // down and a machine having no network look identical
+                // from in here and only one is the user's to fix.
+                self.meter.failed(&format!("{why}\n\n{STORES}"));
+                dress(&self.badge, &self.last.borrow(), self.automatic);
+                self.action.set_label(DOWNLOAD);
+                self.action.add_css_class("suggested-action");
+                self.status_line.set_visible(true);
+            }
+        }
+    }
+}
+
+/// What Roblox published: the release notes, and the link to read them at the
+/// source.
+struct Changelog {
+    scroller: gtk::ScrolledWindow,
+    title: gtk::Label,
+    body: gtk::Label,
+    open: gtk::LinkButton,
+}
+
+impl Changelog {
+    fn new() -> Self {
+        // `title-2` rather than `title-1`: at this window's width a full release
+        // heading on one line is most of the card, and the larger size wrapped it
+        // across two before the notes had said anything.
+        let notes_title =
+            gtk::Label::builder().xalign(0.0).wrap(true).css_classes(["title-2"]).label("Fetching…").build();
+
+        // Selectable so a line can be quoted into an issue without a screenshot,
+        // and the full text rather than the eight lines a row used to allow.
+        // `use_markup` because `changelog::render_entries` returns Pango markup —
+        // bold headings, `<tt>` for the API names Roblox writes in code spans. It
+        // escapes everything it interpolates; see that function.
+        let notes_body = gtk::Label::builder()
+            .xalign(0.0)
+            .yalign(0.0)
+            .wrap(true)
+            .selectable(true)
+            .use_markup(true)
+            .label("Roblox's release notes, from the DevForum.")
+            .build();
+
+        // A selectable `GtkLabel` takes focus when the window opens and selects its
+        // whole contents, so the changelog arrived highlighted end to end and had to
+        // be clicked off before it could be read. Selection is worth keeping — a
+        // line goes into an issue without a screenshot — so what moves is the focus:
+        // the button gets it, and the selection is cleared each time the text is
+        // replaced, since setting a label's text re-selects it all over again.
+        notes_body.set_can_focus(false);
+
+        // The notes sit in a `card`, which is libadwaita's own container for "this
+        // is one document" — the same shape a system updater puts its changelog in.
+        // Loose text on the window background left the release notes and the status
+        // caption looking like two halves of one column, when one is what Roblox
+        // published and the other is what Cordial can tell you about it.
+        //
+        // `card` draws the background and the rounded corner and no padding, so the
+        // inset is this inner box's margins.
+        let notes_inner = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        notes_inner.set_margin_top(16);
+        notes_inner.set_margin_bottom(16);
+        notes_inner.set_margin_start(16);
+        notes_inner.set_margin_end(16);
+        notes_inner.append(&notes_title);
+        notes_inner.append(&notes_body);
+
+        let notes_card = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        notes_card.add_css_class("card");
+        notes_card.append(&notes_inner);
+
+        let notes_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        notes_box.set_margin_top(18);
+        notes_box.set_margin_bottom(6);
+        notes_box.set_margin_start(18);
+        notes_box.set_margin_end(18);
+        notes_box.append(&notes_card);
+
+        let scroller = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .vexpand(true)
+            .child(&notes_box)
+            .build();
+
+        // The DevForum link, out of the notes row and into the header bar. It is a
+        // second way to read what is already on screen, which does not deserve to
+        // sit beside the button that does something.
+        let open = gtk::LinkButton::with_label("https://devforum.roblox.com/c/updates/release-notes", "Read");
+        open.set_visible(false);
+        Changelog { scroller, title: notes_title, body: notes_body, open }
+    }
+
+    fn show(&self, checked: &Option<Checked>) {
+        match checked {
+            Some(checked) => {
+                let (title, body) = release_lines_full(&checked.release, checked.entries.as_deref());
+                self.title.set_label(&title);
+                self.body.set_markup(&body);
+                // Setting the text of a selectable label selects all of it.
+                self.body.select_region(0, 0);
+                if let Ok((release, _)) = &checked.release {
+                    self.open.set_uri(&release.web_url());
+                    self.open.set_visible(true);
+                }
+            }
+            None => {
+                self.title.set_label("Fetching…");
+                self.body.set_text("Roblox's release notes, from the DevForum.");
+                self.body.select_region(0, 0);
+                self.open.set_visible(false);
+            }
+        }
+    }
+}
+
+/// The bar under the changelog: a status line, the download meter and the one
+/// button.
+fn update_footer() -> (gtk::Box, gtk::Label, Rc<crate::download_progress::Meter>, gtk::Button) {
     // One button, relabelled by state rather than two swapped by visibility. A
     // manual check has to be able to turn this window from one state into the
     // other while it is open — the design's "the refresh button becomes the
@@ -749,7 +1134,10 @@ fn present_with(
     footer.append(&status_line);
     footer.append(meter.widget());
     footer.append(&action);
+    (footer, status_line, meter, action)
+}
 
+fn update_window(parent: &gtk::Window) -> adw::Window {
     let window = adw::Window::builder()
         .transient_for(parent)
         .modal(true)
@@ -765,7 +1153,10 @@ fn present_with(
         .default_height(660)
         .build();
     cordial_shell::host_window::disable_gtk_inspector(&window);
+    window
+}
 
+fn updates_banner() -> adw::Banner {
     // A banner rather than an accent-filled header button: the GNOME guidelines
     // keep `.suggested-action` for a dialog's confirm, not for showing state.
     // It says whichever matters more, a waiting update or that automatic
@@ -784,374 +1175,7 @@ fn present_with(
             let _ = banner_for_click.activate_action("win.settings", Some(&"updates".to_variant()));
         });
     }
-    // Everything the answer touches, in one closure, so a check started from
-    // this dialog and one started at launch put the window into the same state.
-    let paint = {
-        let status_line = status_line.clone();
-        let notes_title = notes_title.clone();
-        let notes_body = notes_body.clone();
-        let open = open.clone();
-        let action = action.clone();
-        let button = button.clone();
-        let banner_for_paint = banner.clone();
-        Rc::new(move |checked: &Option<Checked>| {
-            // **Which build is here, not a verdict on it.** This line used to
-            // carry the outcome — "Up to date", or the longer "Whether this
-            // build is current cannot be established" — and a verdict is the one
-            // thing it is not entitled to give: Roblox serves no version for the
-            // Android build, so there is nothing to compare against. Saying so
-            // in four words above a changelog reads as a complaint, and saying
-            // "Up to date" instead would be a guess.
-            //
-            // So the line answers the question it can: which build you have. The
-            // reasoning behind the missing verdict is still one hover away on
-            // the button, where somebody who wants it will look for it.
-            dress_banner(&banner_for_paint, checked, automatic);
-            let (_, subtitle) = status_lines(checked, automatic);
-            let installed = match checked {
-                Some(checked) => version_line(checked.installed.clone(), checked.missing),
-                // Before the first check has landed: the same gate `check`'s
-                // worker applies, so this provisional line and the one that
-                // replaces it once the check answers cannot disagree.
-                None => version_line(installed_version(), nothing_installed()),
-            };
-            status_line.set_label(&installed);
-            action.set_tooltip_text(Some(&format!("{subtitle}\n\n{INSTALLED_DESCRIPTION}")));
-            let available = checked.as_ref().is_some_and(Checked::offers_download);
-            action.set_label(action_label(checked));
-            action.set_sensitive(true);
-            // The attention the header-bar button wears, on the control that
-            // acts on it. Removed again in the other direction because a check
-            // can turn this window back into the nothing-newer state while it
-            // is open, and a suggested-action Check reads as an update waiting.
-            if available {
-                action.add_css_class("suggested-action");
-            } else {
-                action.remove_css_class("suggested-action");
-            }
-
-            match checked {
-                Some(checked) => {
-                    let (title, body) = release_lines_full(&checked.release, checked.entries.as_deref());
-                    notes_title.set_label(&title);
-                    notes_body.set_markup(&body);
-                    // Setting the text of a selectable label selects all of it.
-                    notes_body.select_region(0, 0);
-                    if let Ok((release, _)) = &checked.release {
-                        open.set_uri(&release.web_url());
-                        open.set_visible(true);
-                    }
-                }
-                None => {
-                    notes_title.set_label("Fetching…");
-                    notes_body.set_text("Roblox's release notes, from the DevForum.");
-                    notes_body.select_region(0, 0);
-                    open.set_visible(false);
-                }
-            }
-            dress(&button, checked, automatic);
-        })
-    };
-    // Setup and the Version page install without this window, so what the last
-    // check saw on this disk may be out of date.
-    if let Some(checked) = last.borrow_mut().as_mut() {
-        checked.reread_installed();
-    }
-    paint(&last.borrow());
-
-    // Manual's whole promise: this checks once, now, and if it finds something
-    // the button and this window both become the update one. The same closure
-    // serves the Check Now button and the window opening with nothing known
-    // yet, so a manual check and a first look cannot behave differently.
-    let run_check: Rc<dyn Fn()> = {
-        let last = last.clone();
-        let paint = paint.clone();
-        let action = action.clone();
-        let status_line = status_line.clone();
-        let meter = meter.clone();
-        Rc::new(move || {
-            // The progress goes on the control that started it, rather than on
-            // a line above it that then has to be put back. One thing changes,
-            // and it is the thing you just pressed.
-            action.set_sensitive(false);
-            action.set_label(CHECKING);
-            // A finished download leaves the bar full and reading "Installed
-            // Roblox <version>", which is the right receipt for that download
-            // and the wrong thing to leave sitting under the next check.
-            meter.widget().set_visible(false);
-            let last = last.clone();
-            let paint = paint.clone();
-            let status_line = status_line.clone();
-            check(move |checked| {
-                *last.borrow_mut() = Some(checked);
-                paint(&last.borrow());
-                // **After `paint`, because `paint` owns this label** and sets
-                // it to the installed-build line. The outcome of the press goes
-                // under it rather than replacing it: which build you have and
-                // what the check found are both wanted, and neither answers the
-                // other.
-                let Some(checked) = last.borrow().as_ref().cloned() else { return };
-                let (outcome, is_error) = check_outcome(&checked);
-                let mut text = version_line(checked.installed.clone(), checked.missing);
-                if !outcome.is_empty() {
-                    text.push('\n');
-                    text.push_str(&outcome);
-                }
-                // A degraded check is not a failed one and must not be styled
-                // as either silence or a failure. The version number arrived;
-                // it is the Creator Hub's changelog that came back with a
-                // caveat or not at all, and `entries_why` already carries
-                // whichever sentence that was -- "unavailable" for the second,
-                // and a plainer note for the first, since a fallback that
-                // found something is not the same claim as one that found
-                // nothing. When neither applies -- the ordinary case, showing
-                // whatever Roblox calls the current release -- `entries_why`
-                // is `None` and this prints nothing, because a line explaining
-                // a non-problem is noise.
-                if let Some(why) = &checked.entries_why {
-                    text.push('\n');
-                    text.push_str(why);
-                }
-                status_line.set_label(&text);
-                status_line.set_visible(true);
-                if is_error {
-                    status_line.add_css_class("error");
-                } else {
-                    status_line.remove_css_class("error");
-                }
-            });
-        })
-    };
-    {
-        // The whole of what the one button does, and which branch it takes is
-        // the state rather than a mode the user has to have selected. Check
-        // re-asks the DevForum; Download fetches the build.
-        //
-        // **The download happens here rather than in a dialog this opens.**
-        // There was a second dialog, and before that a third, both of them
-        // explaining that Cordial could not fetch a build. Once it could, a
-        // dialog whose only content is an apology for a missing feature had
-        // nothing left to say, and stacking a working button behind a window
-        // that has to be opened first is two clicks for one action. This is
-        // the window somebody opened to see what changed; the button under
-        // the changelog is where they will press to get it.
-        let run_check = run_check.clone();
-        let last_for_click = last.clone();
-        let status_line = status_line.clone();
-        let action_for_click = action.clone();
-        let meter = meter.clone();
-        let installing_for_click = installing.clone();
-        // What a press stops while this window's download runs. The one handler
-        // reads it: a second handler for Cancel ran after this one, so each
-        // cancel also reported a background install that did not exist.
-        let running = Rc::new(RefCell::new(None::<std::sync::Arc<cordial_update::provider::Cancel>>));
-        // **Closing this window does not stop a download**: somebody may close it
-        // on purpose and expect the build to arrive. It is hidden instead, so
-        // that opening it again has the bar and Cancel still on it. It goes with
-        // the launcher, so that a hidden one cannot keep the application alive.
-        window.set_destroy_with_parent(true);
-        window.connect_close_request({
-            let running = running.clone();
-            move |window| {
-                if running.borrow().is_none() {
-                    return glib::Propagation::Proceed;
-                }
-                window.set_visible(false);
-                glib::Propagation::Stop
-            }
-        });
-        let this_window = window.downgrade();
-        action.connect_clicked(move |b| {
-            if let Some(cancel) = running.borrow().as_ref() {
-                cancel.stop();
-                b.set_sensitive(false);
-                b.set_label("Stopping...");
-                return;
-            }
-            if !last_for_click.borrow().as_ref().is_some_and(Checked::offers_download) {
-                run_check();
-                return;
-            }
-
-            // **Refused before a byte moves, not after.** `CORDIAL_APK` names
-            // the build for this run, so fetching here would spend a few
-            // hundred megabytes on a build the launch would then decline to
-            // use -- a success that changes nothing, which is worse than a
-            // failure that says so.
-            if let Some(why) = install::updates_blocked() {
-                status_line.set_visible(true);
-                status_line.set_label(why);
-                status_line.add_css_class("error");
-                return;
-            }
-
-            // **Refused here too, before this races the background install.**
-            // Background mode can already be running `update_store` on
-            // its own worker thread when this window is opened -- the flock
-            // in `update_store` only stops a *second process*, so a
-            // second call from inside this one process reached it and lost,
-            // and the refusal it got back named "another Cordial", which was
-            // this same one. Checked and cleared around every call in this
-            // file, so the collision is caught here, honestly, instead of by
-            // a lock that has no way to tell the two callers apart.
-            if installing_for_click.get() {
-                status_line.set_visible(true);
-                status_line.set_label(
-                    "Cordial is already installing a build in the background. Wait for it to \
-                     finish, then try again.",
-                );
-                status_line.add_css_class("error");
-                return;
-            }
-            installing_for_click.set(true);
-
-            // Disabled for the duration. A 229 MB fetch pressed twice is two
-            // downloads into one staging directory, and the second one refuses
-            // -- correctly, and confusingly, since the first is still working.
-            // The button goes and the bar takes its place, which is the same
-            // treatment the first-run screen gives it -- see
-            // `crate::download_progress`. A disabled button reading
-            // "Downloading…" with a sentence under it was two widgets saying
-            // one thing and neither of them a bar.
-            // **The control stays, and becomes the one that stops it.** That
-            // is the interface guideline and it is also the only way out of a
-            // 229 MB fetch on a slow line that does not involve killing the
-            // client. The first version of this hid the button entirely, which
-            // is the half of the pattern that looks tidy and leaves the user
-            // stuck.
-            let cancel = std::sync::Arc::new(cordial_update::provider::Cancel::new());
-            status_line.set_visible(false);
-            meter.start();
-            // And the header button, which outlives this window: close it
-            // mid-download and the bar in the header bar is what is left.
-            crate::download_progress::show_on_button(&button_for_badge, None);
-            action_for_click.set_label("Cancel");
-            action_for_click.remove_css_class("suggested-action");
-            *running.borrow_mut() = Some(cancel.clone());
-            let running = running.clone();
-
-            let button = action_for_click.clone();
-            let line = status_line.clone();
-            let stepping = meter.clone();
-            let finishing = meter.clone();
-            // Cloned again here, not moved: `action.connect_clicked` takes an
-            // `Fn`, so this whole handler can run more than once, and the
-            // outer closure's own capture has to survive each call rather
-            // than being consumed by the first one.
-            let installing_for_click = installing_for_click.clone();
-            // The header-bar button and the knowledge behind it, so a finished
-            // download can put both right. `present` is handed them precisely
-            // so this window can; before this they were only ever read.
-            let done_button = button_for_badge.clone();
-            let done_last = last_for_badge.clone();
-            let done_paint = paint.clone();
-            let done_window = this_window.clone();
-            let job = job();
-            on_worker_reporting(
-                {
-                    let cancel = cancel.clone();
-                    move |report: &dyn Fn(cordial_update::provider::Progress)| job(report, &cancel)
-                },
-                {
-                    let header = button_for_badge.clone();
-                    move |step| {
-                        crate::download_progress::show_on_button(&header, Some(&step));
-                        stepping.step(&step);
-                    }
-                },
-                move |outcome| {
-                    // Whatever happened, this attempt is over and the next
-                    // press -- from this window or a future background check
-                    // -- must not find the flag still set.
-                    installing_for_click.set(false);
-                    // **Whatever happened, the button stops being Cancel.**
-                    // Left set, a press would stop a download that has ended;
-                    // left insensitive after a cancel, the only control on the
-                    // window is dead.
-                    running.borrow_mut().take();
-                    button.set_sensitive(true);
-                    match outcome {
-                        Ok(version) => {
-                            finishing.finish(&version);
-                            // **The badge is cleared here and nowhere else.**
-                            // Nothing else re-runs the comparison: `last` holds the
-                            // answer from a check that ran before this download
-                            // existed, so without this the header button keeps its
-                            // arrow and its accent for the rest of the session --
-                            // still pointing at an update the user has just
-                            // installed. Local and free: no request, just the
-                            // version now on disk.
-                            if let Some(checked) = done_last.borrow_mut().as_mut() {
-                                checked.reread_installed();
-                            }
-                            dress(&done_button, &done_last.borrow(), automatic);
-                            // **And this window, not only the header button.**
-                            // `paint` is the one place that turns a `Checked` into
-                            // what is on screen, so a refresh that skips it leaves
-                            // the installed-build line reading the version that was
-                            // there before the download -- the update visibly
-                            // succeeds and the window goes on insisting nothing has
-                            // changed. Reported exactly that way: Cordial does not
-                            // get the memo the APK was updated.
-                            done_paint(&done_last.borrow());
-                            // Closed while it ran, and there is nothing left
-                            // to say. A failure stays, to be read on reopening.
-                            if let Some(window) = done_window.upgrade().filter(|w| !w.is_visible()) {
-                                window.destroy();
-                            }
-                        }
-                        Err(why) if why == cordial_update::Unreachable::Cancelled.to_string() => {
-                            // **A cancel is not a failure and must not look like
-                            // one.** It used to take the error path: red text, and
-                            // STORES underneath explaining where Roblox publishes
-                            // its builds -- advice for somebody who could not
-                            // download, shown to somebody who chose not to.
-                            finishing.stopped();
-                            dress(&done_button, &done_last.borrow(), automatic);
-                            button.set_label(DOWNLOAD);
-                            button.add_css_class("suggested-action");
-                            line.set_visible(true);
-                        }
-                        Err(why) => {
-                            // Verbatim, then what to do about it. A mirror being
-                            // down and a machine having no network look identical
-                            // from in here and only one is the user's to fix.
-                            finishing.failed(&format!("{why}\n\n{STORES}"));
-                            dress(&done_button, &done_last.borrow(), automatic);
-                            button.set_label(DOWNLOAD);
-                            button.add_css_class("suggested-action");
-                            line.set_visible(true);
-                        }
-                    }
-                },
-            );
-        });
-    }
-    // Opening this window is a check in every mode, which is what makes the
-    // refresh button in Manual do what its icon says. It costs a second request
-    // if the launch check is still in flight, and that is one small GET against
-    // a forum rather than a reason to build a way for two dialogs to share one
-    // in-flight answer.
-    if last.borrow().is_none() {
-        run_check();
-    }
-
-    let header = adw::HeaderBar::new();
-    header.pack_end(&open);
-    let toolbar = adw::ToolbarView::new();
-    toolbar.add_top_bar(&header);
-    toolbar.add_top_bar(&banner);
-    toolbar.set_content(Some(&scroller));
-    // A bottom bar rather than the last child of the scrolled pane: the button
-    // has to stay put while a long changelog moves under it, or the control
-    // this window exists to offer scrolls off the bottom of it.
-    toolbar.add_bottom_bar(&footer);
-    window.set_content(Some(&toolbar));
-    // The button, not the changelog — see `notes_body.set_can_focus(false)`.
-    GtkWindowExt::set_focus(&window, Some(&action));
-    crate::window::close_on_escape(&window);
-    OPEN.with(|open| *open.borrow_mut() = Some(window.downgrade()));
-    window.present();
+    banner
 }
 
 /// The label once a check says there is something newer.
