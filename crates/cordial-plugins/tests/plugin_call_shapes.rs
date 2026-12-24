@@ -1,13 +1,12 @@
-//! Every method the shipped plugins call must be a method that exists, with a shape the handler
-//! accepts and a capability the manifest requests.
+//! Every method the shipped plugins call must exist, with a shape the handler accepts and a
+//! capability the manifest requests.
 //!
-//! **Do not rely on this crate's end to end tests for this.** They serve requests with a
-//! few lines of their own; the host `cordial-run` runs is `cordial_plugin_host`, so a plugin
-//! can be refused everything while those tests stay green.
+//! **Do not rely on this crate's end to end tests for this.** They serve requests with a few
+//! lines of their own, while `cordial-run` runs `cordial_plugin_host`, so a plugin can be refused
+//! everything with those tests green.
 //!
-//! A text check cannot prove a plugin works; that needs a client run. It reads the plugins as
-//! text because running them needs Deno, a profile and a grant, and a test that skips itself
-//! without Deno reports success for nothing.
+//! The plugins are read as text: running them needs Deno, and a test that skips itself reports
+//! success for nothing.
 
 use std::path::{Path, PathBuf};
 
@@ -43,12 +42,8 @@ fn shipped() -> Vec<(String, String, PathBuf)> {
     out
 }
 
-/// Every method named in a `call("...")` in `source`, with the byte offset of
-/// the call, so a shape check can look at the arguments that follow it.
-///
-/// Deliberately anchored on `call("` rather than on the method name alone: the
-/// prose in these files quotes method names in comments, and a check that
-/// matched those would fail on a file explaining the very mistake it guards.
+/// Every method named in a `call("...")` in `source`, with its byte offset. Anchored on `call("`
+/// because comments in these files quote method names.
 fn calls(source: &str) -> Vec<(String, usize)> {
     let mut out = Vec::new();
     let mut rest = source;
@@ -73,13 +68,8 @@ fn requested_capabilities(manifest: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// A method that is not in the closed table is a method that does not exist.
-///
-/// `required_capability` returning `None` is exactly what the broker treats as
-/// unknown, so this asks the same question the host asks, on the same table,
-/// without needing a host. It is the check that would have caught
-/// `settings.read`, which reads like a method, is spelled like a method, and is
-/// a capability.
+/// Asks the broker's question on the broker's table. Catches a capability name used as a method,
+/// such as `settings.read`.
 #[test]
 fn every_method_a_shipped_plugin_calls_exists() {
     for (id, source, _) in shipped() {
@@ -95,18 +85,11 @@ fn every_method_a_shipped_plugin_calls_exists() {
     }
 }
 
-/// A call the manifest never asked the capability for is always refused.
-///
-/// The one exception is deliberate and is named here rather than allowed by a
-/// pattern, so adding a second one has to be an argument rather than an
-/// accident.
+/// A call whose capability the manifest never asked for is always refused.
 #[test]
 fn a_shipped_plugin_asks_for_what_its_calls_need() {
-    // flag-inspector requests flags.read and not flags.write, then calls
-    // flags.set on purpose, so that the boundary is visible in a user's own
-    // client output rather than only in a test. Removing this line would make
-    // the demonstration fail the suite; removing the demonstration would make
-    // the refusal something a plugin author only ever reads about.
+    // Deliberate: `flag-inspector` calls `flags.set` without `flags.write` so that users see the
+    // refusal. A second exception has to be argued for here.
     const DELIBERATELY_REFUSED: &[(&str, &str)] = &[("flag-inspector", "flags.set")];
 
     for (id, source, manifest) in shipped() {
@@ -128,13 +111,8 @@ fn a_shipped_plugin_asks_for_what_its_calls_need() {
     }
 }
 
-/// `flags.set` takes a `values` object, and nothing else is accepted.
-///
-/// The handler's first line is `params.get("values")` and its refusal is
-/// "flags.set needs a values object". This is a crude check -- it looks at the
-/// text following the call -- and it is here anyway, because the shape it
-/// guards is the one that silently did nothing for weeks and a crude check that
-/// fires is worth more than an elegant one that does not exist.
+/// `flags.set` takes a `values` object and nothing else. A crude text check of a shape that
+/// otherwise fails silently.
 #[test]
 fn a_shipped_plugin_sets_flags_with_a_values_object() {
     for (id, source, _) in shipped() {
@@ -162,13 +140,8 @@ fn a_shipped_plugin_sets_flags_with_a_values_object() {
     }
 }
 
-/// A dispatcher that looks every line up by id discards every push.
-///
-/// A reply carries `status` and the `id` it answers; a push carries `event` and
-/// no id. `pending.get(line.id)` on a push looks up `undefined`, finds nothing,
-/// and drops it -- so a plugin that subscribes to events receives them and
-/// never notices. These files are what plugin authors copy, so the split has to
-/// be in all of them and not only in the one that needs it.
+/// A push carries `event` and no `id`, so a dispatcher that looks every line up by id silently
+/// discards pushes. Plugin authors copy these files, so all of them must split the two.
 #[test]
 fn every_shipped_plugin_tells_a_push_from_a_reply() {
     for (id, source, _) in shipped() {
@@ -181,12 +154,8 @@ fn every_shipped_plugin_tells_a_push_from_a_reply() {
     }
 }
 
-/// A manifest that is valid JSON and not a valid `Manifest` loads as nothing.
-///
-/// `discover` reports it as "not loadable" and moves on, so a shipped plugin
-/// with a typo in a preferences declaration presents to the user as a plugin
-/// that has simply vanished from Settings. Parsing as JSON is not the check;
-/// parsing as the struct is.
+/// Valid JSON is not enough: a manifest that does not parse as the struct makes the plugin vanish
+/// from Settings.
 #[test]
 fn every_shipped_manifest_deserialises_as_a_manifest() {
     for (id, _, manifest) in shipped() {
@@ -200,11 +169,7 @@ fn every_shipped_manifest_deserialises_as_a_manifest() {
     }
 }
 
-/// Every capability a shipped manifest names must parse.
-///
-/// An unparseable one is not refused loudly -- it is simply not in the granted
-/// set, so the plugin runs with less than it asked for and the prompt the user
-/// answered did not mention it.
+/// An unparseable capability is silently left out of the grant, and of the prompt.
 #[test]
 fn every_capability_a_shipped_manifest_names_is_real() {
     for (id, _, manifest) in shipped() {
@@ -217,12 +182,8 @@ fn every_capability_a_shipped_manifest_names_is_real() {
     }
 }
 
-/// A choice field whose default is not one of its own options.
-///
-/// `Field::default_value` hands the default straight back, so the row opens
-/// showing a value the combo cannot select and the plugin is given a string its
-/// own list would reject. Cheap to get wrong by editing the options and not the
-/// default, which is exactly what happens when a mode is renamed.
+/// A choice default outside its own options (a renamed mode) cannot be selected in the row and
+/// hands the plugin a value it would reject.
 #[test]
 fn a_declared_choice_defaults_to_one_of_its_own_options() {
     use cordial_plugins::preferences::Field;
@@ -242,13 +203,9 @@ fn a_declared_choice_defaults_to_one_of_its_own_options() {
     }
 }
 
-/// The Discord application id the shipped presence plugin falls back to.
-///
-/// Three things have to agree and nothing else makes them: the constant in
-/// `main.ts`, the assertion in `discord_presence_plugin.rs`, and the id Cordial
-/// is actually registered under. A wrong digit is invisible in testing --
-/// Discord's IPC accepts an id it cannot look up and simply shows the user
-/// nothing -- so it is pinned here rather than trusted to review.
+/// `main.ts`'s fallback Discord application id must match `discord_presence_plugin.rs` and the
+/// registered one. Discord accepts an unknown id and shows nothing, so a wrong digit is
+/// invisible.
 #[test]
 fn the_presence_plugin_falls_back_to_cordials_real_application_id() {
     let (_, main, _) = shipped()
@@ -266,13 +223,8 @@ fn the_presence_plugin_falls_back_to_cordials_real_application_id() {
     );
 }
 
-/// A plugin that reads a preference must ask for the capability that allows it.
-///
-/// `preferences.get` sits under `settings.read` rather than having one of its
-/// own, and the answers also arrive unasked in the handshake -- which is the
-/// trap. A plugin can read `payload.preferences` without ever calling anything,
-/// so forgetting the capability does not fail loudly at a call site. It just
-/// makes the field permanently null and the user's answer permanently ignored.
+/// `preferences.get` sits under `settings.read`, and the answers also arrive in the handshake, so
+/// a missing capability fails nowhere: the field is just always null.
 #[test]
 fn a_plugin_declaring_preferences_also_requests_settings_read() {
     for (id, source, manifest) in shipped() {

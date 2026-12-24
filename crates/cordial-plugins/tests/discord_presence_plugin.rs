@@ -1,15 +1,9 @@
-//! Runs the real `plugins/discord-presence` plugin end to end: discovered
-//! from disk, granted exactly what it requests, spawned as a real Deno
-//! process with no permissions, driven by real lifecycle pushes, and its
-//! `presence.set`/`presence.clear` calls followed all the way through
-//! `authorise` and `DiscordPresence` to Discord's actual IPC wire framing —
-//! landing on a local Unix-socket test double standing in for Discord.
+//! Runs the real `plugins/discord-presence` plugin end to end: discovered from disk, granted what
+//! it requests, run by a real Deno with no permissions, and followed through `authorise` and
+//! `DiscordPresence` to IPC frames on a Unix-socket stand-in for Discord.
 //!
-//! That last part is the honest limit of what this test proves. It shows the
-//! whole brokered path is wired correctly and speaks the framing Discord's
-//! IPC documents; it does not and cannot show a real Discord client rendering
-//! the activity, because no Discord client is running in this environment.
-//! See the written report for that caveat stated plainly, per AGENTS.md.
+//! It shows the brokered path and the framing, not that a real Discord client renders the
+//! activity.
 
 use cordial_plugins::broker::Broker;
 use cordial_plugins::core_events::{self, CoreEvent};
@@ -39,10 +33,8 @@ fn read_frame(stream: &mut UnixStream) -> (u32, Value) {
     (opcode, serde_json::from_slice(&body).unwrap())
 }
 
-/// A local stand-in for Discord's IPC server: accepts one connection,
-/// acknowledges the handshake, then acknowledges and forwards every
-/// SET_ACTIVITY frame it is sent (both a real activity and the `null`
-/// activity `presence.clear` sends) until told to stop.
+/// Stands in for Discord's IPC server: one connection, handshake acknowledged, then every
+/// SET_ACTIVITY (a `presence.clear` sends a `null` one) acknowledged and forwarded.
 fn spawn_fake_discord(path: PathBuf, frames_expected: usize) -> std::sync::mpsc::Receiver<(u32, Value)> {
     let listener = UnixListener::bind(&path).unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -97,14 +89,9 @@ fn discord_presence_follows_lifecycle_events_all_the_way_to_the_wire() {
     let mut sent_launch = false;
     let mut sent_shutdown = false;
 
-    // **A deadline, because without one a drifted log line hangs rather than
-    // fails.** This loop ends when the plugin says it cleared its presence,
-    // and it matches that on the text of a log message. When the plugin's
-    // wording changed the match stopped firing -- and the plugin now re-sends
-    // its presence every twenty seconds, so it never falls silent and
-    // `next_request` never returns `None`. The suite sat on this one test for
-    // nearly three hours before anyone looked. A test that fails is a result;
-    // a test that hangs stops the run that would have told you.
+    // **A deadline, or a drifted log line hangs rather than fails.** The loop ends on the text of
+    // the plugin's log message, and the plugin re-sends its presence every twenty seconds, so
+    // `next_request` never returns `None`.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
 
     while let Some(req) = proc.next_request() {
@@ -163,13 +150,8 @@ fn discord_presence_follows_lifecycle_events_all_the_way_to_the_wire() {
     let (op, handshake) = rx.recv().unwrap();
     assert_eq!(op, 0);
     assert_eq!(handshake["v"], 1);
-    // Pinned to the real registered application rather than left loose. The
-    // plugin takes this from its `client_id` preference when the user has set
-    // one, and this test grants `settings.read` with no store behind it, so
-    // `preferences` arrives null and the shipped default is what reaches the
-    // wire. That is the path almost every user is on, and a typo in the
-    // constant would otherwise only show up as Discord quietly displaying
-    // nothing.
+    // The real registered application id. `preferences` is null here (no store behind
+    // `settings.read`), so the shipped default reaches the wire, as for almost every user.
     assert_eq!(handshake["client_id"], "1543200871767212062");
 
     let (op, set_activity) = rx.recv().unwrap();
@@ -177,13 +159,8 @@ fn discord_presence_follows_lifecycle_events_all_the_way_to_the_wire() {
     assert_eq!(set_activity["cmd"], "SET_ACTIVITY");
     let activity = &set_activity["args"]["activity"];
 
-    // **No `details` and no `state`, and that is the assertion.** This test
-    // used to require "Using Cordial" / "Starting up", and both are gone: the
-    // state only ever advanced on `client.ready`, an event that does not
-    // always arrive, so the presence could sit on "Starting up" for a whole
-    // session. Discord renders "Playing Cordial" from the application itself,
-    // which is the same claim without a way to be wrong. Asserting their
-    // absence keeps a well-meaning re-add from putting a staleable line back.
+    // **No `details` and no `state`.** Do not re-add a "Starting up" line: it would only advance
+    // on `client.ready`, which nothing publishes. Discord already renders "Playing Cordial".
     assert!(activity["details"].is_null(), "no details outside a game: {activity}");
     assert!(activity["state"].is_null(), "no state outside a game: {activity}");
 
