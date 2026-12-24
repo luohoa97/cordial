@@ -9,7 +9,7 @@
 //!
 //! **Nothing here vendors a Roblox asset and nothing may**, the id table
 //! included: fonts and table are read from the APK the *user* supplied, and the
-//! only id literals are [`SOURCE_SANS_FALLBACKS`].
+//! only id-to-file literals are [`SOURCE_SANS_FALLBACKS`].
 //!
 //! The shipped table does not cover every `Enum.Font`, so a fallback is
 //! mandatory, and slant is allowed only to ids that mean it ([`ITALIC_IDS`]).
