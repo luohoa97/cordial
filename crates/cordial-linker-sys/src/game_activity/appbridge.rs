@@ -58,13 +58,9 @@ pub fn app_ready_set_sink(on_ready: Option<extern "C" fn(*const c_char)>) {
     unsafe { cordial_app_ready_set_sink(on_ready) }
 }
 
-/// The screen the engine most recently reported with `APP_READY`, or `None`
-/// before it has reported one.
-///
-/// State rather than an event, for a reader that needs to know which screen
-/// is up when something else happens: the web view asks it when the engine
-/// opens a window, because the screen is what says what the window is for.
-/// The payload is a screen name (`Login`, `ChallengeHybridWebView`, `Home`).
+/// The screen the engine last reported with `APP_READY` (`Login`, `Home` and so
+/// on), or `None` before the first. Kept as state because the web view asks it
+/// when the engine opens a window, to learn what the window is for.
 pub fn last_app_ready() -> Option<String> {
     let mut buf = vec![0u8; 128];
     // SAFETY: the far side fills a caller-owned buffer, NUL-terminates it
@@ -79,10 +75,8 @@ pub fn last_app_ready() -> Option<String> {
 
 /// Install the sink `OPEN_CAPTCHA_VIEW` is delivered to, or clear it with `None`.
 ///
-/// Called with the notification type and its JSON payload, both
-/// NUL-terminated and valid only for the call, on the engine's own thread.
-/// The payload names the account being signed in, so a sink must not print
-/// it; the C side already elides it from its own log line.
+/// Called on the engine's thread with the type and JSON payload, valid only for
+/// the call. The payload names the account being signed in: never print it.
 pub fn app_bridge_set_sink(on_notification: Option<extern "C" fn(*const c_char, *const c_char)>) {
     // SAFETY: the far side stores the pointer in an atomic and calls it
     // from the engine's thread; a null clears it.
@@ -101,9 +95,9 @@ pub fn app_bridge_test_fire(kind: &str, payload: &str) {
     unsafe { cordial_app_bridge_test_fire(kind.as_ptr(), payload.as_ptr()) }
 }
 
-/// `NativeGLInterface.nativeAppBridgeV2InitWithParams` — the real app-bridge
-/// entry. The launcher Activity targets `ActivityNativeMain`, whose chain runs
-/// through here rather than through AGDK's `MainGameActivity`.
+/// `NativeGLInterface.nativeAppBridgeV2InitWithParams`, the real app-bridge
+/// entry: the launcher's `ActivityNativeMain` chain runs through here, not
+/// AGDK's `MainGameActivity`.
 ///
 /// # Safety
 ///
@@ -142,13 +136,9 @@ pub unsafe fn appbridge_call_bare(native: *mut c_void) -> Result<(), String> {
     }
 }
 
-/// `nativeAppBridgeV2StartAppWithParams` — the call that hands the engine
-/// its window. Everything before it is setup.
-/// `nativeAppBridgeV2UpdateSurfaceApp/GameWithPlatformParams`.
-///
-/// Two calls Sober makes and Cordial did not — see `update_surface` in
-/// `native/init_params.cpp` for the measurement. `game` selects the
-/// three-argument form, which takes an Activity as well.
+/// `nativeAppBridgeV2UpdateSurfaceApp/GameWithPlatformParams`. `game` selects
+/// the three-argument form, which also takes an Activity. See `update_surface`
+/// in `native/init_params.cpp`.
 ///
 /// # Safety
 ///
@@ -264,6 +254,9 @@ pub unsafe fn appbridge_leave_game(native: *mut c_void) -> Result<(), String> {
     }
 }
 
+/// `nativeAppBridgeV2StartAppWithParams`, the call that hands the engine its
+/// window. Everything before it is setup.
+///
 /// # Safety
 ///
 /// `native` must be the JNI export this call names, resolved with
