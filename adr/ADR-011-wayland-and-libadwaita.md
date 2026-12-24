@@ -104,6 +104,20 @@ engine presents into a surface nobody ever latches. Conversely
 `wl_subsurface.set_position` *is* latched on the parent's commit, so moving the
 canvas requires asking GTK to repaint.
 
+**The driver commits the engine's surface, so Cordial may commit it only between
+presents.** Added 2026-12-24. A present is several requests and then a commit,
+sent from the engine's own thread. Cordial also commits that surface, from the
+main thread, to size a stale buffer to the window. Between the driver's requests
+that sends half a frame, and with explicit sync it is a protocol error that ends
+the client ("Release or Acquire point set but no buffer attached"). Every
+present or swap therefore runs through `wayland::present_canvas`, and a commit
+of ours that meets one is sent by the presenting thread when the driver returns,
+so neither side waits for the other. Mesa's Vulkan and EGL, and NVIDIA's open
+egl-wayland with explicit sync, commit before the call returns, by their source.
+`INFERRED` for NVIDIA's closed Vulkan driver. Leaving the commit out and letting
+the next present carry the size was tried, and the picture hangs past the
+window's edge again while it shrinks.
+
 **Measured:** the client reaches `APP_READY (Landing)` on three consecutive
 25-second runs with 547-550 `vkQueuePresentKHR` calls each, and a screenshot
 shows the libadwaita header bar above Roblox's landing page. `WAYLAND_DEBUG=1`
