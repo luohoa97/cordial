@@ -17,6 +17,7 @@ use libadwaita::gtk;
 use libadwaita::prelude::*;
 
 use crate::download_progress::Meter;
+use crate::runtime_versions::{rosemary_download_job, DownloadJob};
 use crate::updater;
 
 /// What the screen says above the button.
@@ -52,16 +53,37 @@ const FETCH: &str = "Download Roblox";
 /// with the advice still on screen, because the user has not finished following
 /// it and taking the instructions away mid-task helps nobody.
 pub fn present(parent: &impl IsA<gtk::Window>, retry: impl Fn() -> bool + 'static) {
-    present_for(parent, false, retry)
+    present_for(parent, false, download_job, retry)
 }
 
 /// The same screen for Cordial (rosemary): the macOS build instead of the
 /// Android one, through the same widgets. Only the data underneath differs.
 pub fn present_rosemary(parent: &impl IsA<gtk::Window>, retry: impl Fn() -> bool + 'static) {
-    present_for(parent, true, retry)
+    present_for(parent, true, rosemary_download_job, retry)
 }
 
-fn present_for(parent: &impl IsA<gtk::Window>, rosemary: bool, retry: impl Fn() -> bool + 'static) {
+/// The mirror, newest first. A build already on this disk (Sober's) is no
+/// longer taken silently: it is the second control on the screen, and a press
+/// of Download always downloads (ADR-054).
+fn download_job() -> DownloadJob {
+    Box::new(|report, cancel| {
+        cordial_update::provider::update_store(
+            &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions()),
+            cancel,
+            &mut |p| report(p),
+        )
+        .map_err(|e| e.to_string())
+    })
+}
+
+/// `job` makes what a press of Download runs. An argument so that a test can
+/// finish a download without a network.
+fn present_for(
+    parent: &impl IsA<gtk::Window>,
+    rosemary: bool,
+    job: fn() -> DownloadJob,
+    retry: impl Fn() -> bool + 'static,
+) {
     let status = adw::StatusPage::builder()
         .icon_name("system-software-install-symbolic")
         .title(if rosemary { "No macOS Roblox build found" } else { "No Roblox build found" })
@@ -134,13 +156,31 @@ fn present_for(parent: &impl IsA<gtk::Window>, rosemary: bool, retry: impl Fn() 
         .build();
 
     let to_close = window.clone();
-    let retry = std::rc::Rc::new(retry);
+    // **Closing this window is a no.** A download that outlived it used to
+    // start the game by itself minutes later, over whatever the user had gone
+    // on to do. Asked here rather than of the download, which can finish
+    // between the close and the cancel being seen.
+    let retry = {
+        let window = window.clone();
+        std::rc::Rc::new(move || window.is_visible() && retry())
+    };
     let (to_close_for_copy, retry_for_copy) = (to_close.clone(), retry.clone());
     let (fetch_for_copy, meter_for_copy) = (fetch.clone(), meter.clone());
-    // What a press stops while a download runs, and empty otherwise. One
-    // handler reads it, because a second handler for Cancel ran *after* this
-    // one: the press started another download and then stopped the first.
+    // What a press, or closing the window, stops while a download or a copy
+    // runs, and empty otherwise. One click handler reads it, because a second
+    // handler for Cancel ran *after* this one: the press started another
+    // download and then stopped the first.
     let running = std::rc::Rc::new(std::cell::RefCell::new(None::<std::sync::Arc<cordial_update::provider::Cancel>>));
+    let running_for_copy = running.clone();
+    window.connect_close_request({
+        let running = running.clone();
+        move |_| {
+            if let Some(cancel) = running.borrow().as_ref() {
+                cancel.stop();
+            }
+            gtk::glib::Propagation::Proceed
+        }
+    });
     fetch.connect_clicked(move |b| {
         if let Some(cancel) = running.borrow().as_ref() {
             cancel.stop();
@@ -165,24 +205,9 @@ fn present_for(parent: &impl IsA<gtk::Window>, rosemary: bool, retry: impl Fn() 
         let to_close = to_close.clone();
         let retry = retry.clone();
         let running = running.clone();
+        let job = job();
         updater::on_worker_reporting(
-            {
-                let cancel = cancel.clone();
-                move |report: &dyn Fn(cordial_update::provider::Progress)| {
-                    if rosemary {
-                        return (crate::runtime_versions::rosemary_download_job())(report, &cancel);
-                    }
-                    // The mirror, newest first. A build already on this disk (Sober's)
-                    // is no longer taken silently: it is the second control below,
-                    // and a press of this one always downloads (ADR-054).
-                    cordial_update::provider::update_store(
-                        &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions()),
-                        &cancel,
-                        &mut |p| report(p),
-                    )
-                    .map_err(|e| e.to_string())
-                }
-            },
+            move |report: &dyn Fn(cordial_update::provider::Progress)| job(report, &cancel),
             move |step| meter.step(&step),
             move |outcome| {
                 running.borrow_mut().take();
@@ -229,6 +254,9 @@ fn present_for(parent: &impl IsA<gtk::Window>, rosemary: bool, retry: impl Fn() 
             line.set_visible(false);
             b.set_label("Copying...");
             meter.start();
+            let cancel = std::sync::Arc::new(cordial_update::provider::Cancel::new());
+            *running_for_copy.borrow_mut() = Some(cancel.clone());
+            let running = running_for_copy.clone();
             let (b, fetch, line) = (b.clone(), fetch.clone(), line.clone());
             let (meter_step, meter_done) = (meter.clone(), meter.clone());
             let (to_close, retry, found) = (to_close.clone(), retry.clone(), found.clone());
@@ -238,25 +266,28 @@ fn present_for(parent: &impl IsA<gtk::Window>, rosemary: bool, retry: impl Fn() 
                         &found,
                         cordial_update::store::Source::Sober,
                         &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions()),
-                        &cordial_update::provider::Cancel::new(),
+                        &cancel,
                         &mut |p| report(p),
                     )
                     .map_err(|e| e.to_string())
                 },
                 move |step| meter_step.step(&step),
-                move |outcome| match outcome {
-                    Ok(version) => {
-                        meter_done.finish(&version);
-                        if retry() {
-                            to_close.close();
+                move |outcome| {
+                    running.borrow_mut().take();
+                    match outcome {
+                        Ok(version) => {
+                            meter_done.finish(&version);
+                            if retry() {
+                                to_close.close();
+                            }
                         }
-                    }
-                    Err(why) => {
-                        meter_done.failed(&why);
-                        b.set_sensitive(true);
-                        b.set_label("Copy Sober's build");
-                        fetch.set_sensitive(true);
-                        line.set_visible(true);
+                        Err(why) => {
+                            meter_done.failed(&why);
+                            b.set_sensitive(true);
+                            b.set_label("Copy Sober's build");
+                            fetch.set_sensitive(true);
+                            line.set_visible(true);
+                        }
                     }
                 },
             );
@@ -319,6 +350,73 @@ mod tests {
         assert!(line.contains("does not follow its updates"), "{line}");
     }
 
+    /// The Download button, wherever it is under `widget`.
+    fn find_button(widget: &gtk::Widget) -> Option<gtk::Button> {
+        if let Some(button) = widget.downcast_ref::<gtk::Button>() {
+            if button.label().as_deref() == Some(FETCH) {
+                return Some(button.clone());
+            }
+        }
+        let mut child = widget.first_child();
+        while let Some(c) = child {
+            if let Some(found) = find_button(&c) {
+                return Some(found);
+            }
+            child = c.next_sibling();
+        }
+        None
+    }
+
+    /// Closing the window stops the download, and one that finishes anyway does
+    /// not start the game. The job here never honours the cancel, which is what
+    /// a download that ends in the same moment looks like.
+    #[test]
+    #[ignore = "requires a GTK display"]
+    fn closing_the_window_stops_the_download_and_starts_nothing() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::{Duration, Instant};
+
+        static STOPPED: AtomicBool = AtomicBool::new(false);
+        fn job() -> DownloadJob {
+            Box::new(|_, cancel| {
+                std::thread::sleep(Duration::from_millis(500));
+                STOPPED.store(cancel.stopped(), Ordering::SeqCst);
+                Ok("2.749.0.1427".into())
+            })
+        }
+        let pump = |ms| {
+            let until = Instant::now() + Duration::from_millis(ms);
+            while Instant::now() < until {
+                gtk::glib::MainContext::default().iteration(false);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+
+        adw::init().unwrap();
+        for close in [false, true] {
+            let started = std::rc::Rc::new(std::cell::Cell::new(false));
+            let parent = gtk::Window::new();
+            present_for(&parent, false, job, {
+                let started = started.clone();
+                move || {
+                    started.set(true);
+                    true
+                }
+            });
+            let button = gtk::Window::list_toplevels().iter().find_map(find_button).unwrap();
+            let window = button.root().and_downcast::<gtk::Window>().unwrap();
+            button.emit_clicked();
+            pump(100);
+            if close {
+                window.close();
+            }
+            pump(1500);
+            assert_eq!(STOPPED.load(Ordering::SeqCst), close, "closed: {close}");
+            assert_eq!(started.get(), !close, "closed: {close}");
+            assert!(!window.is_visible());
+        }
+    }
+
     /// Cancel stops the download and starts no other one, including after an
     /// earlier attempt failed by itself. The provider is a listener named as
     /// the proxy, so each download attempt is one connection and none leaves
@@ -328,22 +426,6 @@ mod tests {
     fn cancel_on_the_first_run_screen_starts_no_second_download() {
         use std::net::{TcpListener, TcpStream};
         use std::time::{Duration, Instant};
-
-        fn find_button(widget: &gtk::Widget) -> Option<gtk::Button> {
-            if let Some(button) = widget.downcast_ref::<gtk::Button>() {
-                if button.label().as_deref() == Some(FETCH) {
-                    return Some(button.clone());
-                }
-            }
-            let mut child = widget.first_child();
-            while let Some(c) = child {
-                if let Some(found) = find_button(&c) {
-                    return Some(found);
-                }
-                child = c.next_sibling();
-            }
-            None
-        }
 
         let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
         proxy.set_nonblocking(true).unwrap();
