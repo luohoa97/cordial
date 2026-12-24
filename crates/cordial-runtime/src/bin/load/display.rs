@@ -128,6 +128,8 @@ pub(crate) fn wire_refresh_rate(lib: linker::Library) {
 ///
 /// Polled every fifteen seconds, as the Android app's `BatteryStatusObserver` does
 /// (docs/traces/), and reported only when the reading differs from the last one.
+/// Only the first read is made on this thread, before the game is up: see
+/// [`cordial_runtime::battery::watch`].
 pub(crate) fn wire_battery_reporting(lib: linker::Library) {
     let state_changed_native = lib.symbol("Java_com_roblox_engine_jni_NativeGLInterface_reportBatteryStateChanged");
     let status_native = lib.symbol("Java_com_roblox_engine_jni_NativeGLInterface_reportBatteryStatus");
@@ -140,8 +142,7 @@ pub(crate) fn wire_battery_reporting(lib: linker::Library) {
     let power_supply_dir = std::path::PathBuf::from("/sys/class/power_supply");
     let last: Rc<Cell<Option<cordial_runtime::battery::Reading>>> = Rc::new(Cell::new(None));
 
-    let report = move || {
-        let reading = cordial_runtime::battery::scan(&power_supply_dir);
+    let report = move |reading: cordial_runtime::battery::Reading| {
         let previous = last.take();
         let changed = previous.as_ref() != Some(&reading);
         if changed {
@@ -191,10 +192,6 @@ pub(crate) fn wire_battery_reporting(lib: linker::Library) {
         last.set(Some(reading));
     };
 
-    report();
-
-    gtk4::glib::timeout_add_local(std::time::Duration::from_secs(15), move || {
-        report();
-        gtk4::glib::ControlFlow::Continue
-    });
+    report(cordial_runtime::battery::scan(&power_supply_dir));
+    cordial_runtime::battery::watch(power_supply_dir, std::time::Duration::from_secs(15), report);
 }
