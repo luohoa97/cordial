@@ -65,12 +65,18 @@ fn card_width(w: f64) -> f64 {
     (0.352 * w).clamp(240.0, 440.0)
 }
 
+/// Left of the player card and right of its list. Less in a small window, where the
+/// list had no room for who made a game and when it was played.
+fn card_edge(w: f64) -> f64 {
+    (32.0 + 0.2 * (w - 700.0)).clamp(32.0, EDGE)
+}
+
 /// How wide the lines about what is installed may be.
 pub fn text_room(which: LauncherLayout, w: f64) -> f64 {
     match which {
         LauncherLayout::Shelf => super::layout::text_room(w),
         LauncherLayout::Sidebar | LauncherLayout::Backdrop => SIDEBAR - 2.0 * INSIDE,
-        LauncherLayout::PlayerCard => (w - EDGE - card_width(w) - BESIDE_CARD - EDGE - 92.0).max(1.0),
+        LauncherLayout::PlayerCard => (w - 2.0 * card_edge(w) - card_width(w) - BESIDE_CARD - 92.0).max(1.0),
     }
 }
 
@@ -187,7 +193,7 @@ fn card(w: f64, h: f64, wants: &Wants) -> Option<Layout> {
     let (go, join) = wants.buttons();
     // In the middle of a page with more room than the two sides use.
     let across = card_width(w);
-    let wide = (w - 2.0 * EDGE - across - BESIDE_CARD).min(680.0);
+    let wide = (w - 2.0 * card_edge(w) - across - BESIDE_CARD).min(680.0);
     let aside = (w - across - BESIDE_CARD - wide) / 2.0;
     let tall = (h - 72.0).min(2.0 * across);
     let above = 32.0 + (h - 72.0 - tall) / 2.0;
