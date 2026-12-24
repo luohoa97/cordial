@@ -7,61 +7,14 @@ use super::keyboard::{KEYS_HELD, KEYS_HELD_COUNT};
 use super::mouse::{pass_mouse_move_delta, pointer_seen_at, send_mouse_move, since_last_mouse_move, MOUSE_MOTION};
 use super::touch::TOUCHSCREEN_REPORTED;
 
-/// Send a zero-delta `nativePassMouseMove` while a key is held, so the engine's
-/// own idle throttle does not mistake "walking in a straight line without
-/// touching the mouse" for nobody playing.
+/// When Cordial stops sending [`idle_keepalive`], from `CORDIAL_THROTTLE`, which
+/// the shell's "Slow the game down in the background" row sets (why `Visible` is
+/// the default: `cordial_shell::shell_config::ThrottleWhen`). The shell can
+/// change it while the client runs (ADR-044), so read it every tick. Anything
+/// unrecognised, or unset, is `Visible`.
 ///
-/// **What this is answering.** `docs/analysis/log-window-graphics.md` §1d established that presents
-/// collapse from ~60/s to exactly 1.0/s about thirteen seconds into an idle
-/// app shell, and that driving `pass_mouse_move` continuously holds it at
-/// 50-60/s indefinitely — but that measurement drove mouse movement, camera
-/// look and held keys all together, so it could not say which one the engine
-/// was actually watching. Measured in isolation (`CORDIAL_SCRIPT=key-on`,
-/// `touch-on`, `look-on`, `ping-on` against a real `libroblox.so`, landing
-/// page, no account): a single held key produces exactly one down event under
-/// Wayland (`keyboard_repeat_info` in `wayland.rs` is a documented no-op, and
-/// nothing here reintroduces repeat), and that one event does not stop the
-/// collapse — it lands at the same ~15s mark as no input at all, twice.
-/// Redriving `deliver_key`/`pass_key_event` on every tick, simulating what a
-/// repeat timer would send, does not stop it either. Redriving
-/// `deliver_mouse`'s AGDK touch queue every tick does not stop it. Only
-/// `pass_mouse_move` — `NativeInputInterface.nativePassMouseMove`, the "V2"
-/// interface call, not AGDK's `onTouchEventNative` — keeps it away, and it
-/// does so with the delta held at exactly zero: a fixed position resent every
-/// tick holds presents at a flat 60.0/s for the whole run, no less reliably
-/// than a moving one, and collapses within about a second of stopping. So the
-/// engine is watching this one call landing, not the camera actually turning.
-///
-/// **Why a real position matters.** The dex declares this native as an
-/// absolute position plus a delta, and `MOUSE_MOTION` has the last position a
-/// genuine pointer event reported — reusing it, with a (0, 0) delta, tells the
-/// engine truthfully where the pointer already is and that it has not moved,
-/// which is honest in both halves. Inventing a position (window centre, say)
-/// would tell the engine the pointer jumped there, and Roblox's UI does hit
-/// testing against the reported absolute position — a jump risks nudging
-/// whatever the real cursor happens to be hovering. If no genuine pointer
-/// event has ever landed there is nothing honest to resend, so this does
-/// nothing rather than guess.
-///
-/// Called from [`super::looper::pump`] every tick a key is held; harmless to
-/// call when the interface native is not registered yet, since
-/// [`pass_mouse_move_delta`] already falls through to
-/// [`report_unregistered`](super::report_unregistered)'s deduplicated logging rather than spamming.
-/// When Cordial stops sending [`idle_keepalive`], from `CORDIAL_THROTTLE`.
-///
-/// The shell's "Slow the game down in the background" row sets this; see
-/// `cordial_shell::shell_config::ThrottleWhen`, which holds the reasoning for
-/// why `Visible` is the default rather than `Unfocused`. Parsed from the
-/// environment once for the starting value; the shell's live-settings socket
-/// can change it afterwards ([`set_throttle_policy`], ADR-044), so the pump
-/// reads it every tick instead of caching it.
-///
-/// **This governs the keepalive only.** `onWindowFocusChangedNative` is driven
-/// on every genuine transition whatever this says — the engine is told the
-/// truth about focus and this decides what Cordial does about it. Anything
-/// unrecognised, including the variable being absent, is `Visible`: an old
-/// shell launching a new client, or a client started by hand, gets the default
-/// rather than a refusal.
+/// It governs the keepalive only: focus changes are reported to the engine
+/// whatever this says.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ThrottleWhen {
     Visible,
@@ -98,55 +51,35 @@ pub fn set_throttle_policy(policy: ThrottleWhen) {
     throttle_cell().store(code, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Whether the keepalive should run this tick.
-///
-/// `focused` and `visible` are `None` when the backend does not track them —
-/// X11 tracks neither — and `None` keeps the keepalive running. That is
-/// deliberate and is the whole reason these are three-valued: throttling a
-/// window because nothing was watching it would be the same class of bug as
-/// never throttling at all, arriving from the other side.
-///
-/// Pure, and separate from [`idle_keepalive`], so the policy table is testable
-/// without a window, a compositor or a loaded engine.
+/// Whether the keepalive should run this tick. `None` means the backend does not
+/// track that state (X11 tracks neither) and keeps the keepalive running. Pure,
+/// so the policy table is testable without a compositor or engine.
 pub fn keepalive_wanted(policy: ThrottleWhen, focused: Option<bool>, visible: Option<bool>) -> bool {
     match policy {
         ThrottleWhen::Off => true,
         ThrottleWhen::Unfocused => focused != Some(false),
-        // **Focused beats not-visible, and that is the second condition this
-        // comment used to say would be needed one day.**
-        //
-        // The case it was written for -- a compositor that hides a window and
-        // reports nothing -- is not the one that turned up. The opposite did:
-        // mutter reports `FOCUSED | SUSPENDED` for a window that is merely
-        // covered, and goes on reporting it after the window is uncovered
-        // again. `android::backend_focused`'s own comment has the measurement:
-        // 20 s and 7 s of stuck `SUSPENDED` across 15 runs.
-        //
-        // With `visible != Some(false)` alone that is a window the user has
-        // alt-tabbed back to, is looking at, and which stays at the engine's
-        // 1.0/s idle throttle until the compositor gets round to clearing a
-        // flag. Reported exactly that way: alt-tabbing away and back "ruins
-        // fps". The window being focused is the strongest evidence there is
-        // that somebody is looking at it, and it should not be outvoted by a
-        // visibility flag that is known to stick.
-        //
-        // This does not weaken the setting where it earns its keep. A
-        // minimised window reports `focused = Some(false)` as well as not
-        // visible, so it still throttles; so does a window on another
-        // workspace. What changes is only the contradictory pair, and the
-        // contradiction resolves towards the signal that cannot be stale
-        // without the user noticing.
+        // Focused beats not-visible: mutter can leave `SUSPENDED` set on a window that
+        // has been uncovered, which would hold a window the user is looking at to
+        // 1 present/s (`docs/analysis/log-startup.md`). Minimised and other-workspace
+        // windows report unfocused too, so they still throttle.
         ThrottleWhen::Visible => visible != Some(false) || focused == Some(true),
     }
 }
 
+/// Send a zero-delta `nativePassMouseMove` while a key is held, or walking
+/// without touching the mouse is throttled to 1 present/s. Only this native
+/// holds the throttle off, not the held key or touch events, and the delta can
+/// be zero (`docs/analysis/log-window-graphics.md` §1d).
+///
+/// The position is the last one a real pointer reported. The engine takes it as
+/// absolute and hit-tests it, so an invented one would hover whatever is there;
+/// with none seen, nothing is sent.
 pub fn idle_keepalive() {
     if KEYS_HELD_COUNT.load(Ordering::Acquire) == 0 {
         return;
     }
-    // Engine idle throttling triggers after ~13 seconds without pointer input;
-    // a 10 Hz keepalive prevents throttling while keys are held without firing
-    // zero-delta JNI calls on every pump wakeup.
+        // Well inside the second or so the throttle takes to return once moves stop,
+        // without a JNI call on every pump wakeup.
     const KEEPALIVE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
     if since_last_mouse_move().is_some_and(|since| since < KEEPALIVE_INTERVAL) {
         return;
@@ -160,77 +93,21 @@ pub fn idle_keepalive() {
 }
 
 /// When, around a game starting, to tell the engine that a pointer exists: from
-/// the moment it announces the experience, four times a second until
-/// [`NEW_GAME_SEED_SECONDS`] after the last thing it announced.
+/// the experience announcement, four times a second until
+/// [`NEW_GAME_SEED_SECONDS`] after the last announcement.
 ///
-/// ## Why this exists (#29)
+/// Without it, movement keys are dead after a join from Roblox's own Play button
+/// until the character respawns (#29). Input has to reach the new DataModel while
+/// it is loading: one event is not always enough, and the same events a few
+/// seconds late change nothing. `INFERRED`: the movement controls are chosen
+/// once, at spawn, and a DataModel that has seen no input gets a phone's scheme.
+/// The schedule is dense and early because no sparser one held in every join.
+/// Measurements are in `docs/analysis/movement-keys.md`.
 ///
-/// After a join made with the Play button in Roblox's own app, WASD, Space and
-/// the arrows do nothing until the character respawns, while Escape, the
-/// camera and every mouse click still work. Measured 2026-10-05 on one
-/// signed-in `CordialTest` client, nested headless sway, the same Play click
-/// each time, movement scored by whether the character walked in a screenshot
-/// pair across a 2.5 s hold of W (an idle pair is the control, a respawn at the
-/// start of the session was the positive control, and every pair was read by
-/// eye because UI animation fools the pixel score). All events below went
-/// through `nativePassMouseMove` or `nativePassKeyEvent`:
-///
-/// Steal An Egg, events hand-driven:
-///
-/// | what reached the engine around the join | joins | walked |
-/// |---|---|---|
-/// | nothing | 9 | 0 |
-/// | pointer motion from the click until the load finished | 4 | 4 |
-/// | one move at the load, to where the pointer was | 2 | 2 |
-/// | one move at the load, to somewhere else | 2 | 2 |
-/// | pointer motion for five seconds from the load | 2 | 2 |
-/// | shift taps until the load finished | 2 | 2 |
-/// | pointer motion starting ten seconds after the load | 3 | 0 |
-///
-/// AI Town, the same client, the hovers this file sends switched off and the
-/// events hand-driven, or the built schedule switched on:
-///
-/// | what reached the engine around the join | joins | walked |
-/// |---|---|---|
-/// | nothing | 4 | 0 |
-/// | one move at the load | 2 | 0 |
-/// | built schedule v1: once a second, from the load for six seconds | 7 | 4 |
-/// | pointer motion from the click until the load | 3 | 3 |
-/// | pointer motion for five seconds from the load | 1 | 1 |
-/// | a hover every 250 ms from the click until six seconds after the load | 5 | 5 |
-///
-/// So input has to reach the new DataModel while it is deciding, one event is not
-/// always enough, and the same events a few seconds late change nothing. In AI
-/// Town the world is on screen about a second after the load callback, so the
-/// decision sits close to the load and can fall before it. **`INFERRED`**: that
-/// the movement controls are chosen once, at spawn, from the input the new
-/// DataModel has seen by then, and that a DataModel that has seen none gets the
-/// scheme a phone would. The mechanism has not been observed, only its
-/// signature. It would also explain why a join from a link tends to escape: a
-/// real pointer usually moves while the place loads.
-///
-/// Cordial's labels were not the cause. Every pointer event carries
-/// `SOURCE_MOUSE`/`TOOL_TYPE_MOUSE`, the keyboard goes through
-/// `nativePassKeyEvent`, which carries no device at all, and the engine is
-/// never asked for an `InputDevice` or a keyboard `Configuration`.
-///
-/// ## What it sends, and when not to
-///
-/// A zero-delta hover at the last place the pointer was, through the same
-/// native a mouse move uses. With no pointer seen yet, at the window's centre
-/// -- but only when the engine was told there is no touchscreen: on a machine
-/// with a touchscreen and no mouse, telling the engine one exists would be a
-/// stub that lies, and the player there really is on touch. Without the centre
-/// a join nobody moves a mouse through (a headless X server, a launch from a
-/// script) got no seed at all, and Bee Swarm Simulator's ControlScript then
-/// died in `MasterControl.Disable` with its loading screen up for good:
-/// 15 of 16 such joins, 0 of 8 once the pointer moved. See [`seed_position`].
-///
-/// Four a second for the join, which is ten to twelve seconds of events, because
-/// the cost of an extra hover is nil and the only schedule that held in every
-/// hand-driven join was dense and began early. **The built schedule below has
-/// not been run against a join**; it is the hand-driven one, moved into the
-/// pump.
+/// The hover is zero-delta at the last place the pointer was; see
+/// [`seed_position`] for when none has been seen. Without that fallback, joins
+/// nobody moves a mouse through can leave Bee Swarm Simulator's loading screen
+/// up for good.
 #[derive(Debug, Default)]
 pub struct NewGameSeed {
     seen_bumps: u32,
@@ -258,11 +135,9 @@ impl NewGameSeed {
         Self { seen_bumps: 0, since: None, sent: 0 }
     }
 
-    /// `bumps` is the engine's experience-start count plus its game-loaded
-    /// count. Any change starts a fresh window, and a join moves it twice or
-    /// more -- the start, then the load, a second or three later -- so the
-    /// window runs from the start to the load plus [`NEW_GAME_SEED_SECONDS`],
-    /// and a bump inside a window restarts the schedule rather than doubling it.
+        /// `bumps` is the engine's experience-start count plus its game-loaded
+        /// count. Any change restarts the schedule, so the window runs from a join's
+        /// start to [`NEW_GAME_SEED_SECONDS`] after its load.
     pub fn due(&mut self, bumps: u32, now: std::time::Instant) -> SeedDue {
         if bumps != self.seen_bumps {
             self.seen_bumps = bumps;
@@ -273,15 +148,11 @@ impl NewGameSeed {
             return SeedDue::No;
         };
         let elapsed = now.saturating_duration_since(since).as_millis() as u64;
-        // The window is over once the last hover's interval has passed.
-        // Without this a tick arriving long afterwards would still find hovers
-        // owed.
+                // Or a tick arriving long afterwards would still find hovers owed.
         if elapsed >= NEW_GAME_SEED_SECONDS * 1000 + NEW_GAME_SEED_INTERVAL_MS {
             return SeedDue::No;
         }
-        // One hover per interval elapsed: the first at 0, the next once an
-        // interval has passed, and so on. `sent` is how many have gone out, and
-        // a late tick owes the one it is on, not the backlog.
+                // One hover per interval elapsed; a late tick owes only the current one.
         let owed = elapsed / NEW_GAME_SEED_INTERVAL_MS + 1;
         if u64::from(self.sent) >= owed {
             return SeedDue::No;
@@ -296,10 +167,9 @@ impl NewGameSeed {
     }
 }
 
-/// Whether the hovers are sent at all. `CORDIAL_NO_GAME_SEED=1` turns them off
-/// at launch and the control socket's `gameseed on|off` flips them while the
-/// client runs, because the only way to show the hover is what moves the
-/// character is to join with it off and with it on in the same session.
+/// Whether the hovers are sent. `CORDIAL_NO_GAME_SEED=1` turns them off, and
+/// `gameseed on|off` on the control socket flips it live, so a join can be
+/// compared with and without in one session.
 static GAME_SEED_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 pub fn set_game_seed(on: bool) {
@@ -336,21 +206,16 @@ fn seed_pointer_on(canvas: (i32, i32), first: bool) -> bool {
              input state is not left at the phone default (#29)"
         );
     }
-    // Not `pass_mouse_move_delta`, which records a seen pointer. The centre is
-    // not one: recorded, it made every later join in the session hover at the
-    // first window's centre after a resize, and dropped the note above.
+        // Not `pass_mouse_move_delta`: that records a seen pointer, and every later
+        // join would then hover at this window's centre, even after a resize.
     send_mouse_move(x, y, 0.0, 0.0);
     true
 }
 
-/// Where the seed hovers: the last pointer seen, else the canvas centre when
-/// the engine was told there is no touchscreen, else nowhere.
-///
-/// The centre is not a guess about a device. With no touchscreen reported the
-/// engine has already been told the player has none, a mouse event is the only
-/// pointer event this client can deliver, and a join that gets no input at all
-/// is left at the phone default that #29 is about. A canvas of no size means no
-/// window yet, and a hover there would be at a place that does not exist.
+/// Where the seed hovers: the last pointer seen; else the canvas centre, but only
+/// if the engine was told there is no touchscreen (a touch-only player has no
+/// mouse, and saying otherwise would be a stub that lies); else nowhere. A canvas
+/// of no size means there is no window yet.
 fn seed_position(seen: Option<(f32, f32)>, touch_reported: bool, canvas: (i32, i32)) -> Option<(f32, f32)> {
     if seen.is_some() {
         return seen;
@@ -365,9 +230,7 @@ mod tests {
     use super::super::touch::report_touchscreen;
     use super::*;
 
-    /// The whole policy table, because the interesting cases are the ones
-    /// nobody thinks about: a backend that does not know, and a window that is
-    /// unfocused but plainly visible on the other monitor.
+        /// The whole policy table.
     #[test]
     fn the_keepalive_stops_only_where_the_setting_says_it_should() {
         use ThrottleWhen::*;
@@ -380,25 +243,18 @@ mod tests {
         // Unfocused throttles on lost focus and ignores visibility.
         assert!(!keepalive_wanted(Unfocused, Some(false), Some(true)));
         assert!(keepalive_wanted(Unfocused, Some(true), Some(false)));
-        // Visible is the default, and the case it exists for: a window on the
-        // second monitor, not focused, still being watched.
+                // The default's own case: unfocused on a second monitor, still watched.
         assert!(keepalive_wanted(Visible, Some(false), Some(true)));
         assert!(!keepalive_wanted(Visible, Some(false), Some(false)));
-        // **Focused but reported not visible keeps running.** This asserted
-        // the opposite until 2026-09-05, and the opposite is the bug: mutter
-        // leaves `SUSPENDED` set on a window that has been uncovered, so the
-        // pair happens to a window the user is looking at and the engine sits
-        // at its 1.0/s idle throttle until the flag clears. See
-        // `keepalive_wanted` for the measurement.
+                // Mutter can leave `SUSPENDED` on an uncovered window, so this pair
+                // happens to a window the user is looking at.
         assert!(
             keepalive_wanted(Visible, Some(true), Some(false)),
             "a focused window is being looked at, whatever a sticky SUSPENDED says"
         );
-        // And the throttle still works where it is meant to: minimised reports
-        // both, and so does a window on another workspace.
+                // Minimised and other-workspace windows report both, so still throttle.
         assert!(!keepalive_wanted(Visible, Some(false), Some(false)));
-        // "Not known" is not "not visible". X11 tracks neither and must keep
-        // the behaviour it has always had rather than throttling itself.
+                // "Not known" is not "not visible": X11 tracks neither.
         assert!(keepalive_wanted(Visible, None, None));
         assert!(keepalive_wanted(Unfocused, None, None));
     }
@@ -407,9 +263,7 @@ mod tests {
         base + std::time::Duration::from_millis(ms)
     }
 
-    /// Nothing is owed before the engine has announced anything, however long
-    /// the client has been up: the seed is for a new DataModel, not for the
-    /// Home page.
+        /// The seed is for a new DataModel, not for the Home page.
     #[test]
     fn no_seed_before_any_game_has_started() {
         let base = std::time::Instant::now();
@@ -419,8 +273,7 @@ mod tests {
         }
     }
 
-    /// The first tick after the count moves owes one hover, and only one until
-    /// an interval has passed; the pump runs thousands of times a second.
+        /// One hover at once, and no more until an interval has passed.
     #[test]
     fn an_announcement_owes_one_hover_at_once() {
         let base = std::time::Instant::now();
@@ -432,8 +285,7 @@ mod tests {
         assert_eq!(seed.due(1, seed_at(base, NEW_GAME_SEED_INTERVAL_MS)), SeedDue::Again);
     }
 
-    /// One every interval, for the whole window, then nothing for the rest of
-    /// the session.
+        /// One every interval for the whole window, then nothing.
     #[test]
     fn hovers_continue_at_the_interval_then_stop() {
         let base = std::time::Instant::now();
@@ -458,9 +310,8 @@ mod tests {
         );
     }
 
-    /// A join moves the count twice or more. A second bump restarts the
-    /// schedule from itself rather than adding a second set on top, and a
-    /// genuinely later game starts a fresh one.
+        /// A second bump restarts the schedule rather than adding a second set, and
+        /// a later game gets its own.
     #[test]
     fn a_second_bump_restarts_the_window_and_a_later_game_gets_its_own() {
         let base = std::time::Instant::now();
@@ -477,8 +328,7 @@ mod tests {
         assert_eq!(seed.due(3, seed_at(base, 120_001)), SeedDue::First);
     }
 
-    /// A tick that arrives late does not owe the hovers it missed, only the
-    /// one it is on: they would all land in the same instant and prove nothing.
+        /// Missed hovers would all land in the same instant and prove nothing.
     #[test]
     fn a_late_tick_owes_one_hover_not_a_backlog() {
         let base = std::time::Instant::now();
@@ -488,10 +338,8 @@ mod tests {
         assert_eq!(seed.due(1, seed_at(base, 4_101)), SeedDue::No);
     }
 
-    /// With no pointer ever seen, a touchscreen-only seat has nothing honest to
-    /// hover and must not be handed a mouse; a seat with no touchscreen (a
-    /// headless X server, where nobody moves one) gets the centre, because
-    /// without any input its join is left at the phone default.
+        /// A seat with a touchscreen and no pointer must not be handed a mouse; one
+        /// without (a headless X server) gets the centre.
     #[test]
     fn where_the_seed_hovers() {
         let canvas = (1920, 1080);
@@ -506,10 +354,9 @@ mod tests {
         assert_eq!(seed_position(None, false, (0, 0)), None, "no window yet");
     }
 
-    /// The wiring around [`seed_position`]: what `report_touchscreen` told the
-    /// engine decides whether there is a centre hover, and the centre is not
-    /// then taken for a pointer somebody moved. The only test that writes
-    /// either static, so it cannot race another.
+        /// The reported touchscreen decides the centre hover, which is then not taken
+        /// for a real pointer. The only test that writes either static, so it cannot
+        /// race another.
     #[test]
     fn the_seed_follows_the_reported_touchscreen_and_records_no_pointer() {
         let canvas = (1920, 1080);
