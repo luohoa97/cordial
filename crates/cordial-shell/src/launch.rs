@@ -450,6 +450,10 @@ pub fn spawn(build: &Build, claim: Claim, request: LaunchRequest<'_>) -> Result<
     // the client spells that.
     pass(&mut command, "touchscreen", config.touchscreen.as_env());
 
+    // Not at 100%, which is what the client does without it, so that a
+    // `CORDIAL_RENDER_SCALE` Cordial itself was started with still counts.
+    pass(&mut command, "render_scale", (config.render_scale != 100).then(|| format!("{}%", config.render_scale)));
+
     // Close on leave, and **only when it is on**. The client's own gate wants
     // one of "1", "true" or "yes" and reads everything else as off, so the
     // absent case and the off case agree without this having to spell either.

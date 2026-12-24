@@ -249,6 +249,18 @@ impl Touchscreen {
     }
 }
 
+/// What the Render scale row offers, in percent of the screen's resolution.
+pub const RENDER_SCALES: [u32; 6] = [50, 75, 100, 125, 150, 200];
+
+/// Refuses what the row does not offer, so that [`parse`] reads it as 100.
+fn render_scale<'de, D: serde::Deserializer<'de>>(from: D) -> Result<u32, D::Error> {
+    let percent = u32::deserialize(from)?;
+    if RENDER_SCALES.contains(&percent) {
+        return Ok(percent);
+    }
+    Err(serde::de::Error::custom(format!("{percent} is not one of {RENDER_SCALES:?}")))
+}
+
 /// Which Vulkan present mode the client asks the driver for.
 ///
 /// FIFO queues an image per refresh, wasting no frames but lagging the hand by
@@ -466,6 +478,10 @@ pub struct ShellConfig {
     /// Whether games are told about a touchscreen. See [`Touchscreen`].
     #[serde(default)]
     pub touchscreen: Touchscreen,
+    /// How sharply the game is drawn, in percent of the screen's resolution. One
+    /// of [`RENDER_SCALES`].
+    #[serde(deserialize_with = "render_scale")]
+    pub render_scale: u32,
     /// What Cordial does about a new Roblox build without being asked, and over
     /// which connections it may fetch one.
     ///
@@ -665,6 +681,7 @@ impl Default for ShellConfig {
             throttle: ThrottleWhen::default(),
             pointer_acceleration: PointerAcceleration::default(),
             touchscreen: Touchscreen::default(),
+            render_scale: 100,
             graphics: "automatic".to_string(),
             graphics_optimization_mode: GraphicsOptimization::default(),
             present_mode: PresentMode::default(),
@@ -872,6 +889,7 @@ pub(crate) fn every_setting_changed() -> ShellConfig {
         throttle: ThrottleWhen::Unfocused,
         pointer_acceleration: PointerAcceleration::UnlockedCursor,
         touchscreen: Touchscreen::Always,
+        render_scale: 75,
         automatic_updates: cordial_update::settings::Automatic::Manual,
         download_on: cordial_update::settings::DownloadOn { metered: true },
         graphics: "gles".into(),
@@ -1062,6 +1080,17 @@ mod tests {
         }
         save(&p, &load(&p)).unwrap();
         assert_eq!(std::fs::read_to_string(&p).unwrap(), written);
+    }
+
+    #[test]
+    fn an_unusable_render_scale_is_native_and_costs_no_other_setting() {
+        let p = scratch("render-scale.json");
+        for (stored, expected) in [("75", 75), ("200", 200), ("0", 100), ("75.5", 100), ("\"big\"", 100), ("null", 100)]
+        {
+            std::fs::write(&p, format!(r#"{{"appearance":"dark","render_scale":{stored}}}"#)).unwrap();
+            let config = load(&p);
+            assert_eq!((config.render_scale, config.appearance), (expected, AppearanceScheme::Dark), "{stored}");
+        }
     }
 
     #[test]

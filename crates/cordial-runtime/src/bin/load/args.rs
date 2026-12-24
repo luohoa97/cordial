@@ -130,9 +130,11 @@ env:
   CORDIAL_DPI_SCALE=<f>              UI density Roblox lays out against, in
                                      physical pixels per dp. Defaults to the
                                      Wayland output's scale (1.0 on X11)
-  CORDIAL_RENDER_SCALE=<f>           Wayland: pixels rendered per logical
-                                     pixel. Defaults to the output's scale; 1
-                                     is cheaper and blurrier on a HiDPI one
+  CORDIAL_RENDER_SCALE=<f>|<n>%      Wayland: pixels rendered per logical
+                                     pixel, or a percentage of the output's own
+                                     scale, which is what Settings sends.
+                                     Defaults to 100%; lower is cheaper and
+                                     blurrier
   CORDIAL_PLATFORM_NAME=<name>       what Cordial answers when the engine asks
                                      which platform it is on. Defaults to the
                                      device profile's: Windows for pc-windows-11,

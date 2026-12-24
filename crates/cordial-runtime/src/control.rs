@@ -136,8 +136,8 @@ pub fn declared_settings() -> BTreeMap<String, Applies> {
 /// profile are settled before engine initialisation, the present mode is a
 /// swapchain field only the engine rebuilds, the Vulkan layers load at instance
 /// creation, the unpacked-plugin list is built once (ADR-038), and the engine
-/// is told about the touchscreen once (ADR-079).
-pub const NEXT_LAUNCH_KEYS: [&str; 7] = [
+/// is told about the touchscreen (ADR-079) and its density once.
+pub const NEXT_LAUNCH_KEYS: [&str; 8] = [
     "graphics",
     "graphics_optimization_mode",
     "present_mode",
@@ -145,6 +145,7 @@ pub const NEXT_LAUNCH_KEYS: [&str; 7] = [
     "vkbasalt",
     "unpacked_plugins",
     "touchscreen",
+    "render_scale",
 ];
 
 static SERVER: OnceLock<Server> = OnceLock::new();
