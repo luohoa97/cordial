@@ -32,7 +32,7 @@ use std::path::{Path, PathBuf};
 pub const MAX_FIELDS: usize = 64;
 
 /// How long a `text` answer may be, so one paste cannot make the document megabytes. Not a
-/// security boundary: the whole document is capped at [`MAX_BYTES`] as well.
+/// security boundary: the whole document is capped at `MAX_BYTES` as well.
 pub const MAX_TEXT_BYTES: usize = 4 * 1024;
 
 /// One declared field, as it appears in `plugin.json`.
