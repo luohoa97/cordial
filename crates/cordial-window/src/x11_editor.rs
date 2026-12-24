@@ -1,29 +1,23 @@
-//! The text editor on the X11 backend: a small GTK window over the focused
-//! Roblox TextBox, holding a real `gtk::Text` that owns the text.
-//!
+//! The text editor on the X11 backend: a small GTK window over the focused Roblox
+//! TextBox, holding a `gtk::Text` that owns the text.
 //! [ADR-062](../../../docs/adr/ADR-062-the-x11-editor-is-an-override-redirect-window.md)
-//! has the decision, alternatives and which window managers were measured.
+//! has the decision and which window managers were measured.
 //!
-//! * The engine's window is a bare Xlib one created before GTK
-//!   (`cordial-runtime`'s `android/window.rs`), and nothing reparents it
-//!   (ADR-024), which would move keyboard focus off the connection that reads the
-//!   game's keys.
-//! * The editor is a separate toplevel made **override-redirect** after it is
-//!   realised, placed with `XMoveResizeWindow` and focused with
-//!   `XSetInputFocus`, so no window manager decides its placement or focus.
-//! * On a compositing desktop it is ARGB and transparent over the box. On a bare
-//!   X server a transparent window is painted *black*, so there it is opaque, in
-//!   a colour read from the pixels it covers or chosen to contrast with the text.
+//! The editor is a separate toplevel made override-redirect after it is realised,
+//! placed with `XMoveResizeWindow` and focused with `XSetInputFocus`, so no window
+//! manager decides either. Nothing reparents the engine's bare Xlib window
+//! (ADR-024), which would move keyboard focus off the connection that reads the
+//! game's keys. Without a compositor a transparent window is painted black, so
+//! there the editor is opaque.
 //!
-//! **Keyboard focus is the part that is not obvious.** While a box is focused the
-//! editor holds X input focus, so the engine's connection hears no keys, which is
-//! why `dispatch_key` has nothing to guard against. [`X11Editor::tick`] handles
-//! three ways focus moves: a focus-follows-mouse manager handing it back to the
-//! engine (taken straight back), the user switching application (the editor
-//! hides) and the engine window being unmapped.
+//! While a box is focused the editor holds X input focus, so the engine's
+//! connection hears no keys and `dispatch_key` has nothing to guard against.
+//! [`X11Editor::tick`] takes focus back from a focus-follows-mouse manager, and
+//! hides the editor when the user switches application or the engine window is
+//! unmapped.
 //!
-//! Every Xlib symbol is looked up with `dlsym`, never linked: this crate must
-//! build on hosts with no X headers, and GTK already pulled the symbols in.
+//! Xlib symbols are looked up with `dlsym`, never linked: this crate must build on
+//! hosts with no X headers.
 
 use crate::editor::{EditorCore, EDITOR_SHEET};
 use crate::host_window::TextOverlay;
@@ -170,19 +164,13 @@ impl X {
     }
 }
 
-/// Bring GTK up on the X11 backend, for a process whose engine window is a bare
-/// Xlib one.
+/// Bring GTK up on the X11 backend, for a process whose engine window is bare
+/// Xlib.
 ///
-/// Both halves of the backend choice, for the reason `host_window::init_wayland`
-/// spells out: `GDK_BACKEND` and the allowed-backends call are two filters and
-/// their intersection can be empty, which is a GTK that opens no display and
-/// says nothing. A session that exports `GDK_BACKEND=wayland` and runs Cordial
-/// with `CORDIAL_X11=1` is exactly that.
-///
-/// `GSK_RENDERER=cairo` unless the user chose one: the editor is a few hundred
-/// pixels of text, a GL renderer would open a second EGL context beside the
-/// engine's for it (ADR-047 is the history of how that goes), and cairo is
-/// what worked on every X server this was run against.
+/// Both `GDK_BACKEND` and the allowed backends are set, as
+/// `host_window::init_wayland` does: the two filters can intersect to nothing, and
+/// GTK then opens no display without saying so. `GSK_RENDERER=cairo` unless the
+/// user chose one, to avoid a second EGL context beside the engine's (ADR-047).
 pub fn init() -> Result<(), String> {
     if gtk::is_initialized() {
         return Ok(());
@@ -472,11 +460,8 @@ impl X11Editor {
         });
     }
 
-    /// Make GTK's window override-redirect, once per X window it creates.
-    ///
-    /// Done between `realize` and the first map: attributes of a mapped window
-    /// cannot be changed to this, and a window the window manager has already
-    /// seen is its to manage.
+    /// Make GTK's window override-redirect, once per X window. Must run between
+    /// `realize` and the first map, or the window manager already owns it.
     fn ensure_override_redirect(&self) -> Option<Window> {
         WidgetExt::realize(&self.window);
         let surface = self.window.surface()?;
@@ -694,13 +679,9 @@ fn window_sheet(opaque: Option<u32>) -> String {
     }
 }
 
-/// An opaque colour for the editor when nothing composites it.
-///
-/// The pixel the box showed if one could be read and it contrasts with the
-/// text; otherwise whichever of near-black and near-white the text is not.
-/// `INFERRED` as a match for the box: it is right where the box is one flat
-/// colour, which Roblox's own fields are, and a gradient or an image behind
-/// the field would show as a flat patch.
+/// An opaque colour for the editor when nothing composites it: the sampled pixel
+/// if it contrasts with the text, else near-black or near-white. `INFERRED` as a
+/// match for the box; a gradient or image behind the field shows as a flat patch.
 pub fn opaque_background(text_color: u32, sampled: Option<u32>) -> u32 {
     let text = luma(text_color);
     if let Some(s) = sampled {

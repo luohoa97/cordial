@@ -1,22 +1,17 @@
-//! GDK's view of the monitors as a list shaped like
-//! `cordial_runtime::refresh::Output`, kept current as the desktop changes.
+//! GDK's monitors as a list shaped like `cordial_runtime::refresh::Output`, kept
+//! current as the desktop changes.
 //!
-//! [`Output`] is a second, identically-shaped type, because `cordial-runtime`
-//! depends on this crate and the reverse edge is a Cargo cycle. For the same
-//! reason nothing here decides what `refresh.rs` decides (`supported_from`,
-//! `current_for`, `worth_announcing`): [`watch`] takes a callback and calls no
-//! engine function.
-//!
-//! ## Why two listeners
+//! [`Output`] is a second, identically shaped type because `cordial-runtime`
+//! depends on this crate and the reverse edge is a cycle. For the same reason
+//! nothing here decides what `refresh.rs` decides: [`watch`] only calls back.
 //!
 //! A monitor appearing or disappearing is `items-changed` on
-//! [`gdk::Display::monitors`]. The window moving to another monitor changes
-//! nothing in that list, and there is no `notify::monitor`, so every `notify::`
-//! on the surface is rechecked; the check is cheap and idempotent, and a caller
-//! should filter with `refresh::worth_announcing`.
+//! [`gdk::Display::monitors`]. A window moving to another monitor changes nothing
+//! there and has no `notify::monitor`, so every `notify::` on the surface is
+//! rechecked.
 //!
-//! **INFERRED:** the hotplug and window-crosses-outputs branches have never been
-//! seen to fire; only the single-monitor path has been exercised.
+//! **INFERRED:** the hotplug and crossing-outputs branches have never been seen
+//! to fire.
 
 use libadwaita::gtk;
 use libadwaita::gtk::gdk;
@@ -35,22 +30,14 @@ pub struct Output {
     pub current: bool,
 }
 
-/// Every monitor GDK currently lists, each carrying whether this window is
-/// mostly on it.
-///
-/// Empty rather than an error when there is no default display or the window
-/// has no surface yet -- both are ordinary before the window is mapped, and
-/// `refresh.rs`'s own functions already treat an empty list as "nothing
-/// plausible is known" rather than a fault.
+/// Every monitor GDK lists, marking the one this window is mostly on. Empty
+/// without a default display or surface, both normal before the window is mapped.
 pub fn outputs(window: &impl IsA<gtk::Window>) -> Vec<Output> {
     let window = window.as_ref();
     let Some(display) = gdk::Display::default() else { return Vec::new() };
 
-    // `monitor_at_surface` is what ADR-011's refresh.rs calls out by name as
-    // the answer to "mostly on", for the window straddling two outputs case
-    // its own header describes. `window.surface()` is `None` before the
-    // window is realised, which this treats the same as "no current
-    // monitor" rather than as a fault.
+    // `monitor_at_surface` answers "mostly on" for a window across two outputs.
+    // There is no surface before the window is realised.
     let current_monitor = window.surface().and_then(|s| display.monitor_at_surface(&s));
 
     let monitors = display.monitors();
@@ -58,17 +45,11 @@ pub fn outputs(window: &impl IsA<gtk::Window>) -> Vec<Output> {
         .filter_map(|i| monitors.item(i))
         .filter_map(|obj| obj.downcast::<gdk::Monitor>().ok())
         .map(|m| {
-            // GDK's own millihertz-to-hertz conversion is
-            // `refresh::hz_from_millihertz`, which this cannot call -- see
-            // this file's header. Its whole body is `mhz as f32 / 1000.0`;
-            // reproducing that division here is not a second copy of a
-            // *decision*, there is none to make, only a unit to convert on
-            // the way into a `Vec<Output>` this file is allowed to build.
+            // `refresh::hz_from_millihertz` is out of reach (see the header); this is
+            // the same unit conversion.
             let hz = m.refresh_rate() as f32 / 1000.0;
-            // `gdk::Monitor` is a GObject wrapper; `PartialEq` on it compares
-            // the underlying pointer, which is what "the same monitor"
-            // actually means here rather than, say, equal geometry -- two
-            // identical monitors side by side must not be confused for one.
+            // `PartialEq` on `gdk::Monitor` compares the object, so two identical
+            // monitors side by side are not confused for one.
             let current = current_monitor.as_ref() == Some(&m);
             Output { hz, current }
         })
@@ -82,14 +63,9 @@ type OnChange = Rc<dyn Fn(&[Output])>;
 /// surface does not recompute and log on every single property.
 struct State {
     window: gtk::Window,
-    /// The list last reported, compared whole so a recheck that changed
-    /// nothing -- the common case, since GDK's `notify::` is not scoped to
-    /// properties this file cares about -- neither logs nor calls back.
-    /// `refresh::worth_announcing`'s hundredth-hertz tolerance and its
-    /// "supported can shrink, current losing its answer is not news" rules
-    /// are `cordial_runtime`'s to apply once this list reaches a caller that
-    /// can reach them; this equality is only "did anything at all change",
-    /// deliberately coarser and not a substitute for that comparison.
+    /// The list last reported, compared whole so a recheck that changed nothing (the
+    /// usual case) does not call back. Coarser than `refresh::worth_announcing`,
+    /// which the caller still has to apply.
     last: Rc<Cell<Option<Vec<Output>>>>,
     on_change: OnChange,
 }
@@ -114,15 +90,12 @@ fn log(outputs: &[Output]) {
     tracing::info!(target: "display", "refresh -- {} monitor(s): {outputs:?}", outputs.len());
 }
 
-/// Start watching this window's monitors.
+/// Start watching this window's monitors. `on_change` gets the fresh list
+/// whenever it differs from the last one, and once immediately (typically empty,
+/// before the window is mapped).
 ///
-/// `on_change` gets the fresh `Output` list whenever it differs from the last
-/// one, and once immediately (typically an empty list, before the window is
-/// mapped), so a caller need not seed itself.
-///
-/// This is not the point at which to decide whether the engine should be told;
-/// this crate cannot reach the functions that decide it. From
-/// `cordial-runtime`'s side it would look like:
+/// Deciding whether to tell the engine belongs to the caller. With the runtime's
+/// `refresh` module it would look like:
 ///
 /// ```ignore
 /// let previous_current = Rc::new(Cell::new(None));
@@ -146,10 +119,8 @@ pub fn watch(window: &impl IsA<gtk::Window>, on_change: impl Fn(&[Output]) + 'st
     let state =
         Rc::new(State { window: window.clone(), last: Rc::new(Cell::new(None)), on_change: Rc::new(on_change) });
 
-    // Fires once up front, on whatever the window already knows -- usually
-    // "no surface yet", reported as an empty list rather than skipped. The
-    // real answer follows moments later once GTK has mapped the window and
-    // the hooks below fire.
+    // Once up front, usually with no surface yet and so an empty list. The hooks
+    // below fire when GTK maps the window.
     state.recheck();
 
     // Hotplug: a monitor being added or removed changes the list regardless
@@ -159,29 +130,18 @@ pub fn watch(window: &impl IsA<gtk::Window>, on_change: impl Fn(&[Output]) + 'st
         display.monitors().connect_items_changed(move |_, _, _, _| s.recheck());
     }
 
-    // The window landing on a different monitor changes which one is
-    // current. There is no dedicated signal for that -- see this file's
-    // header -- so this connects broadly and relies on `State::recheck`'s
-    // whole-list comparison to drop the notifications that were about
-    // something else.
+    // No signal says the window changed monitor, so connect broadly and let
+    // `State::recheck`'s comparison drop the rest.
     hook_surface_notify(&window, &state);
 
-    // The surface GDK hands back is a new object each time the window is
-    // realised, so the hook above has to be reinstalled whenever that
-    // happens rather than assumed to survive it. In the ordinary case -- one
-    // present, one surface, for the life of the window -- this fires zero
-    // further times and costs nothing.
+    // Each realise gives a new surface object, so reinstall the hook then.
     let s = state.clone();
     window.connect_realize(move |w| hook_surface_notify(w, &s));
 }
 
-/// Connect to every property-change notification the window's current
-/// surface fires, if it has one yet.
-///
-/// A no-op before the window is realised, which is why [`watch`] also hooks
-/// `realize`: calling this from both places means neither ordering --
-/// watching a window that is already on screen, or watching one that is
-/// about to be built -- leaves the surface unwatched.
+/// Connect to every property notification of the window's current surface, if it
+/// has one. [`watch`] also hooks `realize`, so a window already shown and one not
+/// yet realised are both covered.
 fn hook_surface_notify(window: &gtk::Window, state: &Rc<State>) {
     let Some(surface) = window.surface() else { return };
     let s = state.clone();
