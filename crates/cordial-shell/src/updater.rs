@@ -5,7 +5,7 @@
 //! a control that comes and goes is hard to find when wanted and moves
 //! everything beside it when it arrives.
 //!
-//! Choosing a build is configuration and lives on the Roblox page in Settings.
+//! Choosing a build is configuration and lives on the Version page in Settings.
 //! The window behind this button answers which build is here and whether Roblox
 //! has published a newer engine, with one control. A second APK picker here
 //! would be a second way to set one value, and those drift.
@@ -119,6 +119,14 @@ pub struct Checked {
     /// interface knows about and does not mention is the same shape as a stub
     /// reporting success.
     entries_why: Option<String>,
+    /// There is no build at all, which `installed` alone does not say: it is
+    /// also `None` while `CORDIAL_APK` names the build for this run.
+    missing: bool,
+}
+
+/// See [`Checked::missing`].
+fn nothing_installed() -> bool {
+    install::updates_blocked().is_none() && installed_version().is_none()
 }
 
 impl Checked {
@@ -135,6 +143,7 @@ impl Checked {
     /// compares two values from the same sources as before.
     fn reread_installed(&mut self) {
         self.installed = install::installed_version();
+        self.missing = nothing_installed();
     }
 
     /// Whether a newer build is *established*, not assumed.
@@ -152,6 +161,11 @@ impl Checked {
             (Some(here), Some(there)) => version::is_newer(there, here),
             _ => false,
         }
+    }
+
+    /// Whether the button downloads: for a newer build, and for the first one.
+    fn offers_download(&self) -> bool {
+        self.update_available() || (self.missing && self.obtainable.is_some())
     }
 
     /// Roblox announced a build newer than anything installable here.
@@ -172,7 +186,7 @@ impl Checked {
 ///
 /// It takes no config path, unlike everything else in the shell that opens a
 /// window: nothing this button leads to writes a setting any more. The APK
-/// picker it used to carry is on the Roblox page in Settings and nowhere else.
+/// picker it used to carry is on the Version page in Settings and nowhere else.
 pub fn header_button(parent: &impl IsA<gtk::Window>, config: Rc<RefCell<ShellConfig>>) -> gtk::Button {
     let parent = parent.as_ref().clone();
     let button = gtk::Button::from_icon_name(PACKAGE_ICON);
@@ -336,7 +350,8 @@ fn banner_text(last: &Option<Checked>, automatic: Automatic) -> Option<(String, 
         // Roblox published something this architecture has no build of. Said
         // plainly, because the alternative is a user reading release notes for
         // a version they cannot have and concluding Cordial is broken.
-        if checked.newer_announced_than_obtainable() {
+        // Not without a build: "the newest one there is" is then not here.
+        if !checked.missing && checked.newer_announced_than_obtainable() {
             if let Some(latest) = checked.latest_major() {
                 return Some((
                     format!(
@@ -492,7 +507,11 @@ fn check(then: impl Fn(Checked) + 'static) {
             // two this already makes, and `metered` governs the download rather
             // than the check, which this file has always said.
             let obtainable = cordial_update::provider::newest_obtainable();
-            Checked { metered, installed, obtainable, release, entries, entries_why }
+            // Whole here, because the window says it plainly: see `plainly`.
+            if let Err(why) = &release {
+                tracing::warn!(target: "update", "the DevForum did not answer: {why}");
+            }
+            Checked { metered, installed, obtainable, release, entries, entries_why, missing: nothing_installed() }
         },
         then,
     )
@@ -590,7 +609,7 @@ fn raise_if_open() -> bool {
 
 /// The window behind the button: which build is here, what Roblox has published,
 /// and one control. One window for all three states, and no settings on it:
-/// those are a page in Settings and the APK picker is on the Roblox page.
+/// those are a page in Settings and the APK picker is on the Version page.
 pub fn present(
     parent: &gtk::Window,
     config: Rc<RefCell<ShellConfig>>,
@@ -776,15 +795,15 @@ pub fn present(
             dress_banner(&banner_for_paint, checked, automatic);
             let (_, subtitle) = status_lines(checked, automatic);
             let installed = match checked {
-                Some(checked) => version_line(checked.installed.clone()),
+                Some(checked) => version_line(checked.installed.clone(), checked.missing),
                 // Before the first check has landed: the same gate `check`'s
                 // worker applies, so this provisional line and the one that
                 // replaces it once the check answers cannot disagree.
-                None => version_line(installed_version()),
+                None => version_line(installed_version(), nothing_installed()),
             };
             status_line.set_label(&installed);
             action.set_tooltip_text(Some(&format!("{subtitle}\n\n{INSTALLED_DESCRIPTION}")));
-            let available = checked.as_ref().is_some_and(Checked::update_available);
+            let available = checked.as_ref().is_some_and(Checked::offers_download);
             action.set_label(action_label(checked));
             action.set_sensitive(true);
             // The attention the header-bar button wears, on the control that
@@ -854,7 +873,7 @@ pub fn present(
                 // other.
                 let Some(checked) = last.borrow().as_ref().cloned() else { return };
                 let (outcome, is_error) = check_outcome(&checked);
-                let mut text = version_line(checked.installed.clone());
+                let mut text = version_line(checked.installed.clone(), checked.missing);
                 if !outcome.is_empty() {
                     text.push('\n');
                     text.push_str(&outcome);
@@ -914,7 +933,7 @@ pub fn present(
                 b.set_label("Stopping...");
                 return;
             }
-            if !last_for_click.borrow().as_ref().is_some_and(Checked::update_available) {
+            if !last_for_click.borrow().as_ref().is_some_and(Checked::offers_download) {
                 run_check();
                 return;
             }
@@ -1100,6 +1119,7 @@ pub fn present(
     window.set_content(Some(&toolbar));
     // The button, not the changelog — see `notes_body.set_can_focus(false)`.
     GtkWindowExt::set_focus(&window, Some(&action));
+    crate::window::close_on_escape(&window);
     OPEN.with(|open| *open.borrow_mut() = Some(window.downgrade()));
     window.present();
 }
@@ -1137,7 +1157,7 @@ fn action_label(checked: &Option<Checked>) -> &'static str {
         // This used to ask whether a source existed and say `Update…` when
         // none did, with the ellipsis meaning "opens a panel that explains why
         // not". A source exists now, so the button does the thing it names.
-        Some(checked) if checked.update_available() => DOWNLOAD,
+        Some(checked) if checked.offers_download() => DOWNLOAD,
         _ => CHECK,
     }
 }
@@ -1349,7 +1369,7 @@ pub const SETTINGS_DESCRIPTION: &str =
 /// reads as Cordial being broken. It is the wrong thing to say now: neither is
 /// a source Cordial can use, nobody reading this can act on either, and naming
 /// them is telling somebody about doors they have no key to.
-const STORES: &str = "Try again, or choose an APK yourself on the Roblox page in Settings.";
+const STORES: &str = "Try again, or import a file on the Version page in Settings.";
 
 /// What the fetch does, wherever it needs saying.
 ///
@@ -1363,7 +1383,7 @@ const FETCH_EXPLAINS: &str = "Builds come from APKPure, and install only if Robl
 /// It names where the picker went. A group that lost its only control and says
 /// nothing about it reads as a control that failed to appear. Which build a
 /// profile runs is chosen on the Version page, and a file or Sober's build is
-/// imported on the Roblox page (ADR-054).
+/// imported there too (ADR-054).
 const INSTALLED_DESCRIPTION: &str = "Which build a profile runs is chosen on the Version page in Settings.";
 
 /// The top row: which of the three states this is, and why.
@@ -1395,6 +1415,10 @@ fn status_lines(checked: &Option<Checked>, automatic: Automatic) -> (String, Str
         );
     }
 
+    if checked.missing {
+        return (NOT_DOWNLOADED.to_string(), FETCH_EXPLAINS.to_string());
+    }
+
     match (&checked.installed, checked.latest_major()) {
         // The honest ordinary case, and the one that must not be rounded to "up
         // to date": Roblox serves no version for the Android build, so there is
@@ -1415,10 +1439,27 @@ fn status_lines(checked: &Option<Checked>, automatic: Automatic) -> (String, Str
         (_, None) => (
             "Could not check".to_string(),
             match &checked.release {
-                Err(why) => why.to_string(),
+                Err(why) => plainly(why),
                 Ok(_) => "The release notes carried no engine number.".to_string(),
             },
         ),
+    }
+}
+
+const NOT_DOWNLOADED: &str = "Roblox is not downloaded yet.";
+
+/// Why the DevForum did not answer, for the card where its notes would be. The
+/// address and the socket's own words are in the log; here they were twice, and
+/// told somebody without a network nothing they could use.
+fn plainly(why: &Unreachable) -> String {
+    match why {
+        Unreachable::Transport { .. } => {
+            "Roblox's developer forum could not be reached. Check your internet connection and try again.".into()
+        }
+        Unreachable::Status { status, .. } => {
+            format!("Roblox's developer forum answered with an error (HTTP {status}). Try again later.")
+        }
+        other => other.to_string(),
     }
 }
 
@@ -1436,14 +1477,15 @@ fn check_outcome(checked: &Checked) -> (String, bool) {
         return (String::new(), false);
     }
 
+    if let (true, Some(newest)) = (checked.missing, &checked.obtainable) {
+        return (format!("The newest build for this computer is {newest}."), false);
+    }
+
     match (&checked.installed, checked.latest_major()) {
-        (_, None) => {
-            let why = match &checked.release {
-                Err(why) => why.to_string(),
-                Ok(_) => "the release notes carried no engine number.".to_string(),
-            };
-            (format!("Could not check: {why}"), true)
-        }
+        // Why is in the card above, once.
+        (_, None) if checked.release.is_err() => ("Could not check for updates.".to_string(), true),
+        (_, None) => ("Could not check: the release notes carried no engine number.".to_string(), true),
+        (None, Some(_)) if checked.missing => ("No build to download was found. Try again later.".to_string(), true),
         (Some(here), Some(latest)) => (
             format!(
                 "Checked just now: nothing newer. This build is engine {here}, and Roblox's \
@@ -1465,8 +1507,9 @@ fn check_outcome(checked: &Checked) -> (String, bool) {
     }
 }
 
-fn version_line(recorded: Option<String>) -> String {
+fn version_line(recorded: Option<String>, missing: bool) -> String {
     match recorded {
+        None if missing => NOT_DOWNLOADED.to_string(),
         Some(version) => format!("Roblox {version}, the newest build in Cordial's store."),
         // **Not the same claim as "Cordial has fetched none".** That used to
         // be the only reason this branch fired, and it stopped being true
@@ -1533,7 +1576,7 @@ fn release_lines_full(release: &Result<(Release, Notes), Unreachable>, entries: 
             };
             (heading(release, notes), body)
         }
-        Err(why) => ("Could not fetch the release notes".to_string(), why.to_string()),
+        Err(why) => ("Could not fetch the release notes".to_string(), plainly(why)),
     }
 }
 
@@ -1651,6 +1694,7 @@ mod tests {
             // asked" and not "the request failed" -- the second is its own
             // state and gets its own test below.
             entries_why: None,
+            missing: false,
         }
     }
 
@@ -1679,13 +1723,48 @@ mod tests {
 
         // The DevForum did not answer. This one is an error and says why.
         let (line, err) = check_outcome(&checked(None, None));
-        assert!(line.starts_with("Could not check:"), "{line}");
+        assert!(line.starts_with("Could not check"), "{line}");
         assert!(err, "a failed check must be styled as one");
 
         // An update waiting says nothing here, because the button and the
         // banner both already say it.
         let (line, _) = check_outcome(&checked(Some("2.730.1"), Some(736)));
         assert!(line.is_empty(), "expected the button to speak for this state: {line}");
+    }
+
+    /// With no build at all the window said "You are on the newest one there is",
+    /// "Not known." and "Which engine this APK is cannot be read", and offered
+    /// another check.
+    #[test]
+    fn without_a_build_the_window_says_so_and_offers_the_download() {
+        let missing = |latest| Checked { missing: true, ..checked(None, latest) };
+        let there = missing(Some(736));
+        assert!(!there.update_available(), "a first build is not an update, and wears no badge");
+        assert_eq!(action_label(&Some(there.clone())), DOWNLOAD);
+        let ahead = Checked { obtainable: Some("2.735.1".into()), ..there.clone() };
+        assert_eq!(banner_text(&Some(ahead), Automatic::Background), None);
+        assert_eq!(version_line(None, true), NOT_DOWNLOADED);
+        assert!(check_outcome(&there).0.contains("2.736"), "{:?}", check_outcome(&there));
+        for text in [check_outcome(&there).0, status_lines(&Some(there), Automatic::Background).1] {
+            assert!(!text.contains("APK "), "there is no APK to speak of: {text}");
+        }
+        // Nothing to download: the button stays the check.
+        assert_eq!(action_label(&Some(missing(None))), CHECK);
+        let unlisted = Checked { obtainable: None, ..missing(Some(736)) };
+        assert_eq!(action_label(&Some(unlisted.clone())), CHECK);
+        assert!(check_outcome(&unlisted).1);
+    }
+
+    #[test]
+    fn a_failed_check_gives_the_reason_once_and_in_plain_words() {
+        let c = checked(Some("2.736.100"), None);
+        let (_, card) = release_lines_full(&c.release, None);
+        let (footer, _) = check_outcome(&c);
+        assert!(card.contains("internet connection"), "{card}");
+        for text in [&card, &footer] {
+            assert!(!text.contains("http") && !text.contains("no route to host"), "{text}");
+        }
+        assert!(!footer.contains("forum"), "{footer}");
     }
 
     #[test]
@@ -1732,7 +1811,7 @@ mod tests {
         assert!(!c.update_available(), "an unreachable forum is not evidence of anything");
         let (title, body) = status_lines(&Some(c), Automatic::Background);
         assert_eq!(title, "Could not check");
-        assert!(body.contains("devforum.roblox.com"), "{body}");
+        assert!(body.contains("forum could not be reached"), "{body}");
     }
 
     #[test]
@@ -1785,7 +1864,7 @@ mod tests {
     fn the_failure_text_says_what_to_do_rather_than_only_what_broke() {
         assert!(!STORES.contains("Google Play"), "{STORES}");
         assert!(!STORES.contains("Amazon"), "{STORES}");
-        assert!(STORES.contains("Roblox page"), "{STORES}");
+        assert!(STORES.contains("Version page"), "{STORES}");
         assert!(STORES.contains("Try again"), "{STORES}");
     }
 
@@ -1927,9 +2006,9 @@ mod tests {
 
     #[test]
     fn an_unknown_roblox_version_says_why_rather_than_guessing() {
-        let line = version_line(None);
+        let line = version_line(None, false);
         assert_eq!(line, "Not known.");
-        assert!(version_line(Some("0.732.23.7321040".into())).contains("0.732.23.7321040"));
+        assert!(version_line(Some("0.732.23.7321040".into()), false).contains("0.732.23.7321040"));
     }
 
     /// **Finding 6.** `None` used to be explained as "Cordial has fetched
@@ -1940,7 +2019,7 @@ mod tests {
     /// cannot verify.
     #[test]
     fn the_unknown_version_line_does_not_claim_nothing_was_ever_fetched() {
-        let line = version_line(None);
+        let line = version_line(None, false);
         assert!(!line.contains("has fetched none"), "the line names a specific, unverifiable cause: {line}");
     }
 

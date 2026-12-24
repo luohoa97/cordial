@@ -283,6 +283,7 @@ fn build_row(
             let model = gtk::StringList::new(&labels);
             let selected = value.as_str().and_then(|v| options.iter().position(|o| o.value == v)).unwrap_or(0) as u32;
             let row = adw::ComboRow::builder().title(&field.title).model(&model).selected(selected).build();
+            show_whole_value(&row);
             decorate(&row, field);
             let options = options.clone();
             row.connect_selected_notify(move |row| {
@@ -310,6 +311,34 @@ fn build_row(
             row.upcast()
         }
     }
+}
+
+/// Show `row`'s chosen value whole, on more than one line when it has to be.
+///
+/// The label libadwaita makes for it gives way before the subtitle does, so a
+/// row with a sentence under its title read "Au..." for Automatic. The list that
+/// opens keeps libadwaita's own rows, which have the tick on them.
+pub fn show_whole_value(row: &adw::ComboRow) {
+    if row.list_factory().is_some() {
+        return;
+    }
+    row.set_list_factory(row.factory().as_ref());
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(|_, item| {
+        let label = gtk::Label::builder().wrap(true).xalign(1.0).justify(gtk::Justification::Right).build();
+        item.downcast_ref::<gtk::ListItem>().expect("a list item").set_child(Some(&label));
+    });
+    factory.connect_bind(|_, item| {
+        let item = item.downcast_ref::<gtk::ListItem>().expect("a list item");
+        let value = item.item().and_downcast::<gtk::StringObject>();
+        if let (Some(label), Some(value)) = (item.child().and_downcast::<gtk::Label>(), value) {
+            let value = value.string();
+            // Wide enough that a sentence takes two lines and not one a word.
+            label.set_width_chars(value.chars().count().min(16) as i32);
+            label.set_label(&value);
+        }
+    });
+    row.set_factory(Some(&factory));
 }
 
 /// The two things every row needs and neither of which is its value.

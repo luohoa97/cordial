@@ -263,6 +263,7 @@ fn present_for(parent: &impl IsA<gtk::Window>, rosemary: bool, retry: impl Fn() 
         });
     }
 
+    crate::window::close_on_escape(&window);
     window.present();
 }
 
