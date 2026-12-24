@@ -215,23 +215,7 @@ fn present_for(
         let copy_button = copy_button.clone();
         let job = job();
         updater::on_worker_reporting(
-            {
-                let cancel = cancel.clone();
-                move |report: &dyn Fn(cordial_update::provider::Progress)| {
-                    if rosemary {
-                        return (crate::runtime_versions::rosemary_download_job())(report, &cancel);
-                    }
-                    // The mirror, newest first. A build already on this disk (Sober's)
-                    // is no longer taken silently: it is the second control below,
-                    // and a press of this one always downloads (ADR-054).
-                    cordial_update::provider::update_store(
-                        &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions),
-                        &cancel,
-                        &mut |p| report(p),
-                    )
-                    .map_err(|e| e.to_string())
-                }
-            },
+            move |report: &dyn Fn(cordial_update::provider::Progress)| job(report, &cancel),
             move |step| meter.step(&step),
             move |outcome| {
                 running.borrow_mut().take();
@@ -293,7 +277,7 @@ fn present_for(
                         &found,
                         cordial_update::store::Source::Sober,
                         &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions),
-                        &cordial_update::provider::Cancel::new(),
+                        &cancel,
                         &mut |p| report(p),
                     )
                     .map_err(|e| e.to_string())
