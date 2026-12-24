@@ -104,6 +104,13 @@ pub const SETTINGS: &[Setting] = &[
         rosemary_cannot: Some("Only the Android client is told about one."),
     },
     Setting {
+        key: "render_scale",
+        applies: Applies::NextLaunch,
+        why: "Roblox reads its interface density once, while it starts, and the two have to move together",
+        env: Some("CORDIAL_RENDER_SCALE"),
+        rosemary_cannot: Some("Cordial (rosemary) draws at its own size."),
+    },
+    Setting {
         key: "automatic_updates",
         applies: Applies::Shell,
         why: "read by the shell when a check runs",

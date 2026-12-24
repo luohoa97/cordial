@@ -1,6 +1,6 @@
 # Settings and profiles
 
-<!-- description: Mouse acceleration, what happens to a game in the background, and one profile per Roblox account. -->
+<!-- description: Mouse acceleration, games in the background, render scale, and one profile per Roblox account. -->
 <!-- icon: sliders -->
 
 The two settings below are in **Settings → General → Performance**. All profiles
@@ -35,6 +35,17 @@ acceleration also turns the camera. It does not add acceleration of its own.
 
 On Cordial (android) a slowed game draws about one frame a second. Roblox is told
 that the window lost focus with every choice, so a game can still react to that.
+
+## Render scale
+
+**Settings → General → Graphics → Render scale** sets how sharply the game is
+drawn, from 50% to 200%. **100%**, the default, is your screen's own resolution.
+Lower is faster and blurrier: 50% draws a quarter of the pixels. Higher is sharper
+and slower. Buttons and text keep their size.
+
+A change applies at the next launch. It works in Cordial (android) on Wayland; on
+X11 it does nothing. However high you set it, Cordial draws at most 8192 pixels
+across, or your screen's own width if that is more.
 
 ## Profiles
 

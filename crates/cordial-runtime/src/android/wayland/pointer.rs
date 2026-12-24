@@ -16,16 +16,54 @@ pub(super) fn fixed_to_f32(v: i32) -> f32 {
     v as f32 / 256.0
 }
 
+/// What `CORDIAL_RENDER_SCALE` asks for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum RenderScale {
+    /// `1.5`: pixels per logical pixel, whatever the output's scale.
+    Fixed(f32),
+    /// `75%`, which is what Settings sends: a share of the output's own scale.
+    OfOutput(f32),
+}
+
+fn parse_render_scale(value: &str) -> Option<RenderScale> {
+    match value.trim().strip_suffix('%') {
+        Some(percent) => {
+            let share = percent.trim().parse::<f32>().ok()? / 100.0;
+            (share > 0.0 && share <= 8.0).then_some(RenderScale::OfOutput(share))
+        }
+        None => super::parse_scale(value).map(RenderScale::Fixed),
+    }
+}
+
+/// `share` of the output's scale, held to what a canvas covering `monitor`
+/// (logical) can be drawn at.
+///
+/// By the monitor and not the window, because the density is settled once: a
+/// ceiling that moved with a resize would change the interface's size.
+///
+/// 8192 is a fixed ceiling, 200% of a 4K screen and half what desktop
+/// drivers allow. The driver's own limit is not known until the engine loads one.
+fn share_of_output(share: f32, output: f32, monitor: Option<(i32, i32)>) -> f32 {
+    const LONGEST_SIDE_PX: f32 = 8192.0;
+    let ceiling = monitor.map_or(f32::INFINITY, |(w, h)| LONGEST_SIDE_PX / w.max(h).max(1) as f32);
+    // Never below 100%, which a screen can always show.
+    (output * share).min(ceiling.max(output))
+}
+
 /// The scale the canvas is drawn at: `CORDIAL_RENDER_SCALE`, or the output's.
 ///
 /// 1 without a viewport, because then nothing can tell the compositor that the buffer
 /// is not the surface's size. Asks GTK, so main thread only.
 pub(super) fn canvas_scale(host: &cordial_window::host_window::HostWindow, viewport: *mut c_void) -> f32 {
-    static OVERRIDE: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+    static OVERRIDE: std::sync::OnceLock<Option<RenderScale>> = std::sync::OnceLock::new();
     if viewport.is_null() {
         return 1.0;
     }
-    OVERRIDE.get_or_init(|| super::scale_override("CORDIAL_RENDER_SCALE")).unwrap_or_else(|| host.scale() as f32)
+    match OVERRIDE.get_or_init(|| super::scale_override("CORDIAL_RENDER_SCALE", parse_render_scale)) {
+        Some(RenderScale::Fixed(scale)) => *scale,
+        Some(RenderScale::OfOutput(share)) => share_of_output(*share, host.scale() as f32, host.monitor_size()),
+        None => host.scale() as f32,
+    }
 }
 
 /// A logical length in physical pixels, rounded the way
@@ -617,6 +655,25 @@ mod tests {
         assert_eq!((to_pixels(2048, 1.25), to_pixels(1152, 1.25)), (2560, 1440));
         assert_eq!(to_pixels(1023, 1.5), 1535);
         assert_eq!(to_pixels(1, 0.25), 1);
+    }
+
+    #[test]
+    fn a_render_scale_in_percent_follows_the_output_and_a_bare_number_does_not() {
+        assert_eq!(parse_render_scale(" 1.5 "), Some(RenderScale::Fixed(1.5)));
+        assert_eq!(parse_render_scale("75%"), Some(RenderScale::OfOutput(0.75)));
+        for bad in ["", "%", "0%", "-50%", "900%", "NaN%", "75%%", "0", "9"] {
+            assert_eq!(parse_render_scale(bad), None, "{bad:?}");
+        }
+
+        // The same 75% on a 100% and a 200% output.
+        assert_eq!(share_of_output(0.75, 1.0, Some((1920, 1080))), 0.75);
+        assert_eq!(share_of_output(0.75, 2.0, Some((1920, 1080))), 1.5);
+        // 200% of a 4K screen fits; 200% of an 8K one is held to 8192 across.
+        assert_eq!(share_of_output(2.0, 2.0, Some((1920, 1080))), 4.0);
+        assert_eq!(to_pixels(3840, share_of_output(2.0, 2.0, Some((3840, 2160)))), 8192);
+        // A screen past the ceiling is still drawn at its own size.
+        assert_eq!(share_of_output(2.0, 1.0, Some((10240, 2880))), 1.0);
+        assert_eq!(share_of_output(2.0, 1.5, None), 3.0);
     }
 
     #[test]

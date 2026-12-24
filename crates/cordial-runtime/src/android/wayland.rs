@@ -77,7 +77,7 @@ use std::ffi::{c_int, c_void};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicPtr, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use super::{canvas_size, clipboard, editor_font, input, scale_override, set_screen_px, trace, window};
+use super::{canvas_size, clipboard, editor_font, input, parse_scale, scale_override, set_screen_px, trace, window};
 
 mod drag_hold;
 mod keyboard;

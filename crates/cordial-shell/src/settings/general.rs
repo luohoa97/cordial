@@ -683,6 +683,33 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
     }
     group.add(&optimisation);
 
+    let scales = crate::shell_config::RENDER_SCALES;
+    let labels = scales.map(|percent| format!("{percent}%"));
+    let render_scale = adw::ComboRow::builder()
+        .name("render_scale")
+        .title("Render scale")
+        .subtitle("Lower is faster, higher is sharper.")
+        .model(&gtk::StringList::new(&labels.each_ref().map(String::as_str)))
+        .selected(scales.iter().position(|p| *p == config.borrow().render_scale).unwrap_or(2) as u32)
+        .build();
+    render_scale.set_subtitle_lines(2);
+    next_launch(&render_scale);
+    render_scale.add_suffix(&detail(
+        "100% draws the game at your screen's own resolution. 50% draws a quarter of the \
+         pixels and 200% four times as many, which needs a fast graphics card and a lot of \
+         its memory. Buttons and text keep their size.\n\nThis works on Wayland. On X11 it \
+         does nothing.",
+    ));
+    {
+        let config = config.clone();
+        let config_path = config_path.clone();
+        render_scale.connect_selected_notify(move |row| {
+            config.borrow_mut().render_scale = scales[row.selected() as usize];
+            persist(&config, &config_path);
+        });
+    }
+    group.add(&render_scale);
+
     // Order has to match PresentMode::index/from_index.
     //
     // Mailbox first because it is the default. Automatic stays on the list: an

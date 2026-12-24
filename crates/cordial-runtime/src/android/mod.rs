@@ -188,9 +188,9 @@ pub fn display_scale() -> f32 {
 }
 
 /// A scale from an environment variable, or `None` when it is unset or unusable.
-fn scale_override(name: &str) -> Option<f32> {
+fn scale_override<T>(name: &str, parse: fn(&str) -> Option<T>) -> Option<T> {
     let value = std::env::var(name).ok()?;
-    let scale = parse_scale(&value);
+    let scale = parse(&value);
     if scale.is_none() && !value.trim().is_empty() {
         tracing::warn!(target: "display", "{name}={value} is not a scale above 0 and up to 8; ignoring it");
     }
@@ -210,7 +210,7 @@ fn parse_scale(value: &str) -> Option<f32> {
 /// give `AConfiguration` a dp size the engine's own density contradicts.
 pub fn density_scale() -> f32 {
     static DENSITY: OnceLock<f32> = OnceLock::new();
-    *DENSITY.get_or_init(|| scale_override("CORDIAL_DPI_SCALE").unwrap_or_else(display_scale))
+    *DENSITY.get_or_init(|| scale_override("CORDIAL_DPI_SCALE", parse_scale).unwrap_or_else(display_scale))
 }
 
 /// A length in canvas pixels as `NativeInputInterface` wants it.

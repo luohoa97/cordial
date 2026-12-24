@@ -1404,6 +1404,11 @@ through a hidden KWin, matching pictures one full turn apart, four sweeps a laun
 Every sweep was within 0.4 of these. `INFERRED`: up and down, third person and an
 unlocked pointer, which end in the same call.
 
+`CORDIAL_RENDER_SCALE=75%`, which Settings' Render scale row sends, is a share of
+the output's scale where a bare number replaces it. Canvas and density still move
+together, so the interface keeps its size, and the caveat below about moving to
+another output applies to it unchanged.
+
 **The engine reads its density exactly once, and a resize does not make it read
 again.** Measured, not inferred: with a counter on every `DisplayMetrics`
 construction, one 46-second run printed
