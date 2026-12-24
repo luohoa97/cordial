@@ -1,12 +1,6 @@
-//! Proves the settings broker against a separately spawned plugin process: the handshake
-//! carries what was on disk, a save lands in the profile, and a plugin asking for another
-//! plugin's document gets its own.
-//!
-//! The last is the one worth having: delete the id check, or add a `plugin` parameter to
-//! `settings.get`, and `neighbour`'s secret appears in what this plugin reports.
-//!
-//! The fixture and this file each name their own fields, so a mismatch between the halves fails
-//! rather than passing unexamined.
+//! The settings broker against a spawned plugin process: the handshake carries what was on disk,
+//! a save lands in the profile, and a plugin asking for another's document gets its own (drop the
+//! id check, or add a `plugin` parameter to `settings.get`, and `neighbour`'s secret appears).
 
 use cordial_plugins::broker::Broker;
 use cordial_plugins::capability::Capability;

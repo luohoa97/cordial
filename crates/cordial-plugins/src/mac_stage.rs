@@ -1,17 +1,16 @@
-//! What Cordial writes for Roblox's macOS client before it starts: the flags document it reads
-//! and the user's asset overlay. That client is a separate program run by Rosemary, so files
-//! are the only way to reach it. No executable, library or resource Roblox shipped is changed.
+//! What Cordial writes for Roblox's macOS client before it starts: the flags document it reads and
+//! the user's asset overlay. It is a separate program run by Rosemary, so files are the only way
+//! to reach it. No executable, library or resource Roblox shipped is changed.
 //!
-//! **The installed build is never written to.** Builds are shared by every profile, so a flags
-//! file put into one would leak into the next profile's launch and two launches would race. A
-//! per-profile tree of hard links is made instead, and differing files are *replaced* (unlink,
-//! then create) so the shared copy is never written through. Hard links need one filesystem;
-//! when that fails the launch carries on unstaged and says so.
+//! **The installed build is never written to**, being shared by every profile: a flags file there
+//! would leak into the next profile's launch and two launches would race. A per-profile tree of
+//! hard links is made, and differing files are *replaced* (unlink, then create) so the shared copy
+//! is never written through. If linking fails (other filesystem) the launch carries on unstaged
+//! and says so.
 //!
-//! **INFERRED, not observed on a Mac client:** that the client reads
-//! `Contents/MacOS/ClientSettings/ClientAppSettings.json` (the Bloxstrap-style layout), that it
-//! honours the flags in it, and that `Contents/Resources/content` is where its loose assets are
-//! read from.
+//! **INFERRED, not observed on a Mac client:** that it reads
+//! `Contents/MacOS/ClientSettings/ClientAppSettings.json` (the Bloxstrap-style layout), honours
+//! the flags there, and reads loose assets from `Contents/Resources/content`.
 
 use crate::flag_document::{self, Kind};
 use crate::{enablement, manifest};
@@ -90,11 +89,9 @@ pub fn settings_json(flags: &[Resolved]) -> String {
     serde_json::to_string_pretty(&serde_json::Value::Object(map)).unwrap_or_else(|_| "{}".into())
 }
 
-/// Overlay files that map into the app: `(path under the overlay root, path
-/// under the .app)`. Only regular files, only under `content/`, nothing with a
-/// `..` or a symlink in the way. The second number is how many files were
-/// skipped, so the launch can say so rather than let an overlay silently do
-/// nothing.
+/// Overlay files that map into the app, as `(path under the overlay root, path under the .app)`:
+/// only regular files under `content/`, with no `..` or symlink in the way. The second value
+/// counts those skipped, so the launch can say so.
 pub fn overlay_files(root: &Path) -> (Vec<(PathBuf, PathBuf)>, usize) {
     let mut found = Vec::new();
     let mut skipped = 0;

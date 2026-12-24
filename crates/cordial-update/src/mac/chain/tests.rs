@@ -86,13 +86,9 @@ fn live_signature_verifies_and_every_mutation_fails() {
     assert!(matches!(verify_cms(&cms, &cd, &wrong_team), Err(Failure::WrongTeam { .. })));
     let wrong_root = Trust { root_sha256: [0; 32], team_id: ROBLOX_TEAM_ID };
     assert!(verify_cms(&cms, &cd, &wrong_root).is_err());
-    // Which bytes can change without the signature failing? Anything that is
-    // neither a certificate (signature-checked or hash-pinned), the signed
-    // attributes, nor the signature itself is not read, and must be harmless
-    // framing: the SignedData version and digest-algorithm list at the front, and
-    // the Player's ~4 KB timestamp token after the signature (unsigned
-    // attributes, ignored: the signing time relied on is the signer's own
-    // claim, said so in the module).
+    // Which bytes can change without the signature failing? Only what is not read: the
+    // `SignedData` version and digest list at the front, and the Player's ~4 KB timestamp token in
+    // the unsigned attributes at the end.
     let mut ignored: Vec<std::ops::Range<usize>> = Vec::new();
     for i in (0..cms.len()).step_by(2) {
         let mut m = cms.clone();
@@ -105,10 +101,8 @@ fn live_signature_verifies_and_every_mutation_fails() {
         }
     }
     println!("bytes whose change goes unnoticed, of {}: {ignored:?}", cms.len());
-    // What may go unnoticed: the front matter (version, digest list), one- and
-    // two-byte spots (an ASN.1 NULL parameter, a version integer), and the
-    // trailing timestamp token. A byte of a certificate, the signed attributes or
-    // the signature is none of those, so it must have failed.
+    // Front matter, one- and two-byte spots (an ASN.1 NULL, a version integer) and the trailing
+    // token may go unnoticed. A certificate, the signed attributes or the signature may not.
     let harmless = |r: &std::ops::Range<usize>| r.start < 52 || r.end - r.start <= 3 || r.start >= cms.len() / 2;
     assert!(ignored.iter().all(harmless), "{ignored:?}");
 }

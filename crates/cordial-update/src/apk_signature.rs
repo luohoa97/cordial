@@ -1,35 +1,21 @@
-//! Proving Roblox signed the archive, which is what makes an untrusted source acceptable.
+//! Proving Roblox signed the archive, which is what makes an untrusted source acceptable
+//! ([ADR-025](../../../docs/adr/ADR-025-fetching-from-a-third-party-mirror.md)). A file the user
+//! supplies by hand takes the same check.
 //!
-//! [ADR-025](../../../docs/adr/ADR-025-fetching-from-a-third-party-mirror.md) permits fetching
-//! from a distributor that is not Roblox on one condition: Cordial installs nothing it cannot
-//! prove Roblox signed. The same check is run on a file the user supplies by hand.
+//! APK Signature Scheme v2 and v3, written from Google's published specification. The signing
+//! block sits between the ZIP entries and the central directory and is found by walking back from
+//! the End of Central Directory record (which may be followed by a comment) to the central
+//! directory offset, then reading the block's trailing size and magic.
 //!
-//! ## Implemented from Google's published specification
+//! The digest covers three pieces: everything before the signing block, the central directory,
+//! and the EOCD **with its central-directory offset replaced by the signing block's**. Without the
+//! substitution every valid archive looks bad. Each 1 MiB chunk is digested with a `0xa5` prefix
+//! and the concatenation with `0x5a`, so the two cannot collide.
 //!
-//! APK Signature Scheme v2 and v3 are public, so this is written from the specification rather
-//! than from any implementation. The parts that are easy to get subtly wrong:
-//!
-//! **The signing block sits between the ZIP entries and the central directory**, found by walking
-//! back from the End of Central Directory record to the central directory offset, then reading
-//! the block's own trailing size and magic. Neither it nor the EOCD is at a fixed place, because
-//! either may be followed by a comment.
-//!
-//! **The digest covers the file in three pieces and one of them is edited:** everything before the
-//! signing block, the central directory, then the EOCD *with its "offset of central directory"
-//! field replaced by the offset of the signing block*. Forgetting the substitution yields a wrong
-//! digest for every valid archive, which looks like the archive being bad.
-//!
-//! **Each 1 MiB chunk is digested with a prefix, and so is the concatenation** (`0xa5` for a
-//! chunk, `0x5a` for the top level), so the two cannot collide by construction.
-//!
-//! ## What this refuses
-//!
-//! **A v1-only archive.** v1 signatures cover individual entries rather than the file, so content
-//! can be added, lost or reordered and still verify.
-//!
-//! **A signature that parses but is not checked.** Whoever supplied the archive supplied the
-//! block, so the signature over the signed data is verified with the signer's key *and* the
-//! content digest is recomputed and compared. Either step alone is a decoration.
+//! A v1-only archive is refused: v1 signs individual entries, not the file, so content can be
+//! added, lost or reordered and still verify. A block that merely parses proves nothing, because
+//! whoever supplied the archive supplied it: the signature over the signed data is verified with
+//! the signer's key **and** the content digest is recomputed and compared.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -45,22 +31,18 @@ const BLOCK_MAGIC: &[u8; 16] = b"APK Sig Block 42";
 const BLOCK_ID_V2: u32 = 0x7109_871a;
 const BLOCK_ID_V3: u32 = 0xf053_68c0;
 
-/// The stripping-protection attribute, carried in v2 signed data and holding
-/// the highest scheme version the same signer also applied.
+/// The stripping-protection attribute, carried in v2 signed data and holding the highest scheme
+/// version the same signer also applied.
 ///
-/// **Without this check there is no downgrade protection at all.** An archive
-/// signed with both v2 and v3 verifies under either, so an attacker who wants
-/// the weaker scheme simply deletes the v3 block from the signing block and
-/// leaves a file that is still genuinely v2-signed. Preferring v3 when it is
-/// present does not help, because after the strip it is not present. What
-/// closes it is that the *signed* v2 data says "I also signed this with 3",
-/// and that sentence cannot be edited without breaking the v2 signature.
+/// This is the only downgrade protection. An archive signed with v2 and v3 verifies under either,
+/// so deleting the v3 block leaves a genuinely v2-signed file, and preferring v3 does not help
+/// once it is gone. The signed v2 data saying "I also signed with 3" cannot be edited without
+/// breaking the v2 signature.
 const ATTR_STRIPPING_PROTECTION: u32 = 0xbeef_f00d;
 
-/// Content digest algorithm ids from the specification. Only the SHA-256 chunked
-/// form is accepted: SHA-512 is permitted by the scheme and is not what Android
-/// builds use, and a verifier that silently accepts an algorithm it has never
-/// seen a real archive use is a verifier nobody has tested.
+/// Content digest algorithm ids from the specification. Only chunked SHA-256 is accepted:
+/// SHA-512 is permitted by the scheme, Android builds do not use it, and no real archive has
+/// tested it here.
 const CONTENT_DIGEST_CHUNKED_SHA256: u32 = 1;
 
 /// Signature algorithm ids, from the specification.
@@ -71,11 +53,7 @@ const SIG_ECDSA_SHA256: u32 = 0x0201;
 /// The chunk size the scheme fixes. Not tunable; it is part of the digest.
 const CHUNK: usize = 1024 * 1024;
 
-/// Why an archive was not accepted.
-///
-/// Every variant names something a person can act on, because "signature
-/// verification failed" is the message that makes somebody reinstall three times
-/// and then give up.
+/// Why an archive was not accepted. Every variant names something a person can act on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
     /// Not a ZIP, or truncated below the smallest possible one.
@@ -141,12 +119,8 @@ pub struct Signer {
     pub certificate_sha256: String,
 }
 
-/// A byte reader that cannot run off the end.
-///
-/// Every length in a signing block comes from the file being checked, so every
-/// one of them is attacker-chosen. A slice index would panic; this returns an
-/// error, and the difference is a refusal instead of a crash on a malformed
-/// download.
+/// A byte reader that cannot run off the end. Every length in a signing block is attacker-chosen,
+/// so this returns an error where a slice index would panic.
 struct Reader<'a> {
     buf: &'a [u8],
     at: usize,
@@ -248,11 +222,8 @@ fn chunk_digest(chunk: &[u8]) -> [u8; 32] {
     h.finalize().into()
 }
 
-/// The scheme's chunked content digest over the three covered regions.
-///
-/// The EOCD's central-directory offset is replaced by the signing block's
-/// offset before it is digested — see the module doc for why that substitution
-/// is load-bearing rather than a quirk.
+/// The scheme's chunked content digest over the three covered regions, with the EOCD's
+/// central-directory offset replaced by the signing block's (see the module doc).
 fn content_digest(file: &mut File, layout: &Layout, len: u64) -> Result<[u8; 32], Refusal> {
     use sha2::{Digest, Sha256};
     let mut chunks: Vec<[u8; 32]> = Vec::new();
@@ -293,12 +264,8 @@ fn content_digest(file: &mut File, layout: &Layout, len: u64) -> Result<[u8; 32]
     Ok(top.finalize().into())
 }
 
-/// Pull the public key bytes and algorithm out of a DER SubjectPublicKeyInfo.
-///
-/// A whole X.509 parser is not needed and is not wanted: the signing block hands
-/// over the public key on its own, and all that is required is the algorithm it
-/// belongs to and the key material. Less parsing of attacker-supplied DER is
-/// strictly better here.
+/// Pull the public key and algorithm out of a DER SubjectPublicKeyInfo. Deliberately not a full
+/// X.509 parser: less parsing of attacker-supplied DER is better.
 fn spki(der: &[u8]) -> Option<(Vec<u8>, bool)> {
     fn tlv(b: &[u8]) -> Option<(u8, &[u8], &[u8])> {
         let tag = *b.first()?;
@@ -361,12 +328,9 @@ fn verify_signature(alg: u32, key_der: &[u8], signed: &[u8], sig: &[u8]) -> Resu
 
 /// The highest scheme version the v2 signer says it also applied, if it said.
 ///
-/// `sd` must be positioned just past the certificate sequence. A malformed or
-/// absent attribute sequence returns `None` and is not an error: the attribute
-/// is optional, older signers omit it, and refusing an archive for lacking an
-/// optional field would reject every v2-only build ever made. What is *not*
-/// tolerated is the attribute being present and saying a higher number than
-/// the block that is actually here -- that is [`Refusal::SchemeStripped`].
+/// `sd` must be positioned just past the certificate sequence. A missing or malformed attribute
+/// is `None`, not an error: it is optional and older signers omit it. Present and naming a higher
+/// scheme than the block here is [`Refusal::SchemeStripped`].
 fn stripping_protection(sd: &mut Reader<'_>) -> Option<u32> {
     let mut attributes = sd.sized()?;
     while attributes.remaining() > 0 {
@@ -381,11 +345,9 @@ fn stripping_protection(sd: &mut Reader<'_>) -> Option<u32> {
 
 /// Verify `path` and report who signed it.
 ///
-/// Does **not** consult any pin: this establishes that the archive is intact and
-/// self-consistent and says which certificate vouches for it. Deciding whether
-/// that certificate is Roblox's is [`verify_signed_by`]'s job, and the two are
-/// separate so that an error can distinguish "this file was tampered with" from
-/// "this file is fine and is not Roblox's".
+/// Consults no pin: it establishes that the archive is intact and self-consistent. Whether the
+/// certificate is Roblox's is [`verify_signed_by`]'s job, so that an error can tell "tampered
+/// with" from "fine, but not Roblox's".
 pub fn verify(path: &Path) -> Result<Signer, Refusal> {
     use sha2::{Digest, Sha256};
     let mut file = File::open(path).map_err(|e| Refusal::Io(e.to_string()))?;
@@ -537,40 +499,26 @@ pub fn verify(path: &Path) -> Result<Signer, Refusal> {
     Ok(Signer { certificate_sha256: hex(&fingerprint) })
 }
 
-/// The certificates Cordial accepts Roblox builds from.
+/// The certificates Cordial accepts Roblox builds from, compiled in from
+/// `packaging/trust/roblox-signing-certificates.json` so a shipped binary carries its own trust
+/// and the list can be audited. The file's header says why adding a digest is a decision.
 ///
-/// Compiled in from `packaging/trust/roblox-signing-certificates.json` so a
-/// shipped binary carries its own trust and does not depend on a file being
-/// installed beside it. The file is in the repository rather than a constant in
-/// this source so a person can read it, diff it and audit it -- see its own
-/// header for why adding a digest is a decision rather than a chore.
+/// `CORDIAL_TRUSTED_CERTIFICATES` names a file to use instead, for auditing or a key rotation
+/// that cannot wait for a release. Only someone already running Cordial as this user can set it,
+/// and they could replace the binary anyway.
 ///
-/// `CORDIAL_TRUSTED_CERTIFICATES` names a file to use instead. That exists for
-/// auditing and for the case where Roblox rotates its key and somebody needs
-/// their client working before a Cordial release can carry the new digest.
-/// **It can only be set by whoever is already running Cordial as this user**,
-/// who could replace the binary anyway, so it widens no boundary that was not
-/// already open.
-///
-/// An unreadable or empty list yields an empty set, and
-/// [`verify_signed_by`] refuses everything against an empty set. That is the
-/// correct direction to fail: trusting nothing stops a download, and trusting
-/// everything installs whatever a mirror felt like serving.
+/// An unreadable or empty list yields an empty set, and [`verify_signed_by`] refuses everything
+/// against that: trusting nothing stops a download, trusting everything installs whatever a
+/// mirror serves.
 pub fn pinned() -> Vec<String> {
     pinned_under("certificates")
 }
 
-/// The certificates Cordial accepts a **Quest** build from, which are not the
-/// phone build's.
+/// The certificates Cordial accepts a Quest build from.
 ///
-/// Measured 2026-10-01 on 2.740.0.927 pulled from a Quest 3: the archive's v2
-/// signature verifies, to a certificate whose digest is not in
-/// [`pinned`]. So the Quest build is signed with a key of its own, and it is
-/// kept in a list of its own rather than added to the phone build's: a digest
-/// in `certificates` is one every mirror download is accepted against, and the
-/// Quest key has no business widening what an update will install. Only
-/// [`crate::quest::import`] reads this list, for a file the user supplied from
-/// their own headset; nothing downloads a Quest build.
+/// The Quest build is signed with a key of its own (measured on 2.740.0.927), kept in a separate
+/// list because a digest in `certificates` is one every mirror download is accepted against. Only
+/// [`crate::quest::import`] reads this, for a file the user supplied from their own headset.
 pub fn pinned_quest() -> Vec<String> {
     pinned_under("quest_certificates")
 }
@@ -609,10 +557,8 @@ fn pinned_under(key: &str) -> Vec<String> {
             list.iter()
                 .filter_map(|entry| entry.get("sha256").and_then(|v| v.as_str()))
                 .map(|d| d.trim().to_ascii_lowercase())
-                // A digest that is not 64 hex characters is a typo, and a typo
-                // that silently becomes a trusted value is the one mistake this
-                // file cannot afford. Dropping it means the download fails
-                // closed rather than against a fingerprint nothing can match.
+                // Anything but 64 hex characters is a typo and is dropped, so it fails closed
+                // rather than becoming a trusted value.
                 .filter(|d| d.len() == 64 && d.chars().all(|c| c.is_ascii_hexdigit()))
                 .collect()
         })
@@ -620,10 +566,6 @@ fn pinned_under(key: &str) -> Vec<String> {
 }
 
 /// Verify `path` and require that the certificate is one of `trusted`.
-///
-/// The two-step shape is deliberate. "This file was tampered with" and "this
-/// file is intact and is not Roblox's" are different things to tell somebody,
-/// and a single boolean would collapse them into the same shrug.
 pub fn verify_signed_by(path: &Path, trusted: &[String]) -> Result<Signer, Refusal> {
     let signer = verify(path)?;
     if trusted.iter().any(|t| t.eq_ignore_ascii_case(&signer.certificate_sha256)) {
@@ -637,15 +579,9 @@ mod tests {
     use super::*;
     use std::io::Write;
 
-    /// The APK a developer's machine already has, if it has one.
-    ///
-    /// **The tests that matter here need a genuine signed archive**, and Cordial
-    /// ships none and never will. So the real ones are skipped rather than
-    /// faked when it is absent: a synthetic archive signed by a key this test
-    /// made up would exercise the parser and prove nothing about whether the
-    /// verifier accepts Roblox's actual build — which is exactly the failure
-    /// this module had on its first run, when it rejected the shipping APK
-    /// because `ring` refuses sub-2048-bit RSA and Roblox's key is 1104 bits.
+    /// The APK a developer's machine already has, if any. Cordial ships none, and the tests that
+    /// matter are skipped rather than faked: a synthetic archive with a made-up key would not
+    /// show that Roblox's real 1104-bit signature is accepted.
     pub(super) fn shipping_apk() -> Option<std::path::PathBuf> {
         let p = std::env::var_os("HOME")
             .map(std::path::PathBuf::from)?
@@ -695,24 +631,12 @@ mod tests {
         assert!(signer.certificate_sha256.chars().all(|c| c.is_ascii_hexdigit()));
     }
 
-    /// **The downgrade attack, performed against the real file.**
+    /// The downgrade attack on the real file: delete the v3 pair from the signing block. The v2
+    /// signature still verifies, since the digest substitutes the block's offset and is blind to
+    /// its size, and only the signed `0xbeeff00d = 3` attribute catches it.
     ///
-    /// Roblox signs with both v2 and v3, so an attacker who wants Cordial on
-    /// the weaker scheme deletes the v3 pair from the signing block. The
-    /// resulting archive is not corrupt and is not a forgery: the v2 signature
-    /// over it still verifies, because the content digest substitutes the
-    /// signing block's offset for the central directory's and so is blind to
-    /// the block being resized. That is the scheme working as designed, and it
-    /// is what makes stripping cheap.
-    ///
-    /// What catches it is one field. The v2 signed data says `0xbeeff00d = 3`,
-    /// and that sentence is inside the bytes the v2 signature covers, so an
-    /// attacker cannot edit it without the forgery this file already refuses.
-    ///
-    /// This test also proves the digest is computed correctly, from the other
-    /// direction: were the offset substitution wrong, the stripped archive
-    /// would fail on the digest and this test would pass for the wrong reason.
-    /// So it asserts the exact refusal rather than merely that one occurred.
+    /// Asserts the exact refusal, not merely that one occurred: with the offset substitution wrong,
+    /// the stripped archive would fail on the digest and pass for the wrong reason.
     #[test]
     fn stripping_the_v3_block_is_caught_by_the_attribute_that_survives_it() {
         let Some(apk) = shipping_apk() else {
@@ -833,10 +757,8 @@ mod tests {
 mod pin_tests {
     use super::*;
 
-    /// **The shipped list must not be empty and must not contain a typo**, and
-    /// both failures are silent: an empty set refuses every download and a
-    /// malformed digest is dropped, so neither shows up until somebody cannot
-    /// install. This is the test that notices.
+    /// An empty list refuses every download and a malformed digest is silently dropped, so neither
+    /// shows until somebody cannot install.
     #[test]
     fn the_shipped_list_parses_and_holds_real_digests() {
         let pins = pinned();

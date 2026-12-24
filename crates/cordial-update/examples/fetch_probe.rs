@@ -1,22 +1,14 @@
 //! Fetch the newest Roblox build a mirror offers, and say what it is.
 //!
-//! **This exists for the `roblox_update.yml` workflow and nothing else.** When
-//! a report arrives saying a build Cordial has never seen fails, the first
-//! question is always the same pair: which build is current, and what does it
-//! import that the stub table does not know about. Answering that used to mean
-//! either driving the launcher's Download button by hand or waiting for the
-//! reporter, and neither is a thing to do while triaging.
-//!
-//! It downloads into a directory you name and touches nothing else -- not the
-//! engine cache, not a profile. The signature check is `provider::obtain`'s,
-//! performed on whatever comes back from every source; this example does not
-//! and must not do its own, for the reason `provider/mod.rs` gives at length.
+//! For triaging a `roblox_update.yml` report: which build is current, and what does it import
+//! that the stub table does not know. Downloads into the directory you name and touches nothing
+//! else. The signature check is `provider::obtain`'s; this example must not do its own.
 //!
 //! ```text
 //! cargo run --release -p cordial-update --example fetch_probe -- /tmp/probe
 //! ```
 //!
-//! Pair it with the symbol diff AGENTS.md prescribes:
+//! Pair it with the symbol diff in AGENTS.md:
 //!
 //! ```text
 //! readelf --dyn-syms -W <dir>/lib/x86_64/libroblox.so \

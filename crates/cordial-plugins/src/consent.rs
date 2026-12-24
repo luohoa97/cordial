@@ -1,14 +1,10 @@
 //! What the user is asked at install, and when they are asked nothing
 //! ([ADR-021](../../../docs/adr/ADR-021-everything-is-a-plugin.md)).
 //!
-//! - **A plugin with no code gets no prompt**: no entry module and no capabilities means
-//!   nothing to run or reach, and if every import prompts, people learn to dismiss the prompt
-//!   that matters.
-//! - **Code starts disabled regardless.** Approving what a plugin may do does not start it
-//!   ([`crate::enablement`]).
-//! - **Every capability is spelled out as an effect**, in sentences a person can judge, never
-//!   `flags.write` or "wants to run code, allow?". They live on [`Capability::consequence`] so
-//!   a capability cannot be added without one.
+//! **A plugin with no code and no capabilities gets no prompt**: there is nothing to run or reach,
+//! and prompting for every import teaches people to dismiss the one that matters. Code starts
+//! disabled regardless of the answer ([`crate::enablement`]). Every capability is spelled out as
+//! an effect ([`Capability::consequence`]), never as `flags.write` or "wants to run code".
 
 use crate::capability::Capability;
 use crate::manifest::Plugin;
@@ -25,12 +21,9 @@ pub enum Verdict {
     Ask(Prompt),
 }
 
-/// What the install dialog says.
-///
-/// Deliberately not a formatted string: the shell draws this with its own
-/// widgets and its own escaping, the same division ADR-020 draws for a
-/// plugin's preferences page. A manifest supplies a name and a list of
-/// capability *names*; every sentence the user reads comes from Cordial.
+/// What the install dialog says. Data, not a formatted string, so the shell draws it with its own
+/// escaping (ADR-020): a manifest supplies a name and capability names, and every sentence comes
+/// from Cordial.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prompt {
     /// The plugin's display name, falling back to its id.
@@ -76,11 +69,8 @@ impl Prompt {
     }
 }
 
-/// Whether installing `plugin` should ask, and what it should say.
-///
-/// The gate is "contains code" read off the manifest, never which import
-/// button was pressed — there is one import path precisely so that a texture
-/// pack and an integration cannot be told apart by how they arrived.
+/// Whether installing `plugin` should ask, and what. Gated on what the manifest holds, never on
+/// which import button was pressed.
 pub fn verdict(plugin: &Plugin) -> Verdict {
     if !plugin.has_code() && plugin.requested.is_empty() {
         return Verdict::Silent;
@@ -90,27 +80,17 @@ pub fn verdict(plugin: &Plugin) -> Verdict {
         name,
         id: plugin.manifest.id.clone(),
         has_code: plugin.has_code(),
-        // `requested` is a `BTreeSet<Capability>`, so this is the enum's own
-        // order and not the manifest's. Two plugins asking for the same things
-        // then read the same way, and a manifest cannot put the alarming one
-        // last by writing it last.
+        // The enum's order (`BTreeSet`), not the manifest's, so a manifest cannot put the
+        // alarming one last.
         effects: plugin.requested.iter().map(|c| Effect { capability: *c, description: c.consequence() }).collect(),
     })
 }
 
-/// Whether a freshly installed plugin should be written into
-/// `plugin-enabled.json` as off.
+/// Whether a freshly installed plugin should be written into `plugin-enabled.json` as off.
 ///
-/// **A plugin with code starts disabled, whatever the user said to the
-/// prompt.** [`crate::enablement`]'s "absence means enabled" is right for a
-/// plugin nobody has had an opinion about, and wrong for one that has just
-/// arrived with code in it: absence would mean an install dialog's OK button
-/// both granted the capabilities and started the process, which is one act
-/// where there should be two.
-///
-/// Data-only plugins are left absent, and therefore on. There is nothing to
-/// start, and an asset pack that had to be switched on after installing would
-/// be a switch with no argument behind it.
+/// **A plugin with code starts disabled, whatever the answer to the prompt.** "Absence means
+/// enabled" would make OK both grant and start, two acts in one. Data-only plugins have nothing to
+/// start and stay on.
 pub fn starts_disabled(plugin: &Plugin) -> bool {
     plugin.has_code()
 }
@@ -118,7 +98,7 @@ pub fn starts_disabled(plugin: &Plugin) -> bool {
 /// Whether a built-in's first-appearance question is due now, and what it says if so.
 ///
 /// All three must hold: the plugin is switched on (one that is off has nothing to be silently
-/// denied, e.g. `fps-flex`, [`crate::enablement::SHIPS_DISABLED`]), this profile has not been
+/// denied, e.g. `fps-flex`, `enablement::SHIPS_DISABLED`), this profile has not been
 /// asked, and something it requested is not yet granted.
 ///
 /// This only decides whether to *ask*. Nothing here writes a grant.
@@ -135,13 +115,10 @@ pub fn builtin_due(plugin: &Plugin, enabled: bool, granted: &BTreeSet<Capability
     }
 }
 
-/// Which built-in plugins a profile has already been asked about.
+/// Which built-in plugins a profile has already been asked about, per profile like grants
+/// (ADR-013). A built-in has no install moment, so it has to be recorded.
 ///
-/// A user install has one natural moment to ask. A built-in arrives with Cordial and is simply
-/// present, so "have we asked" has to be recorded, per profile like grants (ADR-013).
-///
-/// It records that the plugin was asked, not the answer: declining is a complete answer, not
-/// "still pending". Grants live in `grants`.
+/// It records that the plugin was asked, not the answer: declining is complete, not pending.
 pub fn seen_path_in(profile_dir: &Path) -> PathBuf {
     profile_dir.join("plugin-consent-seen.json")
 }
@@ -153,13 +130,8 @@ fn load_seen(path: &Path) -> BTreeSet<String> {
     serde_json::from_str(&text).unwrap_or_default()
 }
 
-/// Whether `id` has already been asked about in this profile.
-///
-/// A missing or malformed file reads as "nobody has been asked", the same
-/// fail-safe direction `enablement::load` takes for its own file — the
-/// consequence of getting this wrong is an extra prompt somebody dismisses
-/// once more, not a capability granted nobody agreed to, so erring toward
-/// asking again is the harmless side of the two ways this could fail.
+/// Whether `id` has already been asked about in this profile. A missing or malformed file reads as
+/// not asked: an extra prompt is the harmless way to be wrong.
 pub fn has_been_asked(path: &Path, id: &str) -> bool {
     load_seen(path).contains(id)
 }
@@ -193,10 +165,7 @@ mod tests {
 
     #[test]
     fn a_plugin_that_is_only_data_is_installed_without_a_prompt() {
-        // The rule that makes the other prompts mean something. A texture pack
-        // has no entry module and no capabilities, so there is nothing to run
-        // and nothing it could reach — asking anyway is what makes the third
-        // prompt reflexive.
+        // Nothing to run or reach, and prompting anyway is what makes the real prompts reflexive.
         let pack = parse(r#"{"id":"retro-ui","name":"Retro UI"}"#);
         assert!(!pack.has_code());
         assert_eq!(verdict(&pack), Verdict::Silent);
@@ -216,10 +185,7 @@ mod tests {
 
     #[test]
     fn data_that_asks_for_a_capability_is_still_asked_about() {
-        // The gate is "contains code" in the sense of "could do something",
-        // not "has an entry module". A manifest with capabilities and no entry
-        // is a contradiction a hostile author might try, and the safe reading
-        // of it is the one that asks.
+        // Capabilities with no entry module is a contradiction a hostile author might try; ask.
         let p = parse(r#"{"id":"odd","capabilities":["presence.set"]}"#);
         assert!(!p.has_code());
         let Verdict::Ask(prompt) = verdict(&p) else { panic!("a capability must be asked about") };
@@ -251,10 +217,8 @@ mod tests {
 
     #[test]
     fn flags_write_is_described_as_changing_cordial_itself() {
-        // ADR-020's consequence, carried into the one place it is read. A
-        // prompt saying "change some Roblox settings" would be technically
-        // true and materially misleading, because the same capability sets
-        // the graphics backend and the present mode.
+        // The same capability sets the graphics backend and present mode (ADR-020), so "change
+        // some Roblox settings" would mislead.
         let p = parse(r#"{"id":"t","entry":"m.ts","capabilities":["flags.write"]}"#);
         let Verdict::Ask(prompt) = verdict(&p) else { panic!() };
         let text = prompt.effects[0].description;
@@ -312,10 +276,7 @@ mod tests {
 
     #[test]
     fn a_malformed_file_reads_as_nobody_asked_rather_than_erroring() {
-        // Erring the other way -- treating an unreadable file as "everybody
-        // has been asked" -- would suppress the one prompt this module
-        // exists to show, permanently and silently, for a file a stray edit
-        // or a half-written disk could produce.
+        // Reading an unreadable file as "everybody asked" would suppress the prompt for good.
         let dir = scratch("malformed");
         let path = seen_path_in(&dir);
         std::fs::write(&path, "{not json").unwrap();

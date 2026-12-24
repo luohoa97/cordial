@@ -1,6 +1,6 @@
 //! What the user has actually approved.
 //!
-//! A manifest *requests* capabilities; this is what was *granted*, in a separate file with a
+//! A manifest *requests* capabilities; what was *granted* lives in a separate file with a
 //! different owner, so installing is never enough to grant.
 //!
 //! ```json
@@ -10,24 +10,19 @@
 //! }
 //! ```
 //!
-//! Default deny. A plugin absent from this file gets nothing, and there is deliberately no
-//! "grant everything" entry to paste from a forum.
+//! Default deny. A plugin absent from the file gets nothing, and there is deliberately no "grant
+//! everything" entry to paste from a forum.
 //!
-//! **The file lives inside the profile, and that is a security property.** A global list would
-//! mean approving a plugin in a throwaway profile silently held on the account somebody plays
-//! on (ADR-003, ADR-013).
+//! **The file lives inside the profile, and that is a security property:** a global list would
+//! make an approval in a throwaway profile hold on the account somebody plays on (ADR-003,
+//! ADR-013).
 
 use crate::capability::Capability;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-/// This profile's grants file.
-///
-/// `CORDIAL_PLUGIN_GRANTS` still overrides it outright, which is how the tests
-/// and a side-by-side development setup point at a file of their own. Note that
-/// the override is global by nature: setting it makes one grants file serve
-/// every profile, which is the arrangement this function otherwise exists to
-/// end, so it is a development switch and not a supported configuration.
+/// This profile's grants file. `CORDIAL_PLUGIN_GRANTS` overrides it for tests and development; it
+/// makes one file serve every profile, so it is not a supported configuration.
 pub fn path_in(profile_dir: &Path) -> PathBuf {
     std::env::var_os("CORDIAL_PLUGIN_GRANTS")
         .map(PathBuf::from)
@@ -43,13 +38,11 @@ pub fn legacy_path() -> PathBuf {
         .join("cordial/plugin-grants.json")
 }
 
-/// Move a pre-existing global grants file into `profile_dir`, once.
+/// Move a pre-existing global grants file into `profile_dir`, once, and only if the profile has
+/// none, so approvals already made are not overwritten.
 ///
-/// Runs only when the old file exists and the new one does not, so it cannot overwrite
-/// approvals already made (as `cordial_runtime::profile::migrate_legacy_layout` does).
-///
-/// **Moved, not copied.** Copying into every profile would rebuild the global allow-list, so
-/// one profile (in practice `default`) gets the grants and every other starts at default deny.
+/// **Moved, not copied**, or every profile would rebuild the global allow-list: one gets the
+/// grants and the rest start at default deny.
 pub fn migrate_legacy_into(profile_dir: &Path) -> Option<PathBuf> {
     let legacy = legacy_path();
     let target = path_in(profile_dir);
@@ -103,12 +96,9 @@ pub fn parse(text: &str) -> Result<BTreeMap<String, BTreeSet<Capability>>, Strin
     Ok(out)
 }
 
-/// Load grants, or nothing at all.
-///
-/// A missing file means no plugin has been approved, which is the correct
-/// default rather than an error. A malformed file grants nothing and says so —
-/// falling back to "grant what was requested" on a parse error would turn a typo
-/// into a privilege escalation.
+/// Load grants, or nothing at all. A missing file means nothing is approved. A malformed one
+/// grants nothing and says so: falling back to what was requested would turn a typo into a
+/// privilege escalation.
 pub fn load(path: &Path) -> BTreeMap<String, BTreeSet<Capability>> {
     let Ok(text) = std::fs::read_to_string(path) else {
         return BTreeMap::new();
@@ -131,13 +121,8 @@ fn render(grants: &BTreeMap<String, BTreeSet<Capability>>) -> String {
     serde_json::to_string_pretty(&raw).expect("a set of capability names always serialises")
 }
 
-/// Replace the whole grants document at `path`.
-///
-/// Written to a sibling file and renamed in, the same atomic-write shape
-/// `enablement::set_enabled` and `settings::Store::write` use — a process
-/// killed mid-write must not leave a half-document that reads back as
-/// malformed, which here would present as every plugin's approvals having
-/// silently vanished.
+/// Replace the whole grants document at `path`, by a sibling file and a rename: a half-written one
+/// reads as malformed, and every approval would silently vanish.
 pub fn save(path: &Path, grants: &BTreeMap<String, BTreeSet<Capability>>) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -147,16 +132,8 @@ pub fn save(path: &Path, grants: &BTreeMap<String, BTreeSet<Capability>>) -> std
     std::fs::rename(&tmp, path)
 }
 
-/// Grant or revoke exactly one capability for one plugin, leaving every other
-/// plugin's grants — and every other capability of this one — untouched.
-///
-/// This is the call a settings UI wants. Before it existed, this module could
-/// only read a grants file; approving or withdrawing a single capability had
-/// no way to happen except hand-editing `plugin-grants.json`, which is not a
-/// UI a user should have to operate. `set` reads the current document, flips
-/// one entry, and writes the whole thing back — there is no smaller unit to
-/// touch, because the file's shape is "one plugin maps to one set", not a
-/// list of individual grants that could be appended or removed in place.
+/// Grant or revoke one capability for one plugin, leaving all else untouched. What a settings UI
+/// calls.
 pub fn set(path: &Path, plugin: &str, cap: Capability, on: bool) -> std::io::Result<()> {
     let mut grants = load(path);
     let entry = grants.entry(plugin.to_string()).or_default();
@@ -164,12 +141,7 @@ pub fn set(path: &Path, plugin: &str, cap: Capability, on: bool) -> std::io::Res
         entry.insert(cap);
     } else {
         entry.remove(&cap);
-        // An empty set and an absent key mean the same thing to `load` and to
-        // the broker — nothing granted — so an entry a revoke has emptied is
-        // dropped entirely rather than kept as `[]`. Otherwise the file would
-        // grow a permanent line for every plugin anyone ever revoked a
-        // capability from, the same reasoning `enablement::set_enabled` gives
-        // for recording only the exceptions.
+        // An empty set means the same as an absent key, so drop it rather than leave `[]`.
         if entry.is_empty() {
             grants.remove(plugin);
         }
@@ -182,11 +154,8 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    /// `XDG_CONFIG_HOME` and `CORDIAL_PLUGIN_GRANTS` are process-wide, and
-    /// cargo runs these tests in parallel threads of one process. Copied from
-    /// `cordial_runtime::profile`'s tests, where the note records that the
-    /// unserialised version passed anyway on the first run — which is exactly
-    /// how a one-in-three flake gets committed.
+    /// `XDG_CONFIG_HOME` and `CORDIAL_PLUGIN_GRANTS` are process-wide and tests run in parallel
+    /// threads.
     static ENV: Mutex<()> = Mutex::new(());
 
     fn scratch(tag: &str) -> (PathBuf, std::sync::MutexGuard<'static, ()>) {
@@ -229,10 +198,7 @@ mod tests {
 
     #[test]
     fn approving_a_plugin_in_one_profile_grants_it_nothing_in_another() {
-        // The security property the move exists for. A plugin trusted in a
-        // throwaway profile must not silently hold that grant in the profile
-        // someone actually plays on, and the only way to be sure of that is
-        // for the two profiles to be reading different files.
+        // A grant in a throwaway profile must not hold in the one someone plays on.
         let (root, _g) = scratch("isolation");
         let throwaway = root.join("throwaway");
         let main = root.join("main");
@@ -333,10 +299,7 @@ mod tests {
 
     #[test]
     fn revoking_the_last_capability_drops_the_plugin_from_the_file_rather_than_leaving_an_empty_list() {
-        // An empty set and an absent key mean the same thing to `load`, so
-        // the file should not accumulate a permanent `"id": []` for every
-        // plugin anyone ever fully revoked — the same call `enablement.rs`
-        // makes for re-enabling.
+        // A fully revoked plugin leaves no `"id": []` behind.
         let (root, _g) = scratch("set-revoke-last");
         let dir = root.join("profile");
         std::fs::create_dir_all(&dir).unwrap();
@@ -365,10 +328,7 @@ mod tests {
 
     #[test]
     fn a_capability_granted_in_one_profile_is_not_granted_in_another() {
-        // The property ADR-013 exists for, exercised through the write path
-        // this time rather than only through `load`: two profiles reading
-        // different files by construction is what makes an approval in one
-        // mean nothing in the other.
+        // The ADR-013 isolation again, through the write path.
         let (root, _g) = scratch("set-isolation");
         let throwaway = root.join("throwaway");
         let main = root.join("main");

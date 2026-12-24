@@ -1,44 +1,23 @@
-//! The expensive half: getting the build onto the user's disk.
+//! Streaming a file to disk, and keeping it only if it hashes to what was expected.
 //!
-//! This is the only part [`settings`](crate::settings) governs. Checking is one small request and
-//! runs regardless; downloading is 115 MB and runs when the user's settings and their connection
-//! both say it may.
+//! The launcher's own fetch of a build goes through [`crate::provider`]. This serves
+//! [`crate::deno`] and a build the user points Cordial at by URL and hash.
 //!
-//! ## There is no Roblox-hosted URL for the Android build
+//! Roblox hosts no Android build (Google Play and the Amazon Appstore only), so
+//! [`Source::official`] refuses; see
+//! [ADR-015](../../../docs/adr/ADR-015-fetching-the-roblox-build.md) for the measurements before
+//! looking again. A hash supplied by a mirror is not a check; a mirror is acceptable only because
+//! of [`crate::apk_signature`]
+//! ([ADR-025](../../../docs/adr/ADR-025-fetching-from-a-third-party-mirror.md)).
 //!
-//! Roblox ships it through Google Play and the Amazon Appstore only; its CDN carries the desktop
-//! clients. This has been investigated and re-measured, so do not spend another afternoon looking:
-//! [ADR-015](../../../docs/adr/ADR-015-fetching-the-roblox-build.md) has the measurements. Google
-//! Play itself is not an option because it means holding the user's Google credentials. A
-//! third-party mirror is, because Roblox's own APK signature can be checked whoever served the
-//! bytes ([`crate::apk_signature`], [`crate::provider`],
-//! [ADR-025](../../../docs/adr/ADR-025-fetching-from-a-third-party-mirror.md)). A hash supplied by
-//! the mirror is not a check, and nothing in this crate relies on a provider-supplied hash.
+//! A split build is two files: `base.apk` has the assets and no engine,
+//! `split_config.x86_64.apk` has `libroblox.so`. Hence [`Parts`], and [`crate::install`] checks
+//! what arrived rather than trusting names.
 //!
-//! So no constant here holds a URL: [`Source::official`] refuses in plain words, and
-//! [`Parts::configured`] takes URLs and hashes from the environment for a user who has chosen a
-//! location themselves. If Roblox ever publishes an Android path, `Source::official` is the one
-//! function to fill in.
-//!
-//! ## A build is two files
-//!
-//! `base.apk` has the assets and **no engine**; `split_config.x86_64.apk` has `libroblox.so`. A
-//! fetcher that takes one URL takes the half that cannot start. [`Parts`] is here for that, and
-//! [`crate::install`] checks the pair against what actually arrived rather than against file names.
-//!
-//! ## What is checked, and when
-//!
-//! The scheme must be `https`: the hash is the guarantee and this is defence in depth, but a URL
-//! is the one field a fetcher acts on (ADR-014).
-//!
-//! The size is capped as it streams, not from `Content-Length`, which is whatever the server felt
-//! like sending.
-//!
-//! The hash is computed over the stream and checked **before the file is given the name anything
-//! else looks for**. ADR-014 hashes a plugin archive in memory first, which is not reasonable for
-//! 115 MB on a machine about to run a game engine, so the equivalent is a `.partial` staging file:
-//! nothing reads it, [`crate::apk`] is never pointed at it, and it is removed on any refusal.
-//! Unpacking takes a path this function only produces after the digest matches.
+//! The scheme must be `https` (defence in depth behind the hash, ADR-014), the size is capped as
+//! it streams rather than from `Content-Length`, and the hash is checked **before the file gets
+//! the name anything else looks for**. It is staged as `.partial`, which nothing reads and any
+//! refusal removes: 115 MB is too much to hash in memory first, as ADR-014 does for plugins.
 
 use crate::http as _http;
 use crate::sha256::{Hasher, Sha256Hash};
@@ -47,11 +26,8 @@ use std::fmt;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-/// Where a build comes from, and what it must hash to.
-///
-/// The hash is not optional. An unverified download is a URL being trusted, and
-/// a URL is not a claim about content — ADR-015 says exactly that, and making
-/// the field an `Option` would be the whole sentence undone by a default.
+/// Where a build comes from, and what it must hash to. The hash is not optional: a URL is not a
+/// claim about content (ADR-015).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Source {
     pub url: String,
@@ -63,30 +39,18 @@ pub struct Source {
 pub const URL_ENV: &str = "CORDIAL_ROBLOX_APK_URL";
 pub const HASH_ENV: &str = "CORDIAL_ROBLOX_APK_SHA256";
 
-/// And the other half of a split build, which is the half with the engine in
-/// it.
+/// The other half of a split build, the one with the engine in it.
 ///
-/// **`base.apk` contains no `libroblox.so`.** It is in
-/// `split_config.x86_64.apk`, and a fetcher that takes one URL takes the half
-/// that cannot start. That has caught this project more than once, which is why
-/// the second pair exists at all rather than the first being documented as
-/// "point it at whichever one has the engine".
-///
-/// Optional, because a universal APK carries everything in one archive.
-/// [`crate::install`] asks which archive actually holds the engine rather than
-/// deciding from the file names.
+/// Optional, because a universal APK carries everything. [`crate::install`] asks which archive
+/// holds the engine rather than deciding from the names.
 pub const SPLIT_URL_ENV: &str = "CORDIAL_ROBLOX_SPLIT_APK_URL";
 pub const SPLIT_HASH_ENV: &str = "CORDIAL_ROBLOX_SPLIT_APK_SHA256";
 
 /// Roblox's deployment CDN, and the Android prefix it does not have.
 ///
-/// Nothing in this crate downloads from either. They are here so that
-/// `cargo run -p cordial-update --example update_probe` can ask both and print
-/// what came back, because "Roblox publishes no Android build" is the load-
-/// bearing claim in this module and a claim of that shape decays silently. The
-/// desktop URL is the control: without it, a 403 on the Android prefix looks
-/// like the CDN being down or the network being broken, and with it the
-/// difference is one line of output.
+/// Nothing here downloads from either: `update_probe` asks both, so that "Roblox publishes no
+/// Android build" is re-measured. The desktop URL is the control that tells a 403 on the Android
+/// prefix from a CDN or network fault.
 pub const DEPLOY_HISTORY: &str = "https://setup.rbxcdn.com/DeployHistory.txt";
 pub const ANDROID_DEPLOY_HISTORY: &str = "https://setup.rbxcdn.com/android/DeployHistory.txt";
 
@@ -100,18 +64,10 @@ impl Source {
         Ok(Source { url, hash })
     }
 
-    /// Roblox's own distribution of the Android build.
+    /// Roblox's own distribution of the Android build. There is none.
     ///
-    /// **There is none.** The module documentation above records what was
-    /// measured and re-measured; none of it belongs in the sentence a player
-    /// reads. What they need is that the file exists, that it is not here, and
-    /// where it is — three facts, one line each at most. Everything about
-    /// mirrors, store credentials, deployment CDNs and which ADR forbids what is
-    /// reasoning, and reasoning lives in comments.
-    ///
-    /// It still has to name the stores. A refusal that only says Cordial cannot
-    /// reads as Cordial being broken, which is the one thing ADR-015 says this
-    /// message must not do.
+    /// The message is for a player: that the file exists and how Cordial gets it, with no
+    /// engineering reasons. It must not read as Cordial being broken (ADR-015).
     pub fn official() -> Result<Self, Refusal> {
         Err(Refusal::NoSource(
             "Roblox publishes no download of its own, so Cordial fetches the build from \
@@ -125,15 +81,10 @@ impl Source {
         Source::from_env(URL_ENV, HASH_ENV).unwrap_or_else(Source::official)
     }
 
-    /// One URL-and-hash pair out of the environment, or `None` if neither half
-    /// is set.
+    /// One URL-and-hash pair out of the environment, or `None` if neither half is set.
     ///
-    /// `None` and a refusal are different answers and the split matters: an
-    /// unset split-APK pair is the ordinary case and must not read as an error,
-    /// while half a pair is somebody having made a mistake they can fix.
-    ///
-    /// These messages name the variable, unlike [`Source::official`]'s. The
-    /// person reading them set one of them.
+    /// Unset and refused differ: an unset split pair is the ordinary case, half a pair is a
+    /// mistake to report. These messages name the variable, since the reader set one.
     pub fn from_env(url_env: &str, hash_env: &str) -> Option<Result<Self, Refusal>> {
         let url = std::env::var(url_env).ok().filter(|s| !s.trim().is_empty());
         let hash = std::env::var(hash_env).ok().filter(|s| !s.trim().is_empty());
@@ -163,13 +114,8 @@ impl Source {
     }
 }
 
-/// Every archive one build is made of.
-///
-/// A build is not a file. `base.apk` carries the assets and
-/// `split_config.x86_64.apk` carries the engine, and Cordial needs both — the
-/// runtime reads content out of the first and `dlopen`s the second. Fetching
-/// one of them is the failure this type exists to make awkward: there is no
-/// constructor that takes a single URL and calls the result a build.
+/// Every archive one build is made of. The runtime reads assets from one and `dlopen`s the engine
+/// in the other, so no constructor takes a single URL and calls the result a build.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Parts {
     pub base: Source,
@@ -179,13 +125,9 @@ pub struct Parts {
 }
 
 impl Parts {
-    /// Each part with the name it is stored under, in the order they are
-    /// fetched.
-    ///
-    /// The name comes from here rather than from the URL: what the directory has
-    /// to hold is `base.apk` and `split_config.x86_64.apk`, because that is what
-    /// the launcher and the split search look for, and a distribution URL ending
-    /// in a query string or a content hash would name neither.
+    /// Each part with the name it is stored under, in fetch order. The name is not taken from the
+    /// URL, because the launcher and the split search look for `base.apk` and
+    /// `split_config.x86_64.apk`.
     pub fn named(&self) -> Vec<(&'static str, &Source)> {
         let mut parts: Vec<(&'static str, &Source)> = vec![(crate::install::BASE_APK, &self.base)];
         if let Some(split) = &self.split {
@@ -199,10 +141,8 @@ impl Parts {
         Source::official().map(|base| Parts { base, split: None })
     }
 
-    /// What the environment says, or [`Parts::official`] if it says nothing.
-    ///
-    /// The split pair being unset is the ordinary case and is not an error; the
-    /// split pair being half set is, and says which variable is missing.
+    /// What the environment says, or [`Parts::official`] if it says nothing. An unset split pair
+    /// is not an error; a half-set one says which variable is missing.
     pub fn configured() -> Result<Self, Refusal> {
         let Some(base) = Source::from_env(URL_ENV, HASH_ENV) else {
             return Parts::official();
@@ -220,10 +160,8 @@ pub struct Limits {
 }
 
 impl Default for Limits {
-    /// The APK this loads the engine out of is around 115 MB and the split
-    /// siblings beside it are smaller. Half a gigabyte is far above anything
-    /// observed and far below anything that fills a disk before the refusal
-    /// arrives.
+    /// The APK holding the engine is about 115 MB; half a gigabyte is far above anything seen and
+    /// below what fills a disk.
     fn default() -> Self {
         Limits { max_bytes: 512 * 1024 * 1024 }
     }
@@ -291,12 +229,8 @@ pub fn fetch(source: &Source, into: &Path, progress: Progress<'_>) -> Result<Pat
     fetch_with(source, into, Limits::default(), progress)
 }
 
-/// Stream `source` into `into/name`, ignoring whatever the URL called it.
-///
-/// [`fetch_with`] takes the name from the last path segment, which is right when
-/// the caller has no opinion. [`crate::install`] does: the directory has to end
-/// up holding `base.apk` and `split_config.x86_64.apk` whatever the distribution
-/// URLs look like, or nothing that goes looking for a split build will find one.
+/// Stream `source` into `into/name`, ignoring whatever the URL called it, for a caller such as
+/// [`crate::install`] that needs `base.apk` and `split_config.x86_64.apk`.
 pub fn fetch_named(source: &Source, into: &Path, name: &str, progress: Progress<'_>) -> Result<PathBuf, Refusal> {
     fetch_named_with(source, into, name, Limits::default(), progress)
 }
@@ -331,10 +265,8 @@ pub fn fetch_named_with(
 
 /// Stream `source` into `into`, returning the path it landed at.
 ///
-/// The file is named after the last path segment of the URL, or `base.apk` when
-/// the URL has nothing usable — never after anything the *server* said, because
-/// a `Content-Disposition` naming `../../.bashrc` is a filename this would
-/// otherwise be choosing on a remote host's say-so.
+/// Named after the URL's last path segment, or `base.apk`, never after anything the server said:
+/// a `Content-Disposition` naming `../../.bashrc` must not choose the path.
 pub fn fetch_with(source: &Source, into: &Path, limits: Limits, progress: Progress<'_>) -> Result<PathBuf, Refusal> {
     fetch_named_with(source, into, &file_name_for(&source.url), limits, progress)
 }
@@ -426,12 +358,8 @@ mod tests {
     use std::io::BufRead;
     use std::net::TcpListener;
 
-    /// A one-shot HTTP/1.1 server on loopback.
-    ///
-    /// A real socket rather than a mocked transport, because what is being
-    /// tested is the streaming loop: the cap has to fire on bytes as they
-    /// arrive, and a fake that hands over a `Vec` would not exercise that at
-    /// all.
+    /// A one-shot HTTP/1.1 server on loopback. A real socket, because the cap has to fire on bytes
+    /// as they arrive and a fake handing over a `Vec` would not exercise that.
     fn serve(status: &str, body: Vec<u8>) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -462,14 +390,8 @@ mod tests {
         |_, _| {}
     }
 
-    /// The environment is process-wide and cargo runs these as threads of one
-    /// process, so every test that sets a variable takes this.
-    ///
-    /// **One mutex, at module scope.** Each of these tests used to declare a
-    /// `static ENV` of its own inside its own body, which reads like a guard and
-    /// is not one: four different mutexes exclude nobody from anything, and the
-    /// split-APK tests duly started failing against each other the moment there
-    /// was more than one of them.
+    /// The environment is process-wide, so every test that sets a variable takes this. One mutex at
+    /// module scope: a `static` inside each test would exclude nobody.
     static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     /// Every variable this module reads, cleared.
@@ -543,21 +465,11 @@ mod tests {
 
     #[test]
     fn there_is_no_built_in_url_and_the_refusal_says_where_the_build_lives() {
-        // The honest state of this feature, and it is a finding rather than a
-        // gap: Roblox ships Android through app stores and publishes no
-        // deployment path, so this refusal is the permanent answer until that
-        // changes. If somebody later fills in an official URL, this test is the
-        // one to rewrite to assert what it is — not to delete quietly.
+        // Permanent until Roblox publishes a deployment path. If somebody fills in an official URL,
+        // rewrite this to assert it; do not delete it.
         let e = Source::official().unwrap_err();
         let shown = e.to_string();
-        // **This asserted that the message named Google Play and the Amazon
-        // Appstore**, because when there was no way to fetch a build the only
-        // useful thing a refusal could do was send the user to a store. There
-        // is a way now, so the stores are not where anybody is being sent and
-        // naming them would be describing doors Cordial has no key to.
-        //
-        // What the refusal still owes is a way forward, which is now a pointer
-        // to the thing that does work rather than a shop.
+        // The refusal points at what does work, not at a store Cordial cannot use.
         assert!(!shown.contains("Google Play"), "{shown}");
         assert!(shown.contains("APKPure"), "{shown}");
         assert!(shown.contains("signing certificate"), "{shown}");
@@ -565,13 +477,8 @@ mod tests {
 
     #[test]
     fn the_refusal_a_user_meets_explains_nothing_about_the_engineering() {
-        // This message carried the deployment CDN, the mirror argument, a
-        // source-file path and two environment variables, which is a paragraph
-        // of reasoning in front of somebody who wanted to press a button. The
-        // reasoning is in this module's own documentation, where it belongs.
-        // Asserting on its absence rather than trusting the rewrite, because a
-        // later edit adding "for the reasons in ADR-015" would pass every other
-        // test here.
+        // Asserted so that a later edit adding "for the reasons in ADR-015" fails: a player who
+        // pressed a button gets no engineering.
         let shown = Source::official().unwrap_err().to_string();
         for engineering in ["ADR", "mirror", "CDN", "download.rs", URL_ENV, HASH_ENV] {
             assert!(!shown.contains(engineering), "{engineering:?} is in {shown:?}");
@@ -636,10 +543,8 @@ mod tests {
 
     #[test]
     fn the_probe_constants_point_at_roblox_and_carry_their_control() {
-        // These exist only for the probe, so nothing else would notice one of
-        // them being edited into a mirror's hostname. The Android path is the
-        // claim and the desktop path is what makes a 403 on it legible, so
-        // losing either quietly is losing the measurement.
+        // Only the probe uses these, so nothing else would notice one edited to another host. The
+        // desktop path is what makes a 403 on the Android one readable.
         assert!(DEPLOY_HISTORY.starts_with("https://setup.rbxcdn.com/"), "{DEPLOY_HISTORY}");
         assert!(ANDROID_DEPLOY_HISTORY.starts_with("https://setup.rbxcdn.com/"), "{ANDROID_DEPLOY_HISTORY}");
         assert_ne!(DEPLOY_HISTORY, ANDROID_DEPLOY_HISTORY);

@@ -1,40 +1,29 @@
-//! Fetching the build from APKPure, a mirror that is not Roblox.
+//! Fetching the build from APKPure, a mirror that is not Roblox
+//! ([ADR-025](../../../docs/adr/ADR-025-fetching-from-a-third-party-mirror.md)).
 //!
-//! [ADR-025](../../../docs/adr/ADR-025-fetching-from-a-third-party-mirror.md) is the decision.
-//! [`crate::apk_signature`] verifies that Roblox's own certificate signed these exact bytes, and
-//! **that is the entire reason this file is allowed to exist**: a caller that fetches through here
-//! and skips the check has removed the only thing that made the source acceptable.
+//! It is acceptable only because [`crate::apk_signature`] verifies that Roblox's certificate
+//! signed these exact bytes: a caller that fetches here and skips the check has removed that. The
+//! check covers archives, **not the version list**, so a mirror can still be down, serve an old
+//! version as current, or see who asked and when, which is why it is not used unasked on a metered
+//! connection and why importing Sober's copy ([`super::import`]) is offered too.
 //!
-//! What the check does not cover: a mirror can be down, can decline to serve a version or serve
-//! an older one while claiming it is current (**nothing here verifies the version list**, only the
-//! archives), and sees who asked and when. That is why it is not used unasked on a metered
-//! connection, and why importing Sober's copy ([`super::import`]) is offered too.
-//!
-//! ## The protocol has no specification, and this is a reader for it
-//!
-//! The endpoint answers with a protobuf-shaped, length-delimited encoding with no published
-//! schema and no promise of stability. What this has is byte patterns that held on measured
-//! responses, so treat the reader as **a maintenance surface**. What a working response looked
-//! like is in [`docs/analysis/apk-mirrors.md`](../../../../docs/analysis/apk-mirrors.md);
-//! `cargo run --release -p cordial-update --example fetch_probe` re-measures it.
-//!
-//! ## Three field tags do all the work
+//! The response is a protobuf-shaped encoding with no published schema, read by byte patterns that
+//! held on measured responses, so treat the reader as a maintenance surface.
+//! [`docs/analysis/apk-mirrors.md`](../../../../docs/analysis/apk-mirrors.md) shows a working
+//! response, and `cargo run --release -p cordial-update --example fetch_probe` re-measures it.
 //!
 //! | Byte | Protobuf meaning |
 //! |---|---|
 //! | `0x2a` | field 5, length-delimited: the version code, ASCII decimal |
 //! | `0x32` | field 6: the version name, ASCII |
-//! | `0x3a` | field 7: whatever follows the name; its tag is the ASCII colon the scan anchors on |
+//! | `0x3a` | field 7: its tag is the ASCII colon the scan anchors on |
 //! | `0x4a` | field 9: a download URL |
 //!
-//! Lengths are single-byte varints except in the URLs, which is why every length check here is
-//! against a value under 128 and the URL length is two bytes.
+//! Lengths are single-byte varints except for URLs, whose length is two bytes.
 //!
-//! ## Nothing downstream trusts this about architecture
-//!
-//! The ABI filter is a hint to the service. The archive is opened and
-//! [`crate::apk::LIBRARY_IN_APK`] is looked for directly, which is why the broad-filter retry is
-//! safe: widening it buys availability and cannot buy a wrong answer.
+//! The ABI filter is only a hint to the service. The archive is opened and searched for
+//! [`crate::apk::LIBRARY_IN_APK`], so the broad-filter retry buys availability and cannot buy a
+//! wrong answer.
 
 use super::{Archives, Available, Progress, Provider};
 use crate::url_policy;
@@ -45,16 +34,14 @@ use std::time::Duration;
 
 /// Where the version list is asked for, and which hosts may serve the bytes.
 ///
-/// **The base URL is configurable and the protocol is not.** Anything answering here has to
-/// produce APKPure's exact shape (a mirror, a caching proxy, a copy inside a company network).
-/// An F-Droid or Aptoide address finds no version markers, and the refusal names the expected
-/// shape so that is not read as Cordial being broken.
+/// The URL is configurable and the protocol is not: a caching proxy or another copy has to answer
+/// in APKPure's exact shape, and the refusal names that shape so a wrong address does not read as
+/// Cordial being broken.
 ///
-/// Letting the user widen [`crate::url_policy`]'s allow-list is deliberate: it exists to stop the
-/// *mirror* sending Cordial somewhere of its own choosing, every redirect is still re-checked, and
-/// the user writing the list could replace the binary anyway. **Whatever host serves the archive,
-/// it installs only if Roblox's signing certificate signed those bytes**, so a hostile base URL
-/// can waste bandwidth and see who asked but cannot serve a modified Roblox.
+/// Letting the user widen [`crate::url_policy`]'s allow-list is deliberate. The list stops the
+/// *mirror* sending Cordial somewhere of its own choosing, redirects are still re-checked, and
+/// **whatever host serves the archive, it installs only if Roblox's certificate signed it**, so a
+/// hostile base URL can waste bandwidth and see who asked but cannot serve a modified Roblox.
 #[derive(Debug, Clone)]
 pub struct Mirror {
     pub metadata_url: String,
@@ -65,19 +52,12 @@ pub struct Mirror {
 /// The default endpoint; `docs/analysis/apk-mirrors.md` records a working response.
 const DEFAULT_METADATA: &str = "https://api.pureapk.com/m/v3/cms/app_version?hl=en-US&package_name=com.roblox.client";
 
-/// APKPure's own names, plus the CDN it actually serves bytes from.
-///
-/// `winudf.com` looks out of place beside the other two and is where the
-/// download lands, so a list without it refuses every real transfer. It is a
-/// third organisation to trust with the transport, and naming it rather than
-/// quietly widening the rule is the honest version of that.
+/// APKPure's own names, plus `winudf.com`, the CDN the bytes actually come from: without it every
+/// real transfer is refused. It is a third organisation trusted with the transport, hence named.
 const DEFAULT_DOWNLOAD_HOSTS: [&str; 3] = ["pureapk.com", "apkpure.com", "winudf.com"];
 
-/// The APKPure client version code the service keys its response shape on.
-///
-/// **This is the constant most likely to age out.** When the reader below stops
-/// finding markers in a response that is otherwise a healthy 200, this is the
-/// first thing to look at.
+/// The APKPure client version code the service keys its response shape on. The constant most
+/// likely to age out: look here first if a healthy 200 has no markers.
 const X_CV: &str = "3172501";
 /// Android 10, the SDK level claimed. Bounds which builds are offered.
 const X_SV: &str = "29";
@@ -86,9 +66,6 @@ const X_SV: &str = "29";
 const X_GP: &str = "1";
 
 /// Point Cordial at a different endpoint of the same shape.
-///
-/// One variable and one URL is the whole of the common case, deliberately --
-/// a caching proxy in front of APKPure needs nothing else.
 pub const MIRROR_URL_ENV: &str = "CORDIAL_MIRROR_URL";
 
 /// Hosts that may serve the archives, comma separated, when the endpoint above
@@ -108,21 +85,16 @@ impl Default for Mirror {
 impl Mirror {
     /// The configured mirror, or the default one.
     ///
-    /// A custom URL with no host list gets **its own host and subdomains, and
-    /// nothing else**. That is the conservative reading of what somebody meant
-    /// by naming one endpoint, and it is chosen rather than inherited: keeping
-    /// APKPure's three CDN names against a URL that has nothing to do with
-    /// APKPure would leave three hosts trusted for a reason nobody asked for.
+    /// A custom URL with no host list may download from its own host and subdomains only, not
+    /// also from APKPure's CDN names, which nobody asked to trust for it.
     pub fn configured() -> Result<Self, Unreachable> {
         let Some(url) = std::env::var(MIRROR_URL_ENV).ok().filter(|s| !s.trim().is_empty()) else {
             return Ok(Mirror::default());
         };
         let url = url.trim().to_string();
 
-        // Checked when it is read, not when it is used, so a typo fails saying
-        // which variable was wrong instead of as a transport error four steps
-        // later. The host is taken from the URL itself, so this cannot refuse
-        // the very endpoint it was just given.
+        // Checked when read, so a typo names the variable instead of surfacing later as a
+        // transport error.
         let host = url_policy::host_of(&url)?;
         url_policy::check(&url, &url_policy::Allowed::exactly(host.clone())).map_err(|e| Unreachable::Malformed {
             url: url.clone(),
@@ -153,22 +125,17 @@ impl Mirror {
     }
 }
 
-/// The `x-abis` value that gets APKPure's **monolithic** APK, which carries every ABI. It is not
+/// The `x-abis` value that gets APKPure's monolithic APK, which carries every ABI. It is not
 /// "what Cordial can run" and must not become [`crate::apk::HOST_ABI`]: asked for `arm64-v8a`,
-/// APKPure serves XAPK bundles that `held()`/`classify()` cannot open. So it is `"x86_64"` on every
-/// host, and [`crate::apk::LIBRARY_IN_APK`] picks the right library out of the result.
+/// APKPure serves XAPK bundles that `held()`/`classify()` cannot open. So it is `"x86_64"` on
+/// every host, and [`crate::apk::LIBRARY_IN_APK`] picks the library out of the result.
 ///
-/// **Known gap:** on aarch64 an ARM-only release with no x86_64 entry is invisible until a
-/// matching x86_64 build ships. Fixing that needs XAPK support
+/// Known gap: on aarch64 an ARM-only release is invisible until an x86_64 build ships. Fixing that
+/// needs XAPK support
 /// ([ADR-043](../../../../docs/adr/ADR-043-the-roblox-build-is-the-binarys-architecture.md)).
 const ABI_EXACT: &str = "x86_64";
-/// Every ABI, for the retry. The filtered index is not reliably complete for
-/// older versions -- APKPure sometimes omits a bundle that does contain the
-/// matching split -- so a download that cannot find its version in the narrow
-/// list asks again without one. Left spelled out rather than built from
-/// `ABI_EXACT`: this list is APKPure's own vocabulary of Android ABI names, not
-/// Cordial's, and only ever needs `arm64-v8a` and `x86_64` added to as Android
-/// itself grows a new ABI.
+/// Every ABI, for the retry: APKPure's filtered index sometimes omits a bundle that has the
+/// matching split, older versions especially. These are APKPure's names, not Cordial's.
 const ABI_BROAD: &str = "arm64-v8a,armeabi-v7a,armeabi,x86,x86_64";
 
 /// Metadata is small. Anything larger than this is not a version list, and
@@ -211,10 +178,8 @@ struct Marker {
 
 /// Every version name in the response, in file order.
 ///
-/// A marker is a byte run that begins with a digit, is not preceded by another
-/// name byte -- so a name is not found inside a longer token -- contains a dot,
-/// and is immediately followed by `0x3a`. The four conditions together are what
-/// separates a version from every other run of digits in a 99 KB binary blob.
+/// A marker starts with a digit, is not preceded by another name byte, contains a dot and is
+/// followed by `0x3a`. Together these separate a version from every other digit run in the blob.
 fn markers(d: &[u8]) -> Vec<Marker> {
     let mut out = Vec::new();
     let mut i = 0usize;
@@ -240,11 +205,9 @@ fn markers(d: &[u8]) -> Vec<Marker> {
 
 /// The version code belonging to `marker`, recovered by scanning backwards.
 ///
-/// The code sits in the field immediately before the name, and the five
-/// conditions below are what make "immediately" checkable rather than assumed:
-/// the last of them requires the name field's value to begin exactly where the
-/// marker begins, with nothing in between. Without it this would happily attach
-/// the code of one record to the name of another.
+/// The code is the field immediately before the name, and the last condition below requires the
+/// name to begin exactly at the marker. Without that the code of one record could be attached to
+/// the name of another.
 fn code_before(d: &[u8], marker: &Marker) -> Option<u64> {
     let name_len = marker.colon - marker.start;
     if name_len > u8::MAX as usize {
@@ -281,11 +244,8 @@ fn code_before(d: &[u8], marker: &Marker) -> Option<u64> {
     None
 }
 
-/// The download URLs inside one record.
-///
-/// `APKJ` and `XAPKJ` are the artefact kind followed by the `0x4a` tag; the URL
-/// starts two bytes later because the length is a two-byte varint, these URLs
-/// being well over 127 bytes.
+/// The download URLs inside one record. `APKJ` and `XAPKJ` are the artefact kind followed by the
+/// `0x4a` tag; the URL starts two bytes later because its length is a two-byte varint.
 fn urls_in(record: &[u8]) -> Vec<String> {
     let mut out = Vec::new();
     let mut at = 0usize;
@@ -336,11 +296,8 @@ fn metadata(mirror: &Mirror, abi: &str) -> Result<Vec<u8>, Unreachable> {
     Ok(bytes)
 }
 
-/// Every version the mirror lists for x86-64, newest first.
-///
-/// For the Version page, which asks when it is shown and never at startup. The
-/// narrow filter only, for the reason `newest` gives: where a version listed
-/// only under the broad filter was checked, it had no x86-64 engine in it.
+/// Every version the mirror lists for x86-64, newest first, for the Version page, which asks when
+/// shown and never at startup. Narrow filter only, for the reason `newest` gives.
 pub fn offered() -> Result<Vec<Available>, Unreachable> {
     let mirror = Mirror::configured()?;
     let body = metadata(&mirror, ABI_EXACT)?;
@@ -356,11 +313,9 @@ pub fn offered() -> Result<Vec<Available>, Unreachable> {
 
 /// The versions in a response, once each, ordered by version code.
 ///
-/// A name with no code beside it is left out rather than listed with a zero:
-/// `code_before`'s adjacency check is what says a dotted number is a record's
-/// version and not something that happens to precede the tag. So is a name
-/// that is not digits and dots, because it becomes a directory name if it is
-/// downloaded.
+/// A name with no code beside it is left out, since `code_before`'s adjacency check is what tells a
+/// record's version from another dotted number. So is one that is not digits and dots, because
+/// downloading it makes it a directory name.
 fn versions_in(d: &[u8]) -> Vec<Available> {
     let mut out: Vec<Available> = Vec::new();
     for m in markers(d) {
@@ -395,11 +350,8 @@ fn downloads_for(d: &[u8], version: &str) -> Vec<String> {
     out
 }
 
-/// Stream one URL to `dest`, enforcing the ceiling on bytes that arrive.
-///
-/// **The ceiling is applied to what arrives, not to `Content-Length`.** A
-/// declared length is a claim by the same party supplying the bytes; checking
-/// it is a cheap early refusal and must never be the only check.
+/// Stream one URL to `dest`, with the size ceiling applied to the bytes that arrive:
+/// `Content-Length` is a claim by the party supplying them and only an early refusal.
 fn download(
     mirror: &Mirror,
     url: &str,
@@ -448,12 +400,8 @@ fn download(
                 break;
             }
             done += n as u64;
-            // **Between chunks, which is the only place it can be.** A read
-            // already in flight is not interruptible, so the granularity here
-            // is one 256 KiB read -- imperceptible next to the transfer, and
-            // the error unwinds through the same path a failure does, so the
-            // partial file is removed rather than left to be mistaken for a
-            // resumable download.
+            // Between chunks: a read in flight cannot be interrupted. The error unwinds like any
+            // failure, so the partial file is removed rather than mistaken for a resumable one.
             cancel.check()?;
             if done > MAX_ARCHIVE {
                 return Err(Unreachable::Malformed {
@@ -462,11 +410,7 @@ fn download(
                 });
             }
             file.write_all(&buf[..n]).map_err(|e| Unreachable::NoSource { why: e.to_string() })?;
-            // Every megabyte, not every 64. The coarse interval was chosen
-            // when the only consumer was a log line; a progress bar that moves
-            // four times during a 229 MB download is not a progress bar. The
-            // callback is a label update, so the cost of the finer interval is
-            // nothing next to the transfer it is reporting.
+            // Every megabyte: a coarser step makes the progress bar jump.
             if done - announced >= 1024 * 1024 {
                 announced = done;
                 progress(Progress::Fetching { file: name.clone(), done, total });
@@ -515,10 +459,9 @@ impl Provider for ApkPure {
         true
     }
 
-    /// **No retry on the broad filter here, deliberately.** Widening it would let an ARM-only
-    /// release become "the newest version" and send every later step towards a build that cannot
-    /// start. This has happened: `docs/analysis/apk-mirrors.md` has the entry lists for a release
-    /// with no x86_64 split.
+    /// No retry on the broad filter, deliberately: it would let an ARM-only release become "the
+    /// newest version" and send every later step towards a build that cannot start.
+    /// `docs/analysis/apk-mirrors.md` has a real one.
     fn newest(&self, progress: &mut dyn FnMut(Progress)) -> Result<Available, Unreachable> {
         progress(Progress::Asking { provider: self.name() });
         let mirror = Mirror::configured()?;
@@ -599,14 +542,8 @@ impl Provider for ApkPure {
                 let dest = into.join(format!("candidate-{i}.apk"));
                 download(&mirror, url, cancel, &dest, progress)?;
                 landed.push(dest);
-                // **Stop as soon as what has landed is enough.** The measured
-                // ordinary case is one monolithic archive carrying both the
-                // engine and the assets -- `docs/analysis/apk-mirrors.md`, 229 MB in
-                // about thirteen seconds -- and downloading the remaining
-                // candidates after that one lands would double or quadruple
-                // that transfer to answer a question the first archive already
-                // answered. `held` is the same check `classify` ends with, run
-                // early enough to matter.
+                // Stop once the engine and assets have both landed: one monolithic archive (229 MB)
+                // is the ordinary case, and fetching the other candidates would multiply that.
                 let (engine, assets) = held(&landed);
                 if engine.is_some() && assets.is_some() {
                     break;
@@ -615,10 +552,8 @@ impl Provider for ApkPure {
             Ok(())
         })();
         if let Err(e) = result {
-            // No partial candidate set. There is no such thing as most of a
-            // build, and leftovers a later run mistakes for a complete download
-            // are how assets from one release end up beside an engine from
-            // another.
+            // No partial candidate set: leftovers a later run takes for a complete download pair
+            // assets from one release with an engine from another.
             for p in &landed {
                 let _ = std::fs::remove_file(p);
             }
@@ -638,13 +573,8 @@ impl Provider for ApkPure {
     }
 }
 
-/// Which of `files`, if any, holds the engine and which holds the assets.
-///
-/// Split out of [`classify`] so a caller downloading one candidate at a time
-/// can ask, after each one lands, whether it already has enough — a monolithic
-/// archive sets both from the one file in a single pass here, which is what
-/// lets `fetch` stop after the first download in the ordinary case rather than
-/// fetching every candidate before anything is inspected.
+/// Which of `files`, if any, holds the engine and which the assets. Split out of [`classify`] so
+/// `fetch` can ask after each candidate lands whether it already has enough.
 fn held(files: &[PathBuf]) -> (Option<PathBuf>, Option<PathBuf>) {
     let mut engine: Option<PathBuf> = None;
     let mut assets: Option<PathBuf> = None;
@@ -663,11 +593,8 @@ fn held(files: &[PathBuf]) -> (Option<PathBuf>, Option<PathBuf>) {
     (engine, assets)
 }
 
-/// Which of the downloaded archives is the base and which holds the engine.
-///
-/// This reads the archives rather than their names, because the names came from
-/// the mirror. A monolithic APK holding both is reported as both, which is what
-/// [`Archives`] is for.
+/// Which of the downloaded archives is the base and which holds the engine, read from the archives
+/// and not their names, which came from the mirror.
 fn classify(files: &[PathBuf]) -> Option<Archives> {
     let (engine, assets) = held(files);
     // Both, or nothing: an engine installed as its own base has no assets, and
@@ -680,10 +607,9 @@ mod tests {
     use super::*;
     use crate::scratch;
 
-    /// A response captured from the live service. Absent unless somebody has
-    /// run the probe, so the tests that need it skip rather than fake: a
-    /// synthetic blob written by this file would only prove the reader agrees
-    /// with itself.
+    /// A response captured from the live service, absent unless somebody has run the probe. The
+    /// tests skip rather than fake it: a synthetic blob would only prove the reader agrees with
+    /// itself.
     fn captured() -> Option<Vec<u8>> {
         let p = std::env::var_os("CORDIAL_APKPURE_FIXTURE")?;
         std::fs::read(p).ok()
@@ -803,11 +729,8 @@ mod tests {
         w.finish().unwrap().into_inner()
     }
 
-    /// **The common case, and the reason `fetch`'s download loop can stop
-    /// after one candidate.** A monolithic archive sets both `engine` and
-    /// `assets` from the same file in one pass, because the two conditions in
-    /// `held`'s loop are independent checks against the same open zip rather
-    /// than a match on which one it "is".
+    /// The common case, and why `fetch` can stop after one candidate: one pass sets both halves
+    /// from a monolithic archive.
     #[test]
     fn held_finds_both_halves_in_one_monolithic_archive() {
         let dir = scratch("monolithic");

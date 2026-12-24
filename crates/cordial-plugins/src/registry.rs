@@ -1,8 +1,5 @@
-//! The index a plugin is published in.
-//!
-//! An index is one static JSON file listing what is available, so it can be served out of a git
-//! repository: auditable, forkable and free to host
-//! ([ADR-014](../../../docs/adr/ADR-014-plugin-registry-and-unpacking.md)).
+//! The index a plugin is published in: one static JSON file, so it can be served out of a git
+//! repository ([ADR-014](../../../docs/adr/ADR-014-plugin-registry-and-unpacking.md)).
 //!
 //! ```json
 //! {
@@ -21,21 +18,16 @@
 //! }
 //! ```
 //!
-//! `capabilities` and `dependencies` are repeated here because the user has to be shown what an
-//! install will do *before* anything is downloaded. That is only safe because it is checked:
-//! [`crate::unpack`] compares the extracted `plugin.json` against the entry and refuses a
-//! mismatch.
+//! `capabilities` and `dependencies` are repeated here so the user sees what an install will do
+//! *before* anything is downloaded. That is safe only because [`crate::unpack`] compares the
+//! extracted `plugin.json` against the entry and refuses a mismatch.
 //!
-//! Who hosts an index is not settled. Nothing here names a URL or assumes there is only one,
-//! and [`Index::merged`] refuses rather than picks when two disagree.
+//! Who hosts an index is not settled: nothing names a URL or assumes there is only one.
 //!
-//! ## Signing
-//!
-//! This module checks no signature: [`Index::parse_unverified`] is named so that nobody can
-//! pass an index to something trusting without writing "unverified". [`crate::sign::verify`]
-//! checks a minisign signature over the raw bytes before parsing. An unverified index is only
-//! as trustworthy as its transport: an entry's content hash protects the *download* against a
-//! tampered mirror, never against a tampered index, which would carry a matching hash.
+//! This module checks no signature ([`crate::sign::verify`] does, over the raw bytes, before
+//! parsing). An unverified index is only as trustworthy as its transport: the content hash
+//! protects the download against a tampered mirror, never against a tampered index, which would
+//! carry a matching hash.
 
 use crate::capability::Capability;
 use crate::manifest::{Dependency, Requirement};
@@ -45,20 +37,12 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-/// The only index format this Cordial understands.
-///
-/// Refused rather than best-guessed when it is anything else, for the reason
-/// `manifest::parse` refuses an unknown capability: an installer that skips the
-/// parts of a newer index it does not recognise is an installer that will
-/// cheerfully install a plugin whose declared capabilities it could not read.
+/// The only index format understood. Any other is refused: skipping unrecognised parts of a newer
+/// index would install a plugin whose declared capabilities could not be read.
 pub const FORMAT: u32 = 1;
 
-/// A `sha256:` content hash of a distribution archive.
-///
-/// The algorithm is part of the string rather than assumed. A field called
-/// `hash` holding sixty-four hex characters is a field that means whatever the
-/// publisher's script happened to run, and the first time that becomes a
-/// question is the first time it matters.
+/// A `sha256:` content hash of a distribution archive. The algorithm is part of the string, so
+/// sixty-four hex characters never have to be guessed at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContentHash([u8; 32]);
 
@@ -139,10 +123,8 @@ pub struct Index {
 }
 
 impl Index {
-    /// Parse an index whose signature has **not** been checked, because no
-    /// signature check exists yet. See the module note; the name is the whole
-    /// of the warning and it is deliberately impossible to call this without
-    /// writing it down.
+    /// Parse an index without checking any signature; the name says so on purpose. See the module
+    /// note.
     pub fn parse_unverified(text: &str) -> Result<Index, String> {
         let raw: RawIndex = serde_json::from_str(text).map_err(|e| e.to_string())?;
         if raw.format != FORMAT {
@@ -177,12 +159,8 @@ impl Index {
         self.entries.iter().find(|e| e.id == id && &e.version == version)
     }
 
-    /// Every published version of `id`, oldest first.
-    ///
-    /// The id is copied into the returned iterator rather than borrowed, so a
-    /// caller can hold the result across whatever it likes; the alternative
-    /// ties the borrow of a plugin name to the borrow of the whole index, and
-    /// the resolver holds one while it is still collecting the other.
+    /// Every published version of `id`, oldest first. The id is copied into the iterator, so the
+    /// caller does not tie a borrow of it to the borrow of the index.
     pub fn offers<'a>(&'a self, id: &str) -> impl Iterator<Item = &'a Entry> + 'a {
         let id = id.to_string();
         self.entries.iter().filter(move |e| e.id == id)
@@ -195,14 +173,9 @@ impl Index {
 
     /// One catalogue out of several indexes.
     ///
-    /// A curated list and an index a user hosts themselves are the same file in
-    /// the same format, so combining them is just concatenation — except when
-    /// two of them publish the same id and version pointing at different bytes.
-    /// That is refused rather than resolved by precedence, because precedence
-    /// *is* the policy question this project has not answered: whichever order
-    /// were picked, an index a user added for one plugin would silently be
-    /// deciding what a different plugin's download is. Refusing keeps the
-    /// disagreement where somebody can look at it.
+    /// Two publishing the same id and version with different bytes are **refused, not resolved by
+    /// precedence:** an index added for one plugin would silently decide what another plugin's
+    /// download is.
     pub fn merged(indexes: &[Index]) -> Result<Index, String> {
         let mut by_key: BTreeMap<(String, Version), &Entry> = BTreeMap::new();
         for index in indexes {
@@ -237,10 +210,8 @@ fn entry_from(r: RawEntry) -> Result<Entry, String> {
             Some(c) => {
                 capabilities.insert(c);
             }
-            // The same refusal `manifest::parse` makes, and for a sharper
-            // reason here: a capability name this Cordial cannot read is one it
-            // cannot show the user before they approve the install, and an
-            // approval given without seeing what was asked for is not one.
+            // A capability this Cordial cannot read is one it cannot show the user before they
+            // approve.
             None => return Err(format!("{}: unknown capability {name:?}", r.id)),
         }
     }
@@ -248,11 +219,8 @@ fn entry_from(r: RawEntry) -> Result<Entry, String> {
     for (id, req) in &r.dependencies {
         dependencies.push(Dependency::new(id, req).map_err(|e| format!("{}: {e}", r.id))?);
     }
-    // Not because the hash would be weaker over plain HTTP — it would not, the
-    // hash is in the index and the index is the thing being trusted — but
-    // because a URL is the one field here that a fetcher will act on, and the
-    // set of schemes it can be talked into is worth being a short list. `file:`
-    // in particular has no business in a published index.
+    // A fetcher will act on this URL, so keep the accepted schemes short; `file:` above all has no
+    // place in a published index.
     if !r.url.starts_with("https://") {
         return Err(format!("{}: download url {:?} is not https", r.id, r.url));
     }
@@ -347,9 +315,7 @@ mod tests {
 
     #[test]
     fn two_indexes_disagreeing_about_one_release_are_refused_rather_than_ranked() {
-        // Precedence between a curated index and one a user added is a policy
-        // question nobody has answered. Picking one silently would let an index
-        // added for a single plugin decide where a different plugin's bytes
+        // Picking one would let an index added for a single plugin decide where another's bytes
         // come from.
         let mine = index(&ONE.replace(
             "https://example.invalid/flag-inspector-1.0.0.tar.zst",
