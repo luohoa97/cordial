@@ -124,13 +124,9 @@ recommends lowering the graphics quality heavily. On a card under 7 GB Cordial
 now keeps ETC2 textures compressed (see above), which uses less video memory; whether that is
 enough to stop this crash is `INFERRED` and untested on NVIDIA.
 
-Some people reported success with these in `flags.json`. The names exist in the
-engine; the effect is untested here, did nothing for several people, and values
-above 2 crashed one:
-
-```json
-{ "DFFlagTextureQualityOverrideEnabled": true, "DFIntTextureQualityOverride": 2 }
-```
+Older reports suggest `DFFlagTextureQualityOverrideEnabled` and
+`DFIntTextureQualityOverride` in `flags.json`. Roblox 2.749.0.1427 no longer has
+either name, so setting them does nothing.
 
 The "video memory: 64 MiB" line in the log is the engine's fixed figure on every
 vendor, not a sign your card is misread.

@@ -403,7 +403,6 @@ pub fn performance_flags(mode: Performance, physical_cores: usize) -> Vec<(Strin
             owned("FIntSmoothClusterTaskQueueMaxParallelTasks", workers.to_string()),
             owned("FIntOcclusionWorkerThreadCount", workers.div_ceil(2).max(1).to_string()),
             owned("FFlagMovePrerenderV2", "True".into()),
-            owned("FFlagGcInParallelWithRenderPrepare3", "True".into()),
             owned("DFIntSimMidPhaseContactPipelineBatchSize", "128".into()),
         ],
         Performance::Latency => vec![
