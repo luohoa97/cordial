@@ -11,9 +11,8 @@
 //! profile. It is never put in argv, the environment, or a log line; the only
 //! thing printed is whether a row was written.
 //!
-//! INFERRED: the macOS client accepts the row as a signed-in session. The file
-//! format is read from Rosemary's own `foundation/src/cookies.rs`, and nothing
-//! here has been run against a client that then reached Home.
+//! The file format is read from Rosemary's own `foundation/src/cookies.rs`. A
+//! client seeded this way reaches Home signed in (Rosemary 0.5.31, ADR-066).
 
 use std::path::{Path, PathBuf};
 
@@ -87,11 +86,22 @@ fn merged(existing: &str, value: &str, expires: u64) -> String {
 }
 
 /// The user's home inside the prefix: the one directory under `root/Users`
-/// that is not `Shared`, or one named for the host user when none exists yet.
+/// that is not `Shared`, or one named for the host user when there is none yet,
+/// which includes a prefix Rosemary has not made: it sets one up around a home
+/// that is already there.
+///
+/// The name is the passwd one, as Rosemary's is, and not `$USER`: a different
+/// spelling would leave the sign-in in a second home the client never reads.
 pub(crate) fn prefix_home(prefix: &Path) -> Option<PathBuf> {
     let users = prefix.join("root/Users");
-    let mut found: Vec<PathBuf> = std::fs::read_dir(&users)
-        .ok()?
+    let entries = match std::fs::read_dir(&users) {
+        Ok(entries) => Some(entries),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => return None,
+    };
+    let mut found: Vec<PathBuf> = entries
+        .into_iter()
+        .flatten()
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false) && e.file_name() != "Shared")
         .map(|e| e.path())
@@ -100,19 +110,15 @@ pub(crate) fn prefix_home(prefix: &Path) -> Option<PathBuf> {
         return found.pop();
     }
     if found.is_empty() {
-        let user = std::env::var("USER").ok().filter(|u| !u.is_empty() && !u.contains('/'))?;
-        return Some(users.join(user));
+        return Some(users.join(gtk4::glib::user_name()));
     }
     None
 }
 
-/// Where Rosemary keeps this profile's prefix: `ROSEMARY_PREFIX` when the
-/// user set it, otherwise the directory `cordial-rosemary` defaults to.
+/// Where this profile's prefix is. `cordial-rosemary` sets `ROSEMARY_PREFIX`
+/// to this itself, over anything inherited, so the user's own is not read here.
 pub fn prefix_for(profile_dir: &Path) -> PathBuf {
-    std::env::var_os("ROSEMARY_PREFIX")
-        .filter(|p| !p.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| profile_dir.join("rosemary").join("prefix"))
+    profile_dir.join("rosemary").join("prefix")
 }
 
 /// Write the profile's saved sign-in into the macOS client's cookie file.
@@ -174,6 +180,13 @@ mod tests {
         assert!(!usable("a b"));
         assert!(!usable(""));
         assert!(usable("_|WARNING:-DO-NOT-SHARE|_abc"));
+    }
+
+    #[test]
+    fn a_prefix_not_made_yet_still_has_a_home() {
+        let prefix = std::env::temp_dir().join(format!("cordial-rose-unmade-{}", std::process::id()));
+        assert_eq!(prefix_home(&prefix), Some(prefix.join("root/Users").join(gtk4::glib::user_name())));
+        assert!(!prefix.exists(), "asking must not create it");
     }
 
     #[test]
