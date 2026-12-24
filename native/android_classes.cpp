@@ -1,15 +1,10 @@
 // The Java side of Cordial's framework layer.
 //
 // Roblox's native code calls out to Java for everything the platform is supposed
-// to answer. libjnivm hands it stub classes by default, which return null — and
-// Roblox notices:
-//
-//     W/JNIMain  DeviceStaticParams is null.
-//
-// Each class implemented here replaces one of those nulls. The method surface is
-// not guessed: `--dump-classes` records exactly what Roblox reached for, and
-// because it only reaches further once it gets a non-null answer, implementing
-// one class reveals the next. See docs/analysis/observed-java-surface.md.
+// to answer. libjnivm hands it stub classes by default, which return null, and
+// each class implemented here replaces one of those nulls. The engine only
+// reaches further once it gets a non-null answer, so `--dump-classes` shows the
+// surface one class at a time. See docs/analysis/observed-java-surface.md.
 
 #include <jnivm.h>
 #include "quote_interface.h"
@@ -40,58 +35,43 @@ extern "C" int cordial_take_game_left() { return g_game_left.exchange(false, std
 
 // ------------------------------------------------------- focused text box
 //
-// Which text box the engine currently has focus in, learned from
-// `showKeyboard` and needed by `nativePassText`. See the comment on
-// `NativeGLJavaInterface::showKeyboard` for why this has to be plumbed through
-// rather than assumed.
-//
-// Written from the engine's thread inside `showKeyboard`, read from the input
-// thread when a key is dispatched, so it is guarded rather than plain.
+// Which text box the engine has focus in, learned from
+// `NativeGLJavaInterface::showKeyboard` and needed by `nativePassText`. Written
+// from the engine's thread, read from the input thread when a key is
+// dispatched, so it is guarded.
 
 /// The `NativeTextBoxInfo` the engine built for the box it is focusing, in the
 /// order its constructor takes its arguments: `(FFFFFZIIIIIIZZZ)`.
 ///
-/// Cordial needs it because on Android the engine does not draw a focused
-/// TextBox's contents at all: the platform raises a transparent `EditText`
-/// (`RbxKeyboard`) over the GL surface and lets that paint the characters.
+/// The engine does not draw a focused TextBox's contents on Android: a
+/// transparent `EditText` over the GL surface paints them, and Cordial's editor
+/// needs this spec to do the same.
 ///
-/// Parameter names are stripped from the APK, so the slot names come from
-/// mocktail's `<init>` hook (`src/jnivm/jnivm.cc`, Apache-2.0), which assigns them
-/// positionally, plus captures on the Login screen. That is corroboration, not
-/// proof: a build that renumbers the constructor would make both wrong together.
-/// Slots 3 and 4 as height then font size is INFERRED. `z14` is unnamed;
-/// `editable` is the likeliest candidate. Evidence:
-/// docs/analysis/log-text-entry.md.
+/// The APK strips parameter names, so the slot names come from mocktail's
+/// `<init>` hook (`src/jnivm/jnivm.cc`, Apache-2.0) plus captures on the Login
+/// screen. A build that renumbers the constructor would make both wrong
+/// together. Slots 3 and 4 as height then font size is INFERRED. `z14` is
+/// unnamed, likeliest `editable`. Evidence: docs/analysis/log-text-entry.md.
 ///
 /// `CORDIAL_TEXTBOX_FONT_SLOT` (`font_slot` in
 /// `crates/cordial-runtime/src/android/editor_font.rs`) overrides the font slot,
-/// default 9, in case a future build moves it.
+/// default 9.
 ///
 /// When a slot is settled, rename it here and in `RawTextBoxInfo` in
-/// `crates/cordial-linker-sys/src/game_activity/text.rs` together. A wrong name is worse than no
-/// name, because it would be believed.
+/// `crates/cordial-linker-sys/src/game_activity/text.rs` together. A wrong name
+/// is worse than none, because it would be believed.
 struct CordialTextBoxInfo {
     float x, y, width, height, font_size;
-    // The four `Z` slots are widened to `int` rather than kept as `jboolean`.
-    // This struct is mirrored field-for-field on the Rust side, and a one-byte
-    // member sitting between four-byte ones is padding waiting to be got wrong.
-    //
-    // Slot 5 is `multiline`, which this file spent two captures unable to
-    // place: both Login boxes are single-line and both report 1 at slot 12, so
-    // the choice was between slot 5 and slot 13 and neither could be ruled out
-    // from here. mocktail's constructor settles it by naming slot 13
-    // `textWrapped` -- see the struct's doc comment.
+    // The four `Z` slots are widened to `int` rather than kept as `jboolean`:
+    // this struct is mirrored field for field in Rust, and a one-byte member
+    // between four-byte ones invites a padding mistake.
     int multiline;
-    // Which slot is which is confirmed via mocktail's `NativeTextBoxInfo`
-    // constructor field order -- see the struct's own doc comment above --
-    // but the ordinal-to-name mapping mocktail's order says nothing about.
-    // `Enum.TextYAlignment` is `Top` = 0, `Center` = 1, `Bottom` = 2.
-    // `Enum.TextXAlignment` is `Left` = 0, `Right` = 1, `Center` = 2 --
-    // *not* the alphabetical `Left`/`Center`/`Right` this comment claimed
-    // until 2026-09-26, which nothing here had ever checked against a real
-    // `Right`- or `Center`-styled box (every capture so far reads `0`).
-    // See `RawTextBoxInfo::x_alignment` in
-    // `crates/cordial-linker-sys/src/game_activity/text.rs` for the sources.
+    // Slot order follows mocktail's `NativeTextBoxInfo` constructor. The ordinal
+    // meanings do not come from there: `Enum.TextYAlignment` is `Top` = 0,
+    // `Center` = 1, `Bottom` = 2, and `Enum.TextXAlignment` is `Left` = 0,
+    // `Right` = 1, `Center` = 2, which is not alphabetical order. Sources on
+    // `RawTextBoxInfo::x_alignment` in
+    // `crates/cordial-linker-sys/src/game_activity/text.rs`.
     int x_alignment, y_alignment;
     int text_color;
     // Slots 9-11, named from the same constructor order as the two alignments.
@@ -107,52 +87,37 @@ std::string g_textbox_text;
 /// `g_textbox_mutex` alongside the text, which it always arrives with.
 CordialTextBoxInfo g_textbox_info{};
 bool g_textbox_info_known = false;
-/// The most recently constructed `NativeTextBoxInfo`, kept because the engine
-/// builds the object and hands it to `showKeyboard` as a separate step, and it
-/// is only at `showKeyboard` that Cordial learns a box has focus. Also the
-/// fallback for the object arriving null there, which would otherwise lose the
-/// spec silently — the trace says which of the two supplied it.
+/// The most recently constructed `NativeTextBoxInfo`. The engine builds the
+/// object before handing it to `showKeyboard`, and this is the fallback if it
+/// arrives null there. The trace says which of the two supplied the spec.
 CordialTextBoxInfo g_textbox_last_built{};
 bool g_textbox_last_built_known = false;
 /// Bumped on every focus change so the input side can tell "same box, keep
 /// editing" from "new box, reseed the buffer" without comparing handles — a
 /// handle can be reused after a box is destroyed.
 std::atomic<unsigned> g_textbox_generation{0};
-/// Bumped by `onLuaTextBoxPropertyChangedCallback`, and *not* the same
-/// counter as `g_textbox_generation` above. That one means "a different box
-/// has focus, reseed the edit buffer"; a restyle or resize of the box that is
-/// still focused is not a focus change, and folding the two together would
-/// make `android::input`'s reseed logic treat every property change as a new
-/// box to type into, discarding whatever the user had queued. This counter
-/// exists only so `WaylandWindow::polled_textbox_info`
-/// (crates/cordial-runtime/src/android/wayland/textbox.rs) can tell "the geometry
-/// this box last reported may be stale" from "nothing has happened", and skip
-/// its own poll interval when it has.
+/// Bumped by `onLuaTextBoxPropertyChangedCallback`, and deliberately not
+/// `g_textbox_generation`: that one means a different box has focus, so
+/// `android::input` reseeds its edit buffer and discards queued typing. This
+/// one only tells `WaylandWindow::polled_textbox_info`
+/// (crates/cordial-runtime/src/android/wayland/textbox.rs) that the focused
+/// box's geometry may be stale.
 std::atomic<unsigned> g_textbox_property_generation{0};
 /// The text `onLuaTextBoxChangedCallback` last delivered, the focus generation
 /// it arrived under, and a counter that moves each time one arrives. Guarded
-/// by `g_textbox_mutex` except the counter, which is read without it so the
-/// pump can ask "has anything arrived" every tick for the price of an atomic.
+/// by `g_textbox_mutex` except the counter, which the pump reads every tick.
 ///
-/// Kept apart from `g_textbox_text`: that is `showKeyboard`'s snapshot, taken
-/// once at focus and read when a box is reseeded, and an engine push overwriting
-/// it would change what a refocus seeds from. The generation tag is what lets
-/// the consumer drop a push that was meant for the previous box, which is a
-/// real ordering -- the engine can clear a chat box on the same tick the focus
-/// moves.
+/// Kept apart from `g_textbox_text`, which is `showKeyboard`'s snapshot and what
+/// a refocus reseeds from. The generation tag lets the consumer drop a push
+/// meant for the previous box: the engine can clear a chat box on the same tick
+/// the focus moves.
 std::string g_engine_text;
 unsigned g_engine_text_focus_generation = 0;
 std::atomic<unsigned> g_engine_text_generation{0};
 
 /// Every slot, named where a name has been earned and numbered where it has
-/// not. `textColor` is printed in hex because that is the form in which it
-/// identified itself as a colour at all.
-///
-/// **`z14` was missing from this line until 2026-08-27**, so the fifteenth
-/// slot — the one whose absence originally made the whole `<init>` hook fail to
-/// match — was invisible in every capture this project holds. A trace that
-/// silently drops a field is worse than no trace of it: three of the four
-/// booleans were being argued about from a log that only ever showed two.
+/// not. `textColor` is printed in hex, the form that identified it as a colour.
+/// Keep all fifteen here: a trace that drops a field misleads whoever reads it.
 void trace_textbox_info(const char* source, const CordialTextBoxInfo& i) {
     cordial_logf(CORDIAL_LOG_TRACE, "input::text",
             "textbox spec from %s x=%g y=%g w=%g h=%g fontSize=%g "
@@ -240,11 +205,9 @@ extern "C" unsigned cordial_textbox_property_generation() {
     return g_textbox_property_generation.load(std::memory_order_acquire);
 }
 
-/// Called from `onLuaTextBoxPropertyChangedCallback` below. Bumps the
-/// counter and nothing else: whatever thread this arrives on (see that
-/// callback's own comment) gets no GTK call, no re-read of the box's
-/// geometry, and no lock beyond the atomic itself. The actual re-read
-/// happens on Cordial's own pump, the next time it looks.
+/// Called from `onLuaTextBoxPropertyChangedCallback` below. It arrives on an
+/// engine worker thread, so it only bumps the counter: no GTK call, no re-read
+/// of the box's geometry, no lock. Cordial's pump re-reads later.
 extern "C" void cordial_textbox_property_changed() {
     cordial_logf(CORDIAL_LOG_TRACE, "input::text", "textbox property changed, generation now %u",
             g_textbox_property_generation.load(std::memory_order_relaxed) + 1);
@@ -252,10 +215,9 @@ extern "C" void cordial_textbox_property_changed() {
 }
 
 /// Called from `onLuaTextBoxChangedCallback` below, and from devctl's
-/// `enginetext` verb, which is the only way to exercise the consumer without a
-/// signed-in session. Same rule as the property callback: it arrives on an
-/// engine worker thread, so it stores and bumps a counter and touches nothing
-/// else. Applying the text to a GTK widget happens on Cordial's own pump.
+/// `enginetext` verb, the only way to exercise the consumer without a signed-in
+/// session. It arrives on an engine worker thread, so it only stores and bumps
+/// a counter; the GTK widget is updated on Cordial's pump.
 extern "C" void cordial_textbox_engine_text_changed(const char* utf8) {
     {
         std::lock_guard<std::mutex> lock(g_textbox_mutex);
@@ -292,10 +254,9 @@ extern "C" int cordial_textbox_engine_text(char* buf, int n,
 
 /// How many times the engine has said a place finished loading, and which one.
 ///
-/// Two callbacks report it -- `NativeGLJavaInterface::gameLoadedCallback` and
-/// `NativeHelper::onGameLoaded` -- and either is enough to mean "the join
-/// completed", so both bump the same counter rather than the watchdog having to
-/// know which build calls which.
+/// `NativeGLJavaInterface::gameLoadedCallback` and `NativeHelper::onGameLoaded`
+/// both report it and both bump this counter, so the join watchdog need not know
+/// which build calls which.
 static std::atomic<unsigned> g_games_loaded{0};
 static std::atomic<long long> g_last_place{0};
 
@@ -338,12 +299,10 @@ extern "C" unsigned cordial_experience_starts(void) {
     return g_experience_starts.load(std::memory_order_acquire);
 }
 
-/// Whether the engine has announced `Home` as ready. The first Lua app reaches
-/// Home a few hundred milliseconds after the surface is handed over, and the
-/// startup freeze (#92) is decided by whether Cordial's
-/// `postClientSettingsLoadedInitialization3` lands before or after the render
-/// job's first step, which follows that announcement by about 30 ms. Counted so
-/// the post can be held until after it.
+/// Whether the engine has announced `Home` as ready. The startup freeze (#92)
+/// depends on whether `postClientSettingsLoadedInitialization3` lands before or
+/// after the render job's first step, about 30 ms after this announcement, so
+/// the post can be held until then.
 static std::atomic<unsigned> g_home_ready{0};
 
 extern "C" void cordial_note_home_ready(void) {
@@ -354,14 +313,10 @@ extern "C" unsigned cordial_home_ready(void) {
     return g_home_ready.load(std::memory_order_acquire);
 }
 
-/// How many times the engine has reported `HOME_PAGE_INTERACTIVE`.
-///
-/// Later than `APP_READY Home`: the feed has been laid out and the client is
-/// usable. The late post-settings call is held until this on a slow network,
-/// where posting while startup HTTP is still outstanding wedges the render
-/// thread (measured with a deliberately delayed proxy; the call at 250 ms, at
-/// the first render step, or at Home + 80 ms all left the client at 1-2
-/// presents for a minute, against 2935 with no post at all).
+/// How many times the engine has reported `HOME_PAGE_INTERACTIVE`, later than
+/// `APP_READY Home`. The late post-settings call is held until this on a slow
+/// network: posting while startup HTTP is outstanding wedges the render thread,
+/// at Home + 80 ms still 1 or 2 presents in a minute (ADR-076).
 static std::atomic<unsigned> g_home_interactive{0};
 
 extern "C" void cordial_note_home_interactive(void) {
@@ -372,12 +327,11 @@ extern "C" unsigned cordial_home_interactive(void) {
     return g_home_interactive.load(std::memory_order_acquire);
 }
 
-/// How many times the engine has said its flag load failed. Cordial's own
-/// bootstrap delivers settings and flags and the engine answers
-/// `onFlagsFailed` when it has no usable flag cache; with a valid cache it
-/// answers `onFlagsLoaded` instead and starts its Lua app on its own at the
-/// first `onStart`, without waiting for the post-settings call. Which of the
-/// two a launch gets is what `CORDIAL_POST_AFTER_HOME_MS` must know (#92).
+/// How many times the engine has said its flag load failed. Without a usable
+/// flag cache it answers Cordial's bootstrap with `onFlagsFailed`; with one it
+/// answers `onFlagsLoaded` and starts its Lua app at the first `onStart`,
+/// without waiting for the post-settings call. `CORDIAL_POST_AFTER_HOME_MS`
+/// has to know which (#92).
 static std::atomic<unsigned> g_flags_failed{0};
 
 extern "C" void cordial_note_flags_failed(void) {
@@ -392,11 +346,9 @@ extern "C" long long cordial_last_place(void) {
     return g_last_place.load(std::memory_order_acquire);
 }
 
-/// Copy the focused box's spec into `*out`. Returns 1 when one is known, 0
-/// otherwise — and 0 has to mean "do not style anything from this", because
-/// `*out` is left untouched rather than zeroed. A box at (0, 0) sized 0x0 is
-/// indistinguishable from a box Cordial was never told about, and only one of
-/// those is worth drawing an editor for.
+/// Copy the focused box's spec into `*out`. Returns 1 when one is known, else 0
+/// with `*out` left untouched. Do not style anything from a 0: a zeroed box
+/// would look like a real one at (0, 0) sized 0x0.
 extern "C" int cordial_textbox_info(CordialTextBoxInfo* out) {
     if (!out) return 0;
     std::lock_guard<std::mutex> lock(g_textbox_mutex);
@@ -405,15 +357,10 @@ extern "C" int cordial_textbox_info(CordialTextBoxInfo* out) {
     return 1;
 }
 
-/// Test seam: publish a focused box built here, from the fifteen values in
-/// the order `NativeTextBoxInfo.<init>` takes them.
-///
-/// It exists because the obvious test — hand a Rust-built struct to
-/// `cordial_textbox_focused` and read it back — proves only that `memcpy`
-/// works. That version was written first and passed with the Rust mirror
-/// deliberately shifted by one field, which is precisely the bug it was meant
-/// to catch. Naming the members on this side and naming them again on the
-/// other is what makes the two layouts have to agree.
+/// Test seam: publish a focused box built here, from the fifteen values in the
+/// order `NativeTextBoxInfo.<init>` takes them. Handing a Rust-built struct to
+/// `cordial_textbox_focused` would only test `memcpy`; naming the members on
+/// both sides is what makes the two layouts have to agree.
 extern "C" void cordial_textbox_test_focus(long long handle, const char* text,
                                            float s0, float s1, float s2, float s3,
                                            float s4, int s5, int s6, int s7, int s8,
@@ -465,13 +412,12 @@ inline std::shared_ptr<String> str(const char* v) {
 
 /// `java.lang.String.getBytes(String charsetName)`
 ///
-/// libjnivm provides `String` but not this method, and the engine calls it on the
-/// text-entry path, to convert AGDK's `gametextinput/State.text` before consuming
-/// it. Without it every keystroke is converted to no bytes at all.
+/// libjnivm's `String` lacks it, and the engine calls it on the text-entry path
+/// to convert AGDK's `gametextinput/State.text`. Without it every keystroke
+/// converts to no bytes.
 ///
-/// The charset argument is ignored: libjnivm's `String` already holds UTF-8, which
-/// is all Android's text input path asks for. If another charset is ever observed
-/// here, it needs a real conversion rather than a silent wrong answer.
+/// The charset is ignored: libjnivm already holds UTF-8, which is all Android's
+/// text input asks for. Another charset would need a real conversion.
 class StringBridge {
 public:
     static std::shared_ptr<jnivm::Array<jbyte>> getBytes(ENV*, Object* self,
@@ -493,14 +439,10 @@ public:
 
 /// `com.roblox.engine.jni.model.DeviceStaticParams`
 ///
-/// The device description Roblox reads once at startup and then believes for the
-/// rest of the session — form factor, screen metrics, identifiers. This is where
-/// spec §4.2's "Roblox thinks you're mobile" is actually decided; the
-/// `__system_property_get` values in `bionic` cover the native side, but this
-/// object is what the engine consults.
-///
-/// Fields are added as Roblox is observed reading them. It stops at the first
-/// null, so the surface only becomes visible one answer at a time.
+/// The device description Roblox reads once at startup and believes for the rest
+/// of the session (spec §4.2's "Roblox thinks you're mobile"). `bionic`'s
+/// `__system_property_get` covers the native side, but this object is what the
+/// engine consults. It stops reading at the first null.
 class DeviceStaticParams : public Object {
 public:
     // Field names and types were not guessed. Returning a live object instead of
@@ -516,20 +458,14 @@ public:
 
     static std::shared_ptr<DeviceStaticParams> Create() {
         auto p = std::make_shared<DeviceStaticParams>();
-        // Desktop values, deliberately, with one exception below. Roblox reads
-        // this once and believes it for the session, so it is the single most
-        // load-bearing place to be honest about what Cordial is. Claiming to be
-        // a particular phone would invite device-specific workarounds that do
-        // not apply here.
+        // Desktop values: claiming to be a particular phone would invite
+        // device-specific workarounds that do not apply here.
         //
-        // `osVersion` is the exception: it is a compatibility gate, not a
-        // description, which is why `DeviceParams`' copy (`init_params.cpp`)
-        // is already "33". With "15" here, a startup path that reads this
-        // object's field logged `Mode 6 failed: Android version is too old to
-        // activate Vulkan` and never presented (5/5, 2026-09-23). 33 is the API
-        // level a real device reports, `docs/traces/waydroid-roblox-startup.log.gz`:
-        // `OS Ver. = 13, Lvl = 33`. The default path reached Vulkan with either
-        // value in two control runs.
+        // `osVersion` is the exception, a compatibility gate and not a
+        // description, matching `DeviceParams` in `init_params.cpp`. With "15"
+        // a startup path logged `Mode 6 failed: Android version is too old to
+        // activate Vulkan` and never presented. 33 is the API level in
+        // `docs/traces/waydroid-roblox-startup.log.gz`.
         p->osVersion       = str("33");
         p->deviceName      = str("Cordial");
         p->manufacturer    = str("Cordial");
@@ -560,32 +496,26 @@ public:
 /// `com.roblox.engine.jni.model.NativeTextBoxInfo`
 ///
 /// The spec for the editor Android lays over the focused text box. See
-/// `CordialTextBoxInfo` at the top of this file for what the fourteen values
-/// are, what is established about their order and what is not, and why an
-/// editor is needed on a machine with no on-screen keyboard.
+/// `CordialTextBoxInfo` at the top of this file for the values and what is
+/// established about their order.
 class NativeTextBoxInfo : public Object {
 public:
-    /// The values this object was constructed with. Held per-object because
-    /// `showKeyboard` is handed the object itself, so reading them back off it
-    /// is exact where the process-wide "most recently built" slot is only a
-    /// good guess about which box the engine meant.
+    /// Held per object because `showKeyboard` is handed the object itself, so
+    /// this is exact where the "most recently built" slot is only a guess.
     CordialTextBoxInfo spec{};
     bool spec_known = false;
 
-    // The engine constructs one of these and hands it to `showKeyboard`. These are
-    // the numbers that say where the box is on screen and how its text should
-    // look, so Cordial needs them to position and style its editor. An unresolved
-    // constructor can also leave a pending exception that later JNI calls on the
-    // thread trip over.
-    /// **Fifteen arguments, ending in three booleans.** One argument short is a
-    /// signature that never matches, so `<init>` resolves to nothing, the engine
-    /// passes null to `showKeyboard`, and focused text is invisible until the box
-    /// loses focus.
+    // The engine constructs one of these and hands it to `showKeyboard`. An
+    // unresolved constructor can also leave a pending exception that later JNI
+    // calls on the thread trip over.
+    /// **Fifteen arguments, ending in three booleans.** One short and `<init>`
+    /// never matches, the engine passes null to `showKeyboard`, and focused text
+    /// is invisible until the box loses focus.
     ///
     /// Take the descriptor from a `CORDIAL_JNI_TRACE=1 cargo build`, which prints
-    /// the one the engine looked up, and not from `--dump-classes`, which shows
-    /// libjnivm's own receiver convention. Reach for that trace whenever a hook
-    /// silently does nothing.
+    /// the one the engine looked up, not from `--dump-classes`, which shows
+    /// libjnivm's receiver convention. Use that trace whenever a hook silently
+    /// does nothing.
     static std::shared_ptr<NativeTextBoxInfo> init(
         ENV*, Class*, jfloat f0, jfloat f1, jfloat f2, jfloat f3, jfloat f4,
         jboolean multiline, jint x_alignment, jint y_alignment, jint text_color,
@@ -607,18 +537,14 @@ public:
     }
 
     /// The same constructor with four floats on the end,
-    /// `(FFFFFZIIIIIIZZZFFFF)V`. Newer Roblox builds ask for this descriptor, and
-    /// a descriptor with no hook behind it resolves to nothing exactly as the
-    /// fourteen-argument one did (see `init`): the engine passes a null spec to
-    /// `showKeyboard` and the editor lands in the fallback bar at the bottom of
-    /// the window. mocktail's `jnivm.cc` lists this descriptor and names the four
-    /// `paddingLeft`, `paddingTop`, `paddingRight` and `paddingBottom`.
+    /// `(FFFFFZIIIIIIZZZFFFF)V`, which newer Roblox builds ask for. Without this
+    /// hook the spec is null and the editor lands in the fallback bar at the
+    /// bottom of the window.
     ///
-    /// **The padding is accepted and not used.** `CordialTextBoxInfo` is mirrored
-    /// field for field in Rust and the editor insets its own text, so carrying
-    /// four more numbers would change both for a few pixels. INFERRED: that the
-    /// four are padding; the names are mocktail's and were not checked here
-    /// against a trace of a build that sends them.
+    /// The four are accepted and not used: the editor insets its own text.
+    /// INFERRED: that they are padding. The names `paddingLeft`, `paddingTop`,
+    /// `paddingRight` and `paddingBottom` are mocktail's (`jnivm.cc`), not
+    /// checked against a trace.
     static std::shared_ptr<NativeTextBoxInfo> init_padded(
         ENV* env, Class* cl, jfloat f0, jfloat f1, jfloat f2, jfloat f3, jfloat f4,
         jboolean multiline, jint x_alignment, jint y_alignment, jint text_color,
@@ -656,19 +582,15 @@ public:
 // ------------------------------------------------------------- who is signed in
 //
 // The account the mirrors below answer from, and the sinks the DataModel
-// notification handler reports a login and a logout through.
+// notification handler reports a login and a logout through. Without it a
+// restored session still lands on the landing page: `PlatformAccountRouter`
+// asks these mirrors, not the cookie (docs/design/sign-in.md §9).
 //
-// Without it a restored session still lands on the landing page:
-// `PlatformAccountRouter` does not consult the cookie, it asks these mirrors, and
-// user 0 with an empty name routes to `Landing` without reaching the network
-// (docs/design/sign-in.md §9).
+// Written from whichever thread delivers `DID_LOG_IN` and read from the
+// engine's own threads, so it is guarded.
 //
-// Written from whichever thread the engine delivers `DID_LOG_IN` on and read from
-// the engine's own threads, so it is guarded.
-//
-// Nothing here prints a username or a user id at any verbosity. A username is a
-// person; `crates/cordial-runtime/src/identity.rs` carries the rest of that
-// reasoning and is the only place these values are written down.
+// Nothing here prints a username or a user id at any verbosity; see
+// `crates/cordial-runtime/src/identity.rs`.
 
 namespace {
 std::mutex g_identity_mutex;
@@ -686,21 +608,16 @@ bool g_identity_subscription = false;
 std::atomic<void (*)(const char*)> g_identity_login_sink{nullptr};
 std::atomic<void (*)()> g_identity_logout_sink{nullptr};
 
-// `APP_READY`, for whoever needs to act the moment the Lua app shell is up.
-//
-// Deliberately only a notification: it fires on the engine's own thread from
-// inside the engine's own callback, so the one caller (`deeplink.rs`) sets a
-// flag here and does its work from the looper thread, which is the thread every
-// other native call in this process is made from.
+// `APP_READY`, for whoever needs to act once the Lua app shell is up. It fires
+// on the engine's thread inside the engine's callback, so the sink
+// (`deeplink.rs`) only sets a flag and does its work from the looper thread,
+// which every other native call is made from.
 std::atomic<void (*)(const char*)> g_app_ready_sink{nullptr};
 
-// The screen the engine most recently reported with `APP_READY` (`Login`,
-// `ChallengeHybridWebView`, `Home`...). A sink is for acting on an event; this
-// is for the one reader that needs the *state* when something else happens --
-// `webview.rs` asks which screen is up at the moment the engine opens a web
-// window, because the screen is the only thing that says what the window is
-// for (#83). A string under a mutex rather than an atomic pointer: the engine's
-// thread writes it and the thread opening the window reads it.
+// The screen last reported with `APP_READY` (`Login`, `ChallengeHybridWebView`,
+// `Home`...). `webview.rs` asks which is up when the engine opens a web window,
+// because only the screen says what the window is for (#83). Written and read
+// on different threads, hence the mutex.
 std::mutex g_app_screen_mutex;
 std::string g_app_screen;
 
@@ -750,14 +667,10 @@ bool identity_known() {
     return g_identity_known;
 }
 
-/// `CORDIAL_LOG=identity=trace`: name each mirror the engine asks, and never the
-/// answer.
-///
-/// This exists because filling the mirrors in was not enough on its own and
-/// there was no way to tell "the engine never asked" from "the engine asked and
-/// routed on something else" — two completely different pieces of work with the
-/// same symptom, which is a landing page. It reports the *field*, and whether an
-/// identity was known at the time; a username or a user id never reaches it.
+/// `CORDIAL_LOG=identity=trace`: name each mirror the engine asks for and
+/// whether an identity was known, never the answer. It tells "the engine never
+/// asked" from "it asked and routed on something else", which both show as a
+/// landing page.
 void trace_identity(const char* field) {
     if (!cordial_log_enabled(CORDIAL_LOG_TRACE, "identity")) return;
     cordial_logf(CORDIAL_LOG_TRACE, "identity", "identity asked: %s (%s)", field,
@@ -767,15 +680,12 @@ void trace_identity(const char* field) {
 /// What Cordial answers when the engine asks which platform it is running on.
 ///
 /// It follows the profile's device identity (`CORDIAL_DEVICE_PROFILE`, see
-/// `device_identity()` in `native/init_params.cpp`): `pc-windows-11`, the default,
-/// answers `Windows`; `android-tablet` and `roblox-app` answer `Android`. All are
-/// the engine's own `Enum.Platform` tokens. Answering `Linux` would contradict the
-/// User-Agent and `BuildInfo` model the same profile sends.
+/// `device_identity()` in `native/init_params.cpp`): `pc-windows-11`, the
+/// default, answers `Windows`, and `android-tablet` and `roblox-app` answer
+/// `Android`, matching the User-Agent and `BuildInfo` model sent with it.
 ///
-/// It is not settled whether `getPlatformName` means the platform this client runs
-/// on or the one this *user* is on, so do not build on it being `Enum.Platform`.
-/// It is also not established to affect the missing theme selector. See
-/// docs/analysis/platform-identity.md.
+/// INFERRED: that `getPlatformName` means `Enum.Platform`. It may mean the
+/// user's platform; see docs/analysis/platform-identity.md.
 ///
 /// `CORDIAL_PLATFORM_NAME=<name>` overrides it.
 const char* device_platform_name();  // native/init_params.cpp
@@ -791,23 +701,17 @@ const char* platform_name() {
 /// `com.roblox.engine.jni.NativeGLJavaInterface`
 ///
 /// The engine's main line back into Java: device parameters, keyboard, screen
-/// orientation, purchase prompts, overlays, and the leave/exit notifications a
-/// plugin-visible `onLeave` would be built from, if one existed. None does.
+/// orientation, purchase prompts, overlays, and the leave/exit notifications.
 class NativeGLJavaInterface : public Object {
 public:
-    /// The static half of the same game-loaded announcement `NativeHelper`
-    /// carries as an instance method — the engine calls both, and until now
-    /// this one was an unresolved symbol too. See the note beside
-    /// `NativeHelper::onGameLoaded` in `init_params.cpp` for why the pair is
-    /// being answered and what is not yet established about it.
+    /// The static half of the game-loaded announcement; the engine also calls
+    /// `NativeHelper::onGameLoaded` (`init_params.cpp`).
     static void gameLoadedCallback(ENV*, Class*, jlong place_id) {
         cordial_logf(CORDIAL_LOG_INFO, "roblox", "gameLoadedCallback: place %lld",
                 static_cast<long long>(place_id));
-        // Recorded, not only printed, so the join watchdog in `looper::pump`
-        // has something to wait for. A join Cordial started and the engine
-        // never completed is otherwise invisible: the pump keeps running, the
-        // window keeps presenting the place it was already on, and the user is
-        // left looking at a screen that simply never changes.
+        // Recorded for the join watchdog in `looper::pump`: a join the engine
+        // never completes is otherwise invisible, with the window still
+        // presenting the previous place.
         cordial_note_game_loaded(static_cast<long long>(place_id));
     }
 
@@ -818,24 +722,18 @@ public:
         return DeviceStaticParams::Create();
     }
 
-    // The on-screen keyboard, and the half of text entry that runs engine->host.
+    // The on-screen keyboard, and the engine-to-host half of text entry.
     //
-    // The `jlong` is the handle of the text box being edited, and the only place
-    // the host is told which box has focus: Android's IME passes it back as the
-    // first argument of `nativePassText`, and text sent for handle 0 is addressed
-    // to the wrong box.
-    //
-    // The `byte[]` is the box's current contents. Editing has to start from it, or
-    // the first keystroke in a pre-filled or re-focused field wipes it.
+    // The `jlong` is the edited box's handle, the only place the host is told
+    // which box has focus: `nativePassText` takes it as its first argument, and
+    // text sent for handle 0 goes to the wrong box. The `byte[]` is the box's
+    // current contents, which editing has to start from or the first keystroke
+    // wipes them. The last argument says where the box is and how it is drawn.
     //
     // Signature is (JZ[BLcom/roblox/engine/jni/model/NativeTextBoxInfo;)V.
-    // libjnivm matches hooks on the descriptor derived from the C++ types, so
-    // `byte[]` has to be an Array<jbyte> and the last argument the real class;
-    // `Object` would silently never match.
-    //
-    // The `NativeTextBoxInfo` says where the box is and how its text is drawn,
-    // which Cordial needs because the engine does not paint a focused box's
-    // contents.
+    // libjnivm matches on the descriptor derived from the C++ types, so it has
+    // to be `Array<jbyte>` and the real class; `Object` would silently never
+    // match.
     static void showKeyboard(ENV*, Class*, jlong handle, jboolean,
                              std::shared_ptr<jnivm::Array<jbyte>> current,
                              std::shared_ptr<NativeTextBoxInfo> info) {
@@ -847,17 +745,13 @@ public:
                 text.push_back(static_cast<char>(b));
             }
         }
-        // Straight off the object when it arrives, since that is the box the
-        // engine actually named. A null falls back to the last one constructed
-        // rather than to nothing, because an unmatched hook here would look
-        // exactly like a box with no spec.
+        // The object names the box the engine means. A null falls back to the
+        // last one constructed, or an unmatched hook here would look like a box
+        // with no spec.
         const CordialTextBoxInfo* spec =
             (info && info->spec_known) ? &info->spec : nullptr;
-        // Separates the two ways this arrives empty, which look identical from
-        // "textbox spec unavailable" and lead somewhere completely different: a
-        // null object means the engine had nothing to give, while an object
-        // whose spec is unknown means our `<init>` hook never matched and the
-        // fourteen values went past us.
+        // A null object means the engine had nothing to give; an object with an
+        // unknown spec means our `<init>` hook never matched.
         cordial_logf(CORDIAL_LOG_TRACE, "input::text", "showKeyboard: info=%s spec_known=%s",
                 info ? "object" : "NULL",
                 info ? (info->spec_known ? "true" : "false") : "n/a");
@@ -866,9 +760,8 @@ public:
     static void hideKeyboard(ENV*, Class*) { cordial_textbox_blurred(); }
 
     // In-app purchases go through Google Play Billing, which does not exist here.
-    // Silently doing nothing is the honest behaviour: the alternative is
-    // pretending a purchase flow started and leaving the engine waiting for a
-    // result that never arrives.
+    // Do nothing: pretending a purchase flow started would leave the engine
+    // waiting for a result that never arrives.
     static void promptNativePurchase(ENV*, Class*, jlong, std::shared_ptr<String>,
                                      std::shared_ptr<String>) {}
     static void promptNativePurchaseShort(ENV*, Class*, jlong, std::shared_ptr<String>) {}
@@ -879,10 +772,8 @@ public:
         cordial_logf(CORDIAL_LOG_WARN, "roblox", "exitGameWithError(%d)", code);
     }
     static void gameDidLeave(ENV*, Class*) {
-        // Spec §9a called this `onLeave` in the plugin event schema, and hung
-        // "close when you leave an experience" off it. Neither was built: there
-        // is no such core event, and nothing subscribes. This is still the right
-        // place for both, which is why the note stays.
+        // Where a plugin `onLeave` event or "close on leaving" would hook in
+        // (spec §9a). Neither is built.
         cordial_logf(CORDIAL_LOG_INFO, "roblox", "gameDidLeave");
         // On Android this reaches `ExperienceSession`, whose ending gives the
         // app half its surface back. Under --app-bridge `game_launch::tick`
@@ -891,37 +782,24 @@ public:
     }
     static void onAppShellReloadNeeded(ENV*, Class*) {}
 
-    // The engine notifies Java when the focused Lua text box changes, and when one
-    // of its properties does. Android draws the box's text with a real `EditText`,
-    // and these keep that widget in sync (docs/analysis/log-text-entry.md).
-    // Cordial is that widget (`host_window.rs`'s text overlay).
+    // The engine notifies Java when the focused Lua text box's text or
+    // properties change, and Cordial's editor (`host_window.rs`'s text overlay)
+    // stands in for Android's `EditText` (docs/analysis/log-text-entry.md).
     //
-    // `onLuaTextBoxChangedCallback(String)` hands the engine's text to the editor;
-    // without it a chat box keeps what Enter already sent and the next keystroke
-    // sends it again. It only carries the string across, because it arrives on an
-    // engine worker thread where no GTK call is allowed; the echo guard, whose
-    // edit wins and the caret are on the pump side (`input::apply_engine_text`).
+    // Without the text callback a chat box keeps what Enter already sent and the
+    // next keystroke sends it again. It arrives on an engine worker thread where
+    // no GTK call is allowed, so it only carries the string across; the echo
+    // guard, whose edit wins and the caret are in `input::apply_engine_text`.
     //
     // Idea, not code, from mocktail's
     // `RobloxTextEditor::ReplaceFocusedTextFromEngine` (Apache-2.0): treat this
-    // callback as authoritative, and recognise the engine reflecting text Cordial
-    // itself just sent.
+    // callback as authoritative and recognise the engine echoing Cordial's text.
     static void onLuaTextBoxChangedCallback(ENV*, Class*, std::shared_ptr<String> text) {
         cordial_textbox_engine_text_changed(text ? text->c_str() : "");
     }
-    // Does not arrive on Cordial's GTK main loop, or even on the engine's
-    // main thread -- confirmed 2026-09-16 by logging `gettid()` and the
-    // calling thread's `pthread_getname_np` name under `CORDIAL_TRACE_TEXT=1`
-    // while cycling fullscreen with a Create Account username field focused
-    // (a resize is what the box's own responsive layout reacts to). Both
-    // firings printed the same tid, named `RBX Worker A` -- one of the
-    // engine's own job-system pool threads, not `Main` and not anything
-    // Cordial spawns. That is exactly why this only bumps an atomic rather
-    // than re-reading geometry or touching GTK here:
-    // `cordial_textbox_property_changed` does no engine work and takes no
-    // lock beyond the counter itself, and the actual re-read happens later,
-    // on Cordial's own pump, which is the only thread anything here may
-    // safely call into GTK from.
+    // Arrives on an engine job-pool thread (`RBX Worker A`), not on GTK's main
+    // loop or `Main`, so it only bumps an atomic. The re-read happens on
+    // Cordial's pump, the only thread that may call into GTK.
     static void onLuaTextBoxPropertyChangedCallback(ENV*, Class*) {
         cordial_textbox_property_changed();
     }
@@ -930,20 +808,15 @@ public:
 
     // ------------------------------------------------------------ web views
     //
-    // Marketplace, Profile, Friends, Communities, Create and most link-opening are
-    // web content on Android, and these three calls are the whole of how the
-    // engine asks for them on the transport this build uses.
-    // `android.webkit.WebView` is not the boundary to implement
-    // (docs/analysis/webview-surface.md).
-    //
-    // All three report rather than return. A request to show a page must leave a
-    // trace, or "Marketplace does nothing" looks the same as "Marketplace was
-    // never asked for".
+    // Marketplace, Profile, Friends, Communities, Create and most links are web
+    // content on Android, and these three calls are how the engine asks for them
+    // on this build's transport; `android.webkit.WebView` is not the boundary to
+    // implement (docs/analysis/webview-surface.md). All three log, so "does
+    // nothing" can be told from "was never asked".
 
-    /// Urls on this boundary can carry a single-use authentication ticket in
-    /// their query string, and the session's own `.ROBLOSECURITY` travels the
-    /// adjacent cookie path. Diagnostics print scheme, host and path and stop
-    /// there; a truncation would still leak the front of a token.
+    /// Urls here can carry a single-use authentication ticket in their query, and
+    /// `.ROBLOSECURITY` travels the adjacent cookie path. Diagnostics print
+    /// scheme, host and path only; truncating would still leak part of a token.
     static std::string url_without_query(const std::string& url) {
         auto cut = url.find_first_of("?#");
         if (cut == std::string::npos) return url;
@@ -963,20 +836,16 @@ public:
                 title ? title->c_str() : "");
     }
 
-    /// `(String type, String data)` on both. The app bridge and the DataModel
-    /// notification channel are how the engine tells the platform that app state
-    /// changed (`APP_READY`, `PURCHASE_ROBUX` and the rest), and on Android some
-    /// of those send the user to a web page.
+    /// `(String type, String data)` on both: how the engine tells the platform
+    /// that app state changed (`APP_READY`, `PURCHASE_ROBUX` and the rest).
     ///
-    /// Most are only reported: which type maps to which destination lives in
-    /// Roblox's Java and is not established here. They are still resolved, because
-    /// an unresolved JNI call leaves a pending exception that the next call on the
-    /// thread trips over.
+    /// Most are only logged, since which type leads where is decided in Roblox's
+    /// Java and not established here. They must still resolve, or the pending
+    /// exception trips the next JNI call on the thread.
     ///
     /// **`OPEN_CAPTCHA_VIEW` is acted on, and its payload is never printed.** It
-    /// is the engine asking for the sign-in security check, and its data carries
-    /// the username, email or phone number being signed in with. It goes to the
-    /// sink, which opens the page; dropping it stops sign-in there (#83).
+    /// asks for the sign-in security check and carries the username, email or
+    /// phone number. Dropping it stops sign-in there (#83).
     static void onAppBridgeNotification(ENV*, Class*, std::shared_ptr<String> type,
                                         std::shared_ptr<String> data) {
         dispatchAppBridge(type ? static_cast<const std::string&>(*type) : std::string(),
@@ -1006,19 +875,16 @@ public:
 
     /// The one notification Cordial acts on rather than only prints.
     ///
-    /// `DID_LOG_IN` carries the fields `NativeUserJavaInterface` and
-    /// `StartAppParams` want (`username`, `userId`, `displayName`,
-    /// `membershipType`, `isUnder13`, `hasRobloxSubscription`, `countryCode`).
-    /// Keeping it is what lets the next launch open on Home instead of Landing.
-    /// Never print the payload (docs/design/sign-in.md).
+    /// `DID_LOG_IN` carries what `NativeUserJavaInterface` and `StartAppParams`
+    /// want (`username`, `userId`, `displayName`, `membershipType`, `isUnder13`,
+    /// `hasRobloxSubscription`, `countryCode`), and keeping it lets the next
+    /// launch open on Home. Never print the payload (docs/design/sign-in.md).
     ///
-    /// `DID_SIGN_UP` and `DID_SWITCH_ACCOUNT` are handled the same way and are
-    /// **INFERRED**: neither has been seen to fire, so they go through the same
-    /// parse, which stores nothing if the payload is not identity-shaped.
+    /// INFERRED: `DID_SIGN_UP` and `DID_SWITCH_ACCOUNT` carry the same. Neither
+    /// has been seen, and the parse stores nothing if the shape differs.
     ///
-    /// `LUA_UNAUTHORIZED_LOG_OUT` clears alongside `DID_LOG_OUT`: the server has
-    /// stopped honouring the session, and an identity that outlived it would
-    /// present a signed-in shell that can fetch nothing.
+    /// `LUA_UNAUTHORIZED_LOG_OUT` clears like `DID_LOG_OUT`: the server no longer
+    /// honours the session.
     static void onDataModelNotificationCallback(ENV*, Class*, std::shared_ptr<String> type,
                                                 std::shared_ptr<String> data) {
         const std::string kind = type ? static_cast<const std::string&>(*type) : std::string();
@@ -1069,16 +935,13 @@ public:
         }
     }
 
-    /// Not a getter despite the name — it returns void because it is a request,
-    /// and the platform is expected to answer later by calling
-    /// `NativeGLInterface.setWebviewUserAgent(String)`, which `libroblox.so`
-    /// exports.
+    /// A request despite the name: Android answers later by calling
+    /// `NativeGLInterface.setWebviewUserAgent(String)`.
     ///
-    /// Deliberately unanswered. The truthful answer is the user agent of the web
-    /// view that will show the page, and there is no web view, so any string put
-    /// here would be a claim about a browser that does not exist — telling the
-    /// engine one thing and Roblox's servers another the moment one does. The
-    /// engine carries on with the agent `InitParams.userAgent` already gave it.
+    /// Deliberately unanswered. The truthful answer is the agent of the web view
+    /// that will show the page, which is not known here, and any other string
+    /// would tell the engine one thing and Roblox's servers another. The engine
+    /// keeps the agent from `InitParams.userAgent`.
     static void getWebViewUserAgent(ENV*, Class*) {
         cordial_logf(CORDIAL_LOG_INFO, "webview",
                 "web view user agent requested; unanswered, because "
@@ -1116,10 +979,9 @@ public:
 
 /// `com.roblox.engine.jni.locale.NativeLocaleJavaInterface`
 ///
-/// Roblox distinguishes three locales: the system's, the one the account is set
-/// to, and the one the current experience is running in. Only the first is
-/// Cordial's to answer; the other two are account and session state it does not
-/// have, so they mirror the system locale until auth exists.
+/// Roblox distinguishes the system's locale, the account's and the current
+/// experience's. Only the first is Cordial's to answer; the other two mirror it
+/// until auth exists.
 class NativeLocaleJavaInterface : public Object {
 public:
     static std::shared_ptr<String> systemLocale() {
@@ -1150,13 +1012,12 @@ jint ui_mode_night_bits();
 
 /// `com.roblox.universalapp.systemtheme.SystemThemeProtocol`
 ///
-/// Whether the platform has a light/dark setting, and what it is. Without this
-/// class Roblox hides the Mode and theme rows of Device Preferences (#128). The
-/// engine finds it through `ClassLoader.loadClass`, not `FindClass`.
+/// Without this class Roblox hides the Mode and theme rows of Device Preferences
+/// (#128). The engine finds it through `ClassLoader.loadClass`, not `FindClass`.
 ///
-/// The int is `Enum.SystemThemeValue` from Roblox's public API dump: error 0,
-/// light 1, dark 2, systemLight 3, systemDark 4. The `system` pair, because this
-/// is the desktop's preference and not a choice made inside Roblox.
+/// The int is `Enum.SystemThemeValue` (public API dump): error 0, light 1,
+/// dark 2, systemLight 3, systemDark 4. The `system` pair, because this is the
+/// desktop's preference and not a choice made inside Roblox.
 class SystemThemeProtocol : public Object {
 public:
     static jboolean isSystemThemeAvailable(ENV*, Class*) {
@@ -1178,14 +1039,9 @@ public:
 
 /// `com.roblox.engine.jni.user.NativeUserJavaInterface`
 ///
-/// Who is signed in, answered from the identity above once a login has
-/// established one and reported as nobody until then.
-///
-/// **The signed-out answers are still the honest ones and are not defaults to
-/// be improved on.** A fabricated user id would flow straight into telemetry
-/// and analytics as if it were real, and would make the client claim an account
-/// it holds no cookie for. Nothing here invents a value; it reports what the
-/// engine's own `DID_LOG_IN` said, or that there is nobody.
+/// Who is signed in, from the identity above, or nobody until a login.
+/// **Do not improve on the signed-out answers:** a fabricated user id would
+/// reach telemetry as real and claim an account Cordial holds no cookie for.
 class NativeUserJavaInterface : public Object {
 public:
     static jlong getUserId(ENV*, Class*) {
@@ -1193,14 +1049,9 @@ public:
         return identity_user_id();
     }
     static jboolean getIsUnder13(ENV*, Class*) {
-        // This mirrors account state; it is not the age gate. Roblox enforces age
-        // restrictions server-side from the account itself, so a real under-13
-        // account is restricted whether or not the client says so here.
-        //
-        // Which is also why the signed-out answer is false rather than true:
-        // defaulting to under-13 protects nobody and degrades the client for the
-        // majority of players, who are teens and adults. Signed in, it is the
-        // account's own value, straight out of `DID_LOG_IN`.
+        // Mirrors account state; it is not the age gate, which Roblox enforces
+        // server-side. So signed out answers false, since true would only
+        // degrade the client, and signed in it is what `DID_LOG_IN` said.
         trace_identity("getIsUnder13");
         return identity_is_under13();
     }
@@ -1221,10 +1072,8 @@ public:
         return str(identity_display_name().c_str());
     }
     static std::shared_ptr<String> getAlternateName(ENV*, Class*) {
-        // Left empty even when signed in. `DID_LOG_IN` carries no alternate
-        // name, and this is the field Roblox uses for a region-specific second
-        // name; echoing the username into it would tell the engine an alternate
-        // name exists when the notification never said one did.
+        // Empty even when signed in: `DID_LOG_IN` carries no alternate name, and
+        // echoing the username would tell the engine one exists.
         return str("");
     }
     static std::shared_ptr<String> getPlatformName(ENV*, Class*) {
@@ -1266,16 +1115,12 @@ public:
     }
 };
 
-/// The directory Roblox may write to.
+/// The directory Roblox may write to, per instance: two instances that never
+/// share a files directory can never share a session
+/// (docs/design/instances-and-launch.md §4).
 ///
-/// On Android this is the app's private storage. Here it is per-instance, which
-/// is the mechanism the multi-account design rests on: two instances that never
-/// share a files directory can never share a session.
-/// See docs/design/instances-and-launch.md §4.
-/// Set from Rust, which is the only side that knows which profile is active.
-///
-/// Empty until `cordial_set_files_dir` runs, which is the state the fallback
-/// below exists for.
+/// Set from Rust, the only side that knows the active profile. Empty until
+/// `cordial_set_files_dir` runs.
 std::string g_files_dir;
 
 const char* files_dir() {
@@ -1295,11 +1140,9 @@ const char* files_dir() {
         } else {
             base = "/tmp";
         }
-        // Pre-ADR-012 layout, kept only as the last resort for a caller that
-        // runs before the setter. ADR-012 moved storage to
-        // `cordial/profiles/<name>/` and this path names neither the new layout
-        // nor any particular profile, so anything that reaches it is answering
-        // about a directory the client is not using.
+        // Pre-ADR-012 layout, a last resort for a caller that runs before the
+        // setter. Anything reaching it is answering about a directory the client
+        // is not using.
         auto path = base + "/cordial/instances/default/data";
         // Roblox assumes the directory exists; on Android the platform made it.
         std::string acc;
@@ -1314,14 +1157,11 @@ const char* files_dir() {
     return dir.c_str();
 }
 
-/// Tell the framework layer which files directory the active profile uses.
-///
-/// C++ cannot work this out: storage is `cordial/profiles/<name>/` (ADR-012), and
-/// the name is a `--profile` decision only Rust has.
+/// Tell the framework layer which files directory the active profile uses
+/// (`cordial/profiles/<name>/`, ADR-012).
 ///
 /// **`files_dir()` latches on first use**, so this has to run before anything
-/// asks. Rust calls it beside `nativeSetFilesDirectory`, with the same value, so
-/// the engine and the framework layer cannot disagree.
+/// asks. Rust calls it beside `nativeSetFilesDirectory` with the same value.
 extern "C" void cordial_set_files_dir(const char* dir) {
     g_files_dir = dir ? dir : "";
 }
@@ -1329,9 +1169,8 @@ extern "C" void cordial_set_files_dir(const char* dir) {
 /// `com.roblox.engine.jni.reporter.SessionReporterJavaInterface`
 ///
 /// Crash and session telemetry. The reporting entry points are deliberately
-/// inert — Cordial is not going to forward a user's session data to an analytics
-/// endpoint on their behalf — but the getters have to answer, because the engine
-/// uses `getFilesDir` for real storage and not merely for reports.
+/// inert, since Cordial will not forward a user's data to analytics for them,
+/// but `getFilesDir` must answer: the engine uses it for real storage.
 class SessionReporterJavaInterface : public Object {
 public:
     static std::shared_ptr<String> getFilesDir(ENV*, Class*) { return str(files_dir()); }
@@ -1372,10 +1211,8 @@ public:
 
 /// `com.roblox.engine.jni.video.MediaCodecInfoUtils`
 ///
-/// Hardware video codecs, which on Android come from MediaCodec. Cordial has no
-/// MediaCodec: `libmediandk` is entirely stubbed. Reporting none is correct
-/// rather than merely convenient — claiming a codec Cordial cannot decode would
-/// fail later, inside video playback, with no way back to this decision.
+/// Cordial has no MediaCodec (`libmediandk` is stubbed), so it reports no video
+/// codecs: claiming one would fail later, inside video playback.
 class MediaCodecInfoUtils : public Object {
 public:
     static std::shared_ptr<jnivm::Array<VideoCodecCapability>> getVideoCodecs(ENV*, Class*) {
@@ -1396,12 +1233,9 @@ public:
 
 /// `android.os.Build$VERSION`
 ///
-/// One static field, and the engine version-gates on it. An unanswered `SDK_INT`
-/// reads as zero, so every `if (SDK_INT >= X)` takes the legacy branch.
-///
-/// 33 (Android 13) because that is what `docs/traces/` shows the real client
-/// running. Raise it from what the trace says the real client reports, not from
-/// whatever Android is current.
+/// The engine version-gates on `SDK_INT`; unanswered it reads zero and every
+/// `if (SDK_INT >= X)` takes the legacy branch. 33 (Android 13) is what
+/// `docs/traces/` shows the real client running; raise it only on that evidence.
 class BuildVersion : public jnivm::Object {
 public:
     static jint SDK_INT;
@@ -1417,67 +1251,37 @@ jint BuildVersion::SDK_INT = 33;
 
 } // namespace cordial
 
-// Defined in accessibility.cpp — kept in its own file rather than added to
-// this one because it answers a platform surface (`android.view.accessibility.*`)
-// nothing else here touches, and because its own header comment is long
-// enough (the push-vs-pull accessibility-tree question) that folding it into
-// this file's already-long one would bury it.
+// Defined in accessibility.cpp.
 namespace cordial {
 void register_accessibility_classes(jnivm::ENV* env);
 }
 
-// Defined in cookies.cpp, and in its own file for the same reason: it answers
-// one surface (`com.roblox.universalapp.cookie.*`) whose header comment has to
-// carry the measurement that a session is not persisted anywhere on disk by
-// the engine itself, which is long and does not belong in this file's preamble.
+// Defined in cookies.cpp.
 namespace cordial {
 void register_cookie_classes(jnivm::ENV* env);
 }
 
-// Defined in audio_classes.cpp. Separate for the usual reason and one specific
-// one: that file's header states the rule that no PipeWire capture stream may
-// exist while Roblox is not recording, and that rule has to be the first thing
-// anyone editing the microphone path reads rather than a paragraph buried in
-// this file's preamble.
+// Defined in audio_classes.cpp.
 namespace cordial {
 void register_audio_classes(jnivm::ENV* env);
 }
 
-// Defined in clipboard.cpp. Separate because its header comment has to carry
-// the finding that `android.content.ClipboardManager` is not a class the engine
-// ever asks for — the framework-class inventory lists it because Roblox's own
-// Java uses it — and that copying out of an experience arrives as a message-bus
-// publish instead. That is the first thing anyone who goes looking for a
-// clipboard class needs to read, and it would be buried here.
+// Defined in clipboard.cpp.
 namespace cordial {
 void register_clipboard_classes(jnivm::ENV* env);
 }
 
-// Defined in local_storage.cpp. Separate for the same reason as the three
-// above, and specifically because that file's header has to carry the
-// distinction between `RbxStorage` (the content cache, unrelated) and
-// `ILocalStorageHandlerCore`/`IPlatformLocalStorageHandler` (this), which
-// `docs/analysis/flag-init.md` §12 spent a session establishing and which
-// belongs next to the code it explains rather than buried here.
+// Defined in local_storage.cpp.
 namespace cordial {
 void register_local_storage_classes(jnivm::ENV* env);
 }
 
-// Defined in platform_classes.cpp. Separate because its header comment has to
-// carry the direction-of-call reasoning for `ActivityThread`/`Application` —
-// why the engine's own native code reaches for a `Context` this way rather
-// than through the app's Java bootstrap Cordial never runs — and the account
-// of which of the fork's requested classes were checked against the dex and
-// found absent, neither of which belongs buried in this file's preamble.
+// Defined in platform_classes.cpp.
 namespace cordial {
 void register_platform_classes(jnivm::ENV* env);
 }
 
-// Defined in battery.cpp. Separate because its header comment has to carry
-// where `BatteryStatus`'s field names came from (`tools/dex_fields.py`, a
-// declaration-only reader this task added alongside `dex_method.py`) and what
-// is and is not confirmed about them without a live run to watch, neither of
-// which belongs buried in this file's preamble.
+// Defined in battery.cpp.
 namespace cordial {
 void register_battery_classes(jnivm::ENV* env);
 }
@@ -1485,11 +1289,8 @@ void register_battery_classes(jnivm::ENV* env);
 // -------------------------------------------------------- the identity, in and out
 //
 // Cordial's own boundary, not Roblox's: `crates/cordial-runtime/src/identity.rs`
-// owns the profile directory, the parse and the file, and this side owns the
-// mirrors the engine reads. Split there rather than parsing JSON here for the
-// same reason `cookies.cpp` hands out a host and keeps the jar — the half that
-// touches personal data should be the half with the tests and the `Debug` that
-// refuses to print it.
+// owns the parse and the file, where the tests and the non-printing `Debug` are,
+// and this side owns the mirrors the engine reads.
 
 /// Hand the mirrors an identity. Called on a restore before anything starts,
 /// and again on every `DID_LOG_IN`.
@@ -1508,11 +1309,9 @@ extern "C" void cordial_identity_publish(long long user_id, const char* username
     cordial::g_identity_known = true;
 }
 
-/// Put the mirrors back to reporting nobody.
-///
-/// Everything is reset, not just the id. A leftover username with a zeroed id
-/// is a self-contradicting client, and the engine reads the two through
-/// different calls at different times, so it would see exactly that.
+/// Put the mirrors back to reporting nobody. Everything is reset, not just the
+/// id: the engine reads them at different times and would see a username with a
+/// zeroed id.
 extern "C" void cordial_identity_clear() {
     std::lock_guard<std::mutex> lock(cordial::g_identity_mutex);
     cordial::g_identity_user_id = 0;
@@ -1524,26 +1323,18 @@ extern "C" void cordial_identity_clear() {
     cordial::g_identity_known = false;
 }
 
-/// Install the sinks `onDataModelNotificationCallback` reports through, or
-/// clear them with null.
-///
-/// Separate from class registration so the control run — same binary,
-/// `CORDIAL_SKIP_IDENTITY=1` — differs in exactly whether anything is
-/// listening, rather than in whether the engine's callback resolves at all.
-/// That is the same split `cordial_cookies_set_host_sink` makes, and for the
-/// same reason: a behavioural difference must not be confusable with a
-/// registration failure.
+/// Install the sinks `onDataModelNotificationCallback` reports through, or clear
+/// them with null. Separate from class registration so the control run
+/// (`CORDIAL_SKIP_IDENTITY=1`) differs only in whether anything listens, not in
+/// whether the engine's callback resolves.
 extern "C" void cordial_identity_set_sinks(void (*on_login)(const char*),
                                            void (*on_logout)()) {
     cordial::g_identity_login_sink.store(on_login, std::memory_order_release);
     cordial::g_identity_logout_sink.store(on_logout, std::memory_order_release);
 }
 
-/// Where `APP_READY` is reported, or null to stop reporting it.
-///
-/// Same split as the two above: registration is unconditional and the sink is
-/// what decides whether anything listens, so "nobody was listening" can never
-/// be mistaken for "the engine never called".
+/// Where `APP_READY` is reported, or null to stop. The hook stays registered
+/// either way, as with the sinks above.
 extern "C" void cordial_app_ready_set_sink(void (*on_ready)(const char*)) {
     cordial::g_app_ready_sink.store(on_ready, std::memory_order_release);
 }
@@ -1564,19 +1355,16 @@ extern "C" size_t cordial_last_app_ready(char* buf, size_t n) {
     return screen.size();
 }
 
-/// Where `OPEN_CAPTCHA_VIEW` is delivered, or null to stop delivering it.
-///
-/// Same split as the sinks above: the class hook is registered unconditionally
-/// and the sink decides whether anything acts, so a silent sign-in cannot be
-/// confused with an engine that never asked.
+/// Where `OPEN_CAPTCHA_VIEW` is delivered, or null to stop. The hook stays
+/// registered either way, so "nobody listening" cannot be mistaken for an
+/// engine that never asked.
 extern "C" void cordial_app_bridge_set_sink(void (*on_notification)(const char*, const char*)) {
     cordial::g_app_bridge_sink.store(on_notification, std::memory_order_release);
 }
 
-/// Deliver an app-bridge notification as the engine's own call would, for the
-/// development trigger in `bin/load/`. A real security check needs an account's
-/// credentials, so this is how the path from the hook to the web window is
-/// exercised without one.
+/// Deliver an app-bridge notification as the engine would, for the development
+/// trigger in `bin/load/`: a real security check needs an account's
+/// credentials.
 extern "C" void cordial_app_bridge_test_fire(const char* kind, const char* payload) {
     cordial::NativeGLJavaInterface::dispatchAppBridge(kind ? kind : "", payload ? payload : "");
 }
@@ -1585,12 +1373,9 @@ namespace cordial {
 
 /// `android.content.SharedPreferences` and its `Editor`.
 ///
-/// The engine writes key/value state through this. Backed by one file per
-/// preference name under the working directory, which is per profile, so it
-/// survives a restart and two profiles cannot see each other's (ADR-012).
-///
-/// The file format is Cordial's own, since nothing reads it but the code below.
-/// One type-tagged record per line, value newline-escaped:
+/// One file per preference name under the working directory, which is per
+/// profile (ADR-012). The format is Cordial's own, one type-tagged record per
+/// line with the value newline-escaped:
 ///
 /// ```text S<TAB>key<TAB>value ```
 class SharedPreferences : public Object {
@@ -1621,13 +1406,10 @@ public:
     std::mutex lock;
 
     /// Relative to the working directory, **not** `files_dir()`: the client runs
-    /// with its working directory set to the profile's, as the engine's own
-    /// `appData` does, so preferences follow the profile by construction.
-    /// `unimplemented.rs` resolves its log the same way.
+    /// in the profile's directory, so preferences follow the profile.
     ///
-    /// The name the engine passes is a full path, so the basename makes a readable
-    /// file and a digest of the whole string is appended so that two files with
-    /// the same basename cannot collide.
+    /// The engine passes a full path: the basename keeps the file readable and a
+    /// digest of the whole string stops two equal basenames colliding.
     std::string path() const {
         ::mkdir("shared_prefs", 0700);
         std::string base = name;
@@ -1660,12 +1442,9 @@ public:
         }
     }
 
-    /// Written whole and renamed over the old file. A half-written preferences
-    /// file would be indistinguishable from a corrupt one on the next launch,
-    /// and this is the store an engine restart reads its own state back out of.
-    ///
-    /// Only a temporary file written in full may replace it: on a full disk the
-    /// unchecked version renamed an empty file over every preference.
+    /// Written whole and renamed over the old file, since the engine reads its
+    /// own state back from it. Only a temporary file written in full may replace
+    /// it: unchecked, a full disk renamed an empty file over every preference.
     bool save() {
         const std::string target = path(), tmp = target + ".tmp";
         FILE* f = fopen(tmp.c_str(), "we");
@@ -1866,11 +1645,8 @@ extern "C" size_t cordial_prefs_test_length_on_disk(const char* name, const char
 
 /// `Context.getSharedPreferences(String, int)`.
 ///
-/// The mode argument is ignored, and that is correct rather than lazy: every
-/// value it can take describes multi-process sharing on Android
-/// (`MODE_MULTI_PROCESS` and friends), and Cordial's whole storage model is one
-/// instance per profile holding an `flock` — there is no second process to
-/// share with by construction.
+/// The mode is ignored: every value describes multi-process sharing, and one
+/// instance per profile holds an `flock`, so there is no second process.
 static std::shared_ptr<SharedPreferences> context_get_shared_preferences(
     ENV* env, Object*, std::shared_ptr<String> name, jint) {
     return prefs_named(env, name ? std::string(*name) : std::string("default"));
@@ -1879,15 +1655,10 @@ static std::shared_ptr<SharedPreferences> context_get_shared_preferences(
 void register_shared_preferences(ENV* env) {
     SharedPreferencesEditor::Register(env);
     SharedPreferencesImpl::Register(env);
-    // Hooked on all three, because the engine resolved the method against
-    // `android/content/Context` but calls it on whatever object it is holding.
-    // `android/app/Application` joined `Activity` here for the same reason
-    // `platform_classes.cpp`'s own header documents at length: since
-    // `ActivityThread.getApplication()` started handing the engine a real
-    // `android/app/Application` object, that object is a third kind of thing
-    // capable of being asked this question, and libjnivm does not walk from a
-    // class to a same-shaped-but-differently-named one to find a hook that was
-    // only ever registered under the other name.
+    // Hooked on all three: the engine resolves against `android/content/Context`
+    // but calls on whatever it holds, including the `Activity` or the
+    // `Application` from `platform_classes.cpp`, and libjnivm does not look for
+    // a hook under another class's name.
     for (const char* klass :
          {"android/content/Context", "android/app/Activity", "android/app/Application"}) {
         env->GetClass<Object>(klass);
@@ -1895,55 +1666,42 @@ void register_shared_preferences(ENV* env) {
                                                    &context_get_shared_preferences);
     }
     // Put `jnivm::Object` back where `VM::VM` left it, and do not remove this.
-    //
-    // libjnivm keeps ONE class per C++ type (`VM::typecheck`, keyed by `typeid`)
-    // and `GetClass<T>(name)` overwrites that entry. Without this, the last name
-    // registered above wins and any `Object` in a later hook signature comes out
-    // as that class, not `Ljava/lang/Object;`. The hook then never matches,
-    // silently. See docs/analysis/flag-init.md §40.
+    // libjnivm keeps ONE class per C++ type (keyed by `typeid`) and
+    // `GetClass<T>(name)` overwrites it, so every later hook taking an `Object`
+    // would be described with the last class above and silently never match.
+    // See docs/analysis/flag-init.md §40.
     env->GetClass<Object>("java/lang/Object");
 }
 
-/// `Context.checkSelfPermission(String)`, needed for voice chat's uplink: the real
-/// `WebRtcAudioRecord` checks `RECORD_AUDIO` before `startRecording`.
+/// `Context.checkSelfPermission(String)`, which `WebRtcAudioRecord` calls for
+/// `RECORD_AUDIO` before `startRecording` (voice chat).
 ///
-/// It is the only shape the dex declares (no compat classes).
-/// `checkPermission(String,int,int)` and `checkCallingOrSelfPermission(String)`
-/// are declared too and left unimplemented until something is seen calling them.
+/// It is the only shape the dex declares. `checkPermission(String,int,int)` and
+/// `checkCallingOrSelfPermission(String)` are declared too and left until
+/// something calls them.
 ///
-/// **Always grants**, whatever the permission: Cordial has no permission system to
-/// consult. What keeps the microphone honest is that capture is tied to
-/// `startRecording`/`stopRecording` (see the top of `audio_classes.cpp`).
-/// `PERMISSION_GRANTED` is `0`, an SDK constant.
+/// **Always grants**: Cordial has no permission system to consult. What keeps
+/// the microphone honest is that capture is tied to `startRecording` and
+/// `stopRecording` (see `audio_classes.cpp`). `PERMISSION_GRANTED` is 0.
 static jint context_check_self_permission(ENV*, Object*, std::shared_ptr<String>) {
     return 0; // PackageManager.PERMISSION_GRANTED
 }
 
-/// **`tools/hook_descriptors.py` does not check the hooks this function
-/// registers.** It only reads hook calls inside a method named `Register`, and
-/// this is a free function, so a descriptor mismatch here is silent. Check by hand
-/// against the dex:
+/// **`tools/hook_descriptors.py` does not check these hooks**: it only reads
+/// hook calls inside a method named `Register`. Check against the dex by hand:
 ///
 ///     $ python3 tools/dex_method.py <dex-dir> checkSelfPermission
 ///     android/content/Context.checkSelfPermission(Ljava/lang/String;)I
 void register_permission_checks(ENV* env) {
-    // Same three-class loop as `register_shared_preferences` above, and for
-    // the identical reason: the engine resolved this call against
-    // `android/content/Context` but the receiver it holds at any given call
-    // site may actually be the `Activity` or `Application` object
-    // `platform_classes.cpp` hands back from `ActivityThread.getApplication()`,
-    // and libjnivm dispatches on the receiver's own registered class rather
-    // than walking from it to a same-shaped differently-named one.
+    // Same three-class loop as `register_shared_preferences`, for the same
+    // reason.
     for (const char* klass :
          {"android/content/Context", "android/app/Activity", "android/app/Application"}) {
         env->GetClass<Object>(klass);
         env->GetClass(klass)->HookInstanceFunction(env, "checkSelfPermission",
                                                     &context_check_self_permission);
     }
-    // Same reset as `register_shared_preferences` above, and required for the
-    // same measured reason: the loop just above leaves `jnivm::Object` mapped
-    // to whichever of the three classes it last touched, and every hook
-    // registered after this point derives its descriptor from that mapping.
+    // Same reset as in `register_shared_preferences`, for the same reason.
     env->GetClass<Object>("java/lang/Object");
 }
 
@@ -1983,9 +1741,8 @@ extern "C" void cordial_register_android_classes(void* env_ptr) {
 
 // ------------------------------------------------- asking the engine directly
 //
-// Down here rather than beside `cordial_textbox_info` because it needs
-// `cordial::NativeTextBoxInfo`, which is defined above and cannot be
-// forward-declared usefully.
+// Here rather than beside `cordial_textbox_info` because it needs the full
+// `cordial::NativeTextBoxInfo` defined above.
 
 namespace cordial {
 /// Defined in `game_activity.cpp`; declared rather than duplicated, so there is
@@ -1993,20 +1750,18 @@ namespace cordial {
 jnivm::ENV* process_env();
 } // namespace cordial
 
-/// `NativeGLInterface.nativeGetTextBoxInfo()`: the engine's own answer to "where
-/// is the focused box", as opposed to the one it volunteered at `showKeyboard`.
+/// `NativeGLInterface.nativeGetTextBoxInfo()`: the engine's answer to "where is
+/// the focused box" now, rather than at `showKeyboard`. It is the one that
+/// catches up, since a box focused before it has laid out (the search modal)
+/// gets an all-zero spec at first. See `sync_text_overlay` for why
+/// `showKeyboard` still comes first.
 ///
-/// The two can disagree, and the getter is the one that catches up: a box focused
-/// before it has laid out (the search modal) gets an all-zero spec at first. See
-/// `sync_text_overlay` for why `showKeyboard` still comes first.
+/// Descriptor `()Lcom/roblox/engine/jni/model/NativeTextBoxInfo;`, read with
+/// `tools/dex_method.py`.
 ///
-/// The descriptor is `()Lcom/roblox/engine/jni/model/NativeTextBoxInfo;`, read
-/// with `tools/dex_method.py`. The object is built through the same `<init>` hook
-/// as above.
-///
-/// Returns 1 with `*out` filled, 0 when the engine answered null (it does for the
-/// whole sign-in page), -1 on error. **A 0 is not a zeroed box:** `*out` is left
-/// untouched, see `cordial_textbox_info`.
+/// Returns 1 with `*out` filled, 0 when the engine answered null (it does for
+/// the whole sign-in page), -1 on error. **A 0 is not a zeroed box:** `*out` is
+/// left untouched.
 extern "C" int cordial_textbox_info_now(void* fn, CordialTextBoxInfo* out,
                                         char* err, size_t err_len) {
     using Call = jobject (*)(JNIEnv*, jobject);
@@ -2016,11 +1771,9 @@ extern "C" int cordial_textbox_info_now(void* fn, CordialTextBoxInfo* out,
         return -1;
     }
     // **The pop has to happen on every path out, including the throwing one.**
-    // This is polled ten times a second while a box is focused with no usable
-    // geometry, so a frame leaked per failure is not a one-off -- it is a leak
-    // that grows for as long as the box has focus, on the pump thread. Written
-    // as a guard rather than a pop before each `return` because the next person
-    // to add an early return will not remember.
+    // This is polled ten times a second on the pump thread, so a frame leaked
+    // per failure grows for as long as the box has focus. Hence a guard rather
+    // than a pop before each `return`.
     struct LocalFrame {
         JNIEnv* jni;
         ~LocalFrame() {
