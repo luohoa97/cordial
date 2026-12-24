@@ -1,12 +1,9 @@
 //! The capability broker: the only thing that decides whether a call proceeds.
 //!
-//! Grants are per plugin and set from outside: **a plugin cannot request a capability at
-//! runtime or widen its own grant**, or the grant would be advisory. The host may call
-//! [`Broker::grant`] again to replace them (the serving loop does, when the grants file
-//! changes); what is guaranteed is that a grant was never put there by the plugin asking.
-//!
-//! A refusal is recorded by the host, in [`crate::denials`], so a plugin lacking a capability can
-//! be told apart from a broken one.
+//! Grants are per plugin and set from outside: **a plugin cannot request a capability at runtime
+//! or widen its own grant**, or the grant would be advisory. The host may call [`Broker::grant`]
+//! again to replace them, as the serving loop does when the grants file changes. It records
+//! refusals in [`crate::denials`].
 
 use crate::capability::Capability;
 use std::collections::{BTreeMap, BTreeSet};

@@ -1,23 +1,15 @@
 //! Cordial's plugin host.
 //!
-//! Plugins are separate processes speaking newline-delimited JSON over stdio,
-//! with every call gated by a named capability. See
-//! [ADR-003](../../../docs/adr/ADR-003-plugin-isolation.md) for why isolation is
-//! by process rather than by a restricted in-process API, and
-//! [ADR-005](../../../docs/adr/ADR-005-flag-service.md) for why flag writes are
-//! split across two capabilities.
-//!
-//! What a plugin is allowed to do, and anything it remembers, belong to the
-//! profile rather than to the machine — see
-//! [ADR-013](../../../docs/adr/ADR-013-per-profile-configuration.md).
+//! Plugins are separate processes speaking newline-delimited JSON over stdio, with every call
+//! gated by a named capability
+//! ([ADR-003](../../../docs/adr/ADR-003-plugin-isolation.md)); flag writes are split across two
+//! ([ADR-005](../../../docs/adr/ADR-005-flag-service.md)). Grants and what a plugin remembers
+//! belong to the profile, not the machine
+//! ([ADR-013](../../../docs/adr/ADR-013-per-profile-configuration.md)).
 
-// The one `unsafe` this crate ever had was `kill(-pid, SIGKILL)` in `host.rs`,
-// and it is gone -- `rustix::process::kill_process_group` now does the same
-// syscall safely. `forbid` rather than `deny` so a future contributor cannot
-// quietly reopen this with a local `#[allow(unsafe_code)]`; reopening it
-// takes removing this line, which is a change
-// [ADR-036](../../../docs/adr/ADR-036-unsafe-is-a-boundary-not-a-convention.md)
-// asks be justified on its own.
+// `forbid` rather than `deny`, so no local `#[allow(unsafe_code)]` can reopen it. Removing this
+// line needs its own justification
+// ([ADR-036](../../../docs/adr/ADR-036-unsafe-is-a-boundary-not-a-convention.md)).
 #![forbid(unsafe_code)]
 
 pub mod broker;
@@ -50,10 +42,8 @@ pub mod state;
 pub mod unpack;
 pub mod urlopen;
 
-/// An empty directory under the temp dir for one test. The same test gets the
-/// same one on every run, so that nothing piles up in a `/tmp` that is RAM, and
-/// another checkout gets its own, so that two testing at once cannot empty each
-/// other's.
+/// An empty directory under the temp dir for one test. Stable per test, so nothing piles up in a
+/// RAM `/tmp`, and distinct per checkout, so two test runs cannot empty each other's.
 #[cfg(test)]
 pub(crate) fn scratch(tag: &str) -> std::path::PathBuf {
     use std::hash::{Hash, Hasher};

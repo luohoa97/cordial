@@ -1,10 +1,8 @@
 //! The last thing that went wrong with each plugin, for the settings window.
 //!
-//! A plugin that cannot start or exits mid-session otherwise looks in Settings exactly like a
-//! working one. Like [`crate::denials`], a small per-profile JSON file (ADR-013) written by the
-//! runtime and read by the shell.
-//!
-//! Only the most recent failure per plugin is kept, so there is no rotation or cap to manage.
+//! Without it a plugin that cannot start looks like a working one. Like [`crate::denials`], a
+//! per-profile JSON file (ADR-013) written by the runtime and read by the shell, keeping only the
+//! latest failure per plugin.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -21,12 +19,8 @@ pub struct Failure {
     pub when: u64,
 }
 
-/// How the message for an update that is waiting on the user begins.
-///
-/// The runtime writes it and the settings window recognises it, so it lives
-/// here: an update the profile has not approved is not a failure, and a row
-/// that said "Failed" over it would send someone looking for a fault that is
-/// not there.
+/// How the message for an update waiting on the user begins. Shared by the runtime that writes it
+/// and the settings window that recognises it: it is not a failure and must not show as one.
 pub const NEEDS_APPROVAL: &str = "Update needs approval";
 
 /// Whether `message` is a [`NEEDS_APPROVAL`] notice rather than a failure.
@@ -42,12 +36,8 @@ pub fn path_in(profile_dir: &Path) -> PathBuf {
     profile_dir.join("plugin-health.json")
 }
 
-/// Read the record, or an empty one.
-///
-/// **A malformed file reads as "nothing has failed" rather than as an error.**
-/// This is the diagnostic; making the diagnostic itself able to fail loudly
-/// would be the same inversion `append_plugin_log` avoids, and the worst case
-/// is a settings window that does not warn about something it could have.
+/// Read the record, or an empty one. A malformed file reads as nothing failed: the diagnostic
+/// must not itself fail loudly.
 pub fn load(path: &Path) -> Record {
     std::fs::read_to_string(path).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
 }
@@ -57,10 +47,8 @@ fn save(path: &Path, record: &Record) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     let text = serde_json::to_string_pretty(record).unwrap_or_else(|_| "{}".into());
-    // Written aside and renamed, like `denials::save` and
-    // `flag_document::write`: the shell reads this file while the runtime
-    // writes it, and a half-written document would read as "nothing has
-    // failed" -- which is the one wrong answer this module must not give.
+    // Written aside and renamed: the shell reads this while the runtime writes it, and a half
+    // document would read as "nothing has failed".
     let tmp = path.with_extension("json.new");
     std::fs::write(&tmp, format!("{text}\n"))?;
     std::fs::rename(&tmp, path)
@@ -77,15 +65,8 @@ pub fn record(path: &Path, plugin: &str, message: &str) -> std::io::Result<()> {
     save(path, &rec)
 }
 
-/// Forget `plugin`'s failure, because it has just started cleanly.
-///
-/// **Clearing is as important as recording.** A warning that stays after the
-/// thing is fixed teaches people to ignore warnings, which costs more than the
-/// one it was pointing at -- and with hot reload the ordinary case is a plugin
-/// that fails, gets edited, and works, several times a minute.
-///
-/// Writes nothing when there was nothing to clear, so a healthy launch does not
-/// touch the disk once per plugin.
+/// Forget `plugin`'s failure, because it has just started cleanly: a warning that stays after the
+/// fix teaches people to ignore warnings. Writes nothing if there was nothing to clear.
 pub fn clear(path: &Path, plugin: &str) -> std::io::Result<()> {
     let mut rec = load(path);
     if rec.remove(plugin).is_none() {
