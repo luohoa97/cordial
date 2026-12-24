@@ -318,7 +318,15 @@ fn track_key_held(down: bool, evdev_code: i32) {
 /// and turning it on is not a fix for text entry.
 ///
 /// `updateKeyboardSize(visible=true)` bounced focus, which reset the edit buffer
-/// between keystrokes. The corrected report does not bounce it, but the engine
+/// between keystrokes:
+///
+/// ```text
+/// textbox focused handle=...
+/// updateKeyboardSize(visible=true)
+/// textbox blurred
+/// ```
+///
+/// The corrected report does not bounce it, but the engine
 /// draws a focused box's text no differently with it
 /// (`docs/analysis/log-text-entry.md` §1). `CORDIAL_KEYBOARD_REPORT=1` turns it
 /// on.

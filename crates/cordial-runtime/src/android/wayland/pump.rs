@@ -154,7 +154,11 @@ impl WaylandWindow {
     }
 
     /// Say what killed the connection, once: GDK's own line gives only an errno
-    /// (71 is `EPROTO`) and then `_exit(1)`s.
+    /// (71 is `EPROTO`) and then `_exit(1)`s:
+    ///
+    /// ```text
+    /// Gdk-Message: Error 71 (Protocol error) dispatching to Wayland display.
+    /// ```
     ///
     /// The working description comes from
     /// [`cordial_window::host_window`]'s GDK log handler. This is a second net:
