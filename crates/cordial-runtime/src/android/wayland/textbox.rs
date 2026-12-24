@@ -384,6 +384,8 @@ impl WaylandWindow {
         // now, so it is untested. Never reuse the previous box's numbers beyond
         // the carry-over.
         //
+        // Open: text can stay invisible after blur, see the same file.
+        //
         // **A zero-sized spec is not geometry**: it would place an invisible 0x0
         // editor and stop the fallback running (`tools/text-entry-check.sh`).
         let (info, placed) = self.resolve_textbox_geometry(generation);

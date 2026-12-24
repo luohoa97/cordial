@@ -1297,6 +1297,14 @@ blur the box after every character. Nine runs with `CORDIAL_PASS_TEXT_ON_KEY=1`
 showed no early blur, and the focused field still rendered empty, so it stays off
 for want of any benefit.
 
+**Open: text invisible after clicking off a box** (reported 2026-08-31, Intel
+under Mutter). That is a regression against the table below, and not Sober's
+NVIDIA text renderer fault (#1845, #1026), which needs NVIDIA. Suspected: the
+blur path clears the engine's copy past the focus guard in
+`connect_editor_changed`. `CORDIAL_LOG=input::text=trace` across focus, type and
+blur settles it: an empty `syncTextbox` at blur means cleared, none means the
+engine has the text and stopped drawing it.
+
 **Why.** On Android the editing-time display is not the engine's job. It belongs
 to a real `android.widget.EditText` laid over the GL surface:
 
