@@ -9,6 +9,10 @@ and both runtimes share them, and they are kept in
 change reaches a running Cordial (android) game at once; Cordial (rosemary) is
 given them when it starts.
 
+You can edit that file by hand. A value Cordial does not know leaves that one
+setting at its default. A file that is not valid JSON is not used at all: the
+next change in Settings writes a new one and keeps yours as `shell.json.broken`.
+
 ## Mouse acceleration
 
 **Use system mouse acceleration settings** decides whether your desktop's mouse

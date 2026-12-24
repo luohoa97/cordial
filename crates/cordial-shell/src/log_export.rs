@@ -546,12 +546,11 @@ pub fn newest_engine_logs(dir: &Path) -> Vec<PathBuf> {
 /// The macOS client's logs, out of the profile's Rosemary prefix.
 ///
 /// The client writes to `/Users/<user>/Library/Logs/Roblox` and the prefix holds
-/// the guest's `/` as `root/`. Not `rosemary_login::prefix_for`:
-/// `cordial-rosemary` sets `ROSEMARY_PREFIX` itself, so this is where it is.
+/// the guest's `/` as `root/`.
 /// A file that resolves anywhere but its own place (a symlink on the way) is
 /// left out, so the archive cannot be made to carry some other file.
 fn mac_logs(profile_dir: &Path) -> Vec<PathBuf> {
-    let prefix = profile_dir.join("rosemary/prefix");
+    let prefix = crate::rosemary_login::prefix_for(profile_dir);
     let (Ok(real), Some(home)) = (prefix.canonicalize(), crate::rosemary_login::prefix_home(&prefix)) else {
         return Vec::new();
     };

@@ -639,8 +639,8 @@ pub fn rosemary_download_job() -> DownloadJob {
 
 /// Have Rosemary translate the build's Metal shaders now, so the first game
 /// does not do it mid-frame. Never fails the install: the shaders are
-/// translated at use if this does not run, and an older Rosemary without the
-/// command just reports that it does not know it.
+/// translated at use if this does not run, as with a Rosemary that lacks the
+/// command (0.5.31).
 fn pretranslate_shaders(app: &std::path::Path) {
     use cordial_update::mac::shaders;
     if !shaders::enabled() {

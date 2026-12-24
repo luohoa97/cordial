@@ -59,13 +59,15 @@ pub const SPLIT_APK: &str = "split_config.arm64_v8a.apk";
 pub struct Store {
     /// `$XDG_DATA_HOME/cordial/builds` in production.
     pub root: PathBuf,
-    /// Versions no collection may take, whatever their age.
-    pub protect: Vec<String>,
+    /// Versions no collection may take, whatever their age. Asked when the
+    /// collection runs, not before the download, or a build pinned while one
+    /// runs is deleted at its end.
+    pub protect: fn() -> Vec<String>,
 }
 
 impl Store {
-    /// The real store, holding `protect` safe from a collection.
-    pub fn live(protect: Vec<String>) -> Self {
+    /// The real store, holding what `protect` answers safe from a collection.
+    pub fn live(protect: fn() -> Vec<String>) -> Self {
         Store { root: crate::store::root(), protect }
     }
 }

@@ -467,7 +467,7 @@ fn ensure_room(dir: &Path) -> Result<(), Unreachable> {
 /// dependency at all, but it only stabilised in Rust 1.89 and this workspace
 /// pins `rust-version = "1.75"` for the Flatpak runtime — see
 /// [ADR-036](../../../docs/adr/ADR-036-unsafe-is-a-boundary-not-a-convention.md).
-fn exclusive(path: &Path, busy: &str) -> Result<crate::store::Held, Unreachable> {
+pub(crate) fn exclusive(path: &Path, busy: &str) -> Result<crate::store::Held, Unreachable> {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -655,7 +655,7 @@ fn after_filing(store: &crate::install::Store, version: &str, slot: &Path) {
             }
         }
     }
-    let dropped = crate::store::gc_in(&store.root, &store.protect, crate::store::SPARE);
+    let dropped = crate::store::gc_in(&store.root, &(store.protect)(), crate::store::SPARE);
     if !dropped.is_empty() {
         tracing::info!(target: "update", "filed Roblox {version}; removed builds nothing uses: {}", dropped.join(", "));
     }
@@ -779,7 +779,7 @@ mod tests {
         }
         let running = crate::store::hold_in_use(&root.join("2.736.0.1408")).unwrap();
         let slot = dir.join("lib/x86_64");
-        let store = crate::install::Store { root: root.clone(), protect: vec!["2.700.0.1".into()] };
+        let store = crate::install::Store { root: root.clone(), protect: || vec!["2.700.0.1".into()] };
 
         after_filing(&store, "2.742.0.9", &slot);
 
@@ -801,7 +801,7 @@ mod tests {
         let slot = dir.join("lib/x86_64");
         std::fs::create_dir_all(&slot).unwrap();
         std::fs::write(slot.join("libroblox.so"), b"the override's engine").unwrap();
-        after_filing(&crate::install::Store { root, protect: vec![] }, "2.742.0.9", &slot);
+        after_filing(&crate::install::Store { root, protect: Vec::new }, "2.742.0.9", &slot);
         assert_eq!(std::fs::read(slot.join("libroblox.so")).unwrap(), b"the override's engine");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -835,7 +835,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let root = dir.join("builds");
         kept_entry(&root, "2.738.0.1397");
-        let store = crate::install::Store { root: root.clone(), protect: vec![] };
+        let store = crate::install::Store { root: root.clone(), protect: Vec::new };
         // The mirror says three components, the store keeps four: one build.
         let slot = dir.join("lib/x86_64");
         let version = update_store_from(&Never("2.738.1397"), &store, &[], &slot, &Cancel::new(), &mut |_| {}).unwrap();
