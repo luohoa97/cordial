@@ -122,6 +122,7 @@ button.landing-go.idle { opacity: .5; }
 .landing-who { padding: 16px 22px 18px; }
 .landing-who-name { font-size: 24pt; font-weight: 800; letter-spacing: -.8px; }
 .landing-who-played { font-size: 9.75pt; }
+.landing.as-backdrop .landing-about.large.narrow .landing-about-name { font-size: 46px; letter-spacing: -1px; }
 /* The three lines under the creator ran into each other at their own height. */
 .landing.as-sidebar .landing-about-lines { line-height: 1.35; }
 /* A list that goes on fades out where it is cut, or the row there reads as cut off by mistake. */
@@ -585,6 +586,9 @@ mod imp {
             if self.other.replace(at.other) != at.other {
                 self.obj().wear(at.other);
             }
+            // At its large size a name was cut off in its second word in the smallest
+            // backdrop. From the width only, so it cannot go back and forth.
+            super::set_class(&p.played.others().about, "narrow", w < 880.0);
             // Mirrored here for right to left. GTK mirrors margins and labels
             // but not an allocation of one's own, so Play covered the text.
             let rtl = self.obj().direction() == gtk::TextDirection::Rtl;
