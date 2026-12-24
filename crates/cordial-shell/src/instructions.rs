@@ -176,7 +176,7 @@ fn present_for(parent: &impl IsA<gtk::Window>, rosemary: bool, retry: impl Fn() 
                     // is no longer taken silently: it is the second control below,
                     // and a press of this one always downloads (ADR-054).
                     cordial_update::provider::update_store(
-                        &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions()),
+                        &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions),
                         &cancel,
                         &mut |p| report(p),
                     )
@@ -237,7 +237,7 @@ fn present_for(parent: &impl IsA<gtk::Window>, rosemary: bool, retry: impl Fn() 
                     cordial_update::provider::import_and_tidy(
                         &found,
                         cordial_update::store::Source::Sober,
-                        &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions()),
+                        &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions),
                         &cordial_update::provider::Cancel::new(),
                         &mut |p| report(p),
                     )
