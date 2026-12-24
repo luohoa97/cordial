@@ -1,25 +1,16 @@
 //! The Quest build, kept in the store beside the phone build.
 //!
-//! The VR mode runs Roblox's Meta Quest build, an arm64 `libroblox.so`, inside
-//! the x86-64 client under the in-process translator
-//! ([ADR-053](../../../docs/adr/ADR-053-vr-is-a-mode-of-the-android-runtime.md)).
-//! Cordial ships no Roblox code and downloads no Quest build from anywhere: the
-//! user supplies the APK from their own headset, and this files it.
+//! The VR mode runs Roblox's arm64 Meta Quest build under the in-process translator
+//! ([ADR-053](../../../docs/adr/ADR-053-vr-is-a-mode-of-the-android-runtime.md)). Cordial ships no
+//! Roblox code and downloads no Quest build: the user supplies the APK from their headset.
 //!
-//! **Keyed by ABI and version, not by version alone.** ADR-043 named the
-//! collision: the store was keyed by version, so an arm64 build at the same
-//! version as an x86-64 one would land in the same directory and one would
-//! silently replace the other. The phone build stays at `builds/<version>/`,
-//! untouched, and the Quest build goes under `builds/arm64-v8a/<version>/`.
-//! [`store::list_in`] skips a directory whose name is not a version, so the
-//! phone build's listing and pruning never see the Quest entries, and the Quest
-//! store has its own `.store.lock` because the two never share an entry.
+//! It goes under `builds/arm64-v8a/<version>/`, not `builds/<version>/`, or an arm64 build at the
+//! same version as the x86-64 one would silently replace it (ADR-043). [`store::list_in`] skips
+//! that directory, so the phone store's listing and pruning never see Quest entries, and the Quest
+//! store has its own `.store.lock`.
 //!
-//! An entry holds every `lib/arm64-v8a/*.so` rather than the engine alone. The
-//! translator links `libroblox.so` and the libraries it needs from the same
-//! directory -- `libovrplatformloader.so` is one, and it is the one whose
-//! constructor needed patches/0005 -- so a directory with the engine alone would
-//! fail at link time with a name nothing in the store could answer.
+//! An entry holds every `lib/arm64-v8a/*.so`, because the translator links `libroblox.so` against
+//! libraries in the same directory, such as `libovrplatformloader.so`.
 
 use std::path::{Path, PathBuf};
 
@@ -32,11 +23,8 @@ pub const ABI: &str = "arm64-v8a";
 /// The engine inside a Quest APK.
 pub const LIBRARY_IN_APK: &str = "lib/arm64-v8a/libroblox.so";
 
-/// A library only the Quest build carries: Meta's platform loader.
-///
-/// What tells the Quest build from Roblox's arm64 *phone* build, which has the
-/// same `lib/arm64-v8a/libroblox.so` and is not a VR client. Measured on
-/// 2.740.927: the Quest APK carries it beside `libopenxr_loader.so`.
+/// A library only the Quest build carries, Meta's platform loader. It tells it from Roblox's arm64
+/// phone build, which has the same `lib/arm64-v8a/libroblox.so` and is not a VR client.
 pub const QUEST_MARKER: &str = "lib/arm64-v8a/libovrplatformloader.so";
 
 /// `~/.cache/cordial/builds/arm64-v8a`.
@@ -54,12 +42,8 @@ pub fn list_in(root: &Path) -> Vec<store::Entry> {
     store::list_in(root)
 }
 
-/// The build a VR launch uses: the newest entry that has its APK.
-///
-/// There is no pin and no single-slot link for the Quest build. Both exist for
-/// the phone build because an update can replace it underneath a profile; the
-/// Quest build arrives only when the user imports one, so the newest is the one
-/// they last chose.
+/// The build a VR launch uses: the newest entry that has its APK. No pin or single-slot link,
+/// because Quest builds change only when the user imports one.
 pub fn current_in(root: &Path) -> Option<store::Entry> {
     list_in(root).into_iter().find(|e| e.complete)
 }
@@ -124,13 +108,9 @@ pub fn import(apk_path: &Path, root: &Path, trusted: &[String]) -> Result<String
     import_files(&[apk_path.to_path_buf()], root, trusted)
 }
 
-/// [`import`] for an install that is several APKs, as `pm path` lists them:
-/// a `base.apk` and splits. Every one must verify; the one holding the engine
-/// gives the libraries, and `base.apk` -- or the single file, whatever it is
-/// called -- is kept as the entry's `base.apk`, where the assets are. A Quest
-/// install has been seen as one APK only; splits are handled the way the
-/// phone build's are rather than refused, because a store update could
-/// change that without notice.
+/// [`import`] for an install that is several APKs, as `pm path` lists them. Every one must verify;
+/// the one holding the engine gives the libraries, and `base.apk` (or the single file) is kept as
+/// the entry's `base.apk`. Only one APK has been seen, but a store update could split it.
 pub fn import_files(files: &[PathBuf], root: &Path, trusted: &[String]) -> Result<String, Refused> {
     let mut signer = None;
     for f in files {
@@ -232,10 +212,8 @@ mod tests {
         w.finish().unwrap();
     }
 
-    /// The Quest APK a developer pulled from their own headset, if they say
-    /// where it is. Cordial ships none, so the test that needs a genuine
-    /// signed archive is skipped rather than faked without it -- the same rule
-    /// as `apk_signature`'s `shipping_apk`.
+    /// The Quest APK a developer pulled from their own headset. Tests needing a genuine signature
+    /// are skipped without it, as with `shipping_apk`.
     fn quest_apk() -> Option<PathBuf> {
         let p = PathBuf::from(std::env::var_os("CORDIAL_TEST_QUEST_APK")?);
         p.is_file().then_some(p)
