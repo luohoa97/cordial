@@ -1,10 +1,9 @@
 //! Thunks the generic call builder cannot express: variadic, and
 //! callback-taking (design §3.1, "Hand-written").
 //!
-//! Each returns a `Handler` to register under the import's name. None of them
-//! reports a success it did not have: what a thunk cannot do faithfully is
-//! either an errno the real function could also have returned, or a `Fault`
-//! naming the thunk, which stops the guest where the gap is.
+//! Each returns a `Handler` to register under the import's name. None reports a
+//! success it did not have: what a thunk cannot do faithfully is an errno the
+//! real function could return, or a `Fault` naming the thunk.
 
 use std::ffi::{c_void, CStr};
 use std::sync::Arc;
@@ -33,10 +32,8 @@ extern "C" {
 /// A printf-family function: `named` fixed arguments, the format string at
 /// `fmt_index` among them, then whatever the format consumes.
 ///
-/// The host is glibc and the guest expects bionic, and the two do not format
-/// identically everywhere (`%p` of NULL is `(nil)` in one and `0x0` in the
-/// other). That is a difference of libc, not of ABI, and is left for the
-/// libc thunk layer to decide; this only moves the arguments.
+/// glibc and bionic format a few things differently (`%p` of NULL); this only
+/// moves the arguments.
 pub fn printf_like(name: &'static str, f: *const c_void, named: &'static [Ty], fmt_index: usize) -> Handler {
     let f = f as usize;
     Box::new(move |c| {
@@ -52,12 +49,10 @@ pub fn printf_like(name: &'static str, f: *const c_void, named: &'static [Ty], f
 
 /// `qsort(base, n, size, cmp)` with `cmp` a guest function.
 ///
-/// The host's `qsort_r` calls back into a host comparator, which calls the
-/// guest's through `guest_call` -- one re-entry deeper, on the next Jit. A
-/// guest fault inside the comparator cannot unwind through glibc's frames,
-/// so it is parked, the remaining comparisons answer "equal" without
-/// entering the guest again, and the fault is raised once `qsort_r` has
-/// returned.
+/// The host's `qsort_r` calls a host comparator, which calls the guest's one
+/// re-entry deeper. A guest fault cannot unwind through glibc's frames, so it is
+/// parked, the remaining comparisons answer "equal", and it is raised once
+/// `qsort_r` has returned.
 pub fn qsort() -> Handler {
     struct Ctx<'a> {
         rt: &'a Arc<Runtime>,
@@ -100,11 +95,10 @@ pub fn qsort() -> Handler {
 
 /// `pthread_create(thread, attr, start, arg)` with `start` a guest function.
 ///
-/// The new host thread gets its own guest stack, TLS block and Jit the first
-/// time it enters the guest, which is immediately. A non-null `attr` is
-/// refused with EINVAL: bionic's `pthread_attr_t` is not glibc's, and a
-/// requested stack size or detach state that was silently dropped would be
-/// a success that was not one. Reading bionic's layout is M4's work.
+/// The new thread gets its guest stack, TLS block and Jit when it enters the
+/// guest. A non-null `attr` is refused with EINVAL: bionic's `pthread_attr_t` is
+/// not glibc's, and silently dropping a stack size or detach state would be a
+/// false success.
 pub fn pthread_create_thunk() -> Handler {
     struct Start {
         rt: Arc<Runtime>,
