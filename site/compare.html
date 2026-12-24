@@ -20,7 +20,7 @@
     {
       "@type": "Question",
       "name": "What is the best way to run Roblox on Linux?",
-      "acceptedAnswer": { "@type": "Answer", "text": "For most people today, Sober or mocktail: both install in one command and need no manual setup. Cordial is worth choosing if you want a GPL-3.0 client you can read and extend, plugins, or two accounts side by side. Waydroid runs Roblox inside a full Android container and is the heaviest option." }
+      "acceptedAnswer": { "@type": "Answer", "text": "Cordial, Sober and mocktail all install from a Flatpak and download Roblox for you. Sober is the most widely used and a safe first choice. Cordial is worth choosing if you want a GPL-3.0 client you can read and extend, plugins, or two accounts side by side. Waydroid runs Roblox inside a full Android container and is the heaviest option." }
     },
     {
       "@type": "Question",
@@ -101,7 +101,7 @@
 
 <h1>Roblox on Linux, compared</h1>
 
-<p class="under">Written by Cordial's maintainers, in August 2026. It says where
+<p class="under">Written by Cordial's maintainers, last checked in December 2026. It says where
 the alternatives are better than Cordial, because a comparison that does not is
 worth nothing to the person reading it and everybody can tell.</p>
 
@@ -109,14 +109,16 @@ worth nothing to the person reading it and everybody can tell.</p>
 
 <div class="card">
 <p><strong>If you just want to play today:</strong> <a href="https://sober.vinegarhq.org/">Sober</a>
-or <a href="https://github.com/komaruworld/mocktail">mocktail</a>. Both install in one
-command and neither asks you to supply anything.</p>
+is the most widely used and installs with one command. Cordial and
+<a href="https://github.com/komaruworld/mocktail">mocktail</a> are about as quick to
+set up, and all three download Roblox for you.</p>
 <p><strong>If you want a client you can read, audit and extend:</strong> Cordial or
 mocktail. Sober is not source-available.</p>
 <p><strong>If you want plugins, or two accounts open at once:</strong> Cordial. Nothing
-else has either.</p>
-<p><strong>If you need voice chat or a controller:</strong> mocktail. Cordial has
-neither yet.</p>
+else here has either.</p>
+<p><strong>If you need voice chat or a controller:</strong> any of the three.</p>
+<p><strong>If your computer has an ARM processor:</strong> Cordial or mocktail. Neither
+is well tested there, and Sober does not support it.</p>
 </div>
 
 <h2>What each one actually is</h2>
@@ -128,8 +130,8 @@ cannot read it, audit it, or fix it yourself.</p>
 
 <p><strong>mocktail</strong> is Apache-2.0 and open source, and does the same
 trick in C++. It is on Flathub, in the AUR, and in DNF and APT repositories. It
-has shipped voice chat, controller input, audio device selection, and an update
-system that launches a new Roblox build twice in isolation before trusting it.</p>
+has voice chat, controller input, audio device selection, Discord presence, and an
+update system that launches a new Roblox build twice in isolation before trusting it.</p>
 
 <p><strong>Cordial</strong> is GPL-3.0, Rust over a C++ runtime, and the same
 native approach. It is the only one with a plugin system, and the only one that
@@ -142,17 +144,16 @@ parts, and the general-purpose answer rather than the specific one.</p>
 <h2>Where Cordial is behind, specifically</h2>
 
 <div class="card">
-<p><strong>Installing it is harder.</strong> Sober and mocktail are one command
-from Flathub. Cordial needs a Flatpak remote that is <em>not signed</em>, and you
-have to supply Roblox's Android build yourself — usually by installing Sober and
-letting Cordial read the APK Sober downloaded.</p>
-<p><strong>No voice chat, and no controller support.</strong> mocktail has both.</p>
-<p><strong>A startup freeze on roughly a third of launches</strong>, measured
-over eighty runs rather than estimated. The client reaches the home page,
-presents a frame or two and stops; relaunching is the only remedy today. It is
-the top open bug and it is written up in full.</p>
-<p><strong>Fewer people.</strong> mocktail has had nine contributors this month
-and a public issue tracker with real users in it. Cordial is mostly one person.</p>
+<p><strong>It is not on Flathub.</strong> Sober and mocktail are. Cordial has its
+own signed Flatpak repository, so installing it takes two commands instead of
+one.</p>
+<p><strong>It is younger and rougher than Sober.</strong> Roblox can still crash
+while starting, and the "press and hold" check at sign-in may not respond,
+mostly on NVIDIA. The
+<a href="https://github.com/luohoa97/cordial/blob/main/docs/status.md">status page</a>
+lists what is broken.</p>
+<p><strong>It is less tested on NVIDIA.</strong> The maintainers do not test on
+NVIDIA cards themselves, so fixes there depend on users' reports.</p>
 </div>
 
 <h2>Where Cordial is ahead, specifically</h2>
@@ -161,14 +162,20 @@ and a public issue tracker with real users in it. Cordial is mostly one person.<
 <p><strong>Typing in Roblox text boxes works.</strong> The engine deliberately
 stops drawing a focused text box's contents and expects the platform to draw
 them — that is what Android's own <code>EditText</code> does. Cordial places a
-real GTK text field on the box, and covers it with a thirty-six assertion
-end-to-end test that drives real keystrokes. mocktail's equivalent is open as
-issue #68, and Sober's has been open since 2025.</p>
+real GTK text field on the box, and covers it with an end-to-end
+test that drives real keystrokes. mocktail draws the text too. On Sober it can
+stay invisible on some compositors, such as Niri
+(<a href="https://github.com/vinegarhq/sober/issues/1026">issue #1026</a>, open
+since June 2025).</p>
 <p><strong>Plugins, with capability grants per profile.</strong> A plugin is
 given effects rather than channels — it can ask Cordial to set your Discord
 presence; it never gets the socket.</p>
 <p><strong>Two accounts at once</strong>, in separate profiles with separate
-storage, settings and plugin permissions.</p>
+storage, settings and plugin permissions.
+<a href="https://vinegarhq.org/Sober/FAQ/index.html">Sober</a> and
+<a href="https://github.com/komaruworld/mocktail/blob/main/FAQ.md">mocktail</a>
+leave this out on purpose, because Roblox objects to running several clients at
+once. Weigh that before you use it.</p>
 <p><strong>It does not lie to the engine.</strong> When Cordial cannot answer
 something Roblox asks for, it reports failure rather than a plausible-looking
 success, and prints a per-run list of everything that went unanswered. A stub
@@ -181,16 +188,14 @@ looked conclusive and did not replicate.</p>
 <h2>Honest summary</h2>
 
 <p>These projects are ahead of each other on different axes.
-<strong>mocktail is ahead on everything a user touches</strong> — installing it,
-feature breadth, the number of people working on it.
-<strong>Cordial is ahead on everything a maintainer touches</strong> — the
-fidelity of the platform layer, the refusal to fake an answer, the
-instrumentation, and the written record of what was believed and then
-disproved.</p>
+<strong>Sober</strong> has the most users and the longest record, and you cannot
+read its code. <strong>mocktail</strong> is open source and on Flathub.
+<strong>Cordial</strong> has the plugins and the profiles, and a written record
+of what was believed and then disproved.</p>
 
-<p>If you are choosing what to run this evening, that probably favours mocktail
-or Sober. If you are choosing something to build on, read both and pick the one
-whose code you would rather be inside.</p>
+<p>If you are choosing what to run this evening, any of the three will
+do, and Sober is the safest bet. If you are choosing something to build on, read Cordial and mocktail
+and pick the one whose code you would rather be inside.</p>
 
 <p class="under">Corrections welcome — if something here is out of date or
 unfair to another project, <a href="https://github.com/luohoa97/cordial/issues">open an
