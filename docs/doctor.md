@@ -28,6 +28,17 @@ same screen before you start Roblox, make it happen, then press **Save logs…**
 The switch only affects games started after you turn it on, and it turns off when
 Cordial closes.
 
+## Logs from earlier sessions
+
+Cordial keeps a log of each session, with your account details removed, so you
+can still report a problem after a restart. At least the last ten are kept. Older
+ones are deleted once they are over a week old or the logs pass 200 MB.
+
+| Install | Folder |
+|---|---|
+| Flatpak | `~/.var/app/io.github.luohoa97.Cordial/.local/state/cordial/logs/` |
+| Everything else | `~/.local/state/cordial/logs/` |
+
 ## What is checked
 
 | Check | What it reports |

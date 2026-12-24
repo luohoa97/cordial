@@ -11,8 +11,9 @@ order a newcomer would want it.
 |---|---|
 | [`NEXT.md`](NEXT.md) | What is open, and links to the record of what has been ruled out |
 | [`agents/`](agents/) | The long form of [`AGENTS.md`](../AGENTS.md): driving, debugging, testing, writing |
-| [`status.md`](status.md) | The current feature table, what changed recently, and three of the harder bugs it took to get here |
+| [`status.md`](status.md) | What works, what is broken and what to do about it, and what is not tested |
 | [`install.md`](install.md) | Full install detail: every package format, signing and repository trust, building from source |
+| [`settings.md`](settings.md) | Mouse acceleration, games in the background, and profiles |
 | [`fastflags.md`](fastflags.md) | Overriding Roblox's FastFlags, and how layering between user/plugin/base works |
 | [`controllers.md`](controllers.md) | Why controller button glyphs may show the wrong brand |
 | [`rich-presence.md`](rich-presence.md) | The bundled Discord Rich Presence plugin: what it does, and what is not wired up yet |
@@ -32,7 +33,7 @@ order a newcomer would want it.
 
 ## ADRs
 
-All 53. Status is marked where it is not plain "accepted"; [`analysis/handover.md`](analysis/handover.md#the-adr-index) lists their status lines as of 2026-09-30.
+This table covers ADR-001 to ADR-055; later ones are in [`adr/`](adr/). Status is marked where it is not plain "accepted"; [`analysis/handover.md`](analysis/handover.md#the-adr-index) lists their status lines as of 2026-09-30.
 
 | | |
 |---|---|

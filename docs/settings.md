@@ -1,0 +1,49 @@
+# Settings and profiles
+
+<!-- description: Mouse acceleration, what happens to a game in the background, and one profile per Roblox account. -->
+<!-- icon: sliders -->
+
+The two settings below are in **Settings → General → Performance**. All profiles
+and both runtimes share them, and they are kept in
+`$XDG_CONFIG_HOME/cordial/shell.json` (normally `~/.config/cordial/shell.json`). A
+change reaches a running Cordial (android) game at once; Cordial (rosemary) is
+given them when it starts.
+
+## Mouse acceleration
+
+**Use system mouse acceleration settings** decides whether your desktop's mouse
+acceleration also turns the camera. It does not add acceleration of its own.
+
+| Choice | What it does |
+|---|---|
+| Cursor and camera (default) | Your desktop's setting applies to both |
+| Only the cursor | The camera gets raw mouse movement, so its speed does not depend on your desktop's setting |
+
+## Games in the background
+
+**Slow the game down in the background** saves power while you do something else.
+
+| Choice | When the game slows down |
+|---|---|
+| When the window is not visible (default) | Minimised, on another workspace, or fully covered |
+| When the window is not focused | Whenever you work in another window. Saves the most |
+| Never | It keeps its full speed |
+
+On Cordial (android) a slowed game draws about one frame a second. Roblox is told
+that the window lost focus with every choice, so a game can still react to that.
+
+## Profiles
+
+A profile is one Roblox account: its sign-in, FastFlags, plugin permissions and
+Roblox's own data. Pick the one to play from the button at the left of the
+launcher's header bar. Two profiles can play at the same time, each in its own
+window; one profile cannot be open twice.
+
+- **New Profile…** in that menu makes one. It starts signed out.
+- **Delete Profile…** deletes the profile you have selected, after asking: its
+  saved sign-in, including the copy in your desktop keyring, its settings,
+  FastFlags, plugin permissions, play history and Roblox's data. It cannot be
+  undone. A profile that is running is not deleted. If the keyring cannot be
+  reached, Cordial tells you to remove that entry yourself.
+
+Why: [ADR-012](adr/ADR-012-profiles-and-instances.md).
