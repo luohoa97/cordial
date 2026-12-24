@@ -93,9 +93,6 @@ fn lifecycle_subscribe_acknowledges_the_capability() {
 
 #[test]
 fn an_unimplemented_method_still_says_so_rather_than_pretending() {
-    // The catch-all this change carves presence and lifecycle.subscribe
-    // out of must still hold for everything else `Session` answers that
-    // this host does not yet wire up.
     let store = scratch_store("unimplemented");
     let mut presence = DiscordPresence::new();
     let shared = Shared::new();
@@ -557,10 +554,8 @@ fn a_core_event_missing_from_the_capability_table_reaches_nobody() {
     assert_eq!(publish_core("network.connected", serde_json::json!({"host": "example"})), Delivered::default());
 }
 
-/// Publishing stays bounded on the path the client calls, against a wedged plugin. The
-/// `cordial-plugins` test of the same shape drives `Session`, so a regression here (the
-/// direct `Writer` in place of the `Pump`, or waiting on the listeners lock) would leave it
-/// green.
+/// Publishing stays bounded on the path the client calls, against a wedged plugin: it goes
+/// through the `Pump` rather than the direct `Writer`, and never waits on the listeners lock.
 ///
 /// `deaf_plugin.ts` holds the pipe open and never reads, so the pipe fills and the pump
 /// blocks. A reading fixture would drain the queue and prove nothing.
