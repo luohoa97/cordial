@@ -319,7 +319,7 @@ pub fn build(
     // the action without a target at all logs "can't be activated due to
     // parameter type mismatch" and does nothing, which is what the header-bar
     // button this replaced had to be wired around.
-    primary_menu.append(Some("_Preferences"), Some("win.settings::"));
+    primary_menu.append(Some("_Settings"), Some("win.settings::"));
     // The one report screen. The About dialog and the launcher's X11 notice
     // open the same thing; see `report.rs`.
     primary_menu.append(Some("_Report a Problem"), Some(crate::x11_notice::REPORT_ACTION));
@@ -1170,6 +1170,17 @@ enum Mode {
     /// The Quest build, under the translator, in an OpenXR session: "Play in
     /// VR" (ADR-053).
     Vr,
+}
+
+/// Escape closes `window` as its close button does, close handlers included. A
+/// dialog has this from libadwaita; a window of its own does not.
+pub(crate) fn close_on_escape(window: &impl IsA<gtk::Window>) {
+    let keys = gtk::ShortcutController::new();
+    keys.add_shortcut(gtk::Shortcut::new(
+        gtk::ShortcutTrigger::parse_string("Escape"),
+        Some(gtk::NamedAction::new("window.close")),
+    ));
+    window.as_ref().add_controller(keys);
 }
 
 enum Outcome {

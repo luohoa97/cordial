@@ -284,11 +284,18 @@ fn populate(view: &Rc<View>) {
     let pinned_anywhere = profile::all_pinned_versions();
     let this_cordial = env!("CARGO_PKG_VERSION");
 
-    view.android.set_subtitle(&format!("Roblox for {profile_name}"));
+    // Nothing to choose between, so only the ways to get a build are listed. A
+    // pin keeps the list: Latest is then the way back from it.
+    let nothing_kept = entries.is_empty() && pinned.is_none();
+    view.android.set_subtitle(&if nothing_kept {
+        "Roblox is not downloaded yet".to_string()
+    } else {
+        format!("Build used by the {profile_name} profile")
+    });
     let list = Rows(view);
-    let minimum = adw::ActionRow::builder().title("Server minimum").subtitle(SERVER_MINIMUM).build();
-    minimum.set_subtitle_lines(4);
-    list.add(&minimum);
+    if !nothing_kept {
+        list.add(&adw::ActionRow::builder().title("Server minimum").subtitle(SERVER_MINIMUM).build());
+    }
 
     let profile_dir = match profile_dir {
         Ok(dir) => dir,
@@ -303,7 +310,6 @@ fn populate(view: &Rc<View>) {
     // pin that cannot be honoured stops this profile launching at all.
     let status = adw::ActionRow::builder().title("").build();
     status.set_visible(false);
-    status.set_subtitle_lines(4);
     // Derived from the state rather than raised by the click, because every
     // choice repopulates this page and an event-driven message would vanish
     // with the rows. It stands for as long as the profile would run a build
@@ -327,11 +333,12 @@ fn populate(view: &Rc<View>) {
         ))
         .activatable(true)
         .build();
-    follow.set_subtitle_lines(2);
     follow.add_prefix(&tick(pinned.is_none()));
     let play = icon_button("media-playback-start-symbolic", "Use Latest and launch");
     follow.add_suffix(&play);
-    list.add(&follow);
+    if !nothing_kept {
+        list.add(&follow);
+    }
     connect_use(&follow, &play, &profile_dir, None, &status, &weak);
 
     if let Some(pin) = pinned.as_deref().filter(|p| !entries.iter().any(|e| e.version == *p)) {
@@ -341,7 +348,6 @@ fn populate(view: &Rc<View>) {
                 "Pinned, but Cordial no longer has this build. This profile will not launch until you choose another.",
             )
             .build();
-        row.set_subtitle_lines(3);
         row.add_prefix(&tick(true));
         list.add(&row);
     }
@@ -355,7 +361,6 @@ fn populate(view: &Rc<View>) {
             // its own APK would run against another version's assets.
             .activatable(entry.complete)
             .build();
-        row.set_subtitle_lines(2);
         row.add_prefix(&tick(active));
 
         let play = icon_button("media-playback-start-symbolic", "Use this build and launch");
@@ -383,15 +388,6 @@ fn populate(view: &Rc<View>) {
     }
     list.add(&status);
 
-    if entries.is_empty() {
-        let row = adw::ActionRow::builder()
-            .title("No builds kept yet")
-            .subtitle("Cordial keeps a build here once it knows which version it is, which happens the next time Roblox launches or updates.")
-            .build();
-        row.set_subtitle_lines(3);
-        list.add(&row);
-    }
-
     if !entries.is_empty() {
         let note = adw::PreferencesGroup::builder()
             .description(
@@ -409,7 +405,6 @@ fn populate(view: &Rc<View>) {
         .subtitle("Signature-checked before Cordial keeps it; it becomes this profile's build.")
         .activatable(true)
         .build();
-    more.set_subtitle_lines(2);
     more.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
     let weak_more = weak.clone();
     more.connect_activated(move |row| {
@@ -500,7 +495,6 @@ fn fill_downloads(view: &Rc<View>, entries: &[Entry], profile_dir: &Path) {
         }
         Offer::Failed(why) => {
             let row = adw::ActionRow::builder().title("Could not list versions to download").subtitle(why).build();
-            row.set_subtitle_lines(4);
             let retry = icon_button("view-refresh-symbolic", "Ask again");
             retry.connect_clicked(move |_| {
                 if let Some(view) = weak.upgrade() {

@@ -152,7 +152,6 @@ fn section(runtime: Rc<dyn Runtime>) -> adw::ExpanderRow {
     let MeterRow { meter, row: meter_row } = MeterRow::new();
     let status = adw::ActionRow::builder().title("").build();
     status.set_visible(false);
-    status.set_subtitle_lines(4);
     let state = Rc::new(Section {
         runtime,
         row: row.clone(),
@@ -213,7 +212,6 @@ fn fill(state: &Rc<Section>) {
 
     if let Some(latest) = state.runtime.latest() {
         let follow = adw::ActionRow::builder().title("Latest").subtitle(latest).activatable(!builds.is_empty()).build();
-        follow.set_subtitle_lines(2);
         follow.add_prefix(&tick(builds.iter().any(|b| b.active)));
         let play = icon_button("media-playback-start-symbolic", "Use Latest and launch");
         play.set_sensitive(!builds.is_empty());
@@ -228,13 +226,11 @@ fn fill(state: &Rc<Section>) {
 
     if builds.is_empty() {
         let row = adw::ActionRow::builder().title("No builds kept yet").subtitle(state.runtime.empty_hint()).build();
-        row.set_subtitle_lines(3);
         add(state, &row);
     }
 
     for build in &builds {
         let row = adw::ActionRow::builder().title(build.title.as_str()).subtitle(build.subtitle.as_str()).build();
-        row.set_subtitle_lines(2);
         row.add_prefix(&tick(build.active));
         let play = icon_button("media-playback-start-symbolic", "Use this build and launch");
         play.set_sensitive(build.playable);
@@ -320,7 +316,6 @@ fn runtime_row(state: &Rc<Section>, weak: &std::rc::Weak<Section>, line: &str) -
     let title = state.runtime.title();
     let pending = crate::runtime_update::pending(&title);
     let row = adw::ActionRow::builder().title("Runtime").build();
-    row.set_subtitle_lines(3);
     row.set_subtitle(&match &pending {
         Some(v) => format!("{line}\nUpdate available: {v}"),
         None => line.to_string(),

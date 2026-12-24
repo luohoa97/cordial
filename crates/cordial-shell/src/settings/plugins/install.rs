@@ -44,7 +44,6 @@ fn build_install_group(
         .build();
 
     let row = adw::ActionRow::builder().title("Plugin archive (.tar.zst)").build();
-    row.set_subtitle_lines(3);
     let button = gtk::Button::with_label("Choose file…");
     button.set_valign(gtk::Align::Center);
     row.add_suffix(&button);
@@ -261,7 +260,6 @@ fn build_marketplace_entry_row(
         .title(format!("{title} {}", entry.version))
         .subtitle(format!("{requests}{deps}"))
         .build();
-    row.set_subtitle_lines(4);
 
     let install = gtk::Button::with_label("Install");
     install.set_valign(gtk::Align::Center);
@@ -471,7 +469,6 @@ fn build_marketplace_groups(
         .title("Nothing checked yet")
         .subtitle("Press \"Check for plugins\" to fetch the index.")
         .build();
-    status_row.set_subtitle_lines(3);
     let check = gtk::Button::with_label("Check for plugins");
     check.set_valign(gtk::Align::Center);
     status_row.add_suffix(&check);
