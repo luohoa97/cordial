@@ -619,6 +619,7 @@ mod tests {
     /// a moment, and exec then fails with ETXTBSY ("Text file busy"); that
     /// failed CI once on a correct probe. Retry that one error only.
     fn probe_fresh_script(script: &std::path::Path, deadline: Duration) -> Result<Vec<Device>, Failure> {
+        let _spawning = crate::spawning();
         for _ in 0..50 {
             match probe_with(script, deadline) {
                 Err(Failure::Crashed(why)) if why.contains("Text file busy") => {

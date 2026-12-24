@@ -45,15 +45,29 @@ pub const TEARDOWN_TIMEOUT_MARKER: &str = "shutdown sequence has not returned";
 /// Whether this build was made with `cordial-runtime/vr`.
 pub const VR_COMPILED_IN: bool = cfg!(feature = "vr");
 
-/// An empty directory under the temp dir for one test. New on every call, so
-/// that two tests with one tag, or two checkouts running their tests at once,
-/// cannot empty each other's.
+/// An empty directory under the temp dir for one test. The same test gets the
+/// same one on every run, so that nothing piles up in a `/tmp` that is RAM, and
+/// another checkout gets its own, so that two testing at once cannot empty each
+/// other's.
 #[cfg(test)]
 pub(crate) fn scratch(tag: &str) -> std::path::PathBuf {
-    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("cordial-host-core-{tag}-{}-{n}", std::process::id()));
+    use std::hash::{Hash, Hasher};
+    let mut checkout = std::collections::hash_map::DefaultHasher::new();
+    env!("CARGO_MANIFEST_DIR").hash(&mut checkout);
+    let test = std::thread::current().name().unwrap_or("main").replace("::", ".");
+    let dir =
+        std::env::temp_dir().join(format!("cordial-host-core-tests-{:x}", checkout.finish())).join(test).join(tag);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
+}
+
+/// Held by a test while it starts a process, and by the profile tests for their
+/// whole run. A process being started holds a copy of every descriptor until it
+/// execs, so a claim one thread has just dropped can still be held by another
+/// thread's child, and the profile reads as busy.
+#[cfg(test)]
+pub(crate) fn spawning() -> std::sync::MutexGuard<'static, ()> {
+    static SPAWNING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    SPAWNING.lock().unwrap_or_else(|e| e.into_inner())
 }
