@@ -21,6 +21,7 @@ use cordial_shell::settings_table::{setting, Applies};
 mod fastflags;
 mod frame_rate;
 mod general;
+mod page_names;
 mod plugins;
 mod roblox;
 
@@ -244,6 +245,7 @@ pub fn build_preferences_window(
     // shown, so a walk now found none and greyed nothing.
     window.connect_map(move |dialog| {
         show_whole_values(dialog.upcast_ref());
+        page_names::keep_whole(dialog.upcast_ref());
         let config = config_for_map.borrow();
         apply_runtime_support(dialog.upcast_ref(), crate::launch::effective_runtime(config.game_runtime.as_deref()));
     });
@@ -339,6 +341,43 @@ mod tests {
             let editor = all_of::<gtk::TextView>(page.upcast_ref()).remove(0);
             editor.buffer().insert_at_cursor(r#"{"FFlagA": "True"}"#);
             assert!(all_of::<gtk::Label>(page.upcast_ref()).iter().any(|l| l.label() == "1 override."));
+            dialog.force_close();
+            parent.destroy();
+        }
+    }
+
+    /// The page names at the bottom stay whole at large text and in a narrow
+    /// window, and keep to one equal-width row wherever that row holds them.
+    #[test]
+    #[ignore = "requires a GTK display; run alone"]
+    fn page_names_are_whole_at_every_text_size() {
+        adw::init().unwrap();
+        for (text, width) in [(96, 1024), (96, 360), (144, 1024), (144, 360), (192, 1024), (192, 360)] {
+            gtk::Settings::default().unwrap().set_gtk_xft_dpi(text * 1024);
+            let parent = adw::Window::builder().default_width(width).default_height(800).build();
+            let config = Rc::new(RefCell::new(ShellConfig::default()));
+            let dialog = build_preferences_window(&parent, config, Rc::new("/nonexistent/shell.json".into()));
+            parent.present();
+            dialog.present(Some(&parent));
+            pump(600);
+            let bar = all_of::<adw::ViewSwitcherBar>(dialog.upcast_ref()).remove(0);
+            let switcher = all_of::<adw::ViewSwitcher>(bar.upcast_ref()).remove(0);
+            let names: Vec<gtk::Label> =
+                all_of::<gtk::Label>(switcher.upcast_ref()).into_iter().filter(|l| l.is_mapped()).collect();
+            assert!(names.len() >= 6, "{} page names at {text}", names.len());
+            let mut rows: Vec<i32> = Vec::new();
+            for name in &names {
+                assert!(!name.layout().is_ellipsized(), "{} is cut at {text} in {width}", name.label());
+                let at = name.compute_bounds(&switcher).unwrap();
+                assert!(at.x() >= 0.0 && at.x() + at.width() <= switcher.width() as f32, "{} {at:?}", name.label());
+                assert!(at.y() + at.height() <= switcher.height() as f32, "{} is below the bar", name.label());
+                if !rows.iter().any(|y| (y - at.y() as i32).abs() < 8) {
+                    rows.push(at.y() as i32);
+                }
+            }
+            if text == 96 && width == 1024 {
+                assert_eq!(rows.len(), 1, "a second row where one does");
+            }
             dialog.force_close();
             parent.destroy();
         }
