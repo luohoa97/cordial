@@ -132,12 +132,18 @@ button.landing-go.idle { opacity: .5; }
 ";
 
 /// The class for each of the other layouts, on the page while it has that one.
-fn class_of(layout: LauncherLayout) -> Option<&'static str> {
-    match layout {
-        LauncherLayout::Shelf => None,
-        LauncherLayout::Sidebar => Some("as-sidebar"),
-        LauncherLayout::Backdrop => Some("as-backdrop"),
-        LauncherLayout::PlayerCard => Some("as-player-card"),
+const CLASSES: [(LauncherLayout, &str); 3] = [
+    (LauncherLayout::Sidebar, "as-sidebar"),
+    (LauncherLayout::Backdrop, "as-backdrop"),
+    (LauncherLayout::PlayerCard, "as-player-card"),
+];
+
+/// Put `class` on `widget`, or take it off.
+pub fn set_class(widget: &impl IsA<gtk::Widget>, class: &str, on: bool) {
+    if on {
+        widget.add_css_class(class);
+    } else {
+        widget.remove_css_class(class);
     }
 }
 
@@ -1047,24 +1053,13 @@ impl Page {
     /// The colours for one of the other layouts. No sizes, which choose the layout.
     fn wear(&self, other: Option<LauncherLayout>) {
         let p = self.parts();
-        let now = other.and_then(class_of);
-        for class in [LauncherLayout::Sidebar, LauncherLayout::Backdrop, LauncherLayout::PlayerCard] {
-            let Some(class) = class_of(class) else { continue };
-            for widget in [self.upcast_ref::<gtk::Widget>(), p.panel.upcast_ref()] {
-                if now == Some(class) {
-                    widget.add_css_class(class);
-                } else {
-                    widget.remove_css_class(class);
-                }
-            }
+        for (layout, class) in CLASSES {
+            set_class(self, class, other == Some(layout));
+            set_class(&p.panel, class, other == Some(layout));
         }
         // The header bar is over the picture as well.
         if let Some(root) = self.root() {
-            if other == Some(LauncherLayout::Backdrop) {
-                root.add_css_class("over-picture");
-            } else {
-                root.remove_css_class("over-picture");
-            }
+            set_class(&root, "over-picture", other == Some(LauncherLayout::Backdrop));
         }
         let on_card = other == Some(LauncherLayout::PlayerCard);
         p.scene.set_visible(on_card);

@@ -9,6 +9,7 @@ use libadwaita::gtk::{self, gdk, pango};
 use libadwaita::prelude::*;
 
 use super::frame;
+use crate::landing::set_class;
 use crate::shell_config::LauncherLayout;
 
 pub const CSS: &str = "
@@ -181,23 +182,14 @@ impl Others {
         self.over.set_visible(layout == LauncherLayout::Backdrop);
         self.note.set_visible(layout == LauncherLayout::Backdrop);
         self.creator.set_visible(layout == LauncherLayout::Sidebar);
-        if layout == LauncherLayout::Backdrop {
-            self.about.add_css_class("large");
-            self.lines.remove_css_class("dim-label");
-        } else {
-            self.about.remove_css_class("large");
-            self.lines.add_css_class("dim-label");
-        }
+        set_class(&self.about, "large", layout == LauncherLayout::Backdrop);
+        set_class(&self.lines, "dim-label", layout != LauncherLayout::Backdrop);
         let across = layout == LauncherLayout::Backdrop;
         let (never, automatic) = (gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         // A bar under the tiles would be over them.
         let policy = if across { (gtk::PolicyType::External, never) } else { (never, automatic) };
         self.scroller.set_policy(policy.0, policy.1);
-        if layout == LauncherLayout::PlayerCard {
-            self.scroller.add_css_class("as-card");
-        } else {
-            self.scroller.remove_css_class("as-card");
-        }
+        set_class(&self.scroller, "as-card", layout == LauncherLayout::PlayerCard);
 
         let mut items = Vec::new();
         let child: Option<gtk::Widget> = match layout {
