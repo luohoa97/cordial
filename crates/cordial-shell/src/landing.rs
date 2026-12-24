@@ -1078,7 +1078,8 @@ impl Page {
     /// Which game Play is for is only written beside it.
     fn describe_play(&self) {
         let p = self.parts();
-        if self.plays_a_game() {
+        // Not while the bar is open, where it says Join for what was found.
+        if self.plays_a_game() && !self.imp().open.get() {
             let name = p.played.others().name.upcast_ref::<gtk::Accessible>();
             p.go.update_relation(&[gtk::accessible::Relation::DescribedBy(&[name])]);
         } else {
@@ -1393,6 +1394,7 @@ impl Page {
         p.home.set_can_target(!open);
         p.home.set_can_focus(!open);
         p.home.update_state(&[gtk::accessible::State::Hidden(open)]);
+        self.describe_play();
         if open {
             self.add_css_class("open");
         } else {
@@ -2131,6 +2133,34 @@ mod tests {
         assert!(window.has_css_class("over-picture"));
         page.set_top(0);
         assert!(!window.has_css_class("over-picture"));
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run alone"]
+    fn the_open_bar_does_not_leave_the_chosen_game_to_be_read() {
+        // To read back what a screen reader is told.
+        use libadwaita::glib::translate::ToGlibPtr;
+        std::env::set_var("GTK_A11Y", "test");
+        adw::init().unwrap();
+        let (page, _, _window, _dir) = shown(LauncherLayout::Sidebar);
+        let about = &page.parts().played.others().about;
+        let told = || {
+            (
+                gtk::test_accessible_has_relation(&page.parts().go, gtk::AccessibleRelation::DescribedBy),
+                // Whether it is true: GTK sets the state itself as well, to false.
+                // SAFETY: a boolean state takes one gboolean, and the answer is null
+                // where the value is that one.
+                unsafe {
+                    let about: *mut gtk::ffi::GtkAccessible = about.upcast_ref::<gtk::Accessible>().to_glib_none().0;
+                    gtk::ffi::gtk_test_accessible_check_state(about, gtk::ffi::GTK_ACCESSIBLE_STATE_HIDDEN, 1).is_null()
+                },
+            )
+        };
+        assert_eq!(told(), (true, false));
+        page.expand("");
+        assert_eq!(told(), (false, true));
+        page.collapse();
+        assert_eq!(told(), (true, false));
     }
 
     #[test]

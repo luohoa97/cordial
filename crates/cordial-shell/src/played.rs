@@ -607,6 +607,8 @@ impl Shelf {
             widget.set_can_focus(!away);
             widget.update_state(&[gtk::accessible::State::Hidden(away)]);
         }
+        // Its words fade out in every layout. It never takes a click or the focus.
+        self.others().about.update_state(&[gtk::accessible::State::Hidden(away)]);
     }
 }
 
