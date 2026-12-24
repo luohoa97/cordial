@@ -65,7 +65,7 @@ pub fn present_rosemary(parent: &impl IsA<gtk::Window>, retry: impl Fn() -> bool
 /// The mirror, newest first. A build already on this disk (Sober's) is no
 /// longer taken silently: it is the second control on the screen, and a press
 /// of Download always downloads (ADR-054).
-fn download_job() -> DownloadJob {
+pub(crate) fn download_job() -> DownloadJob {
     Box::new(|report, cancel| {
         cordial_update::provider::update_store(
             &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions),

@@ -1129,6 +1129,44 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// Cancel pressed part way through a fetch: nothing that counts as a build,
+    /// and no staging directory with half of one.
+    #[test]
+    fn a_cancel_during_a_fetch_leaves_the_store_empty() {
+        struct Halfway;
+        impl Provider for Halfway {
+            fn name(&self) -> &'static str {
+                "halfway"
+            }
+            fn needs_network(&self) -> bool {
+                false
+            }
+            fn newest(&self, _: &mut dyn FnMut(Progress)) -> Result<Available, Unreachable> {
+                Ok(Available { name: "9999.9.9".into(), code: 1 })
+            }
+            fn fetch(
+                &self,
+                _: &Available,
+                cancel: &Cancel,
+                into: &Path,
+                _: &mut dyn FnMut(Progress),
+            ) -> Result<Archives, Unreachable> {
+                std::fs::write(into.join("base.apk"), b"half").unwrap();
+                cancel.stop();
+                cancel.check()?;
+                unreachable!("the cancel was not seen")
+            }
+        }
+        let root = std::env::temp_dir().join(format!("cordial-cancelled-store-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let version = Available { name: "9999.9.9".into(), code: 1 };
+        let e = obtain_into_store_from(&Halfway, &version, &root, &[], &Cancel::new(), &mut |_| {}).unwrap_err();
+        assert_eq!(e, Unreachable::Cancelled);
+        assert!(crate::store::list_in(&root).is_empty());
+        assert!(!root.join(".fetching").exists(), "half a build is left behind");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// The control for the test above. **Without it, that test would pass even
     /// if `obtain_from` refused everything for an unrelated reason** -- a wrong
     /// path, a broken zip reader, a typo in the trusted list -- and would go on
