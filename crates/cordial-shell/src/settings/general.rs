@@ -74,7 +74,6 @@ pub(super) fn add_appearance_groups(
         .model(&gtk::StringList::new(&names))
         .selected(LauncherLayout::ALL.iter().position(|(which, _)| *which == chosen).unwrap_or(0) as u32)
         .build();
-    layout.set_subtitle_lines(2);
     layout.add_suffix(&detail(
         "Shelf: the logo, with the games you played along the bottom.\n\n\
          Sidebar: your games in a list, and the one you choose large. Play joins that game.\n\n\

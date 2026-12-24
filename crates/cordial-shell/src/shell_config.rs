@@ -218,14 +218,6 @@ impl LauncherLayout {
     ];
 }
 
-/// A layout this Cordial does not know, as a newer one may write, is the shelf. As an
-/// error it cost the whole file: every setting read as its default, and the next save
-/// wrote that over them.
-fn known_layout<'de, D: serde::Deserializer<'de>>(from: D) -> Result<LauncherLayout, D::Error> {
-    let written = serde_json::Value::deserialize(from)?;
-    Ok(LauncherLayout::deserialize(written).unwrap_or_default())
-}
-
 /// Whether games are told that this machine has a touchscreen.
 ///
 /// Three choices because no fixed answer suits everybody, measured in ADR-079:
@@ -637,7 +629,6 @@ pub struct ShellConfig {
     /// Whether the launcher's logo is a solid one with the player's character on
     /// it (ADR-084). No `#[serde(default)]` here, for the reason at `gamepad`.
     pub logo_3d: bool,
-    #[serde(deserialize_with = "known_layout")]
     pub launcher_layout: LauncherLayout,
     /// Whether `multi_instance_warning` has already been shown and accepted.
     ///
