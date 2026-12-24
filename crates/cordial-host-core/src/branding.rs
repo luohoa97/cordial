@@ -1,19 +1,13 @@
-//! Frostbite: from the first day of northern winter to Christmas Day, and on
-//! April Fools' Day, the window calls itself **Frostbite** and shows Cordial's icon with its gradient
-//! inverted per channel:
-//!
-//! ```text
-//! #FF1B6B -> #00E494      #FF7A18 -> #0085E7      #B4E600 -> #4B19FF
-//! ```
+//! Frostbite: from December 21st to Christmas Day, and on April Fools' Day, the
+//! window calls itself **Frostbite** and shows Cordial's icon with its gradient
+//! inverted per channel.
 //!
 //! **It is a joke and it stays inside the application.** The repository never
 //! rebrands: no README, metainfo, desktop file, release artefact or remote
 //! asset.
 //!
-//! **Nothing polls.** The date is read once and cached for the life of the
-//! process, so a session running across midnight keeps its old name.
-//!
-//! `CORDIAL_BRAND=frostbite` forces it on at any time, from the environment or
+//! The date is read once per process, so a session running across midnight keeps
+//! its old name. `CORDIAL_BRAND=frostbite` forces it on, from the environment or
 //! from Settings' environment variables, which the launcher reads for itself.
 
 use std::sync::OnceLock;
@@ -36,11 +30,9 @@ impl Brand {
 
     /// The icon name, in the freedesktop sense.
     ///
-    /// **Frostbite's icon is a suffix of Cordial's id**, because Flatpak exports
-    /// only files whose names begin with the application id. The application id
-    /// itself never changes: the Flatpak ref, updates and deep links key off it.
-    ///
-    /// Both icons ship, and a test asserts both files are present.
+    /// Frostbite's is a suffix of Cordial's id because Flatpak only exports files
+    /// whose names begin with the application id. The id itself never changes:
+    /// the ref, updates and deep links key off it.
     pub fn icon(self) -> &'static str {
         match self {
             Brand::Cordial => "io.github.luohoa97.Cordial",
@@ -51,35 +43,20 @@ impl Brand {
 
 /// Whether a given month and day wears the other face.
 ///
-/// Pure, so the days can be tested without waiting for them. December 21st
-/// is the northern hemisphere's winter solstice in most years -- it moves
-/// between the 20th and the 22nd, and pinning it to the 21st is deliberate:
-/// computing the true solstice needs an ephemeris, and being a day out on a
-/// joke costs nothing while a dependency for it would cost a build.
+/// The solstice is pinned to the 21st though it falls on the 20th to the 22nd:
+/// the true date needs an ephemeris, not worth a dependency for a joke.
 pub fn frostbite_on(month: u32, day: u32) -> bool {
     matches!((month, day), (12, 21..=25) | (4, 1))
 }
 
-/// The environment variable that forces a brand, for looking at it.
-///
-/// Without this, previewing a twice-a-year joke means changing the system
-/// clock, which is a genuinely bad thing to ask anyone to do to their machine
-/// -- it perturbs TLS validation, cron, file timestamps and the profile lock's
-/// own age reporting, and one of those will be blamed on Cordial later.
-///
-/// `CORDIAL_BRAND=frostbite` forces it on, `=cordial` forces it off, and
-/// anything else -- including the variable being absent -- lets the calendar
-/// decide. Unset-means-normal is what keeps this out of the way of everybody
-/// who is not looking at it.
+/// Forces a brand, so that previewing it never means changing the system clock:
+/// `frostbite` on, `cordial` off, anything else or unset leaves the calendar to
+/// decide.
 pub const BRAND_ENV: &str = "CORDIAL_BRAND";
 
-/// Which brand, given the override and the date. Pure, so both the override
-/// and the calendar can be tested without touching either.
-///
-/// Separate from [`current`] because `std::env::set_var` is process-global and
-/// this workspace already runs its tests in parallel threads of one process;
-/// `flags.rs` keeps a mutex for exactly that hazard, and not needing one here
-/// is better than sharing it.
+/// Which brand, given the override and the date. Separate from [`current`] so
+/// tests need no `std::env::set_var`, which is process-global while they run in
+/// parallel threads.
 pub fn resolve(override_value: Option<&str>, month: u32, day: u32) -> Brand {
     match override_value.map(str::trim) {
         Some(v) if v.eq_ignore_ascii_case("frostbite") => Brand::Frostbite,
@@ -107,15 +84,8 @@ pub fn current() -> Brand {
     })
 }
 
-/// Today's month and day in local time.
-///
-/// Done by hand rather than with a date crate because the workspace has no
-/// calendar dependency and this is the only thing that would want one. The
-/// civil-from-days algorithm below is Howard Hinnant's, which is exact for the
-/// proleptic Gregorian calendar and needs no table.
-///
-/// Local rather than UTC on purpose: the joke should land when the user's own
-/// calendar says the first of April, not when Greenwich does.
+/// Today's month and day in local time, so the joke lands when the user's own
+/// calendar says so. By hand because the workspace has no calendar dependency.
 fn local_month_day() -> (u32, u32) {
     let secs =
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
@@ -182,18 +152,8 @@ mod tests {
         }
     }
 
-    /// **Both icons must be square, or the Flatpak will not export.**
-    ///
-    /// `flatpak build-export` refuses a non-square icon outright -- "Expected a
-    /// square icon but got: 680x480" -- and it does so at the very last step,
-    /// after the whole Rust build has succeeded. That is an eight-minute CI
-    /// run to discover a wrong attribute in an SVG, which is exactly the kind
-    /// of thing a test costing microseconds should catch instead.
-    ///
-    /// It happened: the Frostbite icon was cut from the wide 680x480 artboard
-    /// while Cordial's uses a square 420x420 crop of the same drawing, and
-    /// nothing noticed until the export. The existing test above asserts both
-    /// files are *present*, which was true and insufficient.
+    /// `flatpak build-export` refuses a non-square icon, and only after the whole
+    /// build has run, so catch it here.
     #[test]
     fn both_icons_are_square_or_the_flatpak_export_refuses_them() {
         for brand in [Brand::Cordial, Brand::Frostbite] {
