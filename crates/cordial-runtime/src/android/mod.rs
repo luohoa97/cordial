@@ -256,12 +256,10 @@ pub fn backend_instr_geometry() -> String {
     }
 }
 
-/// TEMPORARY INSTRUMENTATION -- not for commit.
+/// Fullscreen on demand, for the development control socket and script actions.
 pub fn backend_set_fullscreen(on: bool) {
     match backend() {
         Backend::Wayland => wayland::instr_set_fullscreen(on),
-        // X11 too, because a Wayland surface cannot be photographed on this
-        // desktop, so only X11 lets the transition be seen.
         Backend::X11 => {
             if let Some(w) = window::current() {
                 w.set_fullscreen(on);
