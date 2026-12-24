@@ -352,8 +352,7 @@ impl Plugin {
         self.child.id()
     }
 
-    /// Signals both the pid and its process group (see [`kill_process_group`]): which of the
-    /// two reaps the tree depends on the bwrap build.
+    /// Takes the whole sandbox with it: see [`kill_process_group`].
     pub fn kill(&mut self) {
         kill_process_group(self.child.id());
         let _ = self.child.kill();
@@ -361,21 +360,32 @@ impl Plugin {
     }
 }
 
-/// Send `SIGKILL` to `pid` and to the process group it may lead, ignoring both results.
+/// Send `SIGKILL` to `pid`, its children and the process group it may lead, ignoring the results.
 ///
-/// **The group signal alone is not enough.** The pid `Command::spawn` returns is the outer
-/// bwrap, which on some builds keeps its parent's process group while the inner fork leads the
-/// new one. `killpg(pid)` then succeeds and changes nothing. Killing the pid itself works
-/// because `--die-with-parent` takes the rest of the tree with it. The group signal is kept for
-/// a bwrap that does make the outer process leader. See
+/// **The pid alone is not enough.** The pid `Command::spawn` returns is the outer bwrap, and
+/// `--die-with-parent` only takes the rest of the tree with it once the inner fork has armed it,
+/// some milliseconds after the start. Killed before that, the inner bwrap and Deno ran on,
+/// holding the plugin's pipes. So the outer is stopped first, which keeps it from forking between
+/// the listing and the kill, and its children are killed by pid: the group signal cannot reach
+/// them on a bwrap that leaves the outer in Cordial's group. See
 /// [ADR-038](../../../docs/adr/ADR-038-plugin-hot-swap.md).
 ///
-/// The only failures are ESRCH and EPERM, both ignored. If `pid` will not fit a `Pid` both are
+/// The only failures are ESRCH and EPERM, both ignored. If `pid` will not fit a `Pid` all are
 /// skipped; `plugin_host::reconcile_tick` retries through `Shared::stopping`.
 pub fn kill_process_group(pid: u32) {
-    let Some(pid) = rustix::process::Pid::from_raw(pid as i32) else { return };
-    let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
-    let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+    use rustix::process::{kill_process, waitid, Pid, Signal, WaitId, WaitIdOptions};
+    let Some(outer) = Pid::from_raw(pid as i32) else { return };
+    let _ = kill_process(outer, Signal::STOP);
+    // The stop is not instant, so wait for it. `NOWAIT` leaves the exit status to whoever
+    // holds the `Child`, and for a process that is not ours this returns at once.
+    let _ = waitid(WaitId::Pid(outer), WaitIdOptions::STOPPED | WaitIdOptions::EXITED | WaitIdOptions::NOWAIT);
+    // bwrap has one thread, so the main thread's list is all of its children.
+    let children = std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children")).unwrap_or_default();
+    for child in children.split_whitespace().filter_map(|c| c.parse().ok().and_then(Pid::from_raw)) {
+        let _ = kill_process(child, Signal::KILL);
+    }
+    let _ = kill_process(outer, Signal::KILL);
+    let _ = rustix::process::kill_process_group(outer, Signal::KILL);
 }
 
 /// `std::process::Child` is not killed on drop. A plugin that reads its stdin exits on EOF
@@ -784,6 +794,35 @@ mod tests {
         let joined = logs.join("\n");
         assert!(joined.contains("push: cross-thread/proof"), "got:\n{joined}");
         assert!(joined.contains(r#""from":"another thread""#), "got:\n{joined}");
+    }
+
+    /// bwrap arms `--die-with-parent` in its inner process some milliseconds
+    /// after it starts, so a kill inside that window used to leave the whole
+    /// sandbox running. End of stream is the check: whatever survives holds the
+    /// write end of the plugin's stdout.
+    #[test]
+    fn a_plugin_killed_while_its_sandbox_is_starting_leaves_nothing_running() {
+        if std::process::Command::new("deno").arg("--version").output().is_err() {
+            eprintln!("skipping: deno is not installed");
+            return;
+        }
+        let entry = std::env::temp_dir().join(format!("cordial-early-kill-{}.ts", std::process::id()));
+        // Outlives the wait below, and ends by itself so a failure here does not
+        // leave the test run's output held open.
+        std::fs::write(&entry, "setTimeout(() => {}, 20_000);\n").unwrap();
+        for i in 0..40u64 {
+            let mut plugin = Plugin::spawn("early-kill", &entry).expect("deno should start");
+            std::thread::sleep(std::time::Duration::from_micros(i * 250));
+            plugin.kill();
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || tx.send(plugin.next_request().is_none()));
+            assert_eq!(
+                rx.recv_timeout(std::time::Duration::from_secs(5)),
+                Ok(true),
+                "kill {i}: something in the sandbox was still running 5s later"
+            );
+        }
+        let _ = std::fs::remove_file(&entry);
     }
 
     /// A plugin is a process the user installed, not one they audited, and the
