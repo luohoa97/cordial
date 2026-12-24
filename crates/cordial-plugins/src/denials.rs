@@ -1,17 +1,13 @@
-//! Capabilities a plugin tried to use and was refused, kept where another process can read
-//! them.
-//!
-//! [`crate::broker::Broker`] tracks this but lives in the runtime and dies with it, while
-//! Settings runs in `cordial-shell`. The runtime records a denial here and Settings reads the
-//! file.
+//! Capabilities a plugin tried to use and was refused, kept where another process can read them:
+//! the broker tracks this in the runtime and dies with it, and Settings runs in `cordial-shell`.
 //!
 //! ```json
 //! { "discord-presence": ["presence.set"] }
 //! ```
 //!
-//! **Cleared by granting, not by time**: `grants::set` clears the matching entry when it turns
-//! a capability on, and nothing else does. A denial that is still accurate should keep being
-//! shown. Entries are not timestamped, so repeated launches do not grow the file.
+//! **Cleared by granting, not by time:** `grants::set` clears the entry when it turns the
+//! capability on, and nothing else does. Entries are not timestamped, so repeated launches do not
+//! grow the file.
 
 use crate::capability::Capability;
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,10 +18,8 @@ pub fn path_in(profile_dir: &Path) -> PathBuf {
     profile_dir.join("plugin-denials.json")
 }
 
-/// Parse a denial document. An unknown capability name is dropped rather than
-/// refused outright — unlike `grants::parse`, a stale name here cannot widen
-/// what a plugin may do, so the safer failure is to lose one historical entry
-/// rather than the whole file's worth of otherwise-legible ones.
+/// Parse a denial document. Unlike `grants::parse`, an unknown capability name is dropped: a stale
+/// one cannot widen anything, and the rest of the file stays readable.
 fn parse(text: &str) -> Result<BTreeMap<String, BTreeSet<Capability>>, String> {
     let raw: BTreeMap<String, Vec<String>> = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let mut out = BTreeMap::new();
@@ -38,10 +32,8 @@ fn parse(text: &str) -> Result<BTreeMap<String, BTreeSet<Capability>>, String> {
     Ok(out)
 }
 
-/// Load the record, or nothing at all. A missing or malformed file reads as
-/// "nothing recorded yet" — the same posture `grants::load` takes, and for the
-/// same reason: this file exists purely to be informative, and a read failure
-/// must never look like a plugin misbehaving.
+/// Load the record. A missing or malformed file reads as nothing recorded: the file is only
+/// informative, and a read failure must not look like a plugin misbehaving.
 pub fn load(path: &Path) -> BTreeMap<String, BTreeSet<Capability>> {
     let Ok(text) = std::fs::read_to_string(path) else {
         return BTreeMap::new();
@@ -64,23 +56,15 @@ fn save(path: &Path, record: &BTreeMap<String, BTreeSet<Capability>>) -> std::io
     std::fs::rename(&tmp, path)
 }
 
-/// Record that `plugin` was refused `cap`. Idempotent — recording the same
-/// denial twice leaves the file exactly as it was after the first time, so a
-/// plugin retrying a call it does not have does not turn into repeated disk
-/// writes for no new information; callers still ought to call this only once
-/// per newly-observed denial rather than on every refusal, which is why
-/// `cordial-runtime`'s serving loop tracks what it has already recorded for
-/// its own plugin before calling this at all.
+/// Record that `plugin` was refused `cap`. Idempotent; the serving loop also remembers what it has
+/// recorded, so a retrying plugin does not cause repeated disk writes.
 pub fn record(path: &Path, plugin: &str, cap: Capability) -> std::io::Result<()> {
     let mut rec = load(path);
     rec.entry(plugin.to_string()).or_default().insert(cap);
     save(path, &rec)
 }
 
-/// Clear one recorded denial, because `cap` has just been granted to `plugin`
-/// and the record would otherwise keep claiming a refusal that is no longer
-/// true. A no-op if nothing was recorded, so `grants::set` can call this
-/// unconditionally on every grant rather than checking first.
+/// Clear one recorded denial because `cap` has just been granted. A no-op if nothing was recorded.
 pub fn clear(path: &Path, plugin: &str, cap: Capability) -> std::io::Result<()> {
     let mut rec = load(path);
     if let Some(caps) = rec.get_mut(plugin) {
