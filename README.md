@@ -26,10 +26,9 @@ Pick what Play starts in **Settings → General → Game runtime**:
   [our Rosemary fork](https://github.com/luohoa97/rosemary). Experimental and
   x86-64 only.
 
-> [!WARNING]
-> **Your account could be banned.** Cordial is not affiliated with or approved by
-> Roblox, which does not support third-party clients and has banned people for
-> using them, sometimes by mistake. Don't use an account you care about.
+> [!NOTE]
+> Cordial is unofficial and not supported by Roblox. As with any third-party
+> client, there is some risk of a ban.
 
 <p align="center">
   <img src="docs/media/doors.avif" width="400" alt="Playing DOORS in Cordial">
