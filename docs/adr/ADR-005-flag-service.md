@@ -105,8 +105,10 @@ an interface that has no such control. Measurements behind the caps (nothing abo
 [ADR-051](ADR-051-overrides-are-reapplied-after-the-engines-refresh.md).
 
 **Roblox's graphics-quality FastFlags** (`DebugFRMQualityLevelOverride` and the MSAA
-overrides) were tested and change nothing here, because they govern 3D scene
-rendering and the signed-out landing page is a 2D interface. Render resolution and
+overrides) change nothing on the signed-out landing page, which is a 2D interface.
+That was the only place they had been tried when this was written, and it is not
+true of a game: see the 2026-12-24 note in
+[log-platform.md](../analysis/log-platform.md). Render resolution and
 density (`CORDIAL_RESOLUTION`, `CORDIAL_DPI_SCALE`) are the levers that apply to it.
 
 **`CordialDeviceProfile` in `flags.json` reaches the engine through the

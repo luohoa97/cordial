@@ -1283,6 +1283,11 @@ Each was tested and each cost time. The evidence is the point.
   rate identical. They govern 3D scene rendering and the landing page is a 2D
   interface. The hardware reports MSAA 16 support, so this is not a capability
   limit.
+  **Corrected 2026-12-24: true of the landing page only.** In The Mystery of Duvall
+  Drive, 2.749.0.1427 on RADV, one run each, the engine's log says `msaa=4` at
+  graphics quality 10 (its level 21) and `msaa=1` at 8 (level 16).
+  `FIntDebugForceMSAASamples=4` at 8 gives `msaa=4`, and Mesa then shows 1920x1080
+  colour and depth images with 4 samples.
 
 **The crash that used to kill a third of launches**
 - Not a `pthread_create` override skipping per-thread setup — there is no such
@@ -1403,6 +1408,30 @@ through a hidden KWin, matching pictures one full turn apart, four sweeps a laun
 
 Every sweep was within 0.4 of these. `INFERRED`: up and down, third person and an
 unlocked pointer, which end in the same call.
+
+`CORDIAL_RENDER_SCALE=75%`, which Settings' Render scale row sends, is a share of
+the output's scale where a bare number replaces it. Canvas and density still move
+together, so the interface keeps its size, and the caveat below about moving to
+another output applies to it unchanged.
+
+**From density 2 the engine draws 3D at 80% of the canvas.** It logs this itself with
+`FLogGraphics` on `Verbose`: `DRS framebuffer clamp: active=true areaPercent=80`. It
+goes by the density Cordial reports and not by the pixel count. Signed out, one
+launch each on 2.749.0.1427:
+
+| Canvas | Density | 3D target |
+|---|---|---|
+| 1184x624 | 1, 1.6, 1.75, 1.9 | 1184x624 |
+| 1184x624 | 2, 2.25, 2.5, 3, 4 | 1059x558 |
+| 3552x1872 | 1 | 3552x1872 |
+| 3552x1872 | 3 | 3177x1674 |
+
+The same in The Mystery of Duvall Drive at graphics quality 10 and 8: 1440x810 at 75%,
+1920x1080 at 100%, 3434x1931 of 3840x2160 at 200%. `FFlagDebugDisableDRS` does not
+lift it. It does stop the further, temporary shrinking: by default the engine starts
+at 62.5% of the target at density 2 and up, and dips to 95% for a few seconds.
+Not known: what an overloaded graphics card does to it, and whether reporting a lower
+density with the interface scaled back up would be sharper.
 
 **The engine reads its density exactly once, and a resize does not make it read
 again.** Measured, not inferred: with a counter on every `DisplayMetrics`
