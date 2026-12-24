@@ -131,7 +131,7 @@ fn a_shipped_plugin_sets_flags_with_a_values_object() {
             assert!(
                 tail.contains("values"),
                 "plugins/{id}/main.ts calls flags.set without a values object. \
-                 The handler in cordial-runtime/src/plugin_host.rs refuses \
+                 The handler in cordial-plugin-host/src/dispatch.rs refuses \
                  anything else with \"flags.set needs a values object\". \
                  The call reads: {}",
                 tail.lines().take(4).collect::<Vec<_>>().join(" ")
