@@ -79,7 +79,6 @@ pub(in crate::settings) fn add_developer_group(
                         "{} has no plugin.json in it. Choose the plugin's own folder.",
                         path.display()
                     ));
-                    add_row.set_subtitle_lines(3);
                     return;
                 }
                 let text = path.display().to_string();
@@ -87,7 +86,6 @@ pub(in crate::settings) fn add_developer_group(
                     let mut cfg = config.borrow_mut();
                     if cfg.unpacked_plugins.contains(&text) {
                         add_row.set_subtitle(&format!("{text} is already in the list."));
-                        add_row.set_subtitle_lines(3);
                         return;
                     }
                     cfg.unpacked_plugins.push(text.clone());
@@ -116,7 +114,6 @@ pub(in crate::settings) fn add_developer_group(
                 add_row.set_subtitle(&format!(
                     "Added {text}. It is under Installed now and loads the next time you press Play."
                 ));
-                add_row.set_subtitle_lines(3);
             });
         });
     }
@@ -176,7 +173,6 @@ pub(super) fn build_development_row(
                 .title(&name)
                 .subtitle(cordial_shell::plugin_listing::dev_subtitle(&entry.dir, &reason))
                 .build();
-            action.set_subtitle_lines(4);
             let tag = gtk::Label::new(Some("Development"));
             tag.add_css_class("accent");
             tag.add_css_class("caption");

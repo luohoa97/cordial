@@ -71,7 +71,6 @@ pub(super) fn add_appearance_groups(
         .subtitle("The launcher's logo is solid, and your Roblox character sits on it.")
         .active(config_for_bar.borrow().logo_3d)
         .build();
-    logo.set_subtitle_lines(2);
     logo.add_suffix(&detail(
         "Needs a signed-in profile. The launcher asks Roblox for your character with your saved login and keeps a copy.\n\n\
          The logo stays flat on a slow graphics card, in power saver mode, and when your desktop's animations are \
@@ -129,7 +128,6 @@ pub(super) fn add_appearance_groups(
             .model(&runtime_model)
             .selected(selected)
             .build();
-        runtime_row.set_subtitle_lines(6);
         {
             let config = config_for_bar.clone();
             let config_path = config_path_for_bar.clone();
@@ -212,7 +210,6 @@ fn build_session_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf
         .subtitle("Leaving a server or being disconnected mid-game does not count.")
         .active(config.borrow().close_on_leave)
         .build();
-    close_on_leave.set_subtitle_lines(2);
     {
         let config = config.clone();
         let config_path = config_path.clone();
@@ -237,7 +234,6 @@ fn build_session_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf
         .subtitle("For manual browser launches; engine support is unverified.")
         .active(config.borrow().carry_launch_ticket)
         .build();
-    ticket.set_subtitle_lines(2);
     ticket.add_suffix(&detail(
         "Roblox puts a one-time sign-in ticket in a play link, and this passes it \
          through to the engine.\n\nOff by default for two separate reasons: it moves a \
@@ -362,7 +358,6 @@ fn build_performance_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<Pat
         .subtitle("Performance governor and no screensaver while you play. Needs gamemoded installed.")
         .active(config.borrow().gamemode)
         .build();
-    gamemode.set_subtitle_lines(2);
     {
         let config = config.clone();
         let config_path = config_path.clone();
@@ -391,7 +386,6 @@ fn build_performance_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<Pat
         .model(&throttle_model)
         .selected(config.borrow().throttle.index())
         .build();
-    throttle.set_subtitle_lines(3);
     {
         let config = config.clone();
         let config_path = config_path.clone();
@@ -426,7 +420,6 @@ fn build_performance_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<Pat
         .model(&accel_model)
         .selected(config.borrow().pointer_acceleration.index())
         .build();
-    accel.set_subtitle_lines(2);
     accel.add_suffix(&detail(
         "This is not an \"add acceleration\" switch. It decides whether your desktop's \
          own pointer profile reaches the camera as well as the cursor.\n\nSo if you have \
@@ -469,7 +462,6 @@ fn build_performance_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<Pat
         .active(config.borrow().mangohud && layer.is_some())
         .sensitive(layer.is_some())
         .build();
-    mangohud.set_subtitle_lines(3);
     // Only when the row is offering the switch; the other subtitle is an
     // explanation of why it is dead, and "applies at next launch" to a switch
     // that cannot be pressed is noise.
@@ -518,7 +510,6 @@ fn build_performance_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<Pat
         .active(config.borrow().vkbasalt && vkbasalt_layer.is_some())
         .sensitive(vkbasalt_layer.is_some())
         .build();
-    vkbasalt.set_subtitle_lines(3);
     if vkbasalt_layer.is_some() {
         next_launch(&vkbasalt);
     }
@@ -636,7 +627,6 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
         .model(&model)
         .selected(selected)
         .build();
-    row.set_subtitle_lines(2);
 
     {
         let config = config.clone();
@@ -676,7 +666,6 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
         .model(&optimisation_model)
         .selected(config.borrow().graphics_optimization_mode.index())
         .build();
-    optimisation.set_subtitle_lines(2);
     optimisation.add_suffix(&detail(
         "Android tablet claims a mobile screen, and has been reported to break some \
          features.\n\nNone of these has been measured to change the frame rate. What is \
@@ -718,7 +707,6 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
         .model(&present_model)
         .selected(config.borrow().present_mode.index())
         .build();
-    present.set_subtitle_lines(2);
     {
         let config = config.clone();
         let config_path = config_path.clone();
@@ -748,7 +736,6 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
         .subtitle("Roblox may draw the wrong brand of button glyphs; the buttons work.")
         .active(config.borrow().gamepad)
         .build();
-    gamepad.set_subtitle_lines(2);
     gamepad.add_suffix(&detail(
         "Which integer selects which brand of glyph is still unestablished, so a \
          controller can end up drawn as the wrong one. The buttons themselves are \
@@ -775,7 +762,6 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
         .title("Report touchscreen")
         .subtitle("Automatic: not beside a keyboard and mouse.")
         .build();
-    touchscreen.set_subtitle_lines(2);
     next_launch(&touchscreen);
     let positions = gtk::Box::builder().css_classes(["linked"]).valign(gtk::Align::Center).build();
     let mut first: Option<gtk::ToggleButton> = None;

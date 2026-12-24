@@ -42,20 +42,14 @@ fn next_launch(row: &impl IsA<adw::ActionRow>) {
     debug_assert_eq!(setting(&key).map(|s| s.applies), Some(Applies::NextLaunch), "{key} is not a next-launch setting");
     let base = row.subtitle().map(|s| s.to_string()).unwrap_or_default();
     row.set_subtitle(&if base.is_empty() { NEXT_LAUNCH.to_string() } else { format!("{base} {NEXT_LAUNCH}") });
-    // A row limited to N lines is limited to N+1 now; without this the note is
-    // the first thing ellipsised.
-    let lines = row.subtitle_lines();
-    if lines > 0 {
-        row.set_subtitle_lines(lines + 1);
-    }
 }
 
 const NEXT_LAUNCH: &str = "Applies at next launch.";
 
 /// The small `i` button for what a row cannot afford to say in its subtitle.
 ///
-/// A subtitle is a fixed number of lines: past it the text is cut off and the
-/// row's control squeezed. Keep the sentence that changes what you pick on the
+/// A subtitle is shown whole however long it is, so a long one makes a tall
+/// row, twice as tall at twice the text size. Keep the sentence that changes what you pick on the
 /// row and put the explanation here.
 ///
 /// **Only for a sensitive row.** GTK insensitivity propagates to children, so
@@ -163,7 +157,6 @@ fn apply_runtime_support(root: &gtk::Widget, runtime: Option<&str>) {
                 };
                 if rosemary {
                     row.set_sensitive(false);
-                    row.set_subtitle_lines(0);
                     row.set_subtitle(format!("{reason} {original}").trim());
                 } else {
                     row.set_sensitive(true);
@@ -175,7 +168,19 @@ fn apply_runtime_support(root: &gtk::Widget, runtime: Option<&str>) {
     }
 }
 
-/// Builds the settings dialog: Roblox, Updates, Version, General, Plugins, FastFlags, one
+/// Show the chosen value of every `AdwComboRow` under `root` whole.
+fn show_whole_values(root: &gtk::Widget) {
+    let mut next = root.first_child();
+    while let Some(widget) = next {
+        match widget.downcast_ref::<adw::ComboRow>() {
+            Some(row) => cordial_shell::plugin_preferences::show_whole_value(row),
+            None => show_whole_values(&widget),
+        }
+        next = widget.next_sibling();
+    }
+}
+
+/// Builds the settings dialog: General, Roblox, Updates, Version, Plugins, FastFlags, one
 /// `AdwPreferencesPage` each.
 ///
 /// **`AdwPreferencesDialog`, not `AdwPreferencesWindow`.** The window form has
@@ -200,11 +205,17 @@ pub fn build_preferences_window(
         .content_height(CONTENT_HEIGHT)
         .build();
 
-    // First, because it is the one that has to be right before anything else
-    // in this window matters: without a build there is nothing to launch, and
-    // a renderer preference for a client that cannot start is decoration.
+    // First, because it holds what people come here to change. The Roblox page
+    // was, while it held the build; that is on the Version page now.
+    //
+    // **Five pages where there were seven**, reported as "why are there so many
+    // tabs". Appearance held two groups and Get Plugins three; neither was a
+    // destination, and a tab per group makes somebody hunt through seven pages
+    // for the one row they came to change.
+    let general = build_general_page(config.clone(), config_path.clone());
+    add_appearance_groups(&general, config.clone(), config_path.clone());
+    window.add(&general);
     window.add(&build_roblox_page(parent, config.clone()));
-    // Second, next to the page about the build it is about.
     window.add(&crate::updater::build_update_page(config.clone(), config_path.clone()));
     // Beside Updates, because the question it answers -- which build, and can I
     // go back -- is the one somebody an update just broke arrives with.
@@ -219,13 +230,6 @@ pub fn build_preferences_window(
             config_path.clone(),
         ));
     }
-    // **Five pages where there were seven**, reported as "why are there so many
-    // tabs". Appearance held two groups and Get Plugins three; neither was a
-    // destination, and a tab per group makes somebody hunt through seven pages
-    // for the one row they came to change.
-    let general = build_general_page(config.clone(), config_path.clone());
-    add_appearance_groups(&general, config.clone(), config_path.clone());
-    window.add(&general);
     let config_for_flags = config.clone();
     let config_for_map = config.clone();
     let PluginsPage { page: plugins, installed, master } =
@@ -239,6 +243,7 @@ pub fn build_preferences_window(
     // here: an `AdwPreferencesDialog` has no children to walk until it is
     // shown, so a walk now found none and greyed nothing.
     window.connect_map(move |dialog| {
+        show_whole_values(dialog.upcast_ref());
         let config = config_for_map.borrow();
         apply_runtime_support(dialog.upcast_ref(), crate::launch::effective_runtime(config.game_runtime.as_deref()));
     });
@@ -257,6 +262,85 @@ mod tests {
             found.extend(widget.downcast_ref::<adw::PreferencesRow>().cloned());
             rows(&widget, found);
             next = widget.next_sibling();
+        }
+    }
+
+    fn all_of<T: IsA<gtk::Widget>>(under: &gtk::Widget) -> Vec<T> {
+        let mut found = Vec::new();
+        let mut next = under.first_child();
+        while let Some(widget) = next {
+            found.extend(widget.downcast_ref::<T>().cloned());
+            found.extend(all_of::<T>(&widget));
+            next = widget.next_sibling();
+        }
+        found
+    }
+
+    fn pump(ms: u64) {
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+        while std::time::Instant::now() < until {
+            glib::MainContext::default().iteration(false);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    /// At the usual text size and at twice it, on every page: the dialog fits
+    /// its window and every row says which value is chosen.
+    #[test]
+    #[ignore = "requires a GTK display; run alone"]
+    fn settings_open_on_general_fit_and_show_every_value_whole() {
+        adw::init().unwrap();
+        for text in [96, 192] {
+            gtk::Settings::default().unwrap().set_gtk_xft_dpi(text * 1024);
+            let parent = adw::Window::builder().default_width(1024).default_height(800).build();
+            let config = Rc::new(RefCell::new(ShellConfig::default()));
+            let dialog = build_preferences_window(&parent, config, Rc::new("/nonexistent/shell.json".into()));
+            parent.present();
+            dialog.present(Some(&parent));
+            pump(600);
+            assert_eq!(dialog.visible_page_name().as_deref(), Some("general"));
+            for page in ["general", "roblox", "updates", "version", "vr", "plugins", "fastflags"] {
+                dialog.set_visible_page_name(page);
+                if dialog.visible_page_name().as_deref() != Some(page) {
+                    assert_eq!(page, "vr", "every other page is always there");
+                    continue;
+                }
+                pump(400);
+                let shown = dialog.visible_page().unwrap();
+                for row in all_of::<adw::ComboRow>(shown.upcast_ref()) {
+                    let chosen = row.selected_item().and_downcast::<gtk::StringObject>().unwrap().string();
+                    let labels = all_of::<gtk::Label>(row.upcast_ref());
+                    let value = labels.iter().find(|l| l.is_mapped() && l.label() == chosen);
+                    let value = value.unwrap_or_else(|| panic!("{} does not show {chosen}", row.title()));
+                    assert!(!value.layout().is_ellipsized(), "{}: {chosen} is cut", row.title());
+                }
+                for row in all_of::<adw::ActionRow>(shown.upcast_ref()) {
+                    for label in all_of::<gtk::Label>(row.upcast_ref()) {
+                        let cut = label.is_mapped() && label.layout().is_ellipsized();
+                        assert!(!cut, "{page} at {text}: \"{}\" is cut", label.label());
+                    }
+                }
+                // Not what the dialog says it needs: it hides that it is too small.
+                let sheet = dialog.child().unwrap();
+                let mut content: Vec<gtk::Widget> =
+                    all_of::<gtk::Label>(sheet.upcast_ref()).into_iter().map(Cast::upcast).collect();
+                content.extend(all_of::<gtk::Button>(sheet.upcast_ref()).into_iter().map(Cast::upcast));
+                // An entry row also places the title it is not showing.
+                content.retain(|w| w.is_mapped() && w.ancestor(adw::EntryRow::static_type()).is_none());
+                for widget in &content {
+                    let at = widget.compute_bounds(&sheet).unwrap();
+                    let fits = at.x() + at.width() <= sheet.width() as f32 + 1.0;
+                    assert!(fits, "{page} at {text}: {widget:?} {:?} goes past the edge: {at:?}", widget.css_classes());
+                }
+            }
+
+            // A pasted list is the whole document: there is nothing before it.
+            let page = dialog.visible_page().unwrap();
+            let editor = all_of::<gtk::TextView>(page.upcast_ref()).remove(0);
+            editor.buffer().insert_at_cursor(r#"{"FFlagA": "True"}"#);
+            assert!(all_of::<gtk::Label>(page.upcast_ref()).iter().any(|l| l.label() == "1 override."));
+            dialog.force_close();
+            parent.destroy();
         }
     }
 

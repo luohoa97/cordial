@@ -100,7 +100,7 @@ pub(super) fn build_fastflags_page(
     let profile_dir = cordial_shell::profile::dir(&profile).ok();
     let path = profile_dir.as_ref().map(|d| cordial_plugins::flag_document::path_in(d));
 
-    // The path and the actions share one row under the editor. Do not move the
+    // The path and then the actions go under the editor. Do not move the
     // buttons into the group's header suffix: a suffix shares its row with the
     // title and description, which are squeezed while the buttons stretch to
     // their height. libadwaita means a suffix for one small control.
@@ -108,8 +108,8 @@ pub(super) fn build_fastflags_page(
         .title("Engine flag overrides")
         .description(
             "The same format Bloxstrap uses, so a list pastes straight in, and Import reads a \
-             Bloxstrap, Fishstrap or Sober list from a file. Applies the next time you press \
-             Roblox.",
+             Bloxstrap, Fishstrap or Sober list from a file. Flags that start with DF reach \
+             a running game, the others apply the next time you press Play.",
         )
         .build();
 
@@ -125,8 +125,8 @@ pub(super) fn build_fastflags_page(
         .left_margin(12)
         .right_margin(12)
         .build();
-    let existing = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_else(|| "{}\n".to_string());
-    view.buffer().set_text(&existing);
+    let existing = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+    view.buffer().set_text(shown(&existing));
     view.buffer().set_modified(false);
     // General's Frame rate row writes this file too, so Apply on a box filled
     // before it did would undo the choice. Unsaved typing is kept instead.
@@ -134,7 +134,7 @@ pub(super) fn build_fastflags_page(
         view.connect_map(move |view| {
             if !view.buffer().is_modified() {
                 if let Ok(text) = std::fs::read_to_string(&path) {
-                    view.buffer().set_text(&text);
+                    view.buffer().set_text(shown(&text));
                     view.buffer().set_modified(false);
                 }
             }
@@ -179,15 +179,15 @@ pub(super) fn build_fastflags_page(
     status_column.append(&status_label);
     status_column.append(&where_label);
 
-    // The one row. `valign: Center` on the buttons is what stops them growing
-    // to the height of a wrapped path, which is the same mistake the header
-    // suffix made one paragraph up.
-    let actions = gtk::Box::builder().spacing(6).valign(gtk::Align::Center).build();
+    // Under the path and not beside it: with large text the two together were
+    // wider than Settings, and every page of it then went off its right edge,
+    // close button included.
+    let actions = gtk::Box::builder().spacing(6).halign(gtk::Align::End).build();
     actions.append(&import);
     actions.append(&clear);
     actions.append(&apply);
 
-    let footer = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(12).margin_top(12).build();
+    let footer = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).margin_top(12).build();
     footer.append(&status_column);
     footer.append(&actions);
     group.add(&footer);
@@ -291,7 +291,7 @@ pub(super) fn build_fastflags_page(
         clear.connect_clicked(move |_| {
             // Only the box. Nothing is written until Apply, so a mis-click is
             // one undo away rather than a file that is already gone.
-            view.buffer().set_text("{}\n");
+            view.buffer().set_text("");
         });
     }
     {
@@ -324,11 +324,11 @@ pub(super) fn build_fastflags_page(
                             // formatter to configure, because the canonical
                             // form is whatever the loader will read back.
                             if let Ok(pretty) = serde_json::to_string_pretty(&values) {
-                                buffer.set_text(&format!("{pretty}\n"));
+                                buffer.set_text(shown(&format!("{pretty}\n")));
                             }
                             buffer.set_modified(false);
                             dialog.add_toast(adw::Toast::new(&format!(
-                                "Saved {} flag{}. Applies at the next launch.",
+                                "Saved {} flag{}. DF flags apply now, others at the next launch.",
                                 values.len(),
                                 if values.len() == 1 { "" } else { "s" }
                             )));
@@ -388,10 +388,10 @@ fn import_flags_file(
         return;
     }
     if let Ok(pretty) = serde_json::to_string_pretty(&flags) {
-        buffer.set_text(&format!("{pretty}\n"));
+        buffer.set_text(shown(&format!("{pretty}\n")));
     }
     buffer.set_modified(false);
-    let summary = format!("{} Applies at the next launch.", fd::summary(&imported, added, changed));
+    let summary = format!("{} DF flags apply now, others at the next launch.", fd::summary(&imported, added, changed));
     if imported.skipped.is_empty() && imported.unrecognised.is_empty() {
         dialog.add_toast(adw::Toast::new(&summary));
         return;
@@ -414,4 +414,15 @@ fn import_flags_file(
     let alert = adw::AlertDialog::new(Some(&summary), Some(&body));
     alert.add_response("ok", "OK");
     alert.present(Some(dialog));
+}
+
+/// `text` as the box shows it: nothing at all when there are no overrides. With
+/// `{}` in the box, a list pasted at the cursor landed after it, and two
+/// documents in a row do not parse.
+fn shown(text: &str) -> &str {
+    if text.trim() == "{}" {
+        ""
+    } else {
+        text
+    }
 }

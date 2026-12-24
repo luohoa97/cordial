@@ -200,7 +200,6 @@ fn build_plugin_row(
         .title(title.clone())
         .subtitle(plugin_row_subtitle(plugin, profile_dir, enabled, tier))
         .build();
-    expander.set_subtitle_lines(if tier == Tier::Development { 3 } else { 2 });
 
     // **A plugin that failed says so on its own row**, or it looks exactly like
     // one that works and has done nothing yet. As libadwaita documents it: a
@@ -402,7 +401,6 @@ fn build_plugin_row(
                 .subtitle(capability_row_subtitle(cap, refused_here.contains(&cap)))
                 .active(granted_here.contains(&cap))
                 .build();
-            cap_row.set_subtitle_lines(3);
             expander.add_row(&cap_row);
             cap_rows.push((cap, cap_row.clone()));
 

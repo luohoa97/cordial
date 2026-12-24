@@ -36,7 +36,7 @@ fn button(dialog: &adw::Dialog, label: &str) -> gtk::Button {
 }
 
 /// Runs what the dialog bound to Escape, since no key can be sent here.
-fn press_escape(dialog: &adw::Dialog) {
+fn press_escape(dialog: &impl IsA<gtk::Widget>) {
     for widget in widgets(dialog.upcast_ref()) {
         let controllers = widget.observe_controllers();
         for controller in (0..controllers.n_items()).filter_map(|i| controllers.item(i)) {
@@ -108,4 +108,29 @@ fn launch_warnings_close_once_however_they_are_answered() {
         });
     }
     std::env::remove_var("CORDIAL_SHELL_CONFIG");
+}
+
+/// They are windows and not dialogs, so nothing closes them on Escape for free.
+#[test]
+#[ignore = "requires a GTK display; run alone"]
+fn escape_closes_the_setup_crash_and_update_windows() {
+    // The update window asks for the release notes as it opens.
+    std::env::set_var("HTTPS_PROXY", "http://127.0.0.1:9");
+    adw::init().unwrap();
+    let parent = gtk::Window::new();
+    let config = || Rc::new(RefCell::new(crate::shell_config::ShellConfig::default()));
+    let status: std::process::ExitStatus = std::os::unix::process::ExitStatusExt::from_raw(11);
+    for title in ["Set up Roblox", "Roblox stopped", "Roblox Build"] {
+        match title {
+            "Set up Roblox" => crate::instructions::present(&parent, || false),
+            "Roblox stopped" => crate::crash::present(&parent, &status, "cordial-run", "", None),
+            _ => crate::updater::present(&parent, config(), Rc::default(), gtk::Button::new(), Rc::default()),
+        }
+        let open = || {
+            let mut all = gtk::Window::list_toplevels().into_iter().filter_map(|w| w.downcast::<gtk::Window>().ok());
+            all.find(|w| w.is_visible() && w.title().as_deref() == Some(title))
+        };
+        press_escape(&open().unwrap_or_else(|| panic!("{title:?} did not open")));
+        wait_until(title, || open().is_none());
+    }
 }
