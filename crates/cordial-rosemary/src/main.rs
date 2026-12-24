@@ -128,13 +128,9 @@ fn main() {
         pumps.push(tee(err, true, server.clone(), parser.clone(), history.clone()));
     }
 
-    // The development control socket (ADR-019), when asked for the way the
-    // Android runtime is asked: `CORDIAL_DEV_CONTROL=1`. It answers `info` so
-    // `tools/cordial-mcp.py` can find the process for `cordial_backtrace` and
-    // `cordial_debugger`; every other verb is refused by name, because there is
-    // no Cordial swapchain or input path in this runtime to read or drive. A
-    // refusal that says why is the point: an `ok` here would be a screenshot of
-    // nothing.
+    // The development control socket (ADR-019) under `CORDIAL_DEV_CONTROL=1`. It
+    // answers `info`, so the MCP can find the process to debug, and refuses every
+    // other verb, as there is no Cordial swapchain or input path here.
     let devctl_path = dev_control_enabled().then(|| dir.join("devctl.sock"));
     if let Some(path) = &devctl_path {
         serve_devctl(path, child.id());
@@ -168,10 +164,9 @@ fn main() {
         cordial_rosemary::gamemode::unregister(route, child.id());
     }
     sweep(&prefix);
-    // Swept first: the server holds the same pipes open, and the pumps would
-    // wait for it. The pipes close with the child, so these end; waiting for them is what
-    // keeps the client's last lines (the crash page's evidence) from being lost. Not
-    // without limit: a program the game opened may hold them, and is not swept.
+    // Swept first, since the server holds the same pipes and the pumps would wait
+    // on it. Waiting keeps the client's last lines, the crash page's evidence, but
+    // only briefly: a program the game opened may hold the pipes too.
     let deadline = std::time::Instant::now() + Duration::from_secs(1);
     while pumps.iter().any(|pump| !pump.is_finished()) && std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
@@ -246,10 +241,8 @@ fn tee(
     })
 }
 
-/// Rosemary's output goes through `tee`, which both copies it on and reads the
-/// join, leave and login item lines out of it. Left to inherit, the pipes were
-/// never made, `child.stdout.take()` found nothing, and none of those lines
-/// were ever seen.
+/// Pipe Rosemary's output, so that `tee` can copy it on and read the join, leave
+/// and login item lines. Inherited, those lines are never seen.
 fn pipe_output(command: &mut Command) {
     command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
 }
