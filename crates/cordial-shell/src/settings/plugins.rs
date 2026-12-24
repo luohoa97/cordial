@@ -247,9 +247,7 @@ fn add_capability_rows(
         expander.add_row(&adw::ActionRow::builder().title("Requests no capabilities").build());
     } else if let Some(dir) = profile_dir {
         let granted_here = grants::load(&grants::path_in(dir)).get(id).cloned().unwrap_or_default();
-        // Read once per row build, the same moment grants and enablement
-        // already are — see the Plugins page's own doc comment for why "as of
-        // when the window opened" is the posture every control here takes.
+        // Read once per row build, when grants and enablement are.
         let refused_here = denials::load(&denials::path_in(dir)).get(id).cloned().unwrap_or_default();
         for &cap in &plugin.requested {
             let cap_row = adw::SwitchRow::builder()
