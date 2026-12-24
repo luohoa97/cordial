@@ -213,6 +213,28 @@ pub fn density_scale() -> f32 {
     *DENSITY.get_or_init(|| scale_override("CORDIAL_DPI_SCALE").unwrap_or_else(display_scale))
 }
 
+/// A length in canvas pixels as `NativeInputInterface` wants it.
+///
+/// Its mouse and touch natives multiply positions by the density they were given at
+/// launch, so pixels put the cursor of a 200% screen twice as far out as the hand,
+/// and clicks missed. Mouse deltas they take as they are, and pixels turned the
+/// camera twice as fast. By that density and not the window's scale, which can move on
+/// (docs/analysis/log-platform.md). AGDK's `MotionEvent`s are pixels, as on Android.
+pub fn px_to_dp(px: f32) -> f32 {
+    px / density_scale()
+}
+
+/// The rectangle and font size the engine gives a text box, in canvas pixels. It
+/// answers in the same units [`px_to_dp`] sends it.
+pub fn textbox_in_px(
+    mut info: cordial_linker_sys::game_activity::RawTextBoxInfo,
+) -> cordial_linker_sys::game_activity::RawTextBoxInfo {
+    for v in [&mut info.x, &mut info.y, &mut info.width, &mut info.height, &mut info.font_size] {
+        *v *= density_scale();
+    }
+    info
+}
+
 /// Give `AConfiguration` a screen size in dp from one in pixels.
 pub fn set_screen_px(width: i32, height: i32) {
     let dp = |px: i32| (px as f32 / density_scale()).round() as i32;
