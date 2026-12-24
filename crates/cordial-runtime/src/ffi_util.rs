@@ -1,12 +1,7 @@
-//! Shared marshalling for the message-bus request/response shape, and the other
-//! places the crate touches a raw pointer.
-//!
-//! Under ADR-036 this crate is the ABI edge: the operations that touch a raw
-//! pointer live here once each, so that what is downstream of them is safe Rust
-//! and there is not a fresh length check to get wrong at every call site. It
-//! covers the message-bus callers, `android/asset.rs`, and the pthread and native
-//! symbol tables in `bionic/`; not every `extern "C"` function in the crate (the
-//! tracking issue linked from ADR-036 says which remain).
+//! Shared marshalling for the message-bus request/response shape and the other
+//! raw-pointer touches. Under ADR-036 this crate is the ABI edge, and each such
+//! operation lives here once; the tracking issue linked from ADR-036 says which
+//! `extern "C"` functions remain.
 
 use std::ffi::{c_char, c_int, c_void, CStr};
 
@@ -17,19 +12,12 @@ unsafe extern "C" {
     pub(crate) safe fn gettid() -> c_int;
 }
 
-/// Borrow a request string handed in across the ABI edge.
-///
-/// Returns `None` for a null pointer. Every caller here already treats a null
-/// request as "answer nothing" rather than a reason to panic — the message
-/// bus is not expected to send one, but a defensive caller costs nothing to
-/// plan for and turns a hypothetical null deref into an ordinary `None` match.
+/// Borrow a request string from across the ABI edge, or `None` for null, which
+/// callers treat as "answer nothing".
 ///
 /// # Safety
 /// `ptr`, if not null, must point to a NUL-terminated byte sequence valid for
-/// reads for the duration of this call. Centralising the call does not remove
-/// that contract — it means there is one place in the crate that states it,
-/// checked once per call site, instead of one copy of the same comment at
-/// every `extern "C" fn` that takes a request pointer.
+/// reads for the duration of this call.
 pub(crate) unsafe fn borrow_request<'a>(ptr: *const c_char) -> Option<&'a CStr> {
     if ptr.is_null() {
         return None;
@@ -39,13 +27,8 @@ pub(crate) unsafe fn borrow_request<'a>(ptr: *const c_char) -> Option<&'a CStr> 
     Some(unsafe { CStr::from_ptr(ptr) })
 }
 
-/// Copy `bytes` (already NUL-terminated, as `CString::as_bytes_with_nul`
-/// gives) into the caller's `out` buffer of `out_len` bytes.
-///
-/// Returns whether it fit. A null `out`, an `out_len` of zero, or a response
-/// too large for the buffer are all "no room" rather than a partial write —
-/// the caller already treats a `false` return as "answer nothing", which is
-/// safer than a truncated response the far side has no way to detect.
+/// Copy NUL-terminated `bytes` into `out`. `false` if `out` is null or too small:
+/// never a truncated response, which the far side could not detect.
 pub(crate) fn write_response(bytes: &[u8], out: *mut c_char, out_len: usize) -> bool {
     if out.is_null() || out_len == 0 || bytes.len() > out_len {
         return false;
@@ -59,13 +42,8 @@ pub(crate) fn write_response(bytes: &[u8], out: *mut c_char, out_len: usize) -> 
 
 // ------------------------------------------------------------ opaque handles
 //
-// The other shape that repeats across this crate's `extern "C"` surface: a
-// native API that hands the engine an opaque pointer (`AAsset*`, `AAssetDir*`)
-// which is really a `Box<T>` of ours, and takes it back to read, advance or
-// free. Each function used to open-code the `*mut c_void as *const T` cast, its
-// own null check and a different spelling of the SAFETY comment. The four
-// operations below are the whole of it, so what remains in an entry point is
-// "is this a handle of ours" and a call into ordinary Rust.
+// Native APIs that hand the engine an opaque pointer (`AAsset*`, `AAssetDir*`)
+// which is a `Box<T>` of ours, and take it back.
 
 /// Move `value` to the heap and give the engine its address.
 pub(crate) fn into_handle<T>(value: T) -> *mut c_void {
@@ -104,16 +82,9 @@ pub(crate) unsafe fn drop_handle<T>(handle: *mut c_void) {
     }
 }
 
-/// Borrow storage the *caller* allocated as an overlay type of ours, or `None`
-/// for null.
-///
-/// The libc shim in `bionic/pthread.rs` lays `BionicCond`, `BionicSem` and the
-/// like over the engine's own `pthread_cond_t` and `sem_t`. That is the same
-/// shape as a handle (a `c_void` pointer that is really a `T`) with a different
-/// owner: the engine allocated it, so there is nothing for [`drop_handle`] to
-/// free and no [`into_handle`] to come from. Shared, not mutable, because the
-/// overlays are made of atomics and a `&mut` over storage that other threads
-/// are locking is a promise nobody can keep.
+/// Borrow storage the *caller* allocated as an overlay type of ours
+/// (`bionic/pthread.rs` lays its types over the engine's `pthread_cond_t` and
+/// `sem_t`). Shared only: other threads are locking it.
 ///
 /// # Safety
 /// `ptr`, if not null, must point at storage at least `size_of::<T>()` bytes
@@ -125,10 +96,6 @@ pub(crate) unsafe fn overlay_ref<'a, T>(ptr: *const c_void) -> Option<&'a T> {
 }
 
 /// A C string for a diagnostic, or `"(null)"`.
-///
-/// `bionic::cstr` and `bionic::trace::s` were two copies of the same
-/// null-then-`CStr::from_ptr` dance for printing an assertion's arguments;
-/// this is the pointer-free half of it, taking what [`borrow_request`] returns.
 pub(crate) fn lossy_or_null(c: Option<&CStr>) -> String {
     c.map_or_else(|| "(null)".into(), |c| c.to_string_lossy().into_owned())
 }
@@ -149,9 +116,8 @@ pub(crate) unsafe fn store_out<T>(out: *mut T, value: T) -> bool {
 
 // ------------------------------------------------------- host entry points
 //
-// Every host library and driver entry point this crate calls arrives as an
-// untyped address. The cast to a function pointer is here once; what each
-// name's signature is stays with whoever asks, which is why these are `unsafe`.
+// Host library and driver addresses are cast to function pointers here; each
+// signature stays with its caller, hence `unsafe`.
 
 /// An address a loader answered with, as the function pointer type `F`, or
 /// `None` for null.
