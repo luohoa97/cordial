@@ -503,7 +503,7 @@ fn delete_current(parent: &gtk::Window, switcher: &Switcher) {
 /// because that is where the mode is applied. The claim is dropped at once; this
 /// window is not an instance.
 fn create(parent: &gtk::Window, switcher: &Switcher) {
-    let entry = adw::EntryRow::builder().title("Name").build();
+    let entry = adw::EntryRow::builder().title("Name").activates_default(true).build();
     let group = adw::PreferencesGroup::new();
     group.add(&entry);
 
@@ -522,7 +522,7 @@ fn create(parent: &gtk::Window, switcher: &Switcher) {
         .body(
             "A profile is one account's Roblox storage: its own session, settings, flag \
              overrides and plugin grants. Creating one does not sign you in — Cordial \
-             selects a directory and never sees a password (ADR-012).",
+             selects a directory and never sees a password.",
         )
         .extra_child(&body)
         .build();

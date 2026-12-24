@@ -240,6 +240,7 @@ pub fn present(
 
     let to_close = window.clone();
     close.connect_clicked(move |_| to_close.close());
+    crate::window::close_on_escape(&window);
     window.present();
 }
 

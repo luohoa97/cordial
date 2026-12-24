@@ -1174,9 +1174,7 @@ impl Page {
         });
         let about = gtk::Box::builder().spacing(5).css_classes(["landing-dim"]).build();
         if !game.creator.is_empty() {
-            let creator = gtk::Label::new(Some(&game.creator));
-            creator.set_ellipsize(pango::EllipsizeMode::End);
-            about.append(&creator);
+            about.append(&short(&game.creator));
         }
         if game.verified {
             let badge = glyph(Glyph::Verified);
@@ -1188,11 +1186,11 @@ impl Page {
         }
         if let Some(liked) = game.liked {
             let dot = if game.creator.is_empty() { "" } else { "·  " };
-            about.append(&gtk::Label::new(Some(&format!("{dot}{liked}% liked"))));
+            about.append(&short(&format!("{dot}{liked}% liked")));
         }
         if let Some(seconds) = self.seconds_played(game.universe) {
             let dot = if about.first_child().is_none() { "" } else { "·  " };
-            about.append(&gtk::Label::new(Some(&format!("{dot}{} played", play_history::time_played(seconds)))));
+            about.append(&short(&format!("{dot}{} played", play_history::time_played(seconds))));
         }
         let side = game.unavailable.map(str::to_owned).or_else(|| game.players.map(played::playing));
         row_content(icon, &game.name, &about, side.as_deref())
@@ -1412,6 +1410,12 @@ fn row_content(icon: Option<gtk::Widget>, name: &str, about: &impl IsA<gtk::Widg
     content
 }
 
+/// A label that gives way. One that does not makes its row, and so the whole
+/// page, wider than a narrow window, which then cuts off the right-hand side.
+fn short(text: &str) -> gtk::Label {
+    gtk::Label::builder().label(text).ellipsize(pango::EllipsizeMode::End).build()
+}
+
 fn dim(text: &str) -> gtk::Label {
     gtk::Label::builder().label(text).xalign(0.0).css_classes(["landing-dim"]).build()
 }
@@ -1588,6 +1592,28 @@ mod tests {
         assert!(row.parent().is_some(), "a click that began on it would be lost");
         assert_eq!(page.imp().found.borrow()[0].0, row);
         assert_ne!(row.child(), before);
+    }
+
+    /// A row that needs more than the window has makes the page wider than it,
+    /// and the number of players and the Join button go off the edge.
+    #[test]
+    #[ignore = "requires a GTK display; run alone"]
+    fn a_found_game_fits_a_narrow_window() {
+        adw::init().unwrap();
+        let page = Page::new(&gtk::Label::new(None), Rc::default());
+        let game = Game {
+            creator: "A studio with rather a long name".into(),
+            verified: true,
+            liked: Some(100),
+            players: Some(1_234_567),
+            universe: 1,
+            name: "A game with rather a long name as well".into(),
+            ..Default::default()
+        };
+        page.imp().history.replace(vec![Played { universe: 1, seconds: 360_000, ..Default::default() }]);
+        let row = page.about_game(&game);
+        let needs = row.measure(gtk::Orientation::Horizontal, -1).0;
+        assert!(needs <= 260, "{needs}");
     }
 
     #[test]
