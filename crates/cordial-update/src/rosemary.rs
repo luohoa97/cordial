@@ -630,6 +630,12 @@ pub fn fetch_latest(
     cancel: &Cancel,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<Installed, RosemaryError> {
+    // The staging directory is named after the process, and one launcher can
+    // start this from its first-run window and from Settings.
+    let _lock = crate::provider::exclusive(
+        &root.join(".downloading"),
+        "Rosemary is already being downloaded. Wait for that to finish.",
+    )?;
     progress(Progress::Asking { provider: "rosemary" });
     let listing = match net.get_text(&api_url(repo), MAX_SMALL) {
         Ok(t) => t,
