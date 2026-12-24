@@ -292,7 +292,8 @@ pub fn build(
     // Above the join banner: it is about the whole session and standing, where
     // a queued join is about one click. Not revealed on Wayland, so the
     // launcher there is unchanged.
-    body.append(&crate::x11_notice::build(crate::x11_notice::running_on_x11()));
+    let x11_notice = crate::x11_notice::build(crate::x11_notice::running_on_x11());
+    body.append(&x11_notice);
     body.append(join.banner());
     body.append(&page);
     toasts.set_child(Some(&body));
@@ -357,6 +358,36 @@ pub fn build(
     // The page says the version. The window's real title keeps the commit too,
     // for the task switcher and for a bug report.
     host.header().set_show_title(false);
+    // The layouts chosen in Settings go up under the header bar, which has no colour
+    // of its own. A banner would then be under it as well, so not while one is there.
+    // The page also hears here of a waiting link, which changes what its Play does.
+    host.header().add_css_class("launcher-bar");
+    let under_the_bar: Rc<dyn Fn()> = {
+        let (toolbar, page, banners) = (host.toolbar().clone(), page.clone(), [x11_notice, join.banner().clone()]);
+        Rc::new(move || {
+            let under = page.goes_under_the_bar() && !banners.iter().any(|banner| banner.is_revealed());
+            toolbar.set_extend_content_to_top_edge(under);
+            page.set_top(if under { toolbar.top_bar_height() } else { 0 });
+            page.set_link_waiting(banners[1].is_revealed());
+        })
+    };
+    under_the_bar();
+    let refresh_profile_row: Rc<dyn Fn()> = {
+        let (refresh, under_the_bar) = (refresh_profile_row, under_the_bar.clone());
+        Rc::new(move || {
+            refresh();
+            under_the_bar();
+        })
+    };
+    {
+        let under_the_bar = under_the_bar.clone();
+        join.banner().connect_revealed_notify(move |_| under_the_bar());
+    }
+    // Said in the middle of placing the page, which cannot be placed anew just then.
+    host.toolbar().connect_top_bar_height_notify(move |_| {
+        let under_the_bar = under_the_bar.clone();
+        glib::idle_add_local_once(move || under_the_bar());
+    });
 
     let window = host.window().clone().downcast::<adw::Window>().expect("the launcher draws its own bar");
     // `HostWindow` is deliberately application-less — the runtime has no
@@ -541,6 +572,24 @@ pub fn build(
         });
     }
 
+    // Home, in the layouts where Play is for a game: Roblox by itself. Handed a
+    // `PendingJoin` of its own, so that a waiting link is neither carried nor used
+    // up. A lookup still running is told as for Play, or it would start a second
+    // client when it answered.
+    let home_action = gtk::gio::SimpleAction::new("home", None);
+    {
+        let window = window.clone();
+        let toasts = toasts.clone();
+        let config = config_for_launch.clone();
+        let join = join.clone();
+        let lifecycle = lifecycle.clone();
+        home_action.connect_activate(move |_, _| {
+            join.invalidate_lookup(&config.borrow().profile);
+            let none = PendingJoin::new();
+            activate_roblox(&window.clone().upcast(), &toasts, &config, &none, &lifecycle, Mode::Phone);
+        });
+    }
+
     // Join what was pasted into the launcher's bar.
     //
     // **Parsed by `deep_link::from_pasted`, queued as a pending join, and
@@ -676,6 +725,7 @@ pub fn build(
     actions.add_action(&report_action);
     actions.add_action(&launch_action);
     actions.add_action(&join_action);
+    actions.add_action(&home_action);
     actions.add_action(&launch_vr_action);
     actions.add_action(&settings_action);
     actions.add_action(&profile_action);

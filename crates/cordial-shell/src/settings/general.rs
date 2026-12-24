@@ -9,7 +9,7 @@ use libadwaita::glib;
 use libadwaita::gtk;
 use libadwaita::prelude::*;
 
-use crate::shell_config::{AppearanceScheme, ShellConfig, ThrottleWhen};
+use crate::shell_config::{AppearanceScheme, LauncherLayout, ShellConfig, ThrottleWhen};
 
 use super::{apply_runtime_support, detail, next_launch, persist, NEXT_LAUNCH};
 
@@ -65,6 +65,33 @@ pub(super) fn add_appearance_groups(
 
     group.add(&row);
 
+    let names = LauncherLayout::ALL.map(|(_, name)| name);
+    let chosen = config_for_bar.borrow().launcher_layout;
+    let layout = adw::ComboRow::builder()
+        .name("launcher_layout")
+        .title("Launcher layout")
+        .subtitle("How the launcher's window is arranged. A small window always has one column.")
+        .model(&gtk::StringList::new(&names))
+        .selected(LauncherLayout::ALL.iter().position(|(which, _)| *which == chosen).unwrap_or(0) as u32)
+        .build();
+    layout.add_suffix(&detail(
+        "Shelf: the logo, with the games you played along the bottom.\n\n\
+         Sidebar: your games in a list, and the one you choose large. Play joins that game.\n\n\
+         Backdrop: the last game you played fills the window. Play joins it again.\n\n\
+         Player card: your character and your time played, beside your games.\n\n\
+         In Sidebar and Backdrop, Home opens Roblox without a game. Both look like Shelf until you have \
+         played one. The change shows when you close Settings.",
+    ));
+    {
+        let (config, config_path) = (config_for_bar.clone(), config_path_for_bar.clone());
+        layout.connect_selected_notify(move |row| {
+            let Some((which, _)) = LauncherLayout::ALL.get(row.selected() as usize) else { return };
+            config.borrow_mut().launcher_layout = *which;
+            persist(&config, &config_path);
+        });
+    }
+    group.add(&layout);
+
     let logo = adw::SwitchRow::builder()
         .name("logo_3d")
         .title("3D logo")
@@ -76,7 +103,9 @@ pub(super) fn add_appearance_groups(
          The logo stays flat on a slow graphics card, in power saver mode, and when your desktop's animations are \
          off.\n\n\
          On Frostbite days (21 to 25 December and 1 April) it has winter colours, and your character rides in a \
-         sleigh on it.",
+         sleigh on it.\n\n\
+         In the other launcher layouts your character stands beside your games. Without 3D they have Roblox's \
+         picture of it.",
     ));
     {
         let (config, config_path) = (config_for_bar.clone(), config_path_for_bar.clone());
