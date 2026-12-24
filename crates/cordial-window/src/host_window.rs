@@ -209,6 +209,171 @@ fn unmute_waylands_own_errors() {
     });
 }
 
+/// A rectangle as `(x, y, width, height)`.
+type Rect = (i32, i32, i32, i32);
+
+/// Where the editors report the text and the caret, once the runtime has installed a callback.
+type ChangedSink = std::rc::Rc<std::cell::RefCell<Option<Box<dyn Fn(&str, i32)>>>>;
+
+/// The same for Enter in the single-line editor.
+type ActivatedSink = std::rc::Rc<std::cell::RefCell<Option<Box<dyn Fn()>>>>;
+
+/// The bare `gtk::Text` for a one-line box, hidden until a box takes focus.
+fn single_line_editor(
+    seeding: &std::rc::Rc<std::cell::Cell<bool>>,
+    changed: &ChangedSink,
+    activated: &ActivatedSink,
+) -> gtk::Text {
+    let editor = gtk::Text::new();
+    editor.set_visible(false);
+    editor.add_css_class("cordial-editor");
+    // The engine has already drawn the box; the editor supplies the text
+    // and the caret and nothing else. `gtk::Text` is the bare widget from
+    // inside a `GtkEntry` and draws no frame of its own -- there is
+    // deliberately no `set_has_frame` here, and reaching for one resolves
+    // to `ButtonExt`'s and fails to compile, which is a confusing way to
+    // be told the widget was already the right choice. The background and
+    // padding an entry would draw are turned off in CSS instead.
+    editor.set_overflow(gtk::Overflow::Hidden);
+    // **No pointer over a focused box.** Roblox draws its own cursor into the
+    // frame, and the editor's rectangle is unioned into the parent's input region,
+    // so GDK owns the pointer there and would otherwise show a system cursor.
+    // `canvas_cursor` is `none`.
+    editor.set_cursor_from_name(canvas_cursor());
+
+    {
+        let sink = activated.clone();
+        editor.connect_activate(move |_| {
+            if let Some(cb) = sink.borrow().as_ref() {
+                cb();
+            }
+        });
+    }
+    {
+        // One closure behind an `Rc`, shared by both signals: the text and
+        // the caret are one fact as far as the engine is concerned --
+        // `syncTextboxTextAndCursorPosition2` takes them together -- and
+        // reporting them from two independent handlers would send the
+        // engine a caret for text it had not been told about yet.
+        let seeding = seeding.clone();
+        let sink = changed.clone();
+        let widget = editor.clone();
+        let notify: std::rc::Rc<dyn Fn()> = std::rc::Rc::new(move || {
+            if seeding.get() {
+                return;
+            }
+            if let Some(cb) = sink.borrow().as_ref() {
+                cb(widget.text().as_str(), widget.position());
+            }
+        });
+        let on_text = notify.clone();
+        editor.connect_changed(move |_| on_text());
+        editor.connect_notify_local(Some("cursor-position"), move |_, _| notify());
+    }
+    editor
+}
+
+/// The `gtk::TextView` for a box with `MultiLine`, the scroller it sits in and
+/// the tag that carries its font.
+fn multiline_editor(
+    seeding: &std::rc::Rc<std::cell::Cell<bool>>,
+    changed: &ChangedSink,
+) -> (gtk::TextView, gtk::ScrolledWindow, gtk::TextTag) {
+    // The multi-line editor. Same cursor and CSS reasoning as `editor`
+    // above -- see its comments, not repeated here -- applied to a
+    // `gtk::TextView` inside a `gtk::ScrolledWindow` instead of a bare
+    // `gtk::Text`, because a `TextBox` with `MultiLine` true needs a
+    // widget that can hold more than one line and scroll. See
+    // [`HostWindow::editor_multiline`]'s own doc.
+    let editor_multiline = gtk::TextView::new();
+    editor_multiline.add_css_class("cordial-editor-multiline");
+    editor_multiline.set_overflow(gtk::Overflow::Hidden);
+    editor_multiline.set_cursor_from_name(canvas_cursor());
+    let editor_multiline_scroll = gtk::ScrolledWindow::new();
+    editor_multiline_scroll.set_child(Some(&editor_multiline));
+    editor_multiline_scroll.set_has_frame(false);
+    editor_multiline_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    editor_multiline_scroll.add_css_class("cordial-editor-multiline-scroll");
+    editor_multiline_scroll.set_visible(false);
+
+    // One tag, mutated in place rather than replaced, carries the current
+    // box's font -- see [`HostWindow::editor_multiline_tag`]'s doc for why
+    // `gtk::TextView` needs this where `gtk::Text` needed only an
+    // attribute list.
+    let editor_multiline_tag = gtk::TextTag::new(Some("cordial-editor-style"));
+    let multiline_buffer = editor_multiline.buffer();
+    multiline_buffer.tag_table().add(&editor_multiline_tag);
+
+    {
+        // Same shape as `editor`'s notify closure above: text and caret
+        // are one fact to the engine, so both signals feed one sink.
+        let seeding = seeding.clone();
+        let sink = changed.clone();
+        let buf = multiline_buffer.clone();
+        let notify: std::rc::Rc<dyn Fn()> = std::rc::Rc::new(move || {
+            if seeding.get() {
+                return;
+            }
+            if let Some(cb) = sink.borrow().as_ref() {
+                let (start, end) = buf.bounds();
+                let caret = buf.iter_at_mark(&buf.get_insert()).offset();
+                cb(buf.text(&start, &end, true).as_str(), caret);
+            }
+        });
+        let on_text = notify.clone();
+        multiline_buffer.connect_changed(move |_| on_text());
+        multiline_buffer.connect_notify_local(Some("cursor-position"), move |_, _| notify());
+    }
+    {
+        // Reapply the style tag across the whole buffer on every content
+        // change, because a `GtkTextBuffer` does not extend a tag to text
+        // typed at its edges the way a single Pango attribute list applies
+        // to everything a `gtk::Text` draws -- see `editor_multiline_tag`'s
+        // doc. Fires on `changed`, not on `insert-text`/`delete-range`,
+        // because those run *before* the edit and a range spanning
+        // start/end taken then would miss the very text just inserted.
+        // Separate handler from the outward-sync one above so a keystroke
+        // is both retagged and pushed to the engine, not one or the other.
+        let tag = editor_multiline_tag.clone();
+        multiline_buffer.connect_changed(move |buf| {
+            let (start, end) = buf.bounds();
+            buf.apply_tag(&tag, &start, &end);
+        });
+    }
+    (editor_multiline, editor_multiline_scroll, editor_multiline_tag)
+}
+
+/// GTK lays out and paints a new size in one go, inside `pump`. A region
+/// rewritten after that waits for the next frame, so while a window shrank
+/// every frame claimed the size before it, and the difference showed as
+/// black beside the header (#266). GTK's own handler, which allocates the
+/// widgets, was connected first and has already run. Only for a smaller
+/// size: while a window grows the claim that is one size late is the safe
+/// one, and Mutter under load has shown a newer one before its buffer.
+fn claim_shrinks_at_once(
+    window: &gtk::Window,
+    toolbar: &adw::ToolbarView,
+    canvas_rect: &std::rc::Rc<std::cell::Cell<Option<Rect>>>,
+    opaque_unsized: &std::rc::Rc<std::cell::Cell<bool>>,
+) {
+    let (toolbar, canvas_rect, opaque_unsized) = (toolbar.clone(), canvas_rect.clone(), opaque_unsized.clone());
+    window.connect_realize(move |window| {
+        let Some(surface) = window.surface() else { return };
+        let (window, toolbar) = (window.downgrade(), toolbar.downgrade());
+        let (canvas_rect, opaque_unsized) = (canvas_rect.clone(), opaque_unsized.clone());
+        let last = std::cell::Cell::new((0, 0));
+        surface.connect_layout(move |surface, width, height| {
+            let (w, h) = last.replace((width, height));
+            if width >= w && height >= h {
+                return;
+            }
+            let (Some(window), Some(toolbar)) = (window.upgrade(), toolbar.upgrade()) else { return };
+            let region = HostWindow::opaque_region(&window, &toolbar, canvas_rect.get(), &opaque_unsized);
+            HostWindow::write_opaque_region(surface, region);
+        });
+    });
+}
+
 /// A built, not-yet-presented shell window.
 ///
 /// Holds GTK objects, which are `Rc`-refcounted and must only ever be touched
@@ -254,17 +419,17 @@ pub struct HostWindow {
     compact_css: gtk::CssProvider,
     /// Where the editor is in surface coordinates, so the input-region punch
     /// can hand that one rectangle back to GTK. `None` when nothing is focused.
-    editor_rect: std::cell::Cell<Option<(i32, i32, i32, i32)>>,
+    editor_rect: std::cell::Cell<Option<Rect>>,
     /// Set while Cordial is seeding the widget from the engine's text, so the
     /// change signal does not echo Cordial's own write straight back at it.
     editor_seeding: std::rc::Rc<std::cell::Cell<bool>>,
     /// What to tell when the user edits. Installed by the runtime, which owns
     /// the push to `syncTextboxTextAndCursorPosition2`.
-    editor_changed: std::rc::Rc<std::cell::RefCell<Option<Box<dyn Fn(&str, i32)>>>>,
+    editor_changed: ChangedSink,
     /// Called when Enter is pressed in the single-line editor, GTK's
     /// `activate`. Absent on the multi-line one on purpose: Enter there is a
     /// newline in the text, not an action. See [`Self::connect_editor_activate`].
-    editor_activated: std::rc::Rc<std::cell::RefCell<Option<Box<dyn Fn()>>>>,
+    editor_activated: ActivatedSink,
     /// The font family the engine draws with, once the runtime has found it in
     /// the APK. `None` until then, and `None` for ever if it is not there --
     /// see [`HostWindow::set_editor_font_family`].
@@ -324,7 +489,7 @@ pub struct HostWindow {
     /// [`HostWindow::set_canvas_cutout`]. Remembered so the input region can be
     /// rebuilt when the *editor* moves, without waiting for the next geometry
     /// sync to supply the canvas again.
-    canvas_rect: std::rc::Rc<std::cell::Cell<Option<(i32, i32, i32, i32)>>>,
+    canvas_rect: std::rc::Rc<std::cell::Cell<Option<Rect>>>,
     last_cutout: std::cell::Cell<Option<CutoutKey>>,
     /// Whether a web-view dialog is up, so [`input_region`] stops punching the
     /// canvas out of what GTK will accept clicks for.
@@ -344,7 +509,7 @@ pub struct HostWindow {
 /// is deliberately not covered by it; see that function.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct CutoutKey {
-    canvas: (i32, i32, i32, i32),
+    canvas: Rect,
     surface: (i32, i32),
     window: (i32, i32),
     transform: (u64, u64),
@@ -476,14 +641,7 @@ fn gtk_justification(x_alignment: i32) -> gtk::Justification {
 /// The window rather than the surface, because a GTK surface carries the
 /// client-side decoration shadow, and an opaque shadow drags a stale halo and
 /// loses the rounded corners.
-fn opaque_bounds(
-    window_w: i32,
-    window_h: i32,
-    _surface_w: i32,
-    _surface_h: i32,
-    dx: f64,
-    dy: f64,
-) -> Option<(i32, i32, i32, i32)> {
+fn opaque_bounds(window_w: i32, window_h: i32, _surface_w: i32, _surface_h: i32, dx: f64, dy: f64) -> Option<Rect> {
     if window_w <= 0 || window_h <= 0 {
         return None;
     }
@@ -491,7 +649,7 @@ fn opaque_bounds(
 }
 
 /// The overlap of two `(x, y, w, h)` rectangles, zero-sized when disjoint.
-fn intersect_rects(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
+fn intersect_rects(a: Rect, b: Rect) -> Rect {
     let x = a.0.max(b.0);
     let y = a.1.max(b.1);
     let right = (a.0 + a.2).min(b.0 + b.2);
@@ -522,7 +680,7 @@ const WINDOW_CORNER_RADIUS: i32 = 12;
 ///
 /// A window too small to inset claims nothing, as [`opaque_bounds`] does for
 /// one with no size.
-fn corner_safe_rects(x: i32, y: i32, w: i32, h: i32, radius: i32) -> Vec<(i32, i32, i32, i32)> {
+fn corner_safe_rects(x: i32, y: i32, w: i32, h: i32, radius: i32) -> Vec<Rect> {
     if radius <= 0 {
         return vec![(x, y, w, h)];
     }
@@ -853,122 +1011,16 @@ impl HostWindow {
         text_layer.set_hexpand(true);
         text_layer.set_vexpand(true);
 
-        let editor = gtk::Text::new();
-        editor.set_visible(false);
-        editor.add_css_class("cordial-editor");
-        // The engine has already drawn the box; the editor supplies the text
-        // and the caret and nothing else. `gtk::Text` is the bare widget from
-        // inside a `GtkEntry` and draws no frame of its own -- there is
-        // deliberately no `set_has_frame` here, and reaching for one resolves
-        // to `ButtonExt`'s and fails to compile, which is a confusing way to
-        // be told the widget was already the right choice. The background and
-        // padding an entry would draw are turned off in CSS instead.
-        editor.set_overflow(gtk::Overflow::Hidden);
-        // **No pointer over a focused box.** Roblox draws its own cursor into the
-        // frame, and the editor's rectangle is unioned into the parent's input region,
-        // so GDK owns the pointer there and would otherwise show a system cursor.
-        // `canvas_cursor` is `none`.
-        editor.set_cursor_from_name(canvas_cursor());
-
-        let editor_css = gtk::CssProvider::new();
         let editor_seeding = std::rc::Rc::new(std::cell::Cell::new(false));
-        let editor_changed: std::rc::Rc<std::cell::RefCell<Option<Box<dyn Fn(&str, i32)>>>> =
-            std::rc::Rc::new(std::cell::RefCell::new(None));
-        let editor_activated: std::rc::Rc<std::cell::RefCell<Option<Box<dyn Fn()>>>> =
-            std::rc::Rc::new(std::cell::RefCell::new(None));
-        {
-            let sink = editor_activated.clone();
-            editor.connect_activate(move |_| {
-                if let Some(cb) = sink.borrow().as_ref() {
-                    cb();
-                }
-            });
-        }
-        {
-            // One closure behind an `Rc`, shared by both signals: the text and
-            // the caret are one fact as far as the engine is concerned --
-            // `syncTextboxTextAndCursorPosition2` takes them together -- and
-            // reporting them from two independent handlers would send the
-            // engine a caret for text it had not been told about yet.
-            let seeding = editor_seeding.clone();
-            let sink = editor_changed.clone();
-            let widget = editor.clone();
-            let notify: std::rc::Rc<dyn Fn()> = std::rc::Rc::new(move || {
-                if seeding.get() {
-                    return;
-                }
-                if let Some(cb) = sink.borrow().as_ref() {
-                    cb(widget.text().as_str(), widget.position());
-                }
-            });
-            let on_text = notify.clone();
-            editor.connect_changed(move |_| on_text());
-            editor.connect_notify_local(Some("cursor-position"), move |_, _| notify());
-        }
+        let editor_changed: ChangedSink = Default::default();
+        let editor_activated: ActivatedSink = Default::default();
+        let editor = single_line_editor(&editor_seeding, &editor_changed, &editor_activated);
+        let editor_css = gtk::CssProvider::new();
         text_layer.put(&editor, 0.0, 0.0);
 
-        // The multi-line editor. Same cursor and CSS reasoning as `editor`
-        // above -- see its comments, not repeated here -- applied to a
-        // `gtk::TextView` inside a `gtk::ScrolledWindow` instead of a bare
-        // `gtk::Text`, because a `TextBox` with `MultiLine` true needs a
-        // widget that can hold more than one line and scroll. See
-        // [`HostWindow::editor_multiline`]'s own doc.
-        let editor_multiline = gtk::TextView::new();
-        editor_multiline.add_css_class("cordial-editor-multiline");
-        editor_multiline.set_overflow(gtk::Overflow::Hidden);
-        editor_multiline.set_cursor_from_name(canvas_cursor());
-        let editor_multiline_scroll = gtk::ScrolledWindow::new();
-        editor_multiline_scroll.set_child(Some(&editor_multiline));
-        editor_multiline_scroll.set_has_frame(false);
-        editor_multiline_scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-        editor_multiline_scroll.add_css_class("cordial-editor-multiline-scroll");
-        editor_multiline_scroll.set_visible(false);
-
-        // One tag, mutated in place rather than replaced, carries the current
-        // box's font -- see [`HostWindow::editor_multiline_tag`]'s doc for why
-        // `gtk::TextView` needs this where `gtk::Text` needed only an
-        // attribute list.
-        let editor_multiline_tag = gtk::TextTag::new(Some("cordial-editor-style"));
-        let multiline_buffer = editor_multiline.buffer();
-        multiline_buffer.tag_table().add(&editor_multiline_tag);
-
         let editor_multiline_seeding = std::rc::Rc::new(std::cell::Cell::new(false));
-        {
-            // Same shape as `editor`'s notify closure above: text and caret
-            // are one fact to the engine, so both signals feed one sink.
-            let seeding = editor_multiline_seeding.clone();
-            let sink = editor_changed.clone();
-            let buf = multiline_buffer.clone();
-            let notify: std::rc::Rc<dyn Fn()> = std::rc::Rc::new(move || {
-                if seeding.get() {
-                    return;
-                }
-                if let Some(cb) = sink.borrow().as_ref() {
-                    let (start, end) = buf.bounds();
-                    let caret = buf.iter_at_mark(&buf.get_insert()).offset();
-                    cb(buf.text(&start, &end, true).as_str(), caret);
-                }
-            });
-            let on_text = notify.clone();
-            multiline_buffer.connect_changed(move |_| on_text());
-            multiline_buffer.connect_notify_local(Some("cursor-position"), move |_, _| notify());
-        }
-        {
-            // Reapply the style tag across the whole buffer on every content
-            // change, because a `GtkTextBuffer` does not extend a tag to text
-            // typed at its edges the way a single Pango attribute list applies
-            // to everything a `gtk::Text` draws -- see `editor_multiline_tag`'s
-            // doc. Fires on `changed`, not on `insert-text`/`delete-range`,
-            // because those run *before* the edit and a range spanning
-            // start/end taken then would miss the very text just inserted.
-            // Separate handler from the outward-sync one above so a keystroke
-            // is both retagged and pushed to the engine, not one or the other.
-            let tag = editor_multiline_tag.clone();
-            multiline_buffer.connect_changed(move |buf| {
-                let (start, end) = buf.bounds();
-                buf.apply_tag(&tag, &start, &end);
-            });
-        }
+        let (editor_multiline, editor_multiline_scroll, editor_multiline_tag) =
+            multiline_editor(&editor_multiline_seeding, &editor_changed);
         text_layer.put(&editor_multiline_scroll, 0.0, 0.0);
 
         overlay.add_overlay(&text_layer);
@@ -999,31 +1051,7 @@ impl HostWindow {
 
         let canvas_rect = std::rc::Rc::new(std::cell::Cell::new(None));
         let opaque_unsized = std::rc::Rc::new(std::cell::Cell::new(false));
-        // GTK lays out and paints a new size in one go, inside `pump`. A region
-        // rewritten after that waits for the next frame, so while a window shrank
-        // every frame claimed the size before it, and the difference showed as
-        // black beside the header (#266). GTK's own handler, which allocates the
-        // widgets, was connected first and has already run. Only for a smaller
-        // size: while a window grows the claim that is one size late is the safe
-        // one, and Mutter under load has shown a newer one before its buffer.
-        {
-            let (toolbar, canvas_rect, opaque_unsized) = (toolbar.clone(), canvas_rect.clone(), opaque_unsized.clone());
-            window.connect_realize(move |window| {
-                let Some(surface) = window.surface() else { return };
-                let (window, toolbar) = (window.downgrade(), toolbar.downgrade());
-                let (canvas_rect, opaque_unsized) = (canvas_rect.clone(), opaque_unsized.clone());
-                let last = std::cell::Cell::new((0, 0));
-                surface.connect_layout(move |surface, width, height| {
-                    let (w, h) = last.replace((width, height));
-                    if width >= w && height >= h {
-                        return;
-                    }
-                    let (Some(window), Some(toolbar)) = (window.upgrade(), toolbar.upgrade()) else { return };
-                    let region = Self::opaque_region(&window, &toolbar, canvas_rect.get(), &opaque_unsized);
-                    Self::write_opaque_region(surface, region);
-                });
-            });
-        }
+        claim_shrinks_at_once(&window, &toolbar, &canvas_rect, &opaque_unsized);
 
         HostWindow {
             window,
@@ -1308,14 +1336,7 @@ impl HostWindow {
     /// [`Self::editor`]. Split out so the multi-line branch below is not
     /// buried inside it -- the two widgets share nothing past the colour CSS
     /// and the rectangle already handled by the caller.
-    fn set_singleline_overlay(
-        &self,
-        overlay: &TextOverlay<'_>,
-        x: i32,
-        y: i32,
-        w: i32,
-        h: i32,
-    ) -> (i32, i32, i32, i32) {
+    fn set_singleline_overlay(&self, overlay: &TextOverlay<'_>, x: i32, y: i32, w: i32, h: i32) -> Rect {
         // `new_size_absolute`, not `new`: the engine's `fontSize` is in the same units
         // as `x`, `y`, `width` and `height`, which are placed without conversion, so
         // it must not get a DPI conversion either.
@@ -1456,7 +1477,7 @@ impl HostWindow {
     /// the rectangle is never shrunk ([`multiline_placement`]), and there is no
     /// password masking: no masked box has been seen reporting `multiline=1`, and
     /// drawing one unmasked beats drawing nothing.
-    fn set_multiline_overlay(&self, overlay: &TextOverlay<'_>, x: i32, y: i32, w: i32, h: i32) -> (i32, i32, i32, i32) {
+    fn set_multiline_overlay(&self, overlay: &TextOverlay<'_>, x: i32, y: i32, w: i32, h: i32) -> Rect {
         let tag = &self.editor_multiline_tag;
         tag.set_size((overlay.font_size.max(1.0) * gtk::pango::SCALE as f32).round() as i32);
         let per_box = overlay.font_family;
@@ -1740,7 +1761,7 @@ impl HostWindow {
     fn opaque_region(
         window: &gtk::Window,
         toolbar: &adw::ToolbarView,
-        canvas_rect: Option<(i32, i32, i32, i32)>,
+        canvas_rect: Option<Rect>,
         opaque_unsized: &std::cell::Cell<bool>,
     ) -> Option<Option<gtk::cairo::Region>> {
         let surface = window.surface()?;
@@ -1832,7 +1853,7 @@ impl HostWindow {
     /// -- both mean "claim nothing opaque" to a caller that, unlike
     /// [`Self::refresh_opaque_region`], must send *something* in this commit
     /// and cannot defer to a later one.
-    pub fn opaque_region_rects(&self) -> Vec<(i32, i32, i32, i32)> {
+    pub fn opaque_region_rects(&self) -> Vec<Rect> {
         let Some(region) = self.compute_opaque_region().flatten() else { return Vec::new() };
         (0..region.num_rectangles())
             .map(|i| {
@@ -1911,7 +1932,7 @@ impl HostWindow {
     /// `wl_surface`, and `wl_subsurface.set_position` is in the parent's surface
     /// coordinates, so without `surface_transform` the engine lands under the
     /// shadow instead of under the header bar.
-    pub fn content_rect(&self) -> Option<(i32, i32, i32, i32)> {
+    pub fn content_rect(&self) -> Option<Rect> {
         let bounds = self.content.compute_bounds(&self.window)?;
         let (dx, dy) = self.window.surface_transform();
         let w = bounds.width().round() as i32;
@@ -2233,12 +2254,7 @@ fn claims_whole_window(dialog_up: bool, canvas_in_input_region: bool, see_throug
 ///
 /// `surface` includes any CSD shadow and is widened to cover the content if a
 /// configure left it briefly smaller, so the region cannot clip the hole.
-fn input_region(
-    surface: (i32, i32),
-    content: (i32, i32, i32, i32),
-    editor: Option<(i32, i32, i32, i32)>,
-    modal: bool,
-) -> gtk::cairo::Region {
+fn input_region(surface: (i32, i32), content: Rect, editor: Option<Rect>, modal: bool) -> gtk::cairo::Region {
     let (cx, cy, cw, ch) = content;
     let w = surface.0.max(cx + cw);
     let h = surface.1.max(cy + ch);
@@ -2408,7 +2424,7 @@ mod tests {
     /// The header bar is what makes the two coordinate spaces differ, so the
     /// numbers here are a real layout: a 1280x720 surface whose content starts
     /// 47px down, and an editor the engine placed 10px into that content.
-    fn layout() -> ((i32, i32), (i32, i32, i32, i32), (i32, i32, i32, i32)) {
+    fn layout() -> ((i32, i32), Rect, Rect) {
         ((1280, 720), (0, 47, 1280, 673), (332, 10, 592, 36))
     }
 

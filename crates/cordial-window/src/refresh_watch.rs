@@ -75,6 +75,9 @@ pub fn outputs(window: &impl IsA<gtk::Window>) -> Vec<Output> {
         .collect()
 }
 
+/// The list last reported, shared so it can be taken and put back.
+type LastSeen = Rc<Cell<Option<Vec<Output>>>>;
+
 /// What [`watch`] remembers between rechecks, so a `notify::` storm on the
 /// surface does not recompute and log on every single property.
 struct State {
@@ -87,7 +90,7 @@ struct State {
     /// are `cordial_runtime`'s to apply once this list reaches a caller that
     /// can reach them; this equality is only "did anything at all change",
     /// deliberately coarser and not a substitute for that comparison.
-    last: Rc<Cell<Option<Vec<Output>>>>,
+    last: LastSeen,
     on_change: Rc<dyn Fn(&[Output])>,
 }
 
