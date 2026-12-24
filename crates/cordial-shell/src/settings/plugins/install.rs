@@ -19,7 +19,7 @@ use cordial_plugins::sign;
 use cordial_plugins::source::LocalFileSource;
 use cordial_plugins::unpack;
 
-use crate::settings::{choose_file, persist};
+use crate::settings::{choose_file, persist, suffix_button};
 use crate::shell_config::ShellConfig;
 
 use super::{build_plugin_row, display_name, govern, Tier};
@@ -44,9 +44,7 @@ fn build_install_group(
         .build();
 
     let row = adw::ActionRow::builder().title("Plugin archive (.tar.zst)").build();
-    let button = gtk::Button::with_label("Choose file…");
-    button.set_valign(gtk::Align::Center);
-    row.add_suffix(&button);
+    let button = suffix_button(&row, "Choose file…");
 
     let window = parent.as_ref().clone();
     let root = root.to_path_buf();
@@ -261,9 +259,7 @@ fn build_marketplace_entry_row(
         .subtitle(format!("{requests}{deps}"))
         .build();
 
-    let install = gtk::Button::with_label("Install");
-    install.set_valign(gtk::Align::Center);
-    row.add_suffix(&install);
+    let install = suffix_button(&row, "Install");
 
     if !opened.verified {
         // The refusal `marketplace::install` itself makes, said up front
@@ -431,9 +427,7 @@ fn build_marketplace_groups(
                 .unwrap_or_else(|| "Not set".to_string()),
         )
         .build();
-    let choose = gtk::Button::with_label("Choose…");
-    choose.set_valign(gtk::Align::Center);
-    dir_row.add_suffix(&choose);
+    let choose = suffix_button(&dir_row, "Choose…");
     config_group.add(&dir_row);
     {
         let window = parent.as_ref().clone();
@@ -469,9 +463,7 @@ fn build_marketplace_groups(
         .title("Nothing checked yet")
         .subtitle("Press \"Check for plugins\" to fetch the index.")
         .build();
-    let check = gtk::Button::with_label("Check for plugins");
-    check.set_valign(gtk::Align::Center);
-    status_row.add_suffix(&check);
+    let check = suffix_button(&status_row, "Check for plugins");
     config_group.add(&status_row);
 
     let listing_group = adw::PreferencesGroup::builder()

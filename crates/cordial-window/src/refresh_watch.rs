@@ -75,6 +75,9 @@ pub fn outputs(window: &impl IsA<gtk::Window>) -> Vec<Output> {
         .collect()
 }
 
+/// What [`watch`] calls with the new list.
+type OnChange = Rc<dyn Fn(&[Output])>;
+
 /// What [`watch`] remembers between rechecks, so a `notify::` storm on the
 /// surface does not recompute and log on every single property.
 struct State {
@@ -88,7 +91,7 @@ struct State {
     /// can reach them; this equality is only "did anything at all change",
     /// deliberately coarser and not a substitute for that comparison.
     last: Rc<Cell<Option<Vec<Output>>>>,
-    on_change: Rc<dyn Fn(&[Output])>,
+    on_change: OnChange,
 }
 
 impl State {

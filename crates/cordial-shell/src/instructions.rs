@@ -76,115 +76,45 @@ pub(crate) fn download_job() -> DownloadJob {
     })
 }
 
-/// `job` makes what a press of Download runs. An argument so that a test can
-/// finish a download without a network.
-fn present_for(
-    parent: &impl IsA<gtk::Window>,
-    rosemary: bool,
+/// What both buttons act on.
+#[derive(Clone)]
+struct Screen {
+    window: adw::Window,
+    meter: std::rc::Rc<Meter>,
+    /// The token of the download or copy that is running, if one is.
+    running: std::rc::Rc<std::cell::RefCell<Option<std::sync::Arc<cordial_update::provider::Cancel>>>>,
+    /// Starts the game, unless the window has been closed.
+    retry: std::rc::Rc<dyn Fn() -> bool>,
+}
+
+/// The Sober line and the button under it.
+fn sober_widgets(body: &gtk::Box, found: &cordial_update::provider::import::Found) -> (gtk::Label, gtk::Button) {
+    let line = gtk::Label::builder()
+        .label(sober_line(found))
+        .wrap(true)
+        .max_width_chars(60)
+        .justify(gtk::Justification::Center)
+        .build();
+    line.add_css_class("dim-label");
+    line.add_css_class("caption");
+    line.set_margin_top(12);
+    body.append(&line);
+    let button = gtk::Button::with_label("Copy Sober's build");
+    button.add_css_class("pill");
+    button.set_halign(gtk::Align::Center);
+    body.append(&button);
+    (line, button)
+}
+
+/// Download, or cancel the download: one button, and `running` says which.
+fn wire_fetch(
+    fetch: &gtk::Button,
+    checked: gtk::Label,
+    copy_button: gtk::glib::WeakRef<gtk::Button>,
     job: fn() -> DownloadJob,
-    retry: impl Fn() -> bool + 'static,
+    screen: Screen,
 ) {
-    let status = adw::StatusPage::builder()
-        .icon_name("system-software-install-symbolic")
-        .title(if rosemary { "No macOS Roblox build found" } else { "No Roblox build found" })
-        .description(if rosemary {
-            "Cordial (rosemary) runs Roblox's macOS build. Cordial downloads it and keeps its own copy."
-        } else {
-            ADVICE
-        })
-        .build();
-
-    let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    body.set_halign(gtk::Align::Center);
-
-    let fetch = gtk::Button::with_label(FETCH);
-    fetch.add_css_class("suggested-action");
-    fetch.add_css_class("pill");
-    fetch.set_halign(gtk::Align::Center);
-    body.append(&fetch);
-
-    let checked = gtk::Label::builder().label(CHECKED).wrap(true).justify(gtk::Justification::Center).build();
-    checked.add_css_class("dim-label");
-    checked.add_css_class("caption");
-    body.append(&checked);
-
-    // Only when there is something to copy that the store does not already
-    // hold. Looked for here, on the main thread, because it opens two archives
-    // and reads one version string -- the same order of cost as the version
-    // scan `diagnostics` already does when the launcher draws.
-    let sober =
-        if rosemary { None } else { cordial_update::provider::import::sober_offer(&cordial_update::store::list()) };
-    let copy = sober.as_ref().map(|found| {
-        let line = gtk::Label::builder()
-            .label(sober_line(found))
-            .wrap(true)
-            .max_width_chars(60)
-            .justify(gtk::Justification::Center)
-            .build();
-        line.add_css_class("dim-label");
-        line.add_css_class("caption");
-        line.set_margin_top(12);
-        body.append(&line);
-        let button = gtk::Button::with_label("Copy Sober's build");
-        button.add_css_class("pill");
-        button.set_halign(gtk::Align::Center);
-        body.append(&button);
-        (line, button)
-    });
-
-    // The bar replaces the button in place rather than opening in front of it.
-    // See `download_progress`: a second window for one action leaves two things
-    // to dismiss and says nothing this space could not.
-    let meter = Meter::new();
-    meter.widget().set_width_request(320);
-    body.append(meter.widget());
-
-    status.set_child(Some(&body));
-
-    let header = adw::HeaderBar::new();
-    let toolbar = adw::ToolbarView::new();
-    toolbar.add_top_bar(&header);
-    toolbar.set_content(Some(&status));
-
-    let window = adw::Window::builder()
-        .transient_for(parent)
-        .modal(true)
-        .title("Set up Roblox")
-        .default_width(560)
-        .default_height(if copy.is_some() { 660 } else { 520 })
-        .content(&toolbar)
-        .build();
-
-    let to_close = window.clone();
-    // **Closing this window is a no.** A download that outlived it used to
-    // start the game by itself minutes later, over whatever the user had gone
-    // on to do. Asked here rather than of the download, which can finish
-    // between the close and the cancel being seen.
-    let retry = {
-        let window = window.clone();
-        std::rc::Rc::new(move || window.is_visible() && retry())
-    };
-    let (to_close_for_copy, retry_for_copy) = (to_close.clone(), retry.clone());
-    let (fetch_for_copy, meter_for_copy) = (fetch.clone(), meter.clone());
-    // What a press, or closing the window, stops while a download or a copy
-    // runs, and empty otherwise. One click handler reads it, because a second
-    // handler for Cancel ran *after* this one: the press started another
-    // download and then stopped the first.
-    let running = std::rc::Rc::new(std::cell::RefCell::new(None::<std::sync::Arc<cordial_update::provider::Cancel>>));
-    let running_for_copy = running.clone();
-    // Off while a download runs: a press then took the download's place in
-    // `running`, and Cancel and closing the window no longer reached it.
-    // Weak, because the copy's handler holds the download button.
-    let copy_button = copy.as_ref().map(|(_, button)| button.downgrade()).unwrap_or_default();
-    window.connect_close_request({
-        let running = running.clone();
-        move |_| {
-            if let Some(cancel) = running.borrow().as_ref() {
-                cancel.stop();
-            }
-            gtk::glib::Propagation::Proceed
-        }
-    });
+    let Screen { window, meter, running, retry } = screen;
     fetch.connect_clicked(move |b| {
         if let Some(cancel) = running.borrow().as_ref() {
             cancel.stop();
@@ -209,7 +139,7 @@ fn present_for(
         let checked = checked.clone();
         let meter = meter.clone();
         let failed_meter = meter.clone();
-        let to_close = to_close.clone();
+        let to_close = window.clone();
         let retry = retry.clone();
         let running = running.clone();
         let copy_button = copy_button.clone();
@@ -252,57 +182,159 @@ fn present_for(
             },
         );
     });
+}
 
-    if let (Some((line, button)), Some(found)) = (copy, sober) {
-        let (to_close, retry) = (to_close_for_copy, retry_for_copy);
-        let (fetch, meter) = (fetch_for_copy, meter_for_copy);
-        button.connect_clicked(move |b| {
-            // Nothing else may start while the copy runs: both write the
-            // store's one install directory, and the second would be refused
-            // by its lock with a sentence about "another Cordial".
-            b.set_sensitive(false);
-            fetch.set_sensitive(false);
-            line.set_visible(false);
-            b.set_label("Copying...");
-            meter.start();
-            let cancel = std::sync::Arc::new(cordial_update::provider::Cancel::new());
-            *running_for_copy.borrow_mut() = Some(cancel.clone());
-            let running = running_for_copy.clone();
-            let (b, fetch, line) = (b.clone(), fetch.clone(), line.clone());
-            let (meter_step, meter_done) = (meter.clone(), meter.clone());
-            let (to_close, retry, found) = (to_close.clone(), retry.clone(), found.clone());
-            updater::on_worker_reporting(
-                move |report: &dyn Fn(cordial_update::provider::Progress)| {
-                    cordial_update::provider::import_and_tidy(
-                        &found,
-                        cordial_update::store::Source::Sober,
-                        &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions),
-                        &cancel,
-                        &mut |p| report(p),
-                    )
-                    .map_err(|e| e.to_string())
-                },
-                move |step| meter_step.step(&step),
-                move |outcome| {
-                    running.borrow_mut().take();
-                    match outcome {
-                        Ok(version) => {
-                            meter_done.finish(&version);
-                            if retry() {
-                                to_close.close();
-                            }
-                        }
-                        Err(why) => {
-                            meter_done.failed(&why);
-                            b.set_sensitive(true);
-                            b.set_label("Copy Sober's build");
-                            fetch.set_sensitive(true);
-                            line.set_visible(true);
+/// Copy Sober's build into the store, behind the same bar as a download.
+fn wire_copy(
+    button: &gtk::Button,
+    line: gtk::Label,
+    found: cordial_update::provider::import::Found,
+    fetch: gtk::Button,
+    screen: Screen,
+) {
+    let Screen { window: to_close, meter, running: running_for_copy, retry } = screen;
+    button.connect_clicked(move |b| {
+        // Nothing else may start while the copy runs: both write the
+        // store's one install directory, and the second would be refused
+        // by its lock with a sentence about "another Cordial".
+        b.set_sensitive(false);
+        fetch.set_sensitive(false);
+        line.set_visible(false);
+        b.set_label("Copying...");
+        meter.start();
+        let cancel = std::sync::Arc::new(cordial_update::provider::Cancel::new());
+        *running_for_copy.borrow_mut() = Some(cancel.clone());
+        let running = running_for_copy.clone();
+        let (b, fetch, line) = (b.clone(), fetch.clone(), line.clone());
+        let (meter_step, meter_done) = (meter.clone(), meter.clone());
+        let (to_close, retry, found) = (to_close.clone(), retry.clone(), found.clone());
+        updater::on_worker_reporting(
+            move |report: &dyn Fn(cordial_update::provider::Progress)| {
+                cordial_update::provider::import_and_tidy(
+                    &found,
+                    cordial_update::store::Source::Sober,
+                    &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions),
+                    &cancel,
+                    &mut |p| report(p),
+                )
+                .map_err(|e| e.to_string())
+            },
+            move |step| meter_step.step(&step),
+            move |outcome| {
+                running.borrow_mut().take();
+                match outcome {
+                    Ok(version) => {
+                        meter_done.finish(&version);
+                        if retry() {
+                            to_close.close();
                         }
                     }
-                },
-            );
-        });
+                    Err(why) => {
+                        meter_done.failed(&why);
+                        b.set_sensitive(true);
+                        b.set_label("Copy Sober's build");
+                        fetch.set_sensitive(true);
+                        line.set_visible(true);
+                    }
+                }
+            },
+        );
+    });
+}
+
+/// `job` makes what a press of Download runs. An argument so that a test can
+/// finish a download without a network.
+fn present_for(
+    parent: &impl IsA<gtk::Window>,
+    rosemary: bool,
+    job: fn() -> DownloadJob,
+    retry: impl Fn() -> bool + 'static,
+) {
+    let status = adw::StatusPage::builder()
+        .icon_name("system-software-install-symbolic")
+        .title(if rosemary { "No macOS Roblox build found" } else { "No Roblox build found" })
+        .description(if rosemary {
+            "Cordial (rosemary) runs Roblox's macOS build. Cordial downloads it and keeps its own copy."
+        } else {
+            ADVICE
+        })
+        .build();
+
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    body.set_halign(gtk::Align::Center);
+
+    let fetch = gtk::Button::with_label(FETCH);
+    fetch.add_css_class("suggested-action");
+    fetch.add_css_class("pill");
+    fetch.set_halign(gtk::Align::Center);
+    body.append(&fetch);
+
+    let checked = gtk::Label::builder().label(CHECKED).wrap(true).justify(gtk::Justification::Center).build();
+    checked.add_css_class("dim-label");
+    checked.add_css_class("caption");
+    body.append(&checked);
+
+    // Only when there is something to copy that the store does not already
+    // hold. Looked for here, on the main thread, because it opens two archives
+    // and reads one version string -- the same order of cost as the version
+    // scan `diagnostics` already does when the launcher draws.
+    let sober =
+        if rosemary { None } else { cordial_update::provider::import::sober_offer(&cordial_update::store::list()) };
+    let copy = sober.as_ref().map(|found| sober_widgets(&body, found));
+
+    // The bar replaces the button in place rather than opening in front of it.
+    // See `download_progress`: a second window for one action leaves two things
+    // to dismiss and says nothing this space could not.
+    let meter = Meter::new();
+    meter.widget().set_width_request(320);
+    body.append(meter.widget());
+
+    status.set_child(Some(&body));
+
+    let header = adw::HeaderBar::new();
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(&header);
+    toolbar.set_content(Some(&status));
+
+    let window = adw::Window::builder()
+        .transient_for(parent)
+        .modal(true)
+        .title("Set up Roblox")
+        .default_width(560)
+        .default_height(if copy.is_some() { 660 } else { 520 })
+        .content(&toolbar)
+        .build();
+
+    // **Closing this window is a no.** A download that outlived it used to
+    // start the game by itself minutes later, over whatever the user had gone
+    // on to do. Asked here rather than of the download, which can finish
+    // between the close and the cancel being seen.
+    let retry = {
+        let window = window.clone();
+        std::rc::Rc::new(move || window.is_visible() && retry())
+    };
+    // What a press, or closing the window, stops while a download or a copy
+    // runs, and empty otherwise. One click handler reads it, because a second
+    // handler for Cancel ran *after* this one: the press started another
+    // download and then stopped the first.
+    let running = std::rc::Rc::new(std::cell::RefCell::new(None::<std::sync::Arc<cordial_update::provider::Cancel>>));
+    let screen = Screen { window: window.clone(), meter, running: running.clone(), retry };
+    // Off while a download runs: a press then took the download's place in
+    // `running`, and Cancel and closing the window no longer reached it.
+    // Weak, because the copy's handler holds the download button.
+    let copy_button = copy.as_ref().map(|(_, button)| button.downgrade()).unwrap_or_default();
+    window.connect_close_request({
+        let running = running.clone();
+        move |_| {
+            if let Some(cancel) = running.borrow().as_ref() {
+                cancel.stop();
+            }
+            gtk::glib::Propagation::Proceed
+        }
+    });
+    wire_fetch(&fetch, checked, copy_button, job, screen.clone());
+    if let (Some((line, button)), Some(found)) = (copy, sober) {
+        wire_copy(&button, line, found, fetch, screen);
     }
 
     crate::window::close_on_escape(&window);

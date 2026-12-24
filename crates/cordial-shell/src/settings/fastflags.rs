@@ -1,6 +1,7 @@
 //! The FastFlags page: the profile's flags.json edited as text, with highlighting and import.
 
 use std::cell::RefCell;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use libadwaita as adw;
@@ -8,6 +9,8 @@ use libadwaita::gtk;
 use libadwaita::prelude::*;
 
 use crate::shell_config::ShellConfig;
+
+use super::notice;
 
 /// The colour tags the FastFlags editor paints with, in scanner order. A list
 /// because every user walks the whole set.
@@ -76,6 +79,180 @@ fn apply_highlight(buffer: &gtk::TextBuffer, tags: &HighlightTags) {
     }
 }
 
+/// Everything in the box.
+fn buffer_text(buffer: &gtk::TextBuffer) -> String {
+    buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string()
+}
+
+/// The box, filled from the file and filled again each time the page is shown.
+fn editor_view(path: Option<PathBuf>) -> gtk::TextView {
+    let view = gtk::TextView::builder()
+        .monospace(true)
+        .top_margin(10)
+        .bottom_margin(10)
+        .left_margin(12)
+        .right_margin(12)
+        .build();
+    let existing = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+    view.buffer().set_text(shown(&existing));
+    view.buffer().set_modified(false);
+    // General's Frame rate row writes this file too, so Apply on a box filled
+    // before it did would undo the choice. Unsaved typing is kept instead.
+    if let Some(path) = path {
+        view.connect_map(move |view| {
+            if !view.buffer().is_modified() {
+                if let Ok(text) = std::fs::read_to_string(&path) {
+                    view.buffer().set_text(shown(&text));
+                    view.buffer().set_modified(false);
+                }
+            }
+        });
+    }
+    view
+}
+
+/// Colour tags, made once and recoloured when the theme flips. A `TextTag`
+/// holds a literal colour, so unlike a CSS class it does not follow the
+/// palette on its own -- a page that looked right in dark mode would be
+/// unreadable the moment somebody switched to light.
+fn wire_live_check(view: &gtk::TextView, status_label: &gtk::Label, apply: &gtk::Button) {
+    let tags = highlight_tags(&view.buffer());
+    {
+        let buffer = view.buffer();
+        let tags = tags.clone();
+        adw::StyleManager::default().connect_dark_notify(move |manager| {
+            recolour(&tags, manager.is_dark());
+            apply_highlight(&buffer, &tags);
+        });
+    }
+    recolour(&tags, adw::StyleManager::default().is_dark());
+
+    // One handler for both jobs, because they answer the same question about
+    // the same text and running them apart would let the colours and the
+    // status disagree for a keystroke.
+    let refresh = {
+        let tags = tags.clone();
+        let status_label = status_label.clone();
+        let apply = apply.clone();
+        move |buffer: &gtk::TextBuffer| {
+            apply_highlight(buffer, &tags);
+            let text = buffer_text(buffer);
+            status_label.remove_css_class("error");
+            match cordial_plugins::flag_document::parse(&text) {
+                Ok(values) => {
+                    status_label.add_css_class("dim-label");
+                    status_label.set_label(&match values.len() {
+                        0 => "No overrides. The engine's own defaults apply.".to_string(),
+                        1 => "1 override.".to_string(),
+                        n => format!("{n} overrides."),
+                    });
+                    apply.set_sensitive(true);
+                }
+                Err(e) => {
+                    status_label.remove_css_class("dim-label");
+                    status_label.add_css_class("error");
+                    status_label.set_label(&e);
+                    // **Insensitive rather than allowed-and-refused.** Nothing
+                    // is written when the document does not parse either way,
+                    // so the only difference is whether pressing the button
+                    // teaches you that.
+                    apply.set_sensitive(false);
+                }
+            }
+        }
+    };
+    view.buffer().connect_changed({
+        let refresh = refresh.clone();
+        move |buffer| refresh(buffer)
+    });
+    refresh(&view.buffer());
+}
+
+/// **Import merges into what is there and saves at once**, unlike the text
+/// box, which saves on Apply: choosing a file is the whole gesture, and a
+/// second press to confirm it would be the step people forget. What was in
+/// the box, saved or not, is kept and the file's flags land on top; the box
+/// then shows what was written. Per entry, so one value the check refuses
+/// costs that flag and not the list -- see `flag_document::import`.
+fn wire_import(
+    import: &gtk::Button,
+    view: &gtk::TextView,
+    dialog: &adw::PreferencesDialog,
+    profile_dir: Option<PathBuf>,
+) {
+    let view = view.clone();
+    let dialog = dialog.clone();
+    import.connect_clicked(move |button| {
+        let Some(dir) = profile_dir.clone() else {
+            dialog.add_toast(adw::Toast::new("There is no profile directory to save into."));
+            return;
+        };
+        let parent = button.root().and_downcast::<gtk::Window>();
+        let json = gtk::FileFilter::new();
+        json.set_name(Some("Flag lists (JSON)"));
+        json.add_suffix("json");
+        let filters = gtk::gio::ListStore::new::<gtk::FileFilter>();
+        filters.append(&json);
+        let view = view.clone();
+        let dialog = dialog.clone();
+        gtk::FileDialog::builder().title("Import FastFlags").filters(&filters).build().open(
+            parent.as_ref(),
+            gtk::gio::Cancellable::NONE,
+            move |result| {
+                // A dismissed picker is an error result too.
+                let Ok(file) = result else { return };
+                let Some(source) = file.path() else {
+                    dialog.add_toast(adw::Toast::new("That file has no path Cordial can read."));
+                    return;
+                };
+                import_flags_file(&view, &dialog, &dir, &source);
+            },
+        );
+    });
+}
+
+/// The Apply button: save the box as it stands, or say why not.
+fn apply_flags(view: &gtk::TextView, dialog: &adw::PreferencesDialog, profile_dir: Option<&Path>) {
+    let buffer = view.buffer();
+    let text = buffer_text(&buffer);
+    let Some(dir) = profile_dir else {
+        dialog.add_toast(adw::Toast::new("There is no profile directory to save into."));
+        return;
+    };
+    match cordial_plugins::flag_document::parse(&text) {
+        // Named, because "invalid JSON" against a long paste makes
+        // somebody bisect their own document by hand.
+        Err(e) => dialog.add_toast(adw::Toast::new(&format!("Not saved — {e}"))),
+        Ok(values) => {
+            let target = cordial_plugins::flag_document::path_in(dir);
+            match cordial_plugins::flag_document::write(&target, &values) {
+                Err(e) => dialog.add_toast(adw::Toast::new(&format!("Could not save: {e}"))),
+                Ok(()) => {
+                    // **Show back what was written, not what was
+                    // typed.** A paste arrives with whatever
+                    // indentation its author used, tabs included, and
+                    // the file is written two-space pretty-printed
+                    // regardless -- so leaving the box as typed means
+                    // the editor and the file disagree the moment you
+                    // save. Rewriting it is also the whole of "make
+                    // the whitespace apply automatically": no
+                    // formatter to configure, because the canonical
+                    // form is whatever the loader will read back.
+                    if let Ok(pretty) = serde_json::to_string_pretty(&values) {
+                        buffer.set_text(shown(&format!("{pretty}\n")));
+                    }
+                    buffer.set_modified(false);
+                    dialog.add_toast(adw::Toast::new(&format!(
+                        "Saved {} flag{}. DF flags apply now, others at the next launch.",
+                        values.len(),
+                        if values.len() == 1 { "" } else { "s" }
+                    )));
+                }
+            }
+        }
+    }
+}
+
 /// "FastFlags" — the user's own `flags.json`, edited as text.
 ///
 /// A page of its own because somebody with a flag list to paste came for exactly
@@ -87,9 +264,6 @@ pub(super) fn build_fastflags_page(
     config: Rc<RefCell<ShellConfig>>,
     dialog: &adw::PreferencesDialog,
 ) -> adw::PreferencesPage {
-    use gtk::prelude::TextBufferExt;
-    use gtk::prelude::TextViewExt;
-
     let page = adw::PreferencesPage::builder()
         .title("FastFlags")
         .name("fastflags")
@@ -118,28 +292,7 @@ pub(super) fn build_fastflags_page(
     let apply = gtk::Button::with_label("Apply");
     apply.add_css_class("suggested-action");
 
-    let view = gtk::TextView::builder()
-        .monospace(true)
-        .top_margin(10)
-        .bottom_margin(10)
-        .left_margin(12)
-        .right_margin(12)
-        .build();
-    let existing = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
-    view.buffer().set_text(shown(&existing));
-    view.buffer().set_modified(false);
-    // General's Frame rate row writes this file too, so Apply on a box filled
-    // before it did would undo the choice. Unsaved typing is kept instead.
-    if let Some(path) = path.clone() {
-        view.connect_map(move |view| {
-            if !view.buffer().is_modified() {
-                if let Ok(text) = std::fs::read_to_string(&path) {
-                    view.buffer().set_text(shown(&text));
-                    view.buffer().set_modified(false);
-                }
-            }
-        });
-    }
+    let view = editor_view(path.clone());
 
     // A framed scroller and nothing else in the card. The path used to sit in
     // an `AdwActionRow` above the text inside the same card, which read as a
@@ -193,99 +346,9 @@ pub(super) fn build_fastflags_page(
     group.add(&footer);
     page.add(&group);
 
-    // Colour tags, made once and recoloured when the theme flips. A `TextTag`
-    // holds a literal colour, so unlike a CSS class it does not follow the
-    // palette on its own -- a page that looked right in dark mode would be
-    // unreadable the moment somebody switched to light.
-    let tags = highlight_tags(&view.buffer());
-    {
-        let buffer = view.buffer();
-        let tags = tags.clone();
-        adw::StyleManager::default().connect_dark_notify(move |manager| {
-            recolour(&tags, manager.is_dark());
-            apply_highlight(&buffer, &tags);
-        });
-    }
-    recolour(&tags, adw::StyleManager::default().is_dark());
+    wire_live_check(&view, &status_label, &apply);
 
-    // One handler for both jobs, because they answer the same question about
-    // the same text and running them apart would let the colours and the
-    // status disagree for a keystroke.
-    let refresh = {
-        let tags = tags.clone();
-        let status_label = status_label.clone();
-        let apply = apply.clone();
-        move |buffer: &gtk::TextBuffer| {
-            apply_highlight(buffer, &tags);
-            let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string();
-            status_label.remove_css_class("error");
-            match cordial_plugins::flag_document::parse(&text) {
-                Ok(values) => {
-                    status_label.add_css_class("dim-label");
-                    status_label.set_label(&match values.len() {
-                        0 => "No overrides. The engine's own defaults apply.".to_string(),
-                        1 => "1 override.".to_string(),
-                        n => format!("{n} overrides."),
-                    });
-                    apply.set_sensitive(true);
-                }
-                Err(e) => {
-                    status_label.remove_css_class("dim-label");
-                    status_label.add_css_class("error");
-                    status_label.set_label(&e);
-                    // **Insensitive rather than allowed-and-refused.** Nothing
-                    // is written when the document does not parse either way,
-                    // so the only difference is whether pressing the button
-                    // teaches you that.
-                    apply.set_sensitive(false);
-                }
-            }
-        }
-    };
-    view.buffer().connect_changed({
-        let refresh = refresh.clone();
-        move |buffer| refresh(buffer)
-    });
-    refresh(&view.buffer());
-
-    // **Import merges into what is there and saves at once**, unlike the text
-    // box, which saves on Apply: choosing a file is the whole gesture, and a
-    // second press to confirm it would be the step people forget. What was in
-    // the box, saved or not, is kept and the file's flags land on top; the box
-    // then shows what was written. Per entry, so one value the check refuses
-    // costs that flag and not the list -- see `flag_document::import`.
-    {
-        let view = view.clone();
-        let dialog = dialog.clone();
-        let profile_dir = profile_dir.clone();
-        import.connect_clicked(move |button| {
-            let Some(dir) = profile_dir.clone() else {
-                dialog.add_toast(adw::Toast::new("There is no profile directory to save into."));
-                return;
-            };
-            let parent = button.root().and_downcast::<gtk::Window>();
-            let json = gtk::FileFilter::new();
-            json.set_name(Some("Flag lists (JSON)"));
-            json.add_suffix("json");
-            let filters = gtk::gio::ListStore::new::<gtk::FileFilter>();
-            filters.append(&json);
-            let view = view.clone();
-            let dialog = dialog.clone();
-            gtk::FileDialog::builder().title("Import FastFlags").filters(&filters).build().open(
-                parent.as_ref(),
-                gtk::gio::Cancellable::NONE,
-                move |result| {
-                    // A dismissed picker is an error result too.
-                    let Ok(file) = result else { return };
-                    let Some(source) = file.path() else {
-                        dialog.add_toast(adw::Toast::new("That file has no path Cordial can read."));
-                        return;
-                    };
-                    import_flags_file(&view, &dialog, &dir, &source);
-                },
-            );
-        });
-    }
+    wire_import(&import, &view, dialog, profile_dir.clone());
     {
         let view = view.clone();
         clear.connect_clicked(move |_| {
@@ -297,46 +360,7 @@ pub(super) fn build_fastflags_page(
     {
         let view = view.clone();
         let dialog = dialog.clone();
-        apply.connect_clicked(move |_| {
-            let buffer = view.buffer();
-            let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string();
-            let Some(dir) = profile_dir.clone() else {
-                dialog.add_toast(adw::Toast::new("There is no profile directory to save into."));
-                return;
-            };
-            match cordial_plugins::flag_document::parse(&text) {
-                // Named, because "invalid JSON" against a long paste makes
-                // somebody bisect their own document by hand.
-                Err(e) => dialog.add_toast(adw::Toast::new(&format!("Not saved — {e}"))),
-                Ok(values) => {
-                    let target = cordial_plugins::flag_document::path_in(&dir);
-                    match cordial_plugins::flag_document::write(&target, &values) {
-                        Err(e) => dialog.add_toast(adw::Toast::new(&format!("Could not save: {e}"))),
-                        Ok(()) => {
-                            // **Show back what was written, not what was
-                            // typed.** A paste arrives with whatever
-                            // indentation its author used, tabs included, and
-                            // the file is written two-space pretty-printed
-                            // regardless -- so leaving the box as typed means
-                            // the editor and the file disagree the moment you
-                            // save. Rewriting it is also the whole of "make
-                            // the whitespace apply automatically": no
-                            // formatter to configure, because the canonical
-                            // form is whatever the loader will read back.
-                            if let Ok(pretty) = serde_json::to_string_pretty(&values) {
-                                buffer.set_text(shown(&format!("{pretty}\n")));
-                            }
-                            buffer.set_modified(false);
-                            dialog.add_toast(adw::Toast::new(&format!(
-                                "Saved {} flag{}. DF flags apply now, others at the next launch.",
-                                values.len(),
-                                if values.len() == 1 { "" } else { "s" }
-                            )));
-                        }
-                    }
-                }
-            }
-        });
+        apply.connect_clicked(move |_| apply_flags(&view, &dialog, profile_dir.as_deref()));
     }
 
     page
@@ -348,14 +372,8 @@ pub(super) fn build_fastflags_page(
 /// Split from the button so the widget wiring stays a few lines. Everything that
 /// decides anything is `flag_document::import` and `merge`, which are tested;
 /// this only moves their results to the screen.
-fn import_flags_file(
-    view: &gtk::TextView,
-    dialog: &adw::PreferencesDialog,
-    profile_dir: &std::path::Path,
-    source: &std::path::Path,
-) {
+fn import_flags_file(view: &gtk::TextView, dialog: &adw::PreferencesDialog, profile_dir: &Path, source: &Path) {
     use cordial_plugins::flag_document as fd;
-    use gtk::prelude::{TextBufferExt, TextViewExt};
 
     let text = match std::fs::read_to_string(source) {
         Ok(t) => t,
@@ -372,7 +390,7 @@ fn import_flags_file(
         }
     };
     let buffer = view.buffer();
-    let current = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false).to_string();
+    let current = buffer_text(&buffer);
     // The box may hold a document that does not parse; merging into it would
     // discard whatever is wrong with it.
     let mut flags = match fd::parse(&current) {
@@ -411,9 +429,7 @@ fn import_flags_file(
             imported.unrecognised.join("\n")
         ));
     }
-    let alert = adw::AlertDialog::new(Some(&summary), Some(&body));
-    alert.add_response("ok", "OK");
-    alert.present(Some(dialog));
+    notice(dialog, &summary, &body);
 }
 
 /// `text` as the box shows it: nothing at all when there are no overrides. With

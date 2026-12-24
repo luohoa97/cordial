@@ -53,10 +53,6 @@ pub enum Decision {
 }
 
 impl Decision {
-    pub fn is_cairo(&self) -> bool {
-        self.cairo().is_some()
-    }
-
     /// Why cairo was chosen and what leaving GTK alone would have cost, for
     /// the client's log line and the doctor, which must not word it twice.
     pub fn cairo(&self) -> Option<(&str, &'static str)> {
@@ -121,10 +117,13 @@ pub fn decide(user: Option<&str>, probed: &Result<Vec<Device>, Failure>) -> Deci
     }
 }
 
+/// The thread asking Vulkan what it has.
+type Probe = JoinHandle<Result<Vec<Device>, Failure>>;
+
 /// The probe, started and not yet collected. `None` when [`begin`] was not
 /// called, which is what a test binary or a client that never opens a GTK
 /// window looks like, and [`settle`] then does nothing.
-static PENDING: Mutex<Option<JoinHandle<Result<Vec<Device>, Failure>>>> = Mutex::new(None);
+static PENDING: Mutex<Option<Probe>> = Mutex::new(None);
 
 /// Start the probe in the background, unless the user already chose.
 ///
@@ -259,6 +258,12 @@ pub fn settle() -> Option<Decision> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl Decision {
+        fn is_cairo(&self) -> bool {
+            self.cairo().is_some()
+        }
+    }
 
     fn device(kind: Kind, name: &str) -> Device {
         Device {
