@@ -304,6 +304,8 @@ impl Shelf {
         let imp = self.imp();
         let games = imp.cards.borrow().len();
         let (choose, join) = (self.downgrade(), self.downgrade());
+        // Its widgets are made anew, and the one with the focus goes with the old.
+        let focused = has_focus_inside(self.list());
         self.others().build(
             imp.layout.get(),
             games,
@@ -321,6 +323,9 @@ impl Shelf {
         self.others().select(self.chosen());
         self.show_now();
         self.show_pictures();
+        if focused {
+            self.list().child_focus(gtk::DirectionType::TabForward);
+        }
     }
 
     /// Which game Play is for, in the layouts where it is for one.
@@ -746,6 +751,31 @@ mod tests {
         assert_ne!(button(), before);
         shelf.show(&[], dirs[1].path());
         assert!(shelf.is_empty() && shelf.imp().row.first_child().is_none());
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run alone with isolated XDG directories"]
+    fn a_new_order_leaves_the_focus_on_the_games_in_the_other_layouts() {
+        use cordial_shell::network::{save, Mode, NetworkConfig};
+        adw::init().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        save(dir.path(), &NetworkConfig { mode: Mode::VpnRequired, check: vec!["false".into()] }).unwrap();
+        let games = |order: [u64; 3]| order.map(|universe| Played { universe, place: universe, ..Default::default() });
+        for layout in [LauncherLayout::Sidebar, LauncherLayout::Backdrop, LauncherLayout::PlayerCard] {
+            let shelf = Shelf::new();
+            shelf.set_layout(layout);
+            shelf.show(&games([1, 2, 3]), dir.path());
+            let view = shelf.list();
+            let window = gtk::Window::builder().child(view).build();
+            window.present();
+            while !view.is_mapped() || view.width() == 0 {
+                glib::MainContext::default().iteration(true);
+            }
+            assert!(view.child_focus(gtk::DirectionType::TabForward) && has_focus_inside(view), "{layout:?}");
+            shelf.show(&games([2, 1, 3]), dir.path());
+            assert!(has_focus_inside(view), "{layout:?}");
+            window.destroy();
+        }
     }
 
     #[test]
