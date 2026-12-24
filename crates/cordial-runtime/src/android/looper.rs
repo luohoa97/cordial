@@ -350,8 +350,8 @@ pub struct Looper {
 }
 
 thread_local! {
-        /// Per-thread, as `ALooper_forThread` requires. Leaked on first use: the
-        /// engine holds the pointer for the thread's lifetime.
+    /// Per-thread, as `ALooper_forThread` requires. Leaked on first use: the
+    /// engine holds the pointer for the thread's lifetime.
     static LOOPER: RefCell<Option<&'static Looper>> = const { RefCell::new(None) };
 }
 
@@ -617,7 +617,8 @@ pub fn pump(duration: std::time::Duration, game_activity_handle: Option<i64>) {
                     // sends at cold start (mocktail's bring-up does,
                     // `src/legacy/legacy_runtime.cc`, Apache-2.0, read there and
                     // not copied). Aimed at the freeze where presents stop at 1.
-                    // The timing is the experiment, hence a script action.
+                    // A script action because the timing matters: too early and
+                    // there is no renderer, too late and it has wedged.
                     "redraw" => redraw_requested = true,
                     "focus-off" => focus_override = Some(false),
                     "focus-on" => focus_override = Some(true),
@@ -1403,7 +1404,7 @@ extern "C" fn looper_poll_once(
 
     // The idle backoff, only for the zero timeout the engine spins on. Making
     // each call cheaper does not help, since the loop free-runs
-    // (`docs/analysis/log-startup.md`): once enough polls in a row are empty,
+    // (`docs/analysis/startup-and-idle-cost.md`): once enough polls in a row are empty,
     // sleep before looking. Any event or wake resets the streak.
     let backoff_ns = zero_timeout_coalesce_ns();
     if timeout_millis == 0
