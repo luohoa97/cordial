@@ -1,13 +1,11 @@
 //! Getting the character's files from Roblox, and keeping them.
 //!
-//! The address of a character's 3D files is only given to somebody signed in, so
-//! asking for it is the one request here that carries the login. It is made
-//! only when there is no copy, or when the public picture of the character shows
-//! that it was changed, and never within [`BETWEEN`] of the last time. Everything
-//! else is public and goes out without it.
+//! Asking for the address of a character's 3D files is the one request here
+//! that carries the login. It is made only when there is no copy or the public
+//! picture shows a change, and never within [`BETWEEN`] of the last time.
 //!
-//! Blocking throughout: call it from a worker, and only when the profile's VPN
-//! check allows it (ADR-016).
+//! Blocking: call it from a worker, and only when the profile's VPN check
+//! allows it (ADR-016).
 
 use std::io::Write as _;
 use std::path::Path;
@@ -62,10 +60,8 @@ fn may_ask(kept: &Path) -> bool {
 }
 
 /// The files of `user`'s character: the copy in `kept` while it is still right,
-/// or new ones, which are then kept there.
-///
-/// An old copy is better than none, so it is what comes back when Roblox does
-/// not answer, or was asked a moment ago.
+/// or new ones, then kept there. An old copy is better than none, so it is
+/// returned when Roblox does not answer or was just asked.
 pub fn files(kept: &Path, user: u64, transport: &Transport<'_>) -> Option<Files> {
     let copy = load(kept, user);
     let picture = picture(user, transport.public, transport.wait);

@@ -115,10 +115,9 @@ pub struct Solid {
     pub order: Vec<u16>,
 }
 
-/// How much of its surroundings and how much of the sun each corner of the logo
-/// sees with the rest of the logo in the way: of so many rays, how many got out,
-/// a byte each. The logo never moves, so this is worked out once, by the test
-/// `the_light_is_what_the_solid_lets_through`, which also writes the file.
+/// For each corner, how many of its rays toward the surroundings and the sun
+/// got out past the rest of the logo, a byte each. Written by the test
+/// `the_light_is_what_the_solid_lets_through`.
 const TRACED: &[u8] = include_bytes!("light.bin");
 const RAYS: [u8; 2] = [144, 48];
 
