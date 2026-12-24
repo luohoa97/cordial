@@ -1,16 +1,8 @@
 //! The session's own `cordial.runtime/1` server, which the launcher connects to
-//! in place of the runtime's (ADR-070 decision 5).
-//!
-//! **The launcher needs one codec and no new verbs**, so this is the protocol
-//! the runtime speaks, re-served: the events the session heard from the runtime
-//! are published again, and the one request that must reach the runtime,
-//! `lifecycle.stop`, is passed on. Everything else is answered here, because
-//! this process is the only controller the runtime has and a launcher that
-//! also connected to it would supersede the session and silence its plugins.
-//!
-//! Settings are declared unsupported for the same reason the Rosemary runtime
-//! declares them so: nothing applies one, and saying otherwise is the stub that
-//! lies.
+//! instead of the runtime (ADR-070 decision 5). Heard events are republished and
+//! only `lifecycle.stop` is passed on: a launcher connected to the runtime itself
+//! would supersede the session and silence its plugins. Settings are declared
+//! unsupported, because nothing applies one.
 
 use cordial_protocol::msg::{self, names, ClientIdent, RuntimeIdent};
 use cordial_protocol::settings::{Applies, Update};
@@ -83,10 +75,9 @@ impl Relay {
             names::GAME_LEFT => {
                 if let Ok(l) = ev.payload::<msg::GameLeft>() {
                     server.publish_game_left(l);
-                    // "Quit when you leave a game" is a launcher-level setting
-                    // (ADR-071): the session ends the game for any runtime that
-                    // reports leaving, instead of each runtime carrying its own
-                    // copy. Same gate the Android client uses.
+                    // "Quit when you leave a game" is the launcher's setting
+                    // (ADR-071), applied here for every runtime that reports
+                    // leaving.
                     if close_on_leave(std::env::var("CORDIAL_CLOSE_ON_LEAVE").ok().as_deref()) {
                         self.stop.store(true, Ordering::SeqCst);
                     }
@@ -122,10 +113,8 @@ impl Backend for Relay {
         }
     }
 
-    /// The wrapped runtime's id, from the manifest the launcher read, because
-    /// the launcher checks the handshake against it (spec section 1). The
-    /// version is the session's own: the runtime's is not known before the
-    /// link opens, and the launcher trusts the id and not the version.
+    /// The wrapped runtime's id from its manifest, which the launcher checks
+    /// (spec section 1). The version is the session's own.
     fn runtime(&self) -> RuntimeIdent {
         RuntimeIdent { id: self.runtime_id.clone(), version: env!("CARGO_PKG_VERSION").into() }
     }
