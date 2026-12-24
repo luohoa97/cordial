@@ -1,29 +1,19 @@
-// PulseAudio, a second host backend behind ADR-023's seam, for machines running
-// real `pulseaudio` or without `pipewire-pulse`.
+// PulseAudio, a second host backend (ADR-023), for machines running real
+// `pulseaudio` or without `pipewire-pulse`.
 //
-// ## The contract
+// The engine sets no rate or channel count and reads them back, and FMOD sizes
+// itself from `getFramesPerBurst`, so `rate_hz`, `channels` and `burst_frames`
+// must be what the server gave (docs/analysis/aaudio-contract.md).
 //
-// `OutputStream` is a *pull* interface, and PulseAudio's write callback fits it.
-// Two engine behaviours constrain it (docs/analysis/aaudio-contract.md): it sets
-// no rate or channel count and reads them back, so `rate_hz`, `channels` and
-// `burst_frames` must be what the server gave; and FMOD sizes itself from
-// `getFramesPerBurst`, so a guessed burst is a wrong buffer size.
+// Rules, from `pipewire_backend.h`. **The fill path may not lock, allocate,
+// free, log or make a syscall**: the engine's callback runs on PulseAudio's
+// mainloop thread, inside its lock. **`set_running(false)` writes silence rather
+// than corking**, which would take that lock and deadlock if called from the
+// callback. **Never hold a mutex of this file's across a `pa_*` call** (AB-BA);
+// every field the mainloop touches is set before connecting or is atomic.
 //
-// ## Rules, inherited from `pipewire_backend.h`
-//
-// 1. **The fill path may not lock, allocate, free, log or make a syscall.** The
-// engine's callback runs on PulseAudio's mainloop thread, inside its lock. 2.
-// **`set_running(false)` writes silence rather than corking**, so it is safe to
-// call from inside the fill callback; corking takes the mainloop lock and would
-// deadlock. 3. **Never hold a mutex of this file's across a `pa_*` call** (the
-// AB-BA shape). Every field the mainloop thread touches is set before connecting
-// or is atomic.
-//
-// ## Linked at run time
-//
-// `libpulse.so.0` is `dlsym`'d, so a machine without it loses this backend rather
-// than failing to start. Without the headers this compiles to a backend that
-// reports itself unavailable.
+// `libpulse.so.0` is `dlsym`'d, so a machine without it only loses this backend.
+// Without the headers this compiles to one that reports itself unavailable.
 
 #include "pipewire_backend.h"
 #include "cordial_log.h"
@@ -43,11 +33,8 @@
 namespace cordial::audio {
 namespace {
 
-/// Everything this file calls in `libpulse`, resolved once.
-///
-/// A table rather than a link line for the reason at the top of the file, and
-/// spelled out rather than macro-generated so that a missing symbol names
-/// itself in the log instead of failing as a null call.
+/// Everything this file calls in `libpulse`, resolved once. Spelled out, so a
+/// missing symbol names itself in the log.
 struct Pulse {
     pa_threaded_mainloop* (*mainloop_new)();
     void (*mainloop_free)(pa_threaded_mainloop*);
@@ -142,11 +129,8 @@ const Pulse* pulse() {
 
 namespace {
 
-/// One playback stream on a PulseAudio server.
-///
-/// The lifetime rule is `CallbackStream`'s: nothing is held until `open()` and
-/// nothing is held once `close()` returns, so a stream that has stopped is
-/// indistinguishable from one that never existed.
+/// One playback stream on a PulseAudio server. As `CallbackStream`, it holds
+/// nothing before `open()` or after `close()`.
 class PulseStream final : public OutputStream {
 public:
     PulseStream() = default;
@@ -295,16 +279,12 @@ bool PulseStream::connect_stream() {
     pa->stream_set_state_callback(stream_, &PulseStream::on_stream_state, this);
     pa->stream_set_write_callback(stream_, &PulseStream::on_write, this);
 
-    // `nullptr` for the sink means "follow the server's default", and, like
-    // PipeWire's empty target, it keeps following it when the default changes.
-    // That property is the reason `CORDIAL_AUDIO_SINK` means what it does, and
-    // it is the one property ADR-023 records as surviving into this backend and
-    // no further: ALSA resolves `default` once and never moves a live stream.
+    // Null means the server's default, followed when it changes, which is what
+    // `CORDIAL_AUDIO_SINK` unset means.
     const char* sink = sink_.empty() ? nullptr : sink_.c_str();
-    // Passed no buffer attributes the server picks the target, about two seconds
-    // by <pulse/def.h>, and this stream keeps it full, so every sound is late. On
-    // `pipewire-pulse` a tone took 0.3 s to come out, and 0.1 s with these.
-    // `PULSE_LATENCY_MSEC` overrides the figure.
+    // With no buffer attributes the server targets about two seconds
+    // (<pulse/def.h>) and every sound is late: a tone took 0.3 s on
+    // `pipewire-pulse`, 0.1 s with these. `PULSE_LATENCY_MSEC` overrides.
     pa_buffer_attr want{};
     want.maxlength = want.prebuf = want.fragsize = static_cast<uint32_t>(-1);
     want.minreq = 1024 * frame_bytes_;
@@ -313,12 +293,9 @@ bool PulseStream::connect_stream() {
                                        nullptr) >= 0;
 }
 
-/// PulseAudio saying "there is room for `bytes`". The pull side of the seam.
-///
-/// **Runs on the mainloop thread with its lock held**, which is the same
-/// position `process()` occupies relative to PipeWire's loop lock -- so the
-/// realtime rule at the top of this file applies to everything reachable from
-/// here, including the engine's own callback.
+/// PulseAudio saying "there is room for `bytes`". **Runs on the mainloop thread
+/// with its lock held**, so the realtime rule covers everything reached from
+/// here, the engine's callback included.
 void PulseStream::on_write(pa_stream* stream, size_t bytes, void* self) {
     auto* s = static_cast<PulseStream*>(self);
     const Pulse* pa = pulse();
@@ -368,14 +345,9 @@ bool PulseStream::open(uint32_t, bool, const char* node_description,
     fill_ = cb;
     user_ = user;
 
-    // **PulseAudio needs a concrete sample spec and PipeWire does not, and the
-    // difference is worth being honest about.** `CallbackStream::open` offers a
-    // format and lets the graph choose rate and channels, so what it reports
-    // back is measured. Here the server converts to whatever the sink wants and
-    // `pa_stream_get_sample_spec` returns what was *asked for*, so this is a
-    // choice rather than a measurement. 48 kHz stereo float is what every
-    // PipeWire negotiation on this path has produced, so it is the choice least
-    // likely to introduce a conversion that was not there before.
+    // PulseAudio needs a concrete spec, and `pa_stream_get_sample_spec` returns
+    // what was *asked for*, so unlike PipeWire this is a choice, not a
+    // measurement. 48 kHz stereo float is what PipeWire negotiates here.
     pa_sample_spec spec{};
     spec.format = PA_SAMPLE_FLOAT32LE;
     spec.rate = 48000;
@@ -466,12 +438,9 @@ void PulseStream::close() {
 } // namespace
 
 bool pulse_available() {
-    // **The probe has to be as trustworthy as PipeWire's, and ADR-023 says
-    // why:** `supportsAAudio()` is a one-way door. Once FMOD has been told
-    // AAudio exists it will not fall back, so a backend that answers "yes" and
-    // then fails to open leaves the whole session silent with no second chance.
-    // Connecting a context and tearing it down is the cheapest thing that
-    // actually proves a server is there, and it is what this returns.
+    // **Prove a server is there by connecting**: `supportsAAudio()` is a one-way
+    // door, and a backend that says yes and cannot open leaves the session
+    // silent (ADR-023).
     static const bool ok = [] {
         const Pulse* pa = pulse();
         if (!pa) return false;

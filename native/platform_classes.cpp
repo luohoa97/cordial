@@ -1,18 +1,16 @@
 // `android.app.ActivityThread` and `android.app.Application`.
 //
-// The engine's native code reaches
-// `ActivityThread.currentActivityThread().getApplication()` over JNI (the standard
-// way for native code to get a `Context` it was never given), and a real joined
-// session showed both calls unanswered
-// (`docs/analysis/unanswered-jni-observed.tsv`). The dex declares exactly those
-// two members.
+// Native code reaches `ActivityThread.currentActivityThread().getApplication()`
+// for a `Context` it was never given, and a joined session showed both calls
+// unanswered (docs/analysis/unanswered-jni-observed.tsv). The dex declares only
+// those two members.
 //
-// `PackageManager`, `PackageInfo`, `Signature` and `SigningInfo` are deliberately
-// not implemented: nothing has been observed asking. If that changes, any
-// certificate must be read from the supplied APK at call time, never hardcoded
-// (docs/analysis/platform-identity.md). Answering a platform call truthfully is
-// Cordial's job; judging whether the client is tampered with is Roblox's, and
-// integrity flags are out of scope (AGENTS.md).
+// `PackageManager`, `PackageInfo`, `Signature` and `SigningInfo` are not
+// implemented, since nothing has asked. If that changes, read any certificate
+// from the supplied APK, never hardcode it
+// (docs/analysis/platform-identity.md). Answering truthfully is Cordial's job;
+// judging tampering is Roblox's, and integrity flags are out of scope
+// (AGENTS.md).
 
 #include <jnivm.h>
 
@@ -27,11 +25,8 @@ using jnivm::ENV;
 using jnivm::Object;
 using jnivm::String;
 
-// Every other file in this directory carries its own copy of this rather than
-// sharing a header -- see the comment on `to_jni` in `init_params.cpp` for
-// what it does that a raw `jnivm::JNITypes<...>::ToJNIType` call would skip
-// silently (the class pointer, and keeping the object alive in the local
-// frame). Kept identical here on purpose.
+// A copy, as elsewhere in this directory; see `to_jni` in `init_params.cpp` for
+// what a raw cast would skip.
 template <class T>
 static auto to_jni(jnivm::ENV* env, const std::shared_ptr<T>& p) {
     return jnivm::JNITypes<std::shared_ptr<T>>::ToJNIType(env, p);
@@ -43,13 +38,11 @@ std::shared_ptr<String> S(const char* v) {
 }
 } // namespace
 
-/// `android.app.Application`. `getProcessName()` answers the package name,
-/// `com.roblox.client`, as an unforked single-process app would.
+/// `android.app.Application`. `getProcessName()` answers `com.roblox.client`.
 ///
-/// Registered as its own class, not as `Context`/`Activity`: libjnivm only walks
-/// base classes for C++ types with a declared inheritance relationship, so
-/// unrelated `Object` registrations share no methods. That is why
-/// `register_shared_preferences` in `android_classes.cpp` hooks this class too.
+/// Its own class: libjnivm shares no methods between unrelated `Object`
+/// registrations, which is why `register_shared_preferences` in
+/// `android_classes.cpp` hooks it too.
 class Application : public Object {
 public:
     std::shared_ptr<String> getProcessName(ENV*) { return S("com.roblox.client"); }
@@ -67,11 +60,7 @@ public:
     }
 };
 
-/// One instance for the process's lifetime. Real Android hands back the same
-/// `Application` object to every caller; nothing here has been observed to
-/// depend on that, but there is no reason to hand out a different object each
-/// time and a real reason not to (object-identity comparisons, were the engine
-/// ever to make one, would otherwise fail for no visible reason).
+/// One instance for the process, as Android hands every caller the same object.
 static std::shared_ptr<Application> g_application;
 static std::mutex g_application_mutex;
 
@@ -83,13 +72,8 @@ static std::shared_ptr<Application> application_singleton(ENV* env) {
     return g_application;
 }
 
-/// `android.app.ActivityThread`.
-///
-/// Exists only to be asked for the `Application` above; nothing here has
-/// observed the engine construct or hold on to the `ActivityThread` object
-/// itself; asked for once and discarded is the pattern the trace shows
-/// (`currentActivityThread` immediately followed by `getApplication` on
-/// whatever it returned).
+/// `android.app.ActivityThread`, which exists only to be asked for the
+/// `Application` above.
 class ActivityThread : public Object {
 public:
     std::shared_ptr<Application> getApplication(ENV* env) { return application_singleton(env); }
@@ -108,11 +92,7 @@ public:
     }
 };
 
-// Declared here rather than in a header because `native/` has no shared
-// header for these registrations and adding one for a single symbol would be
-// a bigger change than the thing it carries. See `unanswered_classes.cpp` for
-// what it registers and, more importantly, for why most of those classes have
-// no methods hooked.
+// Defined in `unanswered_classes.cpp`.
 void register_unanswered_classes(ENV* env);
 
 void register_platform_classes(ENV* env) {
