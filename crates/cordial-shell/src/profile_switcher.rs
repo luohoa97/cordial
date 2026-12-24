@@ -1,23 +1,13 @@
-//! Choosing the profile the next instance runs.
+//! Choosing the profile the next instance runs (ADR-012: a profile is a
+//! directory, an instance a window): a header-bar menu button listing
+//! [`profile::list`], with "New Profile…" and "Delete Profile…". That GNOME
+//! would put it there is `INFERRED`. What needs saying about the chosen profile
+//! is a caption under the version lines.
 //!
-//! A menu button at the start of the header bar, labelled with the profile the
-//! next launch will use. Its popover lists [`profile::list`] as radio items and
-//! ends with "New Profile…" and "Delete Profile…". ADR-012 makes a profile a
-//! directory and an instance a window; this is where one is picked for the
-//! other.
-//!
-//! In the header bar because it names the context the window acts in and takes
-//! no space from the body, where a row above Launch made the launcher read as a
-//! form. GNOME's HIG has no page for a profile switcher, so that it is the right
-//! call is `INFERRED`. What needs saying about the chosen profile (not created,
-//! held elsewhere, pinned per ADR-033) is a caption under the version lines.
-//!
-//! In the shell and not the client because a running client cannot change
-//! profile: `cordial_runtime::profile::set_active` refuses a second directory,
-//! the `flock` is held for the life of the process and the engine's storage root
-//! is resolved before the first frame. Two accounts at once means picking
-//! another profile here and launching again. This is deliberately the only
-//! control for it.
+//! In the shell because a running client cannot change profile
+//! (`cordial_runtime::profile::set_active` refuses a second directory, and the
+//! `flock` and storage root are fixed for the process). This is deliberately
+//! the only control for it.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -32,45 +22,29 @@ use crate::settings::persist;
 use crate::shell_config::ShellConfig;
 use cordial_shell::profile;
 
-/// How wide a profile name is allowed to make the row, in characters.
-/// `profile::is_valid_name` allows 64, which is far past what fits;
-/// `fdsafdsagfdsgfdgfdgfd` is on this developer's disk right now and without a
-/// cap a `GtkLabel` asks for its whole natural width and stretches the window.
+/// The most characters a profile name may give the row. Names can be 64 long,
+/// and an uncapped `GtkLabel` stretches the window.
 const NAME_WIDTH: i32 = 24;
 
-/// Whether a profile can be handed to a new instance.
-///
-/// Answered by taking ADR-012's claim and dropping it again, rather than by a
-/// liveness check of this module's own. The `flock` is the only thing that
-/// actually decides, so a second opinion — a PID file, a scan of `/proc` — could
-/// disagree with it, and the disagreement the user would meet is the worst
-/// direction: an entry offered as free, chosen, and then refused by `try_launch`
-/// for a reason the list had just said did not apply.
-///
-/// The cost is honest and small. The probe really does hold each profile's lock
-/// for as long as it takes to release it, so a launch racing this list being
-/// drawn could be refused when it would otherwise have been allowed. That is the
-/// same refusal a second launch produces, it names the profile, and trying again
-/// succeeds — a better failure than marks that are guesswork.
+/// Whether a profile can be handed to a new instance, answered by taking
+/// ADR-012's claim and dropping it: the `flock` alone decides, and a PID file
+/// or `/proc` scan could disagree with it. The probe holds each lock briefly,
+/// so a launch racing the list can be refused; trying again succeeds.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Availability {
     Free,
     /// Held by another instance. Not a fault: it is the lock doing its job.
     Running,
-    /// The directory is there and cannot be used — permissions, most likely.
-    /// Kept apart from `Running` because the answer to it is completely
-    /// different, and `profile::Error` already draws that line for the same
-    /// reason.
+    /// The directory is there and cannot be used, permissions most likely.
+    /// Apart from `Running` because the answer to it differs.
     Unusable(String),
 }
 
 fn availability(name: &str) -> Availability {
     match profile::acquire(name) {
         Ok(claim) => {
-            // Released immediately and explicitly. The launcher hands its claim
-            // to the client it spawns; this one belongs to nobody, and holding
-            // it a line longer than needed would mean the chooser itself was the
-            // instance keeping a profile busy.
+            // Released at once: this claim belongs to nobody, and holding it
+            // would make the chooser itself keep the profile busy.
             drop(claim);
             Availability::Free
         }
@@ -84,13 +58,8 @@ fn availability(name: &str) -> Availability {
 pub enum NameCheck {
     /// Nothing typed yet. No complaint to make, and nothing to create either.
     Empty,
-    /// [`profile::dir`]'s own refusal, verbatim.
-    ///
-    /// Quoted rather than reworded so that the sentence a user meets when they
-    /// type a slash here is the same sentence they would meet anywhere else the
-    /// name is resolved. Refused rather than sanitised, which is `profile`'s
-    /// decision and not this module's: silently rewriting a name would mean the
-    /// profile someone asked for is not the one they get.
+    /// [`profile::dir`]'s own refusal, verbatim. Refused rather than sanitised
+    /// (`profile`'s decision), or the profile asked for is not the one got.
     Invalid(String),
     /// A profile by that name is already there, so "create" is really "switch
     /// to". Said out loud rather than left to look like a no-op.
@@ -112,34 +81,22 @@ pub fn check_name(name: &str, existing: &[String]) -> NameCheck {
     }
 }
 
-/// The names the row offers: exactly the profiles that exist, and deliberately
-/// nothing else.
-///
-/// This is a thin wrapper on purpose. An earlier version also synthesised the
-/// chosen profile when that had never been launched and so had no directory yet,
-/// on the argument that a list which omits the selected entry looks broken. That
-/// was wrong, and it is the kind of wrong this project cares about: a profile
-/// *is* a signed-in session, so a launcher that lists one which does not exist
-/// is claiming an account that was never there. Nothing here seeds, suggests or
-/// pre-creates a profile, and the test below is what keeps it that way.
+/// The profiles that exist and nothing else. A profile is a signed-in session,
+/// so listing one that is not on disk, even the chosen one, claims an account
+/// that was never there.
 fn offered() -> Vec<String> {
     profile::list()
 }
 
-/// What the caption under the version lines says about the profile.
-///
-/// A free profile says nothing, so that a line appearing at all means something
-/// is worth reading. `None` is a profile with no directory yet, deliberately not
-/// probed: [`profile::acquire`] creates the directory on its way to the lock.
+/// The caption's line about the profile; a free one says nothing. `None` is a
+/// profile with no directory yet, not probed because [`profile::acquire`]
+/// creates it.
 fn subtitle(name: &str, availability: Option<&Availability>) -> String {
     match availability {
         None => format!("{name} will be created when you launch"),
         Some(Availability::Free) => String::new(),
-        // "Opened", not "Open". The imperative reading of "Open in another
-        // window" is an instruction -- press this to open it over there -- and
-        // the line is describing a state, not offering an action. What pressing
-        // Roblox will do is not its job: the button stays live on purpose, and
-        // the dialog it raises offers to close the other client.
+        // "Opened", not "Open", which reads as an instruction. The button stays
+        // live: its dialog offers to close the other client.
         Some(Availability::Running) => "Opened in another window".into(),
         Some(Availability::Unusable(message)) => message.clone(),
     }
@@ -149,11 +106,8 @@ fn subtitle(name: &str, availability: Option<&Availability>) -> String {
 /// item before it is shortened in the middle. See [`shorten`].
 const MENU_TEXT_CHARS: usize = 40;
 
-/// `text` cut to `max` characters with an ellipsis in the middle, so the end of
-/// a long name -- usually the part that tells two of them apart -- survives.
-///
-/// A menu item does not ellipsise on its own: the popover grows to the widest
-/// label, and `profile::is_valid_name` allows 64 characters.
+/// `text` cut to `max` characters with a middle ellipsis, keeping the end that
+/// tells long names apart. A menu item does not ellipsise itself.
 fn shorten(text: &str, max: usize) -> String {
     let chars: Vec<char> = text.chars().collect();
     if chars.len() <= max {
@@ -175,12 +129,9 @@ fn menu_label(text: &str) -> String {
     text.replace('_', "__")
 }
 
-/// What a profile's menu item says, and whether choosing it is allowed.
-///
-/// A busy profile stays choosable and says so, for the reason it always has:
-/// pressing Play on it raises the dialog that offers to close the client
-/// holding it, which is the only way to clear a stray client from inside
-/// Cordial. An unusable one is not, because nothing can fix it from here.
+/// A menu item's text and whether it can be chosen. A busy profile can, because
+/// Play on it offers to close the client holding it, the only way to clear a
+/// stray one from Cordial.
 fn item_text(name: &str, availability: &Availability) -> (String, bool) {
     let shown = shorten(name, MENU_TEXT_CHARS);
     match availability {
@@ -225,11 +176,9 @@ impl Switcher {
         self.describe();
     }
 
-    /// Re-read the disk and redraw. Called when the button is built, after a
-    /// profile is created or deleted, when Settings closes, and as the menu
-    /// opens, rather than held as state: a profile can appear or disappear
-    /// from under this window at any time, and a list assembled once is
-    /// confidently wrong by the second launch.
+    /// Re-read the disk and redraw, on every occasion it might be stale
+    /// (including the menu opening), since profiles appear and vanish under
+    /// this window.
     fn refresh(&self) {
         self.rebuild_menu();
         self.describe();
@@ -270,10 +219,8 @@ impl Switcher {
     /// case says nothing at all, is on [`subtitle`].
     fn describe(&self) {
         let name = self.current();
-        // Probed only once the profile is known to exist, and that order is not
-        // incidental: `profile::acquire` creates the directory on its way to the
-        // lock, so asking whether a not-yet-created profile is free would create
-        // it — a launcher conjuring an account out of drawing its own caption.
+        // Probe only a profile that exists: `profile::acquire` creates the
+        // directory, so drawing the caption would create an account.
         let exists = offered().contains(&name);
         self.delete.set_enabled(exists);
         self.choose.set_state(&name.to_variant());
@@ -290,10 +237,8 @@ impl Switcher {
     }
 }
 
-/// ADR-033 says a pinned profile "says so in the launcher", and the caption under
-/// the version lines is the launcher's only line about the profile. A pin is the
-/// one setting that stops Roblox updates reaching somebody, so it is shown even
-/// in the ordinary case that otherwise says nothing.
+/// A pin is shown even when the caption would otherwise say nothing, since it
+/// stops Roblox updates reaching somebody (ADR-033).
 fn with_pin(base: String, pin: Option<&str>) -> String {
     match (pin, base.is_empty()) {
         (None, _) => base,
@@ -302,15 +247,9 @@ fn with_pin(base: String, pin: Option<&str>) -> String {
     }
 }
 
-/// The switcher: a button for the header bar and a caption for the
-/// landing page, which share one state and are refreshed together.
-///
-/// **The button is handed back rather than kept private**, because `win.profile`
-/// has to be able to open the menu. That action used to call `grab_focus()` on
-/// the group around the old row, which focuses something that is not the
-/// control, changes nothing anybody can see, and made "Choose a Profile" on the
-/// profile-busy dialog indistinguishable from "Cancel" -- reported on 2026-08-28
-/// as the two buttons doing the same thing, which from the outside they did.
+/// The header-bar button and the landing page's caption, sharing one state. The
+/// button is public so that `win.profile` can open the menu; focusing a
+/// container instead changes nothing visible.
 pub struct Chooser {
     pub button: gtk::MenuButton,
     pub note: gtk::Label,
@@ -388,11 +327,8 @@ pub fn build(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>) -> Choo
         });
     }
 
-    // "New Profile…" and "Delete Profile…" are items beside the list rather
-    // than entries in it. An action pretending to be a value has to be
-    // un-selected again the moment it is chosen, and the reverting is visible:
-    // the button briefly reads "New Profile…" as though that were the profile
-    // you are about to launch.
+    // Actions beside the list rather than entries in it: an entry would show as
+    // the chosen profile until reverted.
     {
         let switcher = switcher.clone();
         new.connect_activate(move |_, _| {
@@ -423,12 +359,8 @@ pub fn build(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>) -> Choo
     Chooser { button, note, refresh }
 }
 
-/// What the confirmation says. Split from the dialog so the wording, which is
-/// the only thing standing between somebody and an unrecoverable deletion, is
-/// tested.
-///
-/// **It names the keyring**, because the sign-in is the part people do not think
-/// of as "in the profile", and it says the deletion cannot be undone.
+/// What the deletion confirmation says, split out to be tested. It names the
+/// keyring, since people do not think of the sign-in as "in the profile".
 fn delete_body(name: &str, data_bytes: u64) -> String {
     let data = if data_bytes == 0 {
         "Roblox's data for it".to_string()
@@ -441,14 +373,10 @@ fn delete_body(name: &str, data_bytes: u64) -> String {
     )
 }
 
-/// Confirm, then delete the profile the row shows and move to another.
-///
-/// **The confirmation is a real one**: a destructive-appearance response that is
-/// not the default, so Enter cancels. Deleting the shown profile is allowed,
-/// unlike the fork's command line, which refused the current profile: here the
-/// shown profile *is* the current one, and refusing would make the only profile
-/// undeletable. Afterwards the row moves to whichever profile remains, or back
-/// to `default`, which is created when it is next launched.
+/// Confirm, then delete the shown profile and move to another. The destructive
+/// response is not the default, so Enter cancels. The current profile may be
+/// deleted, or the only one never could be; the row then moves to a remaining
+/// one or `default`.
 fn delete_current(parent: &gtk::Window, switcher: &Switcher) {
     let name = switcher.current();
     if !offered().contains(&name) {
@@ -495,13 +423,9 @@ fn delete_current(parent: &gtk::Window, switcher: &Switcher) {
     dialog.present(Some(&present_parent));
 }
 
-/// Make a profile, or say why not.
-///
-/// Creation goes through [`profile::acquire`] — the same door a launch uses —
-/// so a name that cannot be made into a usable directory fails here with the
-/// message it would have failed with there, and the directory comes out `0700`
-/// because that is where the mode is applied. The claim is dropped at once; this
-/// window is not an instance.
+/// Make a profile, or say why not. Through [`profile::acquire`], as a launch
+/// does, so failures read the same and the directory is `0700`. The claim is
+/// dropped at once.
 fn create(parent: &gtk::Window, switcher: &Switcher) {
     let entry = adw::EntryRow::builder().title("Name").activates_default(true).build();
     let group = adw::PreferencesGroup::new();
@@ -531,10 +455,8 @@ fn create(parent: &gtk::Window, switcher: &Switcher) {
     dialog.set_response_appearance("create", adw::ResponseAppearance::Suggested);
     dialog.set_default_response(Some("create"));
     dialog.set_close_response("cancel");
-    // Nothing typed is nothing to create. The button follows what has been
-    // typed rather than accepting it and reporting afterwards, because a
-    // refusal after the dialog has closed is a refusal with nowhere to correct
-    // it.
+    // The button follows what is typed, as a refusal after the dialog closes
+    // has nowhere to be corrected.
     dialog.set_response_enabled("create", false);
 
     {
@@ -572,13 +494,8 @@ fn create(parent: &gtk::Window, switcher: &Switcher) {
     let present_parent = parent.clone();
     let switcher = switcher.clone();
     let parent = parent.clone();
-    // The entry itself is captured, rather than found again from the dialog's
-    // widget tree when Create is pressed. The tree walk was written first, on
-    // the argument that reaching the live widget cannot disagree with a stale
-    // copy — but a captured `AdwEntryRow` *is* the live widget, and the walk
-    // silently returned nothing: pressing Create reported `"" is not a usable
-    // profile name` for a perfectly good one. Found by pressing the button,
-    // which is the only way it could have been.
+    // Capture the entry itself: a walk of the dialog's widget tree for it
+    // silently returned nothing.
     let typed = entry.clone();
     dialog.connect_response(None, move |_, response| {
         if response != "create" {
@@ -605,10 +522,8 @@ mod tests {
     use super::*;
 
     fn scratch(tag: &str) -> (PathBuf, std::sync::MutexGuard<'static, ()>) {
-        // Shared with `launch.rs`: `CORDIAL_PROFILE_ROOT` is process-wide, and
-        // a mutex private to this file only stops this file's own tests
-        // interleaving, not another file's in the same binary. See
-        // `crate::PROFILE_ROOT_ENV`'s own doc for the flake this fixed.
+        // Shared with `launch.rs`, as `CORDIAL_PROFILE_ROOT` is process-wide;
+        // see `crate::PROFILE_ROOT_ENV`.
         let guard = crate::PROFILE_ROOT_ENV.lock().unwrap_or_else(|e| e.into_inner());
         let p = std::env::temp_dir().join(format!("cordial-switcher-test-{tag}"));
         let _ = std::fs::remove_dir_all(&p);
@@ -626,11 +541,8 @@ mod tests {
         let held = profile::acquire("main").expect("a fresh profile is free");
         assert_eq!(availability("main"), Availability::Running);
         drop(held);
-        // Allowed a moment to come free. Other tests in this binary spawn
-        // processes, and a child forked while the lock is still open shares it
-        // until its own exec closes the descriptor, so an immediate re-probe
-        // could read Running for a few milliseconds. Failed that way once in a
-        // full workspace run, 2026-09-25; it passes alone.
+        // Allow a moment: a child forked by another test shares the open lock
+        // until its exec closes the descriptor.
         let freed = (0..50).any(|_| {
             let free = availability("main") == Availability::Free;
             if !free {
@@ -664,16 +576,9 @@ mod tests {
 
     #[test]
     fn every_profile_the_list_offers_is_one_the_create_dialog_would_accept() {
-        // The trap this rules out: a name that can exist on disk but cannot be
-        // typed. Both ends go through `profile::is_valid_name` — `list` filters
-        // on it and `dir` refuses on it — so they agree by construction, and
-        // this is here so that loosening one without the other fails loudly.
-        //
-        // It is not hypothetical. `default.testruns` is in this developer's own
-        // profile root, a dot is not in the allowed set, and the consequence is
-        // that the directory is invisible to `list` as well as untypeable —
-        // consistent, and worth knowing, which is why the case is written down
-        // rather than assumed.
+        // A name must not exist on disk yet be untypeable: `list` and `dir`
+        // both go through `profile::is_valid_name`, and loosening one must fail
+        // here. `default.testruns` (a dot) is invisible and untypeable alike.
         let (root, _g) = scratch("agree");
         for name in ["default", "alt_account-2", "default.testruns", "fdsafdsagfdsgfdgfdgfd"] {
             std::fs::create_dir_all(root.join(name)).unwrap();
@@ -709,12 +614,8 @@ mod tests {
 
     #[test]
     fn a_profile_that_is_free_has_nothing_to_say_about_itself() {
-        // The regression this is here to stop, because it is the sort of line
-        // that gets pasted back by somebody who thinks a blank subtitle is an
-        // oversight. It read "One account's Roblox storage, held by one window
-        // at a time" — ADR-012's definition of the word, true of every entry in
-        // the list, and the largest single reason a launcher looked like a
-        // settings page.
+        // Deliberately blank for a free profile; a definition of "profile" here
+        // made the launcher look like a settings page.
         assert_eq!(subtitle("default", Some(&Availability::Free)), "");
     }
 
@@ -723,10 +624,8 @@ mod tests {
         // Dropping the definition must not drop the three that are worth
         // reading. Each of these changes what pressing Play will do.
         assert!(subtitle("alt", None).contains("will be created"), "an uncreated profile has to say so");
-        // No longer asserts "refused": the row does not promise that any more,
-        // because the button is live for a busy profile on purpose and the
-        // dialog behind it offers to close the other client. What the row still
-        // has to say is that the profile is in use somewhere.
+        // Not "refused": the button stays live for a busy profile and its
+        // dialog offers to close the other client.
         let running = subtitle("alt", Some(&Availability::Running));
         assert!(running.contains("another window"), "{running}");
         // Verbatim, for the same reason `check_name` quotes `profile::dir`: the
@@ -750,12 +649,8 @@ mod tests {
 
     #[test]
     fn the_list_offers_no_profile_that_does_not_exist() {
-        // The regression this exists for. A profile is a signed-in session, so
-        // an entry for one that is not on disk is a launcher claiming an account
-        // the user does not have — and the first version of this module did
-        // exactly that, synthesising the chosen profile so that a fresh install
-        // would not show an empty list. An empty list is the correct answer to
-        // an empty profile root.
+        // A profile is a signed-in session, so an empty profile root must offer
+        // nothing, not a synthesised chosen one.
         let (root, _g) = scratch("nothing");
         assert!(offered().is_empty(), "an empty profile root must offer nothing at all");
 
