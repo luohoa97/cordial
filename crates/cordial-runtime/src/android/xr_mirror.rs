@@ -714,7 +714,7 @@ fn mirror(l: &mut Live, w: &Window, eye: &Eye) -> Result<bool, String> {
         indices: &index,
         results: std::ptr::null_mut(),
     };
-    let rc = (f.queue_present)(l.queue, &present);
+    let rc = super::wayland::present_canvas(|| (f.queue_present)(l.queue, &present));
     if rc == VK_ERROR_OUT_OF_DATE_KHR {
         return Err(OUT_OF_DATE.into());
     }
