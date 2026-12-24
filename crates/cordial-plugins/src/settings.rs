@@ -224,10 +224,7 @@ mod tests {
     use super::*;
 
     fn scratch(tag: &str) -> Store {
-        let dir = std::env::temp_dir().join(format!("cordial-settings-test-{tag}"));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        Store::new(dir)
+        Store::new(crate::scratch(tag))
     }
 
     fn call(method: &str, params: serde_json::Value) -> Request {

@@ -1066,9 +1066,7 @@ mod tests {
 
     fn scratch(tag: &str) -> (PathBuf, std::sync::MutexGuard<'static, ()>) {
         let guard = ENV.lock().unwrap_or_else(|e| e.into_inner());
-        let p = std::env::temp_dir().join(format!("cordial-shell-profile-test-{tag}"));
-        let _ = std::fs::remove_dir_all(&p);
-        std::fs::create_dir_all(&p).unwrap();
+        let p = crate::scratch(tag);
         std::env::set_var("CORDIAL_PROFILE_ROOT", &p);
         // Beside it, since everything inside is a profile. Deleting one deletes
         // from the cache too, and that must not be the user's own.

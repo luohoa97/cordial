@@ -422,15 +422,9 @@ fn file_name_for(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch;
     use std::io::BufRead;
     use std::net::TcpListener;
-
-    fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("cordial-update-download-{tag}"));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
 
     /// A one-shot HTTP/1.1 server on loopback.
     ///

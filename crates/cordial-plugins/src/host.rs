@@ -11,14 +11,9 @@
 //! channel is a named, brokered one.
 
 use crate::broker::Broker;
-use crate::events::EventRegistry;
-use crate::presence::{DiscordPresence, PresencePayload};
 use crate::protocol::{required_capability, Push, Request, Response};
-use crate::settings::{self, Store};
-use crate::{notify, urlopen};
-use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::sync::{Arc, Mutex};
 
@@ -67,8 +62,7 @@ impl Writer {
     }
 }
 
-/// What one publish achieved: [`Session::publish_core`], or the client's own
-/// `plugin_host::publish_core`, which is the one a running Cordial calls.
+/// What one publish achieved, as the client's `plugin_host::publish_core` reports it.
 ///
 /// Two numbers rather than a `Result` because a publish cannot fail. Every
 /// plugin entitled to the event was either handed it or was too far behind to
@@ -203,20 +197,9 @@ impl Pump {
 
 pub struct Plugin {
     pub id: String,
-    /// What this plugin's manifest declares it wants asked (ADR-020), so the
-    /// handshake can carry the user's answers.
-    ///
-    /// Set by [`Plugin::declaring`] rather than by [`Plugin::spawn`], which is
-    /// handed an id and an entry module and has no manifest to read it from.
-    /// Empty is the honest default: a plugin that declares nothing has no
-    /// preferences page and no answers to be given.
-    pub preferences: Vec<crate::preferences::Declaration>,
     child: Child,
     writer: Writer,
     stdout: BufReader<ChildStdout>,
-    /// Created on first use, because a plugin nobody publishes to should not
-    /// cost a thread.
-    pump: Option<Pump>,
 }
 
 impl Plugin {
@@ -269,27 +252,7 @@ impl Plugin {
             .spawn()?;
         let stdin = child.stdin.take().expect("stdin was piped");
         let stdout = BufReader::new(child.stdout.take().expect("stdout was piped"));
-        Ok(Plugin {
-            id: id.to_string(),
-            preferences: Vec::new(),
-            child,
-            writer: Writer(Arc::new(Mutex::new(stdin))),
-            stdout,
-            pump: None,
-        })
-    }
-
-    /// Record what this plugin's manifest declares it wants asked, so the
-    /// handshake carries the user's answers (ADR-020).
-    ///
-    /// Separate from [`Plugin::spawn`] because spawning needs an entry module
-    /// and nothing else, and a caller that has no manifest -- a test, or a
-    /// bare process someone is driving by hand -- should not have to invent
-    /// one. Not calling it means "declares nothing", which is true of every
-    /// plugin written before this existed.
-    pub fn declaring(mut self, fields: Vec<crate::preferences::Declaration>) -> Self {
-        self.preferences = fields;
-        self
+        Ok(Plugin { id: id.to_string(), child, writer: Writer(Arc::new(Mutex::new(stdin))), stdout })
     }
 
     /// Read one request from the plugin. `None` at end of stream.
@@ -321,17 +284,6 @@ impl Plugin {
     /// reply to one of its own requests.
     pub fn push(&mut self, push: &Push) -> std::io::Result<()> {
         self.writer.write_line(&serde_json::to_string(push).expect("Push always serialises"))
-    }
-
-    /// Queue a push without blocking. See [`Pump`].
-    pub fn offer(&mut self, push: Push) -> bool {
-        let writer = self.writer.clone();
-        self.pump.get_or_insert_with(|| Pump::start(writer)).offer(push)
-    }
-
-    /// How many events this plugin was too slow to receive.
-    pub fn dropped(&self) -> u64 {
-        self.pump.as_ref().map(Pump::dropped).unwrap_or(0)
     }
 
     /// A cloneable handle to this plugin's stdin, for a host that wants to
@@ -412,260 +364,6 @@ pub fn authorise(broker: &mut Broker, plugin: &str, req: &Request) -> Result<(),
     }
 }
 
-/// Everything one running Cordial process needs to serve the capabilities this crate performs
-/// an effect for: the grants, the event registry and the Discord connection. It is where an
-/// authorised request meets the host resource it acts on (ADR-007).
-///
-/// `Session` answers `presence.*`, `notify.send`, `url.open`, `settings.*`, `events.*` and
-/// `lifecycle.subscribe`. Everything else (`flags.*`, `log.write`, `assets.override`) is only
-/// authorised here and returns an explicit "no broker wired" error rather than claiming
-/// success.
-///
-/// **The client does not run this type.** `cordial-run`'s host is `cordial_plugin_host`;
-/// `Session` is constructed only by tests.
-pub struct Session {
-    pub broker: Broker,
-    pub events: EventRegistry,
-    presence: DiscordPresence,
-    plugins: BTreeMap<String, Plugin>,
-    /// Where every plugin's settings live, which is a property of the profile
-    /// this instance is running rather than of the process. `None` is honest
-    /// about a session with no profile behind it — `settings.*` then fails and
-    /// says why, instead of reporting a save that went nowhere.
-    settings: Option<Store>,
-}
-
-impl Session {
-    pub fn new() -> Self {
-        Session {
-            broker: Broker::new(),
-            events: EventRegistry::new(),
-            presence: DiscordPresence::new(),
-            plugins: BTreeMap::new(),
-            settings: None,
-        }
-    }
-
-    /// A session running `profile_dir`, so plugins have somewhere to keep
-    /// their settings. Everything else about a session is per process; this is
-    /// the one thing that belongs to the profile.
-    pub fn with_profile(profile_dir: impl Into<PathBuf>) -> Self {
-        Session { settings: Some(Store::new(profile_dir)), ..Session::new() }
-    }
-
-    /// Adopt a spawned plugin so it can receive pushes — lifecycle events and
-    /// other plugins' published events — in addition to answering its own
-    /// requests through [`Session::handle`].
-    ///
-    /// The plugin's first line is the handshake, carrying whatever it had
-    /// saved. That is what keeps the common case — read your configuration,
-    /// then start — free of a round trip a plugin would otherwise have to make
-    /// before it could do anything. Grants must therefore be in place before
-    /// this is called; adopting first and granting afterwards would hand a
-    /// plugin a handshake saying it holds nothing.
-    pub fn add_plugin(&mut self, mut plugin: Plugin) {
-        let granted = self.broker.granted(&plugin.id);
-        let push = settings::init_push(self.settings.as_ref(), &plugin.preferences, &plugin.id, &granted);
-        // Best effort, like every other push: a plugin that has already died
-        // is not a reason to fail adopting it, and the write error would only
-        // repeat what the next read of its stdout is about to say.
-        let _ = plugin.push(&push);
-        self.plugins.insert(plugin.id.clone(), plugin);
-    }
-
-    pub fn remove_plugin(&mut self, id: &str) -> Option<Plugin> {
-        self.plugins.remove(id)
-    }
-
-    /// Access an adopted plugin directly — for reading its next request and
-    /// replying, the way a caller drives any other `Plugin`. Needed because
-    /// once a `Plugin` is adopted its stdio is also the channel `handle`
-    /// pushes events down, so a caller cannot keep its own separate handle to
-    /// the same process.
-    pub fn plugin_mut(&mut self, id: &str) -> Option<&mut Plugin> {
-        self.plugins.get_mut(id)
-    }
-
-    /// Deliver a client lifecycle event to every plugin holding
-    /// `lifecycle.read`. There is no request to deny for a plugin that lacks
-    /// the capability — only a push nobody asked to receive — so it is
-    /// simply not sent rather than answered with a denial nobody is waiting
-    /// for.
-    pub fn push_lifecycle(&mut self, event: &str) {
-        // Kept as the shorthand the lifecycle call sites already use. It maps
-        // onto the core bus rather than being a second delivery path, because
-        // two of those would drift and only one of them would have the
-        // capability table.
-        let name = match event {
-            "launch" => crate::core_events::CLIENT_LAUNCH,
-            "ready" => crate::core_events::CLIENT_READY,
-            "shutdown" => crate::core_events::CLIENT_SHUTDOWN,
-            // An unknown lifecycle string reaches nobody rather than being
-            // forwarded raw. The old version pushed whatever it was given,
-            // which meant a typo at a call site became an event no plugin
-            // could match and nothing said so.
-            other => {
-                tracing::warn!(target: "plugins", "ignoring unknown lifecycle event {other:?}");
-                return;
-            }
-        };
-        self.publish_core(&crate::core_events::CoreEvent::new(name, serde_json::Value::Null));
-    }
-
-    /// Deliver one core event to every plugin entitled to hear it.
-    ///
-    /// Named apart from `publish`, which is plugin-to-plugin with different authorisation
-    /// rules. **Never blocks and never fails**; returns how many heard it and how many were too
-    /// slow.
-    ///
-    /// A plugin hears an event when it holds the capability
-    /// [`crate::core_events::capability_for`] names. An event missing from that table reaches
-    /// no one, the safe direction for a name added and not gated.
-    pub fn publish_core(&mut self, event: &crate::core_events::CoreEvent) -> Delivered {
-        let Some(needed) = crate::core_events::capability_for(event.name) else {
-            tracing::warn!(
-                target: "plugins",
-                "core event {:?} has no capability in the table, so nobody receives it",
-                event.name
-            );
-            return Delivered::default();
-        };
-
-        let recipients: Vec<String> =
-            self.plugins.keys().filter(|id| self.broker.granted(id).contains(&needed)).cloned().collect();
-
-        let push = Push { event: event.wire_name(), payload: event.payload.clone() };
-        let mut delivered = Delivered::default();
-        for id in recipients {
-            if let Some(plugin) = self.plugins.get_mut(&id) {
-                if plugin.offer(push.clone()) {
-                    delivered.sent += 1;
-                } else {
-                    delivered.dropped += 1;
-                }
-            }
-        }
-        delivered
-    }
-
-    /// Wait for queued events to reach every plugin, up to `limit` each.
-    ///
-    /// **Call this before Cordial exits.** See [`Pump::flush`]: without it the
-    /// shutdown event loses a race against the process ending, and the last
-    /// thing a plugin is told is the one thing it never hears.
-    pub fn flush_events(&mut self, limit: std::time::Duration) -> bool {
-        let mut all = true;
-        for plugin in self.plugins.values_mut() {
-            if let Some(pump) = plugin.pump.as_ref() {
-                all &= pump.flush(limit);
-            }
-        }
-        all
-    }
-
-    /// Total events each plugin was too slow to receive, for a report.
-    pub fn dropped_by_plugin(&self) -> Vec<(String, u64)> {
-        self.plugins.iter().map(|(id, p)| (id.clone(), p.dropped())).filter(|(_, n)| *n > 0).collect()
-    }
-
-    /// Authorise, then perform, one call from `plugin_id`.
-    pub fn handle(&mut self, plugin_id: &str, req: &Request) -> Response {
-        if let Err(refusal) = authorise(&mut self.broker, plugin_id, req) {
-            return refusal;
-        }
-        match req.method.as_str() {
-            "presence.set" => match PresencePayload::parse(&req.params) {
-                Ok(payload) => respond(req.id, self.presence.set(&payload)),
-                Err(message) => Response::Error { id: req.id, message },
-            },
-            "presence.clear" => respond(req.id, self.presence.clear()),
-            // Delivery for lifecycle events is capability-gated, not a
-            // subscription list — see push_lifecycle — so this call has
-            // nothing to record. It exists so a plugin gets a definite
-            // acknowledgement that it holds lifecycle.read, the same way
-            // events.subscribe acknowledges a subscription, rather than the
-            // plugin having to infer that from the first push ever arriving.
-            "lifecycle.subscribe" => Response::Ok { id: req.id, result: serde_json::Value::Null },
-            "notify.send" => {
-                let summary = req.params.get("summary").and_then(|v| v.as_str());
-                let body = req.params.get("body").and_then(|v| v.as_str()).unwrap_or("");
-                match summary {
-                    Some(summary) => respond(req.id, notify::send(summary, body)),
-                    None => Response::Error { id: req.id, message: "notify.send needs a summary".into() },
-                }
-            }
-            "url.open" => match req.params.get("url").and_then(|v| v.as_str()) {
-                Some(url) => respond(req.id, urlopen::open(url)),
-                None => Response::Error { id: req.id, message: "url.open needs a url".into() },
-            },
-            "events.declare" => match req.params.get("name").and_then(|v| v.as_str()) {
-                Some(name) => match self.events.declare(plugin_id, name) {
-                    Ok(event_type) => Response::Ok { id: req.id, result: serde_json::json!({"type": event_type}) },
-                    Err(message) => Response::Error { id: req.id, message },
-                },
-                None => Response::Error { id: req.id, message: "events.declare needs a name".into() },
-            },
-            // `plugin_id` is this session's own record of which process is on
-            // the other end of the pipe, and it is the only id `serve` is
-            // given — a plugin naming another one in its params reads and
-            // writes its own document. See settings.rs.
-            "settings.get" | "settings.set" => settings::serve(self.settings.as_ref(), plugin_id, req),
-            // ADR-020. The declarations come from the adopted plugin's own
-            // manifest, so a plugin that was never adopted -- or was adopted
-            // without one -- reads an empty page rather than somebody else's.
-            "preferences.get" => {
-                let declared = self.plugins.get(plugin_id).map(|p| p.preferences.clone()).unwrap_or_default();
-                let store = self.settings.as_ref().map(|s| crate::preferences::Store::new(s.profile_dir()));
-                crate::preferences::serve(store.as_ref(), &declared, plugin_id, req)
-            }
-            "events.publish" => self.publish(plugin_id, req),
-            "events.subscribe" => match req.params.get("type").and_then(|v| v.as_str()) {
-                Some(event_type) => match self.events.subscribe(plugin_id, event_type) {
-                    Ok(()) => Response::Ok { id: req.id, result: serde_json::Value::Null },
-                    Err(message) => Response::Error { id: req.id, message },
-                },
-                None => Response::Error { id: req.id, message: "events.subscribe needs a type".into() },
-            },
-            other => Response::Error { id: req.id, message: format!("no broker wired for {other:?}") },
-        }
-    }
-
-    fn publish(&mut self, plugin_id: &str, req: &Request) -> Response {
-        let Some(event_type) = req.params.get("type").and_then(|v| v.as_str()) else {
-            return Response::Error { id: req.id, message: "events.publish needs a type".into() };
-        };
-        if !self.events.may_publish(plugin_id, event_type) {
-            return Response::Error {
-                id: req.id,
-                message: format!(
-                    "{plugin_id:?} may not publish on {event_type:?}; it must declare that type before publishing on it"
-                ),
-            };
-        }
-        let payload = req.params.get("payload").cloned().unwrap_or(serde_json::Value::Null);
-        for subscriber in self.events.subscribers(event_type) {
-            let subscriber = subscriber.to_string();
-            if let Some(plugin) = self.plugins.get_mut(&subscriber) {
-                let _ = plugin.push(&Push { event: event_type.to_string(), payload: payload.clone() });
-            }
-        }
-        Response::Ok { id: req.id, result: serde_json::Value::Null }
-    }
-}
-
-impl Default for Session {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-fn respond(id: u64, result: Result<(), String>) -> Response {
-    match result {
-        Ok(()) => Response::Ok { id, result: serde_json::Value::Null },
-        Err(message) => Response::Error { id, message },
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -673,75 +371,6 @@ mod tests {
 
     fn req(method: &str) -> Request {
         Request { id: 1, method: method.into(), params: serde_json::Value::Null }
-    }
-
-    /// **Publishing takes bounded time however slow the consumer is, and the overflow is
-    /// counted.**
-    ///
-    /// This does not wedge a plugin: the fixture reads, and with a blocking `push` swapped back
-    /// in it fails on `EPIPE` when the process exits instead of hanging. The wedged case is
-    /// `tests/fixtures/deaf_plugin.ts`, used by `cordial_plugin_host`'s tests. Numbers from
-    /// this one are quoted in [ADR-026](../../../docs/adr/ADR-026-the-core-event-bus.md).
-    #[test]
-    fn publishing_is_bounded_time_and_counts_what_it_could_not_deliver() {
-        if std::process::Command::new("deno").arg("--version").output().is_err() {
-            eprintln!("skipping: deno is not installed");
-            return;
-        }
-        let entry = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/events_subscriber.ts");
-        let mut session = Session::default();
-        session.broker.grant("wedged", [Capability::LifecycleRead]);
-        session.plugins.insert("wedged".into(), Plugin::spawn("wedged", &entry).expect("deno should start"));
-
-        // Comfortably more than QUEUE_DEPTH and more than a pipe will take,
-        // with a payload big enough that it cannot all be buffered.
-        let big = serde_json::json!({ "pad": "x".repeat(4096) });
-        let started = std::time::Instant::now();
-        let mut dropped = 0usize;
-        for _ in 0..4000 {
-            let d = session
-                .publish_core(&crate::core_events::CoreEvent::new(crate::core_events::CLIENT_READY, big.clone()));
-            dropped += d.dropped;
-        }
-        let took = started.elapsed();
-
-        assert!(
-            took < std::time::Duration::from_secs(10),
-            "publishing 4000 events took {took:?}; the publisher's cost is \
-             tracking the reader's speed, which is the thing the pump exists to \
-             prevent"
-        );
-        // And the loss is counted rather than silent -- that is the whole
-        // trade this design makes.
-        assert!(dropped > 0, "a consumer this far behind should have missed something");
-        assert_eq!(session.dropped_by_plugin().first().map(|(id, _)| id.as_str()), Some("wedged"));
-        eprintln!("published 4000 in {took:?}, {dropped} dropped");
-    }
-
-    /// **The capability is what admits you, not being a plugin.**
-    #[test]
-    fn a_core_event_reaches_only_plugins_holding_its_capability() {
-        if std::process::Command::new("deno").arg("--version").output().is_err() {
-            eprintln!("skipping: deno is not installed");
-            return;
-        }
-        let entry = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/events_subscriber.ts");
-        let mut session = Session::default();
-        session.broker.grant("listener", [Capability::LifecycleRead]);
-        // Granted something else entirely. A plugin with capabilities is not
-        // a plugin with *this* capability, and the bus must not confuse the
-        // two -- which is exactly what a single "may receive events" grant
-        // would do once the table grows past lifecycle.
-        session.broker.grant("bystander", [Capability::Log]);
-        session.plugins.insert("listener".into(), Plugin::spawn("listener", &entry).expect("deno"));
-        session.plugins.insert("bystander".into(), Plugin::spawn("bystander", &entry).expect("deno"));
-
-        let d = session.publish_core(&crate::core_events::CoreEvent::new(
-            crate::core_events::CLIENT_LAUNCH,
-            serde_json::Value::Null,
-        ));
-        assert_eq!(d.sent, 1, "exactly the one holding lifecycle.read");
-        assert_eq!(d.dropped, 0);
     }
 
     /// A cloned [`Writer`] really does deliver to the same process, from a
@@ -881,154 +510,6 @@ mod tests {
         match authorise(&mut b, "p", &req("flags.nonsense")) {
             Err(Response::Error { message, .. }) => assert!(message.contains("unknown method")),
             other => panic!("expected an error, got {other:?}"),
-        }
-    }
-
-    fn call(method: &str, params: serde_json::Value) -> Request {
-        Request { id: 1, method: method.into(), params }
-    }
-
-    #[test]
-    fn session_denies_an_ungranted_brokered_capability_rather_than_erroring() {
-        // The distinction protocol.rs draws between `denied` and `error` has
-        // to survive contact with a real effect-performing broker, not just
-        // the plain `authorise` check — a plugin without notify.send must see
-        // a denial, not a message about the D-Bus call that never happened.
-        let mut session = Session::new();
-        let res = session.handle("p", &call("notify.send", serde_json::json!({"summary": "hi"})));
-        match res {
-            Response::Denied { capability, .. } => assert_eq!(capability, "notify.send"),
-            other => panic!("expected a denial, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn session_refuses_a_non_http_url_scheme_once_granted() {
-        // ADR-007's doc comment on UrlOpen is explicit that this must not
-        // become file:// traversal — checked here past the capability gate,
-        // where a granted-but-malicious call would otherwise reach the portal.
-        let mut session = Session::new();
-        session.broker.grant("p", [Capability::UrlOpen]);
-        let res = session.handle("p", &call("url.open", serde_json::json!({"url": "file:///etc/passwd"})));
-        match res {
-            Response::Error { message, .. } => assert!(message.contains("refused"), "{message}"),
-            other => panic!("expected a refusal, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn session_refuses_a_publish_on_a_type_the_plugin_never_declared() {
-        // events.publish alone is not enough — ADR-006 splits declare from
-        // publish precisely so holding this capability cannot be used to
-        // impersonate a type nobody gave this plugin.
-        let mut session = Session::new();
-        session.broker.grant("evil", [Capability::EventsPublish]);
-        let res = session.handle(
-            "evil",
-            &call("events.publish", serde_json::json!({"type": "flag-manager/profile-changed", "payload": {}})),
-        );
-        match res {
-            Response::Error { message, .. } => assert!(message.contains("may not publish"), "{message}"),
-            other => panic!("expected a refusal, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn session_lets_a_plugin_declare_then_publish_on_its_own_type() {
-        let mut session = Session::new();
-        session.broker.grant("flag-manager", [Capability::EventsDeclare, Capability::EventsPublish]);
-        let declared =
-            session.handle("flag-manager", &call("events.declare", serde_json::json!({"name": "profile-changed"})));
-        let event_type = match declared {
-            Response::Ok { result, .. } => result["type"].as_str().unwrap().to_string(),
-            other => panic!("expected declare to succeed, got {other:?}"),
-        };
-        assert_eq!(event_type, "flag-manager/profile-changed");
-
-        let published = session.handle(
-            "flag-manager",
-            &call("events.publish", serde_json::json!({"type": event_type, "payload": {"slot": 2}})),
-        );
-        assert!(matches!(published, Response::Ok { .. }), "{published:?}");
-    }
-
-    #[test]
-    fn lifecycle_subscribe_acknowledges_holding_the_capability() {
-        let mut session = Session::new();
-        session.broker.grant("p", [Capability::LifecycleRead]);
-        let res = session.handle("p", &call("lifecycle.subscribe", serde_json::Value::Null));
-        assert!(matches!(res, Response::Ok { .. }), "{res:?}");
-    }
-
-    #[test]
-    fn session_keeps_one_plugins_settings_out_of_anothers_reach() {
-        // The escape this is guarding is not hypothetical: a settings API that
-        // took the plugin id as a parameter is the obvious way to write one,
-        // and it would have let any plugin holding settings.read address every
-        // other plugin's document. `handle` passes its own record of who is
-        // calling and nothing else, so the request below reads `thief`'s own
-        // settings however it words the question. Remove that and `secret`
-        // appears in the result.
-        let dir = std::env::temp_dir().join("cordial-session-settings-namespace");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let mut session = Session::with_profile(&dir);
-        session.broker.grant("victim", [Capability::SettingsWrite]);
-        session.broker.grant("thief", [Capability::SettingsRead]);
-
-        let stored =
-            session.handle("victim", &call("settings.set", serde_json::json!({"settings": {"secret": "cookie"}})));
-        assert!(matches!(stored, Response::Ok { .. }), "{stored:?}");
-
-        let res = session.handle("thief", &call("settings.get", serde_json::json!({"plugin": "victim"})));
-        match res {
-            Response::Ok { result, .. } => {
-                assert!(result.get("secret").is_none(), "read another plugin's settings: {result}");
-                assert_eq!(result, serde_json::json!({}), "thief has saved nothing of its own");
-            }
-            other => panic!("expected the caller's own settings, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn reading_settings_does_not_carry_permission_to_replace_them() {
-        let dir = std::env::temp_dir().join("cordial-session-settings-readonly");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let mut session = Session::with_profile(&dir);
-        session.broker.grant("reader", [Capability::SettingsRead]);
-        let res = session.handle("reader", &call("settings.set", serde_json::json!({"settings": {"a": 1}})));
-        match res {
-            Response::Denied { capability, .. } => assert_eq!(capability, "settings.write"),
-            other => panic!("expected a denial, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn a_session_with_no_profile_refuses_settings_rather_than_dropping_them() {
-        // `Session::new` has nowhere to put a document. Answering Ok would
-        // tell the plugin the user's choice was saved when it went nowhere.
-        let mut session = Session::new();
-        session.broker.grant("themer", [Capability::SettingsWrite]);
-        let res = session.handle("themer", &call("settings.set", serde_json::json!({"settings": {}})));
-        match res {
-            Response::Error { message, .. } => assert!(message.contains("profile"), "{message}"),
-            other => panic!("expected an explicit failure, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn session_has_no_broker_for_flags_and_says_so_rather_than_pretending() {
-        // flags.* is deliberately out of this module's scope (see the
-        // Session doc comment); it must fail loudly as "no broker wired"
-        // rather than silently answering Ok with nothing behind it, which is
-        // exactly the stub-that-lies AGENTS.md warns against.
-        let mut session = Session::new();
-        session.broker.grant("p", [Capability::FlagsRead]);
-        let res = session.handle("p", &call("flags.list", serde_json::Value::Null));
-        match res {
-            Response::Error { message, .. } => assert!(message.contains("no broker wired"), "{message}"),
-            other => panic!("expected an explicit no-broker error, got {other:?}"),
         }
     }
 }

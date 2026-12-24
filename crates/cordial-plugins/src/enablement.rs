@@ -178,13 +178,7 @@ mod tests {
     }
 
     use super::*;
-
-    fn scratch(tag: &str) -> PathBuf {
-        let p = std::env::temp_dir().join(format!("cordial-enablement-test-{tag}"));
-        let _ = std::fs::remove_dir_all(&p);
-        std::fs::create_dir_all(&p).unwrap();
-        p
-    }
+    use crate::scratch;
 
     #[test]
     fn a_plugin_nobody_has_an_opinion_about_is_enabled() {

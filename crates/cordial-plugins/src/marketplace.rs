@@ -178,16 +178,10 @@ fn installed_versions(root: &Path) -> BTreeMap<String, semver::Version> {
 mod tests {
     use super::*;
     use crate::registry::ContentHash;
+    use crate::scratch;
     use crate::sign::fixtures;
     use crate::source::LocalFileSource;
     use std::io;
-
-    fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("cordial-marketplace-test-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
 
     fn tar_zst(manifest: &str) -> Vec<u8> {
         let mut b = tar::Builder::new(Vec::new());

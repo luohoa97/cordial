@@ -678,6 +678,7 @@ fn classify(files: &[PathBuf]) -> Option<Archives> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch;
 
     /// A response captured from the live service. Absent unless somebody has
     /// run the probe, so the tests that need it skip rather than fake: a
@@ -788,13 +789,6 @@ mod tests {
                 .unwrap_or_else(|e| panic!("a real download URL must pass the allow-list: {e}"));
         }
         eprintln!("captured: {} at code {code}, {} download(s)", marks[0].name, urls.len());
-    }
-
-    fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("cordial-update-mirror-{tag}"));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
     }
 
     /// A zip holding whatever entries are named. Same shape as `apk`'s and

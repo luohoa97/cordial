@@ -134,6 +134,7 @@ pub fn extract_app(zip: &Path, into: &Path) -> Result<PathBuf, ExtractError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch;
     use std::io::Write;
 
     fn zip_of(entries: &[(&str, &[u8], u32)]) -> PathBuf {
@@ -156,12 +157,6 @@ mod tests {
         }
         w.finish().unwrap();
         path
-    }
-
-    fn scratch(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("cordial-mac-x-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        d
     }
 
     #[test]

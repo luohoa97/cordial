@@ -111,12 +111,6 @@ pub struct Entry {
     pub hash: ContentHash,
 }
 
-impl Entry {
-    pub fn requirement_on(&self, id: &str) -> Option<&Requirement> {
-        self.dependencies.iter().find(|d| d.id == id).map(|d| &d.req)
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct RawIndex {
     format: u32,

@@ -184,6 +184,7 @@ pub fn mark_asked(path: &Path, id: &str) -> std::io::Result<()> {
 mod tests {
     use super::*;
     use crate::manifest;
+    use crate::scratch;
     use std::path::PathBuf;
 
     fn parse(json: &str) -> Plugin {
@@ -282,13 +283,6 @@ mod tests {
         let data = parse(r#"{"id":"d","name":"Textures"}"#);
         assert!(starts_disabled(&code));
         assert!(!starts_disabled(&data), "there is nothing to start, so a switch would have no argument");
-    }
-
-    fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("cordial-consent-seen-test-{tag}"));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
     }
 
     #[test]

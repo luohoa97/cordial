@@ -151,19 +151,13 @@ impl IndexSource for LocalFileSource {
 mod tests {
     use super::*;
     use crate::registry::{ContentHash, Index};
-
-    fn tmp(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("cordial-source-test-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
+    use crate::scratch;
 
     const ONE_ENTRY: &str = r#"{"format":1,"plugins":[{"id":"p","version":"1.0.0","capabilities":[],"dependencies":{},"url":"https://example.invalid/p-1.0.0.tar.zst","hash":"sha256:0e5751c026e543b2e8ab2eb06099daa1d1e5df47778f7787faab45cdf12fe3a8"}]}"#;
 
     #[test]
     fn a_local_source_reads_its_index_and_reports_no_signature_when_there_is_none() {
-        let dir = tmp("index-only");
+        let dir = scratch("index-only");
         std::fs::write(dir.join("index.json"), ONE_ENTRY).unwrap();
         let source = LocalFileSource::new(&dir);
         let fetched = source.fetch_index().unwrap();
@@ -174,7 +168,7 @@ mod tests {
 
     #[test]
     fn a_local_source_reads_a_signature_beside_the_index_when_one_exists() {
-        let dir = tmp("index-and-sig");
+        let dir = scratch("index-and-sig");
         std::fs::write(dir.join("index.json"), ONE_ENTRY).unwrap();
         std::fs::write(dir.join("index.json.minisig"), "untrusted comment: x\nAAAA\ntrusted comment: y\nBBBB\n")
             .unwrap();
@@ -185,7 +179,7 @@ mod tests {
 
     #[test]
     fn a_missing_index_is_reported_as_not_found_rather_than_a_bare_io_error() {
-        let dir = tmp("missing");
+        let dir = scratch("missing");
         let e = LocalFileSource::new(&dir).fetch_index().unwrap_err();
         assert!(matches!(e, Refusal::NotFound(_)), "{e}");
         let _ = std::fs::remove_dir_all(&dir);
@@ -193,7 +187,7 @@ mod tests {
 
     #[test]
     fn an_archive_is_looked_up_by_the_file_name_the_url_ends_in() {
-        let dir = tmp("archive");
+        let dir = scratch("archive");
         std::fs::create_dir_all(dir.join("archives")).unwrap();
         std::fs::write(dir.join("archives/p-1.0.0.tar.zst"), b"pretend archive bytes").unwrap();
         let index = Index::parse_unverified(ONE_ENTRY).unwrap();
@@ -205,7 +199,7 @@ mod tests {
 
     #[test]
     fn a_url_engineered_to_escape_the_archives_directory_is_refused_not_followed() {
-        let dir = tmp("escape");
+        let dir = scratch("escape");
         std::fs::create_dir_all(&dir).unwrap();
         // Built by hand rather than through `Index::parse_unverified`, which
         // already refuses a non-https url; this proves the source's own

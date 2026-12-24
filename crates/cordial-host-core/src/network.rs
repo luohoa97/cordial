@@ -241,13 +241,7 @@ pub fn passes_within(profile_dir: &Path, limit: Duration) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn scratch(tag: &str) -> PathBuf {
-        let p = std::env::temp_dir().join(format!("cordial-network-test-{tag}"));
-        let _ = std::fs::remove_dir_all(&p);
-        std::fs::create_dir_all(&p).unwrap();
-        p
-    }
+    use crate::scratch;
 
     #[test]
     fn a_launch_check_that_hangs_is_given_up_on() {

@@ -124,12 +124,6 @@ pub fn write_entry(dir: &Path, exec: Option<&str>) -> Result<(), String> {
     }
 }
 
-/// Whether the autostart file is there (native installs only; the portal keeps
-/// a Flatpak's state where the sandbox cannot see it).
-pub fn entry_present(dir: &Path) -> bool {
-    dir.join(ENTRY_NAME).is_file()
-}
-
 /// Ask the Background portal to start (or stop starting) this Flatpak at login.
 /// INFERRED: not run against a real portal. The `Response` signal is not waited
 /// for, since a first request may show a permission dialog.
@@ -213,9 +207,9 @@ mod tests {
         let text = std::fs::read_to_string(d.join("config/autostart").join(ENTRY_NAME)).unwrap();
         assert!(text.contains(&format!("Exec={}\n", d.join("bin/cordial-shell").display())), "{text}");
         assert!(text.contains("X-GNOME-Autostart-enabled=true"));
-        assert!(entry_present(&d.join("config/autostart")));
+        assert!(d.join("config/autostart").join(ENTRY_NAME).is_file());
         set_in(&at, false, never).unwrap();
-        assert!(!entry_present(&d.join("config/autostart")));
+        assert!(!d.join("config/autostart").join(ENTRY_NAME).is_file());
         // Again: already off is still off.
         set_in(&at, false, never).unwrap();
         let _ = std::fs::remove_dir_all(&d);

@@ -421,8 +421,7 @@ mod tests {
     }
 
     fn scratch(name: &str) -> (PathBuf, PathBuf, PathBuf) {
-        let root = std::env::temp_dir().join(format!("cordial-reconcile-test-{name}"));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = crate::scratch(name);
         let system = root.join("system");
         let user = root.join("user");
         let profile = root.join("profile");

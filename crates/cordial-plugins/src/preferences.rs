@@ -585,10 +585,7 @@ mod tests {
     }
 
     fn scratch(tag: &str) -> Store {
-        let dir = std::env::temp_dir().join(format!("cordial-preferences-test-{tag}"));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        Store::new(dir)
+        Store::new(crate::scratch(tag))
     }
 
     fn quietly(fields: &[Declaration], saved: &serde_json::Value) -> BTreeMap<String, serde_json::Value> {

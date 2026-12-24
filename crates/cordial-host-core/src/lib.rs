@@ -44,3 +44,16 @@ pub const TEARDOWN_TIMEOUT_MARKER: &str = "shutdown sequence has not returned";
 
 /// Whether this build was made with `cordial-runtime/vr`.
 pub const VR_COMPILED_IN: bool = cfg!(feature = "vr");
+
+/// An empty directory under the temp dir for one test. New on every call, so
+/// that two tests with one tag, or two checkouts running their tests at once,
+/// cannot empty each other's.
+#[cfg(test)]
+pub(crate) fn scratch(tag: &str) -> std::path::PathBuf {
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("cordial-host-core-{tag}-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
