@@ -174,6 +174,16 @@ impl Others {
         join: impl Fn(usize) + Clone + 'static,
     ) {
         self.layout.set(layout);
+        // GTK mirrors where a label puts its lines and not how they sit against each
+        // other: right to left, a name on two lines was ragged on the side it starts.
+        let justify = if self.about.direction() == gtk::TextDirection::Rtl {
+            gtk::Justification::Right
+        } else {
+            gtk::Justification::Left
+        };
+        for line in [&self.name, &self.lines] {
+            line.set_justify(justify);
+        }
         self.title.set_visible(layout == LauncherLayout::PlayerCard);
         self.over.set_visible(layout == LauncherLayout::Backdrop);
         self.note.set_visible(layout == LauncherLayout::Backdrop);
