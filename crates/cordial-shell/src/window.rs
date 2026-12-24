@@ -132,6 +132,7 @@ const EARLY_EXIT_CHECK: std::time::Duration = std::time::Duration::from_secs(3);
 /// How long Rosemary's "Starting Roblox" window stays up. Measured nowhere yet:
 /// a first launch took on the order of half a minute to a window.
 const ROSEMARY_STARTING_LINGER: std::time::Duration = std::time::Duration::from_secs(25);
+
 /// How long the "Roblox got stuck starting" line stays up on a restart.
 const RECOVERY_NOTICE: std::time::Duration = std::time::Duration::from_secs(6);
 
