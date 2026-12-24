@@ -425,7 +425,7 @@ impl<'a> Registry<'a> {
         let version = want_version.min(target_ver);
         let iface_c = CString::new(iface_name).unwrap();
         // SAFETY: every proxy bound here comes from a global
-        // this same roundtrip just confirmed exists, at a version clamped to
+        // the registry roundtrip confirmed exists, at a version clamped to
         // what the compositor actually advertised. Binding a global GTK has also
         // bound is ordinary — a global may be bound any number of times, and the
         // resulting objects are independent.
