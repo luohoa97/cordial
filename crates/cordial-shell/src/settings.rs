@@ -94,6 +94,57 @@ pub fn persist(config: &Rc<RefCell<ShellConfig>>, path: &Rc<PathBuf>) {
     }
 }
 
+/// Save `row`'s state into the config each time it is flipped.
+fn save_switch(
+    row: &adw::SwitchRow,
+    config: &Rc<RefCell<ShellConfig>>,
+    path: &Rc<PathBuf>,
+    set: impl Fn(&mut ShellConfig, bool) + 'static,
+) {
+    let (config, path) = (config.clone(), path.clone());
+    row.connect_active_notify(move |row| {
+        set(&mut config.borrow_mut(), row.is_active());
+        persist(&config, &path);
+    });
+}
+
+/// [`save_switch`] for a list: `set` gets the chosen position.
+fn save_combo(
+    row: &adw::ComboRow,
+    config: &Rc<RefCell<ShellConfig>>,
+    path: &Rc<PathBuf>,
+    set: impl Fn(&mut ShellConfig, u32) + 'static,
+) {
+    let (config, path) = (config.clone(), path.clone());
+    row.connect_selected_notify(move |row| {
+        set(&mut config.borrow_mut(), row.selected());
+        persist(&config, &path);
+    });
+}
+
+/// A button at the end of a row, centred so it does not stretch to the row's height.
+pub(crate) fn suffix_button(row: &impl IsA<adw::ActionRow>, label: &str) -> gtk::Button {
+    let button = gtk::Button::with_label(label);
+    button.set_valign(gtk::Align::Center);
+    row.as_ref().add_suffix(&button);
+    button
+}
+
+/// Offer `cancel` or a destructive `id`. Cancel is the default and what Escape means.
+fn offer_destructive(dialog: &adw::AlertDialog, id: &str, label: &str) {
+    dialog.add_responses(&[("cancel", "Cancel"), (id, label)]);
+    dialog.set_response_appearance(id, adw::ResponseAppearance::Destructive);
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_close_response("cancel");
+}
+
+/// A dialog with nothing to decide.
+fn notice(parent: &impl IsA<gtk::Widget>, heading: &str, body: &str) {
+    let alert = adw::AlertDialog::new(Some(heading), Some(body));
+    alert.add_response("ok", "OK");
+    alert.present(Some(parent));
+}
+
 /// A file or folder picker, portal-backed under Flatpak.
 ///
 /// `GtkFileDialog` rather than `GtkFileChooserNative`: the latter is deprecated
@@ -148,6 +199,8 @@ fn apply_runtime_support(root: &gtk::Widget, runtime: Option<&str>) {
                 // dead before this, such as MangoHud's without its layer.
                 const KEY: &str = "cordial-original-row";
                 if rosemary {
+                    // SAFETY: only this function sets or takes the data under `KEY`, always a
+                    // `(String, bool)`, and the reference is cloned before anything can drop it.
                     let (original, _) = unsafe {
                         match row.data::<(String, bool)>(KEY) {
                             Some(p) => p.as_ref().clone(),
@@ -161,6 +214,7 @@ fn apply_runtime_support(root: &gtk::Widget, runtime: Option<&str>) {
                     };
                     row.set_sensitive(false);
                     row.set_subtitle(format!("{reason} {original}").trim());
+                // SAFETY: only this function sets the data under `KEY`, always a `(String, bool)`.
                 } else if let Some((original, sensitive)) = unsafe { row.steal_data::<(String, bool)>(KEY) } {
                     row.set_sensitive(sensitive);
                     row.set_subtitle(&original);

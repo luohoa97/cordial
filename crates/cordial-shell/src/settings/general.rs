@@ -11,7 +11,7 @@ use libadwaita::prelude::*;
 
 use crate::shell_config::{AppearanceScheme, LauncherLayout, ShellConfig, ThrottleWhen};
 
-use super::{apply_runtime_support, detail, next_launch, persist, NEXT_LAUNCH};
+use super::{apply_runtime_support, detail, next_launch, persist, save_combo, save_switch, NEXT_LAUNCH};
 
 /// "Appearance" — Cordial's own theme preference, independent of anything
 /// else on the desktop. `AppearanceScheme::apply` is what makes this take
@@ -28,11 +28,14 @@ pub(super) fn add_appearance_groups(
     config: Rc<RefCell<ShellConfig>>,
     config_path: Rc<PathBuf>,
 ) {
-    // Cloned up front: the theme row's closure below takes ownership of both,
-    // and the title bar row further down needs them too.
-    let config_for_bar = config.clone();
-    let config_path_for_bar = config_path.clone();
+    page.add(&theme_group(&config, &config_path));
+    if let Some(group) = runtime_group(&config, &config_path) {
+        page.add(&group);
+    }
+    page.add(&window_group(&config, &config_path));
+}
 
+fn theme_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> adw::PreferencesGroup {
     // No group description. What used to be here explained that this is
     // Cordial's own preference rather than the desktop's, that System reads
     // `org.freedesktop.appearance` and updates live, that it falls back to dark
@@ -54,19 +57,14 @@ pub(super) fn add_appearance_groups(
         .selected(config.borrow().appearance.index())
         .build();
 
-    row.connect_selected_notify(move |row| {
-        let scheme = AppearanceScheme::from_index(row.selected());
-        scheme.apply();
-        config.borrow_mut().appearance = scheme;
-        if let Err(e) = crate::shell_config::save(&config_path, &config.borrow()) {
-            tracing::warn!(target: "settings", "could not save {}: {e}", config_path.display());
-        }
-    });
+    // Applied by its own handler, so nothing restyles while the config is borrowed.
+    row.connect_selected_notify(|row| AppearanceScheme::from_index(row.selected()).apply());
+    save_combo(&row, config, config_path, |c, i| c.appearance = AppearanceScheme::from_index(i));
 
     group.add(&row);
 
     let names = LauncherLayout::ALL.map(|(_, name)| name);
-    let chosen = config_for_bar.borrow().launcher_layout;
+    let chosen = config.borrow().launcher_layout;
     let layout = adw::ComboRow::builder()
         .name("launcher_layout")
         .title("Launcher layout")
@@ -82,21 +80,18 @@ pub(super) fn add_appearance_groups(
          In Sidebar and Backdrop, Home opens Roblox without a game. Both look like Shelf until you have \
          played one. The change shows when you close Settings.",
     ));
-    {
-        let (config, config_path) = (config_for_bar.clone(), config_path_for_bar.clone());
-        layout.connect_selected_notify(move |row| {
-            let Some((which, _)) = LauncherLayout::ALL.get(row.selected() as usize) else { return };
-            config.borrow_mut().launcher_layout = *which;
-            persist(&config, &config_path);
-        });
-    }
+    save_combo(&layout, config, config_path, |c, i| {
+        if let Some((which, _)) = LauncherLayout::ALL.get(i as usize) {
+            c.launcher_layout = *which;
+        }
+    });
     group.add(&layout);
 
     let logo = adw::SwitchRow::builder()
         .name("logo_3d")
         .title("3D logo")
         .subtitle("The launcher's logo is solid, and your Roblox character sits on it.")
-        .active(config_for_bar.borrow().logo_3d)
+        .active(config.borrow().logo_3d)
         .build();
     logo.add_suffix(&detail(
         "Needs a signed-in profile. The launcher asks Roblox for your character with your saved login and keeps a copy.\n\n\
@@ -107,92 +102,89 @@ pub(super) fn add_appearance_groups(
          In the other launcher layouts your character stands beside your games. Without 3D they have Roblox's \
          picture of it.",
     ));
+    save_switch(&logo, config, config_path, |c, on| c.logo_3d = on);
+    group.add(&logo);
+    group
+}
+
+///
+/// Listed only when Cordial (rosemary) can actually be launched: its runtime
+/// next to the shell and a Rosemary on PATH or in CORDIAL_ROSEMARY. A row that
+/// offered a runtime Play would then refuse is worse than no row. The stored
+/// value is applied at the next Play, and anything unknown falls back to Android.
+fn runtime_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> Option<adw::PreferencesGroup> {
+    let rosemary_unavailable = crate::launch::rosemary_unavailable_reason();
+    if !(crate::launch::rosemary_launchable() || rosemary_unavailable.is_some() || cordial_shell::vr::HOST_SUPPORTED) {
+        return None;
+    }
+    let runtime_group = adw::PreferencesGroup::builder().title("Runtime").build();
+    // (stored value, label), in combo order. Android is stored as nothing.
+    // A runtime is listed only when it can run here.
+    let mut choices: Vec<(Option<&'static str>, &'static str)> = vec![(None, "Cordial (android)")];
+    if crate::launch::rosemary_launchable() {
+        choices.push((Some("rosemary"), "Cordial (rosemary, experimental)"));
+    }
+    if cordial_shell::vr::HOST_SUPPORTED {
+        choices.push((Some(crate::runtime_versions::ANDROID_VR_ID), "Cordial (android VR)"));
+    }
+    let runtime_model = gtk::StringList::new(&choices.iter().map(|(_, label)| *label).collect::<Vec<_>>());
+    let stored = config.borrow().game_runtime.clone();
+    let selected = choices.iter().position(|(value, _)| *value == stored.as_deref()).unwrap_or(0) as u32;
+    // What Cordial (rosemary) does not do yet, said where the choice is made
+    // rather than row by row: the runtime declares every live setting
+    // unsupported (ADR-066), so a row left unlabelled would save a value
+    // and change nothing, which is a stub that reports success.
+    const APPLIES_NEXT_PLAY: &str = "Applies the next time you press Play.";
+    const ROSEMARY_LIMITS: &str = "Experimental, and off unless you choose it. Applies the next time you press Play. Settings Cordial (rosemary) cannot use yet are greyed out below with the reason. Shaders, plugins and quit when you leave a game apply to it.";
+    const VR_NOTE: &str = "Play starts Roblox's Quest build in an OpenXR session. Import the build on the Version page first. Text entry, haptics and leaving a game are not finished; use an alt account.";
+    let subtitle_for = |value: Option<&str>| match value {
+        Some("rosemary") => ROSEMARY_LIMITS,
+        Some(_) => VR_NOTE,
+        None => APPLIES_NEXT_PLAY,
+    };
+    let runtime_row = adw::ComboRow::builder()
+        .name("game_runtime")
+        .title("Game runtime")
+        .subtitle(subtitle_for(choices.get(selected as usize).and_then(|c| c.0)))
+        .model(&runtime_model)
+        .selected(selected)
+        .build();
     {
-        let (config, config_path) = (config_for_bar.clone(), config_path_for_bar.clone());
-        logo.connect_active_notify(move |row| {
-            config.borrow_mut().logo_3d = row.is_active();
-            persist(&config, &config_path);
+        let config = config.clone();
+        let config_path = config_path.clone();
+        runtime_row.connect_selected_notify(move |row| {
+            let value = choices.get(row.selected() as usize).and_then(|c| c.0);
+            row.set_subtitle(subtitle_for(value));
+            if let Some(dialog) = row.ancestor(adw::PreferencesDialog::static_type()) {
+                apply_runtime_support(&dialog, value);
+            }
+            config.borrow_mut().game_runtime = value.map(str::to_string);
+            if let Err(e) = crate::shell_config::save(&config_path, &config.borrow()) {
+                tracing::warn!(target: "settings", "could not save the runtime choice: {e}");
+            }
         });
     }
-    group.add(&logo);
-    page.add(&group);
-
-    // ---- which runtime Play starts (ADR-066) --------------------------------
-    //
-    // Listed only when Cordial (rosemary) can actually be launched: its runtime
-    // next to the shell and a Rosemary on PATH or in CORDIAL_ROSEMARY. A row that
-    // offered a runtime Play would then refuse is worse than no row. The stored
-    // value is applied at the next Play, and anything unknown falls back to Android.
-    let rosemary_unavailable = crate::launch::rosemary_unavailable_reason();
-    if crate::launch::rosemary_launchable() || rosemary_unavailable.is_some() || cordial_shell::vr::HOST_SUPPORTED {
-        let runtime_group = adw::PreferencesGroup::builder().title("Runtime").build();
-        // (stored value, label), in combo order. Android is stored as nothing.
-        // A runtime is listed only when it can run here.
-        let mut choices: Vec<(Option<&'static str>, &'static str)> = vec![(None, "Cordial (android)")];
-        if crate::launch::rosemary_launchable() {
-            choices.push((Some("rosemary"), "Cordial (rosemary, experimental)"));
-        }
-        if cordial_shell::vr::HOST_SUPPORTED {
-            choices.push((Some(crate::runtime_versions::ANDROID_VR_ID), "Cordial (android VR)"));
-        }
-        let runtime_model = gtk::StringList::new(&choices.iter().map(|(_, label)| *label).collect::<Vec<_>>());
-        let stored = config_for_bar.borrow().game_runtime.clone();
-        let selected = choices.iter().position(|(value, _)| *value == stored.as_deref()).unwrap_or(0) as u32;
-        // What Cordial (rosemary) does not do yet, said where the choice is made
-        // rather than row by row: the runtime declares every live setting
-        // unsupported (ADR-066), so a row left unlabelled would save a value
-        // and change nothing, which is a stub that reports success.
-        const APPLIES_NEXT_PLAY: &str = "Applies the next time you press Play.";
-        const ROSEMARY_LIMITS: &str = "Experimental, and off unless you choose it. Applies the next time you press Play. Settings Cordial (rosemary) cannot use yet are greyed out below with the reason. Shaders, plugins and quit when you leave a game apply to it.";
-        const VR_NOTE: &str = "Play starts Roblox's Quest build in an OpenXR session. Import the build on the Version page first. Text entry, haptics and leaving a game are not finished; use an alt account.";
-        let subtitle_for = |value: Option<&str>| match value {
-            Some("rosemary") => ROSEMARY_LIMITS,
-            Some(_) => VR_NOTE,
-            None => APPLIES_NEXT_PLAY,
-        };
-        let runtime_row = adw::ComboRow::builder()
-            .name("game_runtime")
-            .title("Game runtime")
-            .subtitle(subtitle_for(choices.get(selected as usize).and_then(|c| c.0)))
-            .model(&runtime_model)
-            .selected(selected)
-            .build();
-        {
-            let config = config_for_bar.clone();
-            let config_path = config_path_for_bar.clone();
-            runtime_row.connect_selected_notify(move |row| {
-                let value = choices.get(row.selected() as usize).and_then(|c| c.0);
-                row.set_subtitle(subtitle_for(value));
-                if let Some(dialog) = row.ancestor(adw::PreferencesDialog::static_type()) {
-                    apply_runtime_support(&dialog, value);
-                }
-                config.borrow_mut().game_runtime = value.map(str::to_string);
-                if let Err(e) = crate::shell_config::save(&config_path, &config.borrow()) {
-                    tracing::warn!(target: "settings", "could not save the runtime choice: {e}");
-                }
-            });
-        }
-        runtime_group.add(&runtime_row);
-        // Listed but not selectable: a runtime that is missing for a reason
-        // the user can do nothing about is said so, rather than left out and
-        // asked about in Discord. The combo cannot grey one entry, so it is a
-        // row of its own.
-        if let Some(reason) = &rosemary_unavailable {
-            runtime_group.add(
-                &adw::ActionRow::builder()
-                    .title("Cordial (rosemary, experimental)")
-                    .subtitle(reason.as_str())
-                    .sensitive(false)
-                    .build(),
-            );
-        }
-        page.add(&runtime_group);
+    runtime_group.add(&runtime_row);
+    // Listed but not selectable: a runtime that is missing for a reason
+    // the user can do nothing about is said so, rather than left out and
+    // asked about in Discord. The combo cannot grey one entry, so it is a
+    // row of its own.
+    if let Some(reason) = &rosemary_unavailable {
+        runtime_group.add(
+            &adw::ActionRow::builder()
+                .title("Cordial (rosemary, experimental)")
+                .subtitle(reason.as_str())
+                .sensitive(false)
+                .build(),
+        );
     }
+    Some(runtime_group)
+}
 
-    // ---- the game window's chrome ------------------------------------------
-    //
-    // Named choices avoid clipped controls from arbitrary pixel heights.
-    // Hidden removes chrome without asking the compositor for fullscreen.
+///
+/// Named choices avoid clipped controls from arbitrary pixel heights.
+/// Hidden removes chrome without asking the compositor for fullscreen.
+fn window_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> adw::PreferencesGroup {
     let window_group = adw::PreferencesGroup::builder().title("Game window").build();
     // Order has to match TitleBar::index/from_index.
     let bar_model = gtk::StringList::new(crate::shell_config::TitleBar::LABELS);
@@ -200,11 +192,11 @@ pub(super) fn add_appearance_groups(
         .name("title_bar")
         .title("Title bar")
         .model(&bar_model)
-        .selected(config_for_bar.borrow().title_bar.index())
+        .selected(config.borrow().title_bar.index())
         .build();
     {
-        let config = config_for_bar.clone();
-        let config_path = config_path_for_bar.clone();
+        let config = config.clone();
+        let config_path = config_path.clone();
         bar_row.connect_selected_notify(move |row| {
             let choice = crate::shell_config::TitleBar::from_index(row.selected());
             config.borrow_mut().title_bar = choice;
@@ -221,7 +213,7 @@ pub(super) fn add_appearance_groups(
         "Hidden also removes the window controls. Use your desktop's window shortcuts to move or close the game. Where your desktop draws the title bar, as KDE Plasma does, Compact is the same as Default.",
     ));
     window_group.add(&bar_row);
-    page.add(&window_group);
+    window_group
 }
 
 /// "Session" — what Cordial does with the client, as opposed to how it runs.
@@ -239,14 +231,7 @@ fn build_session_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf
         .subtitle("Leaving a server or being disconnected mid-game does not count.")
         .active(config.borrow().close_on_leave)
         .build();
-    {
-        let config = config.clone();
-        let config_path = config_path.clone();
-        close_on_leave.connect_active_notify(move |row| {
-            config.borrow_mut().close_on_leave = row.is_active();
-            persist(&config, &config_path);
-        });
-    }
+    save_switch(&close_on_leave, &config, &config_path, |c, on| c.close_on_leave = on);
     group.add(&close_on_leave);
 
     // **In Session rather than anywhere else**, because it is about what
@@ -271,14 +256,7 @@ fn build_session_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf
          and removes it before launch. Set CORDIAL_BROWSER_ACCOUNT_ROUTING=0 to disable \
          automatic matching.",
     ));
-    {
-        let config = config.clone();
-        let config_path = config_path.clone();
-        ticket.connect_active_notify(move |row| {
-            config.borrow_mut().carry_launch_ticket = row.is_active();
-            persist(&config, &config_path);
-        });
-    }
+    save_switch(&ticket, &config, &config_path, |c, on| c.carry_launch_ticket = on);
     group.add(&ticket);
     group
 }
@@ -362,109 +340,7 @@ fn build_launch_command_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<
     group
 }
 
-/// "Performance" — host-side switches, which are environment on the client
-/// process rather than engine flags in `flags.json`.
-///
-/// **The MangoHUD row is insensitive when MangoHUD is not installed, and says
-/// so**: `MANGOHUD=1` with no layer is not an error, so the switch would
-/// otherwise appear to work and do nothing.
-fn build_performance_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>) -> adw::PreferencesGroup {
-    // No group description here: Graphics, the first group
-    // on this same page, already says "takes effect the next time you press
-    // Roblox", and this page has no search (search_enabled(false)), so every
-    // reader meets that sentence before reaching this one. Saying it a third
-    // time in a row is the exact restated-boilerplate the Appearance group's
-    // own history argues against.
-    let group = adw::PreferencesGroup::builder().title("Performance").build();
-
-    let gamemode = adw::SwitchRow::builder()
-        .name("gamemode")
-        .title("Feral GameMode")
-        // The caveat stays and the inventory goes. Which four knobs gamemoded
-        // turns is its business; that the switch silently does nothing without
-        // it installed is the surprise, and a switch that hides that is the
-        // "stub that returns success" shape in an interface.
-        .subtitle("Performance governor and no screensaver while you play. Needs gamemoded installed.")
-        .active(config.borrow().gamemode)
-        .build();
-    {
-        let config = config.clone();
-        let config_path = config_path.clone();
-        gamemode.connect_active_notify(move |row| {
-            config.borrow_mut().gamemode = row.is_active();
-            persist(&config, &config_path);
-        });
-    }
-    group.add(&gamemode);
-
-    // Order has to match ThrottleWhen::index/from_index.
-    let throttle_model =
-        gtk::StringList::new(&["When the window is not visible", "When the window is not focused", "Never"]);
-    let throttle = adw::ComboRow::builder()
-        .name("throttle")
-        .title("Slow the game down in the background")
-        // Six sentences became one, and the one that survived is the
-        // misleading-if-omitted half: **Roblox is told the window lost focus
-        // whichever option is chosen**, so "Never" does not mean the engine
-        // never learns it is in the background. Someone who read only a tidy
-        // label would pick Never expecting that and be wrong. The rest -- that
-        // the three options trade battery against a second-monitor window
-        // staying live, and why "not visible" is the default -- is a design
-        // rationale, and the option names carry enough of it to choose by.
-        .subtitle("Roblox is told when the window loses focus either way; this is only what Cordial does about it.")
-        .model(&throttle_model)
-        .selected(config.borrow().throttle.index())
-        .build();
-    {
-        let config = config.clone();
-        let config_path = config_path.clone();
-        throttle.connect_selected_notify(move |row| {
-            config.borrow_mut().throttle = ThrottleWhen::from_index(row.selected());
-            persist(&config, &config_path);
-        });
-    }
-    group.add(&throttle);
-
-    // Order has to match PointerAcceleration::index/from_index.
-    //
-    // Two options rather than three, and the missing one is "never". While the
-    // cursor is unlocked Cordial is handed an absolute position the compositor
-    // has already accelerated, so there is no unaccelerated absolute to fall
-    // back to and the desktop's setting applies regardless. A "never" entry
-    // would be a menu item that silently does nothing, which is the interface
-    // shape of a stub that returns success. Naming the default after what
-    // actually happens -- the cursor follows the system, the camera does not --
-    // says the true thing in the same space.
-    let accel_model = gtk::StringList::new(&["Only the cursor", "Cursor and camera"]);
-    let accel = adw::ComboRow::builder()
-        .name("pointer_acceleration")
-        .title("Use system mouse acceleration settings")
-        // The half that is misleading if omitted: this is not an "add
-        // acceleration" switch. It decides whether the desktop's own pointer
-        // profile reaches the camera, so somebody who has already turned
-        // acceleration off system-wide will find it changes only speed. Said
-        // here because the obvious reading of the title is that turning it on
-        // introduces acceleration from nowhere.
-        .subtitle("Cursor and camera by default. Choose Only the cursor for raw camera movement.")
-        .model(&accel_model)
-        .selected(config.borrow().pointer_acceleration.index())
-        .build();
-    accel.add_suffix(&detail(
-        "This is not an \"add acceleration\" switch. It decides whether your desktop's \
-         own pointer profile reaches the camera as well as the cursor.\n\nSo if you have \
-         already turned acceleration off system-wide, choosing both changes only speed.",
-    ));
-    {
-        let config = config.clone();
-        let config_path = config_path.clone();
-        accel.connect_selected_notify(move |row| {
-            config.borrow_mut().pointer_acceleration =
-                crate::shell_config::PointerAcceleration::from_index(row.selected());
-            persist(&config, &config_path);
-        });
-    }
-    group.add(&accel);
-
+fn mangohud_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> adw::SwitchRow {
     let layer = crate::launch::mangohud_layer();
     let mangohud = adw::SwitchRow::builder()
         .name("mangohud")
@@ -506,20 +382,15 @@ fn build_performance_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<Pat
             path.display()
         )));
     }
-    {
-        let config = config.clone();
-        let config_path = config_path.clone();
-        mangohud.connect_active_notify(move |row| {
-            config.borrow_mut().mangohud = row.is_active();
-            persist(&config, &config_path);
-        });
-    }
-    group.add(&mangohud);
+    save_switch(&mangohud, config, config_path, |c, on| c.mangohud = on);
+    mangohud
+}
 
-    // Same shape as the MangoHUD row immediately above, for the same reason:
-    // an implicit Vulkan layer Cordial does not implement, so the switch is
-    // only offered when the layer is actually there. See
-    // `launch::vkbasalt_layer` and ADR-041.
+/// Same shape as the MangoHUD row immediately above, for the same reason:
+/// an implicit Vulkan layer Cordial does not implement, so the switch is
+/// only offered when the layer is actually there. See
+/// `launch::vkbasalt_layer` and ADR-041.
+fn vkbasalt_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> adw::SwitchRow {
     let vkbasalt_layer = crate::launch::vkbasalt_layer();
     let vkbasalt = adw::SwitchRow::builder()
         .name("vkbasalt")
@@ -560,15 +431,95 @@ fn build_performance_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<Pat
             config_note
         )));
     }
-    {
-        let config = config.clone();
-        let config_path = config_path.clone();
-        vkbasalt.connect_active_notify(move |row| {
-            config.borrow_mut().vkbasalt = row.is_active();
-            persist(&config, &config_path);
-        });
-    }
-    group.add(&vkbasalt);
+    save_switch(&vkbasalt, config, config_path, |c, on| c.vkbasalt = on);
+    vkbasalt
+}
+
+/// "Performance" — host-side switches, which are environment on the client
+/// process rather than engine flags in `flags.json`.
+///
+/// **The MangoHUD row is insensitive when MangoHUD is not installed, and says
+/// so**: `MANGOHUD=1` with no layer is not an error, so the switch would
+/// otherwise appear to work and do nothing.
+fn build_performance_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>) -> adw::PreferencesGroup {
+    // No group description here: Graphics, the first group
+    // on this same page, already says "takes effect the next time you press
+    // Roblox", and this page has no search (search_enabled(false)), so every
+    // reader meets that sentence before reaching this one. Saying it a third
+    // time in a row is the exact restated-boilerplate the Appearance group's
+    // own history argues against.
+    let group = adw::PreferencesGroup::builder().title("Performance").build();
+
+    let gamemode = adw::SwitchRow::builder()
+        .name("gamemode")
+        .title("Feral GameMode")
+        // The caveat stays and the inventory goes. Which four knobs gamemoded
+        // turns is its business; that the switch silently does nothing without
+        // it installed is the surprise, and a switch that hides that is the
+        // "stub that returns success" shape in an interface.
+        .subtitle("Performance governor and no screensaver while you play. Needs gamemoded installed.")
+        .active(config.borrow().gamemode)
+        .build();
+    save_switch(&gamemode, &config, &config_path, |c, on| c.gamemode = on);
+    group.add(&gamemode);
+
+    // Order has to match ThrottleWhen::index/from_index.
+    let throttle_model =
+        gtk::StringList::new(&["When the window is not visible", "When the window is not focused", "Never"]);
+    let throttle = adw::ComboRow::builder()
+        .name("throttle")
+        .title("Slow the game down in the background")
+        // Six sentences became one, and the one that survived is the
+        // misleading-if-omitted half: **Roblox is told the window lost focus
+        // whichever option is chosen**, so "Never" does not mean the engine
+        // never learns it is in the background. Someone who read only a tidy
+        // label would pick Never expecting that and be wrong. The rest -- that
+        // the three options trade battery against a second-monitor window
+        // staying live, and why "not visible" is the default -- is a design
+        // rationale, and the option names carry enough of it to choose by.
+        .subtitle("Roblox is told when the window loses focus either way; this is only what Cordial does about it.")
+        .model(&throttle_model)
+        .selected(config.borrow().throttle.index())
+        .build();
+    save_combo(&throttle, &config, &config_path, |c, i| c.throttle = ThrottleWhen::from_index(i));
+    group.add(&throttle);
+
+    // Order has to match PointerAcceleration::index/from_index.
+    //
+    // Two options rather than three, and the missing one is "never". While the
+    // cursor is unlocked Cordial is handed an absolute position the compositor
+    // has already accelerated, so there is no unaccelerated absolute to fall
+    // back to and the desktop's setting applies regardless. A "never" entry
+    // would be a menu item that silently does nothing, which is the interface
+    // shape of a stub that returns success. Naming the default after what
+    // actually happens -- the cursor follows the system, the camera does not --
+    // says the true thing in the same space.
+    let accel_model = gtk::StringList::new(&["Only the cursor", "Cursor and camera"]);
+    let accel = adw::ComboRow::builder()
+        .name("pointer_acceleration")
+        .title("Use system mouse acceleration settings")
+        // The half that is misleading if omitted: this is not an "add
+        // acceleration" switch. It decides whether the desktop's own pointer
+        // profile reaches the camera, so somebody who has already turned
+        // acceleration off system-wide will find it changes only speed. Said
+        // here because the obvious reading of the title is that turning it on
+        // introduces acceleration from nowhere.
+        .subtitle("Cursor and camera by default. Choose Only the cursor for raw camera movement.")
+        .model(&accel_model)
+        .selected(config.borrow().pointer_acceleration.index())
+        .build();
+    accel.add_suffix(&detail(
+        "This is not an \"add acceleration\" switch. It decides whether your desktop's \
+         own pointer profile reaches the camera as well as the cursor.\n\nSo if you have \
+         already turned acceleration off system-wide, choosing both changes only speed.",
+    ));
+    save_combo(&accel, &config, &config_path, |c, i| {
+        c.pointer_acceleration = crate::shell_config::PointerAcceleration::from_index(i)
+    });
+    group.add(&accel);
+
+    group.add(&mangohud_row(&config, &config_path));
+    group.add(&vkbasalt_row(&config, &config_path));
 
     group
 }
@@ -603,18 +554,44 @@ fn add_running_group(page: &adw::PreferencesPage) {
     glib::timeout_add_seconds_local(2, refresh);
 }
 
-/// "General" — ordinary client settings.
-///
-/// No resolution or monitor rows: `CORDIAL_MONITOR` and `CORDIAL_FULLSCREEN` are
-/// read only by the X11 backend and do nothing on Wayland.
-pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>) -> adw::PreferencesPage {
-    let page = adw::PreferencesPage::builder()
-        .title("General")
-        .name("general")
-        .icon_name("preferences-other-symbolic")
+/// Three positions side by side rather than a menu, because the choices have
+/// an order and the middle one is the default. Linked toggle buttons and not
+/// an `AdwToggleGroup`: that one needs libadwaita 1.7 and Cordial builds
+/// against 1.5.
+fn touchscreen_row(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> adw::ActionRow {
+    let touchscreen = adw::ActionRow::builder()
+        .name("touchscreen")
+        .title("Report touchscreen")
+        .subtitle("Automatic: not beside a keyboard and mouse.")
         .build();
-    add_running_group(&page);
+    next_launch(&touchscreen);
+    let positions = gtk::Box::builder().css_classes(["linked"]).valign(gtk::Align::Center).build();
+    let mut first: Option<gtk::ToggleButton> = None;
+    for (choice, label) in crate::shell_config::Touchscreen::ALL {
+        let button = gtk::ToggleButton::builder().label(label).active(config.borrow().touchscreen == choice).build();
+        button.set_group(first.as_ref());
+        first.get_or_insert_with(|| button.clone());
+        let config = config.clone();
+        let config_path = config_path.clone();
+        button.connect_toggled(move |button| {
+            if button.is_active() {
+                config.borrow_mut().touchscreen = choice;
+                persist(&config, &config_path);
+            }
+        });
+        positions.append(&button);
+    }
+    touchscreen.add_suffix(&positions);
+    touchscreen.add_suffix(&detail(
+        "Some games show their phone layout when they know there is a touchscreen, even \
+         while you play with a keyboard and mouse. Others need to know, or they show no \
+         thumbstick when you play with your fingers.\n\nChoose Always to play by touch on a \
+         laptop. Taps reach the game with every choice.",
+    ));
+    touchscreen
+}
 
+fn build_graphics_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::builder()
         .title("Graphics")
         // "The choice is settled before Roblox loads its renderer" is why it
@@ -657,19 +634,14 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
         .selected(selected)
         .build();
 
-    {
-        let config = config.clone();
-        let config_path = config_path.clone();
-        row.connect_selected_notify(move |row| {
-            let value = match row.selected() {
-                1 => "vulkan",
-                2 => "gles",
-                _ => "automatic",
-            };
-            config.borrow_mut().graphics = value.to_string();
-            persist(&config, &config_path);
-        });
-    }
+    save_combo(&row, config, config_path, |c, i| {
+        let value = match i {
+            1 => "vulkan",
+            2 => "gles",
+            _ => "automatic",
+        };
+        c.graphics = value.to_string();
+    });
 
     group.add(&row);
 
@@ -701,15 +673,9 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
          established is what each identity makes roblox.com serve, which is a different \
          thing from how fast the client draws.",
     ));
-    {
-        let config = config.clone();
-        let config_path = config_path.clone();
-        optimisation.connect_selected_notify(move |row| {
-            config.borrow_mut().graphics_optimization_mode =
-                crate::shell_config::GraphicsOptimization::from_index(row.selected());
-            persist(&config, &config_path);
-        });
-    }
+    save_combo(&optimisation, config, config_path, |c, i| {
+        c.graphics_optimization_mode = crate::shell_config::GraphicsOptimization::from_index(i)
+    });
     group.add(&optimisation);
 
     let scales = crate::shell_config::RENDER_SCALES;
@@ -730,14 +696,7 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
          multiply to 200% or more, Roblox draws the 3D world with 80% of the pixels.\n\n\
          This works on Wayland. On X11 it does nothing.",
     ));
-    {
-        let config = config.clone();
-        let config_path = config_path.clone();
-        render_scale.connect_selected_notify(move |row| {
-            config.borrow_mut().render_scale = scales[row.selected() as usize];
-            persist(&config, &config_path);
-        });
-    }
+    save_combo(&render_scale, config, config_path, move |c, i| c.render_scale = scales[i as usize]);
     group.add(&render_scale);
 
     // Order has to match PresentMode::index/from_index.
@@ -764,14 +723,7 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
         .model(&present_model)
         .selected(config.borrow().present_mode.index())
         .build();
-    {
-        let config = config.clone();
-        let config_path = config_path.clone();
-        present.connect_selected_notify(move |row| {
-            config.borrow_mut().present_mode = crate::shell_config::PresentMode::from_index(row.selected());
-            persist(&config, &config_path);
-        });
-    }
+    save_combo(&present, config, config_path, |c, i| c.present_mode = crate::shell_config::PresentMode::from_index(i));
     group.add(&present);
     group.add(&super::frame_rate::build_row(cordial_shell::profile::dir(&config.borrow().profile).ok()));
 
@@ -800,52 +752,26 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
          the wrong buttons drawn, or if a device that is not a controller is being \
          detected as one.",
     ));
-    {
-        let config = config.clone();
-        let config_path = config_path.clone();
-        gamepad.connect_active_notify(move |row| {
-            config.borrow_mut().gamepad = row.is_active();
-            persist(&config, &config_path);
-        });
-    }
+    save_switch(&gamepad, config, config_path, |c, on| c.gamepad = on);
     group.add(&gamepad);
 
-    // Three positions side by side rather than a menu, because the choices have
-    // an order and the middle one is the default. Linked toggle buttons and not
-    // an `AdwToggleGroup`: that one needs libadwaita 1.7 and Cordial builds
-    // against 1.5.
-    let touchscreen = adw::ActionRow::builder()
-        .name("touchscreen")
-        .title("Report touchscreen")
-        .subtitle("Automatic: not beside a keyboard and mouse.")
-        .build();
-    next_launch(&touchscreen);
-    let positions = gtk::Box::builder().css_classes(["linked"]).valign(gtk::Align::Center).build();
-    let mut first: Option<gtk::ToggleButton> = None;
-    for (choice, label) in crate::shell_config::Touchscreen::ALL {
-        let button = gtk::ToggleButton::builder().label(label).active(config.borrow().touchscreen == choice).build();
-        button.set_group(first.as_ref());
-        first.get_or_insert_with(|| button.clone());
-        let config = config.clone();
-        let config_path = config_path.clone();
-        button.connect_toggled(move |button| {
-            if button.is_active() {
-                config.borrow_mut().touchscreen = choice;
-                persist(&config, &config_path);
-            }
-        });
-        positions.append(&button);
-    }
-    touchscreen.add_suffix(&positions);
-    touchscreen.add_suffix(&detail(
-        "Some games show their phone layout when they know there is a touchscreen, even \
-         while you play with a keyboard and mouse. Others need to know, or they show no \
-         thumbstick when you play with your fingers.\n\nChoose Always to play by touch on a \
-         laptop. Taps reach the game with every choice.",
-    ));
-    group.add(&touchscreen);
+    group.add(&touchscreen_row(config, config_path));
+    group
+}
 
-    page.add(&group);
+/// "General" — ordinary client settings.
+///
+/// No resolution or monitor rows: `CORDIAL_MONITOR` and `CORDIAL_FULLSCREEN` are
+/// read only by the X11 backend and do nothing on Wayland.
+pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>) -> adw::PreferencesPage {
+    let page = adw::PreferencesPage::builder()
+        .title("General")
+        .name("general")
+        .icon_name("preferences-other-symbolic")
+        .build();
+    add_running_group(&page);
+
+    page.add(&build_graphics_group(&config, &config_path));
     page.add(&build_performance_group(config.clone(), config_path.clone()));
     page.add(&build_session_group(config.clone(), config_path.clone()));
     page.add(&build_launch_command_group(config, config_path));
