@@ -725,10 +725,10 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
     next_launch(&render_scale);
     render_scale.add_suffix(&detail(
         "100% draws the game at your screen's own resolution. 50% draws a quarter of the \
-         pixels. 200% draws buttons and text with four times as many, but Roblox limits the \
-         3D world to about three times. That needs a fast graphics card and a lot of its \
-         memory. Buttons and text keep their size.\n\nThis works on Wayland. On X11 it \
-         does nothing.",
+         pixels and 200% four times as many, which needs a fast graphics card and a lot of \
+         its memory. Buttons and text keep their size.\n\nOnce this and your screen's scale \
+         multiply to 200% or more, Roblox draws the 3D world with 80% of the pixels.\n\n\
+         This works on Wayland. On X11 it does nothing.",
     ));
     {
         let config = config.clone();
