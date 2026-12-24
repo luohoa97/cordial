@@ -91,32 +91,70 @@ fn main() -> libadwaita::glib::ExitCode {
     // report that most needs the distribution and the package format in it.
     // Reading `argv` directly costs nothing and depends on none of that.
     let flags: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(code) = answer_and_exit(&flags) {
+        return code;
+    }
+    let instance = match apply_command_line(&flags) {
+        Ok(instance) => instance,
+        Err(code) => return code,
+    };
+
+    // From here on this process shows a window, and the log export (Report a
+    // Problem -> Save logs) wants what it has printed. After every flag that
+    // answers and exits, so those keep their plain stdout.
+    cordial_shell::session_log::install();
+    // After the tee, so colour is decided on the teed stream (ADR-075).
+    cordial_shell::logging::init(false);
+    tracing::info!(
+        target: "cordial",
+        "Cordial {} launcher, log filter {}",
+        cordial_shell::version::full(),
+        cordial_shell::logging::active_filter()
+    );
+
+    let app = application(instance);
+    connect_application(&app);
+    quit_on_signal(&app);
+
+    let code = app.run();
+    // What a game started from the command line failed at, if it did: a launcher
+    // that could not start the client says so on stderr and exits with it, where
+    // the interactive one raises a dialog (`window.rs`, `cli::set_status`).
+    match cli::status() {
+        0 => code,
+        status => libadwaita::glib::ExitCode::from(status),
+    }
+}
+
+/// The flags that answer on stdout and exit without becoming an application.
+/// `None` when there is none, and the launcher is to start.
+fn answer_and_exit(flags: &[String]) -> Option<libadwaita::glib::ExitCode> {
     if flags.iter().any(|a| a == "--diagnostics") {
         print!("{}", diagnostics::report());
-        return libadwaita::glib::ExitCode::SUCCESS;
+        return Some(libadwaita::glib::ExitCode::SUCCESS);
     }
     // `--doctor` for the same reasons, and it must not go through the
     // single-instance forwarding either: it is a question about this machine,
     // asked of this process.
     if flags.iter().any(|a| a == "--doctor") {
-        return libadwaita::glib::ExitCode::from(doctor_run::run(&flags));
+        return Some(libadwaita::glib::ExitCode::from(doctor_run::run(flags)));
     }
     // Also before the `GApplication`, and for a scripting reason: importing a
     // flag list should work over ssh and from a dotfiles script, with no window.
     if flags.iter().any(|a| a == "--import-flags") {
-        return libadwaita::glib::ExitCode::from(flag_import::run(&flags));
+        return Some(libadwaita::glib::ExitCode::from(flag_import::run(flags)));
     }
     // The Quest build for "Play in VR", from a file, with no window: the same
     // `quest::import` Settings → VR runs, for a machine where a file picker is
     // the hard part (ADR-053).
     if flags.iter().any(|a| a == "--import-quest-apk") {
-        return libadwaita::glib::ExitCode::from(import_quest_apk(&flags));
+        return Some(libadwaita::glib::ExitCode::from(import_quest_apk(flags)));
     }
     // What `--doctor` runs, in a child of this binary, to ask Vulkan for its
     // devices without loading a driver into the launcher. Not in `--help`: it
     // prints a private line format for the doctor to read.
     if flags.iter().any(|a| a == "--vulkan-probe") {
-        return libadwaita::glib::ExitCode::from(cordial_shell::vulkan_probe::run_probe_mode());
+        return Some(libadwaita::glib::ExitCode::from(cordial_shell::vulkan_probe::run_probe_mode()));
     }
     // **`--help` printed nothing at all and exited 0**, which is how a flag
     // gets shipped and never found. `GApplication` only prints its own usage
@@ -125,8 +163,15 @@ fn main() -> libadwaita::glib::ExitCode {
     // discovering `--diagnostics` from a bug report template they cannot open
     // because the shell will not start.
     if flags.iter().any(|a| a == "--help" || a == "-h") {
-        println!(
-            "cordial {version}\n\
+        print_help();
+        return Some(libadwaita::glib::ExitCode::SUCCESS);
+    }
+    None
+}
+
+fn print_help() {
+    println!(
+        "cordial {version}\n\
              \n\
              Usage: cordial [OPTIONS] [ROBLOX-LINK]\n\
              \n\
@@ -164,24 +209,26 @@ fn main() -> libadwaita::glib::ExitCode {
              by hand. Issues: https://github.com/luohoa97/cordial/issues\n\
              \n\
              {notice}",
-            version = cordial_shell::version::full(),
-            game_options = cli::HELP,
-            notice = cordial_shell::version::NOTICE,
-        );
-        return libadwaita::glib::ExitCode::SUCCESS;
-    }
+        version = cordial_shell::version::full(),
+        game_options = cli::HELP,
+        notice = cordial_shell::version::NOTICE,
+    );
+}
 
+/// Read the command line and set up what follows from it, before any thread
+/// exists. `Ok(true)` for an invocation that runs a game of its own.
+fn apply_command_line(flags: &[String]) -> Result<bool, libadwaita::glib::ExitCode> {
     // Parsed before the `GApplication` exists, and for a reason of the same
     // family as the flags above: whether this process is allowed to be a
     // `GApplication` of the usual kind is decided by it. An instance that was
     // told to play is *not* forwarded to a launcher that is already open --
     // that is the single-instance behaviour doing the opposite of what a
     // launcher of several games needs (ADR-058).
-    let command_line = match cli::parse(&flags) {
+    let command_line = match cli::parse(flags) {
         Ok(c) => c,
         Err(message) => {
             eprintln!("cordial: {message}");
-            return libadwaita::glib::ExitCode::from(2);
+            return Err(libadwaita::glib::ExitCode::from(2));
         }
     };
     // Checked here, against the defaults, rather than when the first launch
@@ -189,7 +236,7 @@ fn main() -> libadwaita::glib::ExitCode {
     // not the last thing a game that already started never mentions.
     if let Err(message) = shell_config::with_overrides(&shell_config::ShellConfig::default(), &command_line.settings) {
         eprintln!("cordial: --set: {message}");
-        return libadwaita::glib::ExitCode::from(2);
+        return Err(libadwaita::glib::ExitCode::from(2));
     }
     // For the client, which reads it. Set on this process's own environment
     // because the launcher hands its environment on unchanged (`launch.rs` adds
@@ -210,20 +257,10 @@ fn main() -> libadwaita::glib::ExitCode {
     }
     let instance = command_line.is_instance();
     cli::install(command_line);
+    Ok(instance)
+}
 
-    // From here on this process shows a window, and the log export (Report a
-    // Problem -> Save logs) wants what it has printed. After every flag that
-    // answers and exits, so those keep their plain stdout.
-    cordial_shell::session_log::install();
-    // After the tee, so colour is decided on the teed stream (ADR-075).
-    cordial_shell::logging::init(false);
-    tracing::info!(
-        target: "cordial",
-        "Cordial {} launcher, log filter {}",
-        cordial_shell::version::full(),
-        cordial_shell::logging::active_filter()
-    );
-
+fn application(instance: bool) -> libadwaita::Application {
     // `HANDLES_OPEN` says this application takes URLs; without it a
     // `GApplication` refuses arguments. On its own it delivers them as `GFile`s,
     // and **`GFile` reshapes a Roblox link**
@@ -241,8 +278,12 @@ fn main() -> libadwaita::glib::ExitCode {
     if instance {
         app_flags |= gio::ApplicationFlags::NON_UNIQUE;
     }
-    let app = libadwaita::Application::builder().application_id(APP_ID).flags(app_flags).build();
+    libadwaita::Application::builder().application_id(APP_ID).flags(app_flags).build()
+}
 
+/// Open the shell for whichever way the application was started, and hand it
+/// any link that came with that.
+fn connect_application(app: &libadwaita::Application) {
     // The shell, once there is one. A link that arrives while Cordial is
     // already up is the ordinary case — somebody clicks Play on the website
     // with the launcher open — and it must reach that window rather than build
@@ -315,7 +356,9 @@ fn main() -> libadwaita::glib::ExitCode {
             }
         });
     }
+}
 
+fn quit_on_signal(app: &libadwaita::Application) {
     // A shell that is signalled has no window to come back to, so the games it
     // started are asked to stop with it (issue #270; `launch::stop_clients` says
     // why closing the window is different). The flag is polled on the GTK loop
@@ -339,15 +382,6 @@ fn main() -> libadwaita::glib::ExitCode {
             app.quit();
             libadwaita::glib::ControlFlow::Break
         });
-    }
-
-    let code = app.run();
-    // What a game started from the command line failed at, if it did: a launcher
-    // that could not start the client says so on stderr and exits with it, where
-    // the interactive one raises a dialog (`window.rs`, `cli::set_status`).
-    match cli::status() {
-        0 => code,
-        status => libadwaita::glib::ExitCode::from(status),
     }
 }
 

@@ -249,6 +249,36 @@ fn starting_dialog_with(
     Some(dialog)
 }
 
+/// The "Starting Roblox" window, which a timer, a log line or the client's exit
+/// may each try to close. `closed` makes all but the first a no-op.
+#[derive(Clone)]
+struct StartingDialog {
+    window: Option<gtk::Window>,
+    closed: Rc<Cell<bool>>,
+}
+
+impl StartingDialog {
+    fn new(window: Option<gtk::Window>) -> Self {
+        let closed = Rc::new(Cell::new(window.is_none()));
+        StartingDialog { window, closed }
+    }
+
+    fn close(&self) {
+        if !self.closed.replace(true) {
+            if let Some(window) = &self.window {
+                window.close();
+            }
+        }
+    }
+
+    fn close_after(&self, linger: Duration) {
+        if self.window.is_some() {
+            let dialog = self.clone();
+            glib::timeout_add_local_once(linger, move || dialog.close());
+        }
+    }
+}
+
 pub fn build(
     app: &adw::Application,
     config: Rc<RefCell<ShellConfig>>,
@@ -336,66 +366,14 @@ pub fn build(
     let (initial_width, initial_height) = initial_size(&initial_window);
     let host = HostWindow::new(&cordial_shell::host_window::title(), initial_width, initial_height, &toasts);
 
-    // The primary menu, rightmost. **Settings is in this menu, not a gear
-    // button beside it**: the GNOME HIG makes Preferences a primary-menu item,
-    // and a first run does not need the header bar, since the first-run screen
-    // has its own Download button.
-    let primary_menu = gtk::gio::Menu::new();
-    // The bare trailing `::` is not a typo and not a bare action name: this
-    // action takes a string, and everything after `::` is its target, so an
-    // empty one means "open on whatever page libadwaita shows first". Naming
-    // the action without a target at all logs "can't be activated due to
-    // parameter type mismatch" and does nothing, which is what the header-bar
-    // button this replaced had to be wired around.
-    primary_menu.append(Some("_Settings"), Some("win.settings::"));
-    // The one report screen. The About dialog and the launcher's X11 notice
-    // open the same thing; see `report.rs`.
-    primary_menu.append(Some("_Report a Problem"), Some(crate::x11_notice::REPORT_ACTION));
-    primary_menu.append(Some("_About Cordial"), Some("win.about"));
-    let menu_button = gtk::MenuButton::builder()
-        .child(&crate::landing::glyph(crate::landing::Glyph::Menu))
-        .css_classes(["flat"])
-        .tooltip_text("Main Menu")
-        .menu_model(&primary_menu)
-        .primary(true)
-        .build();
-    host.header().pack_end(&menu_button);
+    host.header().pack_end(&primary_menu_button());
     // The profile, at the start of the header bar, opposite the menu: the
     // context the window is acting in, rather than an action on it.
     host.header().pack_start(&profile_button);
     // The page says the version. The window's real title keeps the commit too,
     // for the task switcher and for a bug report.
     host.header().set_show_title(false);
-    // The layouts chosen in Settings go up under the header bar, which has no colour
-    // of its own. A banner would then be under it as well, so not while one is there.
-    // The page also hears here of a waiting link, which changes what its Play does.
-    host.header().add_css_class("launcher-bar");
-    let under_the_bar: Rc<dyn Fn()> = {
-        let (toolbar, page, banners) = (host.toolbar().clone(), page.clone(), [x11_notice, join.banner().clone()]);
-        Rc::new(move || {
-            let under = page.goes_under_the_bar() && !banners.iter().any(|banner| banner.is_revealed());
-            toolbar.set_extend_content_to_top_edge(under);
-            page.set_top(if under { toolbar.top_bar_height() } else { 0 });
-            page.set_link_waiting(banners[1].is_revealed());
-        })
-    };
-    under_the_bar();
-    let refresh_profile_row: Rc<dyn Fn()> = {
-        let (refresh, under_the_bar) = (refresh_profile_row, under_the_bar.clone());
-        Rc::new(move || {
-            refresh();
-            under_the_bar();
-        })
-    };
-    {
-        let under_the_bar = under_the_bar.clone();
-        join.banner().connect_revealed_notify(move |_| under_the_bar());
-    }
-    // Said in the middle of placing the page, which cannot be placed anew just then.
-    host.toolbar().connect_top_bar_height_notify(move |_| {
-        let under_the_bar = under_the_bar.clone();
-        glib::idle_add_local_once(move || under_the_bar());
-    });
+    let refresh_profile_row = follow_header_bar(&host, &page, x11_notice, join.banner().clone(), refresh_profile_row);
 
     let window = host.window().clone().downcast::<adw::Window>().expect("the launcher draws its own bar");
     // `HostWindow` is deliberately application-less — the runtime has no
@@ -435,45 +413,9 @@ pub fn build(
     // remembered anywhere: `offer_newest` is only true on the run that did the
     // copy, and the migration cannot do it twice.
     if offer_newest {
-        let window = window.clone();
-        let update_button = update_button.clone();
-        glib::idle_add_local_once(move || {
-            let dialog = adw::AlertDialog::builder()
-                .heading("Cordial now keeps its own copy of Roblox")
-                .body(
-                    "Cordial copied the Roblox build Sober had. From now on it changes when you \
-                     update it here, not when Sober does. Roblox refuses builds that are too \
-                     old, so check now whether there is a newer one.",
-                )
-                .build();
-            dialog.add_response("later", "Not Now");
-            dialog.add_response("check", "Check for Updates");
-            dialog.set_response_appearance("check", adw::ResponseAppearance::Suggested);
-            dialog.set_default_response(Some("check"));
-            dialog.set_close_response("later");
-            dialog.connect_response(None, move |_, response| {
-                if response == "check" {
-                    update_button.emit_clicked();
-                }
-            });
-            dialog.present(Some(&window));
-        });
+        offer_newest_build(&window, &update_button);
     }
 
-    // An action rather than only a button handler: a launch refused for a busy
-    // profile also offers Settings. `AdwWindow` has no action map, hence the
-    // explicit group. The string is the page to open on, empty for the first,
-    // and is what `open_on_start` uses.
-    let fullscreen_accel = config.borrow().fullscreen_accel.trim().to_string();
-    // Likewise: everything below that saves window state needs the `Rc`
-    // itself, not merely a value read out of it once, and `config` stops being
-    // usable the moment `settings_action`'s closure below takes it.
-    let config_for_window_state = config.clone();
-    // And again for `win.launch`, below. Same reason.
-    let config_for_launch = config.clone();
-
-    let settings_action = gtk::gio::SimpleAction::new("settings", Some(glib::VariantTy::STRING));
-    let window_for_settings = window.clone();
     let browser_shell = Shell {
         window: window.clone(),
         join: join.clone(),
@@ -481,6 +423,195 @@ pub fn build(
         config_path: config_path.clone(),
         refresh_profiles: refresh_profile_row.clone(),
     };
+
+    let settings_action = settings_action(&window, &config, &config_path, refresh_profile_row);
+    let profile_action = profile_action(profile_button);
+    let fullscreen_action = fullscreen_action(&window);
+    let (launch_action, home_action, launch_vr_action) = launch_actions(&window, &toasts, &config, &join, &lifecycle);
+    let join_action = join_action(&window, &toasts, &join);
+    let report_action = report_action(&window, &config);
+    let about_action = about_action(&window, &config);
+
+    let closed_action = gtk::gio::SimpleAction::new("game-closed", None);
+    {
+        let page = page.clone();
+        closed_action.connect_activate(move |_, _| page.look_again());
+    }
+
+    let actions = gtk::gio::SimpleActionGroup::new();
+    actions.add_action(&closed_action);
+    actions.add_action(&about_action);
+    actions.add_action(&report_action);
+    actions.add_action(&launch_action);
+    actions.add_action(&join_action);
+    actions.add_action(&home_action);
+    actions.add_action(&launch_vr_action);
+    actions.add_action(&settings_action);
+    actions.add_action(&profile_action);
+    actions.add_action(&fullscreen_action);
+    window.insert_action_group("win", Some(&actions));
+
+    // Start playing without a press, for `just dev --play` and
+    // `cordial --play` (ADR-058). It goes through the `win.launch` action, so
+    // that what a program starts is what the button starts. The delay lets the
+    // window be presented first, or a dialog from the launch would have nothing
+    // behind it. Under `--play` the window is never presented (`cli::playing`)
+    // and a failure leaves through the exit status.
+    if std::env::var_os("CORDIAL_AUTOSTART").is_some() || crate::cli::playing() {
+        let window = window.clone();
+        glib::timeout_add_local_once(Duration::from_millis(400), move || {
+            WidgetExt::activate_action(&window, "win.launch", None).ok();
+        });
+    }
+    bind_accels(&window, config.borrow().fullscreen_accel.trim());
+    remember_window_state(&window, &config, &join, &lifecycle);
+
+    // Focus starts on the thing the window is for, so that a keyboard launches
+    // with Return and nothing else. Left alone it lands on the profile button,
+    // which is the first focusable widget and the one control here that is not
+    // the point. GTK only *draws* a focus ring once a key has been pressed, so
+    // this costs nothing visually on a window nobody types into.
+    // Spelled out because `GtkWindowExt` and `RootExt` both offer `set_focus`
+    // and neither is more obviously meant than the other.
+    GtkWindowExt::set_focus(&window, Some(page.first_focus()));
+    page.attach_keys(&window);
+
+    // Construct without mapping: browser joins only need the picker on fallback.
+    // GTK remembers these state requests until an explicit presentation.
+    // Before fullscreen, so that a window saved as both comes back as both and
+    // leaving fullscreen drops it to maximised rather than to its floating
+    // size -- which is what a user who maximised it and then fullscreened it
+    // is expecting to get back.
+    if initial_window.maximised {
+        window.maximize();
+    }
+    if initial_window.fullscreen {
+        window.fullscreen();
+    }
+    open_on_start(&window, &update_button, &page);
+
+    // This is the shell's own launcher window, not the engine's -- the two
+    // are the same *definition* per ADR-011 but separate processes with
+    // separate `HostWindow`s, and the one hosting the engine's subsurface is
+    // built by `cordial-run`, out of reach from here. Watching this one is
+    // what proves `refresh_watch` observes a real display correctly; the
+    // callback is empty because there is nothing on this side of the process
+    // boundary to tell -- see `refresh_watch.rs` for where the JNI wiring
+    // belongs instead.
+    refresh_watch::watch(&window, |_outputs| {});
+
+    browser_shell
+}
+
+fn primary_menu_button() -> gtk::MenuButton {
+    // The primary menu, rightmost. **Settings is in this menu, not a gear
+    // button beside it**: the GNOME HIG makes Preferences a primary-menu item,
+    // and a first run does not need the header bar, since the first-run screen
+    // has its own Download button.
+    let primary_menu = gtk::gio::Menu::new();
+    // The bare trailing `::` is not a typo and not a bare action name: this
+    // action takes a string, and everything after `::` is its target, so an
+    // empty one means "open on whatever page libadwaita shows first". Naming
+    // the action without a target at all logs "can't be activated due to
+    // parameter type mismatch" and does nothing, which is what the header-bar
+    // button this replaced had to be wired around.
+    primary_menu.append(Some("_Settings"), Some("win.settings::"));
+    // The one report screen. The About dialog and the launcher's X11 notice
+    // open the same thing; see `report.rs`.
+    primary_menu.append(Some("_Report a Problem"), Some(crate::x11_notice::REPORT_ACTION));
+    primary_menu.append(Some("_About Cordial"), Some("win.about"));
+    gtk::MenuButton::builder()
+        .child(&crate::landing::glyph(crate::landing::Glyph::Menu))
+        .css_classes(["flat"])
+        .tooltip_text("Main Menu")
+        .menu_model(&primary_menu)
+        .primary(true)
+        .build()
+}
+
+/// Put the page under the header bar when its layout asks for that, and keep it
+/// there as banners and the bar come and go. Returns `refresh_profile_row` with
+/// the same re-check added to it.
+fn follow_header_bar(
+    host: &HostWindow,
+    page: &crate::landing::Page,
+    x11_notice: adw::Banner,
+    join_banner: adw::Banner,
+    refresh_profile_row: Rc<dyn Fn()>,
+) -> Rc<dyn Fn()> {
+    // The layouts chosen in Settings go up under the header bar, which has no colour
+    // of its own. A banner would then be under it as well, so not while one is there.
+    // The page also hears here of a waiting link, which changes what its Play does.
+    host.header().add_css_class("launcher-bar");
+    let under_the_bar: Rc<dyn Fn()> = {
+        let (toolbar, page, banners) = (host.toolbar().clone(), page.clone(), [x11_notice, join_banner.clone()]);
+        Rc::new(move || {
+            let under = page.goes_under_the_bar() && !banners.iter().any(|banner| banner.is_revealed());
+            toolbar.set_extend_content_to_top_edge(under);
+            page.set_top(if under { toolbar.top_bar_height() } else { 0 });
+            page.set_link_waiting(banners[1].is_revealed());
+        })
+    };
+    under_the_bar();
+    let refresh_profile_row: Rc<dyn Fn()> = {
+        let (refresh, under_the_bar) = (refresh_profile_row, under_the_bar.clone());
+        Rc::new(move || {
+            refresh();
+            under_the_bar();
+        })
+    };
+    {
+        let under_the_bar = under_the_bar.clone();
+        join_banner.connect_revealed_notify(move |_| under_the_bar());
+    }
+    // Said in the middle of placing the page, which cannot be placed anew just then.
+    host.toolbar().connect_top_bar_height_notify(move |_| {
+        let under_the_bar = under_the_bar.clone();
+        glib::idle_add_local_once(move || under_the_bar());
+    });
+    refresh_profile_row
+}
+
+/// Ask once whether to fetch the newest build; the caller says when.
+fn offer_newest_build(window: &adw::Window, update_button: &gtk::Button) {
+    let window = window.clone();
+    let update_button = update_button.clone();
+    glib::idle_add_local_once(move || {
+        let dialog = adw::AlertDialog::builder()
+            .heading("Cordial now keeps its own copy of Roblox")
+            .body(
+                "Cordial copied the Roblox build Sober had. From now on it changes when you \
+                     update it here, not when Sober does. Roblox refuses builds that are too \
+                     old, so check now whether there is a newer one.",
+            )
+            .build();
+        dialog.add_response("later", "Not Now");
+        dialog.add_response("check", "Check for Updates");
+        dialog.set_response_appearance("check", adw::ResponseAppearance::Suggested);
+        dialog.set_default_response(Some("check"));
+        dialog.set_close_response("later");
+        dialog.connect_response(None, move |_, response| {
+            if response == "check" {
+                update_button.emit_clicked();
+            }
+        });
+        dialog.present(Some(&window));
+    });
+}
+
+fn settings_action(
+    window: &adw::Window,
+    config: &Rc<RefCell<ShellConfig>>,
+    config_path: &Rc<PathBuf>,
+    refresh_profile_row: Rc<dyn Fn()>,
+) -> gtk::gio::SimpleAction {
+    // An action rather than only a button handler: a launch refused for a busy
+    // profile also offers Settings. `AdwWindow` has no action map, hence the
+    // explicit group. The string is the page to open on, empty for the first,
+    // and is what `open_on_start` uses.
+    let settings_action = gtk::gio::SimpleAction::new("settings", Some(glib::VariantTy::STRING));
+    let window_for_settings = window.clone();
+    let (config, config_path) = (config.clone(), config_path.clone());
     settings_action.connect_activate(move |_, page| {
         let settings = settings::build_preferences_window(&window_for_settings, config.clone(), config_path.clone());
         if let Some(name) = page.and_then(|p| p.str()).filter(|n| !n.is_empty()) {
@@ -507,6 +638,10 @@ pub fn build(
         // narrow screen instead of a floating box too wide to fit.
         settings.present(Some(&window_for_settings));
     });
+    settings_action
+}
+
+fn profile_action(profile_button: gtk::MenuButton) -> gtk::gio::SimpleAction {
     // The same arrangement for the profile button: a launch refused because the
     // profile is busy has to be able to reach the control that chooses another
     // one. It is in this window's header bar, so the action only has to open
@@ -523,13 +658,15 @@ pub fn build(
     // Deferred to an idle callback because the usual caller is that dialog's
     // response handler, and the dialog is still tearing down when it fires; a
     // popover asked to open underneath a closing modal does not.
-    let profile_button_for_action = profile_button.clone();
     profile_action.connect_activate(move |_, _| {
-        let button = profile_button_for_action.clone();
+        let button = profile_button.clone();
         button.grab_focus();
         glib::idle_add_local_once(move || button.popup());
     });
+    profile_action
+}
 
+fn fullscreen_action(window: &adw::Window) -> gtk::gio::SimpleAction {
     // Fullscreen, on F11, because until now there was no way for a user to ask
     // for it at all. `HostWindow::set_fullscreen` has existed throughout and its
     // only callers were `looper.rs`'s CORDIAL_SCRIPT timeline and the probes
@@ -552,7 +689,17 @@ pub fn build(
             window_for_fullscreen.unfullscreen();
         }
     });
+    fullscreen_action
+}
 
+/// Play, Home and "Play in VR": the three actions that start a game.
+fn launch_actions(
+    window: &adw::Window,
+    toasts: &adw::ToastOverlay,
+    config: &Rc<RefCell<ShellConfig>>,
+    join: &PendingJoin,
+    lifecycle: &LaunchLifecycle,
+) -> (gtk::gio::SimpleAction, gtk::gio::SimpleAction, gtk::gio::SimpleAction) {
     // Pressing Play, as an action.
     //
     // The photograph seam again, one step further than Settings: a crash page
@@ -566,7 +713,7 @@ pub fn build(
     {
         let window = window.clone();
         let toasts = toasts.clone();
-        let config = config_for_launch.clone();
+        let config = config.clone();
         let join = join.clone();
         let lifecycle = lifecycle.clone();
         launch_action.connect_activate(move |_, _| {
@@ -588,7 +735,7 @@ pub fn build(
     {
         let window = window.clone();
         let toasts = toasts.clone();
-        let config = config_for_launch.clone();
+        let config = config.clone();
         let join = join.clone();
         let lifecycle = lifecycle.clone();
         home_action.connect_activate(move |_, _| {
@@ -598,6 +745,24 @@ pub fn build(
         });
     }
 
+    // "Play in VR", as an action: the same call Settings → VR's button makes,
+    // reachable by name, so the page does not hold the window's internals and
+    // there is still one launch path.
+    let launch_vr_action = gtk::gio::SimpleAction::new("launch-vr", None);
+    {
+        let window = window.clone();
+        let toasts = toasts.clone();
+        let config = config.clone();
+        let join = join.clone();
+        let lifecycle = lifecycle.clone();
+        launch_vr_action.connect_activate(move |_, _| {
+            activate_roblox(&window.clone().upcast(), &toasts, &config, &join, &lifecycle, Mode::Vr);
+        });
+    }
+    (launch_action, home_action, launch_vr_action)
+}
+
+fn join_action(window: &adw::Window, toasts: &adw::ToastOverlay, join: &PendingJoin) -> gtk::gio::SimpleAction {
     // Join what was pasted into the launcher's bar.
     //
     // **Parsed by `deep_link::from_pasted`, queued as a pending join, and
@@ -638,22 +803,10 @@ pub fn build(
             }
         });
     }
+    join_action
+}
 
-    // "Play in VR", as an action: the same call Settings → VR's button makes,
-    // reachable by name, so the page does not hold the window's internals and
-    // there is still one launch path.
-    let launch_vr_action = gtk::gio::SimpleAction::new("launch-vr", None);
-    {
-        let window = window.clone();
-        let toasts = toasts.clone();
-        let config = config_for_launch.clone();
-        let join = join.clone();
-        let lifecycle = lifecycle.clone();
-        launch_vr_action.connect_activate(move |_, _| {
-            activate_roblox(&window.clone().upcast(), &toasts, &config, &join, &lifecycle, Mode::Vr);
-        });
-    }
-
+fn report_action(window: &adw::Window, config: &Rc<RefCell<ShellConfig>>) -> gtk::gio::SimpleAction {
     // **The report screen, and the only place the diagnostics block lives.**
     //
     // The primary menu, the launcher's X11 notice and the About dialog's issue
@@ -667,10 +820,13 @@ pub fn build(
     let report_action = gtk::gio::SimpleAction::new("report", None);
     {
         let window = window.clone();
-        let config = config_for_launch.clone();
+        let config = config.clone();
         report_action.connect_activate(move |_, _| crate::report::present(&window, &config));
     }
+    report_action
+}
 
+fn about_action(window: &adw::Window, config: &Rc<RefCell<ShellConfig>>) -> gtk::gio::SimpleAction {
     // About: what this is, who made it, and where to get help. It no longer
     // carries the diagnostics block itself -- `debug_info` is what filled the
     // Troubleshooting page, and that page duplicated the report screen. The
@@ -679,7 +835,7 @@ pub fn build(
     let about_action = gtk::gio::SimpleAction::new("about", None);
     {
         let window = window.clone();
-        let config = config_for_launch.clone();
+        let config = config.clone();
         about_action.connect_activate(move |_, _| {
             let dialog = adw::AboutDialog::builder()
                 .application_name(cordial_shell::branding::current().name())
@@ -720,57 +876,36 @@ pub fn build(
             dialog.present(Some(&window));
         });
     }
+    about_action
+}
 
-    let closed_action = gtk::gio::SimpleAction::new("game-closed", None);
-    {
-        let page = page.clone();
-        closed_action.connect_activate(move |_, _| page.look_again());
-    }
-
-    let actions = gtk::gio::SimpleActionGroup::new();
-    actions.add_action(&closed_action);
-    actions.add_action(&about_action);
-    actions.add_action(&report_action);
-    actions.add_action(&launch_action);
-    actions.add_action(&join_action);
-    actions.add_action(&home_action);
-    actions.add_action(&launch_vr_action);
-    actions.add_action(&settings_action);
-    actions.add_action(&profile_action);
-    actions.add_action(&fullscreen_action);
-    window.insert_action_group("win", Some(&actions));
-
-    // Start playing without a press, for `just dev --play` and
-    // `cordial --play` (ADR-058). It goes through the `win.launch` action, so
-    // that what a program starts is what the button starts. The delay lets the
-    // window be presented first, or a dialog from the launch would have nothing
-    // behind it. Under `--play` the window is never presented (`cli::playing`)
-    // and a failure leaves through the exit status.
-    if std::env::var_os("CORDIAL_AUTOSTART").is_some() || crate::cli::playing() {
-        let window = window.clone();
-        glib::timeout_add_local_once(Duration::from_millis(400), move || {
-            WidgetExt::activate_action(&window, "win.launch", None).ok();
-        });
-    }
+fn bind_accels(window: &adw::Window, fullscreen_accel: &str) {
     // Whatever the user configured, defaulting to F11 but not insisting on it —
     // see `ShellConfig::fullscreen_accel` for why a hardcoded F11 is unreachable
     // on some laptops. An empty string leaves the action registered and
     // unbound, which is the right state for somebody who would rather bind
     // GNOME's own `toggle-fullscreen` and have it work for every window.
-    if let Some(app) = window.application() {
-        use gtk::prelude::GtkApplicationExt;
-        // Ctrl+comma is the platform's Preferences shortcut, and the menu item
-        // displays it once it is bound here. The same spelling as the menu
-        // entry, empty target and all, because an accelerator is matched
-        // against the whole detailed name.
-        app.set_accels_for_action("win.settings::", &["<Control>comma"]);
-        let accel = fullscreen_accel.clone();
-        if accel.is_empty() {
-            app.set_accels_for_action("win.fullscreen", &[]);
-        } else {
-            app.set_accels_for_action("win.fullscreen", &[accel.as_str()]);
-        }
+    let Some(app) = window.application() else { return };
+    use gtk::prelude::GtkApplicationExt;
+    // Ctrl+comma is the platform's Preferences shortcut, and the menu item
+    // displays it once it is bound here. The same spelling as the menu
+    // entry, empty target and all, because an accelerator is matched
+    // against the whole detailed name.
+    app.set_accels_for_action("win.settings::", &["<Control>comma"]);
+    if fullscreen_accel.is_empty() {
+        app.set_accels_for_action("win.fullscreen", &[]);
+    } else {
+        app.set_accels_for_action("win.fullscreen", &[fullscreen_accel]);
     }
+}
+
+/// Save the window's geometry as it changes, and decide what closing it means.
+fn remember_window_state(
+    window: &adw::Window,
+    config: &Rc<RefCell<ShellConfig>>,
+    join: &PendingJoin,
+    lifecycle: &LaunchLifecycle,
+) {
     // Save the fullscreen state the moment it changes, against whichever
     // profile is selected *at that moment* -- read fresh from `config` in
     // every handler below rather than captured once, so that switching the
@@ -780,11 +915,11 @@ pub fn build(
     // safe for this window specifically -- it does not carry over to the
     // engine's own window without re-deriving it.
     {
-        let config = config_for_window_state.clone();
+        let config = config.clone();
         window.connect_fullscreened_notify(move |w| persist_fullscreen(&config, w));
     }
     {
-        let config = config_for_window_state.clone();
+        let config = config.clone();
         window.connect_maximized_notify(move |w| persist_maximised(&config, w));
     }
 
@@ -797,7 +932,7 @@ pub fn build(
     // so only the settled size after resizing stops is ever written.
     let pending_size_save: Rc<Cell<Option<glib::SourceId>>> = Rc::new(Cell::new(None));
     let schedule_size_save: Rc<dyn Fn()> = {
-        let config = config_for_window_state.clone();
+        let config = config.clone();
         let window = window.clone();
         let pending = pending_size_save.clone();
         Rc::new(move || {
@@ -827,7 +962,7 @@ pub fn build(
     // fire. `Propagation::Proceed` because this only writes a file -- it must
     // never be what stands between the user and the window actually closing.
     {
-        let config = config_for_window_state.clone();
+        let config = config.clone();
         let pending = pending_size_save.clone();
         let join = join.clone();
         let lifecycle = lifecycle.clone();
@@ -851,42 +986,6 @@ pub fn build(
             glib::Propagation::Proceed
         });
     }
-
-    // Focus starts on the thing the window is for, so that a keyboard launches
-    // with Return and nothing else. Left alone it lands on the profile button,
-    // which is the first focusable widget and the one control here that is not
-    // the point. GTK only *draws* a focus ring once a key has been pressed, so
-    // this costs nothing visually on a window nobody types into.
-    // Spelled out because `GtkWindowExt` and `RootExt` both offer `set_focus`
-    // and neither is more obviously meant than the other.
-    GtkWindowExt::set_focus(&window, Some(page.first_focus()));
-    page.attach_keys(&window);
-
-    // Construct without mapping: browser joins only need the picker on fallback.
-    // GTK remembers these state requests until an explicit presentation.
-    // Before fullscreen, so that a window saved as both comes back as both and
-    // leaving fullscreen drops it to maximised rather than to its floating
-    // size -- which is what a user who maximised it and then fullscreened it
-    // is expecting to get back.
-    if initial_window.maximised {
-        window.maximize();
-    }
-    if initial_window.fullscreen {
-        window.fullscreen();
-    }
-    open_on_start(&window, &update_button, &page);
-
-    // This is the shell's own launcher window, not the engine's -- the two
-    // are the same *definition* per ADR-011 but separate processes with
-    // separate `HostWindow`s, and the one hosting the engine's subsurface is
-    // built by `cordial-run`, out of reach from here. Watching this one is
-    // what proves `refresh_watch` observes a real display correctly; the
-    // callback is empty because there is nothing on this side of the process
-    // boundary to tell -- see `refresh_watch.rs` for where the JNI wiring
-    // belongs instead.
-    refresh_watch::watch(&window, |_outputs| {});
-
-    browser_shell
 }
 
 /// The address the About dialog's issue row carries, which `connect_activate_link`
@@ -1350,6 +1449,21 @@ impl Attempt {
     }
 }
 
+fn record_last_build(profile_name: &str, lib_dir: &std::path::Path) {
+    // What this profile's client is running, for the Version page's warning
+    // about moving it to an older build. Only a store entry is recorded: the
+    // `CORDIAL_APK` override and the Quest build are not versions of the store.
+    if let Some(entry) = cordial_update::store::entry_at(lib_dir) {
+        if let Some(version) = entry.file_name().and_then(|n| n.to_str()) {
+            if let Ok(dir) = profile::dir(profile_name) {
+                if let Err(e) = profile::record_last_roblox_version(&dir, version) {
+                    tracing::warn!(target: "launch", "could not record the build {profile_name:?} last ran: {e}");
+                }
+            }
+        }
+    }
+}
+
 fn start_attempt(
     window: &gtk::Window,
     join: &PendingJoin,
@@ -1413,18 +1527,7 @@ fn start_attempt(
     if first {
         join.clear();
     }
-    // What this profile's client is running, for the Version page's warning
-    // about moving it to an older build. Only a store entry is recorded: the
-    // `CORDIAL_APK` override and the Quest build are not versions of the store.
-    if let Some(entry) = cordial_update::store::entry_at(&build.lib_dir) {
-        if let Some(version) = entry.file_name().and_then(|n| n.to_str()) {
-            if let Ok(dir) = profile::dir(profile_name) {
-                if let Err(e) = profile::record_last_roblox_version(&dir, version) {
-                    tracing::warn!(target: "launch", "could not record the build {profile_name:?} last ran: {e}");
-                }
-            }
-        }
-    }
+    record_last_build(profile_name, &build.lib_dir);
     lifecycle.client_started();
     // From here Settings changes reach this client as well as the next launch:
     // see `live`. Registered with the values its environment carried, so a
@@ -1447,18 +1550,12 @@ fn start_attempt(
     // The one-shot below only closes the dialog. The child watch closes it and
     // *then* decides about the crash page in the same callback, so the order is
     // program order and the `Cell` only makes the close idempotent.
-    let dialog_closed = Rc::new(Cell::new(starting.is_none()));
-    if let Some(starting) = starting.clone() {
-        let dialog_closed = dialog_closed.clone();
-        // A restart's status line is the only thing the user is told, so it
-        // stays up long enough to be read rather than for the early-exit check.
-        let linger = if notice.is_some() { RECOVERY_NOTICE } else { EARLY_EXIT_CHECK };
-        glib::timeout_add_local_once(linger, move || {
-            if !dialog_closed.replace(true) {
-                starting.close();
-            }
-        });
-    }
+
+    // A restart's status line is the only thing the user is told, so it
+    // stays up long enough to be read rather than for the early-exit check.
+    let linger = if notice.is_some() { RECOVERY_NOTICE } else { EARLY_EXIT_CHECK };
+    let starting = StartingDialog::new(starting);
+    starting.close_after(linger);
 
     // **Hold the application while a client runs, or closing the launcher loses
     // the game's output.** The child's stdout and stderr are pipes read by this
@@ -1485,11 +1582,7 @@ fn start_attempt(
         // released is the whole point: the application must not quit before
         // the crash page below has been put on screen.
         let _released_once_this_client_is_gone = &hold;
-        if !dialog_closed.replace(true) {
-            if let Some(starting) = &starting {
-                starting.close();
-            }
-        }
+        starting.close();
         let remaining_clients = lifecycle.client_finished();
         // A closed launcher window must not pop a crash page on top of the
         // desktop the user went back to. Under ADR-012 closing it while a
@@ -1501,11 +1594,7 @@ fn start_attempt(
         // equivalent, and it does not need one -- the source removes itself
         // once the child has exited, and until then the only thing this check
         // costs is the branch.
-        if lifecycle.dismissed(&window) {
-            // Nothing left to stay for, unless a link is still being looked up.
-            if remaining_clients == 0 && !lifecycle.link_waiting() {
-                window.destroy();
-            }
+        if left_dismissed(&window, &lifecycle, remaining_clients) {
             return;
         }
         let _ = WidgetExt::activate_action(&window, "win.game-closed", None);
@@ -1521,104 +1610,157 @@ fn start_attempt(
         // happened. It is reaped by now, so the profile's lock went with it and
         // the relaunch below is an ordinary launch that can take it.
         if freeze.stopped.get() {
-            match freeze_recovery::after_freeze(attempt.restarts) {
-                freeze_recovery::Next::Restart { attempt: n, of } => {
-                    tracing::warn!(
-                        target: "launch",
-                        "{} Launching attempt {n} of {of}.",
-                        freeze_recovery::status_line(n, of)
-                    );
-                    let (url, store, vr) = relaunch.clone();
-                    let next = Attempt { restarts: attempt.restarts + 1, carried: Some((url, store)) };
-                    match start_attempt(&window, &join, &lifecycle, &profile_again, build_again.clone(), vr, next) {
-                        Outcome::Started => {}
-                        Outcome::Failed(message) => {
-                            window.present();
-                            alert(&window, "Roblox could not start", &message);
-                        }
-                        _ => {
-                            window.present();
-                            alert(
-                                &window,
-                                "Roblox could not restart",
-                                "The profile was still in use when Cordial tried to start it again. \
-                                 Press Play to try once more.",
-                            );
-                        }
-                    }
-                }
-                freeze_recovery::Next::GiveUp => {
-                    tracing::error!(
-                        target: "launch",
-                        "the client froze at startup {} times; giving up",
-                        attempt.restarts + 1
-                    );
-                    window.present();
-                    alert(&window, freeze_recovery::GIVE_UP_HEADING, &freeze_recovery::give_up_body());
-                }
-            }
+            let (url, store, vr) = relaunch.clone();
+            let next = Attempt { restarts: attempt.restarts + 1, carried: Some((url, store)) };
+            after_freeze(&window, &join, &lifecycle, &profile_again, build_again.clone(), vr, next);
             return;
         }
         // GLib hands back the raw `waitpid` status, which is exactly what
         // `ExitStatusExt::from_raw` takes, so signal deaths keep their signal
         // and `crash::is_crash` sees the same value `try_wait` used to give it.
         let status = std::process::ExitStatus::from_raw(wait_status);
-        // The child watch and the two pipe readers are independent sources, so
-        // the reaped status can arrive before the reader thread has recorded
-        // Xlib's last line. `is_crash` needs that line to tell a display
-        // shutdown from a real exit 1; a short grace here costs one 50 ms
-        // stall on the main loop per client exit. If it is still too short
-        // the result is main's behaviour, a crash page, not a missed crash.
-        std::thread::sleep(Duration::from_millis(50));
-        let output = instance.recent_output();
-        // Narrated either way, and deliberately without the client's output in
-        // it: this line is how somebody reading a terminal learns which of the
-        // two paths was taken, and the output belongs on the page and nowhere
-        // else. `println!` here would be a second sink for text `launch.rs`
-        // took care to keep in memory.
-        let presentation = exit_presentation(
-            crash::is_crash(&status, &output),
-            remaining_clients,
-            window.is_visible(),
-            lifecycle.link_waiting(),
-        );
-        match presentation {
-            ExitPresentation::Crash if crate::cli::playing() => quit_after_crash(&window, &status, &output),
-            ExitPresentation::Crash => {
-                tracing::warn!(target: "launch", "the client {status}; showing the crash page");
-                window.present();
-                crash::present(
-                    &window,
-                    &status,
-                    &instance.command_line,
-                    &output,
-                    crash::pinned_hint(pinned, started_at.elapsed()),
-                );
-            }
-            ExitPresentation::Close => {
-                tracing::info!(target: "launch", "the client exited cleanly ({status}); no crash page");
-                // A browser launch never mapped its picker, but the registered
-                // window still counts as an application window after this
-                // callback releases its hold. Close only the final clean
-                // client's hidden, idle launcher: another client still needs
-                // its pipe lifetime, while a queued lookup still needs
-                // somewhere to dispatch. `close()` is only a request and does
-                // not remove a never-mapped GTK window, measured by the
-                // lifecycle regression below, so quitting its application is
-                // the necessary second half. The callback still owns `hold`
-                // until both calls return, preserving ADR-031's pipe lifetime.
-                window.close();
-                if let Some(app) = window.application() {
-                    app.quit();
-                }
-            }
-            ExitPresentation::Keep => {
-                tracing::info!(target: "launch", "the client exited cleanly ({status}); no crash page");
-            }
-        }
+        let exit = Exit { client: "client", clean_note: "; no crash page", pinned, started_at };
+        report_exit(&window, &lifecycle, remaining_clients, status, &instance, exit);
     });
 
     Outcome::Started
+}
+
+/// What to do about a client the shell stopped for freezing: launch it again, or
+/// give up and say so.
+fn after_freeze(
+    window: &gtk::Window,
+    join: &PendingJoin,
+    lifecycle: &LaunchLifecycle,
+    profile_name: &str,
+    build: install::Build,
+    vr: Option<launch::VrLaunch>,
+    next: Attempt,
+) {
+    // How many restarts came before the launch that froze.
+    let restarts = next.restarts - 1;
+    match freeze_recovery::after_freeze(restarts) {
+        freeze_recovery::Next::Restart { attempt: n, of } => {
+            tracing::warn!(
+                target: "launch",
+                "{} Launching attempt {n} of {of}.",
+                freeze_recovery::status_line(n, of)
+            );
+            match start_attempt(window, join, lifecycle, profile_name, build, vr, next) {
+                Outcome::Started => {}
+                Outcome::Failed(message) => {
+                    window.present();
+                    alert(window, "Roblox could not start", &message);
+                }
+                _ => {
+                    window.present();
+                    alert(
+                        window,
+                        "Roblox could not restart",
+                        "The profile was still in use when Cordial tried to start it again. \
+                         Press Play to try once more.",
+                    );
+                }
+            }
+        }
+        freeze_recovery::Next::GiveUp => {
+            tracing::error!(
+                target: "launch",
+                "the client froze at startup {} times; giving up",
+                restarts + 1
+            );
+            window.present();
+            alert(window, freeze_recovery::GIVE_UP_HEADING, &freeze_recovery::give_up_body());
+        }
+    }
+}
+
+/// Whether the user has closed the launcher, in which case there is nothing to
+/// show for this client's exit. Destroys the window if it was the last one.
+fn left_dismissed(window: &gtk::Window, lifecycle: &LaunchLifecycle, remaining_clients: usize) -> bool {
+    if !lifecycle.dismissed(window) {
+        return false;
+    }
+    // Nothing left to stay for, unless a link is still being looked up.
+    if remaining_clients == 0 && !lifecycle.link_waiting() {
+        window.destroy();
+    }
+    true
+}
+
+/// How one runtime's client is named when it exits, and what the crash page
+/// needs to know about how it was started.
+struct Exit {
+    client: &'static str,
+    /// Ends the log line for a clean exit.
+    clean_note: &'static str,
+    pinned: bool,
+    started_at: std::time::Instant,
+}
+
+/// Decide what an exited client's status means and put that on screen.
+fn report_exit(
+    window: &gtk::Window,
+    lifecycle: &LaunchLifecycle,
+    remaining_clients: usize,
+    status: std::process::ExitStatus,
+    instance: &launch::Instance,
+    exit: Exit,
+) {
+    let Exit { client, clean_note, pinned, started_at } = exit;
+    // The child watch and the two pipe readers are independent sources, so
+    // the reaped status can arrive before the reader thread has recorded
+    // Xlib's last line. `is_crash` needs that line to tell a display
+    // shutdown from a real exit 1; a short grace here costs one 50 ms
+    // stall on the main loop per client exit. If it is still too short
+    // the result is main's behaviour, a crash page, not a missed crash.
+    std::thread::sleep(Duration::from_millis(50));
+    let output = instance.recent_output();
+    // Narrated either way, and deliberately without the client's output in
+    // it: this line is how somebody reading a terminal learns which of the
+    // two paths was taken, and the output belongs on the page and nowhere
+    // else. `println!` here would be a second sink for text `launch.rs`
+    // took care to keep in memory.
+    let presentation = exit_presentation(
+        crash::is_crash(&status, &output),
+        remaining_clients,
+        window.is_visible(),
+        lifecycle.link_waiting(),
+    );
+    match presentation {
+        ExitPresentation::Crash if crate::cli::playing() => quit_after_crash(window, &status, &output),
+        ExitPresentation::Crash => {
+            tracing::warn!(target: "launch", "the {client} {status}; showing the crash page");
+            window.present();
+            crash::present(
+                window,
+                &status,
+                &instance.command_line,
+                &output,
+                crash::pinned_hint(pinned, started_at.elapsed()),
+            );
+        }
+        ExitPresentation::Close => {
+            tracing::info!(target: "launch", "the {client} exited cleanly ({status}){clean_note}");
+            // A browser launch never mapped its picker, but the registered
+            // window still counts as an application window after this
+            // callback releases its hold. Close only the final clean
+            // client's hidden, idle launcher: another client still needs
+            // its pipe lifetime, while a queued lookup still needs
+            // somewhere to dispatch. `close()` is only a request and does
+            // not remove a never-mapped GTK window, measured by the
+            // lifecycle regression below, so quitting its application is
+            // the necessary second half. The callback still owns `hold`
+            // until both calls return, preserving ADR-031's pipe lifetime.
+            window.close();
+            if let Some(app) = window.application() {
+                app.quit();
+            }
+        }
+        ExitPresentation::Keep => {
+            tracing::info!(target: "launch", "the {client} exited cleanly ({status}){clean_note}");
+        }
+    }
 }
 
 /// What a crash does under `--play`, where nobody is looking at a window that
@@ -1679,29 +1821,21 @@ fn start_rosemary(
     // that says the game is up yet, so it lingers for a fixed time, longer than
     // Android's because the macOS client takes far longer to load.
     let starting = starting_dialog_with(window, profile_name, joining, None);
-    let dialog_closed = Rc::new(Cell::new(starting.is_none()));
-    if let Some(starting) = starting.clone() {
-        let dialog_closed = dialog_closed.clone();
-        glib::timeout_add_local_once(ROSEMARY_STARTING_LINGER, move || {
-            if !dialog_closed.replace(true) {
-                starting.close();
-            }
-        });
-    }
+    let starting = StartingDialog::new(starting);
+    starting.close_after(ROSEMARY_STARTING_LINGER);
     // Closed when the client has made its render view, which is the first real
     // sign the game is up, instead of waiting out the timer. The client's own
     // log line is the only such signal Rosemary gives (INFERRED to stay stable
     // across Roblox builds), so the timer stays as the fallback.
-    if let Some(starting) = starting.clone() {
-        let dialog_closed = dialog_closed.clone();
+    if starting.window.is_some() {
+        let starting = starting.clone();
         let tail = instance.tail_handle();
         glib::timeout_add_local(Duration::from_millis(200), move || {
-            if dialog_closed.get() {
+            if starting.closed.get() {
                 return glib::ControlFlow::Break;
             }
             let up = tail.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|l| l.contains("RenderView created"));
             if up {
-                dialog_closed.set(true);
                 starting.close();
                 return glib::ControlFlow::Break;
             }
@@ -1710,23 +1844,15 @@ fn start_rosemary(
     }
     let hold = window.application().map(|app| app.hold());
     let window = window.clone();
-    let join = join.clone();
     let lifecycle = lifecycle.clone();
     let profile_name = profile_name.to_owned();
     let pid = glib::Pid(instance.pid() as i32);
     glib::child_watch_add_local(pid, move |_, wait_status| {
         crate::live::unregister(pid.0 as u32);
         let _released_once_this_client_is_gone = &hold;
-        if !dialog_closed.replace(true) {
-            if let Some(starting) = &starting {
-                starting.close();
-            }
-        }
+        starting.close();
         let remaining_clients = lifecycle.client_finished();
-        if lifecycle.dismissed(&window) {
-            if remaining_clients == 0 && !lifecycle.link_waiting() {
-                window.destroy();
-            }
+        if left_dismissed(&window, &lifecycle, remaining_clients) {
             return;
         }
         let status = std::process::ExitStatus::from_raw(wait_status);
@@ -1734,35 +1860,8 @@ fn start_rosemary(
             tracing::info!(target: "launch", "the macOS client {status}, closed for the next launch; no crash page");
             return;
         }
-        std::thread::sleep(Duration::from_millis(50));
-        let output = instance.recent_output();
-        match exit_presentation(
-            crash::is_crash(&status, &output),
-            remaining_clients,
-            window.is_visible(),
-            lifecycle.link_waiting(),
-        ) {
-            ExitPresentation::Crash if crate::cli::playing() => quit_after_crash(&window, &status, &output),
-            ExitPresentation::Crash => {
-                tracing::warn!(target: "launch", "the macOS client {status}; showing the crash page");
-                window.present();
-                crash::present(
-                    &window,
-                    &status,
-                    &instance.command_line,
-                    &output,
-                    crash::pinned_hint(false, started_at.elapsed()),
-                );
-            }
-            ExitPresentation::Close => {
-                tracing::info!(target: "launch", "the macOS client exited cleanly ({status})");
-                window.close();
-                if let Some(app) = window.application() {
-                    app.quit();
-                }
-            }
-            ExitPresentation::Keep => tracing::info!(target: "launch", "the macOS client exited cleanly ({status})"),
-        }
+        let exit = Exit { client: "macOS client", clean_note: "", pinned: false, started_at };
+        report_exit(&window, &lifecycle, remaining_clients, status, &instance, exit);
     });
     Outcome::Started
 }
