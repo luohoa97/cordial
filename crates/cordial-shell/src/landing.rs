@@ -1566,7 +1566,7 @@ impl Page {
             .filter(|(_, name)| game_search::matches(query, name))
             .map(|(played, name)| Game {
                 universe: played.universe,
-                place: played.place,
+                place: cards.place(played),
                 name,
                 creator: played.creator.clone(),
                 icon: cards.picture(played.universe),
