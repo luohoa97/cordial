@@ -1,12 +1,10 @@
-//! Roblox's macOS client, for the Rosemary runtime (ADR-066): which build is
-//! current, where it comes from, how it is unpacked, and what can be said about
-//! its code signature.
+//! Roblox's macOS client, for the Rosemary runtime (ADR-066): which build is current, where it
+//! comes from, how it is unpacked and verified.
 //!
-//! Nothing here runs anything, and none of it is shared with the Android
-//! download in [`crate::download`], which has a published hash to check against.
-//! The macOS archive publishes none (measured in
-//! `docs/analysis/macos-runtime.md`), so the only integrity check there can be
-//! is the code signature, and [`codesign`] does not yet complete it.
+//! Nothing here runs anything, and none of it is shared with [`crate::download`], which has a
+//! published hash to check. The macOS archive publishes none
+//! (`docs/analysis/macos-runtime.md`), so the code signature ([`codesign`]) is the only
+//! integrity check there can be.
 
 pub mod chain;
 pub mod codesign;

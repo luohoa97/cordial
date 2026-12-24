@@ -1,18 +1,13 @@
-//! What can be said about a macOS executable's code signature without running
-//! it: where its code directory is, whom it names, and whether every page of
-//! the file hashes as the directory records.
+//! What can be said about a macOS executable's code signature without running it.
 //!
-//! **Page hashes alone prove nothing about who made the file.** Whoever can
-//! alter the bytes can alter the directory beside them, so [`check_slice`]
-//! reports [`Chain::NotChecked`] and [`Report::trusted`] is `false` for it.
-//! [`verify_slice`] additionally checks the CMS signature over the directory
-//! against a pinned root and an expected team ([`super::chain`]) and is the only
-//! way to get a trusted report. A caller that treated "pages match" as "Roblox
-//! signed this" would be the stub that lies (AGENTS.md).
+//! **Page hashes alone prove nothing about who made the file**, since whoever alters the bytes
+//! can alter the directory beside them, so [`check_slice`] reports [`Chain::NotChecked`] and is
+//! never trusted. [`verify_slice`] also checks the CMS signature over the directory against a
+//! pinned root and team ([`super::chain`]) and is the only way to a trusted report.
 //!
-//! The formats are Apple's published ones (`mach-o/loader.h`, `cs_blobs.h`);
-//! every integer in a signature blob is big-endian, in a Mach-O header it is the
-//! file's own order, little-endian for the x86-64 and arm64 slices that exist.
+//! The formats are Apple's (`mach-o/loader.h`, `cs_blobs.h`). Signature blob integers are
+//! big-endian; Mach-O header integers are in the file's order, little-endian for the x86-64 and
+//! arm64 slices that exist.
 
 use super::chain::{self, Signer, Trust};
 use sha2::{Digest, Sha256};
