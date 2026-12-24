@@ -1,24 +1,17 @@
 //! Filing a Roblox build into the store, and where the old layout's pieces are.
 //!
-//! [ADR-054](../../../docs/adr/ADR-054-cordial-owns-its-roblox-builds.md) made the store the only
-//! place a launch gets a build from, and everything that brings one in (mirror download, import of
-//! Sober's copy or a chosen file, the first-launch migration) files it with [`file_into_store`].
-//! The old layout's paths remain because the migration still reads them.
+//! The store is the only place a launch gets a build from, and every route in (mirror download,
+//! import, first-launch migration) files with [`file_into_store`]
+//! ([ADR-054](../../../docs/adr/ADR-054-cordial-owns-its-roblox-builds.md)). The old layout's
+//! paths remain because the migration reads them.
 //!
-//! ## Both halves, and the trap
+//! On a split build `base.apk` has the assets and **no engine**, which is in
+//! `split_config.x86_64.apk`, so both are kept, and filing refuses, naming the split, if no
+//! archive holds [`apk::LIBRARY_IN_APK`].
 //!
-//! **`base.apk` does not contain the engine.** On a split build `libroblox.so` is in
-//! `split_config.x86_64.apk` beside it. Both names are constants here, and [`file_into_store`]
-//! refuses, naming the split, if no archive it was given holds [`apk::LIBRARY_IN_APK`]. Assets
-//! come out of `base.apk` at runtime, so both archives are kept.
-//!
-//! ## Nothing enters the store until it is whole
-//!
-//! The worst failure here is somebody losing the client they had because a download was
-//! interrupted. The engine and archives are gathered in a hidden directory, every archive is
-//! checked against ADR-014's refusals first, and the directory is renamed to the version only when
-//! complete. A killed filing leaves a name `store::list_in` skips, and no existing entry is
-//! touched.
+//! Nothing enters the store until it is whole, so an interrupted download cannot cost the client
+//! somebody had: everything is gathered in a hidden directory, checked against ADR-014's refusals,
+//! and renamed to the version only when complete. No existing entry is touched.
 
 use crate::apk;
 use crate::cache;
@@ -30,31 +23,20 @@ use std::path::{Path, PathBuf};
 /// The archive the assets come out of.
 pub const BASE_APK: &str = "base.apk";
 
-/// The archive the engine comes out of on a split build, which is every build
-/// this has been run against.
+/// The archive the engine comes out of on a split build.
 ///
-/// **Underscore, not hyphen.** Play names the split for an ABI with the ABI's
-/// characters normalised -- `split_config.arm64_v8a.apk` -- while the directory
-/// inside the archive keeps the hyphen, `lib/arm64-v8a/`. The two spellings of
-/// one ABI sit four lines apart in this crate for that reason.
+/// **Underscore, not hyphen:** Play writes `split_config.arm64_v8a.apk` while the directory inside
+/// is `lib/arm64-v8a/`.
 #[cfg(target_arch = "x86_64")]
 pub const SPLIT_APK: &str = "split_config.x86_64.apk";
 #[cfg(target_arch = "aarch64")]
 pub const SPLIT_APK: &str = "split_config.arm64_v8a.apk";
 
-/// Where the store is, and what a garbage collection after an update must keep.
+/// Where the store is, and what a garbage collection after an update must keep. Owned, because
+/// every caller moves it onto a worker thread.
 ///
-/// Owned rather than borrowed, which is the whole reason this is a struct and
-/// not two parameters: every caller is a closure moved onto a worker thread,
-/// and borrowed arguments would each need a binding outside the closure and a
-/// `move` that captured it. One owned value is a line.
-///
-/// **`protect` is the caller's job because the caller is the only one who can
-/// know it.** Which versions are pinned lives in the profiles, under
-/// `$XDG_DATA_HOME`, and this crate has no business reading them --
-/// `cordial-shell` collects them and hands them over. A collection that took a
-/// pinned build would turn somebody's deliberate choice into a launch failure
-/// with nothing to explain it.
+/// `protect` is the caller's job: pins live in the profiles, which this crate does not read, and
+/// collecting a pinned build would turn a deliberate choice into an unexplained launch failure.
 #[derive(Debug, Clone)]
 pub struct Store {
     /// `$XDG_DATA_HOME/cordial/builds` in production.
@@ -89,20 +71,15 @@ pub fn build_dir() -> PathBuf {
 
 /// The old single slot: `~/.cache/cordial/lib/<abi>`.
 ///
-/// A launch no longer reads it. It is kept as a link to the newest entry for
-/// `just client` and hand-typed `--lib-dir`, and holds the engine the
-/// `CORDIAL_APK` override extracts. `cordial-shell`'s `install::engine_cache`
-/// computes the same path and `justfile` writes the same string into it.
+/// A launch no longer reads it. It is a link to the newest entry for `just client` and
+/// hand-typed `--lib-dir`, and holds the `CORDIAL_APK` override's engine. `cordial-shell`'s
+/// `install::engine_cache` and `justfile` compute the same path.
 pub fn engine_dir() -> PathBuf {
     cache_root().join("lib").join(crate::apk::HOST_ABI)
 }
 
-/// The managed `base.apk` of the old layout, if there is one.
-///
-/// **Legacy, read by the migration only.** Before ADR-054 a Cordial download
-/// was installed into `build/<abi>/` and keyed into the store afterwards; a
-/// build there that no entry corresponds to is something the migration files.
-/// Nothing is written here any more.
+/// The managed `base.apk` of the pre-ADR-054 layout (`build/<abi>/`), if there is one. Read by
+/// the migration only; nothing writes there now.
 pub fn managed_base() -> Option<PathBuf> {
     managed_base_in(&build_dir())
 }
@@ -127,19 +104,13 @@ pub enum Failed {
         path: String,
         why: String,
     },
-    /// The store already keeps this version and its engine is not these bytes.
-    ///
-    /// Two byte-different engines claiming one version is the one thing the
-    /// store must not paper over (ADR-054): whichever was kept first would be
-    /// silently replaced, or silently kept in preference to the one just
-    /// verified.
+    /// The store already keeps this version and its engine is not these bytes. Refused rather
+    /// than replacing the kept one or silently keeping it over the one just verified (ADR-054).
     Conflict {
         version: String,
     },
-    /// The caller asked to stop, and was still owed an answer for it.
-    ///
-    /// Only reachable before the entry is renamed into place: once it is, the
-    /// alternative to finishing is an entry half there.
+    /// The caller asked to stop. Only possible before the entry is renamed into place: after that,
+    /// stopping would leave half an entry.
     Cancelled,
 }
 
@@ -173,15 +144,12 @@ impl From<apk::Refusal> for Failed {
     }
 }
 
-/// Keep a build in the store without making it the build in use.
+/// Keep a build in the store without making it the build in use: nothing is written outside
+/// `root`.
 ///
-/// Nothing here writes outside `root`, so fetching an older Roblox to try leaves the one launched
-/// every day where it is. The engine and archives are gathered in a hidden directory that is
-/// renamed to the version, so a download killed part way leaves a name `store::list_in` skips.
-///
-/// `fetched` must already have passed the signature check; `provider` is the caller and does that
-/// first. An archive already under `root` (the mirror's staging directory) is moved, and anything
-/// else is copied, because a file outside Cordial's directories belongs to somebody else.
+/// `fetched` must already have passed the signature check, which is the caller's job. An archive
+/// already under `root` (the mirror's staging directory) is moved; anything else is copied,
+/// because a file outside Cordial's directories is somebody else's.
 ///
 /// Returns the version read out of the engine, which is the store's key.
 pub fn file_into_store(
@@ -235,12 +203,9 @@ pub fn file_into_store(
         // ([ADR-037](../../../docs/adr/ADR-037-one-lock-and-a-content-hash-for-the-build-store.md)).
         let _lock = store::lock(root).map_err(|e| io(root, e))?;
 
-        // **The engine's bytes decide which entry this is, then the version.**
-        // An entry with these exact bytes is this build whatever it is called
-        // (ADR-037's left-open `find_by_content_hash`); otherwise the name is
-        // the version the engine reports, and an entry already under that name
-        // with different bytes is refused rather than replaced or kept in
-        // preference (ADR-054).
+        // The engine's bytes decide which entry this is, then the version: identical bytes are
+        // this build whatever it is called, and different bytes under an existing version name are
+        // refused (ADR-054).
         let entry = match store::find_by_content_hash(root, &incoming) {
             Some(kept) => kept.dir,
             None => store::entry_dir_in(root, &version).expect("checked by is_valid_version above"),
@@ -251,19 +216,15 @@ pub fn file_into_store(
             if store::ensure_content_hash(&entry).as_ref() != Some(&incoming) {
                 return Err(Failed::Conflict { version });
             }
-            // Kept already, going by the hash recorded when it was filed. The
-            // file can have been damaged since, and trusting the record alone
-            // made "Download Roblox" fetch a good engine and throw it away. A
-            // rename, so that a client running the old file keeps it.
+            // The recorded hash does not show later damage, and trusting it alone made "Download
+            // Roblox" discard a good engine. Renamed over, so a running client keeps the old file.
             let library = entry.join(engine::LIBRARY);
             if store::hash_file(&library).ok().as_ref() != Some(&incoming) {
                 std::fs::rename(&engine, &library).map_err(|e| io(&library, e))?;
             }
-            // An entry whose own `base.apk` is vouched for keeps it, and is not
-            // re-vouched for with a signature taken from a different file; only
-            // an archive it lacks is added. One that nothing vouches for is
-            // missing, changed or was never checked, so the archives that were
-            // just checked replace it, records and all.
+            // A vouched-for `base.apk` is kept, never re-vouched with another file's signature;
+            // only missing archives are added. With nothing vouching, the archives just checked
+            // replace what is there, records and all.
             if store::signer_of(&entry).is_some() {
                 for (name, path) in fetched {
                     let target = entry.join(name);
@@ -297,10 +258,8 @@ pub fn file_into_store(
             land(path, &gathering.join(name))?;
         }
         cache::record_version(&gathering, &version).map_err(|e| io(&gathering, e))?;
-        // Records go in with the entry rather than after it, so there is no
-        // moment at which an entry exists that a launch would call unchecked.
-        // Written against the kept `base.apk` in `gathering`; a rename does
-        // not change size or mtime, so the record survives it.
+        // Records go in with the entry, so no entry ever exists that a launch would call
+        // unchecked. A rename keeps the size and mtime the record names.
         store::write_records(&gathering, filing).map_err(|e| io(&gathering, e))?;
         // A directory under the version's name with no engine in it is what a
         // killed install leaves, and `list_in` already ignores it; it is in
