@@ -1,16 +1,8 @@
-//! One expandable row per runtime on the Version page, driven by a small trait
-//! so a runtime added later gets its row without a page of its own.
-//!
-//! A runtime says what it is, whether it is here, which builds it keeps, how to
-//! fetch one, and how to make a build the one Play uses. This module draws the
-//! same rows for all of them: Latest, each kept build with play and remove, and
-//! a download row with the shared progress meter. Android predates the trait
-//! and keeps its own rows (pins, the mirror list) inside its expander in
-//! `roblox_versions.rs`; moving it onto the trait is separate work.
-//!
-//! What fills the list is meant to come from the runtime list a manifest scanner
-//! will provide (ADR-052). None does yet: `sections` below names the runtimes
-//! Cordial ships itself.
+//! One expandable row per runtime on the Version page, from a small trait: what
+//! the runtime is, the builds it keeps, how to fetch one and make it Play's.
+//! Android predates the trait and keeps its own rows in `roblox_versions.rs`. A
+//! runtime list from a manifest scanner (ADR-052) is to fill this; for now
+//! `sections` names the ones Cordial ships.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -162,11 +154,9 @@ fn section(runtime: Rc<dyn Runtime>) -> adw::ExpanderRow {
         status,
     });
     fill(&state);
-    // **The one strong reference to the section, and it has to exist.** Every
-    // handler holds a `Weak`, so with nothing holding the section it was
-    // dropped as this function returned and every button on the row silently
-    // did nothing. Held by the row's own destroy handler, and released when it
-    // runs, because the section holds the row back.
+    // The one strong reference to the section: handlers hold a `Weak`, so
+    // without it every button does nothing. Released on the row's destroy,
+    // because the section holds the row back.
     let held = RefCell::new(Some(state));
     row.connect_destroy(move |_| drop(held.take()));
     row
@@ -466,11 +456,9 @@ fn start_job(state: &Rc<Section>, job: DownloadJob, runtime_update: bool) {
     );
 }
 
-/// Cordial (rosemary): Roblox's macOS client run by Rosemary (ADR-066).
-///
-/// Roblox serves only its current Player, so rolling back means keeping what
-/// was fetched. Play runs the pinned kept build, or the newest when none is
-/// pinned.
+/// Cordial (rosemary): Roblox's macOS client run by Rosemary (ADR-066). Roblox
+/// serves only its current Player, so rolling back means keeping what was
+/// fetched; Play runs the pinned build, else the newest.
 struct Rosemary {
     config: Rc<RefCell<ShellConfig>>,
     config_path: PathBuf,
@@ -608,10 +596,9 @@ fn managed_rosemary() -> bool {
 /// screen that Play shows when nothing is kept.
 pub fn rosemary_download_job() -> DownloadJob {
     Box::new(|report, cancel| {
-        // Rosemary first, and only when there is none to use: a copy on PATH or
-        // one named by CORDIAL_ROSEMARY is the user's choice and is left alone
-        // (ADR-068). A failure here stops the job, because the build is no use
-        // without something to run it.
+        // Rosemary first, only when there is none to use: one on PATH or in
+        // CORDIAL_ROSEMARY is the user's choice (ADR-068). Failure stops the
+        // job.
         if cordial_update::rosemary::present_now().is_none() && cordial_update::rosemary::fetchable() {
             let got = cordial_update::rosemary::ensure_live(cancel, &mut |p| report(p))?;
             tracing::info!(target: "update", "{}", got.summary());
@@ -632,10 +619,9 @@ pub fn rosemary_download_job() -> DownloadJob {
     })
 }
 
-/// Have Rosemary translate the build's Metal shaders now, so the first game
-/// does not do it mid-frame. Never fails the install: the shaders are
-/// translated at use if this does not run, as with a Rosemary that lacks the
-/// command (0.5.31).
+/// Translate the build's Metal shaders now rather than mid-game. Never fails
+/// the install: they are translated at use otherwise, as with a Rosemary
+/// lacking the command (0.5.31).
 fn pretranslate_shaders(app: &std::path::Path) {
     use cordial_update::mac::shaders;
     if !shaders::enabled() {
@@ -650,13 +636,10 @@ fn pretranslate_shaders(app: &std::path::Path) {
     }
 }
 
-/// Cordial (android VR): Roblox's Meta Quest build, run under the translator in
-/// an OpenXR session (ADR-053).
-///
-/// A runtime like the others on this page rather than a button beside Play:
-/// choosing it makes Play start the VR session. Its builds are the ones the
-/// user imported, because Roblox does not serve the Quest build to anything but
-/// a Quest, so the "download" step is the import from the headset.
+/// Cordial (android VR): the Meta Quest build under the translator in an OpenXR
+/// session (ADR-053). A runtime like the others, so choosing it makes Play
+/// start VR. Its builds are imports from the headset, as Roblox serves the
+/// Quest build only to a Quest.
 struct AndroidVr {
     config: Rc<RefCell<ShellConfig>>,
     config_path: PathBuf,

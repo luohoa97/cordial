@@ -1,14 +1,8 @@
-//! Getting the Quest build off the user's own headset, over `adb`.
-//!
-//! Each step the "Get it from your Quest" pages walk through is one function
-//! here, and each answers in a shape the page can say something useful about:
-//! no headset, a headset that has not allowed this computer, several devices,
-//! Roblox missing, and so on. `adb` itself is behind [`Adb`] so every one of
-//! those states is tested with canned output rather than with whatever happens
-//! to be plugged in (ADR-053).
-//!
+//! Getting the Quest build off the user's own headset over `adb` (ADR-053), one
+//! function per step of the pages, each answering in a shape the page can
+//! explain. [`Adb`] is a trait so every state is tested with canned output.
 //! Read-only on the headset: `devices`, `pm list packages`, `dumpsys package`,
-//! `pm path` and `pull`. Nothing is installed, changed or removed on it.
+//! `pm path` and `pull`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -205,10 +199,9 @@ pub enum Freshness {
     Unknown,
 }
 
-/// Compare `versionName` from the headset (`2.740.927`) with the store's key,
-/// read out of the engine (`2.740.0.927`). The two spell one build
-/// differently, the same way the mirror's `2.738.1397` and the store's
-/// `2.738.0.1397` do (ADR-033), so a zero third component is dropped first.
+/// Compare the headset's `versionName` (`2.740.927`) with the store's key from
+/// the engine (`2.740.0.927`): one build spelled two ways, so a zero third
+/// component is dropped (ADR-033).
 pub fn freshness(kept: Option<&str>, headset: Option<&str>) -> Freshness {
     let Some(kept) = kept else {
         return Freshness::NothingKept;
