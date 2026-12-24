@@ -1,10 +1,6 @@
-//! Layered FastFlag overrides, with provenance.
-//!
-//! Flags come from Roblox's own settings document, the user and plugins. Merging
-//! them into one file would let a plugin silently overwrite a value the user
-//! chose, leave an uninstalled plugin's flags behind, and leave "why is this flag
-//! set to that?" with no answer. So each source owns its own file, resolved in a
-//! fixed order, recording where every effective value came from.
+//! Layered FastFlag overrides, with provenance. Each source owns its own file, so
+//! a plugin cannot silently overwrite the user, an uninstalled plugin takes its
+//! flags with it, and every effective value can say where it came from.
 //!
 //! ```text
 //! <profile>/flags.json                                user      (wins)
@@ -12,28 +8,14 @@
 //! the client-settings document from Roblox            base
 //! ```
 //!
-//! **The user always wins.** An explicit setting must not be overridable by
-//! software the user installed to do something else.
+//! The user's file is per profile (ADR-013). A plugin's `flags.json` stays beside
+//! its code, which is global. Two plugins that disagree are both named, and the
+//! later layer wins.
 //!
-//! **The user's file is per profile** (ADR-013), so a flag set on a test account
-//! does not follow to the one someone plays; `migrate_legacy_user_file` moves an
-//! old machine-wide one in. A plugin's `flags.json` stays beside its code, which
-//! is global, so an installed plugin contributes in every profile (ADR-013's open
-//! question).
-//!
-//! **Plugin-against-plugin conflicts are reported, not resolved.** Both are named
-//! and the first-loaded wins.
-//!
-//! `FFlag`, `FInt` and `FString` are read once during engine startup, so a plugin
-//! can only influence them if its flags are resolved *before the process starts*.
-//! Only the `DFFlag`/`DFInt`/`DFString` family is re-read while the client runs.
-//!
-//! **Being re-read is a cost, not a capability.** The engine fetches Roblox's
-//! document itself, about two seconds in and then about every two minutes, and
-//! reverts every `DF*` key that document contains
-//! (`client_settings::apply_overrides`). `flag_reapply` hands the engine the
-//! document again, with these overrides merged, once each refresh has finished
-//! (ADR-051), which is why a flag set here holds for the whole run.
+//! Only the `DF*` family is re-read while the client runs; the rest must be
+//! resolved before the engine starts. The engine's periodic refresh reverts every
+//! `DF*` key Roblox's document contains, so `flag_reapply` merges these in again
+//! after each one (ADR-051).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -47,24 +29,13 @@ pub enum Source {
     Plugin(String),
     /// Cordial's own defaults, below every other layer.
     Builtin,
-    /// The engine worker-pool flags the chosen [`Performance`] mode asks for.
-    ///
-    /// A source of its own rather than folded into [`Source::Builtin`],
-    /// because the two answer different questions and the report is read to
-    /// find out why a flag has the value it has. `Builtin` means "Cordial
-    /// always sets this"; this means "you chose a mode in Settings and it set
-    /// this". Sitting immediately above `Builtin` and below every plugin, it
-    /// is a default a plugin or the user may still overrule -- which is right
-    /// for a mode whose tables nothing on this project's hardware has
-    /// measured.
+    /// The engine worker-pool flags the chosen [`Performance`] mode asks for. Kept
+    /// apart from [`Source::Builtin`] so the report says it came from Settings;
+    /// plugins and the user may overrule it.
     Performance,
     /// The engine's scheduler target raised to a display above 60 Hz, which the
-    /// engine does not follow by itself. Sits just above the built-in defaults
-    /// and below every plugin and the user's file, so a FastFlags override of
-    /// `DFIntTaskSchedulerTargetFps` always wins. Settings' Frame rate row
-    /// writes that override; on Automatic it writes nothing and this applies.
-    /// Kept apart from [`Source::Builtin`] because the rate is only known once
-    /// the window is on an output, and the report should say where it came from.
+    /// engine does not do by itself. Below every plugin and the user's file, so
+    /// Settings' Frame rate row, which writes the user's file, always wins.
     DisplayRefresh,
 }
 
@@ -95,17 +66,12 @@ pub struct Layer {
     pub values: BTreeMap<String, String>,
 }
 
-/// Read a flat JSON object of flag -> value.
+/// Read a flat JSON object of flag -> value. Numbers and booleans become strings.
+/// `None` if absent, and malformed files are reported and skipped.
 ///
-/// Roblox stores every setting as a string, so booleans and numbers are
-/// converted rather than refused. Returns `None` when the file is absent, and
-/// reports and skips when it is malformed: a typo should not stop the client.
-///
-/// **An `FLog`/`DFLog` override that appears to do nothing, or to silence a
-/// channel, is not this conversion's fault.** Some channels are declared as a
-/// bare number (`FLogNetwork = "7"`), others as a severity name
-/// (`FLogAudio = "Info"`), and the engine's parser fails to *silent* on the wrong
-/// shape. Check the shape first (`docs/analysis/flag-init.md` §22).
+/// An `FLog`/`DFLog` override that does nothing, or silences a channel, may be the
+/// wrong shape (number against severity name), which the engine fails on silently
+/// (`docs/analysis/flag-init.md` §22).
 pub fn read_layer(path: &Path, source: Source) -> Option<Layer> {
     let text = std::fs::read_to_string(path).ok()?;
     let parsed: serde_json::Value = match serde_json::from_str(&text) {
@@ -132,11 +98,8 @@ pub fn read_layer(path: &Path, source: Source) -> Option<Layer> {
     Some(Layer { source, values })
 }
 
-/// Resolve layers into one set of effective values.
-///
-/// `layers` is in precedence order, lowest first, so the user's layer goes last.
-/// Everything a losing layer wanted is kept on the winner rather than discarded,
-/// which is what makes the result explainable afterwards.
+/// Resolve layers into effective values. `layers` is lowest precedence first;
+/// losing values are kept on the winner so the result can be explained.
 pub fn resolve(layers: Vec<Layer>) -> BTreeMap<String, Resolved> {
     let mut out: BTreeMap<String, Resolved> = BTreeMap::new();
     for layer in layers {
@@ -156,12 +119,8 @@ pub fn resolve(layers: Vec<Layer>) -> BTreeMap<String, Resolved> {
     out
 }
 
-/// The user's overrides file, inside `profile_dir`.
-///
-/// `CORDIAL_FLAGS` still overrides it outright, which is how a one-off
-/// experiment points at a file of its own. That override is global by nature —
-/// it makes one file serve every profile — so it is a development switch, not a
-/// supported arrangement.
+/// The user's overrides file, inside `profile_dir`. `CORDIAL_FLAGS` overrides it
+/// for every profile, as a development switch.
 pub fn user_path_in(profile_dir: &Path) -> PathBuf {
     // Delegated so the settings window, which cannot depend on this crate, can
     // name the identical file. See `cordial_plugins::flag_document::path_in`.
@@ -178,16 +137,9 @@ pub fn legacy_user_path() -> PathBuf {
     config_dir().join("cordial/flags.json")
 }
 
-/// Move a pre-existing global overrides file into `profile_dir`, once.
-///
-/// Same guard and the same reasoning as `profile::migrate_legacy_layout` and
-/// `cordial_plugins::grants::migrate_legacy_into`: only when the old file
-/// exists and the new one does not, so it can never overwrite overrides already
-/// made in this profile. Moved rather than copied, and into whichever profile
-/// first goes looking, because there is no record of which profile a global
-/// file was meant for — it was meant for all of them, which is the thing being
-/// fixed. In practice that is `default`, where ADR-012's migration lands
-/// existing storage.
+/// Move a pre-existing global overrides file into `profile_dir`, once: only when
+/// the old file exists and the new one does not. Moved into whichever profile
+/// asks first, in practice `default`.
 pub fn migrate_legacy_user_file(profile_dir: &Path) -> Option<PathBuf> {
     let legacy = legacy_user_path();
     let target = user_path_in(profile_dir);
@@ -220,63 +172,34 @@ pub fn migrate_legacy_user_file(profile_dir: &Path) -> Option<PathBuf> {
     }
 }
 
-/// The **writable** plugin directory: where a plugin's own overrides live, one
-/// subdirectory per plugin id. A plugin owns its file and nothing else writes
-/// to it, so removing the plugin removes its flags.
-///
-/// This is the user's directory specifically, and the write path uses it
-/// directly rather than searching — [`plugin_dirs`] is for *discovery*, and its
-/// first entry is read-only.
+/// The **writable** plugin directory, one subdirectory per plugin id. Writes go
+/// here; [`plugin_dirs`] is for discovery and its first entry is read-only.
 pub fn plugin_dir() -> PathBuf {
     std::env::var_os("CORDIAL_PLUGIN_DIR").map(PathBuf::from).unwrap_or_else(|| data_dir().join("cordial/plugins"))
 }
 
 /// Where first-party plugins ship, read-only, installed alongside the binary.
-///
-/// Delegates to [`cordial_plugins::manifest::system_plugin_root`], which is now
-/// the single definition: the settings window has to list built-in plugins
-/// beside user ones, and it reaches `cordial-plugins` rather than this crate.
-/// This wrapper stays so the two-tier search path below still reads as one
-/// idea in one place.
 pub fn system_plugin_dir() -> PathBuf {
     cordial_plugins::manifest::system_plugin_root()
 }
 
-/// Every directory plugins are discovered from, **system first**.
-///
-/// **A user plugin may not shadow a first-party one, deliberately**, against the
-/// usual XDG convention: a first-party plugin ships a trusted opinion, and a
-/// same-id directory in a writable location replacing it would be impersonation.
-/// On a collision the system copy is used and the conflict is **reported by
-/// name**; see [`collect`].
-///
-/// Disabling is separate: `cordial_plugins::enablement` records it per profile,
-/// and [`collect`] skips a disabled plugin's layer.
+/// Every directory plugins are discovered from, **system first**, against the
+/// usual XDG order: a user plugin shadowing a first-party id would be
+/// impersonation, so the system copy wins and [`collect`] reports the collision.
 pub fn plugin_dirs() -> Vec<PathBuf> {
     vec![system_plugin_dir(), plugin_dir()]
 }
 
-/// How large one plugin's own `flags.json` may grow.
-///
-/// Nothing here validates the *keys* a plugin sends — only Roblox's own C++
-/// knows which FastFlag names are real, and an unrecognised one simply
-/// resolves to nothing, harmlessly. The size cap exists for the reason
-/// `settings.rs`'s does: an ordinary bug that keeps appending values must not
-/// be able to fill a plugin's directory silently just because nothing else
-/// was watching.
+/// How large one plugin's own `flags.json` may grow, so a bug that keeps appending
+/// cannot fill the disk. Keys are not validated: only the engine knows which
+/// exist.
 const MAX_PLUGIN_FLAGS_BYTES: usize = 256 * 1024;
 
-/// Replace plugin `id`'s own `flags.json` with `values`: the effect behind
-/// the `flags.write` capability (`plugin_host.rs`'s `dispatch`).
-///
-/// A whole-document replace, not a merge: the plugin is the only writer of its
-/// file, and a merge would give it no way to withdraw a flag. Written to a
-/// sibling file and renamed in, so a process killed mid-write leaves the previous,
-/// valid document.
-///
-/// Takes effect at the **next launch only**: `collect` reads this layer before the
-/// engine starts, which is why `flags.write` and `flags.write.dynamic` are two
-/// capabilities (ADR-005).
+/// Replace plugin `id`'s own `flags.json` with `values`, for the `flags.write`
+/// capability. A whole-document replace, or a plugin could not withdraw a flag,
+/// written aside and renamed so a killed process leaves a valid file. It takes
+/// effect at the **next launch only**, hence the separate `flags.write.dynamic`
+/// (ADR-005).
 pub fn write_plugin_layer(id: &str, values: &BTreeMap<String, String>) -> Result<(), String> {
     if !cordial_plugins::manifest::is_valid_id(id) {
         return Err(format!("{id:?} is not a usable plugin id"));
@@ -293,15 +216,9 @@ pub fn write_plugin_layer(id: &str, values: &BTreeMap<String, String>) -> Result
     std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Parse the text of a user flags document, the way [`read_layer`] would.
-///
-/// Delegates to [`cordial_plugins::flag_document::parse`], which is where the
-/// format lives so that the settings window can use the identical rule --
-/// the launcher does not depend on the runtime (ADR-055), so the window cannot
-/// depend on this crate. That module's header has the argument in full; the
-/// short version is that two implementations of "is this document valid" is
-/// how a window comes to say "Saved 40 flags" about a file the client then
-/// ignores.
+/// Parse the text of a user flags document as [`read_layer`] would. The rule lives
+/// in `cordial_plugins::flag_document` so the settings window, which cannot depend
+/// on this crate (ADR-055), validates identically.
 pub fn parse_user_text(text: &str) -> Result<BTreeMap<String, String>, String> {
     cordial_plugins::flag_document::parse(text)
 }
@@ -325,49 +242,26 @@ fn data_dir() -> PathBuf {
         .unwrap_or_else(std::env::temp_dir)
 }
 
-/// Flags Cordial sets for itself, at the bottom of the stack.
+/// Flags Cordial sets for itself, at the bottom of the stack. **An `INFERRED`
+/// change does not go here**: a guessed default once broke lobby rendering for
+/// everybody (`docs/analysis/mocktail-backlog.md` T1).
 ///
-/// **An `INFERRED` change does not go here.** A TextureManager2 deny taken from
-/// another project's commit title was once a default and broke lobby rendering
-/// for everybody (`docs/analysis/mocktail-backlog.md` T1). An inference belongs
-/// behind a switch somebody chooses; add here only what was measured on this
-/// project's own hardware.
+/// `FFlagUserLaunchedWithBloxstrap` is how a game learns that the launcher
+/// implements BloxstrapRPC; one that gates on it prints no presence without it.
+/// It is not an engine flag, and it belongs here because `bloxstrap_rpc` works
+/// without any presence plugin. It does let a game tell it is under a third-party
+/// launcher, so `"False"` in `flags.json` turns it off.
 ///
-/// ## The one entry, and why it is Cordial's rather than a plugin's
-///
-/// `FFlagUserLaunchedWithBloxstrap` is how a game finds out that the launcher it
-/// is running under implements BloxstrapRPC
-/// (`UserSettings():IsUserFeatureEnabled("UserLaunchedWithBloxstrap")`); a game
-/// that gates on it prints no presence without it.
-///
-/// **It is not an engine flag**: the name is not in `libroblox.so`. The engine
-/// takes names it does not define (`client_settings`'s call table).
-///
-/// It belongs here and not to `discord-presence` because the claim is about the
-/// launcher: `bloxstrap_rpc` parses the protocol and `game_log` publishes
-/// `cordial/game.presence` with no presence plugin involved.
-///
-/// **The name is a small lie**, a de-facto handshake named after the launcher that
-/// invented it, and it lets a game tell it is running under a third-party
-/// launcher, which is a fingerprinting signal. It is the lowest-precedence layer,
-/// so `"FFlagUserLaunchedWithBloxstrap": "False"` in `flags.json` turns it off.
-///
-/// **INFERRED that it takes effect.** That a game's `IsUserFeatureEnabled` then
-/// answers true has not been seen here; Bloxstrap's RPC test place is the
-/// instrument.
+/// **INFERRED that it takes effect**: no game's check has been seen to answer
+/// true.
 const BUILTIN: &[(&str, &str)] = &[("FFlagUserLaunchedWithBloxstrap", "True")];
 
-/// How hard to push the engine's own worker pools, as a choice rather than a
-/// default.
+/// How hard to push the engine's own worker pools, as a choice. The policy shape
+/// is adapted from mocktail's `src/runtime/performance_policy.cc` (Apache-2.0; not
+/// its code).
 ///
-/// The policy shape is adapted from mocktail's
-/// `src/runtime/performance_policy.cc` (Apache-2.0; not its code). They are modes
-/// for the reason [`BUILTIN`] gives.
-///
-/// **None of these are measured on this project's hardware yet.**
-/// `FIntTaskSchedulerAutoThreadLimit` and `FIntTaskSchedulerThreadMin` did not
-/// move CPU, but CPU is not what they are for and the frame rate was never
-/// measured. So [`Performance::Balanced`] sets nothing and is the default.
+/// **None of these are measured here yet**, so [`Performance::Balanced`] sets
+/// nothing and is the default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Performance {
     /// Sets nothing. What Cordial has always done.
@@ -381,13 +275,8 @@ pub enum Performance {
     Latency,
 }
 
-/// The flags a mode asks for, given how many *physical* cores the machine has.
-///
-/// Physical rather than logical: on a hybrid part, sizing a render worker pool by
-/// thread count spreads work onto cores that are slower per thread. An i7-13620H
-/// is 6P+4E, ten physical cores and sixteen threads.
-///
-/// Pure, so the table can be tested without a machine to run it on.
+/// The flags a mode asks for, given the number of *physical* cores: sizing a pool
+/// by threads on a hybrid part spreads work onto slower ones.
 pub fn performance_flags(mode: Performance, physical_cores: usize) -> Vec<(String, String)> {
     let workers = physical_cores.max(1);
     let owned = |k: &str, v: String| (k.to_string(), v);
@@ -412,15 +301,10 @@ pub fn performance_flags(mode: Performance, physical_cores: usize) -> Vec<(Strin
     }
 }
 
-/// The environment variable the shell sets to choose a [`Performance`] mode.
-///
-/// Named and passed the same way [`DEVICE_PROFILE_ENV`] and `CORDIAL_GRAPHICS`
-/// are, and for the same reason all three are environment rather than a file:
-/// `FInt`/`FFlag` overrides are read once during engine startup, so the mode
-/// has to be settled before the process starts. `crates/cordial-shell`'s
-/// `launch.rs` sets it, and omits it entirely for the default -- an absent
-/// variable is what leaves a plugin room to have an opinion, which is the
-/// argument that block already makes about `CORDIAL_GRAPHICS`.
+/// The environment variable the shell (`launch.rs`) sets to choose a
+/// [`Performance`] mode. Environment rather than a file because `FInt`/`FFlag`
+/// values are read once at engine startup. Omitted for the default, which leaves a
+/// plugin room to have an opinion.
 pub const PERFORMANCE_ENV: &str = "CORDIAL_PERFORMANCE";
 
 impl Performance {
@@ -442,12 +326,8 @@ impl Performance {
     }
 }
 
-/// Which mode is in force, from [`PERFORMANCE_ENV`].
-///
-/// An unparseable value is reported and treated as [`Performance::Balanced`]
-/// rather than silently ignored, matching `graphics::resolve` and
-/// [`device_profile_to_export`]: a switch that looks set and does nothing is the failure
-/// this project keeps writing rules against.
+/// Which mode is in force, from [`PERFORMANCE_ENV`]. An unparseable value is
+/// reported and treated as [`Performance::Balanced`].
 pub fn performance() -> Performance {
     let Ok(text) = std::env::var(PERFORMANCE_ENV) else {
         return Performance::Balanced;
@@ -469,12 +349,6 @@ pub fn performance() -> Performance {
 }
 
 /// The layer [`performance`]'s mode contributes, empty on `Balanced`.
-///
-/// **Until this existed, [`performance_flags`] had no callers at all** — the
-/// table, its tests and its whole doc comment were in the tree and nothing
-/// ever asked for a flag from it, so choosing a mode was not possible by any
-/// route. That is the "control that reports success and does not act" shape
-/// this codebase keeps finding in its own settings pages, one layer down.
 fn performance_layer() -> Layer {
     let mode = performance();
     let values: BTreeMap<String, String> = performance_flags(mode, physical_cores()).into_iter().collect();
@@ -490,16 +364,9 @@ fn performance_layer() -> Layer {
     Layer { source: Source::Performance, values }
 }
 
-/// `DFIntTaskSchedulerTargetFps` for a display above 60 Hz, and nothing
-/// otherwise. A fixed target is the same flag in the user's `flags.json`, from
-/// Settings' Frame rate row or the FastFlags editor, which beats this layer.
-///
-/// **This used to set nothing and the engine did not follow the display.**
-/// On a 120 Hz output with `nativePassCurrentDisplayRefreshRate 120` in the log
-/// (`refresh.rs`), a 2.742 client sat at 60; the engine takes the rate as
-/// information, and its scheduler target is a separate flag. Above 60 the
-/// target is now the rate itself; at 60 or below, or before the rate is known,
-/// it is nothing.
+/// `DFIntTaskSchedulerTargetFps` for a display above 60 Hz, and nothing otherwise.
+/// Passing the refresh rate to the engine (`refresh.rs`) does not move its
+/// scheduler target, so a 120 Hz output sat at 60 without this.
 pub fn display_refresh_flags(display_hz: Option<f32>) -> Vec<(String, String)> {
     match crate::refresh::target_fps_for(display_hz) {
         Some(fps) => vec![("DFIntTaskSchedulerTargetFps".to_string(), fps.to_string())],
@@ -514,12 +381,8 @@ fn display_refresh_layer() -> Layer {
     Layer { source: Source::DisplayRefresh, values }
 }
 
-/// Physical cores, counted from the kernel's own topology.
-///
-/// `available_parallelism` reports threads, which is the wrong number here. Each
-/// CPU's `topology/core_id` is unique per physical core within a package, so the
-/// distinct (package, core) pairs are the count. Falls back to the thread count
-/// when `sysfs` is unreadable, which is the only honest answer available then.
+/// Physical cores, as distinct (package, core) pairs from `sysfs`, falling back to
+/// the thread count. `available_parallelism` alone counts threads.
 pub fn physical_cores() -> usize {
     let mut seen = std::collections::BTreeSet::new();
     if let Ok(dir) = std::fs::read_dir("/sys/devices/system/cpu") {
@@ -546,12 +409,10 @@ fn builtin_layer() -> Layer {
     Layer { source: Source::Builtin, values: BUILTIN.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() }
 }
 
-/// Whether `dir`, whose id is already taken, is a plugin not yet reported.
-///
-/// The manifest is the test because [`write_plugin_layer`] makes a folder holding
-/// only `flags.json` for a built-in plugin, and warning about that accused the
-/// user of replacing a plugin with Cordial's own file. Once each, because
-/// [`collect`] runs again for every `flags.list`.
+/// Whether `dir`, whose id is already taken, is a plugin not yet reported. Only a
+/// folder with a manifest counts, because [`write_plugin_layer`] makes a
+/// `flags.json`-only folder for a built-in plugin. Once each, as [`collect`] runs
+/// again for every `flags.list`.
 fn newly_shadowing(dir: &std::path::Path) -> bool {
     static REPORTED: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
         std::sync::Mutex::new(std::collections::BTreeSet::new());
@@ -562,12 +423,8 @@ fn newly_shadowing(dir: &std::path::Path) -> bool {
 /// can overrule them, then plugins (alphabetically, so the outcome does not
 /// depend on directory iteration order), then the user.
 pub fn collect() -> Vec<Layer> {
-    // The move happens here because this is the one path every reader of the
-    // user's overrides goes through, and the runtime has no single startup hook
-    // that a launcher-started client and a hand-started one both pass. Once per
-    // process: `collect` runs again for every `flags.list` a plugin makes, and
-    // re-stating a file that has already moved on each of those is noise in a
-    // log people read.
+    // The move happens here because every reader of the user's overrides passes
+    // through. Once per process, since `collect` runs again for each `flags.list`.
     static MIGRATED: std::sync::Once = std::sync::Once::new();
     MIGRATED.call_once(|| {
         migrate_legacy_user_file(&crate::profile::active());
@@ -608,14 +465,8 @@ pub fn collect() -> Vec<Layer> {
         }
     }
 
-    // A plugin switched off in Settings contributes no flags either. This was
-    // the half the disable switch did not cover: `plugin_host::start_all`
-    // consulted `enablement` and refused to spawn the process, while this
-    // function went on reading the same plugin's `flags.json` and handing its
-    // overrides to the engine -- so "off" meant "its code does not run, but its
-    // opinions about the renderer still do". Nobody looking at the switch could
-    // have guessed that, which makes it the same class of defect as a stub that
-    // reports success.
+    // A plugin switched off in Settings contributes no flags either, or "off"
+    // would stop its code but not its overrides.
     let profile = crate::profile::active();
     for (id, root) in seen {
         if !cordial_plugins::enablement::is_enabled(&profile, &id) {
@@ -635,21 +486,14 @@ pub fn collect() -> Vec<Layer> {
     layers
 }
 
-/// Which device Cordial claims to be when the engine asks: the Android tablet
-/// identity, or the PC one an experiment wants to try.
+/// Which device Cordial claims to be to the engine. A switch because which
+/// identity the engine treats well is not established
+/// (`docs/analysis/flag-init.md` §13).
 ///
-/// mocktail presents `pc-windows-11` and stays connected where Cordial, as a
-/// tablet, was disconnected with reason 304; that this is the cause is **not
-/// established** (`docs/analysis/flag-init.md` §13), so it is a switch with a
-/// control rather than a rewrite.
-///
-/// The `Cordial`-prefixed key rides this module's layering, and
-/// `client_settings.rs::is_roblox_flag` filters it out before anything reaches
-/// Roblox's settings document.
-///
-/// The engine is told through [`DEVICE_PROFILE_ENV`], which
-/// `native/init_params.cpp` reads, so `cordial-run` exports what the layers say
-/// before the engine exists ([`device_profile_to_export`]).
+/// The `Cordial` prefix makes `client_settings.rs::is_roblox_flag` keep it out of
+/// Roblox's settings document. The engine is told through
+/// [`DEVICE_PROFILE_ENV`], which `cordial-run` exports before the engine exists
+/// ([`device_profile_to_export`]).
 pub const DEVICE_PROFILE_KEY: &str = "CordialDeviceProfile";
 
 /// The environment variable that reaches the engine, read directly by `native/init_params.cpp`. Named to match [`DEVICE_PROFILE_KEY`]
@@ -658,40 +502,21 @@ pub const DEVICE_PROFILE_ENV: &str = "CORDIAL_DEVICE_PROFILE";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeviceProfile {
-    /// The bare Roblox app token and nothing else, the shape Sober sends —
-    /// `RobloxApp/<version>(GlobalDist; Cordial)`, with no `Mozilla`, no
-    /// WebKit clause, no platform words and no device block.
-    ///
-    /// **Not the default.** It is the only one of the three that does not claim
-    /// a form factor Cordial has not got, and that is an argument rather than a
-    /// measurement; the default stays `PcWindows11` until a frame rate says
-    /// otherwise. See
-    /// `native/init_params.cpp`'s `device_identity` for the measurement that
-    /// says what each identity makes roblox.com serve, and for the
-    /// `WebViewUserAgent` value it was copied from.
+    /// The bare app token, the shape Sober sends:
+    /// `RobloxApp/<version>(GlobalDist; Cordial)`. The only one claiming no form
+    /// factor Cordial has not got, but **not the default** until a frame rate has
+    /// been measured with it; see `device_identity` in `native/init_params.cpp`.
     RobloxApp,
-    /// An Android tablet: `ROBLOX Android App … Tablet Hybrid()`, plus the
-    /// device block, plus `InitParams.isTablet = true`.
-    ///
-    /// **The only identity that asserts a mobile form factor to the engine**,
-    /// through `isTablet` — which is a field the engine reads, unlike the
-    /// User-Agent, whose effect on graphics tiering nothing here has
-    /// established. Reach for this one when mobile-tier defaults are what is
-    /// actually wanted, and measure it.
+    /// An Android tablet. **The only identity that asserts a mobile form factor to
+    /// the engine**, through `InitParams.isTablet`; use it to get mobile-tier
+    /// defaults, and measure.
     AndroidTablet,
-    /// mocktail's identity, spelled `pc-windows-11` to match its own log line
-    /// verbatim rather than a name invented here. **The default, since
-    /// 2026-08-20.**
-    ///
-    /// Worth knowing before choosing it: roblox.com reads this one as
-    /// `data-app-type="uwp"` — a Microsoft Store app, which Cordial is not.
+    /// mocktail's `pc-windows-11`, **the default**. roblox.com reads it as
+    /// `data-app-type="uwp"`, a Microsoft Store app, which Cordial is not.
     PcWindows11,
-    /// The Quest build behind an OpenXR session: platform name `MetaOS`, no
-    /// keyboard or mouse, the bare app token for a User-Agent. **The default
-    /// under `cordial-run --guest-arm64`**, which sets
-    /// [`DEVICE_PROFILE_ENV`] to it unless it is already set; under the PC
-    /// identity the engine was told it ran on Windows beside `isVrDevice`,
-    /// and games asking `UserInputService.VREnabled` got false.
+    /// The Quest build behind an OpenXR session: platform `MetaOS`, no keyboard or
+    /// mouse. The default under `cordial-run --guest-arm64`; under the PC identity
+    /// games asking `UserInputService.VREnabled` got false.
     MetaQuest,
 }
 
@@ -717,19 +542,9 @@ impl DeviceProfile {
 }
 
 impl Default for DeviceProfile {
-    /// **`PcWindows11` since 2026-08-20**, `AndroidTablet` before that.
-    ///
-    /// `RobloxApp` was added on 2026-08-22 and deliberately did **not** take
-    /// the default with it: a user had already reported a tablet identity
-    /// breaking PC features, and nothing has measured what the bare token does
-    /// to a frame rate.
-    ///
-    /// This must stay in step with `device_identity()` in
-    /// `native/init_params.cpp`, which is the one that actually reaches the
-    /// engine; the flag layers reach it by setting its variable.
-    /// Two defaults that disagree is the same drift `cordial_build_user_agent`
-    /// exists to prevent, and it would be invisible: this side would report one
-    /// identity in the log while the engine sent the other.
+    /// Must stay in step with `device_identity()` in `native/init_params.cpp`,
+    /// which is what reaches the engine; two defaults that disagree would log one
+    /// identity and send another.
     fn default() -> Self {
         DeviceProfile::PcWindows11
     }
@@ -741,11 +556,8 @@ fn device_profile_from_resolved(resolved: &BTreeMap<String, Resolved>) -> Option
 }
 
 /// The identity `cordial-run` should export as [`DEVICE_PROFILE_ENV`], and the
-/// flag layer that asked for it.
-///
-/// Nothing when the variable is already set, even to nonsense: it always wins,
-/// and `native/init_params.cpp` reports a value it cannot read. Nothing either
-/// when no layer names a profile, so the variable stays unset.
+/// layer that asked. Nothing if the variable is already set, even to nonsense, or
+/// if no layer names a profile.
 pub fn device_profile_to_export(
     env: Option<&std::ffi::OsStr>,
     resolved: &BTreeMap<String, Resolved>,
@@ -767,10 +579,8 @@ pub fn device_profile_to_export(
     Some((profile, asked.source.clone()))
 }
 
-/// Report what was resolved, naming every conflict.
-///
-/// Printed rather than silent because a flag doing nothing — because something
-/// else set it — is otherwise indistinguishable from a flag that had no effect.
+/// Report what was resolved, naming every conflict, since a flag that lost looks
+/// like a flag with no effect.
 pub fn report(resolved: &BTreeMap<String, Resolved>) {
     if resolved.is_empty() {
         return;
@@ -791,13 +601,8 @@ pub fn report(resolved: &BTreeMap<String, Resolved>) {
 #[cfg(test)]
 pub(crate) mod tests {
 
-    /// **Cordial tells games it speaks BloxstrapRPC, and the user can retract
-    /// it.** Both halves matter. Without the flag a game that gates its
-    /// presence output on it prints nothing and the whole BloxstrapRPC reader
-    /// idles; and because the claim is a fingerprinting signal -- a game can
-    /// tell it is under a third-party launcher -- somebody who does not want
-    /// to make it must be able to say so, which works only if this sits in the
-    /// lowest-precedence layer.
+    /// The default must exist (games gate presence output on it) and the user must
+    /// be able to retract it, being a fingerprinting signal.
     #[test]
     fn the_bloxstrap_protocol_flag_is_a_default_the_user_can_overrule() {
         let builtin = super::builtin_layer();
@@ -817,15 +622,8 @@ pub(crate) mod tests {
     }
     use super::*;
 
-    /// **What the editor writes, the loader reads back identically.**
-    ///
-    /// The one test that has to live here rather than beside the parser in
-    /// `cordial_plugins::flag_document`: it spans both crates. The window
-    /// validates and writes through that module; the client reads through
-    /// `read_layer` in this one. Nothing else asserts that those two agree,
-    /// and them disagreeing is the failure the shared module exists to stop --
-    /// a page that says "Saved 40 flags" about a file the client then reports
-    /// as malformed and ignores.
+    /// The window writes through `cordial_plugins::flag_document` and the client
+    /// reads through `read_layer`; this is what asserts the two agree.
     #[test]
     fn a_written_document_round_trips_through_the_loader() {
         let dir = std::env::temp_dir().join(format!("cordial-flags-rt-{}", std::process::id()));
@@ -841,12 +639,8 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// `read_layer` must not prefer one value shape over another: an `FLog`
-    /// channel's own type, bare number or severity name, is not something
-    /// this function can see (see its doc comment). A bare digit and a
-    /// severity name written as a JSON string both have to survive
-    /// unchanged, or a future "helpful" normalisation could reintroduce
-    /// exactly the confusion `docs/analysis/flag-init.md` §22 records.
+    /// Both `FLog` value shapes must survive unchanged; no "helpful"
+    /// normalisation (`docs/analysis/flag-init.md` §22).
     #[test]
     fn a_flog_channels_value_survives_whichever_shape_it_was_written_in() {
         let dir = std::env::temp_dir().join("cordial-flags-test-flog-shape");
@@ -904,10 +698,8 @@ pub(crate) mod tests {
 
     #[test]
     fn the_device_profile_key_carries_the_cordial_prefix_client_settings_filters_on() {
-        // client_settings.rs's `is_roblox_flag` keeps this out of Roblox's
-        // settings document by checking exactly this prefix. If this constant
-        // ever drifted from "Cordial", the key would silently start reaching
-        // the engine's own FastFlag document instead of staying Cordial's.
+        // `client_settings.rs`'s `is_roblox_flag` checks this prefix to keep the
+        // key out of Roblox's settings document.
         assert!(DEVICE_PROFILE_KEY.starts_with("Cordial"));
     }
 
@@ -929,11 +721,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_default_profile_is_the_one_the_engine_gets_with_nothing_set() {
-        // `native/init_params.cpp`'s `device_identity` returns PcWindows11 for
-        // an absent `CORDIAL_DEVICE_PROFILE`, and this side must agree or the
-        // client's own log names one identity while the engine is sent
-        // another -- which is exactly what happened for unrecognised values
-        // until 2026-08-22.
+        // Must agree with `device_identity` in `native/init_params.cpp`.
         assert_eq!(DeviceProfile::default(), DeviceProfile::PcWindows11);
     }
 
@@ -980,14 +768,8 @@ pub(crate) mod tests {
     }
 
     /// `XDG_CONFIG_HOME`, `CORDIAL_FLAGS` and `CORDIAL_PLUGIN_DIR` are
-    /// process-wide, and cargo runs these in parallel threads of one process.
-    /// Same reasoning as `profile`'s own test mutex, which records that the
-    /// unserialised version passed anyway on its first run.
-    ///
-    /// `pub(crate)` so `plugin_host.rs`'s tests can take the same lock before
-    /// touching `CORDIAL_PLUGIN_DIR` themselves — two module-local mutexes
-    /// guarding one process-wide variable would not actually exclude each
-    /// other, which is the flake this is written to avoid rather than repeat.
+    /// process-wide and tests run in parallel. `pub(crate)` so `plugin_host.rs`'s
+    /// tests take the same lock: two mutexes would not exclude each other.
     pub(crate) static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     // `pub(crate)` so `display_refresh_tests` (this file, below) can share the
@@ -1137,13 +919,8 @@ pub(crate) mod tests {
         assert!(!newly_shadowing(&root));
     }
 
-    /// A user plugin may not take an id a first-party plugin already provides.
-    ///
-    /// The failure guarded here is not a wrong flag value; it is a plugin the
-    /// user did not install answering as one they trust. Cordial ships the
-    /// web-view interceptor that decides a Studio link means the software
-    /// centre, and a same-id directory in a writable location must not become
-    /// that. Disabling a first-party plugin stays a separate, legitimate thing.
+    /// A user plugin may not take a first-party id, or a plugin the user did not
+    /// install could answer as one they trust.
     #[test]
     fn a_user_plugin_cannot_shadow_a_first_party_id() {
         let (root, _g) = scratch("shadow");
@@ -1199,16 +976,8 @@ mod performance_tests {
 
     #[test]
     fn a_machine_reporting_no_cores_still_gets_a_usable_number() {
-        // A pool sized zero would ask the engine for no threads at all, which
-        // is a worse failure than a small pool. Every *sized* pool therefore
-        // floors at one.
-        //
-        // `FIntTaskSchedulerThreadMin` is exempt and its zero is deliberate:
-        // it is a floor rather than a size, and zero means "no floor, let the
-        // scheduler decide", which is what mocktail's throughput policy sets.
-        // This test asserted otherwise on its first run and was wrong -- the
-        // distinction between a pool size and a pool floor is exactly the kind
-        // of thing a copied table loses.
+        // Every *sized* pool floors at one. `FIntTaskSchedulerThreadMin` is a
+        // floor rather than a size, and its zero ("no floor") is deliberate.
         let v = performance_flags(Performance::Throughput, 0);
         for (k, val) in &v {
             if k.starts_with("FInt") && k != "FIntTaskSchedulerThreadMin" {
