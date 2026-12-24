@@ -55,6 +55,13 @@ pub const SETTINGS: &[Setting] = &[
         rosemary_cannot: None,
     },
     Setting {
+        key: "launcher_layout",
+        applies: Applies::Shell,
+        why: "the launcher's page looks at it again when Settings closes",
+        env: None,
+        rosemary_cannot: None,
+    },
+    Setting {
         key: "title_bar",
         applies: Applies::Live,
         why: "the header bar is revealed, hidden or restyled on the game window in place; the window keeps its size, so the canvas takes the difference",

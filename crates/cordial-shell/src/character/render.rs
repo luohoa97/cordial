@@ -17,7 +17,7 @@ use super::math::{self, Mat};
 use super::model::{Avatar, Corner, Part, Picture};
 use super::riding;
 use super::rig::{self, Rig};
-use super::{entrance, logo, look};
+use super::{entrance, logo, look, standing};
 
 /// Samples a pixel. Every driver with OpenGL ES 3.0 has four.
 const SAMPLES: c_int = 4;
@@ -42,6 +42,8 @@ pub enum Scene {
     Logo(Brand),
     /// Only the character, as the sleigh's camera sees it, and the reins.
     Sleigh,
+    /// Only the character, standing.
+    Standing,
 }
 
 /// A part of the character.
@@ -203,6 +205,8 @@ impl Renderer {
         let (eye, brand) = match scene {
             Scene::Logo(brand) => (look::eye(), brand),
             Scene::Sleigh => (riding::eye(), Brand::Frostbite),
+            // The logo's colours, and there is no logo.
+            Scene::Standing => (standing::eye(), Brand::Cordial),
         };
         let [light, eye] = [math::unit(look::LIGHT), eye].map(|v| v.map(|c| c as f32));
         let stops = logo::stops(brand).map(|colour| colour.map(|c| c as f32));
@@ -257,6 +261,7 @@ impl Renderer {
             sun: match self.scene {
                 Scene::Logo(_) => look::sun(now.drop),
                 Scene::Sleigh => riding::sun(),
+                Scene::Standing => standing::sun(),
             },
             extrusion: now.extrusion,
             shadow_strength: 0.0,
@@ -269,20 +274,28 @@ impl Renderer {
             parts: Vec::new(),
             reins: Vec::new(),
         };
-        let riding = matches!(self.scene, Scene::Sleigh);
-        if let Some(rig) = self.rig.as_ref().filter(|_| riding || now.body) {
-            let (seat, parts) = if riding {
-                let (parts, hands) = rig.ride(t.max(0.0));
-                frame.reins = riding::reins(hands).to_vec();
-                (riding::seat(), parts)
-            } else {
-                (look::seat(now.drop), rig.pose(t.max(0.0), &now.air))
+        let on_logo = matches!(self.scene, Scene::Logo(_));
+        if let Some(rig) = self.rig.as_ref().filter(|_| !on_logo || now.body) {
+            let (seat, scale, parts) = match self.scene {
+                Scene::Logo(_) => (look::seat(now.drop), look::SIZE, rig.pose(t.max(0.0), &now.air)),
+                Scene::Sleigh => {
+                    let (parts, hands) = rig.ride(t.max(0.0));
+                    frame.reins = riding::reins(hands).to_vec();
+                    (riding::seat(), look::SIZE, parts)
+                }
+                Scene::Standing => {
+                    let k = standing::size(rig.reach_of());
+                    (math::scaled(k), k, rig.stand(t.max(0.0)))
+                }
             };
-            frame.shadow_strength = now.shadow_strength;
+            // There is no way down for one that stands there from the start.
+            let stands = matches!(self.scene, Scene::Standing);
+            frame.shadow_strength = if stands { 1.0 } else { now.shadow_strength };
+            frame.shadow_blur = if stands { 0.0 } else { frame.shadow_blur };
             frame.parts = parts.iter().map(|m| math::mul(&seat, m)).collect();
             for c in rig.capsules() {
                 let [[x, y, z], [a, b, d]] = c.ends.map(|p| math::at(&frame.parts[c.part], p));
-                frame.low[c.slot] = [x, y, z, c.radius * look::SIZE].map(|v| v as f32);
+                frame.low[c.slot] = [x, y, z, c.radius * scale].map(|v| v as f32);
                 frame.high[c.slot] = [a, b, d, 0.0].map(|v| v as f32);
             }
         }
@@ -294,11 +307,15 @@ impl Renderer {
     ///
     /// `t` is seconds since the entrance began, `region` the left, top, width and
     /// height of the page that is shown, in the pixels of the 1024x754 page, and
-    /// `size` the framebuffer's.
+    /// `size` the framebuffer's. One that stands has a picture of its own and no page.
     pub fn draw(&mut self, t: f64, region: [f64; 4], size: (c_int, c_int)) -> Result<(), String> {
         let frame = self.frame(t, region[1]);
         let logo = matches!(self.scene, Scene::Logo(_));
-        let view = if logo { look::view(region) } else { riding::view(region) };
+        let view = match self.scene {
+            Scene::Logo(_) => look::view(region),
+            Scene::Sleigh => riding::view(region),
+            Scene::Standing => standing::view(),
+        };
         let gl = &self.gl;
         let mut into = 0;
         // SAFETY: asks for one number.

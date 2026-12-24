@@ -14,6 +14,7 @@ mod model;
 mod render;
 mod riding;
 mod rig;
+mod standing;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::ffi::c_int;
@@ -30,6 +31,7 @@ pub use logo::{stops, LOGO, TILT};
 pub use model::{read, Avatar, Files};
 pub use render::Scene;
 pub use riding::{place as place_rider, CANVAS as SLEIGH};
+pub use standing::{GROUND, SHAPE as STANDING};
 
 use crate::version;
 use entrance::ENTRANCE;
@@ -127,6 +129,7 @@ fn marks(scene: Scene) -> PathBuf {
     cordial_update::install::cache_root().join(match scene {
         Scene::Logo(_) => "unfinished-3d-starts",
         Scene::Sleigh => "unfinished-3d-sleigh-starts",
+        Scene::Standing => "unfinished-3d-standing-starts",
     })
 }
 
@@ -213,7 +216,7 @@ mod imp {
         /// Whether there is something to show, and who sits on the logo, if anybody.
         /// Kept, because the window may lose its OpenGL and get it again.
         pub(super) wanted: Cell<bool>,
-        pub(super) avatar: RefCell<Option<Avatar>>,
+        pub(super) avatar: RefCell<Option<Rc<Avatar>>>,
         pub(super) renderer: RefCell<Option<Renderer>>,
         pub(super) region: Cell<[f64; 4]>,
         /// In device pixels.
@@ -350,7 +353,7 @@ mod imp {
                     usable(context)?;
                     let avatar = self.avatar.borrow();
                     let scene = *self.scene.get().ok_or("no scene")?;
-                    let made = none.insert(Renderer::new(context, avatar.as_ref(), scene)?);
+                    let made = none.insert(Renderer::new(context, avatar.as_deref(), scene)?);
                     if self.plain.get() {
                         made.cheapen();
                     }
@@ -381,8 +384,8 @@ mod imp {
                 Err(format!("{why} with {name}"))
             })?;
             // The logo's first frames look like the flat one, but nobody is in the
-            // sleigh yet.
-            if trial && matches!(self.scene.get(), Some(Scene::Sleigh)) {
+            // sleigh or stands there yet.
+            if trial && !matches!(self.scene.get(), Some(Scene::Logo(_))) {
                 renderer.blank();
             }
             if trial && matches!(*verdict, Verdict::Good { .. }) {
@@ -447,9 +450,9 @@ impl View {
     pub fn can_draw(&self) -> bool {
         let imp = self.imp();
         let untried = matches!(&*imp.verdict.borrow(), Verdict::Timing(times) if times.is_empty());
-        // Either's: from 26 December the character is on the logo again.
+        // Any of theirs: from 26 December the character is on the logo again.
         let crashed = || {
-            [Scene::Logo(crate::branding::Brand::Cordial), Scene::Sleigh]
+            [Scene::Logo(crate::branding::Brand::Cordial), Scene::Sleigh, Scene::Standing]
                 .iter()
                 .any(|scene| has_crashed(&marks(*scene)))
         };
@@ -477,7 +480,7 @@ impl View {
     }
 
     /// Begin the entrance with this character.
-    pub fn show_avatar(&self, avatar: Avatar) {
+    pub fn show_avatar(&self, avatar: Rc<Avatar>) {
         self.show_with(Some(avatar));
     }
 
@@ -486,7 +489,7 @@ impl View {
         self.show_with(None);
     }
 
-    fn show_with(&self, avatar: Option<Avatar>) {
+    fn show_with(&self, avatar: Option<Rc<Avatar>>) {
         let imp = self.imp();
         self.clear();
         if self.has_failed() {
@@ -514,7 +517,8 @@ impl View {
         self.imp().go();
     }
 
-    /// The part of the page to show, from [`place`] or [`place_rider`].
+    /// The part of the page to show, from [`place`] or [`place_rider`]. For one that
+    /// stands only a change of it counts, which draws it anew.
     pub fn set_region(&self, region: [f64; 4]) {
         if self.imp().region.replace(region) != region {
             self.queue_render();
@@ -677,7 +681,7 @@ mod tests {
         }
         view.clear();
         until(&|| left_out() == Some(false));
-        let somebody = || read(&model::made_up::files(15)).unwrap();
+        let somebody = || Rc::new(read(&model::made_up::files(15)).unwrap());
         // Too slow at first, which is answered with a plainer character.
         view.imp().verdict.replace(Verdict::Timing(vec![Duration::from_secs(1); TRIED - 1]));
         view.show_avatar(somebody());

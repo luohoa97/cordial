@@ -76,6 +76,13 @@ only to somebody signed in.
     sleigh has Roblox's flat picture (ADR-083, decision 12). It is empty until
     either is there, and with nobody signed in: Santa, who used to stand in, was not
     wanted. It is timed like the logo.
+13. **In the launcher's other layouts the character stands and waves** (2026-12-23;
+    ADR-081, decision 8), in a third view with a camera and a shadow of its own
+    (`character::standing`). Those layouts have only a small logo, which is drawn
+    flat. It is the same model under decisions 2 to 5, timed like the logo, and its
+    file is `unfinished-3d-standing-starts`. Where it cannot be drawn, or with the
+    switch off, Roblox's public picture of the player is there instead, asked for
+    without the account. So decision 9's "nothing is asked" is true of the shelf only.
 
 ## Evidence
 

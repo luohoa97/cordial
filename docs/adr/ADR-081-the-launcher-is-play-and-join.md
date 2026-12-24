@@ -47,12 +47,12 @@ The page (`crates/cordial-shell/src/landing.rs`) is the name, what is installed,
    application icon looked up by name is a page of "missing image" when Cordial
    runs from a build directory.
 
-7. **There are two layouts, and the window's size alone chooses**, since
-   2026-12-23. The *shelf* has the name and the buttons beside the whole logo, and
+7. **Without a choice in Settings there are two layouts, and the window's size
+   chooses**, since 2026-12-23. The *shelf* has the name and the buttons beside the whole logo, and
    the games played (ADR-083) along the bottom. The *pocket* is one column: logo,
    name, Play, Join, and the last game. It is for a window less than 700 wide or
    600 high, and for a larger one in which large text leaves no room for the
-   shelf. There is no setting: a small window is the choice.
+   shelf. The pocket has no setting: a small window is the choice.
 
    What does not fit in the pocket goes in this order: the last game (in a window
    under about 657 high), the logo's size, the logo (under about 407), and last
@@ -64,6 +64,24 @@ The page (`crates/cordial-shell/src/landing.rs`) is the name, what is installed,
 
    Before, the logo was larger than the window and cut off by its edge, and a
    small window showed less of it.
+
+8. **Three more layouts can be chosen in Settings**, `launcher_layout`, since
+   2026-12-23: *sidebar*, *backdrop* and *player card*. The shelf stays the default.
+   Their places are in `landing/others.rs`, which says no when one does not fit, and
+   then decision 7 applies: in a window under 700 by 600, with text too large, and,
+   for the sidebar and the backdrop, before a game was played.
+
+   In the sidebar and the backdrop the page is about one game, so Play joins that
+   game, and a button that the shelf does not have, Home, opens Roblox. Everywhere
+   else Play opens Roblox. The sidebar's buttons stay where the longest name would
+   put them. Placed under the name, they moved 69 pixels as a game was chosen, and a
+   click on Play landed beside it.
+
+   The page goes under the header bar in all three, unless a banner is up. The
+   version is left out of the backdrop. On Frostbite days they have its name, icon
+   and colours but no sleigh, which belongs to the large logo. The player's name on
+   the card is Roblox's public one, asked for by user ID without the account and only
+   while a required VPN check passes.
 
 `chooser.rs` and its `EntrySource` trait are gone. It was the place where
 plugin-contributed entries would arrive (ADR-002) and nothing ever did; the

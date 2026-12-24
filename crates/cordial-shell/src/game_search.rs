@@ -566,15 +566,44 @@ pub type Icon = (gdk::Texture, glib::Bytes);
 /// How large a picture of a game is, one of the sizes Roblox has.
 type Size = (u32, u32);
 
-/// The wide pictures of games played before, by universe, with [`details_for`]'s
-/// rule. The first one on each game's page, or Roblox's own where it has none.
+/// The size of a game's icon, the one picture that is not wide.
+pub const SQUARE: Size = (150, 150);
+
+/// The pictures of games played before, by universe, with [`details_for`]'s rule: in
+/// [`SQUARE`] their icons, and in any other size the wide ones. The first one on each game's page, or Roblox's own where it has none.
 ///
 /// JPEG: ten of them in the smaller size were 0.4 MB on 2026-12-23, and 1.9 MB as PNG.
 pub fn pictures_for(universes: &[u64], size: Size, profile_dir: &Path) -> HashMap<u64, Icon> {
     if universes.is_empty() || !may_ask(profile_dir) {
         return HashMap::new();
     }
-    wide_pictures(universes, size, &fetch_slowly)
+    if size == SQUARE {
+        gathered(|got| icons(universes, &fetch_slowly, got))
+    } else {
+        wide_pictures(universes, size, &fetch_slowly)
+    }
+}
+
+/// Every picture that `ask` hands on, by universe.
+fn gathered(ask: impl FnOnce(&(dyn Fn(&[u64], Icon) + Sync))) -> HashMap<u64, Icon> {
+    let found = Mutex::new(HashMap::new());
+    ask(&|universes, picture| {
+        let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
+        found.extend(universes.iter().map(|&universe| (universe, picture.clone())));
+    });
+    found.into_inner().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What `user` calls themselves. Asked for without the account, and only when the
+/// profile's VPN allows it. Blocking.
+pub fn player_name(profile_dir: &Path, user: u64) -> Option<String> {
+    let url = format!("https://users.roblox.com/v1/users/{user}");
+    named(&may_ask(profile_dir).then(|| json(&url, &fetch_slowly))??)
+}
+
+fn named(user: &Value) -> Option<String> {
+    let names = ["displayName", "name"].map(|key| shown(user[key].as_str().unwrap_or_default()));
+    names.into_iter().find(|name| !name.is_empty())
 }
 
 fn wide_pictures(universes: &[u64], (width, height): Size, fetch: Fetch) -> HashMap<u64, Icon> {
@@ -583,12 +612,7 @@ fn wide_pictures(universes: &[u64], (width, height): Size, fetch: Fetch) -> Hash
          &countPerUniverse=1&defaults=true&size={width}x{height}&format=Jpeg&isCircular=false",
         listed(universes)
     );
-    let found = Mutex::new(HashMap::new());
-    images(universes, &url, wide_url, read_wide, fetch, &|universes, picture| {
-        let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
-        found.extend(universes.iter().map(|&universe| (universe, picture.clone())));
-    });
-    found.into_inner().unwrap_or_else(PoisonError::into_inner)
+    gathered(|got| images(universes, &url, wide_url, read_wide, fetch, got))
 }
 
 /// The pictures kept in `dir`, and which of `universes` to ask Roblox for: those
@@ -635,8 +659,10 @@ pub fn keep_picture(universe: u64, size: Size, file: &[u8], dir: &Path) {
 fn icons(universes: &[u64], fetch: Fetch, got: &(dyn Fn(&[u64], Icon) + Sync)) {
     let url = format!(
         "https://thumbnails.roblox.com/v1/games/icons?universeIds={}\
-         &returnPolicy=PlaceHolder&size=150x150&format=Jpeg&isCircular=false",
-        listed(universes)
+         &returnPolicy=PlaceHolder&size={}x{}&format=Jpeg&isCircular=false",
+        listed(universes),
+        SQUARE.0,
+        SQUARE.1
     );
     images(universes, &url, icon_url, read_icon, fetch, got);
 }
@@ -721,6 +747,14 @@ pub fn grouped(n: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_player_goes_by_the_name_they_show() {
+        let name = |answer: &str| named(&serde_json::from_str(answer).unwrap());
+        assert_eq!(name(r#"{"name": "somebody_1", "displayName": "Some\nbody"}"#).as_deref(), Some("Some body"));
+        assert_eq!(name(r#"{"name": "somebody_1", "displayName": ""}"#).as_deref(), Some("somebody_1"));
+        assert_eq!(name(r#"{"errors": []}"#), None);
+    }
     use serde_json::json;
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     use std::sync::mpsc;
