@@ -61,3 +61,13 @@ pub(crate) fn scratch(tag: &str) -> std::path::PathBuf {
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
+
+/// Held by a test while it starts a process, and by the profile tests for their
+/// whole run. A process being started holds a copy of every descriptor until it
+/// execs, so a claim one thread has just dropped can still be held by another
+/// thread's child, and the profile reads as busy.
+#[cfg(test)]
+pub(crate) fn spawning() -> std::sync::MutexGuard<'static, ()> {
+    static SPAWNING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    SPAWNING.lock().unwrap_or_else(|e| e.into_inner())
+}

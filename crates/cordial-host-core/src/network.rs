@@ -245,6 +245,7 @@ mod tests {
 
     #[test]
     fn a_launch_check_that_hangs_is_given_up_on() {
+        let _spawning = crate::spawning();
         let started = Instant::now();
         let argv = ["sleep", "5"].map(String::from);
         let err = run_check(&argv, Duration::from_millis(200)).expect_err("no answer is not a pass");
@@ -314,6 +315,7 @@ mod tests {
     /// Exit zero is the whole contract, so `true` is a passing check.
     #[test]
     fn a_check_that_exits_zero_lets_the_profile_launch() {
+        let _spawning = crate::spawning();
         let dir = scratch("check-ok");
         save(&dir, &NetworkConfig { mode: Mode::VpnRequired, check: vec!["true".into()] }).unwrap();
         assert!(ensure_launchable(&dir).is_ok());
@@ -324,6 +326,7 @@ mod tests {
     /// output.
     #[test]
     fn a_check_that_fails_refuses_and_quotes_what_it_said() {
+        let _spawning = crate::spawning();
         let dir = scratch("check-no");
         save(&dir, &NetworkConfig { mode: Mode::VpnRequired, check: vec!["false".into()] }).unwrap();
         let err = ensure_launchable(&dir).expect_err("a failing check must refuse");
@@ -349,6 +352,7 @@ mod tests {
     /// stub that lies about the one thing this mode exists to guarantee.
     #[test]
     fn a_check_that_cannot_be_run_refuses_rather_than_assuming_the_best() {
+        let _spawning = crate::spawning();
         let dir = scratch("check-missing");
         save(
             &dir,
@@ -364,6 +368,7 @@ mod tests {
 
     #[test]
     fn a_check_with_a_limit_passes_only_by_exiting_zero_in_time() {
+        let _spawning = crate::spawning();
         let dir = scratch("limit");
         assert!(passes_within(&dir, Duration::ZERO), "no requirement means no check");
         let passes = |check: &[&str], limit| {

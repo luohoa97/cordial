@@ -1053,19 +1053,14 @@ fn restrict_to_owner(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
 
     /// `CORDIAL_PROFILE_ROOT` is process-wide and cargo runs a test binary's
     /// tests in parallel threads of one process, so two tests pointing it at
-    /// different scratch directories will interleave and read each other's.
-    /// Same local-per-file pattern `install.rs` and `profile_switcher.rs`
-    /// already use in `cordial-shell`'s binary; this module's tests are compiled
-    /// into `cordial-host-core`'s own test binary, so this mutex only has
-    /// to cover this file's own tests, not theirs.
-    static ENV: Mutex<()> = Mutex::new(());
-
+    /// different scratch directories would read each other's. The lock is
+    /// [`crate::spawning`] rather than one of this file's own, because these
+    /// tests also assert that a profile is free again.
     fn scratch(tag: &str) -> (PathBuf, std::sync::MutexGuard<'static, ()>) {
-        let guard = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let guard = crate::spawning();
         let p = crate::scratch(tag);
         std::env::set_var("CORDIAL_PROFILE_ROOT", &p);
         // Beside it, since everything inside is a profile. Deleting one deletes
@@ -1593,6 +1588,7 @@ mod tests {
 
     #[test]
     fn cpu_ticks_reads_a_real_processs_scheduled_time() {
+        let _spawning = crate::spawning();
         // `sleep` barely runs, but it does get scheduled at least once to be
         // exec'd at all, so this only has to show the parse succeeds against a
         // real `/proc/<pid>/stat` line rather than assert a particular value.
@@ -1617,6 +1613,7 @@ mod tests {
 
     #[test]
     fn wchan_names_where_a_sleeping_process_is_blocked() {
+        let _spawning = crate::spawning();
         // Best-effort, per the doc comment: some kernels refuse this. When it
         // answers at all the two placeholder values ("0", empty) must read as
         // `None` rather than as a wait channel literally named that, because a
