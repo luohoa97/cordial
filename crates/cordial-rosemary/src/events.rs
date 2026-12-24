@@ -2,18 +2,14 @@
 //!
 //! The Android runtime tails the engine's log file for these (`game_log.rs` in
 //! `cordial-runtime`). The macOS client runs the same engine, so the two lines
-//! that matter are expected to read the same, and this module understands only
-//! those: the join (`game_join_loadtime`, with place, universe and user ids)
-//! and `leaveUGCGameInternal`, plus the `! Joining game` line that names the
-//! server instance.
+//! that matter read the same, and this module understands only those: the join
+//! (`game_join_loadtime`, with place, universe and user ids) and
+//! `leaveUGCGameInternal`, plus the `! Joining game` line that names the server
+//! instance.
 //!
-//! **INFERRED, and the first thing to measure:** that the macOS client writes
-//! these lines to the stdout or stderr that Rosemary passes through, and not
-//! only to a log file under the prefix. Nothing here was run against Rosemary
-//! or Roblox. If the lines are only in a file, the fix is to tail that file
-//! into [`LineParser::feed`]; the parsing does not change. Until that is
-//! measured the manifest keeps declaring no events, so a consumer is not told
-//! this runtime publishes something it may not.
+//! The client writes them to the output Rosemary passes through as well as to
+//! its log file. Seen on 2026-12-23 in the archive attached to issue 413 and in two
+//! games joined here with Rosemary 0.5.31. The manifest still declares no events.
 //!
 //! A join is reported only with all three ids, and a leave only for the exact
 //! `leaveUGCGameInternal` marker, for the reason `game_log.rs` gives: a

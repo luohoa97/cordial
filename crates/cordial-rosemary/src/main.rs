@@ -2,6 +2,7 @@
 //! process playing Roblox's macOS client. See the library for what is and is
 //! not implemented.
 
+use cordial_rosemary::history::History;
 use cordial_rosemary::{
     acceptable_join_url, appimage_environment, find_rosemary, flatpak_library_path, launch_target, managed_appimage,
     managed_root, run_arguments, run_environment, sweep, Rosemary, FLATPAK_LD_CONF, ROSEMARY_ENV,
@@ -61,6 +62,8 @@ fn main() {
         )
     };
 
+    // Only for a profile that was named: the fallback below is nobody's.
+    let history = Arc::new(std::sync::Mutex::new(profile.clone().map(History::new)));
     let profile = profile.unwrap_or_else(std::env::temp_dir);
     // One Rosemary prefix per profile, beside the session directories, so two
     // profiles never share a macOS base system (ADR-012).
@@ -110,10 +113,10 @@ fn main() {
     let parser = Arc::new(std::sync::Mutex::new(cordial_rosemary::events::LineParser::default()));
     let mut pumps = Vec::new();
     if let Some(out) = child.stdout.take() {
-        pumps.push(tee(out, false, server.clone(), parser.clone()));
+        pumps.push(tee(out, false, server.clone(), parser.clone(), history.clone()));
     }
     if let Some(err) = child.stderr.take() {
-        pumps.push(tee(err, true, server.clone(), parser.clone()));
+        pumps.push(tee(err, true, server.clone(), parser.clone(), history.clone()));
     }
 
     // The development control socket (ADR-019), when asked for the way the
@@ -147,6 +150,7 @@ fn main() {
                 let _ = child.kill();
             }
         }
+        with(&history, History::tick);
         std::thread::sleep(Duration::from_millis(100));
     };
     // The client's window closing ends `rosemary run`, but its server keeps
@@ -161,11 +165,18 @@ fn main() {
     for pump in pumps {
         let _ = pump.join();
     }
+    with(&history, History::end);
     server.shut_down();
     if let Some(path) = &devctl_path {
         let _ = std::fs::remove_file(path);
     }
     std::process::exit(status.code().unwrap_or(1));
+}
+
+fn with(history: &std::sync::Mutex<Option<History>>, act: impl FnOnce(&mut History)) {
+    if let Some(history) = history.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        act(history);
+    }
 }
 
 /// Copy `source` line by line to this process's stdout or stderr, and publish
@@ -176,6 +187,7 @@ fn tee(
     to_stderr: bool,
     server: Arc<cordial_runtime_core::Server>,
     parser: Arc<std::sync::Mutex<cordial_rosemary::events::LineParser>>,
+    history: Arc<std::sync::Mutex<Option<History>>>,
 ) -> std::thread::JoinHandle<()> {
     use cordial_rosemary::events::Observed;
     std::thread::spawn(move || {
@@ -193,10 +205,16 @@ fn tee(
             let seen = parser.lock().ok().and_then(|mut p| p.feed(line.trim_end(), now));
             match seen {
                 Some(Observed::Joined(joined, session)) => {
+                    if let Some(universe) = joined.universe_id {
+                        with(&history, |history| history.joined(universe, joined.place_id));
+                    }
                     server.publish_game_joined(joined);
                     server.publish_session_state(session);
                 }
-                Some(Observed::Left(left)) => server.publish_game_left(left),
+                Some(Observed::Left(left)) => {
+                    with(&history, History::end);
+                    server.publish_game_left(left);
+                }
                 // The shared autostart plumbing starts Cordial, not Rosemary,
                 // so the user's settings and plugins apply at the next login.
                 Some(Observed::LoginItem(enabled)) => match cordial_autostart::set(enabled) {

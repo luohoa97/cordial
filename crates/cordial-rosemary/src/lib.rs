@@ -14,13 +14,13 @@
 //! macOS client, build a Rosemary prefix, or verify the client's code
 //! signature, so it is given an `.app` that is already there and refuses to
 //! start without one. Every setting is declared `unsupported`. Join and leave
-//! events come from the client's output (`events`, INFERRED, unmeasured), and
-//! no other event is
+//! events come from the client's output (`events`), and no other event is
 //! published. A runtime that claimed
 //! otherwise would be the stub that lies (AGENTS.md).
 
 pub mod events;
 pub mod gamemode;
+pub mod history;
 
 use cordial_protocol::msg::{ClientIdent, RuntimeIdent};
 use cordial_protocol::settings::{Applies, Update};
