@@ -26,9 +26,13 @@ as decision 3 says. But `SIGTERM`, `SIGINT` and `SIGHUP` to the shell (logout,
 stop, and quits. Until a relaunched launcher reattaches to a running session, a
 game left behind by a launcher that was deliberately terminated holds the
 profile lock with nothing able to stop it. A crash or `SIGKILL` cannot run this
-and still leaves the game up. Measured for Android; the Rosemary path is
-**INFERRED** (the shell signals `cordial-session`, whose own `SIGTERM` handling
-was run against a stub runtime).
+and still leaves the game up. Measured for Android and, with the signal sent to
+the shell, for Rosemary, whose processes were all gone in 5 to 7 seconds.
+`cordial-rosemary` takes the same stop path on those signals, and the session
+allows it 10 seconds, enough to end its client and sweep what that leaves.
+A session with no link to its runtime sends it `SIGTERM` instead. The sweep only
+ends processes running Rosemary: a browser opened from the game inherits
+`ROSEMARY_PREFIX` too.
 
 A client the shell starts directly (Android, and Rosemary without the session)
 leads its own process group, and the signal goes to the group: with a launch
@@ -36,7 +40,7 @@ wrapper (ADR-071) the pid the shell holds is the wrapper's, and one that keeps
 the game as its child took the `SIGTERM` itself while the game ran on for 20 to
 30 seconds. With the group it stopped within 2 seconds in all three runs. The
 session is still signalled alone, because it stops its runtime through the
-protocol and a second `SIGTERM` to the runtime would race that.
+protocol.
 
 **Not built:** Android does not go through the session; the wrapper has not been
 exercised live in the shell beyond its own tests.

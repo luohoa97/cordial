@@ -110,6 +110,9 @@ window popup's input region, so a click on one never reaches the game there.
 
 ## Not covered
 
-- Cordial (rosemary) writes no history. It has not been shown that the macOS
-  client's log reaches Cordial with a join in it.
+- Cordial (rosemary) writes the game and the time played, and no server, ping or
+  FPS. It reads the client's join and leave lines from the output Rosemary passes
+  through, checked in two real games on 2026-12-23. It does not ask Roblox for the
+  name. The launcher does that for the games in the row, so an older one that was
+  only played there is not found by name in the search.
 - FPS is counted where Vulkan presents, so a session on OpenGL ES has none.
