@@ -11,7 +11,7 @@
 //! [`crate::android::looper::request_quit`]. Only events something publishes are
 //! declared, since a declared event nothing sends is a stub that lies.
 //!
-//! **Events never block an engine thread**: they go into a bounded [`EventQueue`]
+//! **Events never block an engine thread**: they go into a bounded `EventQueue`
 //! that drops and counts (`events.dropped`), and a pump thread does the writing
 //! with a timeout.
 //!

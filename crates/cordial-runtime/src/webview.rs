@@ -381,7 +381,7 @@ extern "C" fn on_close_window(_json: *const c_char) {
 /// synthesising compositor input is ruled out.
 ///
 /// Only for `bin/load/` under `CORDIAL_WEBVIEW_TEST`, which must stay off by
-/// default. [`webview_policy::evaluate`] still applies, and the chrome is set so a
+/// default. [`cordial_window::webview_policy::evaluate`] still applies, and the chrome is set so a
 /// screenshot cannot mistake it for a real window.
 pub fn dev_trigger_open_window(url: String) {
     match PRESENTER.get() {
@@ -1118,7 +1118,7 @@ fn route_as_hybrid_launch(message: &str) -> bool {
 /// opens the game's detail page. **A successful call here is not evidence that
 /// Join worked.**
 ///
-/// Whether the native is static is unsettled: [`call_static_strings`] passes the
+/// Whether the native is static is unsettled: [`cordial_linker_sys::game_activity::call_static_strings`] passes the
 /// class where an instance method would want its object, and a native that
 /// dereferences it fails on the error path.
 ///
