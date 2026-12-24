@@ -58,6 +58,9 @@ struct LaunchLifecycle {
     active_clients: Rc<Cell<usize>>,
     /// The user closed the window while a game ran, which hides it.
     closed: Rc<Cell<bool>>,
+    /// The profile whose client "Close It and Launch" is stopping, and the toast
+    /// that says so for as long as it takes.
+    closing: Rc<RefCell<Option<(String, adw::Toast)>>>,
 }
 
 impl LaunchLifecycle {
@@ -77,6 +80,23 @@ impl LaunchLifecycle {
     /// start is hidden too and is not this.
     fn dismissed(&self, window: &gtk::Window) -> bool {
         window.application().is_none() || (self.closed.get() && !window.is_visible())
+    }
+
+    /// Whether this launcher is stopping `profile`'s client itself, so that a
+    /// `SIGKILL` of its own is not shown as Roblox crashing.
+    fn is_closing(&self, profile: &str) -> bool {
+        self.closing.borrow().as_ref().is_some_and(|(name, _)| name == profile)
+    }
+
+    fn closing_toast(&self) -> Option<adw::Toast> {
+        self.closing.borrow().as_ref().map(|(_, toast)| toast.clone())
+    }
+
+    fn done_closing(&self) {
+        let closing = self.closing.take();
+        if let Some((_, toast)) = closing {
+            toast.dismiss();
+        }
     }
 }
 
@@ -986,6 +1006,16 @@ fn activate_roblox(
     lifecycle: &LaunchLifecycle,
     mode: Mode,
 ) {
+    // Every way of starting a game comes through here. One that arrives while
+    // the old client is still closing would be refused by its lock, and the
+    // "already in use" dialog then outlived that client and covered the new
+    // game. A link that came with it stays queued, and the launch that follows
+    // takes it.
+    if let Some(toast) = lifecycle.closing_toast() {
+        window.present();
+        toasts.add_toast(toast);
+        return;
+    }
     // Root gets one warning before it costs an hour. See `root_warning`: no
     // session bus means no PipeWire, and the engine calls `abort()` at
     // experience start rather than playing silence -- which presents as a
@@ -1416,6 +1446,13 @@ fn start_attempt(
             return;
         }
         let _ = WidgetExt::activate_action(&window, "win.game-closed", None);
+        // Before the freeze recovery too, which would restart the client that the
+        // user just asked to have closed.
+        if lifecycle.is_closing(&profile_again) {
+            let status = std::process::ExitStatus::from_raw(wait_status);
+            tracing::info!(target: "launch", "the client {status}, closed for the next launch; no crash page");
+            return;
+        }
         // A client the shell stopped because it froze at startup (#92) is not a
         // crash and not a clean exit, and showing either would hide what
         // happened. It is reaped by now, so the profile's lock went with it and
@@ -1612,6 +1649,7 @@ fn start_rosemary(
     let window = window.clone();
     let join = join.clone();
     let lifecycle = lifecycle.clone();
+    let profile_name = profile_name.to_owned();
     let pid = glib::Pid(instance.pid() as i32);
     glib::child_watch_add_local(pid, move |_, wait_status| {
         crate::live::unregister(pid.0 as u32);
@@ -1629,6 +1667,10 @@ fn start_rosemary(
             return;
         }
         let status = std::process::ExitStatus::from_raw(wait_status);
+        if lifecycle.is_closing(&profile_name) {
+            tracing::info!(target: "launch", "the macOS client {status}, closed for the next launch; no crash page");
+            return;
+        }
         std::thread::sleep(Duration::from_millis(50));
         let output = instance.recent_output();
         match exit_presentation(
@@ -1798,6 +1840,7 @@ fn profile_busy(
     let config = config.clone();
     let join = join.clone();
     let lifecycle = lifecycle.clone();
+    let name = name.to_owned();
     dialog.connect_response(None, move |_, response| {
         match response {
             // The switcher is the header bar's profile button; activating the
@@ -1815,6 +1858,7 @@ fn profile_busy(
                         join.clone(),
                         lifecycle.clone(),
                         mode,
+                        &name,
                         h,
                     );
                 }
@@ -1862,12 +1906,24 @@ fn close_then_launch(
     join: PendingJoin,
     lifecycle: LaunchLifecycle,
     mode: Mode,
+    name: &str,
     holder: profile::Holder,
 ) {
+    // A link can put a second question over the first. One wait is enough, and a
+    // second would leave the first one's message up for good.
+    if lifecycle.closing.borrow().is_some() {
+        return;
+    }
     if let Err(message) = holder.ask_to_stop() {
         alert(&window, "Could not close the other client", &message);
         return;
     }
+    // One toast for the whole wait, reworded as it goes on: a second one would
+    // queue behind it and never be seen.
+    let toast = adw::Toast::builder().title("Closing the other Roblox client…").timeout(0).build();
+    toast.set_use_markup(false);
+    lifecycle.closing.replace(Some((name.to_owned(), toast.clone())));
+    toasts.add_toast(toast.clone());
 
     // Sampled now, before any waiting, so the warning at `STOP_WARN` has a
     // baseline to compare against rather than only the instant of the
@@ -1879,6 +1935,7 @@ fn close_then_launch(
 
     glib::timeout_add_local(STOP_POLL, move || {
         if holder.has_exited() {
+            lifecycle.done_closing();
             activate_roblox(&window, &toasts, &config, &join, &lifecycle, mode);
             return glib::ControlFlow::Break;
         }
@@ -1901,10 +1958,10 @@ fn close_then_launch(
                         holder.pid,
                         waited.get().as_secs()
                     );
-                    toasts.add_toast(adw::Toast::new(&format!(
+                    toast.set_title(&format!(
                         "Still closing the other Roblox client (process {}). {diagnosis}",
                         holder.pid
-                    )));
+                    ));
                 }
                 Escalation::Kill => {
                     tracing::warn!(
@@ -1914,13 +1971,11 @@ fn close_then_launch(
                         waited.get().as_secs()
                     );
                     if let Err(message) = holder.force_stop() {
+                        lifecycle.done_closing();
                         alert(&window, "Could not close the other client", &message);
                         return glib::ControlFlow::Break;
                     }
-                    toasts.add_toast(adw::Toast::new(&format!(
-                        "Process {} did not respond; closing it and continuing.",
-                        holder.pid
-                    )));
+                    toast.set_title(&format!("Process {} did not respond; closing it and continuing.", holder.pid));
                 }
                 Escalation::GiveUp => {
                     // `SIGKILL` cannot be caught, deferred or blocked, so a
@@ -1930,6 +1985,7 @@ fn close_then_launch(
                     // is rare enough, and different enough from every other
                     // branch here, that it is worth its own honest sentence
                     // rather than folding it into the wording above.
+                    lifecycle.done_closing();
                     alert(
                         &window,
                         "The other client will not close",
