@@ -644,6 +644,24 @@ pub fn rosemary_launchable() -> bool {
         && (cordial_update::rosemary::present_now().is_some() || cordial_update::rosemary::fetchable())
 }
 
+/// Leave `file` open in the process `command` starts, so that a lock on it lasts
+/// as long as the game and not as long as the launcher. What
+/// [`Claim::hand_to`] does for the profile's.
+fn hand_over(command: &mut Command, file: &std::fs::File) {
+    use std::os::fd::AsRawFd;
+    let fd = file.as_raw_fd();
+    // SAFETY: `fcntl` is async-signal-safe, and `fd` is open in the child
+    // because the caller keeps `file` until after `spawn`.
+    unsafe {
+        std::os::unix::process::CommandExt::pre_exec(command, move || {
+            if libc::fcntl(fd, libc::F_SETFD, 0) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
 /// Start the macOS client at `app` through `cordial-rosemary` (ADR-066), holding
 /// `claim`'s profile.
 ///
@@ -665,6 +683,9 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
     let config = shell_config::load(&shell_config::path());
     let extras = crate::launch_wrapper::resolve(&config)?;
     let profile_dir = claim.profile_dir().to_path_buf();
+    // Before staging, which reads the build too.
+    let in_use = cordial_update::mac::install::hold_in_use(app)
+        .map_err(|e| format!("Could not use the macOS build at {}: {e}", app.display()))?;
     let staged = stage_client_files(app, &profile_dir);
     let app = staged.as_path();
 
@@ -779,6 +800,7 @@ pub fn spawn_rosemary(app: &Path, claim: Claim, join_url: Option<&str>) -> Resul
     cordial_shell::gtk_renderer::keep_from_game(&mut command);
     extras.apply_env(&mut command);
     claim.hand_to(&mut command);
+    hand_over(&mut command, &in_use);
     if !detached {
         in_own_group(&mut command);
     }
@@ -1906,6 +1928,37 @@ mod tests {
 
         instance.child.kill().ok();
         instance.child.wait().ok();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The launcher can quit while the game runs, so the game must hold the
+    /// macOS build itself.
+    #[test]
+    fn a_macos_build_stays_in_use_until_the_game_that_was_handed_it_ends() {
+        use cordial_update::mac::install;
+        let root = std::env::temp_dir().join(format!("cordial-macos-in-use-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let upload = "version-aaaaaaaaaaaaaaaa";
+        let app = root.join(upload).join("RobloxPlayer.app");
+        std::fs::create_dir_all(&app).unwrap();
+
+        let held = install::hold_in_use(&app).unwrap();
+        let mut game = Command::new("sleep");
+        game.arg("60");
+        hand_over(&mut game, &held);
+        let mut game = game.spawn().unwrap();
+        drop(held);
+        let refused = install::remove(&root, upload);
+        game.kill().unwrap();
+        game.wait().unwrap();
+        assert_eq!(refused.unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+
+        // Another test starting a process holds a copy until that one execs.
+        let freed = (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            install::remove(&root, upload).is_ok()
+        });
+        assert!(freed, "the build is free once the game has ended");
         let _ = std::fs::remove_dir_all(&root);
     }
 

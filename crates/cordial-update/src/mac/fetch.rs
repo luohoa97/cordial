@@ -104,6 +104,8 @@ pub fn fetch_archive(
     let partial = into.join(format!("{}.zip.partial", version.upload));
     let mut last = None;
     for url in archive_urls(version) {
+        // `stream` asks only once bytes arrive, and a host can take long to answer.
+        cancel.check()?;
         match stream(&url, &partial, cancel, progress) {
             Ok(()) => {
                 std::fs::rename(&partial, &final_path).map_err(|e| Unreachable::Transport {
