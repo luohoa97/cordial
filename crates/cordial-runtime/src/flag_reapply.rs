@@ -52,8 +52,8 @@
 //! and only for a client whose trigger has never fired.
 //!
 //! **With nothing to keep, nothing happens.** The check is made when the
-//! trigger fires, against the flags as they are then, so a flag added to
-//! `flags.json` while the client runs is kept from the next refresh on.
+//! trigger fires, against the flags as they are then. A change to the user's
+//! `flags.json` while the client runs is a trigger of its own ([`watch`]).
 
 use std::collections::BTreeMap;
 use std::sync::{Condvar, Mutex, OnceLock};
@@ -275,7 +275,35 @@ pub fn start(hooks: Hooks) {
             .name("flag-reapply".into())
             .spawn(move || worker(shared(), hooks))
             .expect("the re-apply worker thread starts");
+        // The path is settled here, on the caller's thread: it reads the environment.
+        let path = crate::flags::user_path();
+        std::thread::Builder::new()
+            .name("flag-watch".into())
+            .spawn(move || watch(&path))
+            .expect("the flag file watcher starts");
     });
+}
+
+/// Asks for a re-apply when the user's `flags.json` changes, so a rate picked in
+/// Settings does not wait up to two minutes for the engine's own refresh. One
+/// `stat` a second: the file is replaced by a rename, which an inotify watch on
+/// the file itself would lose.
+fn watch(path: &std::path::Path) {
+    let mut seen = stamp(path);
+    loop {
+        std::thread::sleep(Duration::from_secs(1));
+        let now = stamp(path);
+        if now != seen {
+            seen = now;
+            request_apply();
+        }
+    }
+}
+
+/// What changes when a file is written, replaced, created or deleted.
+fn stamp(path: &std::path::Path) -> Option<(std::time::SystemTime, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
 }
 
 fn worker(s: &'static Shared, hooks: Hooks) {
@@ -373,6 +401,26 @@ mod tests {
             ]);
             assert!(needs_reapply(&r), "{key}");
         }
+    }
+
+    #[test]
+    fn creating_replacing_and_deleting_the_flag_file_are_each_seen() {
+        let dir = std::env::temp_dir().join(format!("cordial-flag-watch-{}", std::process::id()));
+        let path = dir.join("flags.json");
+        let write = |fps: &str| {
+            let flags = [("DFIntTaskSchedulerTargetFps".to_string(), fps.to_string())].into_iter().collect();
+            cordial_plugins::flag_document::write(&path, &flags).unwrap();
+            stamp(&path)
+        };
+        let absent = stamp(&path);
+        let first = write("60");
+        assert_ne!(absent, first);
+        assert_eq!(first, stamp(&path), "an untouched file is not a change");
+        std::thread::sleep(Duration::from_millis(20));
+        assert_ne!(first, write("90"), "the same length, so the time has to tell them apart");
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(stamp(&path), absent);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -1263,7 +1263,7 @@ mod tests {
         assert_eq!(parsed.present_mode, PresentMode::Mailbox);
     }
 
-    /// The frame limit row is gone and Roblox's own Max Frame Rate decides. A
+    /// The Frame rate row writes a FastFlag now and not this key. A
     /// `shell.json` that still carries the key, in any spelling an earlier build
     /// wrote, must load and have it ignored rather than fail to parse.
     #[test]

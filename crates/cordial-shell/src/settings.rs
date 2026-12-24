@@ -19,6 +19,7 @@ use crate::shell_config::{self, ShellConfig};
 use cordial_shell::settings_table::{setting, Applies};
 
 mod fastflags;
+mod frame_rate;
 mod general;
 mod plugins;
 mod roblox;

@@ -108,8 +108,8 @@ pub(super) fn build_fastflags_page(
         .title("Engine flag overrides")
         .description(
             "The same format Bloxstrap uses, so a list pastes straight in, and Import reads a \
-             Bloxstrap, Fishstrap or Sober list from a file. Applies the next time you press \
-             Play.",
+             Bloxstrap, Fishstrap or Sober list from a file. Flags that start with DF reach \
+             a running game, the others apply the next time you press Play.",
         )
         .build();
 
@@ -127,6 +127,19 @@ pub(super) fn build_fastflags_page(
         .build();
     let existing = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
     view.buffer().set_text(shown(&existing));
+    view.buffer().set_modified(false);
+    // General's Frame rate row writes this file too, so Apply on a box filled
+    // before it did would undo the choice. Unsaved typing is kept instead.
+    if let Some(path) = path.clone() {
+        view.connect_map(move |view| {
+            if !view.buffer().is_modified() {
+                if let Ok(text) = std::fs::read_to_string(&path) {
+                    view.buffer().set_text(shown(&text));
+                    view.buffer().set_modified(false);
+                }
+            }
+        });
+    }
 
     // A framed scroller and nothing else in the card. The path used to sit in
     // an `AdwActionRow` above the text inside the same card, which read as a
@@ -313,8 +326,9 @@ pub(super) fn build_fastflags_page(
                             if let Ok(pretty) = serde_json::to_string_pretty(&values) {
                                 buffer.set_text(shown(&format!("{pretty}\n")));
                             }
+                            buffer.set_modified(false);
                             dialog.add_toast(adw::Toast::new(&format!(
-                                "Saved {} flag{}. Applies at the next launch.",
+                                "Saved {} flag{}. DF flags apply now, others at the next launch.",
                                 values.len(),
                                 if values.len() == 1 { "" } else { "s" }
                             )));
@@ -376,7 +390,8 @@ fn import_flags_file(
     if let Ok(pretty) = serde_json::to_string_pretty(&flags) {
         buffer.set_text(shown(&format!("{pretty}\n")));
     }
-    let summary = format!("{} Applies at the next launch.", fd::summary(&imported, added, changed));
+    buffer.set_modified(false);
+    let summary = format!("{} DF flags apply now, others at the next launch.", fd::summary(&imported, added, changed));
     if imported.skipped.is_empty() && imported.unrecognised.is_empty() {
         dialog.add_toast(adw::Toast::new(&summary));
         return;

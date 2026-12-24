@@ -745,6 +745,7 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
         });
     }
     group.add(&present);
+    group.add(&super::frame_rate::build_row(cordial_shell::profile::dir(&config.borrow().profile).ok()));
 
     // A switch rather than a combo, because it is one question with two
     // answers, and it lives beside Frame pacing rather than under Performance
