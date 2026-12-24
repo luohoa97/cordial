@@ -646,6 +646,8 @@ pub fn can_present() -> bool {
 
 extern "C" fn vk_queue_present_khr(queue: *mut c_void, info: *const c_void) -> i32 {
     crate::android::glcount::QUEUE_PRESENT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // Before the clock below is read, so it times what is sent.
+    crate::android::frame_spacing::wait();
     // How evenly, not just how often. A count is a mean and a mean hides
     // judder -- see `frame_pacing`.
     crate::android::frame_pacing::record_present();

@@ -192,6 +192,13 @@ env:
                                      with few. Off by default: on two cores it
                                      traded fewer long freezes for more short
                                      hitches. Restart the client to undo it
+  CORDIAL_FRAME_SPACING=<ms>         hold a frame that is ready early for up to
+                                     this long (0 to 8, and never over a quarter
+                                     of a frame), so frames leave evenly spaced.
+                                     Off by default: it adds about half of it as
+                                     delay, and costs about a tenth of the frame
+                                     rate where the frame limit is not reached.
+                                     Vulkan only. Try 4 at 60 fps
   CORDIAL_COUNT_GL=1                 count eglCreateWindowSurface/MakeCurrent/
                                      SwapBuffers/glClear/Draw*/CompileShader
                                      calls and report them after --run
