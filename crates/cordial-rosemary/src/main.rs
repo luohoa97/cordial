@@ -84,6 +84,15 @@ fn main() {
     if let Some(path) = flatpak_library_path(FLATPAK_LD_CONF.as_ref(), std::env::var_os("LD_LIBRARY_PATH").as_deref()) {
         command.env("LD_LIBRARY_PATH", path);
     }
+    // A signal takes the same way out as `lifecycle.stop`. Left to the default
+    // it killed this process before the sweep, and the client it left behind
+    // kept the profile lock. Registered before the spawn so there is no gap.
+    let signalled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    for sig in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT, signal_hook::consts::SIGHUP] {
+        if let Err(e) = signal_hook::flag::register(sig, signalled.clone()) {
+            tracing::warn!(target: "ctl", "signal {sig} will not stop the client cleanly: {e}");
+        }
+    }
     let mut child = match command.spawn() {
         Ok(c) => c,
         Err(e) => {
@@ -138,7 +147,7 @@ fn main() {
             Ok(None) => {}
             Err(e) => fail(6, &format!("lost track of rosemary: {e}")),
         }
-        if backend.stop_requested() {
+        if backend.stop_requested() || signalled.load(std::sync::atomic::Ordering::SeqCst) {
             // SIGTERM first through the system `kill`, because this crate has
             // no unsafe code (ADR-036); the launcher's grace is its own, and
             // after five seconds the child is killed outright.
@@ -170,7 +179,9 @@ fn main() {
     if let Some(path) = &devctl_path {
         let _ = std::fs::remove_file(path);
     }
-    std::process::exit(status.code().unwrap_or(1));
+    // Asked to stop is not a crash, however the client went.
+    let asked = backend.stop_requested() || signalled.load(std::sync::atomic::Ordering::SeqCst);
+    std::process::exit(if asked { 0 } else { status.code().unwrap_or(1) });
 }
 
 fn with(history: &std::sync::Mutex<Option<History>>, act: impl FnOnce(&mut History)) {

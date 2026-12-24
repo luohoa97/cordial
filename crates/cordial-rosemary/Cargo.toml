@@ -21,6 +21,7 @@ cordial-runtime-core = { path = "../cordial-runtime-core" }
 cordial-autostart = { path = "../cordial-autostart" }
 cordial-log = { path = "../cordial-log" }
 serde_json = "1"
+signal-hook = { version = "0.3", default-features = false }
 tracing = "0.1"
 
 [dev-dependencies]

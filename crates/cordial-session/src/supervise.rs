@@ -14,6 +14,11 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// How long a runtime has to stop before it is killed. `cordial-rosemary` can
+/// take five seconds to end its client and two more to sweep what that left, and
+/// killing it in between leaves those processes holding the profile.
+const STOP_GRACE: Duration = Duration::from_secs(10);
+
 /// Lines of the runtime's output kept for the exit record.
 const TAIL_LINES: usize = 200;
 
@@ -244,7 +249,7 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
 
     // Polled rather than waited on, so a stop from the launcher is noticed.
     // The runtime is asked through the protocol first; if there is no link, or
-    // it has not gone five seconds later, it is killed. SIGTERM is not sent:
+    // it has not gone [`STOP_GRACE`] later, it is killed. SIGTERM is not sent:
     // this crate has no unsafe code and no `kill(2)` wrapper (ADR-036), and a
     // runtime that ignores the protocol has earned the kill.
     let mut asked_at: Option<std::time::Instant> = None;
@@ -255,12 +260,12 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
         if relay.stop_requested() {
             let started = *asked_at.get_or_insert_with(|| {
                 tracing::info!(target: "session", "the launcher asked for a stop");
-                if !relay.forward_stop(Duration::from_secs(5)) {
+                if !relay.forward_stop(STOP_GRACE) {
                     tracing::warn!(target: "session", "no link to pass the stop over");
                 }
                 std::time::Instant::now()
             });
-            if started.elapsed() > Duration::from_secs(5) {
+            if started.elapsed() > STOP_GRACE {
                 tracing::warn!(target: "session", "the runtime did not stop in time; killing it");
                 let _ = child.kill();
             }
