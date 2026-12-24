@@ -11,12 +11,9 @@ use super::{
     CALL_TIMEOUT, CONTENT_TYPE, ENCODED_PREFIX, IFACE_COLLECTION, IFACE_ITEM, IFACE_SERVICE, SERVICE, SERVICE_PATH,
 };
 
-/// Set the first time a call times out, and never cleared.
-///
-/// After a timeout the worker is still inside the call that timed out, so every
-/// later request queues behind a thread that is not coming back. Asking again
-/// would spend five seconds per flush for the rest of the session and change
-/// nothing.
+/// Set the first time a call times out, and never cleared. The worker is still
+/// inside that call, so later requests would queue behind it and each spend the
+/// whole timeout again.
 static WEDGED: AtomicBool = AtomicBool::new(false);
 
 /// Whether a call has timed out this session, for the live tests to tell a
@@ -95,14 +92,9 @@ type Answer = Result<Option<String>, String>;
 type Request = (Ask, SyncSender<Answer>);
 type Worker = Mutex<Sender<Request>>;
 
-/// Every D-Bus call in this module happens on one thread that nothing waits on
-/// for longer than it is prepared to.
-///
-/// The alternative was calling `zbus` from the looper thread and from the
-/// engine's notification thread directly. `zbus`'s blocking API has no
-/// per-call timeout, so that arrangement makes a wedged keyring daemon into a
-/// wedged client, and the symptom — the window stops drawing thirty seconds
-/// after sign-in — has no visible relationship to its cause.
+/// All D-Bus calls happen on one thread, and callers only wait so long for it.
+/// `zbus`'s blocking API has no per-call timeout, so calling it from the looper
+/// or notification thread would let a wedged keyring daemon wedge the client.
 fn worker() -> &'static Worker {
     static HANDLE: OnceLock<Worker> = OnceLock::new();
     HANDLE.get_or_init(|| {
@@ -141,11 +133,8 @@ pub(super) fn ask(request: Ask, timeout: Duration) -> Answer {
 }
 
 fn serve(rx: Receiver<Request>) {
-    // The connection is built on the first request and its failure is kept.
-    // Retrying a connection that has already failed once would spend the
-    // timeout budget again on every flush for the rest of the session, and the
-    // answer would not change: the service either exists at launch or it does
-    // not.
+    // The connection is made on the first request and a failure is kept:
+    // retrying would spend the timeout budget again on every flush.
     let mut service: Option<Result<Keyring, String>> = None;
     for (request, reply) in rx {
         let answer = match service.get_or_insert_with(Keyring::connect) {
@@ -170,13 +159,10 @@ impl Keyring {
         let service = Proxy::new_owned(conn.clone(), SERVICE, SERVICE_PATH, IFACE_SERVICE)
             .map_err(|e| format!("the secret service could not be addressed ({e})"))?;
 
-        // `plain` rather than the DH-negotiated transport. The negotiated one
-        // encrypts the body between two processes that already share a unix
-        // socket in the user's own runtime directory, and anything positioned
-        // to read that socket is positioned to ask the daemon for the item
-        // itself. Encrypting a hop that is not the exposure would be
-        // obfuscation dressed as protection, which this project has a rule
-        // about.
+        // `plain`, not the DH-negotiated transport. DH would encrypt a hop over
+        // a unix socket in the user's own runtime directory, and whoever can
+        // read that can ask the daemon for the item anyway: it would be
+        // obfuscation passed off as security.
         let (_output, session): (OwnedValue, OwnedObjectPath) = service
             .call("OpenSession", &("plain", Value::from("")))
             .map_err(|_| "there is no secret service on the session bus".to_string())?;
@@ -196,14 +182,9 @@ impl Keyring {
             .map_err(|e| format!("{path} could not be addressed ({e})"))
     }
 
-    /// **Read `Locked`; never call `Unlock`.**
-    ///
-    /// Unlocking is a prompt, and a prompt here lands in front of somebody who
-    /// asked to play Roblox and has not yet seen a window. With auto-login the
-    /// login keyring is never unlocked, because the password that would unlock
-    /// it was never typed — so this is the common answer on those machines, and
-    /// treating it as an error to propagate would be treating the ordinary case
-    /// as a fault.
+    /// **Read `Locked`; never call `Unlock`.** Unlocking is a prompt, shown to
+    /// somebody who asked to play and has not seen a window yet. With auto-login
+    /// the login keyring stays locked, so this is an ordinary answer.
     fn open(&self) -> Result<(), String> {
         let collection = self.proxy(&self.collection, IFACE_COLLECTION)?;
         match collection.get_property::<bool>("Locked") {

@@ -1,30 +1,17 @@
-//! Where a session is kept. Cordial holds a live `.ROBLOSECURITY`, a bearer
-//! token with whole-account access, plus the username and user id.
-//!
-//! It goes to the desktop's Secret Service (`org.freedesktop.secrets`, which
-//! gnome-keyring, KWallet and KeePassXC implement), spoken over `zbus` rather
-//! than through libsecret.
+//! Where a session is kept: the live `.ROBLOSECURITY`, a bearer token with
+//! whole-account access, and the username and user id. It goes to the desktop's
+//! Secret Service (`org.freedesktop.secrets`), spoken over `zbus` rather than
+//! libsecret, or else to a `0600` file named in a line logged at every launch.
+//! `CORDIAL_SECRET_STORE=keyring` refuses the file.
 //! [ADR-012](../../../docs/adr/ADR-012-profiles-and-instances.md) has why.
 //!
-//! **A stored session is a convenience and never a prerequisite.** Every
-//! failure (no service, a locked collection, an unreadable result, a service
-//! that stops answering) ends with a working client on the landing page and
-//! one log line saying why. Nothing blocks startup on a keyring, and **nothing
-//! here ever asks the service to unlock anything**: a locked collection is
-//! "not available", not an error and not a password dialog. With auto-login
-//! that is the ordinary case.
+//! A stored session is never a prerequisite: every failure ends with a working
+//! client, signed out. Nothing here asks the service to unlock anything, since a
+//! locked collection (the ordinary case with auto-login) must not become a
+//! password dialog.
 //!
-//! When it is not available the store is [`Store::File`], a `0600` file, with
-//! a warning naming it printed every launch. `CORDIAL_SECRET_STORE=keyring`
-//! refuses that for anyone who would rather have no saved session than a
-//! plaintext one.
-//!
-//! **Nothing in this module prints a secret at any verbosity.** Bodies are
-//! never formatted into a message; where a length is useful, a length is what
-//! is reported. `String::from_utf8` failures drop the bytes rather than
-//! carrying them into the error. Memory hygiene is not claimed: the body is an
-//! ordinary `String`, not scrubbed on drop, and the engine holds the same
-//! bytes for the life of the process.
+//! **Nothing in this module prints a secret at any verbosity**: report a length,
+//! never a body. The body is an ordinary `String`, not scrubbed on drop.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -59,35 +46,22 @@ const SCHEMA: &str = "org.cordial.Session";
 /// What a stored body is, as far as the service is concerned.
 const CONTENT_TYPE: &str = "text/plain; charset=utf8";
 
-/// Keep Secret Service values to one ASCII line. The implementation used on
-/// this desktop truncates text values containing cookie-style separators
-/// (newline, tab and `=`), returning only the first comment line on read-back.
-/// Hex encoding makes the service carry the value opaquely while leaving the
-/// file backend and callers' formats unchanged.
+/// Secret Service values are one hex ASCII line behind this prefix. The service
+/// this was found on truncates text values containing newline, tab or `=`,
+/// returning only the first line. Files and callers are unaffected.
 const ENCODED_PREFIX: &str = "cordial-secret-hex-v1:";
 
-/// How long the first question is allowed to take.
-///
-/// Deliberately short and deliberately on the startup path: if the answer is
-/// "there is no secret service here", that answer has to arrive before the
-/// user notices a launcher hesitating. A bus that is not there fails much
-/// faster than this; the budget exists for the case where the name is
-/// D-Bus-activatable and something has to be started.
+/// How long the first question may take. Short because it is on the startup
+/// path. A missing bus fails much faster; the budget is for a service that has
+/// to be D-Bus-activated.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// How long any later read or write is allowed to take.
-///
-/// A save runs on the looper thread, once per flush. An unbounded D-Bus call
-/// there would not present as "the keyring is slow", it would present as the
-/// client freezing mid-game, which is the worst possible way to learn that a
-/// keyring daemon has wedged.
+/// How long any later call may take. A save runs on the looper thread, so an
+/// unbounded D-Bus call would show up as the client freezing mid-game.
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Which of the two stores a body belongs to.
-///
-/// The name doubles as the file name in [`Store::File`] and as the `store`
-/// attribute in the service, so the two backends cannot drift into disagreeing
-/// about what a thing is called.
+/// Which body is meant. The name is both the file name in [`Store::File`] and
+/// the `store` attribute in the service, so the two backends cannot disagree.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Cookies,
@@ -150,15 +124,13 @@ pub struct SnapshotRequest<'a> {
 pub const LOCAL_STORAGE_SCHEMA: &str = "org.cordial.LocalStorageSecureValue";
 pub const LOCAL_STORAGE_FILE: &str = "local-storage-secrets.json";
 
-/// The setting, as an environment variable, which beats the one Settings saves.
+/// The setting as an environment variable, which beats the one Settings saves.
+/// `auto` (the default) prefers the service and falls back to the file,
+/// `keyring` refuses the fallback, and `file` skips the service, which also gives
+/// tests a backend that touches nobody's keyring.
 ///
-/// `auto` (the default) prefers the service and falls back to the file. `keyring`
-/// refuses the fallback. `file` skips the service outright, which is also how
-/// the tests get a deterministic backend without touching anybody's keyring.
-///
-/// The shell reports this choice in settings. Browser routing also pins the
-/// resolved backend in the environment `launch.rs` builds for the client, so
-/// two processes cannot resolve `auto` differently for one matched launch.
+/// Browser routing pins the resolved backend in the environment `launch.rs`
+/// builds, so launcher and client cannot resolve `auto` differently.
 pub const SETTING: &str = "CORDIAL_SECRET_STORE";
 
 /// Resolve the configured store and announce the result.
@@ -177,15 +149,9 @@ pub fn configured(fallback_file: &Path) -> Store {
     store
 }
 
-/// The choice, split out from the printing and from the bus.
-///
-/// The probe is a closure rather than a value for two reasons, and both are
-/// about honesty. It lets the `file` answer skip the bus entirely, so a user
-/// who has said they do not want a keyring does not pay a D-Bus round trip on
-/// the startup path to be told so. And it lets the branch that matters most —
-/// a service that is present but *locked*, which is the ordinary state on a
-/// machine with auto-login — be tested for real rather than described, on a
-/// developer machine whose own keyring must not be locked to find out.
+/// The choice, without the printing or the bus. The probe is a closure so that
+/// `file` costs no D-Bus round trip on the startup path, and so that a locked
+/// keyring can be tested without locking anybody's real one.
 fn decide(requested: &str, fallback_file: &Path, probe: impl FnOnce() -> Result<(), String>) -> (Store, String) {
     match requested {
         "file" => (
@@ -235,19 +201,13 @@ pub fn usable() -> Result<(), String> {
     ask(Ask::Usable, PROBE_TIMEOUT).map(|_| ())
 }
 
-/// Read a body back, or `None` for "nothing saved", which is the honest answer
-/// for missing, locked, unreadable and malformed alike.
-///
-/// Every failure here is a signed-out launch and not a failed one. That is the
-/// rule the whole module is built to: losing the stored session degrades to
-/// "sign in again", never to "the client will not start".
+/// Read a body back. `None` covers missing, locked, unreadable and malformed
+/// alike: each is a signed-out launch, never a client that will not start.
 pub fn load(store: Store, dir: &Path, kind: Kind) -> Option<String> {
     match store {
-        // Not read, and not destroyed either. Somebody who asked for
-        // keyring-or-nothing on a machine that turned out to have no keyring
-        // has asked to be signed out, not to have a file they may still want
-        // deleted out from under them. Saying it is there is the difference
-        // between a decision and an accident.
+        // Neither read nor deleted: whoever asked for keyring-or-nothing asked
+        // to be signed out, not to lose a file they may still want. Say it is
+        // there.
         Store::None => {
             let path = dir.join(kind.name());
             if path.exists() {
@@ -264,13 +224,9 @@ pub fn load(store: Store, dir: &Path, kind: Kind) -> Option<String> {
         }
         Store::File => read_file(&dir.join(kind.name())),
         Store::Keyring => {
-            // A plaintext store in the profile is, by construction, newer than
-            // anything in the service: the keyring path shreds the file the
-            // moment it has taken it in, so a file that still exists is one the
-            // file backend wrote after the last keyring write. Taking it in
-            // here rather than in a separate migration step means the move
-            // happens on the first launch after the upgrade, without anybody
-            // having to run anything.
+            // A file here is taken to be newer than the keyring item, because
+            // adopting one shreds it, so it is adopted before the service is
+            // read. That also migrates an older install on its first launch.
             if let Some(body) = adopt_file(dir, kind) {
                 return Some(body);
             }
@@ -321,12 +277,9 @@ fn snapshot_with(
     }
 }
 
-/// Write a body, or say plainly that it was not written.
-///
-/// The caller reports success; this reports its own failures, because a session
-/// that was not saved is something the user has to be told about at the moment
-/// it happens. Silence would leave them assuming they are signed in and
-/// discovering otherwise at the next launch.
+/// Write a body. A failure is returned, never swallowed: the user has to hear
+/// that the session was not saved when it happens, not find out by being signed
+/// out at the next launch. [`Store::None`] writes nothing and is `Ok`.
 pub fn save(store: Store, dir: &Path, kind: Kind, body: &str) -> std::io::Result<()> {
     match store {
         Store::None => Ok(()),
@@ -344,11 +297,10 @@ pub fn save(store: Store, dir: &Path, kind: Kind, body: &str) -> std::io::Result
 /// Remove a body. Absent is success: the state being asked for is "nothing
 /// saved", and that is already true.
 pub fn erase(store: Store, dir: &Path, kind: Kind) -> std::io::Result<()> {
-    // Both backends, whichever is active. A profile that has been through the
-    // file backend can still have a file, and a logout that leaves a stale
-    // identity behind is the failure `identity::observe_logout` exists to
-    // prevent: a shell that looks signed in for an account whose cookie the
-    // server has already thrown away.
+    // The file goes whichever store is active, since a profile that has used the
+    // file backend can still have one. A stale identity after logout would look
+    // signed in for a cookie the server has thrown away. The keyring is only
+    // touched under `Store::Keyring`.
     let file = dir.join(kind.name());
     if file.exists() {
         shred(&file)?;
@@ -370,15 +322,10 @@ pub fn where_kept(store: Store, dir: &Path, kind: Kind) -> String {
     }
 }
 
-/// How the service tells one profile's session from another's.
-///
-/// **Keyed by the profile's full path, not by its name, and that is not
-/// fussiness.** Every agent and every test in this repository is told to run
-/// under its own `XDG_DATA_HOME`, and every one of those roots contains a
-/// profile called `default`. Keying on the name would have a scratch profile
-/// read, overwrite and delete the session of the profile somebody actually
-/// plays on, which is the one thing here that cannot be rebuilt by re-running
-/// something.
+/// How the service tells one profile's session from another's. Keyed by the
+/// profile's **full path**, not its name: every scratch `XDG_DATA_HOME` also has
+/// a profile called `default`, and keying on the name would let it read,
+/// overwrite and delete the session somebody actually plays on.
 fn attributes(dir: &Path, kind: Kind) -> HashMap<String, String> {
     HashMap::from([
         ("xdg:schema".to_string(), SCHEMA.to_string()),
