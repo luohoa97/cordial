@@ -2,8 +2,9 @@
 //! (`flags_file.rs`) and plugin grants (`cordial_plugins::grants`).
 //!
 //! `$XDG_CONFIG_HOME/cordial/shell.json`, falling back to `$HOME/.config`. A
-//! missing or malformed file means "use the defaults", not "refuse to start":
-//! only this shell writes it, so a bad one is most likely an interrupted write.
+//! missing or malformed file means "use the defaults", not "refuse to start",
+//! and one value this version does not know costs that setting and no other: a
+//! newer Cordial, or an edit by hand, writes those.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -675,8 +676,9 @@ pub fn path() -> PathBuf {
 }
 
 /// Load the config, or the defaults. A missing file is the ordinary case —
-/// most people never open settings — and a malformed one is reported and
-/// treated the same as missing, per the module docs above.
+/// most people never open settings — and one that is not JSON is reported and
+/// treated the same as missing, per the module docs above. [`save`] keeps a
+/// copy of that one.
 pub fn load(path: &Path) -> ShellConfig {
     with_command_line(load_file(path))
 }
@@ -685,13 +687,31 @@ fn load_file(path: &Path) -> ShellConfig {
     let Ok(text) = std::fs::read_to_string(path) else {
         return ShellConfig::default();
     };
-    match serde_json::from_str(&text) {
-        Ok(config) => config,
-        Err(e) => {
-            tracing::warn!(target: "settings", "{} is not usable ({e}); using defaults", path.display());
-            ShellConfig::default()
+    parse(&text).unwrap_or_else(|e| {
+        tracing::warn!(target: "settings", "{} is not usable ({e}); using defaults", path.display());
+        ShellConfig::default()
+    })
+}
+
+/// The settings in `text`, or an error when it is not a JSON object.
+///
+/// A value this Cordial cannot read reads as that setting's default and leaves
+/// the others alone. As an error for the whole document it cost every setting:
+/// they all read as their defaults, and the next save wrote that over them.
+pub fn parse(text: &str) -> serde_json::Result<ShellConfig> {
+    use serde_json::{Map, Value};
+    if let Ok(config) = serde_json::from_str(text) {
+        return Ok(config);
+    }
+    let mut known = Map::new();
+    for (key, value) in serde_json::from_str::<Map<String, Value>>(text)? {
+        known.insert(key.clone(), value);
+        if let Err(e) = serde_json::from_value::<ShellConfig>(Value::Object(known.clone())) {
+            tracing::warn!(target: "settings", "{key} has a value this Cordial cannot use ({e}); using its default");
+            known.remove(&key);
         }
     }
+    serde_json::from_value(Value::Object(known))
 }
 
 /// `--set KEY=VALUE` from the command line, once there is one, and the fact that
@@ -794,6 +814,19 @@ pub fn save(path: &Path, config: &ShellConfig) -> std::io::Result<()> {
     if let Err(e) = std::fs::write(&tmp, text) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
+    }
+    // A file that is not JSON was read as the defaults, so this save is about to
+    // replace settings nobody has seen. One missing comma is easy to put back.
+    let unreadable = std::fs::read(path)
+        .is_ok_and(|old| serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&old).is_err());
+    if unreadable {
+        let kept = path.with_extension("json.broken");
+        match std::fs::rename(path, &kept) {
+            Ok(()) => tracing::warn!(
+                target: "settings", "{} could not be read; kept as {}", path.display(), kept.display()
+            ),
+            Err(e) => tracing::warn!(target: "settings", "could not keep the unreadable {}: {e}", path.display()),
+        }
     }
     std::fs::rename(&tmp, path)
 }
@@ -941,6 +974,44 @@ mod tests {
         let p = scratch("malformed.json");
         std::fs::write(&p, "{not json").unwrap();
         assert_eq!(load(&p).appearance, AppearanceScheme::System);
+    }
+
+    #[test]
+    fn one_value_this_cordial_does_not_know_costs_only_that_setting() {
+        let p = scratch("unknown-value.json");
+        let mut written = serde_json::to_value(every_setting_changed()).unwrap();
+        written["appearance"] = "sepia".into();
+        written["gamepad"] = 3.into();
+        written["not_a_setting"] = "kept out".into();
+        std::fs::write(&p, written.to_string()).unwrap();
+
+        let want = ShellConfig {
+            appearance: ShellConfig::default().appearance,
+            gamepad: ShellConfig::default().gamepad,
+            ..every_setting_changed()
+        };
+        let got = load(&p);
+        assert_eq!(serde_json::to_value(&got).unwrap(), serde_json::to_value(&want).unwrap());
+
+        // It was JSON, so there is nothing to put aside.
+        save(&p, &got).unwrap();
+        assert!(!p.with_extension("json.broken").exists());
+    }
+
+    #[test]
+    fn a_file_that_is_not_json_is_kept_beside_the_one_that_replaces_it() {
+        let p = scratch("syntax-error.json");
+        let kept = p.with_extension("json.broken");
+        let _ = std::fs::remove_file(&kept);
+        let typed = r#"{"appearance":"dark" "gamemode":false}"#;
+        std::fs::write(&p, typed).unwrap();
+
+        save(&p, &load(&p)).unwrap();
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), typed);
+
+        // Once: the next save finds a readable file and leaves the copy alone.
+        save(&p, &ShellConfig::default()).unwrap();
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), typed);
     }
 
     #[test]
