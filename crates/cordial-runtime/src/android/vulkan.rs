@@ -668,7 +668,7 @@ extern "C" fn vk_queue_present_khr(queue: *mut c_void, info: *const c_void) -> i
     }
     // SAFETY: resolved from the host loader for exactly this name.
     let f: extern "C" fn(*mut c_void, *const c_void) -> i32 = unsafe { std::mem::transmute(f) };
-    let rc = f(queue, info);
+    let rc = crate::android::wayland::present_canvas(|| f(queue, info));
     crate::android::looper::wake_input_pump_if_pending();
     if rc != VK_SUCCESS {
         report_present_result(rc);

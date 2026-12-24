@@ -104,6 +104,20 @@ macro_rules! replace {
     ($a:ident) => { *mut c_void };
 }
 
+/// Counted, and kept apart from Cordial's own commits of the engine's surface.
+extern "C" fn swap_buffers(a: *mut c_void, b: *mut c_void) -> *mut c_void {
+    static HOST: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    SWAP_BUFFERS.fetch_add(1, Ordering::Relaxed);
+    let f = *HOST.get_or_init(|| host("eglSwapBuffers") as usize);
+    if f == 0 {
+        return std::ptr::null_mut(); // EGL_FALSE
+    }
+    // SAFETY: resolved from the host for exactly this name; two pointers in,
+    // one register out.
+    let f = unsafe { std::mem::transmute::<usize, extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void>(f) };
+    super::wayland::present_canvas(|| f(a, b))
+}
+
 // CORDIAL_SWAP_TIMES=1 prints a wall-clock timestamp and how long the real
 // eglSwapBuffers blocked, around every call. This is what found the ~1fps
 // GLES bug: it showed every swap blocking for 0.97-1.00s inside the host
@@ -116,16 +130,9 @@ macro_rules! replace {
 static SWAP_TRACE_T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
 extern "C" fn swap_buffers_timed(a: *mut c_void, b: *mut c_void) -> *mut c_void {
-    SWAP_BUFFERS.fetch_add(1, Ordering::Relaxed);
     let t0 = *SWAP_TRACE_T0.get_or_init(std::time::Instant::now);
     let before = t0.elapsed().as_secs_f64();
-    let Some(f) = crate::bionic::host_symbol(c"eglSwapBuffers") else {
-        return std::ptr::null_mut(); // EGL_FALSE
-    };
-    // SAFETY: resolved from the host for exactly this name; two pointers in,
-    // one register out.
-    let f = unsafe { std::mem::transmute::<usize, extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void>(f) };
-    let r = f(a, b);
+    let r = swap_buffers(a, b);
     let after = t0.elapsed().as_secs_f64();
     tracing::info!(target: "instr", "enter={before:.4}s return={after:.4}s blocked={:.4}s", after - before);
     r
@@ -143,7 +150,7 @@ pub fn overrides() -> Vec<(&'static str, *mut c_void)> {
     if std::env::var_os("CORDIAL_SWAP_TIMES").is_some() {
         v.push(("eglSwapBuffers", swap_buffers_timed as *const () as *mut c_void));
     } else {
-        v.push(forward!(SWAP_BUFFERS, "eglSwapBuffers", (a, b)));
+        v.push(("eglSwapBuffers", swap_buffers as *const () as *mut c_void));
     }
     v
 }
