@@ -1,13 +1,9 @@
 //! `cordial --import-flags`: bring a flag list from another launcher into a
-//! profile without opening a window.
-//!
-//! The rules -- what is a valid value, which formats there are, what one bad
-//! entry costs -- are `cordial_plugins::flag_document::import`, the same code
-//! the Settings page's Import button runs. This only reads the source, picks
-//! the profile and writes the result.
+//! profile without opening a window. The rules are
+//! `cordial_plugins::flag_document::import`, shared with the Settings page.
 //!
 //! Adapted in part from DamnShabu/stacked's `cli_flags.rs` (GPL-3.0-or-later):
-//! the `--sober` lookup, and the merge-or-replace shape.
+//! the `--sober` lookup and the merge-or-replace shape.
 
 use cordial_plugins::flag_document as fd;
 use cordial_shell::profile;
@@ -48,10 +44,9 @@ pub fn run(args: &[String]) -> u8 {
         Ok(d) => d,
         Err(e) => return fail(&e),
     };
-    // A typo in `--profile` would otherwise create a stray profile directory,
-    // since writing creates it. The configured profile may not exist yet on a
-    // machine that has not launched anything, and is written anyway, the way
-    // the Settings page does.
+    // Writing creates the directory, so a typo in `--profile` would make a
+    // stray profile. The configured profile may not exist yet and is written
+    // anyway, as the Settings page does.
     if named.is_some() && !profile::list().contains(&name) {
         return fail(&format!("there is no profile called {name:?}"));
     }
@@ -115,11 +110,9 @@ struct Report {
     nothing_taken: bool,
 }
 
-/// Merge (or replace) `text` into the flags document at `path`.
-///
-/// A document at `path` that exists and does not parse is an error and is not
-/// touched: treating it as empty and writing into it would replace somebody's
-/// hand-written list with the import.
+/// Merge (or replace) `text` into the flags document at `path`. An existing
+/// document that does not parse is an error and left alone, or an import would
+/// replace somebody's hand-written list.
 fn import_into(path: &Path, text: &str, replace: bool) -> Result<Report, String> {
     let imported = fd::import(text)?;
     let mut flags: BTreeMap<String, String> = if replace {

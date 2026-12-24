@@ -4,12 +4,9 @@ use std::os::unix::fs::PermissionsExt;
 
 static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Draw every visible window once, before a test that opened one returns.
-///
-/// GTK rasterises a new window's icons on worker threads and nothing joins
-/// them, so a test that returned straight away could exit under one. pixman's
-/// destructor frees what that thread is calling through, and the process died
-/// of SIGSEGV after printing "ok" (#205). Drawing an icon waits for its worker.
+/// Draw every visible window before a test that opened one returns. GTK
+/// rasterises icons on unjoined worker threads, and exiting under one segfaults
+/// after "ok" (#205).
 pub(super) fn draw_windows() {
     for window in gtk::Window::list_toplevels() {
         if window.is_visible() {
@@ -18,11 +15,9 @@ pub(super) fn draw_windows() {
     }
 }
 
-/// A build a launch will accept: filed in a store under `root`, complete, and
-/// recorded as signed by a certificate Cordial trusts. The launch runs the
-/// store's build and nothing Settings names, so without this every launch here
-/// ends at "there is no Roblox build" and a test that expects no client passes
-/// without reaching what it is about.
+/// A build a launch accepts: complete, in a store under `root` and recorded as
+/// signed by a trusted certificate. Without it every launch ends at "no Roblox
+/// build" and a test expecting no client passes vacuously.
 fn file_a_build(root: &std::path::Path) {
     std::env::set_var("XDG_DATA_HOME", root.join("data"));
     let entry = cordial_update::store::entry_dir("2.700.0.1").unwrap();

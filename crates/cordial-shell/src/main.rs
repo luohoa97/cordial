@@ -1,20 +1,16 @@
-//! `cordial-shell` — the core shell binary.
+//! `cordial-shell`, the core shell binary: core owns a window, the page that
+//! paints at T1 and a settings fallback
+//! ([ADR-002](../../../docs/adr/ADR-002-core-shell-and-ui-handoff.md)). It
+//! links neither the engine nor the runtime; `window.rs` has the seam for the
+//! engine's surface.
 //!
-//! [ADR-002](../../../docs/adr/ADR-002-core-shell-and-ui-handoff.md) draws the
-//! line: core owns a window, the page that paints at T1, and a settings
-//! fallback; richer surfaces belong to the UI plugin that takes over at T3.
-//! This binary does not link the engine or the runtime. See `window.rs` for the
-//! seam where the engine's Wayland surface would be embedded.
-//!
-//! libadwaita rather than bare GTK
-//! ([ADR-011](../../../docs/adr/ADR-011-wayland-and-libadwaita.md)), so that
-//! `AdwStyleManager` follows the desktop's colour scheme live and the area
-//! behind the engine's canvas does not flash white during a resize.
+//! libadwaita ([ADR-011](../../../docs/adr/ADR-011-wayland-and-libadwaita.md)),
+//! so that the colour scheme follows the desktop live and a resize does not
+//! flash white behind the canvas.
 
-// The binary's own modules make `libc` calls (`launch`, `settings`,
-// `root_warning`) and this is a crate root of its own, so the workspace's
-// `unsafe_code = "deny"` has to be lifted here as well as in `lib.rs`. See
-// [ADR-036](../../../docs/adr/ADR-036-unsafe-is-a-boundary-not-a-convention.md).
+// This crate root makes `libc` calls too, so `unsafe_code = "deny"` is lifted
+// here as well as in `lib.rs`
+// ([ADR-036](../../../docs/adr/ADR-036-unsafe-is-a-boundary-not-a-convention.md)).
 #![allow(unsafe_code)]
 
 mod avatar_3d;
@@ -52,12 +48,9 @@ mod window;
 mod x11_notice;
 use cordial_shell::window_state;
 
-/// Guards `CORDIAL_PROFILE_ROOT` across every test in this binary that points it
-/// at a scratch directory.
-///
-/// **One lock for all files.** A mutex private to one `mod tests` does nothing
-/// about another file's tests setting the same process-wide variable, which
-/// shows up as an occasional failure reading another test's directory.
+/// Guards `CORDIAL_PROFILE_ROOT` in every test of this binary. One lock for all
+/// files: a mutex private to one `mod tests` does nothing about another file's
+/// tests.
 #[cfg(test)]
 pub(crate) static PROFILE_ROOT_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -66,30 +59,20 @@ use libadwaita::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// Must match `packaging/io.github.luohoa97.Cordial.desktop`'s file name and
-/// `StartupWMClass`. GNOME Shell uses the application id to find the desktop
-/// entry for window-to-launcher matching; let the two drift and the taskbar
-/// icon and startup notification silently stop matching up rather than erroring.
+/// Must match the file name of `packaging/io.github.luohoa97.Cordial.desktop`
+/// and its `StartupWMClass`, or the taskbar icon and startup notification
+/// silently stop matching.
 ///
-/// It is also what makes Cordial single-instance, which the deep-link handler
-/// depends on rather than works around: a `GApplication` with a fixed id
-/// registers on the session bus, and a second invocation carrying a URL hands
-/// that URL to the process already registered and exits, which is why clicking
-/// a link on a website wakes the launcher instead of starting a second one.
+/// A fixed id also makes Cordial single-instance, which the deep-link handler
+/// depends on: a second invocation with a URL hands it to the running process
+/// and exits.
 const APP_ID: &str = "io.github.luohoa97.Cordial";
 
 fn main() -> libadwaita::glib::ExitCode {
-    // **Answered before the `GApplication` exists, and that is the whole
-    // point.** This binary is a single-instance application: with a Cordial
-    // already running, anything handed to a second invocation is forwarded to
-    // the first over D-Bus and this process exits. A diagnostics flag that went
-    // through that would print nothing, or print into the other process's
-    // terminal, which is worse than printing nothing.
-    //
-    // It also has to work when the shell cannot start at all -- a missing
-    // WebKitGTK, a GTK too old, no display -- because that is exactly the
-    // report that most needs the distribution and the package format in it.
-    // Reading `argv` directly costs nothing and depends on none of that.
+    // Answered before the `GApplication` exists: a second invocation would be
+    // forwarded to the running Cordial and print there or nowhere. It must also
+    // work when the shell cannot start (missing WebKitGTK, old GTK, no
+    // display), so `argv` is read directly.
     let flags: Vec<String> = std::env::args().skip(1).collect();
     if let Some(code) = answer_and_exit(&flags) {
         return code;
@@ -156,12 +139,8 @@ fn answer_and_exit(flags: &[String]) -> Option<libadwaita::glib::ExitCode> {
     if flags.iter().any(|a| a == "--vulkan-probe") {
         return Some(libadwaita::glib::ExitCode::from(cordial_shell::vulkan_probe::run_probe_mode()));
     }
-    // **`--help` printed nothing at all and exited 0**, which is how a flag
-    // gets shipped and never found. `GApplication` only prints its own usage
-    // for options it was told about, and this binary registers none -- it takes
-    // a deep link positionally and now one flag. Four lines beat a user
-    // discovering `--diagnostics` from a bug report template they cannot open
-    // because the shell will not start.
+    // `GApplication` prints usage only for options it was told about, and none
+    // are registered.
     if flags.iter().any(|a| a == "--help" || a == "-h") {
         print_help();
         return Some(libadwaita::glib::ExitCode::SUCCESS);
@@ -218,12 +197,8 @@ fn print_help() {
 /// Read the command line and set up what follows from it, before any thread
 /// exists. `Ok(true)` for an invocation that runs a game of its own.
 fn apply_command_line(flags: &[String]) -> Result<bool, libadwaita::glib::ExitCode> {
-    // Parsed before the `GApplication` exists, and for a reason of the same
-    // family as the flags above: whether this process is allowed to be a
-    // `GApplication` of the usual kind is decided by it. An instance that was
-    // told to play is *not* forwarded to a launcher that is already open --
-    // that is the single-instance behaviour doing the opposite of what a
-    // launcher of several games needs (ADR-058).
+    // Parsed before the `GApplication`, because an instance told to play is not
+    // forwarded to an open launcher (ADR-058).
     let command_line = match cli::parse(flags) {
         Ok(c) => c,
         Err(message) => {
@@ -261,19 +236,15 @@ fn apply_command_line(flags: &[String]) -> Result<bool, libadwaita::glib::ExitCo
 }
 
 fn application(instance: bool) -> libadwaita::Application {
-    // `HANDLES_OPEN` says this application takes URLs; without it a
-    // `GApplication` refuses arguments. On its own it delivers them as `GFile`s,
-    // and **`GFile` reshapes a Roblox link**
-    // (`roblox-player:1+…` becomes `roblox-player:///1+…`, pinned by
+    // `HANDLES_OPEN` alone delivers `GFile`s, which reshape a Roblox link
+    // (`roblox-player:1+...` becomes `roblox-player:///1+...`, pinned by
     // `deep_link`'s tests). `HANDLES_COMMAND_LINE` hands over the invoking
-    // process's `argv`, remote invocations included, so the link is taken from
-    // there byte for byte. `open` stays connected for a D-Bus caller of
-    // `org.freedesktop.Application.Open`, which has no `argv`.
+    // `argv` byte for byte, remote invocations included; `open` stays for D-Bus
+    // callers, which have no `argv`.
     //
-    // **`NON_UNIQUE` for an invocation told to run a game** (ADR-058): a unique
-    // application forwards every later invocation to the first and exits, so a
-    // program starting four games side by side would get one. A non-unique one
-    // does not claim the name, so an open launcher keeps it.
+    // `NON_UNIQUE` for an invocation told to run a game (ADR-058): otherwise a
+    // program starting four games gets one, and it must not claim the name from
+    // an open launcher.
     let mut app_flags = gio::ApplicationFlags::HANDLES_OPEN | gio::ApplicationFlags::HANDLES_COMMAND_LINE;
     if instance {
         app_flags |= gio::ApplicationFlags::NON_UNIQUE;
@@ -284,10 +255,8 @@ fn application(instance: bool) -> libadwaita::Application {
 /// Open the shell for whichever way the application was started, and hand it
 /// any link that came with that.
 fn connect_application(app: &libadwaita::Application) {
-    // The shell, once there is one. A link that arrives while Cordial is
-    // already up is the ordinary case — somebody clicks Play on the website
-    // with the launcher open — and it must reach that window rather than build
-    // a second one.
+    // A link that arrives while Cordial is up must reach that window rather
+    // than build a second one.
     let shell: Rc<RefCell<Option<window::Shell>>> = Rc::new(RefCell::new(None));
 
     {
@@ -315,11 +284,9 @@ fn connect_application(app: &libadwaita::Application) {
             // refuses along with everything else that is not printable ASCII.
             let arguments: Vec<String> =
                 command_line.arguments().into_iter().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
-            // The same grammar `main` read, so a remote invocation's options are
-            // not mistaken for links. Its own options are not acted on: they
-            // belong to a process that is not this one, and a launcher asked to
-            // adopt another invocation's profile would be the single-instance
-            // behaviour this flag family exists to avoid.
+            // The same grammar `main` read, so a remote invocation's options
+            // are not mistaken for links. Its options are not acted on: they
+            // belong to another process.
             let links = match cli::parse(&arguments) {
                 Ok(parsed) => parsed.links,
                 Err(message) => {
@@ -339,11 +306,8 @@ fn connect_application(app: &libadwaita::Application) {
                     shell.present();
                 }
             }
-            // The status the *invoking* process exits with, which for a remote
-            // invocation is the one the browser waits on. Nothing here can
-            // fail in a way that process should hear about: a refused link is
-            // reported on the primary's stdout and the launcher is up either
-            // way.
+            // The invoking process's status, which a browser waits on. A
+            // refused link is reported here, not to it.
             libadwaita::glib::ExitCode::SUCCESS
         });
     }
@@ -359,13 +323,11 @@ fn connect_application(app: &libadwaita::Application) {
 }
 
 fn quit_on_signal(app: &libadwaita::Application) {
-    // A shell that is signalled has no window to come back to, so the games it
-    // started are asked to stop with it (issue #270; `launch::stop_clients` says
-    // why closing the window is different). The flag is polled on the GTK loop
-    // because a signal handler can do nothing else safely. The conditional
-    // shutdown is registered first so that a second signal ends a shell too
-    // wedged to run the poll, which a plain handler would have made unkillable
-    // by anything short of SIGKILL.
+    // Signalled, the shell has no window to come back to, so its games are
+    // asked to stop (#270, `launch::stop_clients`). The flag is polled on the
+    // GTK loop, as a handler can do little else safely. The conditional
+    // shutdown is registered first, so a second signal ends a shell too wedged
+    // to poll.
     {
         let signalled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
@@ -385,11 +347,8 @@ fn quit_on_signal(app: &libadwaita::Application) {
     }
 }
 
-/// Check a link and hand it to the window, or say why not.
-///
-/// Nothing about the string is trusted: it was produced by a browser acting on
-/// somebody's click. [`deep_link::accept`] validates the envelope before the
-/// window attempts account routing or holds it for a manual launch.
+/// Check a link and hand it to the window, or say why not. It came from a
+/// browser and is trusted only as far as [`deep_link::accept`] checks it.
 fn queue(shell: &Rc<RefCell<Option<window::Shell>>>, raw: &str) {
     match deep_link::accept(raw) {
         Ok(url) => match shell.borrow().as_ref() {
@@ -404,10 +363,8 @@ fn queue(shell: &Rc<RefCell<Option<window::Shell>>>, raw: &str) {
                     shell.queue_join(url);
                 }
             }
-            // `start` built the window immediately above, so this is
-            // unreachable rather than merely unlikely — and said out loud,
-            // because a link silently going nowhere is the failure this whole
-            // path exists to avoid.
+            // Unreachable, since `start` built the window just above; said
+            // rather than losing a link silently.
             None => tracing::warn!(target: "deeplink", "no window to receive Roblox link"),
         },
         // Reported rather than swallowed: somebody whose browser opens Cordial
@@ -422,21 +379,14 @@ fn queue(shell: &Rc<RefCell<Option<window::Shell>>>, raw: &str) {
     }
 }
 
-/// Build the window, once.
-///
-/// Called from all three entry points because any of them can be the first
-/// thing that happens, and called again on every subsequent one because that is
-/// what a remote invocation looks like from in here. The second call does
-/// nothing.
+/// Build the window, once: any of three entry points can be first, and every
+/// later call, such as a remote invocation, does nothing.
 fn start(app: &libadwaita::Application, shell: &Rc<RefCell<Option<window::Shell>>>) {
     if shell.borrow().is_some() {
         return;
     }
 
-    // Before anything can be launched, because the launcher points the
-    // engine at a profile directory and the storage that has a login in it
-    // is still at the pre-ADR-012 path. Skipped when there is nothing to
-    // move, which is every run after the first.
+    // Before anything can launch: the login is still at the pre-ADR-012 path.
     cordial_shell::startup_watch::stage("moving a pre-profile layout");
     cordial_shell::profile::migrate_legacy_layout();
 
@@ -456,10 +406,9 @@ fn start(app: &libadwaita::Application, shell: &Rc<RefCell<Option<window::Shell>
         }
     }
 
-    // The command line, over what was just read from disk. After the migration's
-    // own save above, which is the one write this process may make: from here on
-    // `shell_config::save` does nothing, so what was asked for one run is not
-    // left behind as what the next ordinary launch does.
+    // The command line, over what was read from disk. After the migration's
+    // save, the one write this process may make: from here `shell_config::save`
+    // does nothing.
     let playing = cli::playing();
     if let Some(command_line) = cli::active() {
         if command_line.profile.is_some() || command_line.play || !command_line.settings.is_empty() {
@@ -470,10 +419,9 @@ fn start(app: &libadwaita::Application, shell: &Rc<RefCell<Option<window::Shell>
             }
             if let Some(profile) = &command_line.profile {
                 config.borrow_mut().profile = profile.clone();
-                // Said once and not refused: a profile that does not exist yet is
-                // a new account, which is a fair thing to start. But a typo makes
-                // one too, and under gamescope there is no sign-in to recover
-                // with (docs/partydeck.md), so the console is told.
+                // Said, not refused: a new profile is a new account, but a typo
+                // makes one too, and under gamescope there is no sign-in to
+                // recover with (docs/partydeck.md).
                 if !cordial_shell::profile::list().iter().any(|p| p == profile) {
                     tracing::warn!(
                         target: "profile",

@@ -24,12 +24,9 @@ use crate::shell_config::ShellConfig;
 
 use super::{build_plugin_row, display_name, govern, Tier};
 
-/// "Install a plugin" — a `.tar.zst` picked from disk, unpacked the same
-/// hardened way an index install would be (ADR-014), with no index involved.
-///
-/// `parent` and `dialog` are not interchangeable. `GtkFileDialog` needs a real
-/// `GtkWindow` to be modal against, and the plugin rows need the
-/// `AdwPreferencesDialog`, which owns their subpages and is not a `GtkWindow`.
+/// "Install a plugin": a `.tar.zst` from disk, unpacked as hardened as an index
+/// install (ADR-014). `parent` is a `GtkWindow` for the file dialog; the rows
+/// need the `AdwPreferencesDialog`, which is not one.
 fn build_install_group(
     parent: &impl IsA<gtk::Window>,
     dialog: &adw::PreferencesDialog,
@@ -68,12 +65,9 @@ fn build_install_group(
             };
             match unpack::install_local(&bytes, &root) {
                 Ok((plugin, _dir)) => {
-                    // ADR-021's first consent rule, and the one the other two
-                    // depend on: a plugin with nothing to run and nothing it
-                    // could reach is installed without interrupting anybody.
-                    // If every import prompts, the prompt means nothing by the
-                    // third one — and then it is not protecting the install
-                    // that mattered.
+                    // ADR-021: a plugin with nothing to run and nothing to
+                    // reach installs without a prompt, or prompts stop meaning
+                    // anything.
                     match consent::verdict(&plugin) {
                         consent::Verdict::Silent => {
                             row.set_subtitle(&format!(
@@ -89,10 +83,8 @@ fn build_install_group(
                             dialog.add_response("skip", "Not now");
                             dialog.add_response("allow", "Allow");
                             dialog.set_response_appearance("allow", adw::ResponseAppearance::Suggested);
-                            // The safe answer is the default and the close
-                            // action, so dismissing the dialog grants nothing
-                            // — ADR-003's default deny has to survive somebody
-                            // pressing Escape.
+                            // The safe answer is default and close action, so
+                            // Escape grants nothing (ADR-003).
                             dialog.set_default_response(Some("skip"));
                             dialog.set_close_response("skip");
 
@@ -150,15 +142,9 @@ fn build_install_group(
     group
 }
 
-/// The confirmation text for a marketplace install: every step the resolver
-/// chose, dependencies included, and exactly what each one would be granted.
-///
-/// Built once, before the dialog exists, and never held onto — ADR-014 is
-/// explicit that "resolution and approval are two calls, not one" because a
-/// user cannot approve a plan they have not been shown, and this is the
-/// showing. What actually grants anything is the dialog's response handler
-/// below, which resolves a second time once the user has agreed, rather than
-/// carrying this borrow of the index across the time a modal dialog is open.
+/// The confirmation text for a marketplace install: every step, dependencies
+/// included, and what each would be granted. The plan is resolved again after
+/// the user agrees (ADR-014), not held across the modal dialog.
 fn plan_confirmation_text(plan: &resolve::Plan<'_>) -> String {
     let mut out = String::new();
     for step in &plan.steps {
@@ -166,11 +152,8 @@ fn plan_confirmation_text(plan: &resolve::Plan<'_>) -> String {
         if step.capabilities.is_empty() {
             out.push_str("    Asks for no permissions.\n");
         }
-        // The sentences, not the wire names. A dialog reading "requests:
-        // flags.write, presence.set" is accurate, unreadable, and answered
-        // yes by everybody — ADR-021 argues the wording is the whole job, and
-        // `Capability::consequence` is where it is kept so it cannot drift
-        // from the enum.
+        // Sentences (`Capability::consequence`), not wire names, which
+        // everybody answers yes to (ADR-021).
         for cap in &step.capabilities {
             out.push_str("    • ");
             out.push_str(cap.consequence());
@@ -186,11 +169,8 @@ fn plan_confirmation_text(plan: &resolve::Plan<'_>) -> String {
     )
 }
 
-/// The body of the install prompt for one plugin: what it will be able to do,
-/// in sentences, and the line saying it starts switched off.
-///
-/// Pure, so it can be tested without a display connection — the dialog around
-/// it cannot be, and the part worth testing is the text.
+/// The install prompt's body: what the plugin will be able to do and that it
+/// starts switched off. Pure, to be testable.
 fn consent_body(prompt: &consent::Prompt) -> String {
     let mut out = String::new();
     for effect in &prompt.effects {
@@ -205,14 +185,9 @@ fn consent_body(prompt: &consent::Prompt) -> String {
     out
 }
 
-/// Record that a freshly installed plugin with code starts switched off.
-///
-/// **Consent and enablement are two acts, and this is the second one not
-/// happening.** Before this, an install dialog's OK button both granted the
-/// capabilities and — through `enablement`'s "absence means enabled" — started
-/// the process at the next launch, which is one act wearing the clothes of
-/// two. Data-only plugins are left absent, and therefore on: there is nothing
-/// to start, and a switch with no argument behind it is worse than no switch.
+/// A freshly installed plugin with code starts switched off: consent and
+/// enablement are two acts, and absence means enabled. Data-only plugins have
+/// nothing to start and stay on.
 fn park_new_plugin_disabled(profile_dir: Option<&PathBuf>, plugin: &Plugin) {
     if !consent::starts_disabled(plugin) {
         return;
@@ -223,15 +198,9 @@ fn park_new_plugin_disabled(profile_dir: Option<&PathBuf>, plugin: &Plugin) {
     }
 }
 
-/// One entry a marketplace index offers: what it is, what installing it (and
-/// whatever it depends on) would request, and an Install button that runs the
-/// whole ADR-014 pipeline — resolve, show the plan, grant what was shown,
-/// fetch, and unpack through `cordial_plugins::unpack::install`.
-///
-/// `index_dir` is re-read into a fresh [`LocalFileSource`] inside the click
-/// handler rather than the row holding one: the source is cheap to build
-/// again and doing so avoids threading a borrow of `opened.index` through a
-/// GTK callback that outlives the button press that created it.
+/// One marketplace entry with its Install button: resolve, show the plan, grant
+/// what was shown, fetch and unpack (ADR-014). The source is rebuilt inside the
+/// click handler, to avoid carrying a borrow of the index into the callback.
 fn build_marketplace_entry_row(
     parent: &impl IsA<gtk::Window>,
     dialog: &adw::PreferencesDialog,
@@ -285,10 +254,8 @@ fn build_marketplace_entry_row(
     let installed_group = installed_group.clone();
     let row_for_status = row.clone();
     install.connect_clicked(move |button| {
-        // Pinned to exactly the version the user clicked on, not a caret
-        // range: the row they are looking at names one version, and `^`
-        // would let the resolver silently choose a newer one that was not
-        // what was shown.
+        // Exactly the version on the row, as `^` could choose a newer one that
+        // was not shown.
         let wanted = vec![manifest::Dependency::new(&entry_id, &format!("={entry_version}")).unwrap()];
 
         let body = match resolve::resolve(&opened.index, &wanted) {
@@ -322,10 +289,8 @@ fn build_marketplace_entry_row(
         let present_parent = window.clone();
         dialog.connect_response(None, move |_, response| {
             if response == "install" {
-                // Resolved again, now that the user has agreed to the plan
-                // shown above — see `plan_confirmation_text`'s doc comment
-                // for why this is a second call rather than the same `Plan`
-                // carried across the dialog.
+                // Resolved again now that the user agreed; see
+                // `plan_confirmation_text`.
                 match resolve::resolve(&opened.index, &wanted) {
                     Ok(plan) => {
                         let grants_path = grants::path_in(&profile_dir);
@@ -388,16 +353,11 @@ fn build_marketplace_entry_row(
     row
 }
 
-/// "Marketplace" — browsing and installing from an index source, per ADR-014.
-///
-/// No index and no key are configured by default (see `cordial_plugins::sign`
-/// and `source`): the user supplies a directory holding `index.json`, an
-/// optional `index.json.minisig` and `archives/`. Without a key it still lists
-/// what is offered, and every Install button stays refused, with the reason on
-/// it, until a key is set and verifies.
-///
-/// Two groups, so that rebuilding the listing does not discard what the user
-/// typed into the configuration.
+/// "Marketplace": browse and install from an index source (ADR-014). No index
+/// or key is configured by default: the user supplies a directory with
+/// `index.json`, `index.json.minisig` and `archives/`, and Install stays
+/// refused until a key verifies. Two groups, so rebuilding the listing keeps
+/// what was typed.
 fn build_marketplace_groups(
     parent: &impl IsA<gtk::Window>,
     dialog: &adw::PreferencesDialog,
@@ -546,13 +506,8 @@ fn build_marketplace_groups(
     (config_group, listing_group)
 }
 
-/// The install-a-plugin groups, added to the Plugins page rather than a tab.
-///
-/// **Two tabs both about plugins was the worst of the seven.** Somebody looking
-/// at what they had found "Plugins"; somebody wanting another had to guess that
-/// "Get Plugins" was a separate page rather than a button on the first. They
-/// are one page now, in the order the task happens -- what you have, then how
-/// to get more.
+/// The install groups, on the Plugins page after what is installed rather than
+/// a tab of their own.
 pub(in crate::settings) fn add_get_plugins_groups(
     parent: &impl IsA<gtk::Window>,
     dialog: &adw::PreferencesDialog,
@@ -586,12 +541,8 @@ mod tests {
     use crate::settings::plugins::tests::fixture;
     use cordial_plugins::capability::Capability;
 
-    /// `plan_confirmation_text` is what stands between a marketplace click
-    /// and a grant that gets written to disk, so it has to actually name
-    /// every plugin the plan touches and what each one asks for — not only
-    /// the one the user clicked on. No GTK involved: `resolve::resolve` and
-    /// this function are both plain Rust, which is why this test can run
-    /// without a display the way the widget-building code around it cannot.
+    /// The text must name every plugin the plan touches, pulled-in dependencies
+    /// included, and what each asks for.
     #[test]
     fn the_confirmation_text_names_every_step_and_what_it_requests_including_pulled_in_dependencies() {
         let index_json = r#"{"format":1,"plugins":[
@@ -624,11 +575,8 @@ mod tests {
 
     #[test]
     fn a_data_only_plugin_is_installed_without_a_prompt_and_stays_enabled() {
-        // ADR-021's first consent rule, checked where it actually decides
-        // something. A texture pack has no entry module and no capabilities,
-        // so there is nothing to run, nothing it could reach, and nothing to
-        // ask — and nothing to switch off either, because a switch with no
-        // argument behind it is worse than no switch.
+        // ADR-021: a data-only pack has nothing to run or reach, so nothing to
+        // ask or switch off.
         let pack = fixture(r#"{"id":"retro-ui","name":"Retro UI"}"#);
         assert_eq!(consent::verdict(&pack), consent::Verdict::Silent);
 
@@ -645,10 +593,8 @@ mod tests {
 
     #[test]
     fn a_plugin_with_code_is_parked_switched_off_however_the_prompt_was_answered() {
-        // Consent and enablement are two acts. Before this, an install
-        // dialog's OK both granted the capabilities and — through
-        // `enablement`'s "absence means enabled" — started the process at the
-        // next launch, which is one act wearing the clothes of two.
+        // Allowing must not also start it (absence in `enablement` means
+        // enabled).
         let plugin = fixture(r#"{"id":"tweaks","name":"Tweaks","entry":"main.ts","capabilities":["flags.write"]}"#);
         let profile = std::env::temp_dir().join("cordial-settings-consent-code");
         let _ = std::fs::remove_dir_all(&profile);

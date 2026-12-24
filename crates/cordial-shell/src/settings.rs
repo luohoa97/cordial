@@ -1,10 +1,7 @@
 //! The minimal settings fallback ADR-002 requires, so that with a broken UI
-//! plugin a user can still see what is installed and turn it off, without a
-//! terminal.
-//!
-//! An `AdwPreferencesDialog`, one `AdwPreferencesPage` per tab. The Roblox page
-//! is configuration rather than fallback, and is in the shell because the shell
-//! has to work when nothing else does.
+//! plugin a user can still see what is installed and turn it off without a
+//! terminal. The Roblox page is configuration, here because the shell has to
+//! work when nothing else does.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -31,12 +28,9 @@ use plugins::{add_developer_group, add_get_plugins_groups, build_plugins_page, P
 pub(crate) use roblox::build_build_row;
 use roblox::build_roblox_page;
 
-/// Mark a row whose setting a running game does not pick up.
-///
-/// Live settings say nothing (ADR-044); a row that changes nothing until the
-/// client restarts has to say so, or it is a control that appears to do nothing.
-/// The row's key is checked against the table so a row cannot claim to be
-/// next-launch while the table says it is live, or the reverse.
+/// Mark a row whose setting a running game does not pick up; live ones say
+/// nothing (ADR-044). The key is checked against the table, so a row and the
+/// table cannot disagree.
 fn next_launch(row: &impl IsA<adw::ActionRow>) {
     let row = row.upcast_ref::<adw::ActionRow>();
     let key = row.widget_name();
@@ -47,23 +41,16 @@ fn next_launch(row: &impl IsA<adw::ActionRow>) {
 
 const NEXT_LAUNCH: &str = "Applies at next launch.";
 
-/// The small `i` button for what a row cannot afford to say in its subtitle.
-///
-/// A subtitle is shown whole however long it is, so a long one makes a tall
-/// row, twice as tall at twice the text size. Keep the sentence that changes what you pick on the
-/// row and put the explanation here.
-///
-/// **Only for a sensitive row.** GTK insensitivity propagates to children, so
-/// the button cannot be pressed on a greyed-out one; such a row keeps a short
-/// reason in its subtitle.
+/// The small `i` button for what would make a subtitle too tall. Keep the
+/// sentence that decides the choice on the row. Only for a sensitive row: GTK
+/// insensitivity propagates to children, so a greyed row keeps a short reason
+/// in its subtitle.
 fn detail(text: &str) -> gtk::MenuButton {
     let label = gtk::Label::builder()
         .label(text)
         .wrap(true)
-        // Roughly the width of the popover GNOME's own help buttons produce.
-        // Left-aligned rather than centred: this is prose, and centred prose
-        // in a tooltip-sized box is harder to read than the same words in a
-        // ragged-right block.
+        // About the width of GNOME's help popovers; left-aligned because it is
+        // prose.
         .max_width_chars(40)
         .xalign(0.0)
         .margin_top(12)
@@ -83,11 +70,8 @@ fn detail(text: &str) -> gtk::MenuButton {
         .build()
 }
 
-/// Save, and say so on stderr rather than swallowing the error.
-///
-/// A settings window that accepts a choice and silently fails to keep it is the
-/// worst of the three possible behaviours, because the user finds out one
-/// launch later and blames the launch.
+/// Save, and report a failure rather than swallowing it, or the user finds out
+/// one launch later.
 pub fn persist(config: &Rc<RefCell<ShellConfig>>, path: &Rc<PathBuf>) {
     if let Err(e) = shell_config::save(path, &config.borrow()) {
         tracing::warn!(target: "settings", "could not save {}: {e}", path.display());
@@ -146,9 +130,6 @@ fn notice(parent: &impl IsA<gtk::Widget>, heading: &str, body: &str) {
 }
 
 /// A file or folder picker, portal-backed under Flatpak.
-///
-/// `GtkFileDialog` rather than `GtkFileChooserNative`: the latter is deprecated
-/// as of GTK 4.10, which is this project's floor anyway.
 pub(crate) fn choose_file(parent: &gtk::Window, title: &str, directory: bool, on_chosen: impl Fn(PathBuf) + 'static) {
     let dialog = gtk::FileDialog::builder().title(title).modal(true).build();
     let handle = move |result: Result<gtk::gio::File, glib::Error>| {
@@ -168,19 +149,12 @@ pub(crate) fn choose_file(parent: &gtk::Window, title: &str, directory: bool, on
     }
 }
 
-/// The size this dialog asks for.
+/// The size this dialog asks for: tall enough that the Updates page's warning
+/// row, shown when both download switches are off, is not below the fold.
 ///
-/// Taller than libadwaita's default, which was chosen for the Roblox page's two
-/// rows and cut the Updates page off mid-switch: its warning row appears
-/// exactly when both download switches are off, and a warning below the fold is
-/// a warning nobody is shown.
-///
-/// **A request, and one the launcher has to be big enough to grant.** An
-/// `AdwDialog` is presented inside its parent window and cannot be larger than
-/// it, so a launcher smaller than this silently shrinks the whole of Settings
-/// instead -- which is how every page of it came to be reported as cramped.
-/// `window::DEFAULT_WIDTH` is set from these two numbers and a test in that
-/// module fails if it stops covering them.
+/// An `AdwDialog` cannot be larger than its parent window, so a smaller
+/// launcher shrinks all of Settings. `window::DEFAULT_WIDTH` covers these two
+/// numbers and a test there checks it.
 pub(crate) const CONTENT_WIDTH: i32 = 640;
 pub(crate) const CONTENT_HEIGHT: i32 = 720;
 
@@ -237,19 +211,9 @@ fn show_whole_values(root: &gtk::Widget) {
     }
 }
 
-/// Builds the settings dialog: General, Roblox, Updates, Version, Plugins, FastFlags, one
-/// `AdwPreferencesPage` each.
-///
-/// **`AdwPreferencesDialog`, not `AdwPreferencesWindow`.** The window form has
-/// been deprecated since libadwaita 1.6 and the compiler had been saying so on
-/// every build -- eleven warnings across this module and
-/// `plugin_preferences.rs`, read past all session.
-///
-/// The difference is not cosmetic. An `AdwDialog` is adaptive: it floats over
-/// the parent on a wide screen and becomes a bottom sheet on a narrow one,
-/// which is what the platform now expects of transient in-app content. It also
-/// takes no `transient_for` and no `modal` -- it is presented *against* a
-/// parent widget instead, so those builder calls go away rather than moving.
+/// Builds the settings dialog, one `AdwPreferencesPage` each.
+/// `AdwPreferencesDialog`, not the deprecated `AdwPreferencesWindow`: it is
+/// presented against a parent, with no `transient_for` or `modal`.
 pub fn build_preferences_window(
     parent: &impl IsA<gtk::Window>,
     config: Rc<RefCell<ShellConfig>>,
@@ -262,13 +226,8 @@ pub fn build_preferences_window(
         .content_height(CONTENT_HEIGHT)
         .build();
 
-    // First, because it holds what people come here to change. The Roblox page
-    // was, while it held the build; that is on the Version page now.
-    //
-    // **Five pages where there were seven**, reported as "why are there so many
-    // tabs". Appearance held two groups and Get Plugins three; neither was a
-    // destination, and a tab per group makes somebody hunt through seven pages
-    // for the one row they came to change.
+    // General first, holding what people come to change. Groups share pages
+    // rather than having a tab each.
     let general = build_general_page(config.clone(), config_path.clone());
     add_appearance_groups(&general, config.clone(), config_path.clone());
     window.add(&general);
@@ -295,10 +254,9 @@ pub fn build_preferences_window(
     add_developer_group(parent, &window, config, config_path, &plugins, &installed, &master);
     window.add(&plugins);
     window.add(&build_fastflags_page(config_for_flags, &window));
-    // Rows the chosen runtime cannot honour are greyed with a reason, never
-    // left to save a value that changes nothing (ADR-071). On map and not
-    // here: an `AdwPreferencesDialog` has no children to walk until it is
-    // shown, so a walk now found none and greyed nothing.
+    // Rows the chosen runtime cannot honour are greyed with a reason (ADR-071).
+    // On map, because an `AdwPreferencesDialog` has no children to walk until
+    // shown.
     window.connect_map(move |dialog| {
         show_whole_values(dialog.upcast_ref());
         page_names::keep_whole(dialog.upcast_ref());

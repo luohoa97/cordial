@@ -1,10 +1,6 @@
-//! The Frame rate row: one flag of the profile's `flags.json`, chosen from a list.
-//!
-//! **A view of the FastFlags page's file, not a setting of its own.** The row
-//! removed in #269 had a `shell.json` key, an environment variable, a wire key and
-//! a flag layer, and two places to say one number. The user's file already beats
-//! every plugin and is already kept in force by `flag_reapply`, so writing the
-//! flag there is the whole of it (ADR-051).
+//! The Frame rate row: one flag of the profile's `flags.json`, chosen from a
+//! list. A view of the FastFlags file, not a setting of its own (ADR-051): the
+//! user's file already beats every plugin and `flag_reapply` keeps it in force.
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};

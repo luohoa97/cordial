@@ -1,23 +1,16 @@
-//! What the launcher remembers about this session, for the log export.
+//! What the launcher remembers about this session, for the log export: one file
+//! per session under `$XDG_STATE_HOME/cordial/logs/` ([`logs_dir`]) with
+//! everything printed, client runs included, and two rings in memory for
+//! [`crate::log_export`] (the last run's tail, also read by the crash page, and
+//! the last health lines).
 //!
-//! A crashed client followed by a restart to report it must not have lost the
-//! run, and a desktop or Flatpak launch leaves stdout nowhere a user can find.
-//! So the launcher writes one file per session under
-//! `$XDG_STATE_HOME/cordial/logs/` ([`logs_dir`]) holding everything it printed,
-//! client runs included, and keeps two rings in memory for the Report a Problem
-//! screen ([`crate::log_export`]): the most recent run's output tail, which the
-//! crash page also reads, and the last few `[cordial] health:` lines.
+//! Lines are stamped and redacted before they reach the disk
+//! ([`crate::log_export::Redactor::redact_line`]), since the file will be
+//! attached to an issue unread. The rings stay raw until export.
 //!
-//! Every line is stamped (RFC 3339 local time with offset, as
-//! `native/liblog.cpp` writes) and redacted before it reaches the disk, with
-//! [`crate::log_export::Redactor::redact_line`], because a file in a user's home
-//! will be attached to an issue unread. The rings stay raw and are redacted at
-//! export.
-//!
-//! [`install`] points fd 1 and 2 at pipes and forwards every byte to the
-//! originals, unstamped and unredacted, from a thread. The cost is that neither
-//! is a terminal to `isatty` any more, so GLib stops colouring warnings.
-//! `CORDIAL_NO_LOG_CAPTURE=1` skips it all, file included.
+//! [`install`] points fd 1 and 2 at pipes and forwards every byte unchanged to
+//! the originals, so neither is a terminal to `isatty` any more.
+//! `CORDIAL_NO_LOG_CAPTURE=1` skips it all.
 
 use std::collections::VecDeque;
 use std::io::{Read, Write};
@@ -26,18 +19,15 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-/// Session files always kept on disk. Older ones are deleted when a new one
-/// opens, once they are past [`KEPT_FOR`] or [`KEPT_BYTES`]: by count alone, a
-/// client that failed to start and was retried ten times deleted the session
-/// somebody wanted to report.
+/// Session files always kept. Older ones go once past [`KEPT_FOR`] or
+/// [`KEPT_BYTES`]; by count alone, ten retries of a failing client deleted the
+/// session somebody wanted to report.
 const KEPT_SESSIONS: usize = 10;
 const KEPT_FOR: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const KEPT_BYTES: u64 = 200 * 1024 * 1024;
-/// A session file past this is renamed to `.log.1` (replacing any earlier one)
-/// and started again, so a runaway print keeps the end of the session, which
-/// is where a crash is. Its beginning, which names the versions and the
-/// graphics card, is copied to `.log.start` the first time. A normal session is
-/// a few hundred kilobytes.
+/// Past this a session file rolls to `.log.1`, so a runaway print keeps the
+/// end, where a crash is; the beginning, with versions and graphics card, goes
+/// to `.log.start` once.
 const ROLL_BYTES: u64 = 16 * 1024 * 1024;
 /// A line printed over and over is written once, then counted, and the count is
 /// written this often while it goes on.
@@ -334,10 +324,9 @@ fn tee(fd: i32) -> std::io::Result<()> {
     }
 }
 
-/// Read `reader` to EOF, writing each chunk to `out` and recording complete
-/// lines. **Keeps draining if `out` has gone**: a reader that stopped on a
-/// write error would fill the pipe and block the launcher's next `println!`,
-/// which is a much worse failure than losing the terminal.
+/// Read `reader` to EOF, writing to `out` and recording lines. Keeps draining
+/// if `out` is gone, or the pipe fills and the launcher's next `println!`
+/// blocks.
 fn forward(reader: i32, out: i32) {
     use std::os::fd::FromRawFd;
     // SAFETY: both descriptors were created by `tee` and are owned here.

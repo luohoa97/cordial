@@ -1,14 +1,9 @@
-//! The Version page: which Roblox build this profile runs, and which builds
-//! Cordial is keeping (ADR-033's picker).
-//!
-//! One list, one row per build, each carrying its own actions: a tick on the one
-//! this profile uses, play to use it and launch now, and remove.
-//!
-//! Below, the x86-64 versions the mirror lists that are not kept, each with a
-//! download. That list is asked for when this page is first shown, never at
-//! startup. A download passes the same signature check as an update, goes into
-//! the store and becomes this profile's pin: unpinned it would be the oldest
-//! entry and pruned at the next launch.
+//! The Version page: which Roblox build this profile runs and which builds
+//! Cordial keeps (ADR-033), with a row's actions to use, launch or remove it.
+//! Below are the mirror's x86-64 versions not kept, listed when the page is
+//! first shown. A download passes the update's signature check and becomes this
+//! profile's pin, or it would be the oldest entry and pruned at the next
+//! launch.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -33,13 +28,9 @@ use crate::shell_config::ShellConfig;
 /// sets server-side, whenever it chooses, and every pin ends there eventually.
 const SERVER_MINIMUM: &str = "A pinned build that stops joining games was retired by Roblox, not broken by Cordial.";
 
-/// What a row says about one build, beneath its version number.
-///
-/// `loaded_by` is compared against this Cordial because that is the claim the
-/// record supports: the engine got through `dlopen` with this shim. A different
-/// Cordial having loaded it says less, and no record at all is not a sign of
-/// trouble -- every build kept before the record existed has none -- so it is
-/// worded as unknown rather than as a warning.
+/// The line under a version number. `loaded_by` is compared with this Cordial,
+/// as the record means this shim got it through `dlopen`. No record is worded
+/// as unknown, not a warning: older builds have none.
 pub fn describe(entry: &Entry, current: Option<&str>, this_cordial: &str) -> String {
     let mut parts: Vec<String> = Vec::new();
     if current == Some(entry.version.as_str()) {
@@ -77,11 +68,9 @@ fn subtitle(active: bool, detail: &str) -> String {
     }
 }
 
-/// The versions offered for download, minus every build the store already has
-/// whole. The two sources spell one build differently -- the mirror's
-/// `2.738.1397` is the store's `2.738.0.1397` -- so this compares builds, not
-/// strings. A build kept without its APK is still offered, because downloading
-/// it is how it becomes choosable.
+/// The versions offered for download, minus those the store has whole. Compares
+/// builds, not strings (the mirror's `2.738.1397` is the store's
+/// `2.738.0.1397`). A build kept without its APK is still offered.
 pub fn downloadable<'a>(offered: &'a [Available], kept: &[Entry]) -> Vec<&'a Available> {
     offered
         .iter()
@@ -200,12 +189,10 @@ pub fn build_version_page(
         runtimes.add(&row);
     }
 
-    // **The one strong reference to the view, and it has to exist.** Every
-    // handler on a row holds a `Weak`, so with nothing holding the view it was
-    // dropped as this function returned and `repopulate_soon` found nothing to
-    // repopulate. Held by a signal on the page, it lives exactly as long as the
-    // page does. The mirror is asked here, on first showing, rather than when
-    // Settings is built: most openings of Settings never visit this page.
+    // The one strong reference to the view: row handlers hold a `Weak`, so
+    // without this it drops on return. The page's signal keeps it as long as
+    // the page. The mirror is asked on first showing, as most openings of
+    // Settings never come here.
     let held = view.clone();
     page.connect_map(move |_| ask(&held));
     page
@@ -310,10 +297,8 @@ fn populate(view: &Rc<View>) {
     // pin that cannot be honoured stops this profile launching at all.
     let status = adw::ActionRow::builder().title("").build();
     status.set_visible(false);
-    // Derived from the state rather than raised by the click, because every
-    // choice repopulates this page and an event-driven message would vanish
-    // with the rows. It stands for as long as the profile would run a build
-    // older than the one it last ran.
+    // Derived from state rather than the click, because every choice
+    // repopulates the page and an event's message would vanish with the rows.
     let target = pinned.clone().or_else(|| current.clone());
     if let Some(warning) = target
         .as_deref()
@@ -420,10 +405,8 @@ fn populate(view: &Rc<View>) {
     refresh_download_dialog(view);
 }
 
-/// The mirror's versions, as plain rows in a dialog. No architecture is named:
-/// the mirror provider already filters by the host's own ABI
-/// (`cordial_update::apk::HOST_ABI`), so every row this can show is one this
-/// machine can run.
+/// The mirror's versions in a dialog. No architecture is named: the provider
+/// already filters by the host's ABI.
 fn open_download_dialog(view: &Rc<View>, from: &adw::ActionRow) {
     tracing::debug!(target: "update", "Cordial (android) download dialog opened");
     let rows = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).build();
@@ -586,13 +569,8 @@ fn show_status(status: &adw::ActionRow, title: &str, detail: &str) {
     status.set_visible(true);
 }
 
-/// Clicking the row makes it this profile's build; play does that and then
-/// launches.
-///
-/// Play writes the pin rather than overriding one launch. ADR-033 left a
-/// per-launch override out on purpose -- cheap to add, impossible to take away
-/// -- so pressing play on an old build leaves the profile on it, and the tick
-/// moving to that row is what says so.
+/// Clicking the row makes it this profile's build; play also launches. Play
+/// writes the pin: ADR-033 left a per-launch override out on purpose.
 fn connect_use(
     row: &adw::ActionRow,
     play: &gtk::Button,
