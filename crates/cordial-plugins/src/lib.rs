@@ -50,14 +50,17 @@ pub mod state;
 pub mod unpack;
 pub mod urlopen;
 
-/// An empty directory under the temp dir for one test. New on every call, so
-/// that two tests with one tag, or two checkouts running their tests at once,
-/// cannot empty each other's.
+/// An empty directory under the temp dir for one test. The same test gets the
+/// same one on every run, so that nothing piles up in a `/tmp` that is RAM, and
+/// another checkout gets its own, so that two testing at once cannot empty each
+/// other's.
 #[cfg(test)]
 pub(crate) fn scratch(tag: &str) -> std::path::PathBuf {
-    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("cordial-plugins-{tag}-{}-{n}", std::process::id()));
+    use std::hash::{Hash, Hasher};
+    let mut checkout = std::collections::hash_map::DefaultHasher::new();
+    env!("CARGO_MANIFEST_DIR").hash(&mut checkout);
+    let test = std::thread::current().name().unwrap_or("main").replace("::", ".");
+    let dir = std::env::temp_dir().join(format!("cordial-plugins-tests-{:x}", checkout.finish())).join(test).join(tag);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
