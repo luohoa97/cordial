@@ -224,10 +224,8 @@ fn fake() -> &'static Fake {
                 self.0.mirror_core_event(n, p)
             }
         }
-        let f: &'static Fake = Box::leak(Box::new(Fake {
-            overlays: Mutex::new(BTreeMap::new()),
-            flag_writes: Mutex::new(Vec::new()),
-        }));
+        let f: &'static Fake =
+            Box::leak(Box::new(Fake { overlays: Mutex::new(BTreeMap::new()), flag_writes: Mutex::new(Vec::new()) }));
         install(Box::new(Forward(f)));
         f
     })
@@ -977,11 +975,8 @@ fn reconcile_fixture(tag: &str, ids: &[&str]) -> (PathBuf, PathBuf, PathBuf, Pat
     for id in ids {
         let dir = user.join(id);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(
-            dir.join("plugin.json"),
-            format!(r#"{{"id":"{id}","entry":"main.ts","capabilities":["log"]}}"#),
-        )
-        .unwrap();
+        std::fs::write(dir.join("plugin.json"), format!(r#"{{"id":"{id}","entry":"main.ts","capabilities":["log"]}}"#))
+            .unwrap();
         std::fs::write(dir.join("main.ts"), "// v1\n").unwrap();
         grants.insert((*id).into(), serde_json::json!(["log"]));
     }

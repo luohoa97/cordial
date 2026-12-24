@@ -125,7 +125,13 @@ fn wait_for_approval(want: &cordial_plugins::reconcile::Desired, shared: &Shared
     );
 }
 
-pub(super) fn reconcile_tick_with(system_root: &Path, user_root: &Path, profile: &Path, hooks: &Hooks, shared: &Shared) {
+pub(super) fn reconcile_tick_with(
+    system_root: &Path,
+    user_root: &Path,
+    profile: &Path,
+    hooks: &Hooks,
+    shared: &Shared,
+) {
     // Cheap and idempotent: a process group that already died answers with
     // ESRCH, which `kill_process_group` already swallows, and a process
     // group still dying just gets signalled again -- SIGKILL cannot be
