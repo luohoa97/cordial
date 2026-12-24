@@ -310,12 +310,11 @@ pub fn build(
     body.append(&page);
     toasts.set_child(Some(&body));
 
-    // --- seam for the engine's surface ----------------------------------- The
-    // same window definition `cordial-runtime` hosts the engine's surface in
-    // (`host_window`, ADR-011). For the T3 handoff, add a `gtk::Stack` page
-    // under the toolbar view rather than another window: ADR-002 wants the
-    // shell hidden, not destroyed, in case the UI plugin crashes.
-    // -----------------------------------------------------------------------
+    // The seam for the engine's surface: the same window definition
+    // `cordial-runtime` hosts it in (`host_window`, ADR-011). For the T3
+    // handoff, add a `gtk::Stack` page under the toolbar view rather than
+    // another window: ADR-002 wants the shell hidden, not destroyed, in case the
+    // UI plugin crashes.
 
     // The saved window state of the profile about to launch, read before the
     // window exists so the saved size reaches `HostWindow::new`. An unusable
