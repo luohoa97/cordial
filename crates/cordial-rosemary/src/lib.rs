@@ -320,10 +320,13 @@ pub fn flatpak_library_path(conf: &Path, user: Option<&OsStr>) -> Option<OsStrin
 
 /// Processes of this user whose environment names `prefix` as their Rosemary
 /// prefix: the client, and the `rosemary server` it starts, which is not a
-/// child and outlives it. Found by the variable Cordial itself set, so nothing
-/// depends on a process name, and another Rosemary on another prefix is left
-/// alone. This crate has no unsafe code (ADR-036), so a subreaper is not an
-/// option; `/proc` is.
+/// child and outlives it. Found by the variable Cordial itself set, so another
+/// Rosemary on another prefix is left alone. This crate has no unsafe code
+/// (ADR-036), so a subreaper is not an option; `/proc` is.
+///
+/// The variable alone is not enough: a link opened from the game starts
+/// `xdg-open` with it, and a browser started that way would be killed with the
+/// game. So the process must also be running Rosemary.
 pub fn stragglers(prefix: &Path) -> Vec<u32> {
     let want = format!("ROSEMARY_PREFIX={}", prefix.display());
     let me = std::process::id();
@@ -336,7 +339,16 @@ pub fn stragglers(prefix: &Path) -> Vec<u32> {
                 .map(|raw| raw.split(|b| *b == 0).any(|entry| entry == want.as_bytes()))
                 .unwrap_or(false)
         })
+        .filter(|pid| runs_rosemary(*pid))
         .collect()
+}
+
+/// Whether `pid` has a program called `rosemary` mapped. Not `/proc/<pid>/exe`,
+/// which is the dynamic loader when the AppImage uses its own glibc.
+fn runs_rosemary(pid: u32) -> bool {
+    std::fs::read(format!("/proc/{pid}/maps")).is_ok_and(|maps| {
+        String::from_utf8_lossy(&maps).lines().any(|line| line.trim_end_matches(" (deleted)").ends_with("/rosemary"))
+    })
 }
 
 /// End everything left on `prefix`: ask, wait a moment, then insist. Run when

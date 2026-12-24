@@ -248,10 +248,9 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
     };
 
     // Polled rather than waited on, so a stop from the launcher is noticed.
-    // The runtime is asked through the protocol first; if there is no link, or
-    // it has not gone [`STOP_GRACE`] later, it is killed. SIGTERM is not sent:
-    // this crate has no unsafe code and no `kill(2)` wrapper (ADR-036), and a
-    // runtime that ignores the protocol has earned the kill.
+    // The runtime is asked through the protocol, or with SIGTERM when there is
+    // no link, and killed if it has not gone [`STOP_GRACE`] later. The signal
+    // goes through the system `kill`: this crate has no unsafe code (ADR-036).
     let mut asked_at: Option<std::time::Instant> = None;
     let status = loop {
         if let Some(status) = child.try_wait()? {
@@ -261,7 +260,8 @@ pub fn run(cfg: Config) -> std::io::Result<Summary> {
             let started = *asked_at.get_or_insert_with(|| {
                 tracing::info!(target: "session", "the launcher asked for a stop");
                 if !relay.forward_stop(STOP_GRACE) {
-                    tracing::warn!(target: "session", "no link to pass the stop over");
+                    tracing::warn!(target: "session", "no link to pass the stop over; sending SIGTERM");
+                    let _ = Command::new("kill").arg("-TERM").arg(child.id().to_string()).status();
                 }
                 std::time::Instant::now()
             });

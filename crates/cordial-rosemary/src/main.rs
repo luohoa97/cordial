@@ -170,9 +170,11 @@ fn main() {
     sweep(&prefix);
     // Swept first: the server holds the same pipes open, and the pumps would
     // wait for it. The pipes close with the child, so these end; waiting for them is what
-    // keeps the client's last lines (the crash page's evidence) from being lost.
-    for pump in pumps {
-        let _ = pump.join();
+    // keeps the client's last lines (the crash page's evidence) from being lost. Not
+    // without limit: a program the game opened may hold them, and is not swept.
+    let deadline = std::time::Instant::now() + Duration::from_secs(1);
+    while pumps.iter().any(|pump| !pump.is_finished()) && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
     }
     with(&history, History::end);
     server.shut_down();

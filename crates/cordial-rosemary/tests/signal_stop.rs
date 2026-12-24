@@ -1,9 +1,17 @@
 //! The binary against a stand-in `rosemary`: a signal has to end what the
-//! client left behind and save the game, not only this process.
+//! client left behind and save the game, not only this process, and leave a
+//! browser the game opened alone.
 
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Stdio};
+
+/// Not a test: what the copy of this binary named `rosemary` runs below.
+#[test]
+#[ignore = "the stand-in for the server"]
+fn stand_in_server() {
+    std::thread::sleep(std::time::Duration::from_secs(60));
+}
 
 #[test]
 fn a_signal_sweeps_the_prefix_and_saves_the_game() {
@@ -11,11 +19,14 @@ fn a_signal_sweeps_the_prefix_and_saves_the_game() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let fake = dir.join("rosemary");
-    // The background `sleep` stands for the server, which is not the child this
-    // process knows about and only the sweep finds.
+    // The server is not the child this process knows about: only the sweep finds
+    // it. The `sleep` stands for the browser, holding the same pipes open.
+    let server = dir.join("server");
+    std::fs::create_dir(&server).unwrap();
+    std::fs::copy(std::env::current_exe().unwrap(), server.join("rosemary")).unwrap();
     std::fs::write(
         &fake,
-        "#!/bin/sh\nsleep 60 &\necho '[FLog::GameJoinLoadTime] Report game_join_loadtime: placeid:1818, userid:1, universeid:13058, '\nexec sleep 60\n",
+        "#!/bin/sh\nd=$(dirname \"$0\")\n\"$d/server/rosemary\" --ignored --exact stand_in_server >/dev/null &\necho $! > \"$d/server.pid\"\nsleep 60 &\necho $! > \"$d/browser.pid\"\necho '[FLog::GameJoinLoadTime] Report game_join_loadtime: placeid:1818, userid:1, universeid:13058, '\nexec sleep 60\n",
     )
     .unwrap();
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -44,12 +55,19 @@ fn a_signal_sweeps_the_prefix_and_saves_the_game() {
 
     Command::new("kill").arg("-TERM").arg(runtime.id().to_string()).status().unwrap();
     let status = runtime.wait().unwrap();
-    let left = cordial_rosemary::stragglers(&prefix);
-    cordial_rosemary::sweep(&prefix);
+    // A zombie has no command line, so an unreaped one does not count.
+    let alive = |name: &str| {
+        let pid = std::fs::read_to_string(dir.join(name)).unwrap();
+        let alive = std::fs::read(format!("/proc/{}/cmdline", pid.trim())).is_ok_and(|line| !line.is_empty());
+        let _ = Command::new("kill").arg("-KILL").arg(pid.trim()).stderr(Stdio::null()).status();
+        alive
+    };
+    let (server, browser) = (alive("server.pid"), alive("browser.pid"));
     let games = cordial_host_core::play_history::load(&dir).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
 
-    assert!(left.is_empty(), "still on the prefix: {left:?}");
+    assert!(!server, "the server is still on the prefix");
+    assert!(browser, "the browser was killed with the game");
     assert!(status.success(), "a requested stop is not a crash: {status}");
     assert_eq!(games.iter().map(|game| game.universe).collect::<Vec<_>>(), [13058]);
 }
