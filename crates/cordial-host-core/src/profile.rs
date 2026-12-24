@@ -614,7 +614,24 @@ pub fn engine_data_dir(profile_dir: &Path) -> PathBuf {
     profile_dir.join("data")
 }
 
-/// Bytes under `<profile>/data`, or 0 if it is absent or unreadable.
+/// Everything "stored data" means for a profile: the phone build's, the Quest
+/// build's and the macOS client's prefix, each with the name it is moved aside
+/// to while it is deleted.
+///
+/// Always the profile's own prefix, never `ROSEMARY_PREFIX`: that variable can
+/// point at a prefix shared with something else, which is not this profile's to
+/// delete. Cordial (rosemary) keeps its Roblox settings, caches and cookies
+/// there; the saved sign-in lives in the secret store and is handed to the
+/// client again at the next launch.
+fn stored_data(profile_dir: &Path) -> [(PathBuf, &'static str); 3] {
+    [
+        (engine_data_dir(profile_dir), "data.clearing"),
+        (engine_data_dir(&engine_root(profile_dir, Build::Quest)), "quest-data.clearing"),
+        (profile_dir.join("rosemary").join("prefix"), "rosemary-prefix.clearing"),
+    ]
+}
+
+/// Bytes of [`stored_data`], or 0 if it is absent or unreadable.
 ///
 /// Best effort: this exists to put a number on a button, and a dialog that
 /// refused to open because a directory walk hit a permission error would be
@@ -632,12 +649,13 @@ pub fn engine_data_bytes(profile_dir: &Path) -> u64 {
         }
     }
     let mut total = 0;
-    walk(&engine_data_dir(profile_dir), &mut total);
-    walk(&profile_dir.join("rosemary").join("prefix"), &mut total);
+    for (dir, _) in stored_data(profile_dir) {
+        walk(&dir, &mut total);
+    }
     total
 }
 
-/// Delete `<profile>/data`, returning what it freed.
+/// Delete a profile's [`stored_data`], returning what it freed.
 ///
 /// Takes the profile's claim itself and holds it until it is done: a client can
 /// start while the question "clear it?" is on the screen, and it must not lose
@@ -652,15 +670,7 @@ pub fn clear_engine_data(name: &str) -> Result<u64, String> {
     let claim = acquire(name).map_err(|e| e.to_string())?;
     let profile_dir = claim.profile_dir();
     let freed = engine_data_bytes(profile_dir);
-    // Always the profile's own prefix, never `ROSEMARY_PREFIX`: that variable
-    // can point at a prefix shared with something else, which is not this
-    // profile's to delete. The macOS client's prefix is stored data too (Cordial (rosemary) keeps its
-    // Roblox settings, caches and cookies there). The saved sign-in lives in the
-    // secret store and is handed to the client again at the next launch.
-    for (dir, aside_name) in [
-        (engine_data_dir(profile_dir), "data.clearing"),
-        (profile_dir.join("rosemary").join("prefix"), "rosemary-prefix.clearing"),
-    ] {
+    for (dir, aside_name) in stored_data(profile_dir) {
         if !dir.exists() {
             continue;
         }
@@ -1712,26 +1722,27 @@ mod tests {
     }
 
     #[test]
-    fn clearing_stored_data_takes_the_two_directories_and_nothing_else() {
+    fn clearing_stored_data_takes_every_builds_data_and_nothing_else() {
         let (root, _g) = scratch("clear");
         let profile = root.join("p");
-        for d in ["data/files", "data.clearing", "rosemary/prefix/drive", "rosemary/other"] {
+        for d in ["data/files", "data.clearing", "quest/data", "quest/run", "rosemary/prefix/drive", "rosemary/other"] {
             std::fs::create_dir_all(profile.join(d)).unwrap();
         }
         std::fs::write(profile.join("data/files/a"), [0; 100]).unwrap();
+        std::fs::write(profile.join("quest/data/v"), [0; 3]).unwrap();
         std::fs::write(profile.join("rosemary/prefix/drive/b"), [0; 20]).unwrap();
         // What an interrupted clear leaves behind. It must not block this one.
         std::fs::write(profile.join("data.clearing/old"), "x").unwrap();
-        for kept in ["cookies", "flags.json", "rosemary/other/c"] {
+        for kept in ["cookies", "flags.json", "quest/run/r", "rosemary/other/c"] {
             std::fs::write(profile.join(kept), "keep").unwrap();
         }
 
-        assert_eq!(clear_engine_data("p"), Ok(120));
+        assert_eq!(clear_engine_data("p"), Ok(123));
 
-        for gone in ["data", "data.clearing", "rosemary/prefix", "rosemary-prefix.clearing"] {
+        for gone in ["data", "data.clearing", "quest/data", "rosemary/prefix", "rosemary-prefix.clearing"] {
             assert!(!profile.join(gone).exists(), "{gone} must be gone");
         }
-        for kept in ["cookies", "flags.json", "rosemary/other/c"] {
+        for kept in ["cookies", "flags.json", "quest/run/r", "rosemary/other/c"] {
             assert_eq!(std::fs::read_to_string(profile.join(kept)).unwrap(), "keep", "{kept}");
         }
         assert_eq!(clear_engine_data("new"), Ok(0), "nothing stored is not a failure");

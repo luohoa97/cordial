@@ -233,10 +233,10 @@ pub fn header_button(parent: &impl IsA<gtk::Window>, config: Rc<RefCell<ShellCon
                             |report: &dyn Fn(cordial_update::provider::Progress)| {
                                 let cancel = cordial_update::provider::Cancel::new();
                                 cordial_update::provider::update_store(
-                    &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions()),
-                    &cancel,
-                    &mut |p| report(p),
-                )
+                                    &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions),
+                                    &cancel,
+                                    &mut |p| report(p),
+                                )
                                 .map_err(|e| e.to_string())
                             },
                             move |step| crate::download_progress::show_on_button(&header, Some(&step)),
@@ -1001,7 +1001,7 @@ pub fn present(
                         // `Any` and an Update press then reinstalled the build
                         // already in use -- that is gone with the source.
                         cordial_update::provider::update_store(
-                            &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions()),
+                            &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions),
                             &cancel,
                             &mut |p| report(p),
                         )
