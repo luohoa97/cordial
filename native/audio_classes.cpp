@@ -970,7 +970,9 @@ private:
 
 // --------------------------------------- org.webrtc.voiceengine.WebRtcAudioTrack
 //
-// The voice-chat downlink. No live voice call has been run. The engine provides
+// The voice-chat downlink; the dex's only `org/webrtc` classes are the three
+// `voiceengine` ones (docs/analysis/observed-java-surface.md). No live voice
+// call has been run. The engine provides
 // `nativeCacheDirectBufferAddress` and `nativeGetPlayoutData` through
 // `RegisterNatives`, hence `find_registered_native`.
 //

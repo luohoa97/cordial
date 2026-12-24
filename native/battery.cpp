@@ -171,7 +171,8 @@ void register_battery_classes(jnivm::ENV* env) {
 extern "C" {
 
 /// `NativeGLInterface.reportBatteryStateChanged(II)V`. `status` and `plugged`
-/// are Android's `BatteryManager` raw values.
+/// are Android's `BatteryManager` raw values (`INFERRED`, see this file's
+/// header).
 int cordial_report_battery_state_changed(void* fn, int status, int plugged, char* err,
                                           size_t err_len) {
     using Call = void (*)(JNIEnv*, jclass, jint, jint);

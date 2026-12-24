@@ -184,7 +184,7 @@ static const char* device_identity_label() {
 
 /// The `getPlatformName()` answer that goes with the device identity, so
 /// `android_classes.cpp` cannot disagree with the User-Agent and `BuildInfo`
-/// model.
+/// model. mocktail's matching PC profile answers `Windows` too.
 const char* device_platform_name() {
     switch (device_identity()) {
         case DeviceIdentity::PcWindows11:   return "Windows";
@@ -1861,7 +1861,8 @@ int cordial_init_storage_manager(void* fn, const char* a, const char* b, char* e
     try {
         // **An instance, not the class.** The method is not ACC_STATIC, so the
         // second argument is `this`. Passing the `Class` object succeeds and
-        // hands the engine the wrong kind of receiver.
+        // hands the engine the wrong kind of receiver. mocktail passes a
+        // `NewObject` of `LocalStorageManager` here.
         auto cls = env->GetClass("com/roblox/client/LocalStorageManager");
         auto self = std::make_shared<jnivm::Object>();
         self->clazz = cls;

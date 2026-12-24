@@ -419,7 +419,8 @@ void register_local_storage_classes(ENV* env) {
 extern "C" {
 
 /// `ILocalStorageHandlerCore.setPlatformImpl(IPlatformLocalStorageHandler)`, a
-/// static native. The returned core is discarded. Needs the `WeakReference` and
+/// static native (mocktail passes the class as the receiver). The returned core
+/// is discarded. Needs the `WeakReference` and
 /// `identityHashCode` classes above (docs/analysis/flag-init.md §40).
 int cordial_local_storage_set_platform_impl(void* fn, char* err, size_t err_len) {
     using Call = jobject (*)(JNIEnv*, jclass, jobject);
