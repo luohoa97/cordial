@@ -29,8 +29,8 @@
 // plugin that Settings advertises by name.
 //
 // Nothing caught it because nothing ran it: the plugin tests in
-// `crates/cordial-plugins` drive `host::Session`, which the client never
-// constructs, and the host the client does run is
+// `crates/cordial-plugins` drove `host::Session`, a second host the client
+// never constructed, and the host the client does run is
 // `crates/cordial-runtime/src/plugin_host.rs`. `plugin_call_shapes.rs` now
 // checks every method these shipped plugins name against the one closed table
 // both hosts agree on, which is the half of this that a test can hold.

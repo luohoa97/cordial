@@ -1,9 +1,9 @@
 //! Every method the shipped plugins call must be a method that exists, with a shape the handler
 //! accepts and a capability the manifest requests.
 //!
-//! **Do not rely on the `host::Session` tests for this.** `Session` is constructed only by
-//! tests; the host `cordial-run` runs is `cordial_plugin_host`, so a plugin can be refused
-//! everything while those tests stay green.
+//! **Do not rely on this crate's end to end tests for this.** They serve requests with a
+//! few lines of their own; the host `cordial-run` runs is `cordial_plugin_host`, so a plugin
+//! can be refused everything while those tests stay green.
 //!
 //! A text check cannot prove a plugin works; that needs a client run. It reads the plugins as
 //! text because running them needs Deno, a profile and a grant, and a test that skips itself
