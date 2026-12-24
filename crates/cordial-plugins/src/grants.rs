@@ -191,9 +191,7 @@ mod tests {
 
     fn scratch(tag: &str) -> (PathBuf, std::sync::MutexGuard<'static, ()>) {
         let guard = ENV.lock().unwrap_or_else(|e| e.into_inner());
-        let root = std::env::temp_dir().join(format!("cordial-grants-test-{tag}"));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
+        let root = crate::scratch(tag);
         // The override would otherwise point every profile at one file, which
         // is the arrangement these tests exist to prove is gone.
         std::env::remove_var("CORDIAL_PLUGIN_GRANTS");

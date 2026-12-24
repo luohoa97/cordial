@@ -49,3 +49,16 @@ pub mod source;
 pub mod state;
 pub mod unpack;
 pub mod urlopen;
+
+/// An empty directory under the temp dir for one test. New on every call, so
+/// that two tests with one tag, or two checkouts running their tests at once,
+/// cannot empty each other's.
+#[cfg(test)]
+pub(crate) fn scratch(tag: &str) -> std::path::PathBuf {
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("cordial-plugins-{tag}-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}

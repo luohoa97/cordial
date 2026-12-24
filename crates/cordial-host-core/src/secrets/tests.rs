@@ -1,14 +1,7 @@
 use super::choice::change_with;
 use super::*;
+use crate::scratch;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
-
-fn scratch(tag: &str) -> PathBuf {
-    let p = std::env::temp_dir().join(format!("cordial-secrets-test-{tag}"));
-    let _ = std::fs::remove_dir_all(&p);
-    std::fs::create_dir_all(&p).unwrap();
-    p
-}
 
 /// What the probe says, for a test that must not depend on the machine it
 /// runs on.

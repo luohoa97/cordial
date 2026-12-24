@@ -319,14 +319,8 @@ pub fn file_into_store(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch;
     use std::io::Write;
-
-    fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("cordial-update-install-{tag}"));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
 
     /// A zip holding whatever entries are named. Not an APK and not a Roblox
     /// byte: the entry path is what this code acts on, and the contents are

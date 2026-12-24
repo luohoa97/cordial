@@ -512,6 +512,4 @@ mod tests {
             other => panic!("expected an error, got {other:?}"),
         }
     }
-
-
 }

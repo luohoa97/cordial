@@ -202,13 +202,7 @@ fn link_tree(src: &Path, dest: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn scratch(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("cordial-mac-stage-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
-        fs::create_dir_all(&d).unwrap();
-        d
-    }
+    use crate::scratch;
 
     fn app_in(root: &Path) -> PathBuf {
         let app = root.join("builds/RobloxPlayer.app");

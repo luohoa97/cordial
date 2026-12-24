@@ -416,15 +416,9 @@ fn copy_capped(from: &mut impl Read, to: &mut impl Write, budget: u64) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch;
     use std::io::Cursor;
     use zip::write::SimpleFileOptions;
-
-    fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("cordial-update-apk-{tag}"));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
 
     /// An ordinary, honest APK-shaped archive.
     fn good_apk() -> Vec<u8> {

@@ -654,9 +654,7 @@ mod tests {
     }
 
     fn scratch(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join("cordial-apksig-tests");
-        std::fs::create_dir_all(&dir).expect("scratch dir");
-        dir.join(name)
+        crate::scratch("apksig").join(name)
     }
 
     #[test]

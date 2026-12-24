@@ -612,13 +612,7 @@ mod tests {
     use super::*;
     use crate::capability::Capability;
     use crate::registry::Index;
-
-    fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("cordial-unpack-{tag}"));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
+    use crate::scratch;
 
     /// Compress a tar somebody built with [`tar::Builder`].
     fn compress(tar: Vec<u8>) -> Vec<u8> {
