@@ -401,9 +401,9 @@ fn apply_client_settings(command: &mut Command, config: &shell_config::ShellConf
     pass(command, "graphics", (config.graphics != "automatic").then_some(&config.graphics));
 
     // As the Renderer row above: absent is the one state in which a plugin's
-    // `CordialPresentMode` counts (ADR-007, ADR-020). FIFO is the default
-    // selection, so a fresh install does outrank a plugin; MAILBOX's power cost
-    // is not a plugin's to spend.
+    // `CordialPresentMode` counts (ADR-007, ADR-020). Mailbox is the default
+    // selection, so a fresh install does outrank a plugin; its power cost is not
+    // a plugin's to spend.
     pass(command, "present_mode", config.present_mode.as_env());
 
     // Sent only when off: on the client, absent means on and only "0" disables,

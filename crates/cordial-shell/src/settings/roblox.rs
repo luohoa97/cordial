@@ -18,11 +18,9 @@ use cordial_shell::secrets::{self, Choice};
 
 use super::{choose_file, notice, offer_destructive, suffix_button};
 
-/// The two lines under "Roblox build": which build a profile on Latest runs, and
-/// how it came to be in the store -- a fact read off the entry, not a guess.
-///
-/// `overridden` is `CORDIAL_APK`, which replaces the store for a run and is said
-/// first because it changes what the rest of the line means.
+/// The lines under "Roblox build": which build a profile on Latest runs and how
+/// it came to be in the store. `overridden` (`CORDIAL_APK`) replaces the store
+/// for a run, so it is said first.
 fn build_subtitle(latest: Option<&cordial_update::store::Entry>, overridden: bool) -> String {
     let mut lines = Vec::new();
     if overridden {
@@ -40,15 +38,11 @@ fn build_subtitle(latest: Option<&cordial_update::store::Entry>, overridden: boo
     lines.join("\n")
 }
 
-/// The build row: what Latest runs, how to get a newer one, and the two imports.
-///
-/// Returns the progress meter too, for the caller to put under the row: a bar
-/// inside an `AdwActionRow` fights the suffix buttons for width. Every action
-/// calls the one `refresh` closure when it ends, or the row goes stale.
-///
-/// A file or Sober's build is *imported* into the store, never followed
-/// (ADR-054). **Import from Sober is offered only when Sober's directory holds a
-/// build the store does not**, and nothing here says Cordial depends on Sober.
+/// The build row and its imports. Returns the progress meter for the caller to
+/// put under the row, as a bar in an `AdwActionRow` fights the suffix buttons.
+/// Every action ends by calling `refresh`. A file or Sober's build is imported
+/// into the store, never followed (ADR-054); Import from Sober is offered only
+/// when Sober holds a build the store does not.
 pub(crate) fn build_build_row(window: &gtk::Window, on_changed: Rc<dyn Fn()>) -> (Vec<adw::ActionRow>, Rc<Meter>) {
     let row = adw::ActionRow::builder().title("Roblox build").build();
 
@@ -89,10 +83,9 @@ pub(crate) fn build_build_row(window: &gtk::Window, on_changed: Rc<dyn Fn()>) ->
             let blocked = install::updates_blocked().is_some();
             download.set_sensitive(!blocked);
             import_file.set_sensitive(!blocked);
-            // Off the GTK thread, hidden until it answers: `sober_offer` streams
-            // Sober's 116 MB engine past a version scanner, which blocked
-            // opening Settings for about half a second whenever Sober is
-            // installed (about 0.4 ms when it is not).
+            // Off the GTK thread: `sober_offer` streams Sober's 116 MB engine
+            // past a version scanner, about half a second when Sober is
+            // installed.
             sober_row.set_visible(false);
             let sober_row = sober_row.clone();
             crate::updater::on_worker(
@@ -118,10 +111,9 @@ pub(crate) fn build_build_row(window: &gtk::Window, on_changed: Rc<dyn Fn()>) ->
     (vec![row, file_row, sober_row], meter)
 }
 
-/// One handler, two meanings, decided by whether a download is running --
-/// `Some` while it is, holding the token that stops it. Two handlers (one to
-/// start, one connected later to cancel) both fire on the second press, and
-/// the first of them starts another download.
+/// One handler for both meanings: `Some` while a download runs, holding the
+/// token that stops it. With two handlers the second press fires both, and the
+/// first starts another download.
 fn wire_download(
     download: &gtk::Button,
     import_sober: &gtk::Button,
@@ -346,14 +338,8 @@ fn sign_in_row(window: &gtk::Window) -> adw::ComboRow {
     row
 }
 
-/// "Roblox" — where the build is.
-///
-/// The whole reason `cordial-shell` could not launch anything: nothing
-/// persisted where a Roblox build lived, so the only route to a running client
-/// was a hand-typed command line. Both rows here are *overrides* — left empty,
-/// which is the normal state, `install::locate` looks for a build every time,
-/// because a remembered "yes it is installed" goes stale the moment somebody
-/// moves it.
+/// The "Roblox" page: the chosen profile's stored data. The build lives on the
+/// Version page.
 pub(super) fn build_roblox_page(
     parent: &impl IsA<gtk::Window>,
     config: Rc<RefCell<ShellConfig>>,
@@ -365,26 +351,8 @@ pub(super) fn build_roblox_page(
     // list of builds live on the Version page now, inside the Cordial (android)
     // row, so there is one place for everything about a build.
 
-    // The update settings were a group on this page, on the argument that they
-    // govern the build the two rows above point at. They are a page of their own
-    // now, and the argument did not survive what it produced: a dropdown, two
-    // switches, a conditional warning row and six lines of description sitting
-    // on top of the two path rows this page exists for, so that "where is my
-    // Roblox build" and "when does Cordial look for a new one" were answered by
-    // one scroll. Two questions, two tabs, and libadwaita draws the tab.
-
-    // The profile used to be a third row here, a text entry, and it is
-    // deliberately not replaced by anything. It lives in the header bar now —
-    // see `profile_switcher.rs` — because choosing one is a thing done on the
-    // way to launching rather than a setting to go and find, and because two
-    // controls writing `ShellConfig.profile` would be two things to keep
-    // agreeing with each other.
-
     // ---- stored data --------------------------------------------------------
-    //
-    // Here rather than in General because it is Roblox's data, not Cordial's,
-    // and because this page is where somebody already goes to think about the
-    // build.
+    // Here rather than in General because it is Roblox's data, not Cordial's.
     let data_group = adw::PreferencesGroup::builder()
         .title("Stored data")
         .description(
@@ -433,11 +401,8 @@ fn clear_data_row(window: &gtk::Window, profile_name: &str, profile_dir: Option<
         let row = clear_row.clone();
         let clear_btn = clear.clone();
         clear.connect_clicked(move |_| {
-            // A client holding the profile has these files open, and deleting
-            // them under it is how a profile gets half-removed while something
-            // is still writing to it. ADR-012's lock is what answers "is
-            // anything using this", so ask it rather than guessing from a
-            // process list.
+            // A client holding the profile has these files open; ADR-012's lock
+            // says whether anything is using them.
             if let Err(e) = cordial_shell::profile::acquire(&name) {
                 notice(
                     &window,

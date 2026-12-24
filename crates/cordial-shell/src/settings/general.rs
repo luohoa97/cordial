@@ -543,8 +543,8 @@ fn build_graphics_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<Path
     let row = adw::ComboRow::builder()
         .name("graphics")
         .title("Renderer")
-        // Per-option behaviour is described in `launch.rs`; the user needs to
-        // know which to leave it on.
+        // Per-option mechanics are in `cordial_runtime::graphics`; the user needs
+        // to know which to leave it on.
         .subtitle("Automatic lets Roblox choose, and is the only setting a plugin may override.")
         .model(&model)
         .selected(selected)
