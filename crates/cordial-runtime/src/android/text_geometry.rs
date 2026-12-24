@@ -132,10 +132,11 @@ impl Resolver {
         // The polled answer wins when it has one: the volunteered spec is a
         // snapshot from focus time and does not follow a box that moves. See
         // `wayland/textbox.rs`'s copy of this for the longer reasoning.
-        let volunteered = match cordial_linker_sys::game_activity::focused_textbox_info() {
-            Some(info) if info.width > 0.0 && info.height > 0.0 && info_fits_canvas(&info, canvas) => Some(info),
-            _ => None,
-        };
+        let volunteered =
+            match cordial_linker_sys::game_activity::focused_textbox_info().map(crate::android::textbox_in_px) {
+                Some(info) if info.width > 0.0 && info.height > 0.0 && info_fits_canvas(&info, canvas) => Some(info),
+                _ => None,
+            };
         let found = self.polled(generation, canvas).or(volunteered);
         let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
         // A repeat under a different canvas is the same staleness
@@ -184,7 +185,9 @@ impl Resolver {
         let carried = state.as_ref().and_then(|p| p.usable);
         let pending = state.as_ref().and_then(|p| p.pending);
         // SAFETY: `native` was resolved against the loaded libroblox.so, which is never unloaded.
-        let fresh = match unsafe { cordial_linker_sys::game_activity::textbox_info_now(native) } {
+        let fresh = match unsafe { cordial_linker_sys::game_activity::textbox_info_now(native) }
+            .map(|i| i.map(crate::android::textbox_in_px))
+        {
             // A zero height is the trap: the modal, caught mid-animation,
             // answers `x=596 y=10 w=42 h=0` -- an answer-shaped value that is
             // invisible.

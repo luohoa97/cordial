@@ -265,8 +265,8 @@ impl WaylandWindow {
             // plausible default is still legible and still beats invisible.
             None => (1280.0, 720.0),
         };
-        // `content_rect` is logical; `RawTextBoxInfo` is in engine pixels, the
-        // same units as `nativeGetTextBoxInfo` answers in.
+        // `content_rect` is logical; the engine's own rectangles are canvas
+        // pixels by the time they get here (`textbox_in_px`).
         let scale = self.scale();
         let (w, h) = (w * scale, h * scale);
         let width = (w * 0.6).max(240.0 * scale);
@@ -356,7 +356,9 @@ impl WaylandWindow {
         let pending = state.as_ref().and_then(|p| p.pending);
         let canvas = super::canvas_size();
         // SAFETY: `native` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
-        let fresh = match unsafe { cordial_linker_sys::game_activity::textbox_info_now(native) } {
+        let fresh = match unsafe { cordial_linker_sys::game_activity::textbox_info_now(native) }
+            .map(|i| i.map(crate::android::textbox_in_px))
+        {
             // **A zero height is the trap this call brings with it.** Asked on
             // the same pump tick as `showKeyboard`, the search modal answered
             // `x=596 y=10 w=42 h=0` -- caught mid-animation, expanding out of
@@ -469,7 +471,9 @@ impl WaylandWindow {
         // stays behind. mocktail polls for the same reason while a box has
         // focus. `polled_textbox_info` rate-limits itself, so this is one JNI
         // call per interval, not per pump.
-        let volunteered = match cordial_linker_sys::game_activity::focused_textbox_info() {
+        let volunteered = match cordial_linker_sys::game_activity::focused_textbox_info()
+            .map(crate::android::textbox_in_px)
+        {
             Some(info) if info.width > 0.0 && info.height > 0.0 && Self::info_fits_canvas(&info, canvas) => Some(info),
             _ => None,
         };
