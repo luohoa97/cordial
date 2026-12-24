@@ -54,6 +54,13 @@ int level_of(int prio) {
 /// which stamps it. The tag leads the message; the buffer id is ignored.
 void emit(int prio, const char* tag, const char* text) {
     int level = level_of(prio);
+    // The engine lists every native flag on every launch, 139 lines that bury
+    // the warnings. Only the listing carries "... "; the provider registration
+    // and the count keep their own level.
+    static const char per_flag[] = "nativeInitializeNativeFlags: ... ";
+    if (text && level > CORDIAL_LOG_WARN && strncmp(text, per_flag, sizeof(per_flag) - 1) == 0) {
+        level = CORDIAL_LOG_TRACE;
+    }
     if (!cordial_log_enabled(level, "engine")) {
         return;
     }
