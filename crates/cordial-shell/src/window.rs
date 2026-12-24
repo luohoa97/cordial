@@ -1898,6 +1898,11 @@ fn close_then_launch(
     name: &str,
     holder: profile::Holder,
 ) {
+    // A link can put a second question over the first. One wait is enough, and a
+    // second would leave the first one's message up for good.
+    if lifecycle.closing.borrow().is_some() {
+        return;
+    }
     if let Err(message) = holder.ask_to_stop() {
         alert(&window, "Could not close the other client", &message);
         return;
