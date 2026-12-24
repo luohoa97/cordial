@@ -495,20 +495,11 @@ fn placement(win_w: c_int, win_h: c_int) -> Placement {
 /// connection rather than opening a second one for a single call.
 static CURRENT_DISPLAY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// Open a window. Fails cleanly when there is no display, which is a normal
-/// condition rather than an error — the loader and asset paths do not need one.
-pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow, String> {
-    if let Some(w) = WINDOW.get() {
-        return Ok(w);
-    }
-    let xlib = Xlib::load()?;
-
-    // SAFETY: a null display name means $DISPLAY, per Xlib's contract.
-    let display = unsafe { (xlib.open_display)(std::ptr::null()) };
-    if display.is_null() {
-        return Err("no X display (is DISPLAY set?)".into());
-    }
-
+/// Whether the server now reports a held key as presses alone.
+///
+/// # Safety
+/// `display` is open.
+unsafe fn use_detectable_autorepeat(xlib: &Xlib, display: Display) -> bool {
     // **Ask the server to report auto-repeat as presses alone.** Without this
     // a held key is delivered as a KeyRelease and a KeyPress back to back, once
     // per repeat, and the engine was told about every one of them as a real
@@ -523,7 +514,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
     // `CORDIAL_X11_NO_DETECTABLE_AUTOREPEAT=1` declines it, which is the only
     // way to exercise the pairing fallback on a server that would have agreed.
     let declined = std::env::var_os("CORDIAL_X11_NO_DETECTABLE_AUTOREPEAT").is_some();
-    let detectable_autorepeat = match xlib.detectable_autorepeat {
+    let in_use = match xlib.detectable_autorepeat {
         Some(set) if !declined => {
             let mut supported: c_int = 0;
             // SAFETY: `display` is open and `supported` is a live out-pointer.
@@ -532,38 +523,32 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
         }
         _ => false,
     };
-    if !detectable_autorepeat {
+    if !in_use {
         tracing::debug!(
             target: "window",
             "X11: detectable auto-repeat is not in use; pairing a release with the \
              press that follows it instead, so a held key is not read as many taps"
         );
     }
+    in_use
+}
 
-    // SAFETY: `display` is open; the geometry and border/background pixels are
-    // plain values.
-    CURRENT_DISPLAY.store(display as usize, std::sync::atomic::Ordering::Relaxed);
-    let place = placement(width as c_int, height as c_int);
-    // Reported always, not behind a trace flag: "the window opened on the wrong
-    // screen" is a user-visible complaint, and this line is what separates
-    // "Cordial computed the wrong position" from "the window manager ignored
-    // the one it was given".
-    tracing::debug!(
-        target: "window",
-        "window placement: {}x{} at {},{}{}",
-        place.width, place.height, place.x, place.y,
-        if place.fullscreen { " (fullscreen)" } else { "" }
-    );
-    let (ox, oy) = (place.x, place.y);
-    // Fullscreen resizes the surface as well as the window: the engine sizes
-    // its framebuffers from what `geometry()` reports, so a window covering a
-    // 1920x1200 monitor while the surface still says 1280x720 would render a
-    // corner of the screen.
-    let (width, height) = (place.width as u32, place.height as u32);
-
-    let (window, conn_fd, wm_protocols, wm_delete_window) = unsafe {
-        let root = (xlib.default_root_window)(display);
-        let w = (xlib.create_simple_window)(display, root, ox, oy, width, height, 0, 0, 0);
+/// Name, size hints, keyboard focus, the close protocol and `WM_CLASS`. Returns
+/// the `WM_PROTOCOLS` and `WM_DELETE_WINDOW` atoms.
+///
+/// # Safety
+/// `display` is open and `w` is a window on it.
+unsafe fn set_window_properties(
+    xlib: &Xlib,
+    display: Display,
+    w: Window,
+    title: &str,
+    place: &Placement,
+) -> (c_ulong, c_ulong) {
+    let (ox, oy, width, height) = (place.x, place.y, place.width as u32, place.height as u32);
+    // SAFETY: `display` and `w` as this function requires; every pointer
+    // handed to Xlib is to a local that outlives the call, which copies it.
+    unsafe {
         // XStoreName sets WM_NAME, which is XA_STRING — Latin-1, not UTF-8.
         // An em dash here renders as mojibake, so the title is kept ASCII
         // rather than encoded twice for a window caption.
@@ -638,7 +623,16 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
         let mut class =
             XClassHint { res_name: res_name.as_ptr() as *mut c_char, res_class: res_class.as_ptr() as *mut c_char };
         (xlib.set_class_hint)(display, w, &mut class);
+        (wm_protocols, wm_delete_window)
+    }
+}
 
+/// # Safety
+/// `display` is open and `w` is a window on it.
+unsafe fn hide_host_cursor(xlib: &Xlib, display: Display, w: Window) {
+    // SAFETY: `display` and `w` as this function requires; the bitmap and
+    // colour are locals Xlib only reads during the call.
+    unsafe {
         // Hide the host pointer over this window.
         //
         // Roblox draws its own cursor, so the X11 one sits alongside it and the
@@ -674,7 +668,17 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
                 (xlib.free_pixmap)(display, pixmap);
             }
         }
+    }
+}
 
+/// Map the window, then argue with the window manager about where it goes.
+///
+/// # Safety
+/// `display` is open and `w` is a window on it.
+unsafe fn map_and_place(xlib: &Xlib, display: Display, w: Window, place: &Placement) {
+    let (ox, oy) = (place.x, place.y);
+    // SAFETY: `display` and `w` as this function requires.
+    unsafe {
         (xlib.select_input)(display, w, INPUT_EVENT_MASK);
         (xlib.map_window)(display, w);
         // Let the window manager finish its own placement before arguing with
@@ -697,7 +701,7 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
         };
 
         if place.fullscreen {
-            set_compositor_bypass(&xlib, display, w, true);
+            set_compositor_bypass(xlib, display, w, true);
             // Name the monitor outright. `_NET_WM_STATE_FULLSCREEN` alone
             // fullscreens onto whichever monitor the window manager believes
             // the window occupies, which is the thing that was wrong.
@@ -718,7 +722,52 @@ pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow,
         }
         (xlib.flush)(display);
         (xlib.sync)(display, 0);
+    }
+}
 
+/// Open a window. Fails cleanly when there is no display, which is a normal
+/// condition rather than an error — the loader and asset paths do not need one.
+pub fn open(width: u32, height: u32, title: &str) -> Result<&'static HostWindow, String> {
+    if let Some(w) = WINDOW.get() {
+        return Ok(w);
+    }
+    let xlib = Xlib::load()?;
+
+    // SAFETY: a null display name means $DISPLAY, per Xlib's contract.
+    let display = unsafe { (xlib.open_display)(std::ptr::null()) };
+    if display.is_null() {
+        return Err("no X display (is DISPLAY set?)".into());
+    }
+
+    // SAFETY: `display` was just opened.
+    let detectable_autorepeat = unsafe { use_detectable_autorepeat(&xlib, display) };
+
+    CURRENT_DISPLAY.store(display as usize, std::sync::atomic::Ordering::Relaxed);
+    let place = placement(width as c_int, height as c_int);
+    // Reported always, not behind a trace flag: "the window opened on the wrong
+    // screen" is a user-visible complaint, and this line is what separates
+    // "Cordial computed the wrong position" from "the window manager ignored
+    // the one it was given".
+    tracing::debug!(
+        target: "window",
+        "window placement: {}x{} at {},{}{}",
+        place.width, place.height, place.x, place.y,
+        if place.fullscreen { " (fullscreen)" } else { "" }
+    );
+    // Fullscreen resizes the surface as well as the window: the engine sizes
+    // its framebuffers from what `geometry()` reports, so a window covering a
+    // 1920x1200 monitor while the surface still says 1280x720 would render a
+    // corner of the screen.
+    let (width, height) = (place.width as u32, place.height as u32);
+
+    // SAFETY: `display` is open and `w` is the window made on it here; the
+    // geometry and border/background pixels are plain values.
+    let (window, conn_fd, wm_protocols, wm_delete_window) = unsafe {
+        let root = (xlib.default_root_window)(display);
+        let w = (xlib.create_simple_window)(display, root, place.x, place.y, width, height, 0, 0, 0);
+        let (wm_protocols, wm_delete_window) = set_window_properties(&xlib, display, w, title, &place);
+        hide_host_cursor(&xlib, display, w);
+        map_and_place(&xlib, display, w, &place);
         (w, (xlib.connection_number)(display), wm_protocols, wm_delete_window)
     };
 
