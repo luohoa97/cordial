@@ -105,18 +105,6 @@ pub struct DownloadOn {
     pub metered: bool,
 }
 
-/// The sentence shown where a download is being held back by the connection.
-///
-/// A constant rather than a formatted string, so every place that explains the
-/// switch is demonstrably the same words.
-///
-/// It was four lines and it is now one. The three that went explained *why* a
-/// guess counts as metered and what the switch does not govern — true, and
-/// reasoning, and now in [`DownloadOn::metered`]'s comment where reasoning
-/// belongs. What survives is the half that changes what somebody does: their
-/// download is waiting, and there is a button that ignores the wait.
-pub const NEVER_DOWNLOADS: &str = "Downloads wait for an unmetered connection. Pressing Update always works.";
-
 /// All three controls. Serialised into whatever document the shell keeps its own
 /// preferences in; nothing here reads or writes a file, because where Cordial's
 /// settings live is `shell_config`'s answer and ADR-013's, not this crate's.
@@ -234,16 +222,6 @@ mod tests {
         // The one answer that releases it, and the reason the switch is not
         // called Never.
         assert_eq!(s.may_download(Metered::No), Ok(()));
-
-        // One line, and both halves of it earn their place: the download is
-        // waiting rather than refused, and there is a button that ignores the
-        // wait. The reasoning that used to sit here is in `DownloadOn::metered`.
-        assert!(NEVER_DOWNLOADS.contains("unmetered"), "{NEVER_DOWNLOADS}");
-        assert!(NEVER_DOWNLOADS.len() < 120, "{NEVER_DOWNLOADS}");
-        // It does not overstate itself: an Update the user presses is not what
-        // this switch is about, and saying otherwise would be a second wrong
-        // sentence rather than a fix for the first.
-        assert!(NEVER_DOWNLOADS.contains("Pressing Update always works"), "{NEVER_DOWNLOADS}");
     }
 
     #[test]

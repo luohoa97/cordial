@@ -127,7 +127,7 @@ mod tests {
         let t = Tracker::default();
         core_event_for(&t, &ev(names::GAME_JOINED, json!({ "place_id": 1, "at": 1000 })));
         core_event_for(&t, &ev(names::GAME_LEFT, json!({ "at": 2000 })));
-        assert!(!t.state().in_game());
+        assert_eq!(t.state().place_id, None);
     }
 
     #[test]

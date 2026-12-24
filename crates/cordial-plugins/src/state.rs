@@ -60,16 +60,6 @@ pub struct SessionState {
 }
 
 impl SessionState {
-    /// Whether a game is being played at all.
-    ///
-    /// Keyed on the place rather than on any of the others, because the place
-    /// is the first thing known and the last thing cleared -- the job id can be
-    /// missing for a session Cordial joined late, and the address arrives
-    /// milliseconds after the join.
-    pub fn in_game(&self) -> bool {
-        self.place_id.is_some()
-    }
-
     /// Forget the game, keeping nothing.
     ///
     /// Everything here describes one visit to one server, so leaving clears all
@@ -108,7 +98,6 @@ mod tests {
         };
         let text = serde_json::to_string(&state).unwrap();
         assert_eq!(serde_json::from_str::<SessionState>(&text).unwrap(), state);
-        assert!(state.in_game());
     }
 
     /// **Leaving clears everything, including who was playing.**
@@ -121,7 +110,6 @@ mod tests {
         let mut state = SessionState { place_id: Some(1), user_id: Some(2), joined_at: Some(3), ..Default::default() };
         state.left();
         assert_eq!(state, SessionState::default());
-        assert!(!state.in_game());
     }
 
     /// **A teleport must not carry the old server's job id.**
@@ -147,18 +135,5 @@ mod tests {
 
         assert_eq!(state.job_id, None, "the old server must not follow the player");
         assert_eq!(state.server_address, None);
-        assert!(state.in_game());
-    }
-
-    /// A partial state is in a game as soon as the place is known.
-    ///
-    /// The job id can be missing for a session Cordial joined late, and the
-    /// address arrives a few milliseconds after the join, so keying `in_game`
-    /// on either would report "not playing" during a window when the player
-    /// plainly is.
-    #[test]
-    fn the_place_alone_means_in_game() {
-        let state = SessionState { place_id: Some(1), ..Default::default() };
-        assert!(state.in_game());
     }
 }

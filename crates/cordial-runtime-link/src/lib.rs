@@ -384,14 +384,6 @@ impl Link {
         self.inner.snapshot.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// Ask for the snapshot afresh, which is what to do after a gap.
-    pub fn refresh_snapshot(&self) -> Result<msg::StateSnapshot, String> {
-        let snap: msg::StateSnapshot =
-            msg::payload(&self.call(names::STATE_GET, msg::empty())?).map_err(|e| e.to_string())?;
-        *self.inner.snapshot.lock().unwrap_or_else(|e| e.into_inner()) = snap.clone();
-        Ok(snap)
-    }
-
     pub fn events_seen(&self) -> u64 {
         self.inner.events.load(Ordering::SeqCst)
     }
