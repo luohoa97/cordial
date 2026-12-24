@@ -11,12 +11,9 @@
 /// The version. `Cargo.toml`'s, always, and the only thing that may be compared.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// The commit this was built from, when there was a git to ask.
-///
-/// Carries `-dirty` when the tree had uncommitted changes. AGENTS.md asks for
-/// the full string in any report for exactly that reason: a build made from a
-/// working tree several agents were editing is otherwise indistinguishable from
-/// a committed one.
+/// The commit this was built from, with `-dirty` when the tree had uncommitted
+/// changes, so quote it whole in a report. `None` on a release and where there
+/// was no git.
 pub const GIT_SHA: Option<&str> = commit_from(option_env!("CORDIAL_GIT_SHA"));
 
 /// An empty stamp is no commit. The packaging scripts export one at a release
@@ -29,15 +26,12 @@ const fn commit_from(stamp: Option<&str>) -> Option<&str> {
     }
 }
 
-/// What this is, under what licence, and where it came from.
+/// What this is, under what licence, and where it came from. Compiled into every
+/// binary that links this crate, so `strings` answers for a build that arrived
+/// without its repository.
 ///
-/// Compiled into every binary that links this crate, so `strings` answers it
-/// for a build that arrived without its repository, and so the GPL notice is
-/// likely to survive a fork.
-///
-/// **A notice and deliberately not a watermark.** Nothing reads it back or
-/// checks for it, and stripping it breaks nothing (AGENTS.md rules out
-/// integrity marks).
+/// **A notice, not a watermark.** Nothing reads it back and stripping it breaks
+/// nothing (AGENTS.md rules out integrity marks).
 pub const NOTICE: &str =
     concat!("Cordial ", env!("CARGO_PKG_VERSION"), " — GPL-3.0-or-later — https://github.com/luohoa97/cordial");
 
@@ -99,11 +93,9 @@ pub const OFFICIAL_BUILD: Option<&str> = option_env!("CORDIAL_OFFICIAL_BUILD");
 /// removed by `build_remote::clean`, when there was one.
 pub const BUILD_REMOTE: Option<&str> = option_env!("CORDIAL_BUILD_REMOTE");
 
-/// Where a build came from, for triage. **A hint, not a check.** A fork can set
-/// the same variable or edit this file, so nothing may ever read it back and
-/// behave differently; it exists so a report says what was run. The same line
-/// `NOTICE` draws, for the same reason (AGENTS.md rules out client-side
-/// integrity marks).
+/// Where a build came from, for triage. **A hint, not a check**: a fork can set
+/// the same variable, so it only words reports and picks which issue tracker to
+/// open, and nothing may be gated on it (AGENTS.md rules out integrity marks).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Origin {
     /// Stamped by the project's own release workflows.
@@ -156,12 +148,8 @@ impl Origin {
 mod tests {
     use super::*;
 
-    /// **`VERSION` is a bare semver and stays one.**
-    ///
-    /// The whole point of the split is that this string can be compared against
-    /// another release's. The moment it grows a `-dev` or a commit count, every
-    /// comparison needs a parser for Cordial's own build metadata -- which is
-    /// what the scheme this replaced was heading for.
+    /// `VERSION` stays a bare semver: with a `-dev` or a commit count, comparing
+    /// releases would need a parser for Cordial's own build metadata.
     #[test]
     fn the_version_is_a_plain_semver_with_nothing_appended() {
         let parts: Vec<&str> = VERSION.split('.').collect();
@@ -174,13 +162,8 @@ mod tests {
         }
     }
 
-    /// **The notice names this build, its licence and where it came from.**
-    ///
-    /// Asserted by content rather than against a copy of the string, because a
-    /// test that repeats the literal only proves the literal was not edited by
-    /// accident. What matters is that somebody holding the binary can answer
-    /// all three questions from it, and that the version in it is this build's
-    /// rather than one frozen when the constant was written.
+    /// Asserted by content, since a copy of the literal would only prove it had
+    /// not been edited.
     #[test]
     fn the_notice_carries_the_version_the_licence_and_the_project() {
         assert!(NOTICE.contains(VERSION), "{NOTICE} does not name this build");

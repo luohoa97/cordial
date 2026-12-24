@@ -36,15 +36,9 @@ fn the_setting_decides_and_says_which() {
 
 #[test]
 fn a_locked_keyring_is_the_ordinary_case_and_never_an_error() {
-    // **This is the branch that matters most and the one that cannot be
-    // measured here.** With auto-login the password that would unlock the
-    // login keyring is never typed, so `Locked = true` is the normal state
-    // on those machines rather than an edge case — and the developer
-    // machine this was written on has both collections unlocked, which was
-    // read off the bus and could not be changed to find out without locking
-    // somebody's real keyring. So the *consequence* of a locked keyring is
-    // pinned here instead: it degrades, it warns, and under no setting does
-    // it become a failure or a prompt.
+    // With auto-login the login keyring is never unlocked, so this is a normal
+    // state, and finding out on a real keyring would mean locking somebody's.
+    // It must degrade and warn, never fail or prompt.
     let (store, line) = decide("auto", Path::new("/profiles/default/cookies"), locked);
     assert_eq!(store, Store::File, "a locked keyring must not cost the user their session");
     assert!(line.contains("locked"), "and must say why: {line}");
@@ -108,11 +102,8 @@ fn nothing_saved_is_not_a_failure() {
 
 #[test]
 fn erasing_overwrites_before_unlinking() {
-    // `remove_file` unlinks and does not erase. The point of the shred is
-    // that the bytes are gone from the blocks as well as from the
-    // directory entry; what can be asserted from here is the part that is
-    // deterministic — the file is written over its whole length and then
-    // removed, and no `.new` temp is left holding a copy.
+    // Only the deterministic part is asserted: the file and any `.new` temp are
+    // gone. Nothing here can check that the bytes were overwritten first.
     let dir = scratch("shred");
     save(Store::File, &dir, Kind::Cookies, ".ROBLOSECURITY=fake\n").unwrap();
     erase(Store::File, &dir, Kind::Cookies).unwrap();
@@ -144,15 +135,10 @@ impl Drop for KeyringCleanup<'_> {
     }
 }
 
-/// The live tests take turns with the real service.
-///
-/// Every call goes through one worker thread, and the first one also pays for
-/// connecting to D-Bus. Run side by side on a loaded machine, one test's
-/// probe could queue behind the other's calls past its two-second timeout.
-/// That marks the service wedged for the rest of the process, so the other
-/// test's migration was refused and its assertion failed: a flake that looked
-/// like a lost session. Seen twice in full workspace runs, each taking about
-/// 3 s against the usual 0.4 s.
+/// The live tests take turns with the real service. All calls share one worker
+/// thread and the first also pays for connecting, so run side by side a probe
+/// could queue past its two-second timeout. That marks the service wedged for
+/// the whole process, and the other test fails as though a session were lost.
 fn live_service() -> std::sync::MutexGuard<'static, ()> {
     static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
     TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -168,12 +154,9 @@ fn service_timed_out() -> bool {
     wedged
 }
 
-/// The real thing, against the real service, skipped rather than failed
-/// where there is none.
-///
-/// A skip is printed rather than passed silently, because a test that
-/// quietly does nothing on the machine that matters is how this project
-/// ends up believing something it never measured.
+/// The real thing, against the real service. Skipped where there is none, and
+/// the skip is printed so that a test which did nothing does not look like one
+/// that passed.
 #[test]
 fn a_session_survives_the_round_trip_through_the_service() {
     let _turn = live_service();
@@ -213,10 +196,8 @@ fn a_session_survives_the_round_trip_through_the_service() {
 
 #[test]
 fn a_plaintext_store_is_adopted_and_destroyed() {
-    // The migration, end to end: the owner has a live session in a file
-    // right now, and the launch after this change has to take it in
-    // *without* signing them out. The body is returned as well as stored,
-    // which is the half that is easy to leave out and expensive to notice.
+    // The migration end to end. The migrating launch has to get the body back
+    // as well as store it, or the upgrade signs the user out.
     let _turn = live_service();
     let scratch = tempfile::tempdir().unwrap();
     let dir = scratch.path();
