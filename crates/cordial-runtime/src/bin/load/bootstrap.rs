@@ -13,10 +13,9 @@ const INIT_FLAGS: &str = "Java_com_roblox_client_flags_FlagJniInterface_nativeIn
 const PRELOAD_OVERRIDES: &str = "Java_com_roblox_client_startup_MainGameActivity_nativePreloadFlagOverrides";
 const FLAG_NAMES: &str = include_str!("../../native-flag-names.txt");
 
-/// `CORDIAL_EARLY_SETTINGS` or `CORDIAL_NO_BOOTSTRAP`: deliver the client settings
-/// before `initializeNativeCode`, from whose thread the engine reports its flags
-/// verdict. Skipped by default because `bootstrapTheApp` delivers them, and each
-/// delivery registers another flag provider.
+/// `CORDIAL_EARLY_SETTINGS` or `CORDIAL_NO_BOOTSTRAP`: deliver the settings before
+/// `initializeNativeCode`. Off by default, since each delivery registers another
+/// flag provider.
 pub(crate) fn deliver_settings_early(opt: &Options, lib: linker::Library) {
     let wanted = (std::env::var_os("CORDIAL_NO_BOOTSTRAP").is_some()
         || std::env::var_os("CORDIAL_EARLY_SETTINGS").is_some())
@@ -42,14 +41,11 @@ pub(crate) fn deliver_settings_early(opt: &Options, lib: linker::Library) {
     }
 }
 
-/// Install what the engine gets when it calls `bootstrapTheApp`.
-///
-/// `initializeNativeCode` makes that call and reads the flags verdict right after
-/// it, so it has to be in place before. `CORDIAL_NO_BOOTSTRAP=1` leaves nothing
-/// behind the hook, as a control; `CORDIAL_LATE_SETTINGS=1` moves the delivery to
-/// after the app bridge (docs/analysis/flag-init.md §45.4, §46).
-///
-/// Returns whether it was installed.
+/// Install what the engine gets when it calls `bootstrapTheApp`, before
+/// `initializeNativeCode`, which calls it and reads the flags verdict at once.
+/// `CORDIAL_NO_BOOTSTRAP=1` is the control; `CORDIAL_LATE_SETTINGS=1` delivers
+/// after the app bridge (docs/analysis/flag-init.md §45.4, §46). Returns whether
+/// it was installed.
 pub(crate) fn install(opt: &Options, lib: linker::Library, dirs: &EngineDirs) -> bool {
     let cache = &dirs.cache;
     let native = |name: &str| lib.symbol(name).map_or(0, |p| p as usize);
@@ -96,13 +92,10 @@ pub(crate) fn already_delivered() -> bool {
     already
 }
 
-/// Deliver the client settings and make the post call from this thread, for a launch
-/// on which `bootstrapTheApp` did not run. Before the flag names: the engine reports
-/// its flags verdict once, early.
-///
-/// The app fetches this document, not the engine. The code the native returns is a
-/// better signal than `onFlagsLoaded` or `onFlagsFailed`, which come from an
-/// unrelated asynchronous path.
+/// Deliver the client settings and make the post call from this thread, when
+/// `bootstrapTheApp` did not run. Before the flag names, as the engine reports its
+/// flags verdict once, early. The native's return code, not `onFlagsLoaded`, is
+/// the signal.
 pub(crate) fn deliver_settings_now(opt: &Options, lib: linker::Library) {
     if let Some(f) = lib.symbol(INIT_SETTINGS) {
         // Cached on disk, so a repeat launch is not a repeat request.
@@ -243,14 +236,9 @@ pub(crate) fn read_local_flags(lib: linker::Library) {
     }
 }
 
-/// What `GameActivity.bootstrapTheApp()` runs.
-///
-/// On Android this is Kotlin: the app fetches its client settings and its flags and
-/// hands both to the engine, which asks for them from inside `initializeNativeCode`.
-/// Cordial is the host application, so it does the same.
-///
-/// Addresses rather than anything borrowed, because the callback crosses into C++
-/// and back on the engine's own thread.
+/// What `GameActivity.bootstrapTheApp()` runs: Cordial, as the host app, fetches
+/// the client settings and flags and hands them to the engine. Addresses, because
+/// the callback crosses into C++ and back on the engine's own thread.
 struct BootstrapPlan {
     settings_native: usize,
     post_native: usize,
@@ -280,15 +268,12 @@ static BOOTSTRAP_RAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 /// on it.
 static SETTINGS_DELIVERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Block until `run_bootstrap` has delivered the client settings or given up, so
-/// that the natives called next cannot run ahead of the engine having its flags.
+/// Block until `run_bootstrap` has delivered the settings or given up.
 ///
-/// `bootstrapTheApp` runs on the engine's own thread, concurrently with this one.
-/// Without this wait a launch with a warm settings cache can reach
-/// `nativeSetBaseDataDirectories` first, and the engine aborts with "Can't initialize
-/// the TaskScheduler before flags have been loaded" (#44, #28, #38).
-///
-/// Bounded, because a libroblox.so may never call `bootstrapTheApp` back.
+/// `bootstrapTheApp` runs concurrently on the engine's thread. Without this wait a
+/// warm cache can reach `nativeSetBaseDataDirectories` first, and the engine
+/// aborts with "Can't initialize the TaskScheduler before flags have been loaded"
+/// (#44, #28, #38). Bounded, because it may never be called.
 pub(crate) fn wait_for_settings_delivery(bootstrap_installed: bool) {
     if !bootstrap_installed {
         return;
@@ -398,10 +383,9 @@ pub(crate) extern "C" fn run_bootstrap() {
                     .ok()
                     .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                     .map_or(0, |d| d.as_millis() as i64);
-                // What the three strings and the boolean mean is not known, so
-                // `CORDIAL_CACHED_ARGS=a,b,c`, `CORDIAL_CACHED_FLAG=0` and
-                // `CORDIAL_CACHED_WHEN=0` sweep them. The result code is the only signal; empty
-                // strings, true and the mtime return 3.
+                // The arguments' meaning is unknown: `CORDIAL_CACHED_ARGS=a,b,c`,
+                // `CORDIAL_CACHED_FLAG=0` and `CORDIAL_CACHED_WHEN=0` sweep them,
+                // with the result code as the only signal.
                 let args = std::env::var("CORDIAL_CACHED_ARGS").unwrap_or_default();
                 let mut it = args.split(',');
                 let (a1, a2, a3) = (it.next().unwrap_or(""), it.next().unwrap_or(""), it.next().unwrap_or(""));
@@ -479,11 +463,8 @@ pub(crate) extern "C" fn run_bootstrap() {
         // signal `wait_for_settings_delivery` blocks on.
         SETTINGS_DELIVERED.store(true, std::sync::atomic::Ordering::SeqCst);
 
-        // Keep the profile's flag overrides in force after the engine's own settings
-        // refresh, which puts every `DF*` override back to Roblox's value (ADR-051).
-        // Started after the call above, which is the first apply the worker's timing
-        // runs from. It calls from its own thread. `CORDIAL_NO_FLAG_REDELIVERY=1` is
-        // the control.
+        // Keep flag overrides in force after the engine's settings refresh
+        // (ADR-051), started after the apply above, which its timing runs from.
         {
             let native = plan.settings_native;
             cordial_runtime::flag_reapply::start(cordial_runtime::flag_reapply::Hooks {
@@ -497,10 +478,9 @@ pub(crate) extern "C" fn run_bootstrap() {
             });
         }
     }
-    // Off by default because it costs a subsystem: with this early post made,
-    // `IxpStorageManager` never runs (docs/analysis/flag-init.md). The late post in
-    // `late_post.rs` is the one that counts. `CORDIAL_EARLY_POST=1` restores this
-    // one for bisecting.
+    // Off by default: with this early post `IxpStorageManager` never runs
+    // (docs/analysis/flag-init.md). The late post in `late_post.rs` counts.
+    // `CORDIAL_EARLY_POST=1` restores it.
     if plan.post_native != 0 && std::env::var_os("CORDIAL_EARLY_POST").is_some() {
         // SAFETY: `plan.post_native as *mut std::ffi::c_...` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
         match unsafe { linker::game_activity::post_client_settings_loaded(plan.post_native as *mut std::ffi::c_void) } {
