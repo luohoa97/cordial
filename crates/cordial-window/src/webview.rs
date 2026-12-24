@@ -721,44 +721,9 @@ fn empty_once_closed(dialog: &adw::Dialog, after: impl Fn() + Clone + 'static) {
     });
 }
 
-/// The script every view needs, so `window.__globalRobloxAndroidBridge__` is in
-/// a popup as it is in [`open`]'s window.
-///
-/// WebKitGTK only exposes
-/// `window.webkit.messageHandlers.executeRoblox.postMessage(...)`. The page
-/// instead calls
-///
-/// ```text
-/// window.__globalRobloxAndroidBridge__.executeRoblox(jsonString)
-/// ```
-///
-/// and without that global it concludes it is not in an app and follows an
-/// ordinary link. It is one function taking a string, not an object with
-/// methods. Adapted from mocktail
-/// (`src/webview/webview_helper_policy.cc`, Apache-2.0).
-///
-/// `writable: false, configurable: false` so a page cannot replace the bridge;
-/// a no-op when the handler is absent rather than a global that swallows calls.
-/// Policy is still checked on every message, as this runs in the page's world.
-///
-/// **Never log the payload.**
-///
-/// The `if (!handler) return;` is not a race: `user-content-manager` is
-/// construct-only, so handlers and scripts are registered before any document
-/// exists.
-fn bridge_shim() -> String {
-    // Assembled and injected **before** `probe_prelude` below. The two used
-    // to fight over `window.Roblox` when both were on -- `BRIDGE_PROBE` once
-    // installed its own `get`/`set` pair on the same property -- but that
-    // wrapping is gone (it found the `Roblox.Hybrid.Game.launchGame` contract
-    // this file now implements directly, and keeping two independent
-    // watchers on one page object after the contract was known was a trap
-    // for the next person to touch this file, not a diagnostic worth
-    // shipping). `probe_prelude` no longer touches `window.Roblox` at all,
-    // so the ordering here is no longer load-bearing between the two; kept
-    // as the injection order regardless, since there is no reason to change
-    // it now that it does not matter.
-    let hybrid_launch_prelude = if hybrid_launch_enabled() {
+/// Wraps `Roblox.Hybrid.Game.launchGame` once the page defines it. Empty when off.
+fn hybrid_launch_prelude() -> String {
+    if hybrid_launch_enabled() {
         format!(
             r#"
   const __cordialHybridLog = (text) => {{
@@ -892,15 +857,18 @@ fn bridge_shim() -> String {
         )
     } else {
         String::new()
-    };
-    // The probe adds a `post` helper and wraps `window.webkit.messageHandlers`
-    // itself, so it has to run before the plain lookup below, and both live in
-    // one script -- two separate `UserScript`s at the same injection point run
-    // in registration order, but keeping the read-then-wrap sequencing in one
-    // string is the only way to be sure the wrap happens first without relying
-    // on that ordering guarantee. See [`bridge_probe_enabled`]'s doc for why
-    // this exists and what it reports.
-    let probe_prelude = if bridge_probe_enabled() {
+    }
+}
+
+/// The probe adds a `post` helper and wraps `window.webkit.messageHandlers`
+/// itself, so it has to run before the plain lookup below, and both live in
+/// one script -- two separate `UserScript`s at the same injection point run
+/// in registration order, but keeping the read-then-wrap sequencing in one
+/// string is the only way to be sure the wrap happens first without relying
+/// on that ordering guarantee. See [`bridge_probe_enabled`]'s doc for why
+/// this exists and what it reports.
+fn probe_prelude() -> String {
+    if bridge_probe_enabled() {
         format!(
             r#"
   const __cordialProbePost = (kind, detail) => {{
@@ -1052,8 +1020,12 @@ fn bridge_shim() -> String {
         )
     } else {
         String::new()
-    };
-    let bridge_object = if bridge_probe_enabled() {
+    }
+}
+
+/// The `bridge` constant: the object the page calls, wrapped in a `Proxy` under the probe.
+fn bridge_object() -> String {
+    if bridge_probe_enabled() {
         format!(
             r#"const bridgeImpl = {{}};
   Object.defineProperty(bridgeImpl, "{a}", {{
@@ -1082,7 +1054,49 @@ fn bridge_shim() -> String {
   }});"#,
             a = BRIDGE_EXECUTE_ROBLOX,
         )
-    };
+    }
+}
+
+/// The script every view needs, so `window.__globalRobloxAndroidBridge__` is in
+/// a popup as it is in [`open`]'s window.
+///
+/// WebKitGTK only exposes
+/// `window.webkit.messageHandlers.executeRoblox.postMessage(...)`. The page
+/// instead calls
+///
+/// ```text
+/// window.__globalRobloxAndroidBridge__.executeRoblox(jsonString)
+/// ```
+///
+/// and without that global it concludes it is not in an app and follows an
+/// ordinary link. It is one function taking a string, not an object with
+/// methods. Adapted from mocktail
+/// (`src/webview/webview_helper_policy.cc`, Apache-2.0).
+///
+/// `writable: false, configurable: false` so a page cannot replace the bridge;
+/// a no-op when the handler is absent rather than a global that swallows calls.
+/// Policy is still checked on every message, as this runs in the page's world.
+///
+/// **Never log the payload.**
+///
+/// The `if (!handler) return;` is not a race: `user-content-manager` is
+/// construct-only, so handlers and scripts are registered before any document
+/// exists.
+fn bridge_shim() -> String {
+    // Assembled and injected **before** `probe_prelude` below. The two used
+    // to fight over `window.Roblox` when both were on -- `BRIDGE_PROBE` once
+    // installed its own `get`/`set` pair on the same property -- but that
+    // wrapping is gone (it found the `Roblox.Hybrid.Game.launchGame` contract
+    // this file now implements directly, and keeping two independent
+    // watchers on one page object after the contract was known was a trap
+    // for the next person to touch this file, not a diagnostic worth
+    // shipping). `probe_prelude` no longer touches `window.Roblox` at all,
+    // so the ordering here is no longer load-bearing between the two; kept
+    // as the injection order regardless, since there is no reason to change
+    // it now that it does not matter.
+    let hybrid_launch_prelude = hybrid_launch_prelude();
+    let probe_prelude = probe_prelude();
+    let bridge_object = bridge_object();
     format!(
         r#"(() => {{
   "use strict";
