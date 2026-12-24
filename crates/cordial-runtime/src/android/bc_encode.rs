@@ -1,16 +1,11 @@
 //! BC1 and BC3 block encoders, for ETC2 textures re-encoded on drivers without
-//! ETC2 (issue #292, ADR-049).
+//! ETC2 (issue #292, ADR-049). Decoding to RGBA8 costs eight times the video
+//! memory of the texture as sent (four with alpha), while BC1 and BC3 blocks are
+//! the same size as the ETC2 blocks they replace.
 //!
-//! Decoding ETC2 to RGBA8 costs eight times the video memory of the texture as
-//! sent, four with alpha. BC1 and BC3 blocks are the same size as the ETC2
-//! blocks they replace, so a re-encoded texture costs what Roblox meant it to.
-//!
-//! The encoder is the classic principal-axis fit with one least-squares
-//! refinement, plus exact tables for single-colour blocks. That last part is
-//! not optional polish: a flat area quantised straight to 5:6:5 bands visibly,
-//! and Roblox textures are full of flat areas. Quality is bounded by a
-//! re-encode of an already lossy texture; it is not a substitute for a real
-//! offline BC compressor.
+//! A principal-axis fit with one least-squares refinement, plus exact tables for
+//! single-colour blocks: a flat area quantised straight to 5:6:5 bands visibly,
+//! and Roblox textures are full of them.
 
 use std::sync::OnceLock;
 
