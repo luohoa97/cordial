@@ -27,7 +27,7 @@ Values can be booleans, numbers or strings. Roblox stores them all as strings an
 
 ### Start Roblox again
 
-The editor says it applies the next time you press Play. A `DF` flag can also change in a game that is already running; see [When a change takes effect](#when-a-change-takes-effect).
+A `DF` flag also reaches a game that is already running, the others apply the next time you press Play; see [When a change takes effect](#when-a-change-takes-effect).
 
 <!-- /steps -->
 
@@ -69,7 +69,7 @@ To choose a graphics backend, use **Settings → General → Graphics**, not a f
 | Flag family | When it is read |
 |---|---|
 | `FFlag`, `FInt`, `FString` | Once, at startup. Relaunch to change them. |
-| `DFFlag`, `DFInt`, `DFString` | At startup, and again while the game runs: Roblox re-fetches its settings about every two minutes and Cordial hands the engine your overrides again straight after. |
+| `DFFlag`, `DFInt`, `DFString` | At startup, and again while the game runs: within a second or two of saving the file, and Roblox re-fetches its settings about every two minutes and Cordial hands the engine your overrides again straight after. |
 
 A plugin loaded part-way through a session cannot change a startup flag, whatever it writes.
 
