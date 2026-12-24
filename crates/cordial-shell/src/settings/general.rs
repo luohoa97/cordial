@@ -107,7 +107,6 @@ fn theme_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> 
     group
 }
 
-///
 /// Listed only when Cordial (rosemary) can actually be launched: its runtime
 /// next to the shell and a Rosemary on PATH or in CORDIAL_ROSEMARY. A row that
 /// offered a runtime Play would then refuse is worse than no row. The stored
@@ -181,7 +180,6 @@ fn runtime_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -
     Some(runtime_group)
 }
 
-///
 /// Named choices avoid clipped controls from arbitrary pixel heights.
 /// Hidden removes chrome without asking the compositor for fullscreen.
 fn window_group(config: &Rc<RefCell<ShellConfig>>, config_path: &Rc<PathBuf>) -> adw::PreferencesGroup {
