@@ -1045,7 +1045,19 @@ impl Page {
     /// How much of the page the header bar is over.
     pub fn set_top(&self, top: i32) {
         if self.imp().top.replace(top.into()) != f64::from(top) {
+            self.colour_the_bar();
             self.queue_resize();
+        }
+    }
+
+    /// The header bar's words are white only while the picture is under them. A
+    /// banner leaves the backdrop below the bar, where white could not be read in
+    /// light colours.
+    fn colour_the_bar(&self) {
+        if let Some(root) = self.root() {
+            let imp = self.imp();
+            let behind = imp.top.get() > 0.0 && imp.other.get() == Some(LauncherLayout::Backdrop);
+            set_class(&root, "over-picture", behind);
         }
     }
 
@@ -1056,10 +1068,7 @@ impl Page {
             set_class(self, class, other == Some(layout));
             set_class(&p.panel, class, other == Some(layout));
         }
-        // The header bar is over the picture as well.
-        if let Some(root) = self.root() {
-            set_class(&root, "over-picture", other == Some(LauncherLayout::Backdrop));
-        }
+        self.colour_the_bar();
         let on_card = other == Some(LauncherLayout::PlayerCard);
         p.scene.set_visible(on_card);
         p.who.set_visible(on_card);
@@ -2081,6 +2090,47 @@ mod tests {
         page.parts().go.grab_focus();
         resize(480);
         assert!(page.parts().go.is_focus());
+    }
+
+    fn settle() {
+        let started = std::time::Instant::now();
+        while started.elapsed() < Duration::from_millis(300) {
+            glib::MainContext::default().iteration(false);
+        }
+    }
+
+    /// A page with one game played, in a window with room for every layout. Nothing
+    /// is asked for the profile the game is from, whose check fails.
+    fn shown(layout: LauncherLayout) -> (Page, Rc<RefCell<ShellConfig>>, gtk::Window, tempfile::TempDir) {
+        use cordial_shell::network;
+        let config = Rc::new(RefCell::new(ShellConfig::default()));
+        config.borrow_mut().launcher_layout = layout;
+        config.borrow_mut().logo_3d = false;
+        let page = Page::new(&gtk::Label::new(None), config.clone());
+        page.describe();
+        let dir = tempfile::tempdir().unwrap();
+        let refuses = network::NetworkConfig { mode: network::Mode::VpnRequired, check: vec!["false".into()] };
+        network::save(dir.path(), &refuses).unwrap();
+        page.parts().played.show(&[Played { universe: 1, place: 10, ..Default::default() }], dir.path());
+        let window = gtk::Window::builder().default_width(1024).default_height(754).child(&page).build();
+        window.present();
+        settle();
+        (page, config, window, dir)
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run alone"]
+    fn the_header_bar_is_white_only_while_the_picture_is_under_it() {
+        adw::init().unwrap();
+        let (page, _, window, _dir) = shown(LauncherLayout::Backdrop);
+        assert_eq!(page.imp().other.get(), Some(LauncherLayout::Backdrop));
+        // As with a banner up: the page stays under the header bar's own colour.
+        assert!(!window.has_css_class("over-picture"));
+        page.set_top(46);
+        settle();
+        assert!(window.has_css_class("over-picture"));
+        page.set_top(0);
+        assert!(!window.has_css_class("over-picture"));
     }
 
     #[test]
