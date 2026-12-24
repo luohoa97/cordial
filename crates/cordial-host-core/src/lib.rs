@@ -10,12 +10,11 @@
 //! [`nvidia`] is what Cordial does only when the GPU is NVIDIA's; the runtime
 //! and the launcher's diagnostics share its gate and driver decode.
 
-// ADR-036. Not the Android ABI edge of `cordial-runtime` and
-// `cordial-linker-sys`, but syscalls and extern calls with no safe wrapper:
-// `profile.rs` takes the ADR-012 lock with `flock`, `fcntl` and `kill`,
-// `vulkan_probe.rs` asks the Vulkan loader through `dlopen`, `startup_watch.rs`
-// signals a stuck main thread for its backtrace, and `branding.rs` calls
-// `localtime_r`.
+// ADR-036. Syscalls and extern calls with no safe wrapper, not an Android ABI
+// edge: `profile.rs` takes the ADR-012 lock with `flock`, `fcntl` and `kill`,
+// `network.rs` kills a VPN check that hangs, `vulkan_probe.rs` asks the Vulkan
+// loader through `dlopen`, `startup_watch.rs` signals a stuck main thread for
+// its backtrace, and `branding.rs` calls `localtime_r`.
 #![allow(unsafe_code)]
 
 pub mod branding;

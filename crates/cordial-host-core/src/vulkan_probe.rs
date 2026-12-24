@@ -1,19 +1,16 @@
 //! Ask the Vulkan loader what GPUs it can actually drive.
 //!
-//! A `libvulkan.so.1` and a manifest on disk do not mean a driver works; the
-//! engine then falls back to GLES without a word. Listing physical devices is
-//! what the engine does first, and it is where llvmpipe shows up as what it is.
+//! A loader and a manifest on disk do not mean a driver works, and the engine
+//! then falls back to GLES without a word. Listing physical devices shows it,
+//! llvmpipe included.
 //!
-//! **It runs in a child process**, because enumerating loads every installed
-//! driver into the caller, and one that faults or hangs would take the
-//! launcher with it. [`probe`] runs `--vulkan-probe` on this binary with a
-//! deadline; a crash or hang is an answer ([`Failure::Crashed`],
-//! [`Failure::TimedOut`]).
+//! It runs in a child process ([`probe`] runs `--vulkan-probe` on this binary
+//! with a deadline), because enumerating loads every installed driver into the
+//! caller, and one that faults or hangs would take the launcher with it.
 //!
-//! The FFI is hand-written, through `vkGetInstanceProcAddr` from a `dlopen`ed
-//! loader, so nothing links against Vulkan. `VkPhysicalDeviceLimits` is an
-//! opaque, over-sized, 8-aligned block; the fields read sit at the start, at
-//! offsets fixed by the specification.
+//! The FFI is hand-written through a `dlopen`ed loader, so nothing links against
+//! Vulkan. `VkPhysicalDeviceProperties` is read as an opaque 8-aligned block, at
+//! offsets the specification fixes.
 
 use std::ffi::{c_char, c_void, CString};
 use std::io::Read;
@@ -144,17 +141,15 @@ pub enum Failure {
     Crashed(String),
 }
 
-/// Whether Cordial should ask Mesa RADV for GPU-side ETC2/EAC emulation via
-/// `vk_require_etc2=true`.
+/// Whether Cordial should ask Mesa RADV to emulate ETC2/EAC on the GPU with
+/// `vk_require_etc2=true`. Desktop AMD GPUs lack ETC2 in hardware, which
+/// otherwise puts `vulkan_etc` on CPU decoding; other drivers ignore the
+/// variable.
 ///
-/// Desktop AMD GPUs (Polaris/RADV) lack hardware ETC2 and report
-/// `textureCompressionETC2 = false` by default, which otherwise forces
-/// `vulkan_etc` onto CPU decoding. RADV supports `vk_require_etc2=true` via
-/// compute shaders in the driver; other Vulkan ICDs ignore it.
-///
-/// Any explicit `vk_require_etc2`, `CORDIAL_NO_GPU_ETC2`,
-/// `CORDIAL_NO_ETC_EMULATION`, or `CORDIAL_FORCE_ETC_EMULATION` leaves the
-/// choice untouched so every existing control keeps working.
+/// No if the user set `vk_require_etc2` to anything, or set
+/// `CORDIAL_NO_GPU_ETC2`, `CORDIAL_NO_ETC_EMULATION` or
+/// `CORDIAL_FORCE_ETC_EMULATION` to something other than `0`, so that each
+/// control keeps working.
 pub fn should_enable_radv_gpu_etc2(
     vk_require_etc2: Option<&str>,
     no_gpu_etc2: Option<&str>,
@@ -372,7 +367,7 @@ fn list_devices(instance: VkInstance, load: &dyn Fn(VkInstance, &str) -> PfnVoid
             properties: Properties { raw: [0; 103] },
         };
         if let Some(f) = props2 {
-            // SAFETY: the documented signature; `props` is an oversized,
+            // SAFETY: the documented signature; `props` is a full-sized,
             // correctly typed out-structure whose `pNext` chain is `driver`.
             let f: unsafe extern "C" fn(VkPhysicalDevice, *mut Properties2) = unsafe { std::mem::transmute(f) };
             // SAFETY: `device` came from the enumeration above and `props` is
@@ -614,10 +609,9 @@ mod tests {
         assert_eq!(ok.len(), 1);
     }
 
-    /// `probe_with` on a script this test process has just written. Another
-    /// test forking in parallel can inherit the script's write descriptor for
-    /// a moment, and exec then fails with ETXTBSY ("Text file busy"); that
-    /// failed CI once on a correct probe. Retry that one error only.
+    /// `probe_with` on a script just written. A parallel test's fork can hold
+    /// the script's write descriptor for a moment, so exec fails with ETXTBSY:
+    /// retry that error only.
     fn probe_fresh_script(script: &std::path::Path, deadline: Duration) -> Result<Vec<Device>, Failure> {
         let _spawning = crate::spawning();
         for _ in 0..50 {
