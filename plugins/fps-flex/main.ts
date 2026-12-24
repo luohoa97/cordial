@@ -151,7 +151,7 @@ if (wanted && MODES.includes(wanted)) {
   );
 }
 
-// `{values: {...}}`, which is what `plugin_host.rs`'s `flags.set` requires —
+// `{values: {...}}`, which is what `cordial-plugin-host`'s `flags.set` requires —
 // it refuses anything else with "flags.set needs a values object", and this
 // file spent its entire shipped life collecting that refusal without reporting
 // it, because it never checked.

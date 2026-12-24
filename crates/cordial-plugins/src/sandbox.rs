@@ -45,7 +45,7 @@ impl Sandbox {
 /// Whether this process is itself inside a Flatpak, by `/.flatpak-info`. Not `FLATPAK_ID`, which
 /// child processes inherit.
 ///
-/// Public so `plugin_host.rs` can pick the "Deno is missing" text: a Flatpak user cannot install
+/// Public so `cordial-plugin-host` can pick the "Deno is missing" text: a Flatpak user cannot install
 /// their distribution's package.
 pub fn in_flatpak() -> bool {
     Path::new("/.flatpak-info").exists()

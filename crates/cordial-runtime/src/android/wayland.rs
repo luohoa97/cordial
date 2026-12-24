@@ -210,7 +210,7 @@ unsafe impl Sync for WaylandWindow {}
 
 static WINDOW: OnceLock<WaylandWindow> = OnceLock::new();
 
-/// TEMPORARY INSTRUMENTATION -- not for commit. `CORDIAL_INSTR=1`.
+/// Extra geometry logging, off unless `CORDIAL_INSTR` is set.
 fn instr_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("CORDIAL_INSTR").is_some())
