@@ -1,29 +1,18 @@
-//! What "Play in VR" needs from the machine, found without changing any of it.
-//!
-//! The VR mode runs Roblox's Quest build in the ordinary client, under the
-//! in-process translator, inside an OpenXR session
+//! What "Play in VR" needs from the machine: an x86-64 host, a Quest build the
+//! user imported and an OpenXR runtime
 //! ([ADR-053](../../../docs/adr/ADR-053-vr-is-a-mode-of-the-android-runtime.md)).
-//! Three things have to be true before the launcher offers it: an x86-64 host,
-//! a Quest build the user imported, and an OpenXR runtime to reach. This module
-//! answers each, and says what is missing in words a person can act on.
 //!
-//! **Read-only, all of it.** The OpenXR runtime is found by reading the
-//! loader's own files and the usual install locations, and the choice is
-//! handed to one client in `XR_RUNTIME_JSON`. Nothing here writes
-//! `active_runtime.json`, starts a VR server, or installs anything: those
-//! belong to the runtime's own tools, and an application that quietly switched
-//! the machine's OpenXR runtime would break the next OpenXR program the user
-//! starts for a reason they could not trace back to Cordial.
+//! Read-only: the runtime is found in the loader's files and usual install
+//! locations and handed to one client in `XR_RUNTIME_JSON`. Nothing writes
+//! `active_runtime.json`, which would break other OpenXR programs, or starts or
+//! installs anything.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Whether this build of Cordial can run the Quest build at all.
-///
-/// The translator has an x86-64 host backend only, and `cordial-run` refuses
-/// `--guest-arm64` elsewhere, and in a build without the `vr` feature
-/// ([`COMPILED_IN`]). Settings hides the VR page rather than greying it out in
-/// either case: there is nothing the user can do about it.
+/// Whether this build can run the Quest build: the translator has an x86-64
+/// host backend only, and the `vr` feature must be compiled in
+/// ([`COMPILED_IN`]). Settings hides the VR page otherwise.
 pub const HOST_SUPPORTED: bool = cfg!(target_arch = "x86_64") && COMPILED_IN;
 
 /// Whether the VR mode was compiled in: `cordial-runtime/vr`, which every
@@ -59,12 +48,10 @@ pub struct Places {
     /// `flatpak info --show-location io.github.wivrn.wivrn`, already asked,
     /// or the install found on disk where `flatpak` cannot be run.
     pub wivrn_flatpak: Option<PathBuf>,
-    /// Inside Cordial's own Flatpak. Three things differ there:
-    /// `XDG_CONFIG_HOME` is the app's own, so the user's active runtime is
-    /// read from `~/.config` beside it; `/proc` shows only the sandbox, so a
-    /// running WiVRn server is found by its socket instead; and the loader in
-    /// the sandbox would read the app's config, so even the system's choice
-    /// is passed in `XR_RUNTIME_JSON`.
+    /// Inside Cordial's Flatpak: `XDG_CONFIG_HOME` is the app's, so the user's
+    /// active runtime is read from `~/.config`; `/proc` shows only the sandbox,
+    /// so WiVRn is found by its socket; and even the system's choice is passed
+    /// in `XR_RUNTIME_JSON`.
     pub sandboxed: bool,
     /// `XDG_RUNTIME_DIR`, where WiVRn's server puts its socket.
     pub runtime_dir: Option<PathBuf>,
@@ -118,11 +105,9 @@ pub fn flatpak_location(app: &str) -> Option<PathBuf> {
     (!line.is_empty()).then(|| PathBuf::from(line))
 }
 
-/// Where a Flatpak app is installed, read from disk: the user installation
-/// first, as `flatpak` itself prefers it, then the system one. For Cordial's
-/// own Flatpak, which has no `flatpak` command, and sees these directories
-/// only through the read-only grants in its manifest. `current/active` is
-/// the deployed commit, the same tree `flatpak info --show-location` names.
+/// Where a Flatpak app is installed, read from disk, user installation first:
+/// Cordial's Flatpak has no `flatpak` command and sees these only through
+/// read-only grants.
 pub fn flatpak_install_on_disk(home: Option<&Path>, system: &Path, app: &str) -> Option<PathBuf> {
     let user = home.map(|h| h.join(".local/share/flatpak"));
     user.into_iter()
@@ -171,10 +156,8 @@ pub fn detect(places: &Places) -> Vec<Runtime> {
             push("steamvr".into(), home.join(steam).join(STEAMVR_MANIFEST));
         }
     }
-    // Packages put their manifest in `share/openxr/1/` -- Monado's and a
-    // native WiVRn's both -- even though the loader itself only reads the
-    // active one. Every `.json` there that is a runtime manifest is offered,
-    // named by its file so the id survives the package being updated.
+    // Packages put manifests in `share/openxr/1/`. Each runtime manifest there
+    // is offered, named by its file so the id survives updates.
     let mut shares = Vec::new();
     shares.extend(places.data_home.iter().cloned());
     shares.extend(places.data_dirs.iter().cloned());
@@ -211,11 +194,9 @@ pub fn manifest_name(path: &Path) -> String {
         .unwrap_or_else(|| path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
 }
 
-/// The library a manifest names, resolved as the loader resolves it: an
-/// absolute path as given, a relative one against the manifest's directory.
-/// The manifest is canonicalized first, so a symlinked active_runtime.json
-/// (common in ~/.config/openxr/1) resolves relative paths against the target
-/// manifest's directory, not the symlink's.
+/// The library a manifest names, resolved as the loader does: relative to the
+/// canonicalized manifest, so a symlinked `active_runtime.json` resolves
+/// against its target.
 pub fn manifest_library(manifest: &Path) -> Option<PathBuf> {
     let v = read_manifest(manifest)?;
     let lib = PathBuf::from(v.pointer("/runtime/library_path")?.as_str()?);
@@ -287,11 +268,9 @@ pub fn wivrn_server_running() -> bool {
     process_running_in(Path::new("/proc"), "wivrn-server")
 }
 
-/// WiVRn's server socket, under `XDG_RUNTIME_DIR`. Inside Cordial's Flatpak
-/// `/proc` shows only the sandbox, so the socket the manifest grants
-/// (`xdg-run/wivrn`) is the evidence instead. A socket left behind by a
-/// server that crashed reads as running; the launch then fails to connect
-/// and says so, which is the honest outcome of a stale answer.
+/// WiVRn's server socket under `XDG_RUNTIME_DIR`, the evidence inside the
+/// Flatpak where `/proc` shows only the sandbox. A crashed server's socket
+/// reads as running, and the launch then fails to connect and says so.
 pub const WIVRN_SOCKET: &str = "wivrn/comp_ipc";
 
 pub fn wivrn_socket_present(runtime_dir: Option<&Path>) -> bool {
@@ -315,10 +294,7 @@ pub fn is_wivrn(r: &Runtime) -> bool {
 }
 
 /// How to start WiVRn's server without it taking over the machine's active
-/// runtime: Cordial passes the runtime per launch, so nothing else needs to
-/// change. Shown to the user rather than run, because the launcher starts no
-/// long-lived helpers and owning a VR server's lifetime would be a design of
-/// its own.
+/// runtime. Shown, not run: the launcher starts no long-lived helpers.
 pub fn wivrn_start_command(places: &Places) -> String {
     if places.wivrn_flatpak.is_some() {
         format!("flatpak run --command=wivrn-server {WIVRN_FLATPAK} --no-manage-active-runtime")
@@ -419,14 +395,9 @@ impl Readiness {
     }
 }
 
-/// What the crash page adds when the run was a VR one.
-///
-/// Conditional, like the NVIDIA hints beside it, and for an honest reason: an
-/// old build that Roblox has stopped accepting is the commonest way a VR
-/// session that worked last week stops working, and **no engine signal for it
-/// has been observed on the Quest path** -- the phone build's `app upgrade
-/// status` line comes from a GameActivity hook the Quest build never calls
-/// (ADR-053). So the page says what to try rather than claiming a cause.
+/// The crash page's line for a VR run, worded conditionally: an old Quest build
+/// Roblox no longer accepts is the usual cause, but no engine signal for it has
+/// been observed on this path (ADR-053).
 pub fn crash_hint(command_line: &str) -> Option<String> {
     command_line.contains("--guest-arm64").then(|| {
         "If Roblox updated recently, this Quest build may no longer be accepted. Update Roblox on \
