@@ -623,7 +623,7 @@ reads could not be settled by inspection. It had to be settled by running it.
 **Instrumentation added** (uncommitted, in this worktree only): a new
 zero-argument `boolean`-returning JNI call helper —
 `cordial_call_static_bare_bool` in `native/init_params.cpp`, wired through
-`crates/cordial-linker-sys/src/lib.rs` as `call_static_bare_bool`, invoked
+`crates/cordial-linker-sys/src/game_activity/natives.rs` as `call_static_bare_bool`, invoked
 once in `crates/cordial-runtime/src/bin/load/` right after flags and
 client settings have both been delivered to the engine. It calls
 `NativeSettingsInterface.nativeIsLuaLoginEnabled()` directly and prints the
