@@ -385,7 +385,8 @@ pub(crate) extern "C" fn run_bootstrap() {
                     .map_or(0, |d| d.as_millis() as i64);
                 // The arguments' meaning is unknown: `CORDIAL_CACHED_ARGS=a,b,c`,
                 // `CORDIAL_CACHED_FLAG=0` and `CORDIAL_CACHED_WHEN=0` sweep them,
-                // with the result code as the only signal.
+                // with the result code as the only signal (empty strings, true and the
+                // mtime return 3).
                 let args = std::env::var("CORDIAL_CACHED_ARGS").unwrap_or_default();
                 let mut it = args.split(',');
                 let (a1, a2, a3) = (it.next().unwrap_or(""), it.next().unwrap_or(""), it.next().unwrap_or(""));

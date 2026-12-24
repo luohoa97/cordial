@@ -7,7 +7,7 @@
 //! cure is to call `nativeInitClientSettings` again with the overrides merged in,
 //! which the engine accepts (ADR-001: nothing new reaches into the process).
 //!
-//! It is triggered, at once since any delay costs frame hitches, by this line:
+//! The re-apply follows this line at once, since any delay costs frame hitches:
 //!
 //! ```text
 //! 120.525764 [FLog::DynamicFastVariableReloader] DynamicFastVariableReloader finished flag fetch. Tombstone status: invalid

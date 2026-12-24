@@ -68,8 +68,9 @@ pub fn hit(index: usize) -> i64 {
 /// to tell the person hitting it.
 ///
 /// **Empty, which does not mean the danger is gone**: `--lib-dir` without
-/// `--host-libc` still crashes in static initialisers on an unidentified stub. Add
-/// a symbol only when a run shows the process dying on it.
+/// `--host-libc` still crashes in static initialisers on an unidentified stub (not
+/// `memset`, which the run gets past). Add a symbol only when a run shows the
+/// process dying on it.
 const FATAL: &[(&str, &str)] = &[];
 
 fn is_fatal(symbol: &str) -> Option<&'static str> {
