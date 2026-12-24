@@ -367,6 +367,10 @@ impl Shelf {
             }
             return self.show_now();
         }
+        // A game chosen on one profile is not chosen on another that played it too.
+        if *imp.profile_dir.borrow() != *profile_dir {
+            imp.chosen.set(None);
+        }
         let focused = has_focus_inside(self);
         for card in imp.cards.take() {
             imp.row.remove(&card.button);
@@ -750,6 +754,25 @@ mod tests {
             assert!(has_focus_inside(view), "{layout:?}");
             window.destroy();
         }
+    }
+
+    #[test]
+    #[ignore = "requires a GTK display; run alone with isolated XDG directories"]
+    fn another_profile_starts_with_its_own_last_game_chosen() {
+        use cordial_shell::network::{save, Mode, NetworkConfig};
+        adw::init().unwrap();
+        let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+        let refuses = NetworkConfig { mode: Mode::VpnRequired, check: vec!["false".into()] };
+        dirs.iter().for_each(|dir| save(dir.path(), &refuses).unwrap());
+        let games = [1, 2].map(|universe| Played { universe, place: universe, ..Default::default() });
+        let shelf = Shelf::new();
+        shelf.set_layout(LauncherLayout::Sidebar);
+        shelf.show(&games, dirs[0].path());
+        shelf.choose(1);
+        shelf.show(&games, dirs[0].path());
+        assert_eq!(shelf.chosen(), 1);
+        shelf.show(&games, dirs[1].path());
+        assert_eq!(shelf.chosen(), 0);
     }
 
     #[test]
