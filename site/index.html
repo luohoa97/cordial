@@ -96,7 +96,7 @@
     <h1>Open-source Roblox for Linux</h1>
     <p class="tag">Cordial runs Roblox natively. No Wine, no emulator, no Android container.</p>
     <a class="cta" href="#install">Install</a>
-    <span class="under">Flatpak · x86-64 · needs a Vulkan GPU</span>
+    <span class="under">Flatpak · x86-64 and ARM64 · needs a Vulkan GPU</span>
   </header>
 
   <p>
@@ -110,11 +110,10 @@
   <p class="n">
     <strong>Cordial fetches the Roblox build for you.</strong> It ships no
     Roblox code and never will, but first run has one button — <strong>Download
-    Roblox</strong> — and that is the whole of it. If Sober has already
-    downloaded the same build, Cordial uses that copy where it lies rather than
-    fetching it again; otherwise it downloads from a public APK mirror and
-    verifies that Roblox's own signing certificate signed those exact bytes
-    before installing. You can still point it at an APK yourself.
+    Roblox</strong> — and that is the whole of it. It downloads from a public
+    APK mirror and checks that Roblox's own signing certificate signed those
+    exact bytes before installing. If you have Sober, it can copy Sober's build
+    instead, after the same check. You can still point it at an APK yourself.
   </p>
 
   <p class="under"><a href="compare.html">How Cordial compares to Sober, mocktail and Waydroid</a> &mdash; including where they are better.</p>
@@ -152,14 +151,14 @@
     <tr><td class="n">Source</td><td><strong>Open, GPL-3.0.</strong> Every line auditable.</td></tr>
     <tr><td class="n">How</td><td>Native. AOSP bionic linker, a bionic/glibc shim, a JNI VM in place of Android’s.</td></tr>
     <tr><td class="n">Extensible</td><td>Yes — a plugin API with brokered capabilities. No plugin gets a socket or a file descriptor.</td></tr>
-    <tr><td class="n">Gets the build</td><td>You supply it, or it reads Sober’s copy.</td></tr>
+    <tr><td class="n">Gets the build</td><td>Downloads it for you, and checks that Roblox signed it.</td></tr>
     <tr><td class="n">Maturity</td><td>Younger, and rougher. See the status page before installing.</td></tr>
 
     <tr><td colspan="2" style="padding-top:1.2rem"><strong>Sober</strong></td></tr>
     <tr><td class="n">Source</td><td><strong>Not available.</strong> <code>vinegarhq/sober</code> is an issue tracker; the client itself is not published.</td></tr>
     <tr><td class="n">How</td><td>Native, by its own account. Architecture not described in detail.</td></tr>
     <tr><td class="n">Extensible</td><td>FastFlags, no plugin API.</td></tr>
-    <tr><td class="n">Gets the build</td><td>Downloads it for you. This is the thing it does that Cordial does not.</td></tr>
+    <tr><td class="n">Gets the build</td><td>Downloads it for you.</td></tr>
     <tr><td class="n">Maturity</td><td>Mature and widely used.</td></tr>
 
     <tr><td colspan="2" style="padding-top:1.2rem"><strong>Waydroid</strong></td></tr>
