@@ -40,7 +40,7 @@ pub const MAX_FIELDS: usize = 64;
 
 /// How long a `text` answer may be.
 ///
-/// Not a security boundary — [`Store::write`] caps the whole document as well.
+/// Not a security boundary: the whole document is capped at [`MAX_BYTES`] as well.
 /// It exists so a single-line `AdwEntryRow` cannot be pasted into until the
 /// document is megabytes of one string, which is the ordinary accident rather
 /// than the hostile one.

@@ -117,10 +117,9 @@ impl From<apk::Refusal> for Refused {
 /// File a Quest APK into `root`, verified against `trusted`, and return its
 /// version.
 ///
-/// The APK is copied, never moved: it is the user's file, wherever they put it
-/// (the same rule [`crate::install::adopt`] follows for a file outside
-/// Cordial's directories). Already holding that version is not an error; the
-/// entry is left as it is and the version returned.
+/// The APK is copied, never moved: it is the user's file, wherever they put it.
+/// Already holding that version is not an error; the entry is left as it is and
+/// the version returned.
 pub fn import(apk_path: &Path, root: &Path, trusted: &[String]) -> Result<String, Refused> {
     import_files(&[apk_path.to_path_buf()], root, trusted)
 }

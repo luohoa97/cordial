@@ -419,8 +419,8 @@ fn from_install(e: crate::install::Failed) -> Unreachable {
 /// alone, for the Version page
 /// ([ADR-033](../../../docs/adr/ADR-033-roblox-versions-are-a-keyed-store.md)).
 ///
-/// Same signature check as every fetch, then [`crate::install::file_into_store`] rather than
-/// `adopt`, so nothing any profile launches changes. Returns the version the engine reads as,
+/// Same signature check as every fetch, then [`crate::install::file_into_store`], so nothing any
+/// profile launches changes. Returns the version the engine reads as,
 /// which is the store's key and what a pin names (four components, the mirror's name has three).
 pub fn obtain_into_store(
     version: &Available,
@@ -490,7 +490,7 @@ pub fn import_and_tidy(
 ///
 /// Nothing is swapped into a live slot, so a pinned profile and a running client are untouched,
 /// and a profile on Latest moves at its next launch. Afterwards the old slot link follows the
-/// newest entry (best effort, for `just client`) and [`store::gc_in`] removes what nothing needs.
+/// newest entry (best effort, for `just client`) and [`crate::store::gc_in`] removes what nothing needs.
 ///
 /// A build already kept is not downloaded again ([`crate::version::same_build`] matches the
 /// mirror's name to the engine's). It is read through first, and a damaged one is downloaded

@@ -118,7 +118,7 @@ pub fn starts_disabled(plugin: &Plugin) -> bool {
 /// Whether a built-in's first-appearance question is due now, and what it says if so.
 ///
 /// All three must hold: the plugin is switched on (one that is off has nothing to be silently
-/// denied, e.g. `fps-flex`, [`crate::enablement::SHIPS_DISABLED`]), this profile has not been
+/// denied, e.g. `fps-flex`, `enablement::SHIPS_DISABLED`), this profile has not been
 /// asked, and something it requested is not yet granted.
 ///
 /// This only decides whether to *ask*. Nothing here writes a grant.

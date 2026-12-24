@@ -231,10 +231,8 @@ pub fn file_into_store(
         }
         let incoming = store::hash_file(&engine).map_err(|e| io(&engine, e))?;
 
-        // This does not go through `store::adopt_current`, so it is the one
-        // caller that takes the store lock directly rather than getting it for
-        // free -- see [ADR-037](../../../docs/adr/ADR-037-one-lock-and-a-content-hash-for-the-build-store.md).
-        // Held from here so both branches below are covered.
+        // Held from here so that both branches below are covered
+        // ([ADR-037](../../../docs/adr/ADR-037-one-lock-and-a-content-hash-for-the-build-store.md)).
         let _lock = store::lock(root).map_err(|e| io(root, e))?;
 
         // **The engine's bytes decide which entry this is, then the version.**
