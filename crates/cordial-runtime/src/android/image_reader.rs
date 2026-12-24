@@ -1,20 +1,12 @@
-//! `AImageReader_*`, `AImage_*` and `AHardwareBuffer_acquire/release` -- the
-//! NDK surface a hardware video decoder renders into.
+//! `AImageReader_*`, `AImage_*` and `AHardwareBuffer_acquire/release`, the NDK
+//! surface a hardware video decoder renders into. INFERRED from the names that
+//! the consumer is video playback; no run has reached a call.
 //!
-//! Roblox 2.746.0.1266 is the first build to import these directly, and with
-//! nothing answering them `dlopen` stopped on `AImageReader_delete` before any
-//! engine code ran. They sit beside the `AMediaCodec_*` imports and the
-//! `*HardwareBuffer*` video flags in `docs/traces/client-settings-flag-names.txt`,
-//! so the consumer is video playback decoding into a hardware buffer. INFERRED
-//! from the names; no run has yet reached a call.
-//!
-//! Cordial has no `AImageReader` to give, so the constructor says so with
-//! `AMEDIA_ERROR_UNSUPPORTED` and leaves the out-pointer null. A generated stub
-//! would have returned zero, which is `AMEDIA_OK`, and the engine would then
-//! have used whatever was in its uninitialised `AImageReader*` -- exactly the
-//! lying stub AGENTS.md warns about. Every other entry point can only be
-//! reached with an object this file never hands out, so they reject it as an
-//! invalid object rather than pretending to work.
+//! Cordial has no `AImageReader` to give, so the constructor returns
+//! `AMEDIA_ERROR_UNSUPPORTED` with a null out-pointer. A generated stub would
+//! return zero, which is `AMEDIA_OK`, and the engine would use an uninitialised
+//! pointer. The other entry points reject whatever they are given as invalid,
+//! since no object is ever handed out.
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -85,10 +77,9 @@ extern "C" fn image_get_timestamp(_image: *const c_void, _timestamp: *mut i64) -
 extern "C" fn hardware_buffer_acquire(_buffer: *mut c_void) {}
 extern "C" fn hardware_buffer_release(_buffer: *mut c_void) {}
 
-/// `AMediaCodec_createCodecByName` returns the codec or null; Cordial has no
-/// codec to give, so null is the honest answer. Roblox 2.748.0.1527 imports it
-/// and `dlopen` stopped on the name before any engine code ran. A generated stub
-/// would have returned null too, but unnamed and with nothing reported.
+/// Cordial has no codec, so null is the honest answer. It is named here because
+/// without the symbol `dlopen` stops before any engine code runs (Roblox
+/// 2.748.0.1527).
 extern "C" fn codec_create_by_name(name: *const std::ffi::c_char) -> *mut c_void {
     if !name.is_null() && !CODEC_REPORTED.swap(true, Ordering::Relaxed) {
         // SAFETY: the NDK contract is a NUL-terminated string.

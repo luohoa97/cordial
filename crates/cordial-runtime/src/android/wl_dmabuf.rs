@@ -1,38 +1,13 @@
-//! Whether the Wayland compositor offers `zwp_linux_dmabuf_v1`, and what
-//! Vulkan does when it does not.
+//! Whether the Wayland compositor offers `zwp_linux_dmabuf_v1`, and what Vulkan
+//! does when it does not (issue #63, ADR-061).
 //!
-//! Issue #63. On a hardware Vulkan driver, Mesa's Wayland WSI can only present
-//! through dma-bufs: `wsi_common_wayland.c` binds `zwp_linux_dmabuf_v1` for a
-//! device and `wl_shm` only for a software one (`registry_handle_global`, keyed
-//! on `wsi_device->sw`). When the compositor has no dmabuf global -- sway on
-//! its pixman renderer, weston headless, cage -- a hardware device therefore
-//! ends up with neither, `wsi_wl_display_init` reports
-//! `VK_ERROR_SURFACE_LOST_KHR` (`!display->wl_dmabuf && !display->wl_shm`), and
-//! every `vkGetPhysicalDeviceSurfaceCapabilitiesKHR` the engine makes on that
-//! device fails the same way. Measured with a bare Vulkan probe and no engine:
-//! the Intel device failed three queries out of three, llvmpipe passed three
-//! out of three, and the Intel device passed once the compositor was sway on
-//! its GLES renderer.
-//!
-//! The engine mishandles the failure: it records the failed call, and in a
-//! process whose sampling draw comes up low that recorder reads a
-//! graphics-device pointer that does not exist yet and faults. Retrying the
-//! query cannot help, because the answer is a property of the device and the
-//! compositor and not of timing.
-//!
-//! The one Vulkan device that can present there is a software one, and the
-//! engine refuses those (`Vulkan: Device llvmpipe ... is emulated, skipping`).
-//! So Vulkan has nothing to offer on such a compositor, and the honest answer
-//! is the one `CORDIAL_NO_VULKAN` already gives: do not offer the loader, and
-//! the engine takes its OpenGL ES path, which was measured drawing the landing
-//! screen on such a compositor (Mesa's EGL is INFERRED to fall back to software
-//! rendering through `wl_shm`). `MESA_VK_WSI_DEBUG=sw` would make Mesa do the
-//! same copy for the hardware device, and was tried first; it makes the query
-//! succeed and then `vkCreateSwapchainKHR` fails with
-//! `VK_ERROR_INVALID_EXTERNAL_HANDLE` for any window whose pixel count is not a
-//! multiple of 1024 (Mesa imports the shm pool as a host pointer, which the
-//! driver wants page-aligned), once per frame, so it is not used.
-//! The reasoning and the measurements are in ADR-061.
+//! Mesa's Wayland WSI presents a hardware device only through dma-bufs, so
+//! without the global (sway on pixman, weston headless, cage) every surface
+//! query fails with `VK_ERROR_SURFACE_LOST_KHR`. The engine mishandles that and
+//! can fault, and retrying cannot help. It refuses software Vulkan devices too,
+//! so the answer is the one `CORDIAL_NO_VULKAN` gives: do not offer the loader,
+//! and it takes its OpenGL ES path. `MESA_VK_WSI_DEBUG=sw` is not used, because
+//! swapchain creation then fails for most window sizes (ADR-061).
 
 use std::ffi::{c_char, c_int, c_void, CStr};
 use std::sync::OnceLock;
@@ -80,22 +55,16 @@ unsafe extern "C" fn on_global_remove(_data: *mut c_void, _registry: *mut c_void
 static LISTENER: RegistryListener = RegistryListener { global: on_global, global_remove: on_global_remove };
 
 /// Ask the compositor whether it advertises a dma-buf global Mesa can use.
+/// `None` when it cannot be asked (no libwayland or no compositor on
+/// `WAYLAND_DISPLAY`), which callers treat as "change nothing".
 ///
-/// `None` when the question cannot be asked (no libwayland, no compositor on
-/// `WAYLAND_DISPLAY`); every caller treats that as "do not change anything",
-/// because the workaround is for a compositor known to lack the global and a
-/// failed probe is not that knowledge.
-///
-/// This opens a connection of its own and closes it before returning. The
-/// deliberate absence of `wl_display_connect` in `wayland.rs` is about surfaces
-/// -- a second connection cannot present into GTK's window -- and this one only
-/// reads the list of globals. It does not go through `wayland/open.rs` because that
-/// file's registry walk is private to window construction.
+/// It opens a connection of its own, only to read the list of globals. The rule
+/// in `wayland.rs` against `wl_display_connect` is about surfaces, which a second
+/// connection could not present into GTK's window.
 fn compositor_offers_dmabuf() -> Option<bool> {
-    // SAFETY: the process's own libwayland-client, found the way `wayland/libs.rs`
-    // finds it: GTK has it loaded already, so this takes a reference and does not
-    // load a second copy. Each function is its documented export, declared here
-    // with its C signature; `wl_registry_interface` is data.
+    // SAFETY: the process's own libwayland-client, which GTK has loaded, so no
+    // second copy. Each function is its documented export with its C signature,
+    // and `wl_registry_interface` is data.
     let (connect, disconnect, roundtrip, marshal_flags, add_listener, registry_interface) = unsafe {
         let lib = HostLibrary::open(c"libwayland-client.so.0").ok()?;
         let connect: unsafe extern "C" fn(*const c_char) -> *mut c_void = lib.function(c"wl_display_connect").ok()?;
@@ -146,13 +115,10 @@ fn withholds_vulkan(wayland: bool, automatic: bool, offers_dmabuf: Option<bool>,
     wayland && automatic && !forced && offers_dmabuf == Some(false)
 }
 
-/// Whether the virtual `libvulkan` should be withheld from the engine because
-/// the Wayland compositor cannot be presented to by a hardware device.
-///
-/// Decided once and logged, because it changes which graphics API the engine
-/// uses. A probe that could not be asked (no libwayland, no compositor on
-/// `WAYLAND_DISPLAY`) leaves Vulkan on: the workaround is for a compositor
-/// known to lack the global, and a failed probe is not that knowledge.
+/// Whether to withhold the virtual `libvulkan` from the engine because a
+/// hardware device cannot present to this compositor. Decided once and logged,
+/// as it changes the graphics API. A probe that could not be asked leaves Vulkan
+/// on.
 pub fn withhold_vulkan() -> bool {
     static DECISION: OnceLock<bool> = OnceLock::new();
     *DECISION.get_or_init(|| {
