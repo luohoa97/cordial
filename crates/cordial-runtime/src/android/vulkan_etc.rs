@@ -56,19 +56,17 @@ pub fn disabled() -> bool {
     *OFF.get_or_init(|| std::env::var_os("CORDIAL_NO_ETC_EMULATION").is_some_and(|v| v != "0"))
 }
 
-/// `CORDIAL_FORCE_ETC_EMULATION=1`: emulate on a driver that has native ETC2
-/// too. A test switch, in the family of `CORDIAL_FORCE_GPU_VENDOR`
-/// (ADR-046), so that native and decoded output can be compared on one machine
-/// without NVIDIA hardware. `CORDIAL_NO_ETC_EMULATION` wins if both are set.
+/// `CORDIAL_FORCE_ETC_EMULATION=1`: emulate on a driver with native ETC2 too, to
+/// compare native and decoded output without NVIDIA hardware.
+/// `CORDIAL_NO_ETC_EMULATION` wins.
 pub fn forced() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("CORDIAL_FORCE_ETC_EMULATION").is_some_and(|v| v != "0"))
 }
 
 /// Whether to emulate on a device whose `textureCompressionETC2` is `native`.
-/// The gate is the driver lacking the feature -- not the vendor id, which is
-/// what ADR-046 gates everything else NVIDIA on -- because the feature bit is
-/// the thing the engine reads and the thing that is wrong; see ADR-049.
+/// Gated on that bit, which the engine reads, not on the vendor id as ADR-046's
+/// NVIDIA workarounds are (ADR-049).
 fn should_emulate(native: bool, forced: bool) -> bool {
     !native || forced
 }
@@ -99,8 +97,7 @@ pub fn etc_format(format: u32) -> Option<(EtcFormat, u32, &'static str)> {
 }
 
 /// The BC format an ETC2 format is re-encoded as when the driver has BC (issue
-/// #292): BC1 for RGB and punch-through alpha, BC3 for full alpha, each the
-/// same block size as the ETC2 it replaces. EAC has no entry and stays on its
+/// #292), each the same block size as the ETC2 it replaces. EAC stays on its
 /// 16-bit substitute, because BC4 and BC5 would drop it from 11 bits to 8.
 fn bc_format(format: u32) -> Option<u32> {
     Some(match format {
@@ -124,18 +121,16 @@ fn env_on(name: &str) -> bool {
     std::env::var_os(name).is_some_and(|v| v != "0")
 }
 
-/// Below this much device-local memory, ETC2 is re-encoded as BC by default.
-///
-/// BC costs about twice the CPU time of RGBA8 while textures load (ADR-049),
-/// and on a card with memory to spare that buys nothing. The cards it is for
-/// are 2 to 6 GB; 7 GiB keeps every 8 GB card, which reports a heap a little
-/// under 8 GiB, on the faster path.
+/// Below this much device-local memory, ETC2 is re-encoded as BC by default. BC
+/// costs about twice the CPU time of RGBA8 while textures load (ADR-049), so it
+/// is for 2 to 6 GB cards. 7 GiB keeps 8 GB cards, which report a little under
+/// 8 GiB, on the faster path.
 const BC_BELOW_VRAM: u64 = 7 << 30;
 
 /// Whether to re-encode as BC on a device that emulates ETC2 and has BC.
-/// `CORDIAL_NO_ETC_BC` wins over `CORDIAL_FORCE_ETC_BC`, as the emulation
-/// switches do; with neither, it follows the size of video memory, and an
-/// unknown size counts as small, because running out is the worse failure.
+/// `CORDIAL_NO_ETC_BC` wins over `CORDIAL_FORCE_ETC_BC`; with neither, it
+/// follows video memory, and an unknown size counts as small, because running
+/// out is the worse failure.
 fn bc_wanted(vram: Option<u64>, force: bool, off: bool) -> bool {
     !off && (force || vram.is_none_or(|v| v < BC_BELOW_VRAM))
 }
@@ -229,10 +224,9 @@ slots!(
     H_DESTROY_DEVICE,
 );
 
-/// Devices whose `vkCreateDevice` was made on an emulating physical device, by
-/// handle. Recorded whether or not the staging calls could then be resolved:
-/// the engine was told ETC2 works on these, so a call on one that cannot be
-/// served has to fail rather than reach the driver with a raw ETC format.
+/// Devices created on an emulating physical device. Recorded even if the staging
+/// calls could not be resolved: the engine was told ETC2 works, so a call that
+/// cannot be served must fail, not reach the driver with an ETC format.
 static EMULATING: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 
 fn emulating() -> MutexGuard<'static, Vec<usize>> {
@@ -243,12 +237,10 @@ fn device_emulates(device: *mut c_void) -> bool {
     !device.is_null() && emulating().contains(&(device as usize))
 }
 
-/// `device` is the handle the name was resolved against, null from
-/// `vkGetInstanceProcAddr`. A device that is not emulating is not routed
-/// through this module: Intel and AMD, and NVIDIA's own native path, get the
-/// driver's function directly. The instance-level lookup cannot know which
-/// device a pointer will be used on, so it stays hooked, and each hook
-/// forwards straight through for a device that is not emulating.
+/// `device` is null from `vkGetInstanceProcAddr`, which cannot know which device
+/// a pointer will serve, so it stays hooked and each hook forwards for a device
+/// that is not emulating. A non-emulating device otherwise gets the driver's own
+/// function.
 pub fn hook(name: &[u8], host: *mut c_void, device: *mut c_void) -> Option<*mut c_void> {
     if host.is_null() || (disabled() && !crate::android::tracing()) {
         return None;
@@ -611,10 +603,9 @@ pub fn strip_device_features(pd: *mut c_void, info: *const c_void) -> Option<Str
     strip_with(emulate_for(pd), bc_for(pd), info)
 }
 
-/// The decision and the rewrite, without the physical-device query, so the
-/// chain handling can be tested. With `bc`, `textureCompressionBC` is switched
-/// on as well, because the ETC2 images are about to be created as BC whether
-/// or not the engine asked for it.
+/// The decision and the rewrite without the physical-device query, so tests can
+/// reach the chain handling. `bc` also enables `textureCompressionBC`, since the
+/// images will be BC.
 fn strip_with(emulate: bool, bc: bool, info: *const c_void) -> Option<Stripped> {
     let enabled: *const c_void = rd(info, 64);
     let head: *const c_void = rd(info, 8);
@@ -658,14 +649,10 @@ fn strip_with(emulate: bool, bc: bool, info: *const c_void) -> Option<Stripped> 
         s.copy = Some(c);
     }
     if via_features2 && f2 != head {
-        // **Not first in the chain, so the chain cannot be copied.** The nodes
-        // ahead of it are structures this module has no reason to know the size
-        // of, and relinking around them needs their memory. Handing the driver
-        // the feature switched on instead is `VK_ERROR_FEATURE_NOT_PRESENT` from
-        // a driver that lacks it, and a client that never starts. So the one
-        // word is cleared in place for the length of the call and restored by
-        // `Stripped`'s drop; the engine's create info is read by nothing else
-        // while the engine is inside this call.
+                // Not first in the chain, so the chain cannot be copied: the nodes ahead
+                // are of unknown size. Leaving the feature on fails with
+                // `VK_ERROR_FEATURE_NOT_PRESENT`, so clear the one word for the length of
+                // the call; `Stripped`'s drop restores it.
         let at = (f2 as usize) + 16 + FEATURE_ETC2 * 4;
         // SAFETY: `f2` is a live `VkPhysicalDeviceFeatures2` in the caller's
         // chain, and the word is restored before `vkCreateDevice` returns.
@@ -899,12 +886,9 @@ static LIVE_RGBA_BYTES: AtomicI64 = AtomicI64::new(0);
 static REPORTED_PEAK_MIB: AtomicI64 = AtomicI64::new(0);
 static CONVERTED_TEXELS: AtomicU64 = AtomicU64::new(0);
 
-/// Keep a running total of emulated texture memory, and say so in the log each
-/// time its high-water mark passes another 64 MiB of RGBA8. Issue #292 asked
-/// how much video memory these textures take before anything was built to
-/// shrink it; this is the reading, and it costs two atomics per image. The
-/// mark is the RGBA8 size, the same whether or not the images are BC, so the
-/// lines of two runs with and without `CORDIAL_NO_ETC_BC` line up.
+/// Keep a running total of emulated texture memory, logged each time its
+/// high-water mark passes another 64 MiB (issue #292). The mark is the RGBA8
+/// size, so runs with and without `CORDIAL_NO_ETC_BC` line up.
 fn note_live(bytes: i64, rgba_bytes: i64) {
     let live = LIVE_BYTES.fetch_add(bytes, Relaxed) + bytes;
     let rgba = LIVE_RGBA_BYTES.fetch_add(rgba_bytes, Relaxed) + rgba_bytes;
@@ -931,9 +915,8 @@ struct SubstitutedImageInfo {
     create: [u8; 88],
 }
 
-/// The copy, if `info` asks about an ETC2/EAC image. The memory requirements of
-/// the image the driver will actually be given are the substitute's, and the
-/// raw format would have the driver sizing a format it does not support.
+/// The copy, if `info` asks about an ETC2/EAC image: the requirements must be the
+/// substitute's, as the driver does not support the raw format.
 fn substitute_image_info(info: *const c_void, bc: bool) -> Option<Box<SubstitutedImageInfo>> {
     if info.is_null() {
         return None;
@@ -1006,11 +989,9 @@ extern "C" fn create_image(device: *mut c_void, info: *const c_void, alloc: *con
     );
     if active_device(device as usize).is_none() {
         if device_emulates(device) {
-            // The engine was told ETC2 works on this device and the state to
-            // serve it is gone or never came up (`device_created` could not
-            // resolve the staging calls, or a second emulating device replaced
-            // this one's). Passing the raw format on is a driver that lacks it
-            // being asked to create the image; failing here says so by name.
+                            // The engine was told ETC2 works here, but the state to serve it
+                            // is gone or never came up. Fail by name rather than ask a driver
+                            // that lacks the format to create the image.
             unhandled(format_args!(
                 "vkCreateImage({describe}): device {device:p} is emulating ETC2/EAC but has no emulation state; refused"
             ));
@@ -2174,9 +2155,7 @@ mod tests {
         assert!(banded == single);
     }
 
-    /// The hash as `as_chunks::<8>` computed it, written out by hand, so that
-    /// replacing that call could not have changed what a recorded region hashes
-    /// to between record and submit.
+        /// The module's hash written out by hand, as the test's reference.
     fn reference_hash(data: &[u8]) -> u64 {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ data.len() as u64;
         let whole = data.len() / 8 * 8;
