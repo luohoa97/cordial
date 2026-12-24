@@ -367,6 +367,9 @@ mod imp {
         /// Which of the other layouts the page has now, if any. A small window has
         /// none of them.
         pub(super) other: Cell<Option<LauncherLayout>>,
+        /// Whether a link waits for Play, which then opens it and joins nothing on
+        /// the page.
+        pub(super) waiting: Cell<bool>,
         /// How far the page goes up under the header bar.
         pub(super) top: Cell<f64>,
         /// The picture behind everything, and the one it was made from.
@@ -916,7 +919,7 @@ impl Page {
         let weak = page.downgrade();
         home.connect_clicked(move |_| {
             if let Some(page) = weak.upgrade() {
-                let _ = page.activate_action("win.launch", None);
+                let _ = page.activate_action("win.home", None);
             }
         });
         let weak = page.downgrade();
@@ -1060,18 +1063,32 @@ impl Page {
         let on_card = other == Some(LauncherLayout::PlayerCard);
         p.scene.set_visible(on_card);
         p.who.set_visible(on_card);
-        // Which game Play is for is only written beside it.
-        let name = p.played.others().name.upcast_ref::<gtk::Accessible>();
+        self.describe_play();
+    }
+
+    /// Which game Play is for is only written beside it.
+    fn describe_play(&self) {
+        let p = self.parts();
         if self.plays_a_game() {
+            let name = p.played.others().name.upcast_ref::<gtk::Accessible>();
             p.go.update_relation(&[gtk::accessible::Relation::DescribedBy(&[name])]);
         } else {
             p.go.reset_relation(gtk::AccessibleRelation::DescribedBy);
         }
     }
 
+    /// Whether a link from outside waits for Play.
+    pub fn set_link_waiting(&self, waiting: bool) {
+        if self.imp().waiting.replace(waiting) != waiting {
+            self.describe_play();
+        }
+    }
+
     /// Whether Play joins the game on the page, and does not only open Roblox.
     fn plays_a_game(&self) -> bool {
-        matches!(self.imp().other.get(), Some(LauncherLayout::Sidebar | LauncherLayout::Backdrop))
+        let on_a_game = matches!(self.imp().other.get(), Some(LauncherLayout::Sidebar | LauncherLayout::Backdrop));
+        // Joining that would take the waiting link's place.
+        on_a_game && !self.imp().waiting.get()
     }
 
     /// What the focus starts on.

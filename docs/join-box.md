@@ -54,6 +54,7 @@ To arrange the launcher differently, go to Settings → General → Theme → **
 
 - In Sidebar, click a game to choose it and double-click it to join. In the others one click joins.
 - In Sidebar and Backdrop, **Home** opens Roblox without joining a game. Both look like Shelf until you have played a game on the profile.
+- While a link from your browser is waiting, **Play** opens that link in every layout, and **Home** leaves it waiting. Clicking a game joins the game instead.
 - A window narrower than 700 or lower than 600 pixels has one column in every layout.
 - In the three others your character stands and waves instead of sitting on the logo. With **3D logo** off it is Roblox's flat picture of you.
 - Player card asks Roblox for your public name, without your account. A profile that requires a VPN asks only while its check passes.

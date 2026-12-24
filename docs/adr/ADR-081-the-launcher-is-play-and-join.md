@@ -73,7 +73,8 @@ The page (`crates/cordial-shell/src/landing.rs`) is the name, what is installed,
 
    In the sidebar and the backdrop the page is about one game, so Play joins that
    game, and a button that the shelf does not have, Home, opens Roblox. Everywhere
-   else Play opens Roblox. The sidebar's buttons stay where the longest name would
+   else Play opens Roblox. While a link waits, Play opens the link in all of them,
+   and Home neither carries it nor uses it up. The sidebar's buttons stay where the longest name would
    put them. Placed under the name, they moved 69 pixels as a game was chosen, and a
    click on Play landed beside it.
 
