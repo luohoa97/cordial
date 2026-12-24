@@ -46,9 +46,7 @@ extern "C" {
 fn textbox_info_arrives_slot_for_slot() {
     let text = CString::new("hello").expect("no interior NUL");
     // SAFETY: `text` outlives the call, which only reads it.
-    unsafe {
-        cordial_textbox_test_focus(42, text.as_ptr(), 1.5, 2.5, 3.5, 4.5, 5.5, 1, 6, 7, 8, 9, 10, 11, 0, 1, 1)
-    };
+    unsafe { cordial_textbox_test_focus(42, text.as_ptr(), 1.5, 2.5, 3.5, 4.5, 5.5, 1, 6, 7, 8, 9, 10, 11, 0, 1, 1) };
 
     assert_eq!(focused_textbox(), Some(42));
     assert_eq!(

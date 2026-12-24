@@ -108,9 +108,8 @@ pub fn lifecycle(handle: i64, native_name: &str) -> Result<Option<()>, String> {
     let name = CString::new(native_name).map_err(|e| e.to_string())?;
     let mut err = vec![0u8; 512];
     // SAFETY: `handle` came from `initialize`; `name`/`err` outlive the call.
-    let rc = unsafe {
-        cordial_game_activity_lifecycle(handle, name.as_ptr(), err.as_mut_ptr() as *mut c_char, err.len())
-    };
+    let rc =
+        unsafe { cordial_game_activity_lifecycle(handle, name.as_ptr(), err.as_mut_ptr() as *mut c_char, err.len()) };
     match rc {
         0 => Ok(Some(())),
         -2 => Ok(None),
@@ -150,14 +149,7 @@ pub fn surface_resized(handle: i64, format: i32, width: i32, height: i32) -> Res
     let mut err = vec![0u8; 512];
     // SAFETY: `err` outlives the call.
     let rc = unsafe {
-        cordial_game_activity_surface_resized(
-            handle,
-            format,
-            width,
-            height,
-            err.as_mut_ptr() as *mut c_char,
-            err.len(),
-        )
+        cordial_game_activity_surface_resized(handle, format, width, height, err.as_mut_ptr() as *mut c_char, err.len())
     };
     if rc == 0 {
         Ok(())
@@ -189,8 +181,7 @@ pub fn window_focus(handle: i64, focused: bool) -> Result<Option<()>, String> {
 pub fn surface_redraw_needed(handle: i64) -> Result<Option<()>, String> {
     let mut err = vec![0u8; 512];
     // SAFETY: as above.
-    let rc =
-        unsafe { cordial_game_activity_surface_redraw_needed(handle, err.as_mut_ptr() as *mut c_char, err.len()) };
+    let rc = unsafe { cordial_game_activity_surface_redraw_needed(handle, err.as_mut_ptr() as *mut c_char, err.len()) };
     match rc {
         0 => Ok(Some(())),
         -2 => Ok(None),
@@ -208,8 +199,7 @@ pub fn surface_redraw_needed(handle: i64) -> Result<Option<()>, String> {
 pub fn set_input_connection(handle: i64) -> Result<Option<()>, String> {
     let mut err = vec![0u8; 512];
     // SAFETY: `err` outlives the call.
-    let rc =
-        unsafe { cordial_game_activity_set_input_connection(handle, err.as_mut_ptr() as *mut c_char, err.len()) };
+    let rc = unsafe { cordial_game_activity_set_input_connection(handle, err.as_mut_ptr() as *mut c_char, err.len()) };
     match rc {
         0 => Ok(Some(())),
         -2 => Ok(None),

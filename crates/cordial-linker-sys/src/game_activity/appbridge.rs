@@ -285,12 +285,7 @@ pub unsafe fn appbridge_leave_game(native: *mut c_void) -> Result<(), String> {
 /// native with from the process's own `JavaVM`, not from anything passed
 /// here -- so the one thing this call cannot check is that `native` really
 /// is that resolved export and not a stale, null-masked, or wrong pointer.
-pub unsafe fn appbridge_start_app(
-    native: *mut c_void,
-    assets: &str,
-    width: i32,
-    height: i32,
-) -> Result<(), String> {
+pub unsafe fn appbridge_start_app(native: *mut c_void, assets: &str, width: i32, height: i32) -> Result<(), String> {
     let a = CString::new(assets).map_err(|e| e.to_string())?;
     let mut err = vec![0u8; 512];
     // SAFETY: `native` is the exported JNI native; `a` outlives the call.

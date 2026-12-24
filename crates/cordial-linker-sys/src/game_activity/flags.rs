@@ -224,8 +224,7 @@ pub unsafe fn preload_flag_overrides(native: *mut c_void, json: &str) -> Result<
     let cs = CString::new(json).map_err(|e| e.to_string())?;
     let mut err = vec![0u8; 512];
     // SAFETY: `native` is the exported JNI native; `cs`/`err` outlive the call.
-    let rc =
-        unsafe { cordial_preload_flag_overrides(native, cs.as_ptr(), err.as_mut_ptr() as *mut c_char, err.len()) };
+    let rc = unsafe { cordial_preload_flag_overrides(native, cs.as_ptr(), err.as_mut_ptr() as *mut c_char, err.len()) };
     if rc == 0 {
         Ok(())
     } else {

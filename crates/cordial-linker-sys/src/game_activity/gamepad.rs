@@ -25,9 +25,8 @@ use super::*;
 pub unsafe fn gamepad_connect(native: *mut c_void, id: i32, gamepad_type: i32) -> Result<(), String> {
     let mut err = vec![0u8; 512];
     // SAFETY: `native` is the exported JNI native; `err` outlives the call.
-    let rc = unsafe {
-        cordial_input_gamepad_connect(native, id, gamepad_type, err.as_mut_ptr() as *mut c_char, err.len())
-    };
+    let rc =
+        unsafe { cordial_input_gamepad_connect(native, id, gamepad_type, err.as_mut_ptr() as *mut c_char, err.len()) };
     if rc == 0 {
         Ok(())
     } else {
@@ -104,9 +103,8 @@ pub unsafe fn gamepad_button(native: *mut c_void, id: i32, key_code: i32, value:
 pub unsafe fn gamepad_axis(native: *mut c_void, id: i32, axis: i32, x: f32, y: f32, z: f32) -> Result<(), String> {
     let mut err = vec![0u8; 512];
     // SAFETY: as above.
-    let rc = unsafe {
-        cordial_input_gamepad_axis(native, id, axis, x, y, z, err.as_mut_ptr() as *mut c_char, err.len())
-    };
+    let rc =
+        unsafe { cordial_input_gamepad_axis(native, id, axis, x, y, z, err.as_mut_ptr() as *mut c_char, err.len()) };
     if rc == 0 {
         Ok(())
     } else {

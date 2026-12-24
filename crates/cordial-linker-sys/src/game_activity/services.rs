@@ -66,9 +66,8 @@ pub unsafe fn storage_init(native: *mut c_void, a: &str, b: &str) -> Result<(), 
     let cb = CString::new(b).map_err(|e| e.to_string())?;
     let mut err = vec![0u8; 512];
     // SAFETY: as above; both paths outlive the call.
-    let rc = unsafe {
-        cordial_storage_init(native, ca.as_ptr(), cb.as_ptr(), err.as_mut_ptr() as *mut c_char, err.len())
-    };
+    let rc =
+        unsafe { cordial_storage_init(native, ca.as_ptr(), cb.as_ptr(), err.as_mut_ptr() as *mut c_char, err.len()) };
     if rc == 0 {
         Ok(())
     } else {

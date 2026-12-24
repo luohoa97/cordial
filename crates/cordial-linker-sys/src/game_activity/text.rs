@@ -187,12 +187,7 @@ pub unsafe fn textbox_info_now(native: *mut c_void) -> Result<Option<RawTextBoxI
     // SAFETY: `info` is a live, fully initialised mirror of the C++ struct
     // and `err` outlives the call; both are only written into.
     let rc = unsafe {
-        cordial_textbox_info_now(
-            native,
-            &mut info as *mut RawTextBoxInfo,
-            err.as_mut_ptr() as *mut c_char,
-            err.len(),
-        )
+        cordial_textbox_info_now(native, &mut info as *mut RawTextBoxInfo, err.as_mut_ptr() as *mut c_char, err.len())
     };
     match rc {
         1 => Ok(Some(info)),
@@ -328,9 +323,8 @@ pub unsafe fn sync_textbox(native: *mut c_void, text: &str, cursor: i32) -> Resu
     let t = CString::new(text).map_err(|e| e.to_string())?;
     let mut err = vec![0u8; 512];
     // SAFETY: `t` and `err` outlive the call.
-    let rc = unsafe {
-        cordial_input_sync_textbox(native, t.as_ptr(), cursor, err.as_mut_ptr() as *mut c_char, err.len())
-    };
+    let rc =
+        unsafe { cordial_input_sync_textbox(native, t.as_ptr(), cursor, err.as_mut_ptr() as *mut c_char, err.len()) };
     if rc == 0 {
         Ok(())
     } else {
@@ -376,13 +370,7 @@ pub unsafe fn return_pressed(native: *mut c_void, which: i64) -> Result<(), Stri
 /// native with from the process's own `JavaVM`, not from anything passed
 /// here -- so the one thing this call cannot check is that `native` really
 /// is that resolved export and not a stale, null-masked, or wrong pointer.
-pub unsafe fn pass_text(
-    native: *mut c_void,
-    which: i64,
-    text: &str,
-    flag: bool,
-    cursor: i32,
-) -> Result<(), String> {
+pub unsafe fn pass_text(native: *mut c_void, which: i64, text: &str, flag: bool, cursor: i32) -> Result<(), String> {
     let t = CString::new(text).map_err(|e| e.to_string())?;
     let mut err = vec![0u8; 512];
     // SAFETY: `t` and `err` outlive the call.

@@ -64,8 +64,12 @@ extern "C" {
         err: *mut c_char,
         n: usize,
     ) -> c_int;
-    pub(super) fn cordial_call_static_activity(f: *mut c_void, class_name: *const c_char, err: *mut c_char, n: usize)
-        -> c_int;
+    pub(super) fn cordial_call_static_activity(
+        f: *mut c_void,
+        class_name: *const c_char,
+        err: *mut c_char,
+        n: usize,
+    ) -> c_int;
     pub(super) fn cordial_init_client_settings(
         f: *mut c_void,
         a: *const c_char,
@@ -102,7 +106,12 @@ extern "C" {
         n: usize,
     ) -> c_int;
     pub(super) fn cordial_post_client_settings_loaded(f: *mut c_void, err: *mut c_char, n: usize) -> c_int;
-    pub(super) fn cordial_preload_flag_overrides(f: *mut c_void, json: *const c_char, err: *mut c_char, n: usize) -> c_int;
+    pub(super) fn cordial_preload_flag_overrides(
+        f: *mut c_void,
+        json: *const c_char,
+        err: *mut c_char,
+        n: usize,
+    ) -> c_int;
     pub(super) fn cordial_call_static_strings(
         f: *mut c_void,
         class_name: *const c_char,
@@ -119,8 +128,19 @@ extern "C" {
         err: *mut c_char,
         n: usize,
     ) -> c_int;
-    pub(super) fn cordial_set_device_info(f: *mut c_void, width: c_int, height: c_int, err: *mut c_char, n: usize) -> c_int;
-    pub(super) fn cordial_activity_lifecycle(f: *mut c_void, activity: *const c_char, err: *mut c_char, n: usize) -> c_int;
+    pub(super) fn cordial_set_device_info(
+        f: *mut c_void,
+        width: c_int,
+        height: c_int,
+        err: *mut c_char,
+        n: usize,
+    ) -> c_int;
+    pub(super) fn cordial_activity_lifecycle(
+        f: *mut c_void,
+        activity: *const c_char,
+        err: *mut c_char,
+        n: usize,
+    ) -> c_int;
     pub(super) fn cordial_appbridge_start_app(
         f: *mut c_void,
         assets: *const c_char,
@@ -385,7 +405,14 @@ extern "C" {
         err: *mut c_char,
         n: usize,
     ) -> c_int;
-    pub(super) fn cordial_input_mouse_wheel(f: *mut c_void, x: f32, y: f32, delta: f32, err: *mut c_char, n: usize) -> c_int;
+    pub(super) fn cordial_input_mouse_wheel(
+        f: *mut c_void,
+        x: f32,
+        y: f32,
+        delta: f32,
+        err: *mut c_char,
+        n: usize,
+    ) -> c_int;
     pub(super) fn cordial_input_pass_input(
         f: *mut c_void,
         pointer_id: c_int,
@@ -452,7 +479,12 @@ extern "C" {
     pub(super) fn cordial_textbox_engine_text_changed(utf8: *const c_char);
     pub(super) fn cordial_registered_natives(class_name: *const c_char, out: *mut c_char, n: usize) -> c_int;
     pub(super) fn cordial_textbox_info(out: *mut RawTextBoxInfo) -> c_int;
-    pub(super) fn cordial_textbox_info_now(f: *mut c_void, out: *mut RawTextBoxInfo, err: *mut c_char, n: usize) -> c_int;
+    pub(super) fn cordial_textbox_info_now(
+        f: *mut c_void,
+        out: *mut RawTextBoxInfo,
+        err: *mut c_char,
+        n: usize,
+    ) -> c_int;
     pub(super) fn cordial_games_loaded() -> u32;
     pub(super) fn cordial_app_loads() -> u32;
     pub(super) fn cordial_experience_starts() -> u32;
@@ -460,7 +492,12 @@ extern "C" {
     pub(super) fn cordial_home_interactive() -> u32;
     pub(super) fn cordial_flags_failed() -> u32;
     pub(super) fn cordial_last_place() -> i64;
-    pub(super) fn cordial_game_activity_window_focus(handle: i64, focused: c_int, err: *mut c_char, err_len: usize) -> c_int;
+    pub(super) fn cordial_game_activity_window_focus(
+        handle: i64,
+        focused: c_int,
+        err: *mut c_char,
+        err_len: usize,
+    ) -> c_int;
     pub(super) fn cordial_init_storage_manager(
         native: *mut c_void,
         a: *const c_char,

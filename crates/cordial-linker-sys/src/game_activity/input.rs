@@ -252,13 +252,7 @@ pub unsafe fn pass_mouse_move(native: *mut c_void, x: f32, y: f32, dx: f32, dy: 
 /// native with from the process's own `JavaVM`, not from anything passed
 /// here -- so the one thing this call cannot check is that `native` really
 /// is that resolved export and not a stale, null-masked, or wrong pointer.
-pub unsafe fn pass_mouse_button(
-    native: *mut c_void,
-    x: f32,
-    y: f32,
-    down: bool,
-    button: i32,
-) -> Result<(), String> {
+pub unsafe fn pass_mouse_button(native: *mut c_void, x: f32, y: f32, down: bool, button: i32) -> Result<(), String> {
     let mut err = vec![0u8; 512];
     // SAFETY: as above.
     let rc = unsafe {
