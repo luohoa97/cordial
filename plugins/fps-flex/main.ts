@@ -28,12 +28,9 @@
 // written, on any machine, for the whole time this shipped as a built-in
 // plugin that Settings advertises by name.
 //
-// Nothing caught it because nothing ran it: the plugin tests in
-// `crates/cordial-plugins` drove `host::Session`, a second host the client
-// never constructed, and the host the client does run is
-// `crates/cordial-runtime/src/plugin_host.rs`. `plugin_call_shapes.rs` now
-// checks every method these shipped plugins name against the one closed table
-// both hosts agree on, which is the half of this that a test can hold.
+// Nothing caught it because no test ran this file against the host the client
+// uses. `plugin_call_shapes.rs` now checks every method the shipped plugins
+// name against that host's table.
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();

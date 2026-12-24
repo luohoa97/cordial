@@ -302,9 +302,6 @@ fn flags_set_hands_the_plugins_values_to_the_environment() {
 
 #[test]
 fn events_publish_is_refused_before_a_declare_through_the_real_dispatch() {
-    // The same refusal `cordial_plugins::host::Session` proves in its own
-    // tests, checked here against the real host's `dispatch` and its
-    // shared registry, not the test-only `Session` construct.
     let store = scratch_store("events-undeclared");
     let mut presence = DiscordPresence::new();
     let shared = Shared::new();
