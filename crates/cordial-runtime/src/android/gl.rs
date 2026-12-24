@@ -17,6 +17,7 @@
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr};
 
+use crate::ffi_util::fn_from_address;
 use crate::symtab;
 
 type Display = *mut c_void;
@@ -77,11 +78,17 @@ struct Api {
     gl_get_string: extern "C" fn(u32) -> *const c_char,
 }
 
-fn address(table: &HashMap<&str, *mut c_void>, name: &str) -> Result<*mut c_void, String> {
-    match table.get(name) {
-        Some(&addr) if !addr.is_null() => Ok(addr),
-        _ => Err(format!("{name} is not in the symbol table")),
-    }
+/// The entry point the table resolved for `name`.
+///
+/// # Safety
+/// `F` must be the signature Khronos gives `name`.
+unsafe fn address<F: Copy>(table: &HashMap<&str, *mut c_void>, name: &str) -> Result<F, String> {
+    // SAFETY: the address came from dlsym on the host's libEGL or libGLESv2
+    // for exactly this name, and its type is the caller's contract.
+    table
+        .get(name)
+        .and_then(|&addr| unsafe { fn_from_address(addr) })
+        .ok_or_else(|| format!("{name} is not in the symbol table"))
 }
 
 impl Api {
@@ -101,32 +108,27 @@ impl Api {
             }
         }
 
-        macro_rules! get {
-            ($name:literal) => {
-                // SAFETY: the address came from dlsym on the host's libEGL or
-                // libGLESv2 for exactly this name, so the signature is the one
-                // Khronos specifies.
-                unsafe { std::mem::transmute(address(&resolved, $name)?) }
-            };
+        // SAFETY: each field of `Api` is declared with the signature Khronos
+        // specifies for the name it is filled from.
+        unsafe {
+            Ok(Api {
+                get_display: address(&resolved, "eglGetDisplay")?,
+                initialize: address(&resolved, "eglInitialize")?,
+                choose_config: address(&resolved, "eglChooseConfig")?,
+                create_pbuffer: address(&resolved, "eglCreatePbufferSurface")?,
+                create_window_surface: address(&resolved, "eglCreateWindowSurface")?,
+                swap_buffers: address(&resolved, "eglSwapBuffers")?,
+                create_context: address(&resolved, "eglCreateContext")?,
+                make_current: address(&resolved, "eglMakeCurrent")?,
+                get_error: address(&resolved, "eglGetError")?,
+                terminate: address(&resolved, "eglTerminate")?,
+                clear_color: address(&resolved, "glClearColor")?,
+                clear: address(&resolved, "glClear")?,
+                read_pixels: address(&resolved, "glReadPixels")?,
+                viewport: address(&resolved, "glViewport")?,
+                gl_get_string: address(&resolved, "glGetString")?,
+            })
         }
-
-        Ok(Api {
-            get_display: get!("eglGetDisplay"),
-            initialize: get!("eglInitialize"),
-            choose_config: get!("eglChooseConfig"),
-            create_pbuffer: get!("eglCreatePbufferSurface"),
-            create_window_surface: get!("eglCreateWindowSurface"),
-            swap_buffers: get!("eglSwapBuffers"),
-            create_context: get!("eglCreateContext"),
-            make_current: get!("eglMakeCurrent"),
-            get_error: get!("eglGetError"),
-            terminate: get!("eglTerminate"),
-            clear_color: get!("glClearColor"),
-            clear: get!("glClear"),
-            read_pixels: get!("glReadPixels"),
-            viewport: get!("glViewport"),
-            gl_get_string: get!("glGetString"),
-        })
     }
 
     fn string(&self, name: u32) -> String {

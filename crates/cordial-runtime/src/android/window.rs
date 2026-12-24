@@ -12,6 +12,8 @@ use std::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void, CString};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+use crate::ffi_util::HostLibrary;
+
 /// Android pixel formats, from `android/native_window.h`.
 pub const WINDOW_FORMAT_RGBA_8888: i32 = 1;
 
@@ -110,74 +112,47 @@ struct XColor {
     pad: c_char,
 }
 
-extern "C" {
-    fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
-    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
-}
-const RTLD_NOW: c_int = 2;
-
 impl Xlib {
     fn load() -> Result<Self, String> {
-        // SAFETY: a literal soname; the handle is never closed.
-        let lib = unsafe { dlopen(c"libX11.so.6".as_ptr(), RTLD_NOW) };
-        if lib.is_null() {
-            return Err("libX11.so.6 is not available".into());
+        // SAFETY: libX11, and each name below is one of its documented exports,
+        // declared on the struct above with its Xlib signature.
+        unsafe {
+            let lib = HostLibrary::open(c"libX11.so.6")?;
+            Ok(Xlib {
+                open_display: lib.function(c"XOpenDisplay")?,
+                default_root_window: lib.function(c"XDefaultRootWindow")?,
+                create_simple_window: lib.function(c"XCreateSimpleWindow")?,
+                map_window: lib.function(c"XMapWindow")?,
+                store_name: lib.function(c"XStoreName")?,
+                flush: lib.function(c"XFlush")?,
+                destroy_window: lib.function(c"XDestroyWindow")?,
+                select_input: lib.function(c"XSelectInput")?,
+                set_wm_normal_hints: lib.function(c"XSetWMNormalHints")?,
+                set_class_hint: lib.function(c"XSetClassHint")?,
+                set_wm_hints: lib.function(c"XSetWMHints")?,
+                move_window: lib.function(c"XMoveWindow")?,
+                intern_atom: lib.function(c"XInternAtom")?,
+                set_wm_protocols: lib.function(c"XSetWMProtocols")?,
+                change_property: lib.function(c"XChangeProperty")?,
+                send_event: lib.function(c"XSendEvent")?,
+                sync: lib.function(c"XSync")?,
+                connection_number: lib.function(c"XConnectionNumber")?,
+                pending: lib.function(c"XPending")?,
+                next_event: lib.function(c"XNextEvent")?,
+                peek_event: lib.function(c"XPeekEvent")?,
+                check_mask_event: lib.function(c"XCheckMaskEvent")?,
+                detectable_autorepeat: lib.function(c"XkbSetDetectableAutoRepeat").ok(),
+                grab_pointer: lib.function(c"XGrabPointer")?,
+                ungrab_pointer: lib.function(c"XUngrabPointer")?,
+                warp_pointer: lib.function(c"XWarpPointer")?,
+                query_pointer: lib.function(c"XQueryPointer")?,
+                lookup_string: lib.function(c"XLookupString")?,
+                create_bitmap_from_data: lib.function(c"XCreateBitmapFromData")?,
+                create_pixmap_cursor: lib.function(c"XCreatePixmapCursor")?,
+                define_cursor: lib.function(c"XDefineCursor")?,
+                free_pixmap: lib.function(c"XFreePixmap")?,
+            })
         }
-        macro_rules! sym {
-            ($name:literal) => {{
-                let name = CString::new($name).unwrap();
-                // SAFETY: the handle is open and the names are Xlib's documented
-                // exports, so the signatures are the ones declared above.
-                let p = unsafe { dlsym(lib, name.as_ptr()) };
-                if p.is_null() {
-                    return Err(format!("libX11 has no {}", $name));
-                }
-                unsafe { std::mem::transmute(p) }
-            }};
-        }
-        Ok(Xlib {
-            open_display: sym!("XOpenDisplay"),
-            default_root_window: sym!("XDefaultRootWindow"),
-            create_simple_window: sym!("XCreateSimpleWindow"),
-            map_window: sym!("XMapWindow"),
-            store_name: sym!("XStoreName"),
-            flush: sym!("XFlush"),
-            destroy_window: sym!("XDestroyWindow"),
-            select_input: sym!("XSelectInput"),
-            set_wm_normal_hints: sym!("XSetWMNormalHints"),
-            set_class_hint: sym!("XSetClassHint"),
-            set_wm_hints: sym!("XSetWMHints"),
-            move_window: sym!("XMoveWindow"),
-            intern_atom: sym!("XInternAtom"),
-            set_wm_protocols: sym!("XSetWMProtocols"),
-            change_property: sym!("XChangeProperty"),
-            send_event: sym!("XSendEvent"),
-            sync: sym!("XSync"),
-            connection_number: sym!("XConnectionNumber"),
-            pending: sym!("XPending"),
-            next_event: sym!("XNextEvent"),
-            peek_event: sym!("XPeekEvent"),
-            check_mask_event: sym!("XCheckMaskEvent"),
-            detectable_autorepeat: {
-                // SAFETY: the handle is open and the name is XKB's documented
-                // export; null is mapped to `None`, never called.
-                let p = unsafe { dlsym(lib, c"XkbSetDetectableAutoRepeat".as_ptr()) };
-                if p.is_null() {
-                    None
-                } else {
-                    Some(unsafe { std::mem::transmute(p) })
-                }
-            },
-            grab_pointer: sym!("XGrabPointer"),
-            ungrab_pointer: sym!("XUngrabPointer"),
-            warp_pointer: sym!("XWarpPointer"),
-            query_pointer: sym!("XQueryPointer"),
-            lookup_string: sym!("XLookupString"),
-            create_bitmap_from_data: sym!("XCreateBitmapFromData"),
-            create_pixmap_cursor: sym!("XCreatePixmapCursor"),
-            define_cursor: sym!("XDefineCursor"),
-            free_pixmap: sym!("XFreePixmap"),
-        })
     }
 }
 
@@ -464,19 +439,16 @@ fn placement(win_w: c_int, win_h: c_int) -> Placement {
         height: i16,
     }
 
-    const RTLD_NOW: c_int = 2;
-    // SAFETY: dlopen/dlsym with literal names; every result is null-checked.
+    // SAFETY: libXinerama and its one query, declared with its `Xinerama.h` signature.
     unsafe {
-        let lib = dlopen(c"libXinerama.so.1".as_ptr(), RTLD_NOW);
-        if lib.is_null() {
+        let Ok(lib) = HostLibrary::open(c"libXinerama.so.1") else {
             tracing::warn!(target: "window", "CORDIAL_MONITOR needs libXinerama; ignoring");
             return p;
-        }
-        let query = dlsym(lib, c"XineramaQueryScreens".as_ptr());
-        if query.is_null() {
+        };
+        type Query = unsafe extern "C" fn(Display, *mut c_int) -> *mut XineramaScreenInfo;
+        let Ok(query) = lib.function::<Query>(c"XineramaQueryScreens") else {
             return p;
-        }
-        let query: unsafe extern "C" fn(Display, *mut c_int) -> *mut XineramaScreenInfo = std::mem::transmute(query);
+        };
         // The caller already has a display open; re-opening here would be a
         // second connection for one query, so this runs against the same one.
         let d = CURRENT_DISPLAY.load(std::sync::atomic::Ordering::Relaxed);

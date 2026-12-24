@@ -37,14 +37,7 @@
 use std::ffi::{c_char, c_int, c_void, CStr};
 use std::sync::OnceLock;
 
-extern "C" {
-    // The process's own libwayland, found the way `wayland/libs.rs` finds it: GTK has
-    // it loaded already, so this takes a reference and does not load a second
-    // copy.
-    fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
-    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
-}
-const RTLD_NOW: c_int = 2;
+use crate::ffi_util::HostLibrary;
 
 /// `wl_display.get_registry`'s opcode.
 const WL_DISPLAY_GET_REGISTRY: u32 = 1;
@@ -99,31 +92,22 @@ static LISTENER: RegistryListener = RegistryListener { global: on_global, global
 /// reads the list of globals. It does not go through `wayland/open.rs` because that
 /// file's registry walk is private to window construction.
 fn compositor_offers_dmabuf() -> Option<bool> {
-    // SAFETY: literal, NUL-terminated soname; the handle is never closed.
-    let lib = unsafe { dlopen(c"libwayland-client.so.0".as_ptr(), RTLD_NOW) };
-    if lib.is_null() {
-        return None;
-    }
-    macro_rules! sym {
-        ($name:literal) => {{
-            // SAFETY: a literal, NUL-terminated symbol name looked up in a live handle.
-            let p = unsafe { dlsym(lib, concat!($name, "\0").as_ptr().cast()) };
-            if p.is_null() {
-                return None;
-            }
-            // SAFETY: the symbol is libwayland's documented export of this name and
-            // the declared type is its C signature.
-            unsafe { std::mem::transmute(p) }
-        }};
-    }
-    let connect: unsafe extern "C" fn(*const c_char) -> *mut c_void = sym!("wl_display_connect");
-    let disconnect: unsafe extern "C" fn(*mut c_void) = sym!("wl_display_disconnect");
-    let roundtrip: unsafe extern "C" fn(*mut c_void) -> c_int = sym!("wl_display_roundtrip");
-    let marshal_flags: unsafe extern "C" fn(*mut c_void, u32, *const c_void, u32, u32, ...) -> *mut c_void =
-        sym!("wl_proxy_marshal_flags");
-    let add_listener: unsafe extern "C" fn(*mut c_void, *const c_void, *mut c_void) -> c_int =
-        sym!("wl_proxy_add_listener");
-    let registry_interface: *const c_void = sym!("wl_registry_interface");
+    // SAFETY: the process's own libwayland-client, found the way `wayland/libs.rs`
+    // finds it: GTK has it loaded already, so this takes a reference and does not
+    // load a second copy. Each function is its documented export, declared here
+    // with its C signature; `wl_registry_interface` is data.
+    let (connect, disconnect, roundtrip, marshal_flags, add_listener, registry_interface) = unsafe {
+        let lib = HostLibrary::open(c"libwayland-client.so.0").ok()?;
+        let connect: unsafe extern "C" fn(*const c_char) -> *mut c_void = lib.function(c"wl_display_connect").ok()?;
+        let disconnect: unsafe extern "C" fn(*mut c_void) = lib.function(c"wl_display_disconnect").ok()?;
+        let roundtrip: unsafe extern "C" fn(*mut c_void) -> c_int = lib.function(c"wl_display_roundtrip").ok()?;
+        let marshal_flags: unsafe extern "C" fn(*mut c_void, u32, *const c_void, u32, u32, ...) -> *mut c_void =
+            lib.function(c"wl_proxy_marshal_flags").ok()?;
+        let add_listener: unsafe extern "C" fn(*mut c_void, *const c_void, *mut c_void) -> c_int =
+            lib.function(c"wl_proxy_add_listener").ok()?;
+        let registry_interface = lib.data::<c_void>(c"wl_registry_interface").ok()?;
+        (connect, disconnect, roundtrip, marshal_flags, add_listener, registry_interface)
+    };
 
     // SAFETY: a null name makes libwayland use `WAYLAND_DISPLAY`, as GTK did.
     let display = unsafe { connect(std::ptr::null()) };

@@ -664,12 +664,11 @@ mod fc {
 /// it -- which is handled rather than assumed away, because a headless unit
 /// test process has no GTK in it and must not abort here.
 fn fc_sym<T: Copy>(symbol: &str) -> Option<T> {
-    debug_assert_eq!(std::mem::size_of::<T>(), std::mem::size_of::<*mut c_void>());
     let name = CString::new(symbol).ok()?;
     let sym = crate::bionic::host_symbol(&name)?;
     // SAFETY: every `T` this is instantiated with is a function pointer type
-    // declared to match fontconfig's public header, checked for size above.
-    Some(unsafe { std::mem::transmute_copy::<usize, T>(&sym) })
+    // declared to match fontconfig's public header.
+    unsafe { crate::ffi_util::fn_from_address(sym as *const c_void) }
 }
 
 /// Beside the extracted libraries, for the same reason they are there: it came

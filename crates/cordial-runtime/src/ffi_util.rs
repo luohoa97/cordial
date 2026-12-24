@@ -147,6 +147,88 @@ pub(crate) unsafe fn store_out<T>(out: *mut T, value: T) -> bool {
     true
 }
 
+// ------------------------------------------------------- host entry points
+//
+// Every host library and driver entry point this crate calls arrives as an
+// untyped address. The cast to a function pointer is here once; what each
+// name's signature is stays with whoever asks, which is why these are `unsafe`.
+
+/// An address a loader answered with, as the function pointer type `F`, or
+/// `None` for null.
+///
+/// Functions only. A data symbol's address already is the pointer wanted, so it
+/// takes a plain cast ([`HostLibrary::data`]).
+///
+/// # Safety
+/// `address`, if not null, must be a function whose C signature is `F`.
+pub(crate) unsafe fn fn_from_address<F: Copy>(address: *const c_void) -> Option<F> {
+    assert_eq!(std::mem::size_of::<F>(), std::mem::size_of::<*const c_void>(), "not a function pointer type");
+    if address.is_null() {
+        return None;
+    }
+    // SAFETY: the size is checked above and the address is not null; that it is
+    // a function of signature `F` is the caller's contract.
+    Some(unsafe { std::mem::transmute_copy::<*const c_void, F>(&address) })
+}
+
+extern "C" {
+    fn dlopen(filename: *const c_char, flags: c_int) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+}
+const RTLD_NOW: c_int = 2;
+
+/// A `dlopen`ed host library to fill a table of entry points from. Never
+/// closed, so what comes out of it stays valid for the life of the process.
+pub(crate) struct HostLibrary {
+    handle: *mut c_void,
+    soname: &'static CStr,
+}
+
+impl HostLibrary {
+    /// # Safety
+    /// Loading a library runs its constructors, so `soname` must be one that is
+    /// sound to load into this process.
+    pub(crate) unsafe fn open(soname: &'static CStr) -> Result<Self, String> {
+        // SAFETY: a NUL-terminated name; the rest is the caller's contract.
+        let handle = unsafe { dlopen(soname.as_ptr(), RTLD_NOW) };
+        if handle.is_null() {
+            return Err(format!("{} is not available", soname.to_string_lossy()));
+        }
+        Ok(HostLibrary { handle, soname })
+    }
+
+    fn address(&self, name: &CStr) -> *mut c_void {
+        // SAFETY: a handle `open` got and nothing closes, and a NUL-terminated name.
+        unsafe { dlsym(self.handle, name.as_ptr()) }
+    }
+
+    /// "libX11 has no XFlush": the soname without its `.so` suffix.
+    fn missing(&self, name: &CStr) -> String {
+        let soname = self.soname.to_string_lossy();
+        let library = soname.split(".so").next().unwrap_or_default();
+        format!("{library} has no {}", name.to_string_lossy())
+    }
+
+    /// The exported function `name`.
+    ///
+    /// # Safety
+    /// `F` must be the C signature of that export.
+    pub(crate) unsafe fn function<F: Copy>(&self, name: &CStr) -> Result<F, String> {
+        // SAFETY: the address is this library's export of `name`; its type is
+        // the caller's contract.
+        unsafe { fn_from_address(self.address(name)) }.ok_or_else(|| self.missing(name))
+    }
+
+    /// The address of the exported object `name`, such as a `wl_interface`.
+    pub(crate) fn data<T>(&self, name: &CStr) -> Result<*const T, String> {
+        let p = self.address(name);
+        if p.is_null() {
+            return Err(self.missing(name));
+        }
+        Ok(p as *const T)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,5 +341,22 @@ mod tests {
             assert!(!store_out(std::ptr::null_mut::<i64>(), 9));
         }
         assert_eq!(v, 7);
+    }
+
+    /// The messages callers report, and the null checks behind them.
+    #[test]
+    fn host_library_names_what_is_missing() {
+        // SAFETY: libc is already loaded, so nothing new runs.
+        let libc = unsafe { HostLibrary::open(c"libc.so.6") }.unwrap();
+        // SAFETY: `pid_t getpid(void)`.
+        let getpid: unsafe extern "C" fn() -> c_int = unsafe { libc.function(c"getpid") }.unwrap();
+        // SAFETY: no arguments and no preconditions.
+        assert_eq!(unsafe { getpid() } as u32, std::process::id());
+        assert_eq!(libc.data::<u8>(c"no_such_symbol"), Err("libc has no no_such_symbol".into()));
+        // SAFETY: the file does not exist, so nothing is loaded.
+        let absent = unsafe { HostLibrary::open(c"libnot-there.so.0") };
+        assert_eq!(absent.err(), Some("libnot-there.so.0 is not available".into()));
+        // SAFETY: null is never treated as a function.
+        assert!(unsafe { fn_from_address::<unsafe extern "C" fn()>(std::ptr::null()) }.is_none());
     }
 }

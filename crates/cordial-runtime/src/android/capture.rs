@@ -11,9 +11,11 @@
 //! capture. That is deliberately wasteful: a screenshot is rare, and nothing here
 //! can leak into a run that never takes one.
 
-use std::ffi::c_void;
+use std::ffi::{c_void, CStr};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
+
+use crate::ffi_util::fn_from_address;
 
 // ---------------------------------------------------------------- constants
 const VK_SUCCESS: i32 = 0;
@@ -284,17 +286,19 @@ struct DeviceFns {
     destroy_command_pool: extern "C" fn(u64, u64, *const c_void),
 }
 
-macro_rules! load {
-    ($get:expr, $dev:expr, $name:literal) => {{
-        let n = concat!($name, "\0");
-        let p = $get($dev, n.as_ptr() as *const std::ffi::c_char);
-        if p.is_null() {
-            return Err(concat!("driver has no ", $name).into());
-        }
-        // SAFETY: the loader returned a function for exactly this name, whose
-        // signature is the one the Vulkan specification gives it.
-        unsafe { std::mem::transmute(p) }
-    }};
+/// One device-level entry point from the driver.
+///
+/// # Safety
+/// `F` must be the signature the Vulkan specification gives `name`.
+unsafe fn load<F: Copy>(
+    gdpa: extern "C" fn(u64, *const std::ffi::c_char) -> *mut c_void,
+    device: u64,
+    name: &CStr,
+) -> Result<F, String> {
+    // SAFETY: the loader answers with a function for exactly this name, and
+    // its type is the caller's contract.
+    unsafe { fn_from_address(gdpa(device, name.as_ptr())) }
+        .ok_or_else(|| format!("driver has no {}", name.to_string_lossy()))
 }
 
 /// Do the copy. Called from inside `vkQueuePresentKHR`, with the queue the
@@ -355,8 +359,9 @@ pub fn frame_target(
         return Err("no swapchain has been created yet".into());
     }
 
+    // SAFETY: the annotation is this command's signature in the specification.
     let get_swapchain_images: extern "C" fn(u64, u64, *mut u32, *mut u64) -> i32 =
-        load!(gdpa, device, "vkGetSwapchainImagesKHR");
+        unsafe { load(gdpa, device, c"vkGetSwapchainImagesKHR") }?;
 
     // The image being presented, by index into the swapchain's own list.
     let mut count = 0u32;
@@ -482,25 +487,29 @@ impl Readback {
         if device == 0 || t.image == 0 || width == 0 || height == 0 {
             return Err("no image to read".into());
         }
-        let f = DeviceFns {
-            create_buffer: load!(gdpa, device, "vkCreateBuffer"),
-            get_buffer_memory_requirements: load!(gdpa, device, "vkGetBufferMemoryRequirements"),
-            allocate_memory: load!(gdpa, device, "vkAllocateMemory"),
-            bind_buffer_memory: load!(gdpa, device, "vkBindBufferMemory"),
-            create_command_pool: load!(gdpa, device, "vkCreateCommandPool"),
-            reset_command_pool: load!(gdpa, device, "vkResetCommandPool"),
-            allocate_command_buffers: load!(gdpa, device, "vkAllocateCommandBuffers"),
-            begin_command_buffer: load!(gdpa, device, "vkBeginCommandBuffer"),
-            cmd_pipeline_barrier: load!(gdpa, device, "vkCmdPipelineBarrier"),
-            cmd_copy_image_to_buffer: load!(gdpa, device, "vkCmdCopyImageToBuffer"),
-            end_command_buffer: load!(gdpa, device, "vkEndCommandBuffer"),
-            queue_submit: load!(gdpa, device, "vkQueueSubmit"),
-            queue_wait_idle: load!(gdpa, device, "vkQueueWaitIdle"),
-            map_memory: load!(gdpa, device, "vkMapMemory"),
-            unmap_memory: load!(gdpa, device, "vkUnmapMemory"),
-            destroy_buffer: load!(gdpa, device, "vkDestroyBuffer"),
-            free_memory: load!(gdpa, device, "vkFreeMemory"),
-            destroy_command_pool: load!(gdpa, device, "vkDestroyCommandPool"),
+        // SAFETY: each field of `DeviceFns` is declared with the signature the
+        // specification gives the command it is loaded from.
+        let f = unsafe {
+            DeviceFns {
+                create_buffer: load(gdpa, device, c"vkCreateBuffer")?,
+                get_buffer_memory_requirements: load(gdpa, device, c"vkGetBufferMemoryRequirements")?,
+                allocate_memory: load(gdpa, device, c"vkAllocateMemory")?,
+                bind_buffer_memory: load(gdpa, device, c"vkBindBufferMemory")?,
+                create_command_pool: load(gdpa, device, c"vkCreateCommandPool")?,
+                reset_command_pool: load(gdpa, device, c"vkResetCommandPool")?,
+                allocate_command_buffers: load(gdpa, device, c"vkAllocateCommandBuffers")?,
+                begin_command_buffer: load(gdpa, device, c"vkBeginCommandBuffer")?,
+                cmd_pipeline_barrier: load(gdpa, device, c"vkCmdPipelineBarrier")?,
+                cmd_copy_image_to_buffer: load(gdpa, device, c"vkCmdCopyImageToBuffer")?,
+                end_command_buffer: load(gdpa, device, c"vkEndCommandBuffer")?,
+                queue_submit: load(gdpa, device, c"vkQueueSubmit")?,
+                queue_wait_idle: load(gdpa, device, c"vkQueueWaitIdle")?,
+                map_memory: load(gdpa, device, c"vkMapMemory")?,
+                unmap_memory: load(gdpa, device, c"vkUnmapMemory")?,
+                destroy_buffer: load(gdpa, device, c"vkDestroyBuffer")?,
+                free_memory: load(gdpa, device, c"vkFreeMemory")?,
+                destroy_command_pool: load(gdpa, device, c"vkDestroyCommandPool")?,
+            }
         };
         let mut rb = Readback {
             f,
