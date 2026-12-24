@@ -34,8 +34,8 @@ pub unsafe fn call_static_strings(native: *mut c_void, class_name: &str, args: &
     }
 }
 
-/// A static, zero-argument native returning `boolean`. Used only to observe
-/// `NativeSettingsInterface.nativeIsLuaLoginEnabled()` (docs/design/sign-in.md).
+/// A static, zero-argument native returning `boolean`, such as
+/// `NativeSettingsInterface.nativeIsLuaLoginEnabled()`.
 ///
 /// # Safety
 ///
