@@ -428,6 +428,10 @@ impl Shelf {
 
     /// The pictures that are not here yet, from the last start and then from Roblox.
     fn fetch_pictures(&self, universes: Vec<u64>) {
+        // Also how the page starts, before it has a profile's folder to look in.
+        if universes.is_empty() {
+            return;
+        }
         let layout = self.imp().layout.get();
         let large = self.scale_factor() > 1 || layout == LauncherLayout::Sidebar;
         let size = if large { LARGE_PICTURE } else { SMALL_PICTURE };
