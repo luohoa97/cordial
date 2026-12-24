@@ -24,6 +24,14 @@ fn zip_with(path: &Path, files: &[(&str, &[u8])]) {
 
 const UPLOAD: &str = "version-0123456789abcdef";
 
+/// Unlocks and then closes. Closing alone is not enough to assert on: another
+/// test starting a process holds a copy of the descriptor until it execs, and
+/// the lock lasts as long as any copy, so `remove` straight afterwards was
+/// refused now and then. The launcher must not unlock, see [`hold_in_use`].
+fn release(held: std::fs::File) {
+    drop(crate::store::Held(held));
+}
+
 #[test]
 fn a_key_that_is_not_a_cdn_build_name_is_never_joined_to_a_path() {
     let root = tmp("badkey");
@@ -157,12 +165,12 @@ fn a_build_in_use_is_not_removed_and_playing_one_does_not_make_it_the_newest() {
     let first = hold_in_use(&app).unwrap();
     let second = hold_in_use(&app).expect("two clients may run one build");
     assert_eq!(kept(&root), [old, new], "holding a build does not refile it");
-    drop(first);
+    release(first);
     let refused = remove(&root, old).unwrap_err();
     assert_eq!(refused.kind(), std::io::ErrorKind::WouldBlock, "{refused}");
     assert!(app.join(EXECUTABLE).is_file(), "nothing was deleted");
     remove(&root, new).expect("another build is not in use");
-    drop(second);
+    release(second);
     remove(&root, old).expect("nobody runs it now");
     assert!(kept(&root).is_empty());
 }
@@ -179,7 +187,7 @@ fn a_damaged_build_is_downloaded_again_unless_a_client_runs_it() {
     let held = hold_in_use(&app).unwrap();
     let refused = install_player(&root, &version, &cancel, &mut |_, _| {}).unwrap_err();
     assert!(refused.to_string().contains("running in a client"), "{refused}");
-    drop(held);
+    release(held);
     let asked = install_player(&root, &version, &cancel, &mut |_, _| {}).unwrap_err();
     assert!(matches!(asked, InstallError::Fetch(Unreachable::Cancelled)), "{asked}");
     assert!(installed_app(&root, UPLOAD).is_some(), "a download that did not happen takes nothing away");
