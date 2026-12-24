@@ -1,23 +1,20 @@
 // `roblox-player://` and `roblox://`: what a URL from a browser click has to
 // reach.
 //
-// **The engine never asks for a URL.** On Android, Roblox's Java receives it and
-// calls *inward*, so this file holds those calls:
+// **The engine never asks for a URL.** Roblox's Java receives it and calls
+// *inward*, so this file holds those calls:
 //
 //     JNIBaseUrlProtocol.maybeHandleColdStartProtocolLaunch(String) -> boolean
 //     JNIWebLoginProtocol.maybeHandleColdStartProtocolLaunch(String) -> boolean
 //     MessageBus.publishRaw(String messageId, String json)
 //
-// The first two are the base-URL and web-login special cases. The third is the
-// join path: publishing on `Linking.detectURL` produces `Game.launch`
-// (docs/analysis/deep-links.md). `JNILinkingProtocol.nativeReportReceived` changes
-// nothing observable and is not called.
+// The third is the join path: publishing on `Linking.detectURL` produces
+// `Game.launch` (docs/analysis/deep-links.md).
 //
-// **A URL here is attacker-shaped.** `cordial_runtime::deeplink` validates scheme,
-// length and characters first, and it is never used to build a path, command line
-// or format string. It may not be the URL the browser produced: `deeplink.rs`
-// rewrites the website's `roblox-player:` form to
-// `roblox://experiences/start?placeId=<id>` and drops the one-time ticket, which
+// **A URL here is attacker-shaped.** `cordial_runtime::deeplink` validates it
+// first, and it is never used to build a path, command line or format string.
+// `deeplink.rs` also rewrites the website's `roblox-player:` form to
+// `roblox://experiences/start?placeId=<id>`, dropping the one-time ticket, which
 // the Android engine cannot redeem.
 
 #include <jnivm.h>
@@ -46,13 +43,9 @@ static auto to_jni(jnivm::ENV* env, const std::shared_ptr<T>& p) {
 
 extern "C" {
 
-/// A static, zero-argument native returning `String`.
-///
-/// `JNILinkingProtocol` is almost entirely getters of this shape — `getUrlKey`,
-/// `getOpenURLId`, `getPendingURLId` and a dozen more. They return the message
-/// names and JSON field names of the engine's own linking protocol, so calling
-/// them is how the protocol's vocabulary is read out of a running engine
-/// instead of guessed at from symbol names. Diagnostic; changes nothing.
+/// A static, zero-argument native returning `String`. `JNILinkingProtocol`'s
+/// getters give the message and field names of the linking protocol, so calling
+/// them reads its vocabulary from a running engine. Diagnostic.
 int cordial_deeplink_protocol_string(void* fn, const char* class_name, char* out, size_t out_len,
                                      char* err, size_t err_len) {
     using Call = jstring (*)(JNIEnv*, jobject);
@@ -84,14 +77,9 @@ int cordial_deeplink_protocol_string(void* fn, const char* class_name, char* out
     }
 }
 
-/// A static native taking one `String` and returning `boolean` —
-/// `maybeHandleColdStartProtocolLaunch` on both `JNIBaseUrlProtocol` and
-/// `JNIWebLoginProtocol`.
-///
-/// The boolean is the whole point. "Maybe handle" means the engine inspects the
-/// URL and says whether it claimed it, so a caller can tell a link that was
-/// consumed from one that fell through — the distinction between a deep link
-/// that worked and one that silently did nothing.
+/// A static native taking one `String` and returning `boolean`:
+/// `maybeHandleColdStartProtocolLaunch`. The boolean says whether the engine
+/// claimed the URL, telling a link that worked from one that did nothing.
 int cordial_deeplink_cold_start(void* fn, const char* class_name, const char* url, int* out_handled,
                                 char* err, size_t err_len) {
     using Call = jboolean (*)(JNIEnv*, jobject, jstring);
@@ -119,15 +107,9 @@ int cordial_deeplink_cold_start(void* fn, const char* class_name, const char* ur
     }
 }
 
-/// A static native taking one `Context` — `JNIBaseUrlProtocol.init` and
-/// `JNIWebLoginProtocol.init`.
-///
-/// The `Context` is a bare object. Cordial has no `android.content.Context` and
-/// never has; every other place the engine is handed one (`initializeNativeCode`,
-/// `initStorageManagerNativeV3`) passes the same empty stand-in, and libjnivm
-/// answers whatever is asked of it with an unresolved-symbol stub rather than
-/// crashing. If the engine ever reads something real off it, the jnivm log says
-/// so by name — which is the point of driving this rather than skipping it.
+/// A static native taking one `Context`: `JNIBaseUrlProtocol.init` and
+/// `JNIWebLoginProtocol.init`. The `Context` is a bare object, as elsewhere; a
+/// real read off it would show as unresolved in the jnivm log.
 int cordial_deeplink_protocol_init(void* fn, const char* class_name, char* err, size_t err_len) {
     using Call = void (*)(JNIEnv*, jobject, jobject);
     auto* env = cordial::process_env();
@@ -151,10 +133,8 @@ int cordial_deeplink_protocol_init(void* fn, const char* class_name, char* err, 
     }
 }
 
-/// A static native taking *two* `String`s and returning a `String`, for
-/// `MessageBus.getMessageId(protocolName, methodId)`, which composes a bus id so a
-/// subscriber cannot spell it wrong. Kept beside its one-argument sibling rather
-/// than made variadic, where argument count and descriptor could disagree
+/// Two `String`s in, a `String` out, for `MessageBus.getMessageId`, which
+/// composes a bus id. Not variadic: argument count and descriptor could disagree
 /// silently.
 int cordial_deeplink_two_strings_ret_string(void* fn, const char* class_name, const char* arg_a,
                                             const char* arg_b, char* out, size_t out_len,
