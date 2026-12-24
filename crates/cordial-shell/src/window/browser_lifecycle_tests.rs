@@ -507,10 +507,13 @@ fn a_link_looked_up_outlives_a_game_started_from_home() {
         WidgetExt::activate_action(&shell.window, "win.home", None).unwrap();
         glib::timeout_add_local_once(Duration::from_millis(300), move || {
             shell.window.close();
-            let _lookup = shell.queue_with_lookup("roblox-player:1+launchmode:play+gameinfo:FAKE+placelauncherurl:x".into(), |_| {
-                std::thread::sleep(Duration::from_secs(2));
-                Some("from-home".into())
-            });
+            let _lookup = shell.queue_with_lookup(
+                "roblox-player:1+launchmode:play+gameinfo:FAKE+placelauncherurl:x".into(),
+                |_| {
+                    std::thread::sleep(Duration::from_secs(2));
+                    Some("from-home".into())
+                },
+            );
         });
     });
     let timeout = {
@@ -554,7 +557,8 @@ fn a_restart_after_a_freeze_leaves_a_newer_link_waiting() {
 
     // When the launch it replaces is started again with what that one carried.
     let restart = Attempt { restarts: 1, carried: Some((None, None)) };
-    let outcome = start_attempt(&gtk::Window::new(), &join, &LaunchLifecycle::default(), "restart", build, None, restart);
+    let outcome =
+        start_attempt(&gtk::Window::new(), &join, &LaunchLifecycle::default(), "restart", build, None, restart);
 
     match old_path {
         Some(path) => std::env::set_var("PATH", path),
