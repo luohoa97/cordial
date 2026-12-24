@@ -78,8 +78,8 @@ pub fn idle_keepalive() {
     if KEYS_HELD_COUNT.load(Ordering::Acquire) == 0 {
         return;
     }
-        // Well inside the second or so the throttle takes to return once moves stop,
-        // without a JNI call on every pump wakeup.
+    // Well inside the second or so the throttle takes to return once moves stop,
+    // without a JNI call on every pump wakeup.
     const KEEPALIVE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
     if since_last_mouse_move().is_some_and(|since| since < KEEPALIVE_INTERVAL) {
         return;
@@ -135,9 +135,9 @@ impl NewGameSeed {
         Self { seen_bumps: 0, since: None, sent: 0 }
     }
 
-        /// `bumps` is the engine's experience-start count plus its game-loaded
-        /// count. Any change restarts the schedule, so the window runs from a join's
-        /// start to [`NEW_GAME_SEED_SECONDS`] after its load.
+    /// `bumps` is the engine's experience-start count plus its game-loaded
+    /// count. Any change restarts the schedule, so the window runs from a join's
+    /// start to [`NEW_GAME_SEED_SECONDS`] after its load.
     pub fn due(&mut self, bumps: u32, now: std::time::Instant) -> SeedDue {
         if bumps != self.seen_bumps {
             self.seen_bumps = bumps;
@@ -148,11 +148,11 @@ impl NewGameSeed {
             return SeedDue::No;
         };
         let elapsed = now.saturating_duration_since(since).as_millis() as u64;
-                // Or a tick arriving long afterwards would still find hovers owed.
+        // Or a tick arriving long afterwards would still find hovers owed.
         if elapsed >= NEW_GAME_SEED_SECONDS * 1000 + NEW_GAME_SEED_INTERVAL_MS {
             return SeedDue::No;
         }
-                // One hover per interval elapsed; a late tick owes only the current one.
+        // One hover per interval elapsed; a late tick owes only the current one.
         let owed = elapsed / NEW_GAME_SEED_INTERVAL_MS + 1;
         if u64::from(self.sent) >= owed {
             return SeedDue::No;
@@ -206,8 +206,8 @@ fn seed_pointer_on(canvas: (i32, i32), first: bool) -> bool {
              input state is not left at the phone default (#29)"
         );
     }
-        // Not `pass_mouse_move_delta`: that records a seen pointer, and every later
-        // join would then hover at this window's centre, even after a resize.
+    // Not `pass_mouse_move_delta`: that records a seen pointer, and every later
+    // join would then hover at this window's centre, even after a resize.
     send_mouse_move(x, y, 0.0, 0.0);
     true
 }
@@ -230,7 +230,7 @@ mod tests {
     use super::super::touch::report_touchscreen;
     use super::*;
 
-        /// The whole policy table.
+    /// The whole policy table.
     #[test]
     fn the_keepalive_stops_only_where_the_setting_says_it_should() {
         use ThrottleWhen::*;
@@ -243,18 +243,18 @@ mod tests {
         // Unfocused throttles on lost focus and ignores visibility.
         assert!(!keepalive_wanted(Unfocused, Some(false), Some(true)));
         assert!(keepalive_wanted(Unfocused, Some(true), Some(false)));
-                // The default's own case: unfocused on a second monitor, still watched.
+        // The default's own case: unfocused on a second monitor, still watched.
         assert!(keepalive_wanted(Visible, Some(false), Some(true)));
         assert!(!keepalive_wanted(Visible, Some(false), Some(false)));
-                // Mutter can leave `SUSPENDED` on an uncovered window, so this pair
-                // happens to a window the user is looking at.
+        // Mutter can leave `SUSPENDED` on an uncovered window, so this pair
+        // happens to a window the user is looking at.
         assert!(
             keepalive_wanted(Visible, Some(true), Some(false)),
             "a focused window is being looked at, whatever a sticky SUSPENDED says"
         );
-                // Minimised and other-workspace windows report both, so still throttle.
+        // Minimised and other-workspace windows report both, so still throttle.
         assert!(!keepalive_wanted(Visible, Some(false), Some(false)));
-                // "Not known" is not "not visible": X11 tracks neither.
+        // "Not known" is not "not visible": X11 tracks neither.
         assert!(keepalive_wanted(Visible, None, None));
         assert!(keepalive_wanted(Unfocused, None, None));
     }
@@ -263,7 +263,7 @@ mod tests {
         base + std::time::Duration::from_millis(ms)
     }
 
-        /// The seed is for a new DataModel, not for the Home page.
+    /// The seed is for a new DataModel, not for the Home page.
     #[test]
     fn no_seed_before_any_game_has_started() {
         let base = std::time::Instant::now();
@@ -273,7 +273,7 @@ mod tests {
         }
     }
 
-        /// One hover at once, and no more until an interval has passed.
+    /// One hover at once, and no more until an interval has passed.
     #[test]
     fn an_announcement_owes_one_hover_at_once() {
         let base = std::time::Instant::now();
@@ -285,7 +285,7 @@ mod tests {
         assert_eq!(seed.due(1, seed_at(base, NEW_GAME_SEED_INTERVAL_MS)), SeedDue::Again);
     }
 
-        /// One every interval for the whole window, then nothing.
+    /// One every interval for the whole window, then nothing.
     #[test]
     fn hovers_continue_at_the_interval_then_stop() {
         let base = std::time::Instant::now();
@@ -310,8 +310,8 @@ mod tests {
         );
     }
 
-        /// A second bump restarts the schedule rather than adding a second set, and
-        /// a later game gets its own.
+    /// A second bump restarts the schedule rather than adding a second set, and
+    /// a later game gets its own.
     #[test]
     fn a_second_bump_restarts_the_window_and_a_later_game_gets_its_own() {
         let base = std::time::Instant::now();
@@ -328,7 +328,7 @@ mod tests {
         assert_eq!(seed.due(3, seed_at(base, 120_001)), SeedDue::First);
     }
 
-        /// Missed hovers would all land in the same instant and prove nothing.
+    /// Missed hovers would all land in the same instant and prove nothing.
     #[test]
     fn a_late_tick_owes_one_hover_not_a_backlog() {
         let base = std::time::Instant::now();
@@ -338,8 +338,8 @@ mod tests {
         assert_eq!(seed.due(1, seed_at(base, 4_101)), SeedDue::No);
     }
 
-        /// A seat with a touchscreen and no pointer must not be handed a mouse; one
-        /// without (a headless X server) gets the centre.
+    /// A seat with a touchscreen and no pointer must not be handed a mouse; one
+    /// without (a headless X server) gets the centre.
     #[test]
     fn where_the_seed_hovers() {
         let canvas = (1920, 1080);
@@ -354,9 +354,9 @@ mod tests {
         assert_eq!(seed_position(None, false, (0, 0)), None, "no window yet");
     }
 
-        /// The reported touchscreen decides the centre hover, which is then not taken
-        /// for a real pointer. The only test that writes either static, so it cannot
-        /// race another.
+    /// The reported touchscreen decides the centre hover, which is then not taken
+    /// for a real pointer. The only test that writes either static, so it cannot
+    /// race another.
     #[test]
     fn the_seed_follows_the_reported_touchscreen_and_records_no_pointer() {
         let canvas = (1920, 1080);

@@ -649,10 +649,10 @@ fn strip_with(emulate: bool, bc: bool, info: *const c_void) -> Option<Stripped> 
         s.copy = Some(c);
     }
     if via_features2 && f2 != head {
-                // Not first in the chain, so the chain cannot be copied: the nodes ahead
-                // are of unknown size. Leaving the feature on fails with
-                // `VK_ERROR_FEATURE_NOT_PRESENT`, so clear the one word for the length of
-                // the call; `Stripped`'s drop restores it.
+        // Not first in the chain, so the chain cannot be copied: the nodes ahead
+        // are of unknown size. Leaving the feature on fails with
+        // `VK_ERROR_FEATURE_NOT_PRESENT`, so clear the one word for the length of
+        // the call; `Stripped`'s drop restores it.
         let at = (f2 as usize) + 16 + FEATURE_ETC2 * 4;
         // SAFETY: `f2` is a live `VkPhysicalDeviceFeatures2` in the caller's
         // chain, and the word is restored before `vkCreateDevice` returns.
@@ -989,9 +989,9 @@ extern "C" fn create_image(device: *mut c_void, info: *const c_void, alloc: *con
     );
     if active_device(device as usize).is_none() {
         if device_emulates(device) {
-                            // The engine was told ETC2 works here, but the state to serve it
-                            // is gone or never came up. Fail by name rather than ask a driver
-                            // that lacks the format to create the image.
+            // The engine was told ETC2 works here, but the state to serve it
+            // is gone or never came up. Fail by name rather than ask a driver
+            // that lacks the format to create the image.
             unhandled(format_args!(
                 "vkCreateImage({describe}): device {device:p} is emulating ETC2/EAC but has no emulation state; refused"
             ));
@@ -2155,7 +2155,7 @@ mod tests {
         assert!(banded == single);
     }
 
-        /// The module's hash written out by hand, as the test's reference.
+    /// The module's hash written out by hand, as the test's reference.
     fn reference_hash(data: &[u8]) -> u64 {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ data.len() as u64;
         let whole = data.len() / 8 * 8;

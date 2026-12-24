@@ -103,11 +103,11 @@ fn build_test_guest(manifest: &Path) {
             which(name)
         }
     };
-        // The image is only for this crate's tests, and a packaging build should not
-        // need an arm64-capable clang, lld and llvm for it (the Flatpak SDK's clang
-        // is x86 only). So anything missing leaves the library alone, warns, and
-        // ignores the tests that run the image. Ignored tests still compile, so
-        // every `guest_*` name in the sources is defined, as 0.
+    // The image is only for this crate's tests, and a packaging build should not
+    // need an arm64-capable clang, lld and llvm for it (the Flatpak SDK's clang
+    // is x86 only). So anything missing leaves the library alone, warns, and
+    // ignores the tests that run the image. Ignored tests still compile, so
+    // every `guest_*` name in the sources is defined, as 0.
     let skip = |why: String| {
         println!(
             "cargo:warning=cordial-guest's arm64 test image was not built ({why}); the tests that run it are ignored"

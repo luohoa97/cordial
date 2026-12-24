@@ -142,9 +142,9 @@ pub unsafe fn invoke(name: &str, f: *const std::ffi::c_void, args: &[Ty], vals: 
     }
     let mut out = HostRet::default();
     let mut err = [0u8; 256];
-        // SAFETY: the caller describes `f` by `args`, and the image above is that
-        // signature's register and stack assignment. The M1 tests check it against
-        // native calls.
+    // SAFETY: the caller describes `f` by `args`, and the image above is that
+    // signature's register and stack assignment. The M1 tests check it against
+    // native calls.
     let rc = unsafe {
         cg_host_call_guarded(f, &gpr, &xmm, buf.as_ptr(), nstack as u64, &mut out, err.as_mut_ptr().cast(), err.len())
     };

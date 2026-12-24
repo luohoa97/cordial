@@ -148,8 +148,8 @@ extern "C" fn cg_host_entry_dispatch(index: u64, regs: *mut EntryRegs) {
             Ret::F64 => regs.xmm0 = [r.v0[0], 0],
             Ret::F32 => regs.xmm0 = [r.v0[0] & 0xffff_ffff, 0],
         },
-                    // The host caller cannot receive a guest fault. On Android a
-                    // faulting native takes the process with it, and so does this.
+        // The host caller cannot receive a guest fault. On Android a
+        // faulting native takes the process with it, and so does this.
         Err(f) => {
             eprintln!("cordial-guest: guest function {name} at {pc:#x}, called by the host, stopped: {f:?}");
             for c in last_fault_context() {
