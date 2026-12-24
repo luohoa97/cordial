@@ -753,6 +753,134 @@ glib::wrapper! {
         @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
 }
 
+/// One ellipsised line of the page's text.
+fn line_label(text: &str, class: &str) -> gtk::Label {
+    gtk::Label::builder().label(text).xalign(0.0).ellipsize(pango::EllipsizeMode::End).css_classes([class]).build()
+}
+
+/// The name, and the lines under it: the channel, the Roblox version and the
+/// profile's note.
+fn name_lines(note: &gtk::Label) -> (gtk::Label, gtk::Box, gtk::Label) {
+    let title = line_label(branding::current().name(), "landing-title");
+    title.add_css_class("landing-text");
+    title.set_can_target(false);
+    let channel = line_label(&format!("{} {}", version::channel().name(), version::VERSION), "landing-version");
+    let roblox = line_label("", "landing-roblox");
+    roblox.add_css_class("dim-label");
+    let text = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(4)
+        .can_target(false)
+        .css_classes(["landing-text"])
+        .build();
+    text.append(&channel);
+    text.append(&roblox);
+    note.set_max_width_chars(40);
+    text.append(note);
+    (title, text, roblox)
+}
+
+fn join_and_play() -> (gtk::Button, gtk::Button, gtk::Label) {
+    let content = |which: Glyph, label: &gtk::Label| {
+        let content = gtk::Box::builder().spacing(10).halign(gtk::Align::Center).build();
+        content.append(&glyph(which));
+        content.append(label);
+        content
+    };
+    let join = gtk::Button::builder()
+        .child(&content(Glyph::Link, &gtk::Label::new(Some("Join"))))
+        .css_classes(["landing-join"])
+        .build();
+    let go_label = gtk::Label::new(Some("Play"));
+    let go = gtk::Button::builder()
+        .child(&content(Glyph::Play, &go_label))
+        .css_classes(["suggested-action", "landing-go"])
+        .build();
+
+    (join, go, go_label)
+}
+
+/// The bar that search and pasted links are typed into, with Join on it.
+fn search_field(join: &gtk::Button) -> (gtk::Overlay, gtk::Text) {
+    let find = glyph(Glyph::Find);
+    find.add_css_class("landing-find");
+    find.set_halign(gtk::Align::Start);
+    find.set_margin_start(23);
+    find.set_can_target(false);
+    let entry = gtk::Text::builder()
+        .placeholder_text("Search games or paste a link")
+        .can_focus(false)
+        .can_target(false)
+        .margin_start(54)
+        .margin_end(130)
+        .css_classes(["landing-entry"])
+        .build();
+    entry.update_property(&[gtk::accessible::Property::Label("Game name, link or place ID")]);
+    // The bar starts closed, and `set_open` only speaks up on a change.
+    entry.update_state(&[gtk::accessible::State::Hidden(true)]);
+    let field = gtk::Overlay::builder()
+        .child(&gtk::Box::new(gtk::Orientation::Horizontal, 0))
+        .overflow(gtk::Overflow::Hidden)
+        .css_classes(["landing-field"])
+        .build();
+    field.add_overlay(&find);
+    field.add_overlay(&entry);
+    field.add_overlay(join);
+    (field, entry)
+}
+
+fn search_results() -> (gtk::ScrolledWindow, gtk::Box) {
+    let rows = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .valign(gtk::Align::Start)
+        .css_classes(["landing-rows"])
+        .build();
+    let result = gtk::ScrolledWindow::builder()
+        .child(&rows)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .can_target(false)
+        // Or it is a stop for Tab that nobody can see.
+        .can_focus(false)
+        .css_classes(["landing-result"])
+        .build();
+    (result, rows)
+}
+
+/// The sidebar, or the card with the player's name under the character: the
+/// panel, its scene, the name box and its two lines.
+fn player_panel() -> (gtk::Box, gtk::Box, gtk::Box, gtk::Label, gtk::Label) {
+    // The logo again, large and faint behind the character.
+    let faint = gtk::Picture::builder()
+        .content_fit(gtk::ContentFit::Cover)
+        .accessible_role(gtk::AccessibleRole::Presentation)
+        .opacity(0.35)
+        .hexpand(true)
+        .vexpand(true)
+        .build();
+    if let Ok(logo) = logo_texture(720) {
+        faint.set_paintable(Some(&logo));
+    }
+    let scene = gtk::Box::builder().css_classes(["landing-scene"]).build();
+    if branding::current() == Brand::Frostbite {
+        scene.add_css_class("frostbite");
+    }
+    scene.append(&faint);
+    let (who_name, who_played) = (line_label("", "landing-who-name"), line_label("", "landing-who-played"));
+    who_played.add_css_class("dim-label");
+    let who = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["landing-who"]).build();
+    who.append(&who_name);
+    who.append(&who_played);
+    let panel = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .overflow(gtk::Overflow::Hidden)
+        .can_target(false)
+        .css_classes(["landing-panel"])
+        .build();
+    panel.append(&scene);
+    panel.append(&who);
+    (panel, scene, who, who_name, who_played)
+}
+
 impl Page {
     /// `note` is the profile's caption, hidden unless it has something to say
     /// that changes what Play does. See `profile_switcher`.
@@ -770,85 +898,10 @@ impl Page {
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
 
-        let label = |text: &str, class: &str| {
-            gtk::Label::builder()
-                .label(text)
-                .xalign(0.0)
-                .ellipsize(pango::EllipsizeMode::End)
-                .css_classes([class])
-                .build()
-        };
-        let title = label(branding::current().name(), "landing-title");
-        title.add_css_class("landing-text");
-        title.set_can_target(false);
-        let channel = label(&format!("{} {}", version::channel().name(), version::VERSION), "landing-version");
-        let roblox = label("", "landing-roblox");
-        roblox.add_css_class("dim-label");
-        let text = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(4)
-            .can_target(false)
-            .css_classes(["landing-text"])
-            .build();
-        text.append(&channel);
-        text.append(&roblox);
-        note.set_max_width_chars(40);
-        text.append(note);
-
-        let content = |which: Glyph, label: &gtk::Label| {
-            let content = gtk::Box::builder().spacing(10).halign(gtk::Align::Center).build();
-            content.append(&glyph(which));
-            content.append(label);
-            content
-        };
-        let join = gtk::Button::builder()
-            .child(&content(Glyph::Link, &gtk::Label::new(Some("Join"))))
-            .css_classes(["landing-join"])
-            .build();
-        let go_label = gtk::Label::new(Some("Play"));
-        let go = gtk::Button::builder()
-            .child(&content(Glyph::Play, &go_label))
-            .css_classes(["suggested-action", "landing-go"])
-            .build();
-
-        let find = glyph(Glyph::Find);
-        find.add_css_class("landing-find");
-        find.set_halign(gtk::Align::Start);
-        find.set_margin_start(23);
-        find.set_can_target(false);
-        let entry = gtk::Text::builder()
-            .placeholder_text("Search games or paste a link")
-            .can_focus(false)
-            .can_target(false)
-            .margin_start(54)
-            .margin_end(130)
-            .css_classes(["landing-entry"])
-            .build();
-        entry.update_property(&[gtk::accessible::Property::Label("Game name, link or place ID")]);
-        // The bar starts closed, and `set_open` only speaks up on a change.
-        entry.update_state(&[gtk::accessible::State::Hidden(true)]);
-        let field = gtk::Overlay::builder()
-            .child(&gtk::Box::new(gtk::Orientation::Horizontal, 0))
-            .overflow(gtk::Overflow::Hidden)
-            .css_classes(["landing-field"])
-            .build();
-        field.add_overlay(&find);
-        field.add_overlay(&entry);
-        field.add_overlay(&join);
-
-        let rows = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .valign(gtk::Align::Start)
-            .css_classes(["landing-rows"])
-            .build();
-        let result = gtk::ScrolledWindow::builder()
-            .child(&rows)
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .can_target(false)
-            // Or it is a stop for Tab that nobody can see.
-            .can_focus(false)
-            .css_classes(["landing-result"])
-            .build();
+        let (title, text, roblox) = name_lines(note);
+        let (join, go, go_label) = join_and_play();
+        let (field, entry) = search_field(&join);
+        let (result, rows) = search_results();
 
         let played = Shelf::new();
         let character = character::View::new(character::Scene::Logo(branding::current()), crate::live::any_running);
@@ -861,35 +914,7 @@ impl Page {
             .css_classes(["landing-figure"])
             .build();
 
-        // The logo again, large and faint behind the character.
-        let faint = gtk::Picture::builder()
-            .content_fit(gtk::ContentFit::Cover)
-            .accessible_role(gtk::AccessibleRole::Presentation)
-            .opacity(0.35)
-            .hexpand(true)
-            .vexpand(true)
-            .build();
-        if let Ok(logo) = logo_texture(720) {
-            faint.set_paintable(Some(&logo));
-        }
-        let scene = gtk::Box::builder().css_classes(["landing-scene"]).build();
-        if branding::current() == Brand::Frostbite {
-            scene.add_css_class("frostbite");
-        }
-        scene.append(&faint);
-        let (who_name, who_played) = (label("", "landing-who-name"), label("", "landing-who-played"));
-        who_played.add_css_class("dim-label");
-        let who = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["landing-who"]).build();
-        who.append(&who_name);
-        who.append(&who_played);
-        let panel = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .overflow(gtk::Overflow::Hidden)
-            .can_target(false)
-            .css_classes(["landing-panel"])
-            .build();
-        panel.append(&scene);
-        panel.append(&who);
+        let (panel, scene, who, who_name, who_played) = player_panel();
         let home = gtk::Button::builder()
             .label("Home")
             .tooltip_text("Open Roblox without joining a game")
@@ -927,55 +952,8 @@ impl Page {
         field.set_parent(&page);
         go.set_parent(&page);
 
-        let weak = page.downgrade();
-        join.connect_clicked(move |_| {
-            if let Some(page) = weak.upgrade() {
-                page.expand("");
-            }
-        });
-        let weak = page.downgrade();
-        home.connect_clicked(move |_| {
-            if let Some(page) = weak.upgrade() {
-                let _ = page.activate_action("win.home", None);
-            }
-        });
-        let weak = page.downgrade();
-        played.connect_choice(move || {
-            if let Some(page) = weak.upgrade().filter(|page| page.imp().open.get()) {
-                page.collapse();
-            }
-        });
-        let weak = page.downgrade();
-        go.connect_clicked(move |_| {
-            if let Some(page) = weak.upgrade() {
-                page.go();
-            }
-        });
-        let weak = page.downgrade();
-        entry.connect_changed(move |_| {
-            if let Some(page) = weak.upgrade() {
-                page.typed();
-            }
-        });
-        // Not the window's default widget: Settings is a dialog inside the same
-        // window, and Return on a row there started Roblox behind it.
-        let weak = page.downgrade();
-        entry.connect_activate(move |_| {
-            if let Some(page) = weak.upgrade() {
-                page.go();
-            }
-        });
-
-        let weak = page.downgrade();
-        let target = adw::CallbackAnimationTarget::new(move |t| {
-            if let Some(page) = weak.upgrade() {
-                page.imp().t.set(t);
-                page.queue_allocate();
-            }
-        });
-        let motion = adw::TimedAnimation::new(&page, 0.0, 1.0, MOTION_MS, target);
-        motion.set_easing(adw::Easing::EaseOutQuart);
-        let _ = page.imp().motion.set(motion);
+        page.connect_controls(&join, &home, &played, &go, &entry);
+        page.make_motion();
         let parts = Parts {
             figure,
             stand_in,
@@ -1011,24 +989,91 @@ impl Page {
         });
         page.add_controller(click);
 
+        page.follow_animation_settings();
+
+        page
+    }
+
+    fn connect_controls(
+        &self,
+        join: &gtk::Button,
+        home: &gtk::Button,
+        played: &Shelf,
+        go: &gtk::Button,
+        entry: &gtk::Text,
+    ) {
+        let weak = self.downgrade();
+        join.connect_clicked(move |_| {
+            if let Some(page) = weak.upgrade() {
+                page.expand("");
+            }
+        });
+        let weak = self.downgrade();
+        home.connect_clicked(move |_| {
+            if let Some(page) = weak.upgrade() {
+                let _ = page.activate_action("win.home", None);
+            }
+        });
+        let weak = self.downgrade();
+        played.connect_choice(move || {
+            if let Some(page) = weak.upgrade().filter(|page| page.imp().open.get()) {
+                page.collapse();
+            }
+        });
+        let weak = self.downgrade();
+        go.connect_clicked(move |_| {
+            if let Some(page) = weak.upgrade() {
+                page.go();
+            }
+        });
+        let weak = self.downgrade();
+        entry.connect_changed(move |_| {
+            if let Some(page) = weak.upgrade() {
+                page.typed();
+            }
+        });
+        // Not the window's default widget: Settings is a dialog inside the same
+        // window, and Return on a row there started Roblox behind it.
+        let weak = self.downgrade();
+        entry.connect_activate(move |_| {
+            if let Some(page) = weak.upgrade() {
+                page.go();
+            }
+        });
+    }
+
+    /// What slides the bar open and shut.
+    fn make_motion(&self) {
+        let weak = self.downgrade();
+        let target = adw::CallbackAnimationTarget::new(move |t| {
+            if let Some(page) = weak.upgrade() {
+                page.imp().t.set(t);
+                page.queue_allocate();
+            }
+        });
+        let motion = adw::TimedAnimation::new(self, 0.0, 1.0, MOTION_MS, target);
+        motion.set_easing(adw::Easing::EaseOutQuart);
+        let _ = self.imp().motion.set(motion);
+    }
+
+    /// Nothing moves with animations off or on battery saver.
+    fn follow_animation_settings(&self) {
         // Both can change while this is open, and the monitor only learns what
         // the desktop is set to a moment after it is made.
         let power = gio::PowerProfileMonitor::get_default();
-        let weak = page.downgrade();
+        let weak = self.downgrade();
         power.connect_power_saver_enabled_notify(move |_| {
             if let Some(page) = weak.upgrade() {
                 page.show_player();
             }
         });
-        let _ = page.imp().power.set(power);
-        let weak = page.downgrade();
-        page.settings().connect_gtk_enable_animations_notify(move |_| {
+        let _ = self.imp().power.set(power);
+        let weak = self.downgrade();
+        self.settings().connect_gtk_enable_animations_notify(move |_| {
             if let Some(page) = weak.upgrade() {
                 page.show_player();
             }
         });
-
-        page
     }
 
     fn parts(&self) -> &Parts {
