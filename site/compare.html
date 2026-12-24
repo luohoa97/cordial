@@ -24,6 +24,11 @@
     },
     {
       "@type": "Question",
+      "name": "Which Roblox client for Linux is the fastest?",
+      "acceptedAnswer": { "@type": "Answer", "text": "Cordial, Sober and mocktail run Roblox at about the same speed. In our test in December 2026 on one AMD PC they averaged 220, 217 and 220 frames per second, which is too close to call." }
+    },
+    {
+      "@type": "Question",
       "name": "Is Sober open source?",
       "acceptedAnswer": { "@type": "Answer", "text": "No. Sober is free to use and widely recommended, but it is not source-available, so it cannot be audited or forked. Cordial and mocktail are both open source." }
     },
@@ -86,6 +91,9 @@
   td { padding: .55rem .4rem; border-bottom: 1px solid var(--line); vertical-align: top; }
   td:first-child { width: 1.6rem; }
   .n { color: var(--muted); }
+  .scroll { overflow-x: auto; }
+  .bench th, .bench td { padding: .55rem .4rem; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  .bench th:first-child, .bench td:first-child { width: auto; text-align: left; white-space: normal; }
   footer {
     margin: 4rem 0 3rem; padding-top: 1.5rem; border-top: 1px solid var(--line);
     color: var(--muted); font-size: .9rem; text-align: center;
@@ -141,57 +149,117 @@ runs two accounts side by side in separate profiles.</p>
 container, and Roblox is one app you can run inside it. Heavier, more moving
 parts, and the general-purpose answer rather than the specific one.</p>
 
-<h2>Where Cordial is behind, specifically</h2>
+<h2 id="performance">Performance</h2>
 
-<div class="card">
-<p><strong>It is not on Flathub.</strong> Sober and mocktail are. Cordial has its
-own signed Flatpak repository, so installing it takes two commands instead of
-one.</p>
-<p><strong>It is younger and rougher than Sober.</strong> Roblox can still crash
-while starting, and the "press and hold" check at sign-in may not respond,
-mostly on NVIDIA. The
-<a href="https://github.com/luohoa97/cordial/blob/main/docs/status.md">status page</a>
-lists what is broken.</p>
-<p><strong>It is less tested on NVIDIA.</strong> The maintainers do not test on
-NVIDIA cards themselves, so fixes there depend on users' reports.</p>
+<p><strong>None of the three is clearly faster.</strong> They all run the same
+Android version of Roblox, so expect about the same frame rate. The differences
+are in memory and starting time.</p>
+
+<div class="scroll">
+<table class="bench">
+<tr><th></th><th>Cordial</th><th>Sober</th><th>mocktail</th></tr>
+<tr><td>Average fps</td><td>220</td><td>217</td><td>220</td></tr>
+<tr><td>Slowest 1% of frames, fps</td><td>104</td><td>105</td><td>99</td></tr>
+<tr><td>Processor use, 100% is one thread</td><td>226%</td><td>213%</td><td>262%</td></tr>
+<tr><td>Memory</td><td>1.35 GB</td><td>1.29 GB</td><td>1.72 GB</td></tr>
+<tr><td>Video memory</td><td>1.16 GB</td><td>1.05 GB</td><td>1.00 GB</td></tr>
+<tr><td>Start to Roblox's sign-in page</td><td>3.4 s</td><td>5.2 s</td><td>3.9 s</td></tr>
+</table>
 </div>
 
-<h2>Where Cordial is ahead, specifically</h2>
+<p class="under">Measured by us on 22 December 2026 on one PC (Ryzen 5 7600, RX 6800 XT,
+1920x1080), in the forest of Roblox's The Mystery of Duvall Drive with a 240 fps
+target. Each number is the middle one of three runs, so gaps of a few percent mean
+nothing. Versions: Cordial 0.36.2, Sober 1.8.0, mocktail 1.0.5. Sober ran in
+its "quality" graphics mode, not its default "balanced". NVIDIA and Intel cards were
+not tested and may differ.</p>
+
+<p class="under">We also ran two clients this page does not cover. Nightcap used about a
+third less video memory than Cordial. Quadra, which runs Roblox's macOS version, had
+the steadiest frames and used nearly twice the memory.</p>
+
+<h2>Where Cordial is ahead</h2>
+
+<p>We found none of these in Sober's or mocktail's own guides, except where it says
+so.</p>
 
 <div class="card">
-<p><strong>Typing in Roblox text boxes works.</strong> The engine deliberately
-stops drawing a focused text box's contents and expects the platform to draw
-them — that is what Android's own <code>EditText</code> does. Cordial places a
-real GTK text field on the box, and covers it with an end-to-end
-test that drives real keystrokes. mocktail draws the text too. On Sober it can
-stay invisible on some compositors, such as Niri
-(<a href="https://github.com/vinegarhq/sober/issues/1026">issue #1026</a>, open
-since June 2025).</p>
-<p><strong>Plugins, with capability grants per profile.</strong> A plugin is
-given effects rather than channels — it can ask Cordial to set your Discord
-presence; it never gets the socket.</p>
-<p><strong>Two accounts at once</strong>, in separate profiles with separate
-storage, settings and plugin permissions.
-<a href="https://vinegarhq.org/Sober/FAQ/index.html">Sober</a> and
+<h3>Plugins</h3>
+<p>Add features without waiting for us, or write your own in TypeScript. Plugins run in
+a sandbox and get only the permissions you allow.</p>
+</div>
+<div class="card">
+<h3>Several accounts, each with its own profile</h3>
+<p>Every profile has its own sign-in, settings and plugins, and two can be open at
+once. <a href="https://vinegarhq.org/Sober/FAQ/index.html">Sober</a> and
 <a href="https://github.com/komaruworld/mocktail/blob/main/FAQ.md">mocktail</a>
-leave this out on purpose, because Roblox objects to running several clients at
-once. Weigh that before you use it.</p>
-<p><strong>It does not lie to the engine.</strong> When Cordial cannot answer
-something Roblox asks for, it reports failure rather than a plausible-looking
-success, and prints a per-run list of everything that went unanswered. A stub
-that returns success sends the engine off to fail somewhere unrelated.</p>
-<p><strong>It writes down what it got wrong.</strong> The handover document
-keeps its retractions instead of editing them away — including measurements that
-looked conclusive and did not replicate.</p>
+leave out running two at once on purpose, because Roblox objects to it. Weigh that
+before you do it.</p>
+</div>
+<div class="card">
+<h3>Find and join games from the launcher</h3>
+<p>Search by name, paste a link, or go back to a game you played, before Roblox has
+even started.</p>
+</div>
+<div class="card">
+<h3>Go back to an older Roblox version</h3>
+<p>When a Roblox update breaks something, pick one of the versions Cordial kept and stay
+on it for as long as Roblox accepts it. mocktail keeps its last working version in case
+an update fails.</p>
+</div>
+<div class="card">
+<h3>VR</h3>
+<p>Experimental. Play in a headset with Roblox from your own Meta Quest. Sober has
+ruled VR out, and mocktail's has to be built from a separate branch.</p>
+</div>
+<div class="card">
+<h3>A second way to run Roblox</h3>
+<p>Cordial can also run Roblox's macOS version, through Rosemary. It is early, and off
+unless you choose it.</p>
+</div>
+<div class="card">
+<h3>Overlays and shaders with a switch</h3>
+<p>Turn on MangoHud's frame rate display or vkBasalt's sharpening in Settings.</p>
+</div>
+<div class="card">
+<h3>It tells you what is wrong</h3>
+<p><code>cordial --doctor</code> checks your computer and says what to fix.</p>
+</div>
+
+<p>Against Sober only: Cordial is open source, runs on ARM computers, and comes as
+more than a Flatpak (AppImage, deb, rpm, AUR and Nix). mocktail matches it on
+these.</p>
+
+<h2>Where Cordial is behind</h2>
+
+<div class="card">
+<h3>It is not on Flathub</h3>
+<p>Sober and mocktail are. Cordial has its own signed Flatpak repository, so installing
+it takes two commands instead of one.</p>
+</div>
+<div class="card">
+<h3>It is younger and rougher than Sober</h3>
+<p>Roblox can still crash while starting, and the "press and hold" check at sign-in may
+not respond, mostly on NVIDIA. The
+<a href="https://github.com/luohoa97/cordial/blob/main/docs/status.md">status page</a>
+lists what is broken.</p>
+</div>
+<div class="card">
+<h3>It is less tested on NVIDIA</h3>
+<p>The maintainers do not test on NVIDIA cards themselves, so fixes there depend on
+users' reports.</p>
+</div>
+<div class="card">
+<h3>It uses a little more video memory</h3>
+<p>About a tenth more than Sober in the test above.</p>
 </div>
 
 <h2>Honest summary</h2>
 
-<p>These projects are ahead of each other on different axes.
-<strong>Sober</strong> has the most users and the longest record, and you cannot
+<p><strong>Sober</strong> has the most users and the longest record, and you cannot
 read its code. <strong>mocktail</strong> is open source and on Flathub.
-<strong>Cordial</strong> has the plugins and the profiles, and a written record
-of what was believed and then disproved.</p>
+<strong>Cordial</strong> is open source and does the most around the game: plugins,
+profiles, game search and VR. They run Roblox at about the same speed.</p>
 
 <p>If you are choosing what to run this evening, any of the three will
 do, and Sober is the safest bet. If you are choosing something to build on, read Cordial and mocktail
