@@ -31,9 +31,9 @@ const CONTROLLER_DESTROYED: &str = "~UgcExperienceController";
 /// How long a finalize may go without its destructor before it is called stuck.
 pub const FROZEN_AFTER: Duration = Duration::from_secs(5);
 
-/// Restarts per press of Play before giving up, so at most three attempts. The
-/// freeze hit about one signed-in start in eight; if starts are independent
-/// (unchecked), three in a row is about one in five hundred.
+/// Restarts per press of Play before giving up, so at most three attempts. How
+/// often a start freezes varied from none to most of them by setup
+/// (`docs/analysis/startup-freeze-capture.md`), so three can still all freeze.
 pub const MAX_RESTARTS: u32 = 2;
 
 /// How long the shell keeps reading a new client's log before it stops looking.
