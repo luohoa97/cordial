@@ -1,7 +1,7 @@
 ---
 title: "ADR-044: Settings that can change reach a running game"
 ---
-**Status:** accepted; the transport in decisions 2, 3 and 5 is superseded by [ADR-055](/adr/ADR-055-the-launcher-and-the-runtime-are-two-programs) (2026-10-08). The classification below, the reasons in it, and everything after it stand, except `audio_output` and `audio_input`, which [ADR-072](https://github.com/luohoa97/cordial/blob/main/docs/adr/ADR-072-no-audio-picker-and-no-recorder.md) removed (2026-12-19).
+**Status:** accepted; the transport in decisions 2, 3 and 5 is superseded by [ADR-055](/adr/ADR-055-the-launcher-and-the-runtime-are-two-programs) (2026-10-08). The classification below, the reasons in it, and everything after it stand, except `audio_output` and `audio_input`, which [ADR-072](/adr/ADR-072-no-audio-picker-and-no-recorder) removed (2026-12-19).
 **Date:** 2026-09-30
 **Related:** [ADR-055](/adr/ADR-055-the-launcher-and-the-runtime-are-two-programs), [ADR-003](/adr/ADR-003-plugin-isolation), [ADR-007](/adr/ADR-007-host-resources-are-brokered), [ADR-012](/adr/ADR-012-profiles-and-instances), [ADR-019](/adr/ADR-019-development-control-surface), [ADR-038](/adr/ADR-038-plugin-hot-swap)
 

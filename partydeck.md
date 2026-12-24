@@ -103,4 +103,4 @@ Add `--backend headless` to run with no display at all. `--expose-wayland` is no
 - **Flatpak.** The handler is untested. **INFERRED:** a Flatpak reaches gamescope's X11 display through `--socket=fallback-x11`. If you started gamescope with `--expose-wayland`, add `--env=CORDIAL_X11=1` right after `run` in the handler's arguments, because the Flatpak does not see gamescope's variables.
 - **Starting together.** PartyDeck starts instances half a second apart unless a handler says otherwise, and these ask for three seconds. Two instances started half a second apart on one build store ran side by side in the one test made, which used a stand-in for PartyDeck's command line and not PartyDeck itself.
 
-Why it works this way, and what was measured: [ADR-058](https://github.com/luohoa97/cordial/blob/main/docs/adr/ADR-058-partydeck-and-gamescope.md).
+Why it works this way, and what was measured: [ADR-058](/adr/ADR-058-partydeck-and-gamescope).

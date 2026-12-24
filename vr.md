@@ -101,7 +101,7 @@ flatpak run --command=wivrn-server io.github.wivrn.wivrn --no-manage-active-runt
 <Step title="Or choose Cordial (android VR) as the runtime">
 
 
-**Settings → Runtime → Game runtime → Cordial (android VR)** makes the ordinary Play button start the VR session, and **Settings → Version** lists the imported Quest builds under the same name, with the import steps as the last row. It is the same launch as Play in VR, so it needs the same Quest build and OpenXR runtime. Not tried on a headset yet: the row, the picker and the launch mapping have been compiled by CI and nothing more.
+**Settings → General → Game runtime → Cordial (android VR)** makes the ordinary Play button start the VR session, and **Settings → Version** lists the imported Quest builds under the same name, with the import steps as the last row. It is the same launch as Play in VR, so it needs the same Quest build and OpenXR runtime. Not tried on a headset yet: the row, the picker and the launch mapping have been compiled by CI and nothing more.
 
 
 </Step>
