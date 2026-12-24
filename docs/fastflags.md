@@ -199,4 +199,6 @@ cordial-run --lib-dir /path/to/lib/x86_64 --apk /path/to/base.apk \
 
 `CORDIAL_DPI_SCALE` works on Wayland too. On its own it makes the interface larger, not sharper.
 
-Roblox's graphics-quality flags (`DebugFRMQualityLevelOverride` and the MSAA overrides) change nothing here, because they govern 3D scenes and the signed-out landing page is a 2D interface.
+## If edges look jagged
+
+Roblox smooths edges with 4x MSAA at graphics quality 10 already, and not at 8. `FIntDebugForceMSAASamples` set to `4` in the FastFlags editor turns it on at 8 too. It needs more of the graphics card; how much, and how much better it looks, is not measured.

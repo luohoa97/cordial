@@ -1283,6 +1283,11 @@ Each was tested and each cost time. The evidence is the point.
   rate identical. They govern 3D scene rendering and the landing page is a 2D
   interface. The hardware reports MSAA 16 support, so this is not a capability
   limit.
+  **Corrected 2026-12-24: true of the landing page only.** In The Mystery of Duvall
+  Drive, 2.749.0.1427 on RADV, one run each, the engine's log says `msaa=4` at
+  graphics quality 10 (its level 21) and `msaa=1` at 8 (level 16).
+  `FIntDebugForceMSAASamples=4` at 8 gives `msaa=4`, and Mesa then shows 1920x1080
+  colour and depth images with 4 samples.
 
 **The crash that used to kill a third of launches**
 - Not a `pthread_create` override skipping per-thread setup — there is no such

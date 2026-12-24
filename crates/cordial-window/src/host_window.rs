@@ -2280,8 +2280,9 @@ fn install_visibility_anchor(toolbar: &adw::ToolbarView) -> gtk::Box {
 /// Whether KWin is drawing a bar over the game window, which is when the strip
 /// is not needed: KWin goes on sending frames to a surface its own subsurface
 /// covers. sway was measured not to (ADR-056), so this asks for KWin by a
-/// protocol only it has. Not in fullscreen or with the bar hidden, where the
-/// game can be scanned out directly and that has not been measured. ADR-074.
+/// protocol only it has. Not in fullscreen or with the bar hidden: a virtual KWin
+/// does without the strip there too, but on a monitor the game can be scanned out
+/// directly, and that has not been measured. ADR-056, ADR-074.
 fn kwin_shows_its_bar(server_side: bool, decorated: bool, fullscreen: bool) -> bool {
     server_side && decorated && !fullscreen && compositor_offers("org_kde_kwin_server_decoration_palette_manager")
 }
