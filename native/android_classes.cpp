@@ -68,7 +68,7 @@ extern "C" int cordial_take_game_left() { return g_game_left.exchange(false, std
 /// default 9, in case a future build moves it.
 ///
 /// When a slot is settled, rename it here and in `RawTextBoxInfo` in
-/// `crates/cordial-linker-sys/src/lib.rs` together. A wrong name is worse than no
+/// `crates/cordial-linker-sys/src/game_activity/text.rs` together. A wrong name is worse than no
 /// name, because it would be believed.
 struct CordialTextBoxInfo {
     float x, y, width, height, font_size;
@@ -91,7 +91,7 @@ struct CordialTextBoxInfo {
     // until 2026-09-26, which nothing here had ever checked against a real
     // `Right`- or `Center`-styled box (every capture so far reads `0`).
     // See `RawTextBoxInfo::x_alignment` in
-    // `crates/cordial-linker-sys/src/lib.rs` for the sources.
+    // `crates/cordial-linker-sys/src/game_activity/text.rs` for the sources.
     int x_alignment, y_alignment;
     int text_color;
     // Slots 9-11, named from the same constructor order as the two alignments.
@@ -1988,8 +1988,8 @@ extern "C" void cordial_register_android_classes(void* env_ptr) {
 // forward-declared usefully.
 
 namespace cordial {
-/// Defined in `game_activity.cpp`; declared rather than duplicated for the
-/// same reason `make_display_metrics` is declared there.
+/// Defined in `game_activity.cpp`; declared rather than duplicated, so there is
+/// one definition.
 jnivm::ENV* process_env();
 } // namespace cordial
 
