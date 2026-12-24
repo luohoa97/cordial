@@ -31,9 +31,11 @@ Pick what Play starts in **Settings → General → Game runtime**:
 > Roblox, which does not support third-party clients and has banned people for
 > using them, sometimes by mistake. Don't use an account you care about.
 
-| DOORS | TUNNELER, in VR |
-|:---:|:---:|
-| <img src="docs/media/doors.avif" width="400" alt="Playing DOORS in Cordial"> | <img src="docs/media/vr.avif" width="400" alt="Playing TUNNELER in VR with Cordial"> |
+<p align="center">
+  <img src="docs/media/doors.avif" width="400" alt="Playing DOORS in Cordial">
+  <img src="docs/media/vr.avif" width="400" alt="Playing TUNNELER in VR with Cordial">
+  <br>DOORS, and TUNNELER in VR
+</p>
 
 ## Install
 
