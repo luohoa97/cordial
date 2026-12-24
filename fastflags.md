@@ -20,7 +20,7 @@ FastFlags are Roblox's internal tuning switches. Cordial lets you override any o
 
 ```json
 {
-  "DFFlagRbxTransportUseRtcioRna": false,
+  "FFlagDebugDisplayFPS": false,
   "FIntTaskSchedulerAutoThreadLimit": 8,
   "FFlagDebugGraphicsDisableVulkan": false
 }
@@ -77,6 +77,10 @@ strings ~/.cache/cordial/lib/x86_64/libroblox.so | grep -x DebugGraphicsDisableV
 The file carries the `FFlag`/`FInt`/`FString` prefix; the engine's own table stores the name without one, which is why the `grep` drops it.
 
 </Warning>
+
+Hundreds of engine flags carry a version number at the end of the name, and an override without the number is ignored. On Roblox 2.749.0.1427, `FFlagGraphicsVulkanExtendedDynamicState: false` changed nothing and `FFlagGraphicsVulkanExtendedDynamicState2: false` did. The `strings` check above misses this, because it finds the name without the number.
+
+As a hint, not proof, look the name up in `~/.cache/cordial/enginesettings.json`, the copy of Roblox's settings that Cordial keeps (in a Flatpak, under `~/.var/app/io.github.luohoa97.Cordial/cache/cordial/`, `INFERRED`). If it lists the name with a number, use that one, even when the name without it is listed too, as both are in this example.
 
 To choose a graphics backend, use **Settings → General → Graphics**, not a flag. Cordial decides that before the engine starts.
 
@@ -148,7 +152,6 @@ Graphics optimisation sets these flags, sized to your physical core count:
 | `FIntSmoothClusterTaskQueueMaxParallelTasks` | physical cores |
 | `FIntOcclusionWorkerThreadCount` | half the physical cores, rounded up |
 | `FFlagMovePrerenderV2` | `True` |
-| `FFlagGcInParallelWithRenderPrepare3` | `True` |
 | `DFIntSimMidPhaseContactPipelineBatchSize` | `128` |
 
 "Windows PC - fewer cores" (`CORDIAL_PERFORMANCE=latency`) sets only `DFIntSimMidPhaseContactPipelineBatchSize` to `128` and `FIntTaskSchedulerThreadMin` to `0`.

@@ -110,6 +110,13 @@ disagrees. A setting that is not one variable is still written out in
 The "Frame rate limit" reason went with the old list: that row was removed on
 2026-12-19 (ADR-051), so it had matched nothing since.
 
+## Amendment 2026-12-24: MangoHud is greyed out
+
+MangoHud does not show on Cordial (rosemary), although the launcher sets its
+variables there as for any runtime
+([#274](https://github.com/luohoa97/cordial/issues/274)). Its row is greyed out
+until it does, and "MangoHUD ... now apply" under Consequences is wrong for it.
+
 ## Reopen when
 
 A measurement shows a layer is not loaded by Rosemary, the client's leave line
