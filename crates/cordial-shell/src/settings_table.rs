@@ -31,7 +31,8 @@ pub struct Setting {
     pub env: Option<&'static str>,
     /// Why Cordial (rosemary) cannot honour it, which greys its row out and is
     /// shown under it (ADR-071). Only for a setting read where that runtime has
-    /// no equivalent: what the launcher applies for every runtime is not one.
+    /// no equivalent, or one the launcher applies for every runtime and that
+    /// does not work there (`mangohud`).
     pub rosemary_cannot: Option<&'static str>,
 }
 
@@ -49,6 +50,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: "logo_3d",
+        applies: Applies::Shell,
+        why: "the launcher's page looks at it again when Settings closes",
+        env: None,
+        rosemary_cannot: None,
+    },
+    Setting {
+        key: "launcher_layout",
         applies: Applies::Shell,
         why: "the launcher's page looks at it again when Settings closes",
         env: None,
@@ -180,7 +188,7 @@ pub const SETTINGS: &[Setting] = &[
         why: "a Vulkan layer, loaded at instance creation",
         // The layer's own two variables, and only when it is installed.
         env: None,
-        rosemary_cannot: None,
+        rosemary_cannot: Some("MangoHUD does not show on Cordial (rosemary) yet."),
     },
     Setting {
         key: "vkbasalt",

@@ -192,6 +192,32 @@ impl PointerAcceleration {
     }
 }
 
+/// How the launcher's page is arranged. A small window has one column whatever is
+/// chosen (ADR-081).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum LauncherLayout {
+    /// The logo beside the name and the buttons, and the games played along the bottom.
+    #[default]
+    Shelf,
+    /// The games played in a list at the side, and the chosen one large.
+    Sidebar,
+    /// The last game's picture behind everything.
+    Backdrop,
+    /// The player's character and time played on a card.
+    PlayerCard,
+}
+
+impl LauncherLayout {
+    /// In the order the row shows them.
+    pub const ALL: [(LauncherLayout, &'static str); 4] = [
+        (LauncherLayout::Shelf, "Shelf"),
+        (LauncherLayout::Sidebar, "Sidebar"),
+        (LauncherLayout::Backdrop, "Backdrop"),
+        (LauncherLayout::PlayerCard, "Player card"),
+    ];
+}
+
 /// Whether games are told that this machine has a touchscreen.
 ///
 /// Three choices because no fixed answer suits everybody, measured in ADR-079:
@@ -619,6 +645,7 @@ pub struct ShellConfig {
     /// Whether the launcher's logo is a solid one with the player's character on
     /// it (ADR-084). No `#[serde(default)]` here, for the reason at `gamepad`.
     pub logo_3d: bool,
+    pub launcher_layout: LauncherLayout,
     /// Whether `multi_instance_warning` has already been shown and accepted.
     ///
     /// Per-user rather than per-profile, deliberately: the warning is about
@@ -673,6 +700,7 @@ impl Default for ShellConfig {
             rosemary_build: None,
             marketplace_public_key: None,
             logo_3d: true,
+            launcher_layout: LauncherLayout::default(),
             multi_instance_warning_seen: false,
         }
     }
@@ -882,6 +910,7 @@ pub(crate) fn every_setting_changed() -> ShellConfig {
         rosemary_build: Some("version-0123".into()),
         marketplace_public_key: Some("key".into()),
         logo_3d: false,
+        launcher_layout: LauncherLayout::PlayerCard,
         multi_instance_warning_seen: true,
     }
 }
@@ -1085,6 +1114,15 @@ mod tests {
     }
 
     #[test]
+    fn a_layout_from_a_newer_cordial_is_the_shelf_and_the_rest_is_kept() {
+        let p = scratch("newer-layout.json");
+        std::fs::write(&p, r#"{"launcher_layout": "carousel", "profile": "kept", "mangohud": true}"#).unwrap();
+        let config = load(&p);
+        assert_eq!(config.launcher_layout, LauncherLayout::Shelf);
+        assert_eq!((config.profile.as_str(), config.mangohud), ("kept", true));
+    }
+
+    #[test]
     fn the_update_settings_round_trip() {
         // Same shape as `a_saved_choice_round_trips`, for the same reason: a
         // control that accepts a choice and does not keep it is worse than one
@@ -1254,7 +1292,7 @@ mod tests {
         assert_eq!(parsed.present_mode, PresentMode::Mailbox);
     }
 
-    /// The frame limit row is gone and Roblox's own Max Frame Rate decides. A
+    /// The Frame rate row writes a FastFlag now and not this key. A
     /// `shell.json` that still carries the key, in any spelling an earlier build
     /// wrote, must load and have it ignored rather than fail to parse.
     #[test]

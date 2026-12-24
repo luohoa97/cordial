@@ -9,7 +9,7 @@ use libadwaita::glib;
 use libadwaita::gtk;
 use libadwaita::prelude::*;
 
-use crate::shell_config::{AppearanceScheme, ShellConfig, ThrottleWhen};
+use crate::shell_config::{AppearanceScheme, LauncherLayout, ShellConfig, ThrottleWhen};
 
 use super::{apply_runtime_support, detail, next_launch, persist, NEXT_LAUNCH};
 
@@ -65,6 +65,33 @@ pub(super) fn add_appearance_groups(
 
     group.add(&row);
 
+    let names = LauncherLayout::ALL.map(|(_, name)| name);
+    let chosen = config_for_bar.borrow().launcher_layout;
+    let layout = adw::ComboRow::builder()
+        .name("launcher_layout")
+        .title("Launcher layout")
+        .subtitle("How the launcher's window is arranged. A small window always has one column.")
+        .model(&gtk::StringList::new(&names))
+        .selected(LauncherLayout::ALL.iter().position(|(which, _)| *which == chosen).unwrap_or(0) as u32)
+        .build();
+    layout.add_suffix(&detail(
+        "Shelf: the logo, with the games you played along the bottom.\n\n\
+         Sidebar: your games in a list, and the one you choose large. Play joins that game.\n\n\
+         Backdrop: the last game you played fills the window. Play joins it again.\n\n\
+         Player card: your character and your time played, beside your games.\n\n\
+         In Sidebar and Backdrop, Home opens Roblox without a game. Both look like Shelf until you have \
+         played one. The change shows when you close Settings.",
+    ));
+    {
+        let (config, config_path) = (config_for_bar.clone(), config_path_for_bar.clone());
+        layout.connect_selected_notify(move |row| {
+            let Some((which, _)) = LauncherLayout::ALL.get(row.selected() as usize) else { return };
+            config.borrow_mut().launcher_layout = *which;
+            persist(&config, &config_path);
+        });
+    }
+    group.add(&layout);
+
     let logo = adw::SwitchRow::builder()
         .name("logo_3d")
         .title("3D logo")
@@ -76,7 +103,9 @@ pub(super) fn add_appearance_groups(
          The logo stays flat on a slow graphics card, in power saver mode, and when your desktop's animations are \
          off.\n\n\
          On Frostbite days (21 to 25 December and 1 April) it has winter colours, and your character rides in a \
-         sleigh on it.",
+         sleigh on it.\n\n\
+         In the other launcher layouts your character stands beside your games. Without 3D they have Roblox's \
+         picture of it.",
     ));
     {
         let (config, config_path) = (config_for_bar.clone(), config_path_for_bar.clone());
@@ -114,7 +143,7 @@ pub(super) fn add_appearance_groups(
         // unsupported (ADR-066), so a row left unlabelled would save a value
         // and change nothing, which is a stub that reports success.
         const APPLIES_NEXT_PLAY: &str = "Applies the next time you press Play.";
-        const ROSEMARY_LIMITS: &str = "Experimental, and off unless you choose it. Applies the next time you press Play. Settings Cordial (rosemary) cannot use yet are greyed out below with the reason. MangoHUD, shaders, plugins and quit when you leave a game apply to it.";
+        const ROSEMARY_LIMITS: &str = "Experimental, and off unless you choose it. Applies the next time you press Play. Settings Cordial (rosemary) cannot use yet are greyed out below with the reason. Shaders, plugins and quit when you leave a game apply to it.";
         const VR_NOTE: &str = "Play starts Roblox's Quest build in an OpenXR session. Import the build on the Version page first. Text entry, haptics and leaving a game are not finished; use an alt account.";
         let subtitle_for = |value: Option<&str>| match value {
             Some("rosemary") => ROSEMARY_LIMITS,
@@ -696,8 +725,9 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
     next_launch(&render_scale);
     render_scale.add_suffix(&detail(
         "100% draws the game at your screen's own resolution. 50% draws a quarter of the \
-         pixels and 200% four times as many, which needs a fast graphics card and a lot of \
-         its memory. Buttons and text keep their size.\n\nThis works on Wayland. On X11 it \
+         pixels. 200% draws buttons and text with four times as many, but Roblox limits the \
+         3D world to about three times. That needs a fast graphics card and a lot of its \
+         memory. Buttons and text keep their size.\n\nThis works on Wayland. On X11 it \
          does nothing.",
     ));
     {
@@ -743,6 +773,7 @@ pub(super) fn build_general_page(config: Rc<RefCell<ShellConfig>>, config_path: 
         });
     }
     group.add(&present);
+    group.add(&super::frame_rate::build_row(cordial_shell::profile::dir(&config.borrow().profile).ok()));
 
     // A switch rather than a combo, because it is one question with two
     // answers, and it lives beside Frame pacing rather than under Performance

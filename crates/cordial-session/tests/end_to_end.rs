@@ -217,3 +217,50 @@ fn a_helper_that_outlives_the_runtime_does_not_hold_the_session_open() {
     assert!(record.contains("last words"), "{record}");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A runtime that never opened its link is still asked to stop, not only
+/// killed: `cordial-rosemary` has processes to end first.
+#[test]
+fn without_a_link_the_runtime_gets_a_signal() {
+    use cordial_runtime_link::{Link, OpenOptions};
+    let root = std::env::temp_dir().join(format!("cordial-session-nolink-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let profile = root.join("profile");
+    let outer = profile.join("runtime").join(cordial_protocol::socket::session_id());
+    std::fs::create_dir_all(&profile).unwrap();
+    std::env::set_var("XDG_DATA_HOME", root.join("data"));
+    std::env::set_var("CORDIAL_PLUGIN_DIR", root.join("plugins"));
+    let ready = root.join("ready");
+
+    let (launcher_dir, up) = (outer.clone(), ready.clone());
+    let launcher = std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            assert!(Instant::now() < deadline, "launcher never connected");
+            std::thread::sleep(Duration::from_millis(50));
+            if !up.exists() {
+                continue;
+            }
+            let mut o = OpenOptions::new("x");
+            o.expect_id = Some(cordial_rosemary::RUNTIME_ID.into());
+            if let Ok(link) = Link::open(&launcher_dir, o) {
+                link.stop(Duration::from_secs(1)).expect("the session should accept a stop");
+                return;
+            }
+        }
+    });
+    let script = format!("trap 'exit 7' TERM; : > '{}'; for i in $(seq 200); do sleep 0.1; done", ready.display());
+    let summary = run(Config {
+        profile,
+        command: vec!["sh".into(), "-c".into(), script.into()],
+        expect_id: Some(cordial_rosemary::RUNTIME_ID.into()),
+        exit_record: None,
+        connect_within: Duration::from_secs(30),
+        outer_dir: Some(outer),
+    })
+    .unwrap();
+    launcher.join().unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(summary.stopped && !summary.linked);
+    assert_eq!(summary.exit_code, Some(7), "it was killed, not asked");
+}

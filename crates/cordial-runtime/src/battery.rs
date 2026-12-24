@@ -61,7 +61,10 @@
 //! on has two batteries to check a smarter merge against. `INFERRED`.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use gtk4::{gio, glib};
 
 /// Android's own `BatteryManager.BATTERY_STATUS_*` values. Public SDK
 /// constants, not anything read out of Roblox's binary.
@@ -294,6 +297,24 @@ pub fn state_changed_args(r: &Reading) -> Option<(i32, i32)> {
     Some((b.status, r.plugged.unwrap_or(plugged::NOT_PLUGGED)))
 }
 
+/// Read the battery again every `every`, on a worker thread, and hand each
+/// reading to `report` on this one. Needs this thread's `MainContext` pumped.
+///
+/// **A read here is a question to the firmware and can take seconds.** The
+/// reporting thread also delivers input, so reading on it held every key and
+/// button release for that long and the character walked on (#108): the stall
+/// in that log, 3,057 ms, began within 5 ms of this poll falling due.
+pub fn watch(dir: PathBuf, every: Duration, mut report: impl FnMut(Reading) + 'static) {
+    glib::spawn_future_local(async move {
+        loop {
+            glib::timeout_future(every).await;
+            let dir = dir.clone();
+            let Ok(reading) = gio::spawn_blocking(move || scan(&dir)).await else { return };
+            report(reading);
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -497,5 +518,38 @@ mod tests {
         write(&d, "online", "1");
         let r = scan(&root);
         assert_eq!(r.plugged, Some(plugged::AC | plugged::USB));
+    }
+
+    #[test]
+    fn a_slow_battery_read_does_not_hold_the_thread_that_reports_it() {
+        // A FIFO stands in for a firmware that is slow to answer: opening it
+        // blocks until somebody writes.
+        let root = scratch("slow-read");
+        let slow = battery_dir(&root, "BAT0").join("capacity");
+        assert!(std::process::Command::new("mkfifo").arg(&slow).status().unwrap().success());
+        let answer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(600));
+            fs::write(slow, "80").unwrap();
+        });
+
+        let context = glib::MainContext::new();
+        context
+            .with_thread_default(|| {
+                let got = std::rc::Rc::new(std::cell::Cell::new(None));
+                let seen = got.clone();
+                watch(root, Duration::from_millis(1), move |r| seen.set(r.battery.and_then(|b| b.percentage)));
+                let started = std::time::Instant::now();
+                let mut longest = Duration::ZERO;
+                while got.get().is_none() && started.elapsed() < Duration::from_secs(5) {
+                    let turn = std::time::Instant::now();
+                    context.iteration(false);
+                    longest = longest.max(turn.elapsed());
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                assert_eq!(got.get(), Some(80));
+                assert!(longest < Duration::from_millis(300), "one turn of the loop took {longest:?}");
+            })
+            .unwrap();
+        answer.join().unwrap();
     }
 }

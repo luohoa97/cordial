@@ -99,6 +99,7 @@ use libs::{WlClient, WlEgl};
 pub use native_window::overrides;
 pub use open::open;
 use open::TouchStandIn;
+pub(crate) use placement::present_canvas;
 #[cfg(test)]
 pub(crate) use placement::take_pending_title_bar;
 pub use placement::{current_title_bar, set_title_bar};

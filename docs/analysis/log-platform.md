@@ -1414,6 +1414,25 @@ the output's scale where a bare number replaces it. Canvas and density still mov
 together, so the interface keeps its size, and the caveat below about moving to
 another output applies to it unchanged.
 
+**From density 2 the engine draws 3D at 80% of the canvas.** It logs this itself with
+`FLogGraphics` on `Verbose`: `DRS framebuffer clamp: active=true areaPercent=80`. It
+goes by the density Cordial reports and not by the pixel count. Signed out, one
+launch each on 2.749.0.1427:
+
+| Canvas | Density | 3D target |
+|---|---|---|
+| 1184x624 | 1, 1.6, 1.75, 1.9 | 1184x624 |
+| 1184x624 | 2, 2.25, 2.5, 3, 4 | 1059x558 |
+| 3552x1872 | 1 | 3552x1872 |
+| 3552x1872 | 3 | 3177x1674 |
+
+The same in The Mystery of Duvall Drive at graphics quality 10 and 8: 1440x810 at 75%,
+1920x1080 at 100%, 3434x1931 of 3840x2160 at 200%. `FFlagDebugDisableDRS` does not
+lift it. It does stop the further, temporary shrinking: by default the engine starts
+at 62.5% of the target at density 2 and up, and dips to 95% for a few seconds.
+Not known: what an overloaded graphics card does to it, and whether reporting a lower
+density with the interface scaled back up would be sharper.
+
 **The engine reads its density exactly once, and a resize does not make it read
 again.** Measured, not inferred: with a counter on every `DisplayMetrics`
 construction, one 46-second run printed

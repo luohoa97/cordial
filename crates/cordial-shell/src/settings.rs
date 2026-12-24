@@ -19,7 +19,9 @@ use crate::shell_config::{self, ShellConfig};
 use cordial_shell::settings_table::{setting, Applies};
 
 mod fastflags;
+mod frame_rate;
 mod general;
+mod page_names;
 mod plugins;
 mod roblox;
 
@@ -141,24 +143,26 @@ fn apply_runtime_support(root: &gtk::Widget, runtime: Option<&str>) {
         apply_runtime_support(&widget, runtime);
         if let Some(row) = widget.downcast_ref::<adw::ActionRow>() {
             if let Some(reason) = setting(&row.widget_name()).and_then(|s| s.rosemary_cannot) {
-                // The original subtitle is kept on the row so switching back
-                // restores it exactly.
-                const KEY: &str = "cordial-original-subtitle";
-                let original: String = unsafe {
-                    match row.data::<String>(KEY) {
-                        Some(p) => p.as_ref().clone(),
-                        None => {
-                            let now = row.subtitle().map(|s| s.to_string()).unwrap_or_default();
-                            row.set_data(KEY, now.clone());
-                            now
-                        }
-                    }
-                };
+                // The row's own subtitle and sensitivity are kept on it while
+                // it is greyed, so switching back restores both. A row can be
+                // dead before this, such as MangoHud's without its layer.
+                const KEY: &str = "cordial-original-row";
                 if rosemary {
+                    let (original, _) = unsafe {
+                        match row.data::<(String, bool)>(KEY) {
+                            Some(p) => p.as_ref().clone(),
+                            None => {
+                                let subtitle = row.subtitle().map(|s| s.to_string()).unwrap_or_default();
+                                let now = (subtitle, row.get_sensitive());
+                                row.set_data(KEY, now.clone());
+                                now
+                            }
+                        }
+                    };
                     row.set_sensitive(false);
                     row.set_subtitle(format!("{reason} {original}").trim());
-                } else {
-                    row.set_sensitive(true);
+                } else if let Some((original, sensitive)) = unsafe { row.steal_data::<(String, bool)>(KEY) } {
+                    row.set_sensitive(sensitive);
                     row.set_subtitle(&original);
                 }
             }
@@ -243,6 +247,7 @@ pub fn build_preferences_window(
     // shown, so a walk now found none and greyed nothing.
     window.connect_map(move |dialog| {
         show_whole_values(dialog.upcast_ref());
+        page_names::keep_whole(dialog.upcast_ref());
         let config = config_for_map.borrow();
         apply_runtime_support(dialog.upcast_ref(), crate::launch::effective_runtime(config.game_runtime.as_deref()));
     });
@@ -343,6 +348,43 @@ mod tests {
         }
     }
 
+    /// The page names at the bottom stay whole at large text and in a narrow
+    /// window, and keep to one equal-width row wherever that row holds them.
+    #[test]
+    #[ignore = "requires a GTK display; run alone"]
+    fn page_names_are_whole_at_every_text_size() {
+        adw::init().unwrap();
+        for (text, width) in [(96, 1024), (96, 360), (144, 1024), (144, 360), (192, 1024), (192, 360)] {
+            gtk::Settings::default().unwrap().set_gtk_xft_dpi(text * 1024);
+            let parent = adw::Window::builder().default_width(width).default_height(800).build();
+            let config = Rc::new(RefCell::new(ShellConfig::default()));
+            let dialog = build_preferences_window(&parent, config, Rc::new("/nonexistent/shell.json".into()));
+            parent.present();
+            dialog.present(Some(&parent));
+            pump(600);
+            let bar = all_of::<adw::ViewSwitcherBar>(dialog.upcast_ref()).remove(0);
+            let switcher = all_of::<adw::ViewSwitcher>(bar.upcast_ref()).remove(0);
+            let names: Vec<gtk::Label> =
+                all_of::<gtk::Label>(switcher.upcast_ref()).into_iter().filter(|l| l.is_mapped()).collect();
+            assert!(names.len() >= 6, "{} page names at {text}", names.len());
+            let mut rows: Vec<i32> = Vec::new();
+            for name in &names {
+                assert!(!name.layout().is_ellipsized(), "{} is cut at {text} in {width}", name.label());
+                let at = name.compute_bounds(&switcher).unwrap();
+                assert!(at.x() >= 0.0 && at.x() + at.width() <= switcher.width() as f32, "{} {at:?}", name.label());
+                assert!(at.y() + at.height() <= switcher.height() as f32, "{} is below the bar", name.label());
+                if !rows.iter().any(|y| (y - at.y() as i32).abs() < 8) {
+                    rows.push(at.y() as i32);
+                }
+            }
+            if text == 96 && width == 1024 {
+                assert_eq!(rows.len(), 1, "a second row where one does");
+            }
+            dialog.force_close();
+            parent.destroy();
+        }
+    }
+
     #[test]
     #[ignore = "requires a GTK display; run alone"]
     fn a_setting_rosemary_cannot_honour_has_a_row_that_greys_out_and_comes_back() {
@@ -360,17 +402,23 @@ mod tests {
         for name in all.iter().map(|r| r.widget_name()).filter(|n| !n.starts_with("Adw")) {
             assert!(setting(&name).is_some(), "a row is named {name}, which is not a setting");
         }
+        // As on a PC without MangoHud's layer, whatever this one has.
+        let dead = all.iter().find(|r| r.widget_name() == "mangohud").unwrap();
+        dead.set_sensitive(false);
         for s in SETTINGS {
             let Some(reason) = s.rosemary_cannot else { continue };
             let row = all.iter().find(|r| r.widget_name() == s.key);
             let row = row.unwrap_or_else(|| panic!("{} has no row to grey out", s.key));
             let row = row.downcast_ref::<adw::ActionRow>().expect("only an ActionRow has a subtitle for the reason");
-            let before = row.subtitle();
+            // Not always sensitive: MangoHud's is not without its layer.
+            let before = (row.subtitle(), row.get_sensitive());
             apply_runtime_support(dialog.upcast_ref(), Some("rosemary"));
             assert!(!row.get_sensitive() && row.subtitle().unwrap().starts_with(reason), "{}", s.key);
             apply_runtime_support(dialog.upcast_ref(), None);
-            assert!(row.get_sensitive() && row.subtitle() == before, "{}", s.key);
+            assert_eq!((row.subtitle(), row.get_sensitive()), before, "{}", s.key);
         }
+
+        assert!(!dead.get_sensitive(), "switching runtimes brought a dead switch to life");
 
         // Already chosen when Settings opens: nothing here touches the runtime,
         // so the dialog has to grey the rows itself. In this test because GTK

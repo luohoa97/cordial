@@ -114,6 +114,8 @@ const FIFTEEN: Build = Build {
 /// hang nearly square to the edge, or one would cut into it.
 const YAW: f64 = -24.0;
 const KNEES: f64 = -9.0;
+/// The same for one that stands.
+const STANDS: f64 = -14.0;
 
 /// A part's rough shape, for the light it keeps from what is close to it.
 #[derive(Debug, Clone, Copy)]
@@ -315,6 +317,9 @@ pub struct Rig {
     /// From the file's coordinates to those of `boxes`.
     rest: Mat,
     capsules: Vec<Capsule>,
+    /// How far anything reaches up from the ground and to either side, accessories
+    /// included.
+    pub reach: [f64; 2],
 }
 
 impl Rig {
@@ -351,6 +356,9 @@ impl Rig {
             follows: follows(&part, &boxes, &middle)?,
             rest: mul(&shift([0.0, -ground, 0.0]), &half_turn),
             capsules: capsules(parts, &part, build),
+            reach: turned.iter().fold([0.0, 0.0], |[up, aside], Bounds { low, high }| {
+                [high[1].max(up), high[0].max(-low[0]).max(aside)]
+            }),
             part,
             boxes,
         })
@@ -427,6 +435,45 @@ impl Rig {
             at(&m[hand], [(low[0] + high[0]) / 2.0, low[1] + up, (low[2] + high[2]) / 2.0])
         });
         (self.follows.iter().map(|&role| mul(&m[role], &self.rest)).collect(), hands)
+    }
+
+    /// The same standing on y = 0, waving soon after 0 and once in every round.
+    pub fn stand(&self, t: f64) -> Vec<Mat> {
+        let t = t.rem_euclid(LENGTH);
+        let go = bump(t, 0.5, 1.4, 4.4, 5.5);
+        let look = bump(t, 12.0, 13.0, 16.0, 17.0);
+        let breath = wave(t, 4.0, 0.0);
+        let facing = |p: Vec3| at(&ry(STANDS), p);
+        let mut m = [UNMOVED; ROLES];
+        m[HIPS] = ry(STANDS);
+        // An old body is one piece down to the hips, and would lean off its legs.
+        m[CHEST] = if self.build.trunk == 2 {
+            pin(&mul(&ry(STANDS), &rx(0.8 + 0.8 * breath)), self.waist, at(&m[HIPS], self.waist))
+        } else {
+            m[HIPS]
+        };
+        let head = product(&[rz(-4.0 * go), ry(STANDS * 0.5 + 6.0 * go - 28.0 * look), rx(breath - 2.0 * go)]);
+        m[HEAD] = pin(&head, self.neck, at(&m[CHEST], self.neck));
+        for (side, s) in SIDES.into_iter().enumerate() {
+            for piece in 0..self.build.pieces {
+                m[limb(LEG, side, piece)] = m[HIPS];
+            }
+            let resting = self.joints[ARM][side];
+            let shoulder = at(&m[CHEST], resting.0);
+            let long = size(sub(resting.2, resting.0));
+            let hanging = add(shoulder, facing([s * (0.12 + 0.02 * breath) * long, -long, 0.1 * long]));
+            // Only the picture's left arm waves, and its way up goes out to the side.
+            let go = if s < 0.0 { go } else { 0.0 };
+            let wag = wave(t, 0.8, 0.0) * bump(t, 1.2, 1.6, 4.1, 4.6);
+            let [x, y, z] = self.build.waving;
+            let up = add(shoulder, facing([x + self.build.wag * wag, y, z]));
+            let out = add(shoulder, facing([-1.3, 0.0, 0.6]));
+            let way = add_scaled(hanging.map(|c| c * (1.0 - go).powi(2)), out, 2.0 * go * (1.0 - go));
+            let bend = facing([s * 0.6, -0.5 * go, go - 1.0]);
+            let joints = aim(resting, shoulder, add_scaled(way, up, go * go), bend, 0.02);
+            self.reach(&mut m, side, joints, facing([0.0, 0.0, 1.0]));
+        }
+        self.follows.iter().map(|&role| mul(&m[role], &self.rest)).collect()
     }
 
     fn trunk(&self, m: &mut Roles<Mat>, t: f64, go: f64, air: &Air) {
@@ -670,6 +717,7 @@ mod tests {
                     assert!(moved.iter().flatten().flatten().all(|v| v.is_finite()), "{count} {squeeze}");
                     let (moved, hands) = rig.ride(t);
                     assert!(moved.iter().flatten().flatten().chain(hands.iter().flatten()).all(|v| v.is_finite()));
+                    assert!(rig.stand(t).iter().flatten().flatten().all(|v| v.is_finite()), "{count} {squeeze}");
                     posed += 1;
                 }
             }
@@ -683,6 +731,25 @@ mod tests {
             let rig = rig(&body(count)).unwrap();
             assert_eq!(rig.pose(0.0, &Air::default()), rig.pose(LENGTH, &Air::default()));
             assert_eq!(rig.ride(0.0), rig.ride(LENGTH));
+            assert_eq!(rig.stand(0.0), rig.stand(LENGTH));
+        }
+    }
+
+    #[test]
+    fn standing_it_is_on_its_feet_and_waves_with_one_hand() {
+        for count in [6, 15] {
+            let parts = body(count);
+            let rig = rig(&parts).unwrap();
+            for (t, waves) in [(0.0, false), (3.0, true), (10.0, false), (14.0, false)] {
+                let moved = rig.stand(t);
+                let middle = |role: usize| rig.part[role].map(|n| at(&moved[n], parts[n].1.middle())).unwrap();
+                let lowest = moved.iter().zip(&parts).map(|(m, (_, b))| at(m, b.low)[1]).fold(f64::MAX, f64::min);
+                assert!(lowest.abs() < 1e-6, "{count} at {t}: {lowest}");
+                assert!(middle(HEAD)[1] > middle(CHEST)[1]);
+                let hands = [0, 1].map(|side| middle(limb(ARM, side, rig.build.pieces - 1)));
+                assert_eq!(hands[0][1] > middle(CHEST)[1] + 0.5, waves, "{count} at {t}: {hands:?}");
+                assert!(hands[1][1] < middle(CHEST)[1] + 0.1 && hands[0][0] < 0.0 && hands[1][0] > 0.0);
+            }
         }
     }
 

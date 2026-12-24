@@ -281,6 +281,13 @@ directly" comment about needing the group signal is, in hindsight, probably
 describing the same confound: a test that exercises both signals together
 cannot tell which one is doing the work.
 
+**Corrected 2026-12-24: the pid signal was not enough either.** `--die-with-parent`
+is armed by bwrap's inner process some milliseconds after the start, so a kill
+before that left the inner bwrap and Deno running: 148 of 400 kills at 0 to 8 ms
+on bwrap 0.13.1. `kill_process_group` now stops the outer bwrap, kills its
+children by pid, then kills it. It waits for the stop to take effect before
+listing them: without the wait, 3 of 400 still got away.
+
 With that fixed, the same sequence — disable while running, confirm the stop,
 re-enable immediately (not after waiting; the point was to stress the case
 where a second change lands before the first has finished tearing down) —

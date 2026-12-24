@@ -40,6 +40,7 @@ use cordial_update::version;
 use cordial_update::Unreachable;
 
 use crate::install;
+use crate::runtime_versions::DownloadJob;
 use crate::settings::persist;
 use crate::shell_config::ShellConfig;
 
@@ -617,6 +618,19 @@ pub fn present(
     button: gtk::Button,
     installing: Rc<std::cell::Cell<bool>>,
 ) {
+    present_with(parent, config, last, button, installing, crate::instructions::download_job)
+}
+
+/// `job` makes what a press of Download runs. An argument so that a test can
+/// hold a download open without a network.
+fn present_with(
+    parent: &gtk::Window,
+    config: Rc<RefCell<ShellConfig>>,
+    last: Rc<RefCell<Option<Checked>>>,
+    button: gtk::Button,
+    installing: Rc<std::cell::Cell<bool>>,
+    job: fn() -> DownloadJob,
+) {
     if raise_if_open() {
         return;
     }
@@ -931,6 +945,22 @@ pub fn present(
         // reads it: a second handler for Cancel ran after this one, so each
         // cancel also reported a background install that did not exist.
         let running = Rc::new(RefCell::new(None::<std::sync::Arc<cordial_update::provider::Cancel>>));
+        // **Closing this window does not stop a download**: somebody may close it
+        // on purpose and expect the build to arrive. It is hidden instead, so
+        // that opening it again has the bar and Cancel still on it. It goes with
+        // the launcher, so that a hidden one cannot keep the application alive.
+        window.set_destroy_with_parent(true);
+        window.connect_close_request({
+            let running = running.clone();
+            move |window| {
+                if running.borrow().is_none() {
+                    return glib::Propagation::Proceed;
+                }
+                window.set_visible(false);
+                glib::Propagation::Stop
+            }
+        });
+        let this_window = window.downgrade();
         action.connect_clicked(move |b| {
             if let Some(cancel) = running.borrow().as_ref() {
                 cancel.stop();
@@ -1015,22 +1045,12 @@ pub fn present(
             let done_button = button_for_badge.clone();
             let done_last = last_for_badge.clone();
             let done_paint = paint.clone();
+            let done_window = this_window.clone();
+            let job = job();
             on_worker_reporting(
                 {
                     let cancel = cancel.clone();
-                    move |report: &dyn Fn(cordial_update::provider::Progress)| {
-                        // `Newest`. The mirror is the only source now (ADR-054), so
-                        // this and `Any` ask the same question; it is spelled for
-                        // what the button means. Sober's copy used to win under
-                        // `Any` and an Update press then reinstalled the build
-                        // already in use -- that is gone with the source.
-                        cordial_update::provider::update_store(
-                            &cordial_update::install::Store::live(cordial_shell::profile::all_pinned_versions),
-                            &cancel,
-                            &mut |p| report(p),
-                        )
-                        .map_err(|e| e.to_string())
-                    }
+                    move |report: &dyn Fn(cordial_update::provider::Progress)| job(report, &cancel)
                 },
                 {
                     let header = button_for_badge.clone();
@@ -1074,6 +1094,11 @@ pub fn present(
                             // changed. Reported exactly that way: Cordial does not
                             // get the memo the APK was updated.
                             done_paint(&done_last.borrow());
+                            // Closed while it ran, and there is nothing left
+                            // to say. A failure stays, to be read on reopening.
+                            if let Some(window) = done_window.upgrade().filter(|w| !w.is_visible()) {
+                                window.destroy();
+                            }
                         }
                         Err(why) if why == cordial_update::Unreachable::Cancelled.to_string() => {
                             // **A cancel is not a failure and must not look like
@@ -1597,6 +1622,87 @@ fn heading(release: &Release, notes: &Notes) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Closing the window leaves its download running, and the window opened
+    /// again shows it and can stop it.
+    #[test]
+    #[ignore = "requires a GTK display; run alone"]
+    fn a_download_outlives_its_window_and_can_still_be_cancelled() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static FINISH: AtomicBool = AtomicBool::new(false);
+        fn job() -> DownloadJob {
+            Box::new(|_, cancel| {
+                while !FINISH.load(Ordering::SeqCst) {
+                    if cancel.stopped() {
+                        return Err(Unreachable::Cancelled.to_string());
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Ok("2.700.0.1".to_string())
+            })
+        }
+        fn find(from: &gtk::Widget) -> Option<gtk::Button> {
+            match from.downcast_ref::<gtk::Button>().filter(|b| b.has_css_class("pill")) {
+                Some(button) => Some(button.clone()),
+                None => std::iter::successors(from.first_child(), |c| c.next_sibling()).find_map(|c| find(&c)),
+            }
+        }
+        adw::init().unwrap();
+        let pump = |ms| glib::MainContext::default().block_on(glib::timeout_future(Duration::from_millis(ms)));
+        let shown = || {
+            gtk::Window::list_toplevels()
+                .into_iter()
+                .filter_map(|w| w.downcast::<adw::Window>().ok())
+                .find(|w| w.title().as_deref() == Some("Roblox Build"))
+        };
+        let parent = gtk::Window::new();
+        parent.present();
+        // Something to download, and nothing asked of the network to learn it.
+        let last = Rc::new(RefCell::new(Some(Checked {
+            obtainable: Some("2.700.0.1".into()),
+            missing: true,
+            ..checked(None, None)
+        })));
+        let header = gtk::Button::new();
+        let installing = Rc::new(std::cell::Cell::new(false));
+        let open = || {
+            let config = Rc::new(RefCell::new(ShellConfig::default()));
+            present_with(&parent, config, last.clone(), header.clone(), installing.clone(), job);
+            pump(200);
+            let window = shown().expect("no update window");
+            let action = find(window.upcast_ref()).unwrap();
+            (window, action)
+        };
+
+        // When the window is closed during a download, and opened again.
+        let (window, action) = open();
+        action.emit_clicked();
+        window.close();
+        pump(200);
+        assert!(installing.get() && !window.is_visible(), "closing must not stop the download");
+        let (again, action) = open();
+        assert!(again == window && again.is_visible());
+        assert_eq!(action.label().as_deref(), Some("Cancel"));
+
+        // Then Cancel stops it, and a closed window is gone for good.
+        action.emit_clicked();
+        pump(400);
+        assert!(!installing.get());
+        assert_eq!(action.label().as_deref(), Some(DOWNLOAD));
+        again.close();
+        pump(200);
+        assert!(shown().is_none());
+        // The last references: `OPEN` is weak and must find nothing now.
+        drop((window, again));
+
+        // A download that finishes while the window is closed takes it with it.
+        let (window, action) = open();
+        action.emit_clicked();
+        window.close();
+        FINISH.store(true, Ordering::SeqCst);
+        pump(400);
+        assert!(!installing.get() && shown().is_none());
+    }
 
     #[test]
     fn the_build_row_names_architectures_the_way_a_person_would() {

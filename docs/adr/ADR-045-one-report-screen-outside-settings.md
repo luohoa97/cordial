@@ -53,6 +53,11 @@ Save include them. They are asked on a worker, without the network, so the
 screen opens at once; the text Copy hands over is the block alone until they
 finish. See [`docs/doctor.md`](../doctor.md).
 
+Since 2026-12-24 the block is collected on a worker too, and the screen cannot be
+used until it is there. Its Install line asks the package manager: on a busy PC one
+`pacman -Qo` took 0.9 to 7.8 s for a copy no package owns, and about 40 ms for an
+installed one.
+
 ## Added 2026-10-08: Save logs
 
 The screen has a **Save logs…** row beside Save to a file, and the "Open an

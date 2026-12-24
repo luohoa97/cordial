@@ -312,7 +312,7 @@ pub struct HostWindow {
     canvas_see_through: std::cell::Cell<bool>,
     /// So the "no window size" line is printed once per episode rather than
     /// every pump. See [`HostWindow::refresh_opaque_region`].
-    opaque_unsized: std::cell::Cell<bool>,
+    opaque_unsized: std::rc::Rc<std::cell::Cell<bool>>,
     /// Window and surface sizes the regions were last written for, so a resize
     /// that leaves the canvas alone still rewrites them. See
     /// [`cordial_window_policy::region_sizes_changed`].
@@ -324,7 +324,7 @@ pub struct HostWindow {
     /// [`HostWindow::set_canvas_cutout`]. Remembered so the input region can be
     /// rebuilt when the *editor* moves, without waiting for the next geometry
     /// sync to supply the canvas again.
-    canvas_rect: std::cell::Cell<Option<(i32, i32, i32, i32)>>,
+    canvas_rect: std::rc::Rc<std::cell::Cell<Option<(i32, i32, i32, i32)>>>,
     last_cutout: std::cell::Cell<Option<CutoutKey>>,
     /// Whether a web-view dialog is up, so [`input_region`] stops punching the
     /// canvas out of what GTK will accept clicks for.
@@ -997,6 +997,34 @@ impl HostWindow {
         // report. Harmless in `cordial-run`, which never arms it.
         window.connect_map(|_| crate::startup_watch::mapped());
 
+        let canvas_rect = std::rc::Rc::new(std::cell::Cell::new(None));
+        let opaque_unsized = std::rc::Rc::new(std::cell::Cell::new(false));
+        // GTK lays out and paints a new size in one go, inside `pump`. A region
+        // rewritten after that waits for the next frame, so while a window shrank
+        // every frame claimed the size before it, and the difference showed as
+        // black beside the header (#266). GTK's own handler, which allocates the
+        // widgets, was connected first and has already run. Only for a smaller
+        // size: while a window grows the claim that is one size late is the safe
+        // one, and Mutter under load has shown a newer one before its buffer.
+        {
+            let (toolbar, canvas_rect, opaque_unsized) = (toolbar.clone(), canvas_rect.clone(), opaque_unsized.clone());
+            window.connect_realize(move |window| {
+                let Some(surface) = window.surface() else { return };
+                let (window, toolbar) = (window.downgrade(), toolbar.downgrade());
+                let (canvas_rect, opaque_unsized) = (canvas_rect.clone(), opaque_unsized.clone());
+                let last = std::cell::Cell::new((0, 0));
+                surface.connect_layout(move |surface, width, height| {
+                    let (w, h) = last.replace((width, height));
+                    if width >= w && height >= h {
+                        return;
+                    }
+                    let (Some(window), Some(toolbar)) = (window.upgrade(), toolbar.upgrade()) else { return };
+                    let region = Self::opaque_region(&window, &toolbar, canvas_rect.get(), &opaque_unsized);
+                    Self::write_opaque_region(surface, region);
+                });
+            });
+        }
+
         HostWindow {
             window,
             server_side,
@@ -1016,10 +1044,10 @@ impl HostWindow {
             editor_multiline_tag,
             editor_active_multiline: std::cell::Cell::new(false),
             canvas_see_through: std::cell::Cell::new(false),
-            opaque_unsized: std::cell::Cell::new(false),
+            opaque_unsized,
             region_sizes: std::cell::Cell::new(None),
             resized_at: std::cell::Cell::new(None),
-            canvas_rect: std::cell::Cell::new(None),
+            canvas_rect,
             last_cutout: std::cell::Cell::new(None),
             dialog_up: std::cell::Cell::new(false),
             canvas_in_input_region: std::cell::Cell::new(false),
@@ -1667,7 +1695,11 @@ impl HostWindow {
     /// (ADR-029).
     fn refresh_opaque_region(&self) {
         let Some(surface) = self.window.surface() else { return };
-        match self.compute_opaque_region() {
+        Self::write_opaque_region(&surface, self.compute_opaque_region());
+    }
+
+    fn write_opaque_region(surface: &gtk::gdk::Surface, region: Option<Option<gtk::cairo::Region>>) {
+        match region {
             // Nothing computable yet (no surface size, no canvas rectangle) --
             // leave whatever was set before rather than guessing.
             None => {}
@@ -1700,7 +1732,18 @@ impl HostWindow {
     /// unsized or too-small window). `Some(Some(region))`: the window, corner-safe,
     /// minus the canvas.
     fn compute_opaque_region(&self) -> Option<Option<gtk::cairo::Region>> {
-        let surface = self.window.surface()?;
+        Self::opaque_region(&self.window, &self.toolbar, self.canvas_rect.get(), &self.opaque_unsized)
+    }
+
+    /// [`Self::compute_opaque_region`] without a `self`, for the surface's layout
+    /// signal.
+    fn opaque_region(
+        window: &gtk::Window,
+        toolbar: &adw::ToolbarView,
+        canvas_rect: Option<(i32, i32, i32, i32)>,
+        opaque_unsized: &std::cell::Cell<bool>,
+    ) -> Option<Option<gtk::cairo::Region>> {
+        let surface = window.surface()?;
         let (sw, sh) = (surface.width(), surface.height());
         if sw <= 0 || sh <= 0 {
             return None;
@@ -1719,7 +1762,7 @@ impl HostWindow {
         // of that state: the whole window opaque, the canvas rectangle
         // subtracted out of it. The subsurface only ever needed *its own
         // rectangle* excluded to show through, not the rest of the frame.
-        let (x, y, w, h) = self.canvas_rect.get()?;
+        let (x, y, w, h) = canvas_rect?;
 
         // The window, not the surface. A GTK surface carries the client-side
         // decoration shadow -- a translucent margin around a floating window --
@@ -1727,15 +1770,15 @@ impl HostWindow {
         // is behind it, so the window drags a stale halo around with it.
         // Measured under sway with the window floated: surface 1636x911
         // against window 1596x871, forty pixels in each axis.
-        let (dx, dy) = self.window.surface_transform();
-        let (ww, wh) = (self.window.width(), self.window.height());
+        let (dx, dy) = window.surface_transform();
+        let (ww, wh) = (window.width(), window.height());
         let Some((ox, oy, ow, oh)) = opaque_bounds(ww, wh, sw, sh, dx, dy) else {
             // **No usable window size means claim nothing, not the whole surface.** The
             // surface carries the decoration shadow, and declaring it opaque leaves the
             // window borderless until something makes GDK recompute. `GtkWindow::width`
             // reads zero while unmapped, so a minimise gets here with a live surface.
             // `None` costs a little overdraw.
-            if !self.opaque_unsized.replace(true) {
+            if !opaque_unsized.replace(true) {
                 tracing::debug!(
                     target: "window",
                     "no window size to build an opaque region from (window {ww}x{wh}, surface {sw}x{sh}); claiming nothing until it has one"
@@ -1743,7 +1786,7 @@ impl HostWindow {
             }
             return Some(None);
         };
-        if self.opaque_unsized.replace(false) {
+        if opaque_unsized.replace(false) {
             tracing::debug!(target: "window", "window size is back ({ww}x{wh}); opaque region rebuilt");
         }
 
@@ -1751,7 +1794,7 @@ impl HostWindow {
         // size can run ahead of what GTK has laid out while it shrinks, and a
         // claim past the painted edge shows the buffer's transparent black
         // beside the header's rounded corner.
-        let (ox, oy, ow, oh) = match self.toolbar.compute_bounds(&self.window) {
+        let (ox, oy, ow, oh) = match toolbar.compute_bounds(window) {
             Some(b) => intersect_rects(
                 (ox, oy, ow, oh),
                 (

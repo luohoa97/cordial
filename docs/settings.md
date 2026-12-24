@@ -3,7 +3,7 @@
 <!-- description: Mouse acceleration, games in the background, render scale, and one profile per Roblox account. -->
 <!-- icon: sliders -->
 
-The two settings below are in **Settings → General → Performance**. All profiles
+The first two settings below are in **Settings → General → Performance**. All profiles
 and both runtimes share them, and they are kept in
 `$XDG_CONFIG_HOME/cordial/shell.json` (normally `~/.config/cordial/shell.json`). A
 change reaches a running Cordial (android) game at once; Cordial (rosemary) is
@@ -43,9 +43,20 @@ drawn, from 50% to 200%. **100%**, the default, is your screen's own resolution.
 Lower is faster and blurrier: 50% draws a quarter of the pixels. Higher is sharper
 and slower. Buttons and text keep their size.
 
+From twice the pixels per point up, Roblox draws the 3D world at 80% of the pixels
+and stretches it; buttons and text stay sharp. That is any screen scaled to 200% or
+more, and Render scale at 200% on an unscaled one, where the world gets about three
+times the pixels of 100% and not four.
+
 A change applies at the next launch. It works in Cordial (android) on Wayland; on
 X11 it does nothing. However high you set it, Cordial draws at most 8192 pixels
 across, or your screen's own width if that is more.
+
+## Frame rate
+
+**Settings → General → Graphics → Frame rate** sets how many frames a second
+Roblox aims for. Unlike the two settings above it is saved per profile, as a
+[FastFlag](fastflags.md#raise-the-frame-rate). **Automatic** follows your monitor.
 
 ## Profiles
 

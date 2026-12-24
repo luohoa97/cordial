@@ -1,14 +1,18 @@
 //! Where everything is on the launcher's page. There is no GTK in here.
 //!
-//! **There are two layouts, and [`Layout::at`] is the only place that chooses.** The
+//! **There are two layouts here, and [`Layout::at`] is the only place that chooses.** The
 //! shelf has the name and the buttons beside the logo, and the games played along
-//! the bottom. The pocket is one column, for a window too small for that.
+//! the bottom. The pocket is one column, for a window too small for that. Another
+//! layout can be chosen in Settings: `others.rs` has those, and [`Layout::chosen`]
+//! is asked first.
+
+use crate::shell_config::LauncherLayout;
 
 /// `x, y, width, height` in the page's own coordinates.
 pub type Rect = (f64, f64, f64, f64);
 
 /// The smallest page the shelf is for: a window of 700 by 600 with its header bar.
-const SHELF_LEAST: (f64, f64) = (700.0, 554.0);
+pub const SHELF_LEAST: (f64, f64) = (700.0, 554.0);
 /// Between the shelf's content and the sides of the page.
 pub const SIDE: f64 = 56.0;
 /// The same for the pocket, whose column is never wider than this.
@@ -21,7 +25,7 @@ pub fn text_room(width: f64) -> f64 {
     width - 2.0 * POCKET_SIDE
 }
 
-const BUTTON_HEIGHT: f64 = 46.0;
+pub const BUTTON_HEIGHT: f64 = 46.0;
 /// From Play to Join, beside each other and under each other.
 const APART: (f64, f64) = (12.0, 10.0);
 /// Play and Join are never narrower than this, with the bar closed.
@@ -31,7 +35,7 @@ const OPEN_GO: f64 = 108.0;
 const FIELD_HEIGHT: f64 = 62.0;
 
 /// From the name to the lines under it, and from those to the buttons.
-const UNDER_TITLE: f64 = 4.0;
+pub const UNDER_TITLE: f64 = 4.0;
 const GAP: f64 = 28.0;
 const POCKET_GAP: f64 = 20.0;
 /// The name's size in the pocket, in parts of the usual one.
@@ -68,10 +72,18 @@ pub struct Wants {
     /// The heights of the shelf and of the row with the last game. 0 without a game.
     pub shelf: f64,
     pub row: f64,
+    /// Only for `others.rs`: the width of the button for Roblox's own home page, and
+    /// the heights of what is said about the chosen game, of the games as tiles and
+    /// as a whole list, and of the player's name.
+    pub home: f64,
+    pub about: f64,
+    pub tiles: f64,
+    pub games: f64,
+    pub who: f64,
 }
 
 impl Wants {
-    fn buttons(&self) -> (f64, f64) {
+    pub fn buttons(&self) -> (f64, f64) {
         (self.go.max(LEAST_BUTTONS.0), self.join.max(LEAST_BUTTONS.1))
     }
 
@@ -86,9 +98,11 @@ impl Wants {
 }
 
 /// Where everything is, for a page of some size with the bar some of the way open.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Layout {
     pub pocket: bool,
+    /// Which of the other layouts this is, or `None` for the shelf and the pocket.
+    pub other: Option<LauncherLayout>,
     /// The logo's square, where there is room for the logo.
     pub art: Option<Rect>,
     /// As large as it is seen.
@@ -101,13 +115,56 @@ pub struct Layout {
     /// The games played, and in the pocket only the last one.
     pub shelf: Option<Rect>,
     pub row: Option<Rect>,
+    /// These are only in the other layouts, where `art` is a small icon.
+    pub home: Option<Rect>,
+    pub about: Option<Rect>,
+    pub cover: Option<Rect>,
+    pub games: Option<Rect>,
+    /// The character, standing.
+    pub figure: Option<Rect>,
+    /// The sidebar, or the card with the character on it.
+    pub panel: Option<Rect>,
+    /// The open bar's left and its width.
+    pub bar: (f64, f64),
 }
 
 impl Layout {
     /// `t` is how far the bar is open.
     pub fn at(w: f64, h: f64, t: f64, wants: &Wants) -> Layout {
         let shelf = (w >= SHELF_LEAST.0 && h >= SHELF_LEAST.1).then(|| Layout::shelf(w, h, wants)).flatten();
-        shelf.unwrap_or_else(|| Layout::pocket(w, h, wants)).opened(w, h, t, wants.go.max(OPEN_GO))
+        let at = shelf.unwrap_or_else(|| Layout::pocket(w, h, wants));
+        let side = if at.pocket { POCKET_SIDE } else { SIDE };
+        let wide = (w - 2.0 * side).min(580.0);
+        let left = if at.pocket { ((w - wide) / 2.0).round() } else { side };
+        Layout { bar: (left, wide), ..at }.opened(h, t, wants.go.max(OPEN_GO))
+    }
+
+    /// The same for a layout chosen in Settings, on a page that goes `top` further up,
+    /// under the header bar. `None` where that has no room.
+    pub fn chosen(which: LauncherLayout, w: f64, h: f64, top: f64, t: f64, wants: &Wants) -> Option<Layout> {
+        Some(super::others::at(which, w, h, top, wants)?.opened(h, t, wants.go.max(OPEN_GO)).lowered(top))
+    }
+
+    /// Everything `by` further down.
+    pub fn lowered(self, by: f64) -> Layout {
+        let down = |(x, y, w, h): Rect| (x, y + by, w, h);
+        Layout {
+            art: self.art.map(down),
+            title: down(self.title),
+            text: down(self.text),
+            go: down(self.go),
+            field: down(self.field),
+            result: down(self.result),
+            shelf: self.shelf.map(down),
+            row: self.row.map(down),
+            home: self.home.map(down),
+            about: self.about.map(down),
+            cover: self.cover.map(down),
+            games: self.games.map(down),
+            figure: self.figure.map(down),
+            panel: self.panel.map(down),
+            ..self
+        }
     }
 
     /// `None` where it does not fit, which large text or a long line can cause at
@@ -134,9 +191,8 @@ impl Layout {
             text: (SIDE, top + wants.title.1 + UNDER_TITLE, wants.text.0, wants.text.1),
             go: (SIDE, buttons, go, BUTTON_HEIGHT),
             field: (SIDE + go + APART.0, buttons, join, BUTTON_HEIGHT),
-            result: (0.0, 0.0, 0.0, 0.0),
             shelf: (wants.shelf > 0.0).then_some((0.0, up, w, wants.shelf)),
-            row: None,
+            ..Layout::default()
         })
     }
 
@@ -180,28 +236,26 @@ impl Layout {
             text: (middle(text.0), name + title.1 + UNDER_TITLE, text.0, text.1),
             go,
             field,
-            result: (0.0, 0.0, 0.0, 0.0),
-            shelf: None,
             row: has_row.then_some((x, field.1 + BUTTON_HEIGHT + ABOVE_ROW, across, wants.row)),
+            ..Layout::default()
         }
     }
 
     /// With the bar `t` of the way open, and Play so wide in it. The games fade and
     /// stay where they are.
-    fn opened(self, w: f64, h: f64, t: f64, go: f64) -> Layout {
+    fn opened(self, h: f64, t: f64, go: f64) -> Layout {
         let mix = |closed: f64, open: f64| closed + (open - closed) * t;
         let to = |a: Rect, b: Rect| (mix(a.0, b.0), mix(a.1, b.1), mix(a.2, b.2), mix(a.3, b.3));
         // Whole pixels throughout: text drawn between two of them left rows of
         // itself behind on the background as it slid.
         let round = |r: Rect| (r.0.round(), r.1.round(), r.2.round(), r.3.round());
-        let side = if self.pocket { POCKET_SIDE } else { SIDE };
-        let wide = (w - 2.0 * side).min(580.0);
-        let left = if self.pocket { ((w - wide) / 2.0).round() } else { side };
+        let (left, wide) = self.bar;
         let top = (h * 0.138).round().clamp(16.0, 104.0);
-        let rise = 120.0 * t;
+        // In the other layouts all of it stays, and fades where it is in the way.
+        let (rise, aside) = if self.other.is_some() { (0.0, 0.0) } else { (120.0 * t, left + wide + 36.0) };
         Layout {
             // Out of the bar's way to the end of the page, and past it.
-            art: self.art.map(|(x, y, across, down)| round((mix(x, x.max(left + wide + 36.0)), y, across, down))),
+            art: self.art.map(|(x, y, across, down)| round((mix(x, x.max(aside)), y, across, down))),
             title: (self.title.0.round(), (self.title.1 - rise).round(), self.title.2, self.title.3),
             text: round((self.text.0, self.text.1 - rise, self.text.2, self.text.3)),
             field: round(to(self.field, (left, top, wide, FIELD_HEIGHT))),
@@ -209,6 +263,12 @@ impl Layout {
             result: (left, top + FIELD_HEIGHT + 12.0, wide, (h - top - FIELD_HEIGHT - 24.0).max(0.0)),
             shelf: self.shelf.map(round),
             row: self.row.map(round),
+            home: self.home.map(round),
+            about: self.about.map(round),
+            cover: self.cover.map(round),
+            games: self.games.map(round),
+            figure: self.figure.map(round),
+            panel: self.panel.map(round),
             ..self
         }
     }
@@ -220,10 +280,23 @@ mod tests {
 
     /// The widgets' sizes as GTK gives them, "Frostbite" and ten games, with the
     /// usual text and with text twice as large.
+    const NOTHING: Wants = Wants {
+        go: 0.0,
+        join: 0.0,
+        title: (0.0, 0.0),
+        text: (0.0, 0.0),
+        shelf: 0.0,
+        row: 0.0,
+        home: 0.0,
+        about: 0.0,
+        tiles: 0.0,
+        games: 0.0,
+        who: 0.0,
+    };
     const USUAL: Wants =
-        Wants { go: 111.0, join: 110.0, title: (262.0, 85.0), text: (230.0, 42.0), shelf: 262.0, row: 66.0 };
+        Wants { go: 111.0, join: 110.0, title: (262.0, 85.0), text: (230.0, 42.0), shelf: 262.0, row: 66.0, ..NOTHING };
     const LARGE: Wants =
-        Wants { go: 160.0, join: 158.0, title: (262.0, 85.0), text: (460.0, 80.0), shelf: 316.0, row: 96.0 };
+        Wants { go: 160.0, join: 158.0, title: (262.0, 85.0), text: (460.0, 80.0), shelf: 316.0, row: 96.0, ..NOTHING };
     const NO_GAMES: Wants = Wants { shelf: 0.0, row: 0.0, ..USUAL };
 
     fn closed(w: f64, h: f64) -> Layout {
