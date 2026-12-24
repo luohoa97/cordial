@@ -43,8 +43,8 @@ pub(crate) fn write_response(bytes: &[u8], out: *mut c_char, out_len: usize) -> 
 // ------------------------------------------------------------ opaque handles
 //
 // Native APIs that hand the engine an opaque pointer (`AAsset*`, `AAssetDir*`)
-// which is a `Box<T>` of ours, and take it back. The casts and their SAFETY
-// reasons live here only.
+// which is a `Box<T>` of ours, and take it back. The casts back are here once,
+// each with its `# Safety` contract.
 
 /// Move `value` to the heap and give the engine its address.
 pub(crate) fn into_handle<T>(value: T) -> *mut c_void {
