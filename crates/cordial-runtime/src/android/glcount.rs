@@ -47,7 +47,7 @@ counters! {
 }
 
 /// The host implementation behind `sym`. Called once per wrapped symbol, see
-/// [`forward!`].
+/// `forward!`.
 fn host(sym: &str) -> *mut c_void {
     // libEGL and libGLESv2 are already loaded into the global scope by the
     // symbol table.

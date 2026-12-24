@@ -442,7 +442,7 @@ const OUT_OF_DATE: &str = "the window swapchain is out of date";
 
 /// The canvas size to recreate the window swapchain at, when due. A fallback:
 /// the engine rebuilds its own swapchain on most resizes, so this acts only
-/// after one has been the wrong size for [`LAG`], to avoid racing the engine.
+/// after one has been the wrong size for `LAG`, to avoid racing the engine.
 fn resize_due(s: &mut State, w: &Window) -> Option<(u32, u32)> {
     const LAG: std::time::Duration = std::time::Duration::from_millis(500);
     let canvas = super::wayland::current().map(|c| c.geometry())?;

@@ -1,6 +1,6 @@
 //! Getting the Quest build off the user's own headset over `adb` (ADR-053), one
 //! function per step of the pages, each answering in a shape the page can
-//! explain. [`Adb`] is a trait so every state is tested with canned output.
+//! explain. `Adb` is a trait so every state is tested with canned output.
 //! Read-only on the headset: `devices`, `pm list packages`, `dumpsys package`,
 //! `pm path` and `pull`.
 

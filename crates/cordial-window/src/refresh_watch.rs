@@ -6,7 +6,7 @@
 //! nothing here decides what `refresh.rs` decides: [`watch`] only calls back.
 //!
 //! A monitor appearing or disappearing is `items-changed` on
-//! [`gdk::Display::monitors`]. A window moving to another monitor changes nothing
+//! `gdk::Display::monitors`. A window moving to another monitor changes nothing
 //! there and has no `notify::monitor`, so every `notify::` on the surface is
 //! rechecked.
 //!

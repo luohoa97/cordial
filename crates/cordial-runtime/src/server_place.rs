@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 /// Roblox's ranges, as the third number of `128.116.x.0/24`, one site each.
 ///
-/// IP Geolocation by DB-IP (https://db-ip.com), City Lite 2026-12, CC BY 4.0,
+/// IP Geolocation by DB-IP (<https://db-ip.com>), City Lite 2026-12, CC BY 4.0,
 /// with places named by region where that is the name people know.
 ///
 /// **A range is here only if a second source agreed with DB-IP** (ADR-083, which
