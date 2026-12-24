@@ -1,33 +1,22 @@
 //! What on this machine will stop Roblox working, and what to do about it.
+//! `diagnostics.rs` is the block for a bug report, free of judgement; this
+//! reads the same machine for things known to break a launch.
 //!
 //! Adapted from DamnShabu/stacked's `doctor.rs` (GPL-3.0-or-later), which
-//! supplied the structure -- a list of `Check { level, what, fix }`, an exit
-//! status from failures only, output safe to paste -- and most of the file,
-//! desktop, audio, keyring and GameMode checks. What was added here: the GPU
-//! and a Vulkan device probe, the display backend, Deno, every profile's lock,
-//! and the NVIDIA checks ([`nvidia_checks`]).
+//! supplied the structure and most of the file, desktop, audio, keyring and
+//! GameMode checks. Added here: the GPU and Vulkan device probe, the display
+//! backend, Deno, every profile's lock and the NVIDIA checks
+//! ([`nvidia_checks`]).
 //!
-//! `diagnostics.rs` is the block a bug report needs, deliberately free of
-//! judgement. This is the other half: the same machine read for the things
-//! that are known to break a launch, each with a verdict and what to do. A
-//! user who has to open an issue to learn that their session has no Wayland
-//! socket, or that Vulkan is running on the CPU, has been failed by the tool.
+//! No check guesses: where the answer depends on something this process cannot
+//! see, it says what it looked at and does not call the absence a fault.
 //!
-//! **Every check reads something; none of them guesses.** Where the answer
-//! depends on something this process cannot see, the check says what it looked
-//! at and does not call the absence a fault. A doctor that reports a healthy
-//! machine as broken teaches people to ignore it, which is the same failure as
-//! a stub that returns success.
+//! In the library because both the report screen and `cordial --doctor` show
+//! it, the latter before any `GApplication` exists. What needs the launcher's
+//! own state is handed in by the binary's `doctor_run.rs`.
 //!
-//! **Why this is in the library.** The launcher's report screen and the
-//! `cordial --doctor` argv path both show it, and the argv path has to run
-//! before any `GApplication` exists, so neither can own it. What needs the
-//! launcher's own state (the Roblox build, the shell configuration, where
-//! `cordial-run` is) stays in the binary's `doctor_run.rs` and is handed in.
-//!
-//! Cheap by design: file reads, a handful of D-Bus calls, and one child process
-//! for the Vulkan question, which a broken driver can hang and so is never
-//! asked in this process. Nothing here touches the network.
+//! Cheap: file reads, a few D-Bus calls, and one child process for the Vulkan
+//! question, because a broken driver can hang it. No network.
 
 use crate::gtk_renderer;
 use crate::nvidia::{self, FlatpakGl};
@@ -136,15 +125,10 @@ impl Env {
     }
 }
 
-/// Whether the game opens on X11 for a session with these two facts.
-///
-/// **The loader's rule, not the launcher window's.**
-/// `cordial_runtime::android::backend()` picks Wayland when `WAYLAND_DISPLAY`
-/// is set and `CORDIAL_X11` is not, and X11 otherwise. A session exporting
-/// `GDK_BACKEND=x11` over a Wayland compositor runs the launcher through
-/// Xwayland and the game on Wayland, so it is not asked about here. The
-/// launcher's X11 banner (`x11_notice.rs`) calls this rather than repeating
-/// the rule, since the two changing apart is what ADR-045 warns about.
+/// Whether the game opens on X11. This is the loader's rule
+/// (`cordial_runtime::android::backend()`), not the launcher window's:
+/// `GDK_BACKEND=x11` over Wayland still runs the game on Wayland.
+/// `x11_notice.rs` calls this so the two cannot drift (ADR-045).
 pub fn uses_x11(cordial_x11_set: bool, wayland_display_set: bool) -> bool {
     cordial_x11_set || !wayland_display_set
 }
@@ -211,16 +195,9 @@ fn plural(n: usize) -> &'static str {
     }
 }
 
-/// `line` with the home directory shown as `~`.
-///
-/// The output is pasted into public issues, and a home directory is usually
-/// its owner's name -- the reason `diagnostics.rs` prints no path under
-/// `$HOME` at all. Paths are still worth showing here, because "which
-/// cordial-run" is a real answer; the name in them is not.
-///
-/// Only on a path-component boundary. The fork's version replaced the bare
-/// string, so with `HOME=/home/a` the path `/home/ab/x` came out as `~b/x`,
-/// which is neither private nor correct.
+/// `line` with the home directory shown as `~`, because output gets pasted into
+/// public issues and a home directory usually names its owner. Only on a
+/// path-component boundary, so `HOME=/home/a` leaves `/home/ab/x` alone.
 pub fn private(line: &str) -> String {
     match std::env::var("HOME") {
         Ok(home) => private_with(line, &home),
@@ -332,10 +309,9 @@ pub fn session(env: &Env) -> Check {
             "X11 is the rougher backend, and Wayland gets the fixes first. Unset CORDIAL_X11 to use Wayland.",
         )
     } else if crate::gamescope::inside(env.gamescope.as_deref()) {
-        // Before the "Wayland session that lost its variable" case, because
-        // gamescope exports `XDG_SESSION_TYPE=wayland` with --expose-wayland
-        // and an empty `WAYLAND_DISPLAY` without it, and either would
-        // otherwise be given that advice (ADR-058).
+        // Before the "lost `WAYLAND_DISPLAY`" case: gamescope looks like that
+        // with or without --expose-wayland and must not get that advice
+        // (ADR-058).
         check(
             Level::Warn,
             "this is inside gamescope, so the game opens on X11 through the Xwayland it provides",
@@ -377,11 +353,8 @@ pub fn gpu(env: &Env, inputs: &Inputs) -> Vec<Check> {
     let kernel_gpus = kernel_gpu_vendors();
     let nvidia_host = NvidiaHost::read(env);
     out.extend(vulkan_devices(probed.as_ref(), &kernel_gpus, env.in_flatpak, &nvidia_host.flatpak_gl()));
-    // What Cordial will do about its own window on this machine, which is
-    // otherwise a line in a client log nobody reads: GTK's renderer is
-    // switched to cairo where it has no hardware Vulkan, and where the Vulkan
-    // it has is NVIDIA's own driver. Not asked at all when the probe was not
-    // requested.
+    // Which renderer Cordial will pick for its own window, otherwise visible
+    // only in a client log. Not asked unless the probe was requested.
     if inputs.probe_vulkan {
         let answer = match &probed {
             Some(answer) => answer.clone(),
@@ -402,13 +375,10 @@ pub fn gpu(env: &Env, inputs: &Inputs) -> Vec<Check> {
     out
 }
 
-/// Whether a Vulkan loader and at least one driver manifest are present.
-///
-/// The engine `dlopen`s `libvulkan.so.1` itself and, without one, falls
-/// through to OpenGL ES -- measured, see `cordial_runtime::graphics` -- so a
-/// missing driver is a warning and not a failure. **Presence only**: a
-/// manifest that names a library which will not load reads as healthy here,
-/// which is why [`vulkan_devices`] asks the loader for real.
+/// Whether a Vulkan loader and at least one driver manifest are present. A
+/// missing driver only warns, since the engine falls back to OpenGL ES
+/// (`cordial_runtime::graphics`). Presence only: a manifest naming a library
+/// that will not load reads as healthy, so [`vulkan_devices`] asks the loader.
 fn vulkan_files(loader: bool, drivers: &[String], in_flatpak: bool) -> Check {
     match (loader, drivers.len()) {
         (true, 0) if in_flatpak => check(
@@ -437,16 +407,12 @@ fn vulkan_files(loader: bool, drivers: &[String], in_flatpak: bool) -> Check {
     }
 }
 
-/// The GPU lines, from what a real Vulkan instance answered.
-///
-/// `probed` is `None` when nothing was asked (no loader, or a caller that does
-/// not want a child process). `kernel_gpus` are the PCI vendor ids of the
-/// display controllers the kernel sees, so a machine whose GPU is present and
-/// unused can say so instead of only showing the CPU renderer that took over.
-/// `nvidia_gl` is only read for that case, when the kernel sees an NVIDIA GPU
-/// and Vulkan found none: a Flatpak whose GL extension does not match the
-/// host's driver is the usual reason, and is worth saying here, where the
-/// symptom is, because [`nvidia_checks`] never sees a device to run on.
+/// The GPU lines, from what a real Vulkan instance answered. `probed` is `None`
+/// when nothing was asked. `kernel_gpus` are the PCI vendor ids the kernel
+/// sees, so an unused GPU can be reported. `nvidia_gl` is read only when the
+/// kernel sees an NVIDIA GPU that Vulkan did not find, usually a Flatpak GL
+/// extension not matching the host driver; [`nvidia_checks`] never sees that
+/// device.
 pub fn vulkan_devices(
     probed: Option<&Result<Vec<Device>, Failure>>,
     kernel_gpus: &[u32],
@@ -535,10 +501,9 @@ pub fn vulkan_devices(
     }
 }
 
-/// What the NVIDIA checks read off this machine, taken once so a test can hand
-/// in a machine it made up. Each field is `None` or empty where the machine
-/// would not say, and the checks report that as "not visible from here" rather
-/// than as a fault.
+/// What the NVIDIA checks read off this machine, taken once so a test can make
+/// one up. `None` or empty is reported as "not visible from here", never as a
+/// fault.
 #[derive(Debug, Clone, Default)]
 pub struct NvidiaHost {
     pub in_flatpak: bool,
@@ -584,19 +549,14 @@ impl NvidiaHost {
 
 /// The checks that only mean something for an NVIDIA GPU, one line each.
 ///
-/// **Gated on the device the Vulkan probe listed, not on a kernel module being
-/// loaded** ([ADR-046](../../../docs/adr/ADR-046-nvidia-is-gated-on-the-vendor-id.md)):
-/// a hybrid laptop has the module loaded and may render on the other GPU, and a
-/// line about NVIDIA there would be about hardware the game is not using. A
-/// machine whose NVIDIA GPU Vulkan cannot see at all gets no line from here;
-/// [`vulkan_devices`] names that case, and adds the Flatpak extension finding to
-/// it, since a missing extension is the usual reason.
+/// Gated on the device the Vulkan probe listed, not on a loaded kernel module
+/// ([ADR-046](../../../docs/adr/ADR-046-nvidia-is-gated-on-the-vendor-id.md)):
+/// a hybrid laptop may render on the other GPU. A GPU Vulkan cannot see is
+/// named by [`vulkan_devices`].
 ///
-/// **Nothing here has run against a real NVIDIA driver.** What each line claims
-/// is what `docs/nvidia.md` and `docs/analysis/nvidia-support.md` already say,
-/// and each says plainly what it could not read. The driver-series line is a
-/// report from other people's machines (`INFERRED` that it applies to Cordial's
-/// own renderer).
+/// Nothing here has run against a real NVIDIA driver; the claims are those of
+/// `docs/nvidia.md` and `docs/analysis/nvidia-support.md`. That the
+/// driver-series reports apply to Cordial's own renderer is `INFERRED`.
 pub fn nvidia_checks(devices: &[Device], host: &NvidiaHost) -> Vec<Check> {
     let Some((device, gate)) = devices
         .iter()
@@ -610,10 +570,9 @@ pub fn nvidia_checks(devices: &[Device], host: &NvidiaHost) -> Vec<Check> {
     vec![driver_series(device, &gate, host, &forced), flatpak_extension(host), modeset(host)]
 }
 
-/// Whether the driver is one of the series reported to crash Roblox's Vulkan
-/// renderer. Keyed on the major alone, because NVIDIA packs the minor into
-/// eight bits and a version such as 535.309.01 wraps it
-/// ([`nvidia::DriverVersion`]).
+/// Whether the driver is in a series reported to crash Roblox's Vulkan
+/// renderer. Keyed on the major alone, because the minor is packed into eight
+/// bits and wraps ([`nvidia::DriverVersion`]).
 fn driver_series(device: &Device, gate: &nvidia::Gate, host: &NvidiaHost, forced: &str) -> Check {
     let major = gate.driver.major;
     let module = host.kernel_module.as_deref().map(|v| format!(", kernel module {v}")).unwrap_or_default();
@@ -729,14 +688,9 @@ fn loadable(soname: &str) -> bool {
 }
 
 /// The directories the Vulkan loader reads ICD manifests from when no
-/// `VK_DRIVER_FILES` names them, in the order it reads them.
-///
-/// `/run/opengl-driver/share` is NixOS's: its drivers are not in
-/// `XDG_DATA_DIRS` or `/usr/share`, and the loader nixpkgs builds adds that
-/// directory itself (INFERRED from nixpkgs's packaging, not run on NixOS). A
-/// 0.23.0 diagnostics report from a NixOS machine said "a Vulkan loader but
-/// no Vulkan driver" in the same listing that named its RTX 3080 with Vulkan
-/// 1.4, because this list stopped at the FHS paths.
+/// `VK_DRIVER_FILES` names them, in order. `/run/opengl-driver/share` is
+/// NixOS's, which its loader adds itself (INFERRED from nixpkgs, not run on
+/// NixOS); without it a NixOS machine reads as having no driver.
 fn vulkan_icd_dirs(data_home: Option<PathBuf>, data_dirs: &str) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     if let Some(home) = data_home {
@@ -891,10 +845,9 @@ pub fn keyring(bus: Option<&zbus::blocking::Connection>) -> Check {
     }
 }
 
-/// A service on the bus is not a keyring Cordial can use: with automatic login
-/// the collection stays locked and the session goes to a file, while this line
-/// said "available". `usable` reads `Locked` and never unlocks, so it cannot
-/// raise a prompt, and it gives up after two seconds.
+/// A service on the bus is not a usable keyring: with automatic login the
+/// collection stays locked. `usable` reads `Locked` and never unlocks, so it
+/// cannot raise a prompt, and gives up after two seconds.
 fn keyring_check(requested: &str, usable: impl FnOnce() -> Result<(), String>) -> Check {
     if !matches!(requested, "" | "auto" | "keyring") {
         return check(
@@ -937,10 +890,9 @@ pub fn gamemode(bus: Option<&zbus::blocking::Connection>) -> Check {
     }
 }
 
-/// Which desktop entry the browser's Play button opens.
-///
-/// `xdg-mime` when it is installed, since it knows each desktop's own lookup
-/// order; otherwise the user's `mimeapps.list`.
+/// Which desktop entry the browser's Play button opens. `xdg-mime` when
+/// installed, since it knows each desktop's lookup order; otherwise
+/// `mimeapps.list`.
 fn browser_handler(in_flatpak: bool) -> Check {
     let answer = std::process::Command::new("xdg-mime")
         .args(["query", "default", "x-scheme-handler/roblox-player"])
@@ -1070,14 +1022,10 @@ fn free_bytes(path: &Path) -> Option<u64> {
     Some(stat.f_bavail.saturating_mul(stat.f_frsize))
 }
 
-/// Which profiles are open in a running client, as a count.
-///
-/// **Not named**, and not one line per profile: a profile name is often the
-/// account's, and this output is pasted into public issues -- the same rule
-/// `diagnostics.rs` keeps. A count says what a bug report needs (several
-/// profiles open at once is its own risk, see `multi_instance_warning.rs`) and
-/// nothing about whose they are. `is_held` is the same non-blocking `flock`
-/// [`profile::acquire`] takes, so probing a live profile disturbs nothing.
+/// Which profiles are open in a running client, as a count only: a profile name
+/// is often the account's and this is pasted in public. `is_held` is the same
+/// non-blocking `flock` [`profile::acquire`] takes, so probing a live profile
+/// disturbs nothing.
 pub fn profile_locks(names: &[String], is_held: impl Fn(&str) -> bool) -> Check {
     let held = names.iter().filter(|n| is_held(n)).count();
     match (names.len(), held) {
@@ -1097,12 +1045,9 @@ pub fn profile_locks(names: &[String], is_held: impl Fn(&str) -> bool) -> Check 
     }
 }
 
-/// "Play in VR" (ADR-053). Optional, so nothing here is worse than `Info`
-/// unless the user chose a runtime that has since gone, which is `Warn`: the
-/// button they set up will not work and the doctor is where they look.
-///
-/// One line when VR was never set up, because a launcher whose doctor lists
-/// three missing VR pieces to somebody who has no headset reads as broken.
+/// "Play in VR" (ADR-053). Optional, so nothing is worse than `Info` unless the
+/// chosen runtime has gone, which is `Warn`. One line when VR was never set up,
+/// so people without a headset are not shown three missing pieces.
 pub fn vr(readiness: &crate::vr::Readiness, runtime_chosen: bool) -> Vec<Check> {
     use crate::vr::Chosen;
     if readiness.quest_build.is_none() && !runtime_chosen {
