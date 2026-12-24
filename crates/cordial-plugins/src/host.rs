@@ -1,14 +1,8 @@
 //! Launching a plugin and talking to it.
 //!
-//! A plugin is a Deno process. That gives two independent layers of containment
-//! rather than one: Deno's own permission model, and Cordial's capability
-//! broker. The Deno process is started with **no permissions at all** — no file,
-//! network, environment or subprocess access — so a plugin cannot reach the
-//! machine even if the broker had a hole in it. Everything it is allowed to do
-//! arrives over stdio and is checked by the broker first.
-//!
-//! This is ADR-003 made concrete: plugins are isolated by process, and the only
-//! channel is a named, brokered one.
+//! A plugin is a Deno process started with **no permissions at all** (no file, network,
+//! environment or subprocess access), so there are two independent layers: Deno's and Cordial's
+//! broker. Everything it may do arrives over stdio and is checked first (ADR-003).
 
 use crate::broker::Broker;
 use crate::protocol::{required_capability, Push, Request, Response};
@@ -24,50 +18,30 @@ pub const MAX_REQUEST_LINE: u64 = 4 * 1024 * 1024;
 
 /// A plugin's stdin, shareable across threads.
 ///
-/// A real host runs one thread per plugin, blocking on that plugin's own
-/// stdout (see `cordial-runtime`'s `plugin_host.rs`). Delivering a published
-/// event to a *subscriber* means writing to a different plugin's stdin from
-/// whichever thread is serving the publisher's `events.publish` call — a
-/// write that has nothing to do with that subscriber's own request/response
-/// cycle and must not have to wait for one. Splitting the writable half out
-/// from `Plugin` and wrapping it in a mutex is what makes that possible
-/// without also having to share the read half, which only ever needs to be
-/// read from the one thread that owns the `Plugin` itself.
-///
-/// Cheap to clone: an `Arc` around one mutex, never a duplicated file
-/// descriptor.
+/// Publishing an event means writing to a *subscriber's* stdin from whichever thread serves the
+/// publisher, without waiting for the thread blocked reading the subscriber's stdout. Cheap to
+/// clone: an `Arc` around one mutex.
 #[derive(Clone)]
 pub struct Writer(Arc<Mutex<ChildStdin>>);
 
 impl Writer {
     fn write_line(&self, line: &str) -> std::io::Result<()> {
-        // A poisoned mutex means some other write already panicked mid-line;
-        // recovering the guard rather than propagating the poison lets this
-        // write still land cleanly rather than every subsequent push to this
-        // plugin failing forever over an unrelated panic.
+        // A poisoned mutex only means another write panicked. Recovering it keeps later pushes to
+        // this plugin working.
         let mut stdin = self.0.lock().unwrap_or_else(|e| e.into_inner());
         stdin.write_all(line.as_bytes())?;
         stdin.write_all(b"\n")?;
         stdin.flush()
     }
 
-    /// Deliver a [`Push`] through this handle, from whichever thread holds
-    /// it — the counterpart to [`Plugin::push`] for a caller that only has
-    /// the writable half. `&self` rather than `&mut self`: the mutex inside
-    /// is what serialises concurrent writers, not Rust's own borrow checker,
-    /// because a `Writer` is meant to be called from a thread that does not
-    /// own the `Plugin` at all.
+    /// [`Plugin::push`] for a caller holding only the writable half, from any thread.
     pub fn push(&self, push: &Push) -> std::io::Result<()> {
         self.write_line(&serde_json::to_string(push).expect("Push always serialises"))
     }
 }
 
-/// What one publish achieved, as the client's `plugin_host::publish_core` reports it.
-///
-/// Two numbers rather than a `Result` because a publish cannot fail. Every
-/// plugin entitled to the event was either handed it or was too far behind to
-/// take it, and both of those are outcomes the caller may want to report and
-/// neither is an error it could act on.
+/// What one publish achieved. Not a `Result`, because a publish cannot fail: each entitled plugin
+/// was handed the event or was too far behind to take it.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Delivered {
     pub sent: usize,
@@ -79,28 +53,22 @@ pub struct Delivered {
 
 /// A plugin's own delivery queue, so publishing never blocks the publisher.
 ///
-/// [`Plugin::push`] is a blocking write into a pipe: a plugin that stops reading fills it (64
-/// KiB on Linux) and the caller waits indefinitely. For a platform event that is a thread the
-/// client is waiting on. So the write happens on a thread of the plugin's own behind a bounded
+/// [`Plugin::push`] blocks on a pipe that a plugin which stops reading fills (64 KiB), and for a
+/// platform event the waiting thread is the client's. So a thread per plugin writes from a bounded
 /// queue, and an event that finds it full is **dropped and counted**.
 pub struct Pump {
     tx: std::sync::mpsc::SyncSender<Push>,
     dropped: Arc<std::sync::atomic::AtomicU64>,
-    /// Set when a send found the channel disconnected, which means the pump's
-    /// own thread has ended -- the plugin's pipe refused a write, or the
-    /// process is gone. Kept apart from a full queue because the two look
-    /// identical to [`std::sync::mpsc::SyncSender::try_send`]'s caller and
-    /// send a reader of the shutdown report to opposite places: one says the
-    /// plugin was too slow, the other that it was not there.
+    /// Set when a send found the pump's thread gone (the pipe refused a write, or the process
+    /// ended). Kept apart from a full queue so the shutdown report can tell "too slow" from "not
+    /// there".
     gone: Arc<std::sync::atomic::AtomicBool>,
     /// Queued but not yet written. What [`Pump::flush`] waits on.
     in_flight: Arc<std::sync::atomic::AtomicU64>,
 }
 
-/// Deep enough to absorb a burst, shallow enough that a stuck plugin is
-/// noticed rather than accumulating minutes of stale events to deliver in one
-/// go when it wakes up. An event nobody read for a minute is not worth
-/// delivering late.
+/// Deep enough for a burst, shallow enough that a stuck plugin does not get minutes of stale
+/// events at once.
 const QUEUE_DEPTH: usize = 256;
 
 impl Pump {
@@ -116,12 +84,8 @@ impl Pump {
                 let failed = writer.push(&push).is_err();
                 counter.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
                 if failed {
-                    // Whatever is still queued will never be written now, and
-                    // leaving it counted would make `flush` wait its entire
-                    // budget on a plugin that has already gone -- which at
-                    // shutdown is Cordial's exit paying for a dead process.
-                    // Draining is what decrements, so it is done here rather
-                    // than by letting the receiver drop with items in it.
+                    // Drain and uncount what will never be written, or `flush` would spend its
+                    // whole budget at exit waiting on a dead plugin.
                     for _ in rx.try_iter() {
                         counter.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
                     }
@@ -144,10 +108,7 @@ impl Pump {
         self.in_flight.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         let outcome = self.tx.try_send(push);
         if let Err(std::sync::mpsc::TrySendError::Disconnected(_)) = outcome {
-            // Remembered rather than merely counted, because the shutdown
-            // report is the one place anybody reads these numbers and
-            // "its queue was full" sends them to the queue depth and the
-            // plugin's read loop when the plugin was not slow at all.
+            // Remembered for the shutdown report, which would otherwise blame a full queue.
             self.gone.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         match outcome {
@@ -171,18 +132,10 @@ impl Pump {
         self.gone.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    /// Wait for what is queued to reach the plugin, up to `limit`.
+    /// Wait for what is queued to reach the plugin, up to `limit`; returns whether it drained.
     ///
-    /// **Without this a plugin never learns the client shut down.** Delivery is
-    /// asynchronous by design, so a publish followed by an exit is a race the
-    /// exit wins: the pump thread is still holding the last event when the
-    /// process goes. That is fine for an observation nobody is waiting on and
-    /// wrong for the final one, which is the whole point of a shutdown event.
-    ///
-    /// Bounded, because a plugin that has stopped reading must not be able to
-    /// hold up Cordial's exit -- which would be the blocking-publish hazard
-    /// arriving at the one moment it is least welcome. Returns whether the
-    /// queue actually drained.
+    /// Without this a publish followed by exit loses the last event, so a plugin would never hear
+    /// of the shutdown. Bounded, so one that has stopped reading cannot hold up the exit.
     pub fn flush(&self, limit: std::time::Duration) -> bool {
         let deadline = std::time::Instant::now() + limit;
         while self.in_flight.load(std::sync::atomic::Ordering::Acquire) > 0 {
@@ -205,35 +158,20 @@ pub struct Plugin {
 impl Plugin {
     /// Start a plugin from an entry module.
     ///
-    /// `--no-prompt` matters as much as the absence of allow flags: without it
-    /// Deno would *ask* for a permission on first use, and a plugin host has
-    /// nobody to ask. With it, an attempt to touch the filesystem fails
-    /// immediately instead of hanging on a prompt nothing will answer.
+    /// Run with `--no-prompt` as well as no allow flags: Deno would otherwise ask on first use and
+    /// hang, since nothing can answer.
     pub fn spawn(id: &str, entry: &Path) -> std::io::Result<Self> {
         Self::spawn_with(id, entry, false)
     }
 
-    /// As [`Plugin::spawn`], with Deno's `--watch` when `reload` is set.
-    ///
-    /// Only unpacked plugins get it -- see `manifest::unpacked_dirs`. An
-    /// installed one does not change under a running client, so watching it is
-    /// a thread doing nothing, and a `.tar.zst` being replaced mid-session is
-    /// an install rather than an edit.
+    /// As [`Plugin::spawn`], with Deno's `--watch` when `reload` is set, which only unpacked
+    /// plugins get (`manifest::unpacked_dirs`).
     pub fn spawn_with(id: &str, entry: &Path, reload: bool) -> std::io::Result<Self> {
-        // A third layer under the two above, when the host can enforce one. It
-        // does not replace either: a sub-sandbox only ever subtracts from what
-        // Cordial holds, so every effect is still performed by the broker. See
-        // `crate::sandbox`, which says so at length because "we sandbox now" is
-        // the argument someone will use to justify handing a plugin an fd.
+        // The OS layer under Deno and the broker, when the host has one. It only subtracts and
+        // replaces neither (see `crate::sandbox`), and its absence does not stop a plugin.
         //
-        // Absence is a downgrade rather than a hole -- the Deno process still
-        // has no permissions at all -- so a missing `bwrap` does not stop a
-        // plugin running. It is said out loud instead, because a layer nobody
-        // can tell is missing is one nobody notices went away.
-        // Nothing below can work without the interpreter, and under `bwrap`
-        // the spawn would succeed anyway -- see `sandbox::interpreter_present`.
-        // Failing here, with the kind the caller checks for, is what makes the
-        // "started" line honest and puts the reason in Settings.
+        // The interpreter is checked first because under `bwrap` the spawn succeeds without it,
+        // and failing here is what keeps the "started" line honest.
         if !crate::sandbox::interpreter_present() {
             return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "deno is not on PATH"));
         }
@@ -257,10 +195,9 @@ impl Plugin {
 
     /// Read one request from the plugin. `None` at end of stream.
     ///
-    /// Capped at [`MAX_REQUEST_LINE`]: a bare `read_line` keeps growing its
-    /// buffer until a newline arrives, so a plugin holding no capability at all
-    /// could write without one and grow the client until the OOM killer picked
-    /// something. Over the cap is an error, which ends the serving loop.
+    /// Capped at [`MAX_REQUEST_LINE`]: a bare `read_line` grows until a newline, so a plugin with
+    /// no capability at all could exhaust the client's memory. Over the cap is an error, which
+    /// ends the serving loop.
     pub fn next_request(&mut self) -> Option<Result<Request, String>> {
         use std::io::Read;
         let mut line = String::new();
@@ -278,10 +215,8 @@ impl Plugin {
         self.writer.write_line(&serde_json::to_string(response).expect("Response always serialises"))
     }
 
-    /// Deliver a message the plugin did not ask for in this call — a
-    /// lifecycle event, or another plugin's published event arriving for a
-    /// subscriber. See [`Push`] for how a plugin tells this apart from a
-    /// reply to one of its own requests.
+    /// Deliver a message the plugin did not ask for, such as a lifecycle or published event. See
+    /// [`Push`].
     pub fn push(&mut self, push: &Push) -> std::io::Result<()> {
         self.writer.write_line(&serde_json::to_string(push).expect("Push always serialises"))
     }
@@ -293,13 +228,8 @@ impl Plugin {
         self.writer.clone()
     }
 
-    /// This process's pid, for a caller that wants to signal it from outside
-    /// without taking `&mut Plugin` -- the hot-swap reconciler in
-    /// `cordial-runtime::plugin_host` is the one that exists for. `Plugin`
-    /// itself is moved into the thread that serves it at spawn time (see
-    /// `plugin_host::start_all`), so nothing outside that thread can reach
-    /// `kill()` on it directly; a bare pid is `Copy` and costs nothing to keep
-    /// alongside it in a shared map instead.
+    /// This process's pid, so the hot-swap reconciler can signal it while the `Plugin` itself has
+    /// moved into the thread that serves it.
     pub fn pid(&self) -> u32 {
         self.child.id()
     }
@@ -373,17 +303,9 @@ mod tests {
         Request { id: 1, method: method.into(), params: serde_json::Value::Null }
     }
 
-    /// A cloned [`Writer`] really does deliver to the same process, from a
-    /// thread that never reads that process's stdout at all.
-    ///
-    /// This is the property `cordial-runtime`'s real host depends on: one
-    /// thread blocks reading a plugin's own requests, and a *different*
-    /// plugin's publish has to be able to push into this one's stdin without
-    /// waiting for that read loop to be between requests. Proven against a
-    /// real Deno process rather than a mock, because the property in question
-    /// is about `ChildStdin` actually being safe to write from two threads
-    /// through one mutex — a unit test with a fake writer would not exercise
-    /// that at all.
+    /// The real host pushes into a plugin's stdin while another thread blocks reading its
+    /// requests. Proven against a real Deno process, because a fake writer would not test
+    /// `ChildStdin` shared through the mutex.
     #[test]
     fn a_cloned_writer_pushes_into_the_same_process_from_a_different_thread() {
         if std::process::Command::new("deno").arg("--version").output().is_err() {
@@ -425,10 +347,8 @@ mod tests {
         assert!(joined.contains(r#""from":"another thread""#), "got:\n{joined}");
     }
 
-    /// bwrap arms `--die-with-parent` in its inner process some milliseconds
-    /// after it starts, so a kill inside that window used to leave the whole
-    /// sandbox running. End of stream is the check: whatever survives holds the
-    /// write end of the plugin's stdout.
+    /// Kills inside the window before bwrap arms `--die-with-parent`. End of stream is the check:
+    /// any survivor holds the write end of the plugin's stdout.
     #[test]
     fn a_plugin_killed_while_its_sandbox_is_starting_leaves_nothing_running() {
         if std::process::Command::new("deno").arg("--version").output().is_err() {
