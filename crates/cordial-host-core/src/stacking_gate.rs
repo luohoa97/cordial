@@ -2,8 +2,8 @@
 //! text editor or web-view dialog is drawn over the game.
 //!
 //! **No committed GTK frame, no lowering.** Before the compositor holds a buffer
-//! with the canvas rectangle transparent, lowering shows the last one, opaque
-//! throughout: a grey screen for as long as GTK does not present (issue #53). If
+//! with the canvas rectangle transparent, lowering shows GTK's previous one,
+//! opaque throughout: a grey screen for as long as GTK does not present (issue #53). If
 //! no frame arrives the canvas stays above, the editor is invisible (the smaller
 //! failure) and the attempt is repeated. ADR-047.
 //!

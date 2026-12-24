@@ -5,7 +5,7 @@ use std::path::Path;
 /// Write a file in a profile at `0600`, atomically. A truncate-and-write that
 /// was interrupted would leave half a cookie, which still parses and then fails
 /// authentication. The mode is set before anything is written, so a live session
-/// is never readable by others.
+/// is never readable by others. Everything this module writes goes through here.
 pub(super) fn write_private(dir: &Path, name: &str, body: &str) -> std::io::Result<()> {
     let final_path = dir.join(name);
     let tmp = dir.join(format!("{name}.new"));

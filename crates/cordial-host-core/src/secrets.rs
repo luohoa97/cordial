@@ -6,7 +6,7 @@
 //! [ADR-012](../../../docs/adr/ADR-012-profiles-and-instances.md) has why.
 //!
 //! A stored session is never a prerequisite: every failure ends with a working
-//! client, signed out. Nothing here asks the service to unlock anything, since a
+//! client, at worst signed out. Nothing here asks the service to unlock anything, since a
 //! locked collection (the ordinary case with auto-login) must not become a
 //! password dialog.
 //!

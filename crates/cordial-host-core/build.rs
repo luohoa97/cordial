@@ -30,8 +30,9 @@ fn main() {
     }
     println!("cargo:rerun-if-env-changed=CORDIAL_GIT_SHA");
 
-    // A commit on a branch leaves HEAD's text unchanged and, for a ref in a
-    // subdirectory, the mtime of `.git/refs` too. Watch the file HEAD points at.
+    // The ref HEAD points at, which a commit on a branch rewrites. Cargo's scan
+    // of `.git/refs` above already covers it, and a ref that lives only in
+    // `packed-refs` leaves this path missing, which cargo counts as changed.
     if let Ok(head) = std::fs::read_to_string("../../.git/HEAD") {
         if let Some(reference) = head.trim().strip_prefix("ref: ") {
             println!("cargo:rerun-if-changed=../../.git/{reference}");
