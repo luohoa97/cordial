@@ -878,6 +878,30 @@ pub fn verify_entry(dir: &Path, trusted: &[String]) -> Result<String, String> {
     certificate.ok_or_else(|| "nothing was checked".into())
 }
 
+/// What is wrong with the files of the entry at `dir`, or `None` if they are
+/// still the ones that were filed.
+///
+/// Reads all of it, so it is for somebody asking for the build again and not
+/// for a launch. The records alone cannot answer: the engine's hash is written
+/// once and the signer's names `base.apk` by size and time, and a damaged file
+/// can keep both. An engine with no recorded hash is not judged.
+pub fn damage(dir: &Path, trusted: &[String]) -> Option<String> {
+    if let Some(recorded) = content_hash(dir) {
+        match hash_file(&dir.join(crate::engine::LIBRARY)) {
+            Ok(now) if now == recorded => {}
+            Ok(_) => return Some(format!("{} is not the file that was kept", crate::engine::LIBRARY)),
+            Err(e) => return Some(format!("{}: {e}", crate::engine::LIBRARY)),
+        }
+    }
+    verify_entry(dir, trusted).err()
+}
+
+/// Forget who signed the entry at `dir`, so that the next filing replaces its
+/// archives and a launch before then checks them again.
+pub fn forget_signer(dir: &Path) {
+    let _ = std::fs::remove_file(dir.join(SIGNER));
+}
+
 /// Check every complete entry that has no signer record, and record the ones
 /// that pass. Returns what was checked and how each came out, for the caller
 /// to say: an entry that fails stays unrecorded and is never launched.

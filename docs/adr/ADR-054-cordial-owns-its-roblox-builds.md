@@ -84,6 +84,10 @@ signature" is met as follows, not by renaming:
   byte-different engines claiming one version is the one thing this store must
   not paper over. A build whose hash matches an existing entry under another
   label is linked, not duplicated (ADR-037's left-open `find_by_content_hash`).
+  The hash says which build an entry is, not that its files are still good.
+  Download Roblox reads a kept build through before it answers "already kept",
+  and filing the same build again replaces an engine that no longer matches its
+  own record and archives nothing vouches for.
 - **Provenance is `.source`**: `mirror`, `sober`, `file` or `legacy`. The UI
   quotes it, so "imported from Sober" is a fact on disk and not a guess.
 
