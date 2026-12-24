@@ -21,7 +21,7 @@ which runs Roblox's macOS client, is experimental, x86-64 only and opt-in; see
 | Loading `libroblox.so` natively | Works | The engine is extracted once and reused; only a new Roblox build re-extracts |
 | App shell | Works | Reaches `APP_READY (Landing)` |
 | Rendering | Works | Vulkan, or OpenGL ES where the compositor cannot show Vulkan ([ADR-061](adr/ADR-061-vulkan-is-withheld-where-the-compositor-has-no-dmabuf.md)); on Wayland and X11 |
-| High-resolution displays | Partly | Clicks can miss, see [What is broken](#what-is-broken). On a scaled Wayland desktop Roblox draws at your screen's full resolution, since 0.37.0. If games got slower, start Cordial with `CORDIAL_RENDER_SCALE=1` to go back |
+| High-resolution displays | Works | On a scaled Wayland desktop Roblox draws at your screen's full resolution, since 0.37.0. If games got slower, start Cordial with `CORDIAL_RENDER_SCALE=1` to go back |
 | Networking and HTTPS | Works | |
 | Loading into an experience | Works | World, avatar and UI render, signed in. Also from a game's Servers list and into a private server |
 | Search and join from the launcher | Works | By name, game link or place ID, and the last games you played ([Join a game from the launcher](join-box.md)) |
@@ -69,9 +69,6 @@ The bugs you are most likely to meet. The
 [0.37.3 notes](releases/v0.37.3.md#what-is-still-broken) start the full list, which
 continues in the older notes they link.
 
-- **Clicks miss on Wayland screens not set to 100% scale**, since 0.37.0, and
-  what you type can be drawn away from its text box. Starting Cordial with
-  `CORDIAL_RENDER_SCALE=1` should avoid it (`INFERRED`), with a blurrier picture.
 - **Roblox can crash while starting or when joining a game.** 0.37.1 removed one
   cause. Two reports, [#172](https://github.com/luohoa97/cordial/issues/172) and [#150](https://github.com/luohoa97/cordial/issues/150)
   (NVIDIA, from the Servers list), are from older versions and not confirmed
@@ -90,7 +87,8 @@ continues in the older notes they link.
   ([#126](https://github.com/luohoa97/cordial/issues/126)). One report, from an RTX 3070 on 0.34.0. 0.37.0 changed how
   Cordial draws its window on NVIDIA; whether that fixes it is not known.
 - **Keyboard and mouse can stop responding for a few seconds** while the game
-  goes on ([#108](https://github.com/luohoa97/cordial/issues/108)). One report, cause unknown. If it happens, use
+  goes on ([#108](https://github.com/luohoa97/cordial/issues/108)). One report. 0.37.3 removes a likely cause
+  (`INFERRED`): a slow battery check. If it still happens, use
   **Report a Problem → Save logs…** and add the file to that issue.
 - **Music is missing in some games** while other sounds play
   ([#117](https://github.com/luohoa97/cordial/issues/117)). One report, from an Apple M2. The reporter got it back with
@@ -126,7 +124,8 @@ continues in the older notes they link.
   misbehaves, turn off **Settings → General → Theme → 3D logo**.
 - **Report touchscreen** on a real touchscreen. It was tried with a simulated one
   ([ADR-079](adr/ADR-079-games-are-told-about-a-touchscreen-by-a-setting.md)).
-- **Full-resolution drawing on GNOME**, and camera speed on a scaled display.
+- **Full-resolution drawing on GNOME**, and third-person camera speed on a scaled
+  display.
 - **A keyboard or mouse plugged in after the start, on GNOME.**
 - **Sound coming back after PipeWire or PulseAudio restarts**, in a real game.
 - **The Saved sign-in setting with KWallet or KeePassXC.**

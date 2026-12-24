@@ -82,7 +82,7 @@
       <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.37.3</url>
       <description>
         <p>
-          Settings are no longer cut off, one unknown value no longer resets them all, and Cordial (rosemary) signs a new profile in the first time. Clicks can still miss on Wayland screens not set to 100% scale.
+          Clicks land where you point again on Wayland screens not set to 100% scale, and the camera no longer turns too fast there. Three more launcher layouts, a Frame rate setting, and many fixes to Settings, downloads and Cordial (rosemary).
         </p>
       </description>
     </release>
