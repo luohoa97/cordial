@@ -249,6 +249,36 @@ fn starting_dialog_with(
     Some(dialog)
 }
 
+/// The "Starting Roblox" window, which a timer, a log line or the client's exit
+/// may each try to close. `closed` makes all but the first a no-op.
+#[derive(Clone)]
+struct StartingDialog {
+    window: Option<gtk::Window>,
+    closed: Rc<Cell<bool>>,
+}
+
+impl StartingDialog {
+    fn new(window: Option<gtk::Window>) -> Self {
+        let closed = Rc::new(Cell::new(window.is_none()));
+        StartingDialog { window, closed }
+    }
+
+    fn close(&self) {
+        if !self.closed.replace(true) {
+            if let Some(window) = &self.window {
+                window.close();
+            }
+        }
+    }
+
+    fn close_after(&self, linger: Duration) {
+        if self.window.is_some() {
+            let dialog = self.clone();
+            glib::timeout_add_local_once(linger, move || dialog.close());
+        }
+    }
+}
+
 pub fn build(
     app: &adw::Application,
     config: Rc<RefCell<ShellConfig>>,
@@ -1419,6 +1449,21 @@ impl Attempt {
     }
 }
 
+fn record_last_build(profile_name: &str, lib_dir: &std::path::Path) {
+    // What this profile's client is running, for the Version page's warning
+    // about moving it to an older build. Only a store entry is recorded: the
+    // `CORDIAL_APK` override and the Quest build are not versions of the store.
+    if let Some(entry) = cordial_update::store::entry_at(lib_dir) {
+        if let Some(version) = entry.file_name().and_then(|n| n.to_str()) {
+            if let Ok(dir) = profile::dir(profile_name) {
+                if let Err(e) = profile::record_last_roblox_version(&dir, version) {
+                    tracing::warn!(target: "launch", "could not record the build {profile_name:?} last ran: {e}");
+                }
+            }
+        }
+    }
+}
+
 fn start_attempt(
     window: &gtk::Window,
     join: &PendingJoin,
@@ -1482,18 +1527,7 @@ fn start_attempt(
     if first {
         join.clear();
     }
-    // What this profile's client is running, for the Version page's warning
-    // about moving it to an older build. Only a store entry is recorded: the
-    // `CORDIAL_APK` override and the Quest build are not versions of the store.
-    if let Some(entry) = cordial_update::store::entry_at(&build.lib_dir) {
-        if let Some(version) = entry.file_name().and_then(|n| n.to_str()) {
-            if let Ok(dir) = profile::dir(profile_name) {
-                if let Err(e) = profile::record_last_roblox_version(&dir, version) {
-                    tracing::warn!(target: "launch", "could not record the build {profile_name:?} last ran: {e}");
-                }
-            }
-        }
-    }
+    record_last_build(profile_name, &build.lib_dir);
     lifecycle.client_started();
     // From here Settings changes reach this client as well as the next launch:
     // see `live`. Registered with the values its environment carried, so a
@@ -1516,18 +1550,12 @@ fn start_attempt(
     // The one-shot below only closes the dialog. The child watch closes it and
     // *then* decides about the crash page in the same callback, so the order is
     // program order and the `Cell` only makes the close idempotent.
-    let dialog_closed = Rc::new(Cell::new(starting.is_none()));
-    if let Some(starting) = starting.clone() {
-        let dialog_closed = dialog_closed.clone();
-        // A restart's status line is the only thing the user is told, so it
-        // stays up long enough to be read rather than for the early-exit check.
-        let linger = if notice.is_some() { RECOVERY_NOTICE } else { EARLY_EXIT_CHECK };
-        glib::timeout_add_local_once(linger, move || {
-            if !dialog_closed.replace(true) {
-                starting.close();
-            }
-        });
-    }
+
+    // A restart's status line is the only thing the user is told, so it
+    // stays up long enough to be read rather than for the early-exit check.
+    let linger = if notice.is_some() { RECOVERY_NOTICE } else { EARLY_EXIT_CHECK };
+    let starting = StartingDialog::new(starting);
+    starting.close_after(linger);
 
     // **Hold the application while a client runs, or closing the launcher loses
     // the game's output.** The child's stdout and stderr are pipes read by this
@@ -1554,11 +1582,7 @@ fn start_attempt(
         // released is the whole point: the application must not quit before
         // the crash page below has been put on screen.
         let _released_once_this_client_is_gone = &hold;
-        if !dialog_closed.replace(true) {
-            if let Some(starting) = &starting {
-                starting.close();
-            }
-        }
+        starting.close();
         let remaining_clients = lifecycle.client_finished();
         // A closed launcher window must not pop a crash page on top of the
         // desktop the user went back to. Under ADR-012 closing it while a
@@ -1570,11 +1594,7 @@ fn start_attempt(
         // equivalent, and it does not need one -- the source removes itself
         // once the child has exited, and until then the only thing this check
         // costs is the branch.
-        if lifecycle.dismissed(&window) {
-            // Nothing left to stay for, unless a link is still being looked up.
-            if remaining_clients == 0 && !lifecycle.link_waiting() {
-                window.destroy();
-            }
+        if left_dismissed(&window, &lifecycle, remaining_clients) {
             return;
         }
         let _ = WidgetExt::activate_action(&window, "win.game-closed", None);
@@ -1590,104 +1610,157 @@ fn start_attempt(
         // happened. It is reaped by now, so the profile's lock went with it and
         // the relaunch below is an ordinary launch that can take it.
         if freeze.stopped.get() {
-            match freeze_recovery::after_freeze(attempt.restarts) {
-                freeze_recovery::Next::Restart { attempt: n, of } => {
-                    tracing::warn!(
-                        target: "launch",
-                        "{} Launching attempt {n} of {of}.",
-                        freeze_recovery::status_line(n, of)
-                    );
-                    let (url, store, vr) = relaunch.clone();
-                    let next = Attempt { restarts: attempt.restarts + 1, carried: Some((url, store)) };
-                    match start_attempt(&window, &join, &lifecycle, &profile_again, build_again.clone(), vr, next) {
-                        Outcome::Started => {}
-                        Outcome::Failed(message) => {
-                            window.present();
-                            alert(&window, "Roblox could not start", &message);
-                        }
-                        _ => {
-                            window.present();
-                            alert(
-                                &window,
-                                "Roblox could not restart",
-                                "The profile was still in use when Cordial tried to start it again. \
-                                 Press Play to try once more.",
-                            );
-                        }
-                    }
-                }
-                freeze_recovery::Next::GiveUp => {
-                    tracing::error!(
-                        target: "launch",
-                        "the client froze at startup {} times; giving up",
-                        attempt.restarts + 1
-                    );
-                    window.present();
-                    alert(&window, freeze_recovery::GIVE_UP_HEADING, &freeze_recovery::give_up_body());
-                }
-            }
+            let (url, store, vr) = relaunch.clone();
+            let next = Attempt { restarts: attempt.restarts + 1, carried: Some((url, store)) };
+            after_freeze(&window, &join, &lifecycle, &profile_again, build_again.clone(), vr, next);
             return;
         }
         // GLib hands back the raw `waitpid` status, which is exactly what
         // `ExitStatusExt::from_raw` takes, so signal deaths keep their signal
         // and `crash::is_crash` sees the same value `try_wait` used to give it.
         let status = std::process::ExitStatus::from_raw(wait_status);
-        // The child watch and the two pipe readers are independent sources, so
-        // the reaped status can arrive before the reader thread has recorded
-        // Xlib's last line. `is_crash` needs that line to tell a display
-        // shutdown from a real exit 1; a short grace here costs one 50 ms
-        // stall on the main loop per client exit. If it is still too short
-        // the result is main's behaviour, a crash page, not a missed crash.
-        std::thread::sleep(Duration::from_millis(50));
-        let output = instance.recent_output();
-        // Narrated either way, and deliberately without the client's output in
-        // it: this line is how somebody reading a terminal learns which of the
-        // two paths was taken, and the output belongs on the page and nowhere
-        // else. `println!` here would be a second sink for text `launch.rs`
-        // took care to keep in memory.
-        let presentation = exit_presentation(
-            crash::is_crash(&status, &output),
-            remaining_clients,
-            window.is_visible(),
-            lifecycle.link_waiting(),
-        );
-        match presentation {
-            ExitPresentation::Crash if crate::cli::playing() => quit_after_crash(&window, &status, &output),
-            ExitPresentation::Crash => {
-                tracing::warn!(target: "launch", "the client {status}; showing the crash page");
-                window.present();
-                crash::present(
-                    &window,
-                    &status,
-                    &instance.command_line,
-                    &output,
-                    crash::pinned_hint(pinned, started_at.elapsed()),
-                );
-            }
-            ExitPresentation::Close => {
-                tracing::info!(target: "launch", "the client exited cleanly ({status}); no crash page");
-                // A browser launch never mapped its picker, but the registered
-                // window still counts as an application window after this
-                // callback releases its hold. Close only the final clean
-                // client's hidden, idle launcher: another client still needs
-                // its pipe lifetime, while a queued lookup still needs
-                // somewhere to dispatch. `close()` is only a request and does
-                // not remove a never-mapped GTK window, measured by the
-                // lifecycle regression below, so quitting its application is
-                // the necessary second half. The callback still owns `hold`
-                // until both calls return, preserving ADR-031's pipe lifetime.
-                window.close();
-                if let Some(app) = window.application() {
-                    app.quit();
-                }
-            }
-            ExitPresentation::Keep => {
-                tracing::info!(target: "launch", "the client exited cleanly ({status}); no crash page");
-            }
-        }
+        let exit = Exit { client: "client", clean_note: "; no crash page", pinned, started_at };
+        report_exit(&window, &lifecycle, remaining_clients, status, &instance, exit);
     });
 
     Outcome::Started
+}
+
+/// What to do about a client the shell stopped for freezing: launch it again, or
+/// give up and say so.
+fn after_freeze(
+    window: &gtk::Window,
+    join: &PendingJoin,
+    lifecycle: &LaunchLifecycle,
+    profile_name: &str,
+    build: install::Build,
+    vr: Option<launch::VrLaunch>,
+    next: Attempt,
+) {
+    // How many restarts came before the launch that froze.
+    let restarts = next.restarts - 1;
+    match freeze_recovery::after_freeze(restarts) {
+        freeze_recovery::Next::Restart { attempt: n, of } => {
+            tracing::warn!(
+                target: "launch",
+                "{} Launching attempt {n} of {of}.",
+                freeze_recovery::status_line(n, of)
+            );
+            match start_attempt(window, join, lifecycle, profile_name, build, vr, next) {
+                Outcome::Started => {}
+                Outcome::Failed(message) => {
+                    window.present();
+                    alert(window, "Roblox could not start", &message);
+                }
+                _ => {
+                    window.present();
+                    alert(
+                        window,
+                        "Roblox could not restart",
+                        "The profile was still in use when Cordial tried to start it again. \
+                         Press Play to try once more.",
+                    );
+                }
+            }
+        }
+        freeze_recovery::Next::GiveUp => {
+            tracing::error!(
+                target: "launch",
+                "the client froze at startup {} times; giving up",
+                restarts + 1
+            );
+            window.present();
+            alert(window, freeze_recovery::GIVE_UP_HEADING, &freeze_recovery::give_up_body());
+        }
+    }
+}
+
+/// Whether the user has closed the launcher, in which case there is nothing to
+/// show for this client's exit. Destroys the window if it was the last one.
+fn left_dismissed(window: &gtk::Window, lifecycle: &LaunchLifecycle, remaining_clients: usize) -> bool {
+    if !lifecycle.dismissed(window) {
+        return false;
+    }
+    // Nothing left to stay for, unless a link is still being looked up.
+    if remaining_clients == 0 && !lifecycle.link_waiting() {
+        window.destroy();
+    }
+    true
+}
+
+/// How one runtime's client is named when it exits, and what the crash page
+/// needs to know about how it was started.
+struct Exit {
+    client: &'static str,
+    /// Ends the log line for a clean exit.
+    clean_note: &'static str,
+    pinned: bool,
+    started_at: std::time::Instant,
+}
+
+/// Decide what an exited client's status means and put that on screen.
+fn report_exit(
+    window: &gtk::Window,
+    lifecycle: &LaunchLifecycle,
+    remaining_clients: usize,
+    status: std::process::ExitStatus,
+    instance: &launch::Instance,
+    exit: Exit,
+) {
+    let Exit { client, clean_note, pinned, started_at } = exit;
+    // The child watch and the two pipe readers are independent sources, so
+    // the reaped status can arrive before the reader thread has recorded
+    // Xlib's last line. `is_crash` needs that line to tell a display
+    // shutdown from a real exit 1; a short grace here costs one 50 ms
+    // stall on the main loop per client exit. If it is still too short
+    // the result is main's behaviour, a crash page, not a missed crash.
+    std::thread::sleep(Duration::from_millis(50));
+    let output = instance.recent_output();
+    // Narrated either way, and deliberately without the client's output in
+    // it: this line is how somebody reading a terminal learns which of the
+    // two paths was taken, and the output belongs on the page and nowhere
+    // else. `println!` here would be a second sink for text `launch.rs`
+    // took care to keep in memory.
+    let presentation = exit_presentation(
+        crash::is_crash(&status, &output),
+        remaining_clients,
+        window.is_visible(),
+        lifecycle.link_waiting(),
+    );
+    match presentation {
+        ExitPresentation::Crash if crate::cli::playing() => quit_after_crash(window, &status, &output),
+        ExitPresentation::Crash => {
+            tracing::warn!(target: "launch", "the {client} {status}; showing the crash page");
+            window.present();
+            crash::present(
+                window,
+                &status,
+                &instance.command_line,
+                &output,
+                crash::pinned_hint(pinned, started_at.elapsed()),
+            );
+        }
+        ExitPresentation::Close => {
+            tracing::info!(target: "launch", "the {client} exited cleanly ({status}){clean_note}");
+            // A browser launch never mapped its picker, but the registered
+            // window still counts as an application window after this
+            // callback releases its hold. Close only the final clean
+            // client's hidden, idle launcher: another client still needs
+            // its pipe lifetime, while a queued lookup still needs
+            // somewhere to dispatch. `close()` is only a request and does
+            // not remove a never-mapped GTK window, measured by the
+            // lifecycle regression below, so quitting its application is
+            // the necessary second half. The callback still owns `hold`
+            // until both calls return, preserving ADR-031's pipe lifetime.
+            window.close();
+            if let Some(app) = window.application() {
+                app.quit();
+            }
+        }
+        ExitPresentation::Keep => {
+            tracing::info!(target: "launch", "the {client} exited cleanly ({status}){clean_note}");
+        }
+    }
 }
 
 /// What a crash does under `--play`, where nobody is looking at a window that
@@ -1748,29 +1821,21 @@ fn start_rosemary(
     // that says the game is up yet, so it lingers for a fixed time, longer than
     // Android's because the macOS client takes far longer to load.
     let starting = starting_dialog_with(window, profile_name, joining, None);
-    let dialog_closed = Rc::new(Cell::new(starting.is_none()));
-    if let Some(starting) = starting.clone() {
-        let dialog_closed = dialog_closed.clone();
-        glib::timeout_add_local_once(ROSEMARY_STARTING_LINGER, move || {
-            if !dialog_closed.replace(true) {
-                starting.close();
-            }
-        });
-    }
+    let starting = StartingDialog::new(starting);
+    starting.close_after(ROSEMARY_STARTING_LINGER);
     // Closed when the client has made its render view, which is the first real
     // sign the game is up, instead of waiting out the timer. The client's own
     // log line is the only such signal Rosemary gives (INFERRED to stay stable
     // across Roblox builds), so the timer stays as the fallback.
-    if let Some(starting) = starting.clone() {
-        let dialog_closed = dialog_closed.clone();
+    if starting.window.is_some() {
+        let starting = starting.clone();
         let tail = instance.tail_handle();
         glib::timeout_add_local(Duration::from_millis(200), move || {
-            if dialog_closed.get() {
+            if starting.closed.get() {
                 return glib::ControlFlow::Break;
             }
             let up = tail.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|l| l.contains("RenderView created"));
             if up {
-                dialog_closed.set(true);
                 starting.close();
                 return glib::ControlFlow::Break;
             }
@@ -1779,23 +1844,15 @@ fn start_rosemary(
     }
     let hold = window.application().map(|app| app.hold());
     let window = window.clone();
-    let join = join.clone();
     let lifecycle = lifecycle.clone();
     let profile_name = profile_name.to_owned();
     let pid = glib::Pid(instance.pid() as i32);
     glib::child_watch_add_local(pid, move |_, wait_status| {
         crate::live::unregister(pid.0 as u32);
         let _released_once_this_client_is_gone = &hold;
-        if !dialog_closed.replace(true) {
-            if let Some(starting) = &starting {
-                starting.close();
-            }
-        }
+        starting.close();
         let remaining_clients = lifecycle.client_finished();
-        if lifecycle.dismissed(&window) {
-            if remaining_clients == 0 && !lifecycle.link_waiting() {
-                window.destroy();
-            }
+        if left_dismissed(&window, &lifecycle, remaining_clients) {
             return;
         }
         let status = std::process::ExitStatus::from_raw(wait_status);
@@ -1803,35 +1860,8 @@ fn start_rosemary(
             tracing::info!(target: "launch", "the macOS client {status}, closed for the next launch; no crash page");
             return;
         }
-        std::thread::sleep(Duration::from_millis(50));
-        let output = instance.recent_output();
-        match exit_presentation(
-            crash::is_crash(&status, &output),
-            remaining_clients,
-            window.is_visible(),
-            lifecycle.link_waiting(),
-        ) {
-            ExitPresentation::Crash if crate::cli::playing() => quit_after_crash(&window, &status, &output),
-            ExitPresentation::Crash => {
-                tracing::warn!(target: "launch", "the macOS client {status}; showing the crash page");
-                window.present();
-                crash::present(
-                    &window,
-                    &status,
-                    &instance.command_line,
-                    &output,
-                    crash::pinned_hint(false, started_at.elapsed()),
-                );
-            }
-            ExitPresentation::Close => {
-                tracing::info!(target: "launch", "the macOS client exited cleanly ({status})");
-                window.close();
-                if let Some(app) = window.application() {
-                    app.quit();
-                }
-            }
-            ExitPresentation::Keep => tracing::info!(target: "launch", "the macOS client exited cleanly ({status})"),
-        }
+        let exit = Exit { client: "macOS client", clean_note: "", pinned: false, started_at };
+        report_exit(&window, &lifecycle, remaining_clients, status, &instance, exit);
     });
     Outcome::Started
 }
