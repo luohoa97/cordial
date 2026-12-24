@@ -78,6 +78,14 @@
       and is not this change. AppStream shows the newest entry as "what's new",
       so the important one is the top.
     -->
+    <release version="0.37.3" date="2026-12-24">
+      <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.37.3</url>
+      <description>
+        <p>
+          Settings are no longer cut off, one unknown value no longer resets them all, and Cordial (rosemary) signs a new profile in the first time. Clicks can still miss on Wayland screens not set to 100% scale.
+        </p>
+      </description>
+    </release>
     <release version="0.37.2" date="2026-12-23">
       <url type="details">https://github.com/luohoa97/cordial/releases/tag/v0.37.2</url>
       <description>

@@ -5,7 +5,7 @@
 
 Experimental, but playable: sign in, load a game, move around. Install it
 expecting rough edges. This page is current as of
-[0.37.2](releases/v0.37.2.md) (2026-12-23); what each version changed is on the
+[0.37.3](releases/v0.37.3.md) (2026-12-24); what each version changed is on the
 [releases page](https://github.com/luohoa97/cordial/releases).
 
 This page is about Cordial (android), the default backend. Cordial (rosemary),
@@ -66,7 +66,7 @@ raises its target to your monitor's rate. A FastFlag can set another target
 ## What is broken
 
 The bugs you are most likely to meet. The
-[0.37.2 notes](releases/v0.37.2.md#what-is-still-broken) start the full list, which
+[0.37.3 notes](releases/v0.37.3.md#what-is-still-broken) start the full list, which
 continues in the older notes they link.
 
 - **Clicks miss on Wayland screens not set to 100% scale**, since 0.37.0, and
