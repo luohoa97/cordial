@@ -1220,7 +1220,6 @@ fn build_source_group(_config: Rc<RefCell<ShellConfig>>) -> adw::PreferencesGrou
     // own APK never saw the row telling them why updates were off for it.
     if let Some(why) = install::updates_blocked() {
         let row = adw::ActionRow::builder().title("Updates are off for this run").subtitle(why).build();
-        row.set_subtitle_lines(4);
         group.add(&row);
     }
 
@@ -1228,11 +1227,9 @@ fn build_source_group(_config: Rc<RefCell<ShellConfig>>) -> adw::PreferencesGrou
 
     let source_row =
         adw::ActionRow::builder().title("Download source").subtitle(source_line(&Source::configured())).build();
-    source_row.set_subtitle_lines(8);
     group.add(&source_row);
 
     let connection_row = adw::ActionRow::builder().title("This connection").subtitle("Asking NetworkManager…").build();
-    connection_row.set_subtitle_lines(4);
     group.add(&connection_row);
 
     // Off the GTK thread, because `metered::query` is a blocking D-Bus call with
@@ -1303,7 +1300,6 @@ fn build_update_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>
         .model(&model)
         .selected(config.borrow().automatic_updates.index())
         .build();
-    automatic.set_subtitle_lines(6);
     {
         let config = config.clone();
         let config_path = config_path.clone();
@@ -1331,7 +1327,6 @@ fn build_update_group(config: Rc<RefCell<ShellConfig>>, config_path: Rc<PathBuf>
         )
         .active(config.borrow().download_on.metered)
         .build();
-    metered_row.set_subtitle_lines(4);
 
     // The warning row that used to appear when both switches were off has gone
     // with the second switch. There is no longer a settings combination that

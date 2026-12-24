@@ -123,7 +123,6 @@ fn build_page(window: &adw::PreferencesDialog, plugin: &Plugin, profile_dir: Opt
                 .title("These settings could not be read")
                 .subtitle(gtk::glib::markup_escape_text(&why))
                 .build();
-            row.set_subtitle_lines(4);
             group.add(&row);
             page.add(&group);
             return page;
@@ -356,7 +355,6 @@ fn decorate(row: &impl IsA<adw::PreferencesRow>, field: &Declaration) {
     let escaped = gtk::glib::markup_escape_text(&field.description);
     if let Some(action) = row.dynamic_cast_ref::<adw::ActionRow>() {
         action.set_subtitle(&escaped);
-        action.set_subtitle_lines(3);
     } else if let Some(entry) = row.dynamic_cast_ref::<adw::EntryRow>() {
         // `AdwEntryRow` has no subtitle at all — its title is the floating
         // label inside the field. The description would otherwise be silently

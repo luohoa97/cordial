@@ -41,20 +41,14 @@ fn next_launch(row: &impl IsA<adw::ActionRow>) {
     debug_assert_eq!(setting(&key).map(|s| s.applies), Some(Applies::NextLaunch), "{key} is not a next-launch setting");
     let base = row.subtitle().map(|s| s.to_string()).unwrap_or_default();
     row.set_subtitle(&if base.is_empty() { NEXT_LAUNCH.to_string() } else { format!("{base} {NEXT_LAUNCH}") });
-    // A row limited to N lines is limited to N+1 now; without this the note is
-    // the first thing ellipsised.
-    let lines = row.subtitle_lines();
-    if lines > 0 {
-        row.set_subtitle_lines(lines + 1);
-    }
 }
 
 const NEXT_LAUNCH: &str = "Applies at next launch.";
 
 /// The small `i` button for what a row cannot afford to say in its subtitle.
 ///
-/// A subtitle is a fixed number of lines: past it the text is cut off and the
-/// row's control squeezed. Keep the sentence that changes what you pick on the
+/// A subtitle is shown whole however long it is, so a long one makes a tall
+/// row, twice as tall at twice the text size. Keep the sentence that changes what you pick on the
 /// row and put the explanation here.
 ///
 /// **Only for a sensitive row.** GTK insensitivity propagates to children, so
@@ -162,7 +156,6 @@ fn apply_runtime_support(root: &gtk::Widget, runtime: Option<&str>) {
                 };
                 if rosemary {
                     row.set_sensitive(false);
-                    row.set_subtitle_lines(0);
                     row.set_subtitle(format!("{reason} {original}").trim());
                 } else {
                     row.set_sensitive(true);
@@ -319,6 +312,12 @@ mod tests {
                     let value = labels.iter().find(|l| l.is_mapped() && l.label() == chosen);
                     let value = value.unwrap_or_else(|| panic!("{} does not show {chosen}", row.title()));
                     assert!(!value.layout().is_ellipsized(), "{}: {chosen} is cut", row.title());
+                }
+                for row in all_of::<adw::ActionRow>(shown.upcast_ref()) {
+                    for label in all_of::<gtk::Label>(row.upcast_ref()) {
+                        let cut = label.is_mapped() && label.layout().is_ellipsized();
+                        assert!(!cut, "{page} at {text}: \"{}\" is cut", label.label());
+                    }
                 }
                 // Not what the dialog says it needs: it hides that it is too small.
                 let sheet = dialog.child().unwrap();

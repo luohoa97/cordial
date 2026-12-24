@@ -52,7 +52,6 @@ pub(crate) fn build_build_row(
     on_changed: Rc<dyn Fn()>,
 ) -> (Vec<adw::ActionRow>, Rc<crate::download_progress::Meter>) {
     let row = adw::ActionRow::builder().title("Roblox build").build();
-    row.set_subtitle_lines(4);
 
     // Three rows, not three buttons on one: a row's suffixes are not given the
     // width they ask for before its title and subtitle are, and with three
@@ -65,7 +64,6 @@ pub(crate) fn build_build_row(
         .title("Import from a file")
         .subtitle("Copy an APK you already have into Cordial. It is checked like a download.")
         .build();
-    file_row.set_subtitle_lines(3);
     let import_file = gtk::Button::with_label("Import…");
     import_file.set_valign(gtk::Align::Center);
     file_row.add_suffix(&import_file);
@@ -77,7 +75,6 @@ pub(crate) fn build_build_row(
              and Cordial does not follow Sober's updates.",
         )
         .build();
-    sober_row.set_subtitle_lines(3);
     let import_sober = gtk::Button::with_label("Import…");
     import_sober.set_valign(gtk::Align::Center);
     sober_row.add_suffix(&import_sober);
@@ -310,7 +307,6 @@ fn sign_in_row(window: &gtk::Window) -> adw::ComboRow {
         .title("Saved sign-in")
         .model(&gtk::StringList::new(&STORES.map(|(_, label)| label)))
         .build();
-    row.set_subtitle_lines(3);
     let saved = || STORES.iter().position(|(c, _)| *c == secrets::saved()).unwrap_or(0) as u32;
     row.set_selected(saved());
     // The variable wins, so a choice made here would do nothing.
@@ -414,7 +410,6 @@ pub(super) fn build_roblox_page(
             )
         })
         .build();
-    clear_row.set_subtitle_lines(2);
 
     let clear = gtk::Button::with_label("Clear");
     clear.set_valign(gtk::Align::Center);
@@ -508,7 +503,6 @@ fn history_row(window: &gtk::Window, dir: std::path::PathBuf, profile: &str) -> 
             1 => "One game, with your time in it. It is only on this computer.".into(),
             n => format!("{n} games, with your time in each. It is only on this computer."),
         })
-        .subtitle_lines(2)
         .build();
     let clear = gtk::Button::builder().label("Clear").valign(gtk::Align::Center).sensitive(games > 0).build();
     clear.add_css_class("destructive-action");
