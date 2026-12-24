@@ -217,6 +217,14 @@ impl LauncherLayout {
     ];
 }
 
+/// A layout this Cordial does not know, as a newer one may write, is the shelf. As an
+/// error it cost the whole file: every setting read as its default, and the next save
+/// wrote that over them.
+fn known_layout<'de, D: serde::Deserializer<'de>>(from: D) -> Result<LauncherLayout, D::Error> {
+    let written = serde_json::Value::deserialize(from)?;
+    Ok(LauncherLayout::deserialize(written).unwrap_or_default())
+}
+
 /// Whether games are told that this machine has a touchscreen.
 ///
 /// Three choices because no fixed answer suits everybody, measured in ADR-079:
@@ -628,6 +636,7 @@ pub struct ShellConfig {
     /// Whether the launcher's logo is a solid one with the player's character on
     /// it (ADR-084). No `#[serde(default)]` here, for the reason at `gamepad`.
     pub logo_3d: bool,
+    #[serde(deserialize_with = "known_layout")]
     pub launcher_layout: LauncherLayout,
     /// Whether `multi_instance_warning` has already been shown and accepted.
     ///
@@ -1011,6 +1020,15 @@ mod tests {
         assert!(config.gamemode, "an older config must still get GameMode's default");
         assert!(!config.mangohud);
         assert!(!config.vkbasalt, "vkbasalt is newer still and every existing shell.json predates it");
+    }
+
+    #[test]
+    fn a_layout_from_a_newer_cordial_is_the_shelf_and_the_rest_is_kept() {
+        let p = scratch("newer-layout.json");
+        std::fs::write(&p, r#"{"launcher_layout": "carousel", "profile": "kept", "mangohud": true}"#).unwrap();
+        let config = load(&p);
+        assert_eq!(config.launcher_layout, LauncherLayout::Shelf);
+        assert_eq!((config.profile.as_str(), config.mangohud), ("kept", true));
     }
 
     #[test]
