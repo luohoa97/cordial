@@ -1,16 +1,14 @@
-//! The launcher's page: the logo, what is installed, Play and Join, and the games
-//! played before.
+//! The launcher's page: the logo, what is installed, Play and Join, and the
+//! games played before.
 //!
-//! **Join is one widget that changes size.** The pill grows into the text field
-//! and Play slides to its right end, so nothing is swapped in the middle of the
-//! motion. That needs every child placed from one number, which is what [`Page`]
-//! is for: [`Layout::at`] is the whole of the geometry and has no GTK in it. For the
-//! same reason all of its layouts are the same widgets in other places, so a
-//! window made smaller keeps its focus and what was typed. Settings chooses between
-//! them, and a small window has the pocket whatever that says.
+//! Join is one widget that grows from a pill into the text field while Play
+//! slides to its right end, so every child is placed from one number. That is
+//! [`Page`]; [`Layout::at`] is all of the geometry and has no GTK. All layouts
+//! are the same widgets in other places, so a window made smaller keeps its
+//! focus and what was typed.
 //!
-//! Both buttons only activate `win.launch` and `win.join`. What those mean, and
-//! refusing when they cannot be done, stays in `window.rs`.
+//! Both buttons only activate `win.launch` and `win.join`; what those mean, and
+//! refusing them, stays in `window.rs`.
 
 use std::cell::{Cell, RefCell};
 use std::future::Future;
@@ -53,17 +51,14 @@ const MOST_PLAYED: usize = 3;
 /// searches a second and refuses the rest, and 200 ms was five.
 const PAUSE: Duration = Duration::from_millis(300);
 
-/// Points rather than pixels, so the desktop's text scaling reaches them. The
-/// name is the exception: it can be read at any setting, and at twice the size
-/// it was cut short or ran over the logo in a narrow window. A small window has it
-/// smaller, which [`Layout`] does: a class of its own would be another size to
-/// measure, and with it another layout to choose.
+/// Points rather than pixels, so the desktop's text scaling reaches them,
+/// except the name, which is readable anyway and at twice the size ran over the
+/// logo. A small window's smaller name is set by [`Layout`], not by a class of
+/// its own, which would be another size to measure.
 ///
-/// Every colour is one of Adwaita's own names, so light, dark and the system's
-/// accent need no second sheet.
-///
-/// The focus ring is inside the button and in its label's colour. Adwaita's is
-/// half the accent, which vanishes on a button that is the accent.
+/// Only Adwaita's colour names, so light, dark and accent need no second sheet.
+/// The focus ring is inside the button in the label's colour, because Adwaita's
+/// half-accent ring vanishes on an accent button.
 const CSS: &str = "
 .landing-title { font-size: 64px; font-weight: 800; letter-spacing: -2px; }
 .landing-version { font-size: 11.25pt; }
@@ -161,11 +156,9 @@ pub fn set_class(widget: &impl IsA<gtk::Widget>, class: &str, on: bool) {
     }
 }
 
-/// The application icon's artwork, from the numbers in its SVG.
-///
-/// Drawn rather than loaded: an icon looked up by name is a full page of
-/// "missing image" when Cordial runs from a build directory, and this is a few
-/// fills. It also stays sharp at any window size and scale.
+/// The application icon's artwork, from the numbers in its SVG. Drawn, because
+/// an icon looked up by name is missing when Cordial runs from a build
+/// directory.
 fn draw_art(cr: &cairo::Context, size: f64) -> Result<(), cairo::Error> {
     let box_at = |x: f64, y: f64, w: f64, h: f64, r: f64| {
         use std::f64::consts::{FRAC_PI_2, PI};
@@ -432,14 +425,11 @@ mod imp {
     }
 
     impl Page {
-        /// The logo at `size`, drawn again only when that or the scale changes.
-        ///
-        /// A texture and not a `GtkDrawingArea`, whose cairo drawing GSK repeats
-        /// on the CPU for every frame of the bar sliding.
-        ///
-        /// Drawing it takes 9 ms at 1080 pixels and 30 ms at twice that, too long for
-        /// every step of a window being resized. Those show the last one stretched by up to
-        /// 5% until [`REDRAW`] is over.
+        /// The logo at `size`, redrawn only when that or the scale changes. A
+        /// texture, because GSK repeats a `GtkDrawingArea`'s cairo drawing on
+        /// the CPU for every frame of the bar sliding. Drawing takes 9 ms at
+        /// 1080 px and 30 ms at twice that, so a resize shows the last one
+        /// stretched by up to 5% until [`REDRAW`] is over.
         pub(super) fn logo(&self, size: f64) -> Option<gdk::Texture> {
             let scale = self.obj().native().and_then(|n| n.surface()).map_or(1.0, |s| s.scale());
             let pixels = (size * scale).ceil() as i32;
@@ -1492,9 +1482,8 @@ impl Page {
             None => return,
         };
         // Closed only when the join was accepted, so a refused paste can be
-        // corrected in place rather than retyped. Closed first, because a
-        // dialog the join raises gives the focus back to whatever had it, and a
-        // closed bar cannot take it.
+        // corrected. Closed first, because a dialog the join raises gives focus
+        // back to whatever had it, and a closed bar cannot take it.
         if deep_link::from_pasted(&text).is_ok() {
             self.collapse();
         }
@@ -1807,10 +1796,8 @@ impl Page {
         self.parts().entry.grab_focus_without_selecting();
     }
 
-    /// Dim the button while pressing it would do nothing.
-    ///
-    /// Not `set_sensitive`, which would take the focus from it at every pause in
-    /// the typing.
+    /// Dim the button while pressing it would do nothing. Not `set_sensitive`,
+    /// which would take its focus at every pause in typing.
     fn show_whether_it_goes(&self) {
         let p = self.parts();
         let typed = p.entry.text();
@@ -1933,10 +1920,9 @@ fn dim(text: &str) -> gtk::Label {
     gtk::Label::builder().label(text).xalign(0.0).css_classes(["landing-dim"]).build()
 }
 
-/// Whether `text` is somebody's link rather than a game's name, readable or not.
-///
-/// A link is never sent to the search: it may carry a private server's code. Nor
-/// is what may be such a code alone, a long run of digits or of digits and letters.
+/// Whether `text` is somebody's link rather than a game's name. A link, or what
+/// may be a private server code (a long run of digits, or of digits and
+/// letters), is never sent to the search.
 fn is_link(text: &str) -> bool {
     let text = text.to_ascii_lowercase();
     let code = |run: &str| run.len() >= 20 && run.bytes().any(|b| b.is_ascii_digit());
