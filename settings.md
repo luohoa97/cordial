@@ -3,7 +3,7 @@ title: "Settings and profiles"
 description: "Mouse acceleration, what happens to a game in the background, and one profile per Roblox account."
 icon: "sliders"
 ---
-The two settings below are in **Settings → General → Performance**. All profiles
+The first two settings below are in **Settings → General → Performance**. All profiles
 and both runtimes share them, and they are kept in
 `$XDG_CONFIG_HOME/cordial/shell.json` (normally `~/.config/cordial/shell.json`). A
 change reaches a running Cordial (android) game at once; Cordial (rosemary) is
@@ -35,6 +35,12 @@ acceleration also turns the camera. It does not add acceleration of its own.
 
 On Cordial (android) a slowed game draws about one frame a second. Roblox is told
 that the window lost focus with every choice, so a game can still react to that.
+
+## Frame rate
+
+**Settings → General → Graphics → Frame rate** sets how many frames a second
+Roblox aims for. Unlike the two settings above it is saved per profile, as a
+[FastFlag](/fastflags#raise-the-frame-rate). **Automatic** follows your monitor.
 
 ## Profiles
 
