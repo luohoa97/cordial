@@ -95,51 +95,8 @@ pub(super) fn dispatch(
             Some(url) => respond(req.id, urlopen::open(url)),
             None => Response::Error { id: req.id, message: "url.open needs a url".into() },
         },
-        // ADR-010: a subdirectory of the plugin's own installed directory,
-        // never an arbitrary path — `resolve_within` refuses anything that
-        // would name somewhere else, the same treatment `manifest::Plugin`
-        // gives a manifest's `entry`. Registration only takes effect for as
-        // long as this plugin's own thread is alive; `serve` unregisters it
-        // unconditionally when the process ends, so a disabled or removed
-        // plugin's overlay never outlives it.
-        "assets.override" => {
-            if req.params.get("clear").and_then(|v| v.as_bool()) == Some(true) {
-                env().unregister_overlay(id);
-                return Response::Ok { id: req.id, result: serde_json::Value::Null };
-            }
-            let rel = req.params.get("dir").and_then(|v| v.as_str()).unwrap_or("overlay");
-            match resolve_within(plugin_dir, rel) {
-                Ok(resolved) => {
-                    let shown = resolved.display().to_string();
-                    env().register_overlay(id, resolved);
-                    Response::Ok { id: req.id, result: serde_json::json!({"registered": shown}) }
-                }
-                Err(message) => Response::Error { id: req.id, message },
-            }
-        }
-        // `flags.write`: a plugin's contribution to its own, machine-global
-        // `flags.json` (ADR-013's open question — this file stays global
-        // regardless of which profile granted the capability). Takes effect
-        // at the next launch only; there is no live counterpart here because
-        // `FFlag`/`FInt`/`FString` are read once at startup (ADR-005), which
-        // is the entire reason `flags.write` and `flags.write.dynamic` are
-        // two separate capabilities rather than one.
-        "flags.set" => {
-            let Some(values) = req.params.get("values").and_then(|v| v.as_object()) else {
-                return Response::Error { id: req.id, message: "flags.set needs a values object".into() };
-            };
-            let flat: BTreeMap<String, String> = values
-                .iter()
-                .map(|(k, v)| {
-                    let s = match v {
-                        serde_json::Value::String(s) => s.clone(),
-                        other => other.to_string(),
-                    };
-                    (k.clone(), s)
-                })
-                .collect();
-            respond(req.id, env().write_plugin_flags(id, &flat))
-        }
+        "assets.override" => assets_override(id, req, plugin_dir),
+        "flags.set" => flags_set(id, req),
         // ADR-006. `id` namespaces `declare` and gates `publish` the same way
         // it gates `settings.*` above: it is Cordial's own record of which
         // process is on the pipe, never a field the request could set.
@@ -163,48 +120,7 @@ pub(super) fn dispatch(
             }
             None => Response::Error { id: req.id, message: "events.subscribe needs a type".into() },
         },
-        "events.publish" => {
-            let Some(event_type) = req.params.get("type").and_then(|v| v.as_str()) else {
-                return Response::Error { id: req.id, message: "events.publish needs a type".into() };
-            };
-            let subscribers = {
-                let events = shared.events.lock().unwrap_or_else(|e| e.into_inner());
-                if !events.may_publish(id, event_type) {
-                    return Response::Error {
-                        id: req.id,
-                        message: format!(
-                            "{id:?} may not publish on {event_type:?}; it must declare that type before publishing on it"
-                        ),
-                    };
-                }
-                events.subscribers(event_type).into_iter().map(str::to_string).collect::<Vec<_>>()
-            };
-            let payload = req.params.get("payload").cloned().unwrap_or(serde_json::Value::Null);
-            // **Straight down the `Writer`, not through the `Pump` the core
-            // bus uses, and that asymmetry is deliberate.** The reason a core
-            // event may never block is that its publisher is a thread the
-            // client is waiting on; the publisher here is a plugin's own
-            // serving thread, which exists to wait for exactly this plugin
-            // and blocks nothing else in the process. Widening this to the
-            // pump would make one plugin's publish lossy to buy a property
-            // this path does not need. See `publish_core`.
-            // Cloned out so that no write happens under the map's lock. A
-            // subscriber that stops reading fills its pipe, and every plugin
-            // start, exit and publish then waited behind this one.
-            let writers: Vec<_> = {
-                let writers = shared.writers.lock().unwrap_or_else(|e| e.into_inner());
-                subscribers.iter().filter_map(|subscriber| writers.get(subscriber).cloned()).collect()
-            };
-            for writer in writers {
-                // Best effort, the same as every other push in this
-                // project: a subscriber that has already died is not a
-                // reason to fail the publisher's call, and the write
-                // error here would only repeat what that subscriber's own
-                // thread is about to discover reading its closed stdout.
-                let _ = writer.push(&Push { event: event_type.to_string(), payload: payload.clone() });
-            }
-            Response::Ok { id: req.id, result: serde_json::Value::Null }
-        }
+        "events.publish" => events_publish(id, req, shared),
         // Authorised but not implemented yet. Distinct from `denied`, which
         // would send an author looking for a permission that was never the
         // problem. `flags.setDynamic` lands here permanently rather than
@@ -215,6 +131,96 @@ pub(super) fn dispatch(
         // be filled, it is a capability whose effect has nowhere to live.
         other => Response::Error { id: req.id, message: format!("{other} is not implemented yet") },
     }
+}
+
+/// ADR-010: a subdirectory of the plugin's own installed directory,
+/// never an arbitrary path — `resolve_within` refuses anything that
+/// would name somewhere else, the same treatment `manifest::Plugin`
+/// gives a manifest's `entry`. Registration only takes effect for as
+/// long as this plugin's own thread is alive; `serve` unregisters it
+/// unconditionally when the process ends, so a disabled or removed
+/// plugin's overlay never outlives it.
+fn assets_override(id: &str, req: &Request, plugin_dir: &Path) -> Response {
+    if req.params.get("clear").and_then(|v| v.as_bool()) == Some(true) {
+        env().unregister_overlay(id);
+        return Response::Ok { id: req.id, result: serde_json::Value::Null };
+    }
+    let rel = req.params.get("dir").and_then(|v| v.as_str()).unwrap_or("overlay");
+    match resolve_within(plugin_dir, rel) {
+        Ok(resolved) => {
+            let shown = resolved.display().to_string();
+            env().register_overlay(id, resolved);
+            Response::Ok { id: req.id, result: serde_json::json!({"registered": shown}) }
+        }
+        Err(message) => Response::Error { id: req.id, message },
+    }
+}
+
+/// `flags.write`: a plugin's contribution to its own, machine-global
+/// `flags.json` (ADR-013's open question — this file stays global
+/// regardless of which profile granted the capability). Takes effect
+/// at the next launch only; there is no live counterpart here because
+/// `FFlag`/`FInt`/`FString` are read once at startup (ADR-005), which
+/// is the entire reason `flags.write` and `flags.write.dynamic` are
+/// two separate capabilities rather than one.
+fn flags_set(id: &str, req: &Request) -> Response {
+    let Some(values) = req.params.get("values").and_then(|v| v.as_object()) else {
+        return Response::Error { id: req.id, message: "flags.set needs a values object".into() };
+    };
+    let flat: BTreeMap<String, String> = values
+        .iter()
+        .map(|(k, v)| {
+            let s = match v {
+                serde_json::Value::String(s) => s.clone(),
+                other => other.to_string(),
+            };
+            (k.clone(), s)
+        })
+        .collect();
+    respond(req.id, env().write_plugin_flags(id, &flat))
+}
+
+fn events_publish(id: &str, req: &Request, shared: &Shared) -> Response {
+    let Some(event_type) = req.params.get("type").and_then(|v| v.as_str()) else {
+        return Response::Error { id: req.id, message: "events.publish needs a type".into() };
+    };
+    let subscribers = {
+        let events = shared.events.lock().unwrap_or_else(|e| e.into_inner());
+        if !events.may_publish(id, event_type) {
+            return Response::Error {
+                id: req.id,
+                message: format!(
+                    "{id:?} may not publish on {event_type:?}; it must declare that type before publishing on it"
+                ),
+            };
+        }
+        events.subscribers(event_type).into_iter().map(str::to_string).collect::<Vec<_>>()
+    };
+    let payload = req.params.get("payload").cloned().unwrap_or(serde_json::Value::Null);
+    // **Straight down the `Writer`, not through the `Pump` the core
+    // bus uses, and that asymmetry is deliberate.** The reason a core
+    // event may never block is that its publisher is a thread the
+    // client is waiting on; the publisher here is a plugin's own
+    // serving thread, which exists to wait for exactly this plugin
+    // and blocks nothing else in the process. Widening this to the
+    // pump would make one plugin's publish lossy to buy a property
+    // this path does not need. See `publish_core`.
+    // Cloned out so that no write happens under the map's lock. A
+    // subscriber that stops reading fills its pipe, and every plugin
+    // start, exit and publish then waited behind this one.
+    let writers: Vec<_> = {
+        let writers = shared.writers.lock().unwrap_or_else(|e| e.into_inner());
+        subscribers.iter().filter_map(|subscriber| writers.get(subscriber).cloned()).collect()
+    };
+    for writer in writers {
+        // Best effort, the same as every other push in this
+        // project: a subscriber that has already died is not a
+        // reason to fail the publisher's call, and the write
+        // error here would only repeat what that subscriber's own
+        // thread is about to discover reading its closed stdout.
+        let _ = writer.push(&Push { event: event_type.to_string(), payload: payload.clone() });
+    }
+    Response::Ok { id: req.id, result: serde_json::Value::Null }
 }
 
 /// `plugin.log` past this is renamed to `plugin.log.1`, replacing any earlier
