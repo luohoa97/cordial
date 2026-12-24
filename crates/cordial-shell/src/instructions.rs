@@ -172,6 +172,10 @@ fn present_for(
     // download and then stopped the first.
     let running = std::rc::Rc::new(std::cell::RefCell::new(None::<std::sync::Arc<cordial_update::provider::Cancel>>));
     let running_for_copy = running.clone();
+    // Off while a download runs: a press then took the download's place in
+    // `running`, and Cancel and closing the window no longer reached it.
+    // Weak, because the copy's handler holds the download button.
+    let copy_button = copy.as_ref().map(|(_, button)| button.downgrade()).unwrap_or_default();
     window.connect_close_request({
         let running = running.clone();
         move |_| {
@@ -197,6 +201,9 @@ fn present_for(
         *running.borrow_mut() = Some(cancel.clone());
         b.set_label("Cancel");
         b.remove_css_class("suggested-action");
+        if let Some(copy) = copy_button.upgrade() {
+            copy.set_sensitive(false);
+        }
 
         let b = b.clone();
         let checked = checked.clone();
@@ -205,6 +212,7 @@ fn present_for(
         let to_close = to_close.clone();
         let retry = retry.clone();
         let running = running.clone();
+        let copy_button = copy_button.clone();
         let job = job();
         updater::on_worker_reporting(
             move |report: &dyn Fn(cordial_update::provider::Progress)| job(report, &cancel),
@@ -215,6 +223,9 @@ fn present_for(
                 b.set_sensitive(true);
                 b.set_label(FETCH);
                 b.add_css_class("suggested-action");
+                if let Some(copy) = copy_button.upgrade() {
+                    copy.set_sensitive(true);
+                }
                 match outcome {
                     Ok(version) => {
                         failed_meter.finish(&version);
