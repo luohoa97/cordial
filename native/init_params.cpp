@@ -460,9 +460,9 @@ public:
     /// `TOUCHSCREEN_FINGER` or `NOTOUCH`; must agree with
     /// `PlatformParams.isTouchDevice`.
     ///
-    /// The engine reads this once, inside `initializeNativeCode`. INFERRED: that
-    /// the seat has reported its touchscreen by then does not matter;
-    /// `isTouchDevice` is the field measured to.
+    /// The engine reads this once, inside `initializeNativeCode`. Whether the
+    /// seat has reported its touchscreen by then is untested; `isTouchDevice`
+    /// is the field measured to matter.
     jint touchscreen = kTouchscreenNoTouch;
     jint keyboard = kKeyboardQwerty;
     jint keyboardHidden = kKeyboardHiddenNo;
@@ -914,8 +914,8 @@ public:
     }
 
     // The experience lifecycle, `void` notifications the app listens for.
-    // Unanswered, each is an unresolved symbol. INFERRED: no bearing on the 304
-    // disconnect.
+    // Unanswered, each is an unresolved symbol. Whether answering them bears on
+    // the 304 disconnect is not established.
     static void onExperienceStart(ENV*, Object*) {
         cordial_logf(CORDIAL_LOG_INFO, "roblox", "experience start");
         cordial_note_experience_start();
@@ -1990,8 +1990,8 @@ int cordial_init_flags(void* fn, const char* settings_json, char* err, size_t er
 extern "C" {
 
 /// `NativeGLInterface.nativePassCurrentDisplayRefreshRate(F)V` and
-/// `nativePassSupportedRefreshRates([F)V`. INFERRED: that telling the engine
-/// changes anything. Which rate to report across two outputs is decided in
+/// `nativePassSupportedRefreshRates([F)V`. Whether telling the engine changes
+/// anything is untested. Which rate to report across two outputs is decided in
 /// `crates/cordial-runtime/src/refresh.rs`.
 int cordial_pass_current_refresh_rate(void* fn, float hz, char* err, size_t err_len) {
     using Call = void (*)(JNIEnv*, jclass, jfloat);
