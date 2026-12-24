@@ -5,13 +5,9 @@ use std::sync::OnceLock;
 
 use super::keyboard::KEYS_HELD;
 
-/// `CORDIAL_LOG=input::touch=trace` -- every contact, both calls, and what
-/// each answered.
-///
-/// Its own target rather than riding on `input::mouse`, because the
-/// question a touch trace answers is which of the two paths carried the
-/// gesture, and on a machine with both a touchscreen and a mouse a shared
-/// target would bury exactly that.
+/// `CORDIAL_LOG=input::touch=trace`: every contact, both calls and their answers.
+/// Its own target so a mouse on the same machine does not bury which path carried
+/// a touch.
 pub fn trace_touch() -> bool {
     tracing::enabled!(target: "input::touch", tracing::Level::TRACE)
 }
@@ -33,17 +29,9 @@ pub(super) fn pump_gap_is_a_stall(gap_ms: u64, since_first_pump_ms: u64) -> bool
     gap_ms >= PUMP_STALL_MS && since_first_pump_ms >= 60_000
 }
 
-/// Called once per input pump by both display backends. Says so, once per
-/// occurrence, when the loop that delivers input did not run for a second or
-/// more.
-///
-/// "My character keeps walking and nothing I press does anything" (#108) has
-/// two very different causes: input that is dropped, and a loop that is not
-/// running so that input waits in the compositor's queue and is delivered, late
-/// and all at once, afterwards. Nothing in the log could tell them apart, and
-/// the symptom is identical from the player's chair. This line is the second
-/// cause's footprint; its absence next to a reported freeze points at the
-/// first.
+/// Called once per input pump by both backends; logs when the pump has not run
+/// for a second or more. Input held up in the compositor's queue looks to the
+/// player like input dropped (#108), and this line tells the two apart.
 pub fn note_pump_tick() {
     static START: OnceLock<std::time::Instant> = OnceLock::new();
     static LAST_MS: AtomicU64 = AtomicU64::new(u64::MAX);
@@ -66,14 +54,9 @@ pub fn note_pump_tick() {
 static LAST_PUMP_GTK_MS: AtomicU64 = AtomicU64::new(0);
 static LAST_PUMP_TOTAL_MS: AtomicU64 = AtomicU64::new(0);
 
-/// Recorded by the display backend at the end of each pump, so that a stall can
-/// say which half it was in.
-///
-/// The stall line named a 3,057 ms gap (#108) and nothing about where it went:
-/// the pump runs GTK's main loop, which also runs every timer and D-Bus
-/// callback the process has registered, and a slow one of those is
-/// indistinguishable from the engine's thread being held up somewhere outside
-/// the pump entirely. Two integers per pump, not a profile.
+/// Recorded at the end of each pump so a stall line can say whether the time went
+/// inside GTK's main loop (which runs every timer and D-Bus callback) or outside
+/// it.
 pub fn note_pump_phases(gtk_ms: u64, total_ms: u64) {
     LAST_PUMP_GTK_MS.store(gtk_ms, Ordering::Relaxed);
     LAST_PUMP_TOTAL_MS.store(total_ms, Ordering::Relaxed);
@@ -94,42 +77,24 @@ pub(super) fn pump_phase_sentence(gap_ms: u64, gtk_ms: u64, total_ms: u64) -> St
     )
 }
 
-/// `CORDIAL_LOG=input::wheel=trace`. Its own target for the same reason
-/// `input::text` has one: the question is what Cordial *sent*, and the
-/// general trace is documented as ABI-unsafe and aborts the engine.
-/// `CORDIAL_LOG=input::mouse=trace` — every pointer call Cordial makes into the engine.
+/// `CORDIAL_LOG=input::mouse=trace`: every pointer call Cordial makes into the
+/// engine, to tell hover being ignored from hover never being sent.
 ///
-/// Added because hovering a game card shows a Play button on Sober and does not
-/// here, and nothing could say whether the hover events were arriving at all.
-/// `nativePassMouseMove` had never been traced, so "the engine ignores hover"
-/// and "the engine is never told about hover" looked identical from outside —
-/// the same ambiguity that made the keyboard take days, where four theories all
-/// assumed a delivery problem and the answer was an interpretation one.
-///
-/// Note the argument meaning of `nativePassMouseMove(FFFF)` is INFERRED as
-/// `(x, y, dx, dy)`. Four floats and no tell to disambiguate them, unlike
-/// `nativePassKeyEvent`, whose missing scan-code slot said what vocabulary it
-/// wanted once anyone read it. If hover events arrive and still do nothing, that
-/// inference is the first thing to doubt.
+/// `nativePassMouseMove(FFFF)` as `(x, y, dx, dy)` is `INFERRED`; if hover events
+/// arrive and do nothing, doubt that first.
 pub fn trace_mouse() -> bool {
     tracing::enabled!(target: "input::mouse", tracing::Level::TRACE)
 }
 
+/// `CORDIAL_LOG=input::wheel=trace`: what Cordial sent for the wheel.
 pub fn trace_wheel() -> bool {
     tracing::enabled!(target: "input::wheel", tracing::Level::TRACE)
 }
 
-/// `CORDIAL_LOG=input::text=trace`. Text entry is the one path where the
-/// interesting question is what the host *saw*, not what the engine did, so it
-/// gets its own target rather than riding on the general trace — which is documented as
-/// ABI-unsafe and aborts the engine.
-/// `CORDIAL_NO_AGDK_TOUCH=1` — deliver pointer input only through Roblox's own
-/// `NativeInputInterface`, not also through AGDK's `onTouchEventNative`.
-///
-/// Both paths are real and the engine consumes both, so one physical click
-/// arrives twice. Kept as a control: it was the first suspect for text focus
-/// bouncing and was measured *not* to be the cause, and that result is worth
-/// being able to reproduce.
+/// `CORDIAL_NO_AGDK_TOUCH=1`: deliver pointer input only through
+/// `NativeInputInterface`, not also AGDK's `onTouchEventNative`. The engine
+/// consumes both, so a click arrives twice. Kept as a control; it is not why
+/// text focus bounced.
 pub(super) fn no_agdk_touch() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("CORDIAL_NO_AGDK_TOUCH").is_some())
@@ -144,52 +109,13 @@ pub(super) fn no_pass_input() -> bool {
     *ON.get_or_init(|| std::env::var_os("CORDIAL_NO_PASS_INPUT").is_some())
 }
 
-/// Which of the two key paths carries a keystroke. **AGDK's is off by default**,
-/// and `CORDIAL_AGDK_KEY=1` puts it back.
+/// Which of the two key paths carries a keystroke. **AGDK's `onKeyDownNative` is
+/// off by default**, and `CORDIAL_AGDK_KEY=1` puts it back.
 ///
-/// ## Settled by measurement, 2026-08-19
-///
-/// Every key press used to go to the engine twice, and the comment here used to
-/// say that nobody had ever observed one path in isolation. Both have now been
-/// run alone against a real session:
-///
-/// | configuration | result |
-/// |---|---|
-/// | `nativePassKeyEvent` alone | **works** |
-/// | AGDK `onKeyDownNative` alone | **nothing works at all** |
-/// | both, focused at startup | works |
-/// | both, not focused at startup | only `SPACE` arrives |
-///
-/// So the engine reads `NativeInputInterface.nativePassKeyEvent` and does not
-/// read AGDK's key queue — one of the four numbering schemes this module agonises
-/// over was never being consulted. And sending both is not merely redundant: the
-/// last row is the bug it caused, where a client started without keyboard focus
-/// (a scripted launch, `tools/join-run.sh`) lost everything but the one key that
-/// happened to survive.
-///
-/// That also retires the old note in `keyboard` about `D` being the only key that moved
-/// the character and Alt causing a jump. Two deliveries of one press, interpreted
-/// differently, was exactly the variable nobody had removed, and removing it is
-/// the fix rather than another mapping table.
-///
-/// AGDK delivery is kept behind the flag rather than deleted because it is the
-/// standard Android path and a future engine build may start reading it. It is
-/// not carrying anything today.
-///
-/// **Every key press is delivered to the engine twice**, through AGDK's
-/// `onKeyDownNative` and through `NativeInputInterface.nativePassKeyEvent`, and
-/// until now there was no way to run either alone. The touch path has had that
-/// control since the focus-bounce investigation; the key path never did, so
-/// nobody has ever observed one in isolation.
-///
-/// That matters because the symptom does not look like a mapping error. Both
-/// natives are registered, both are called, both receive the correct Android
-/// keycodes, and both report the engine consumed them — measured — and yet only
-/// `D` moves the character, and Ctrl+Alt makes it *jump*. Jump is `SPACE`, and
-/// no encoding of Ctrl or Alt is anywhere near `SPACE` in any of the four
-/// numbering schemes in play here, so this is not an off-by-N. Two deliveries
-/// of one press, interpreted differently, is the variable nobody has removed.
-///
+/// The engine reads `NativeGLInterface.nativePassKeyEvent`, not AGDK's key queue,
+/// and sending both loses keys in a client started without keyboard focus
+/// (`docs/analysis/log-platform.md`). AGDK delivery is kept because a future
+/// engine build may start reading it.
 pub(super) fn no_agdk_key() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     // Inverted: the default is now *not* to send. `CORDIAL_NO_AGDK_KEY` is still
@@ -202,38 +128,27 @@ pub(super) fn no_pass_key() -> bool {
     *ON.get_or_init(|| std::env::var_os("CORDIAL_NO_PASS_KEY").is_some())
 }
 
+/// `CORDIAL_LOG=input::text=trace`: text entry, chiefly what the host saw.
 pub fn trace_text() -> bool {
     tracing::enabled!(target: "input::text", tracing::Level::TRACE)
 }
 
-/// `CORDIAL_LOG=input::keys=trace` -- one line for every key Cordial hands to the engine,
-/// and one for every key it withholds.
+/// `CORDIAL_LOG=input::keys=trace`: one line for every key handed to the engine
+/// and every key withheld, with the native's result, without the editor state
+/// that `input::text` prints (GitHub #29).
 ///
-/// Its own target rather than more of `input::text`, because that one is
-/// a text-entry trace and prints the editor's focus beside a key rather than
-/// what became of it, and the native call's result only ever went to
-/// `android::trace`, which is `CORDIAL_TRACE=1` and aborts the engine. Written for
-/// the movement bug in GitHub #29, where the question is whether W reaches
-/// `nativePassKeyEvent` in the state where the character will not move, and
-/// nothing printed an answer without also printing everything else.
-///
-/// **It records every key, including ones typed into a password box.** The
-/// evdev code of a letter is the letter. See the troubleshooting page before
-/// attaching one to an issue.
+/// **It records every key, including ones typed into a password box.** See the
+/// troubleshooting page before attaching a log to an issue.
 pub fn trace_keys() -> bool {
     tracing::enabled!(target: "input::keys", tracing::Level::TRACE)
 }
 
-/// One `input::keys` line. Pure, so the format is tested rather than
-/// remembered: a reporter's paste is only evidence if the fields mean the same
-/// thing in every line.
+/// One `input::keys` line, pure so the format is tested.
 ///
 /// `path` is `native` for `nativePassKeyEvent`, `agdk` for `onKeyDownNative`,
 /// `gate` for a key the Wayland keyboard-focus gate dropped before either.
-/// `evdev` is absent on the AGDK path, whose callers disagree about the scan
-/// code they pass (Wayland hands evdev, X11 hands evdev plus eight), so the
-/// Android keycode is what identifies the key there. `t` is milliseconds since
-/// the first key line of the run, which is zero.
+/// `evdev` is absent on the AGDK path, whose callers pass different scan codes
+/// (X11 passes evdev plus eight). `t` is milliseconds since the first key line.
 fn key_trace_line(
     path: &str,
     down: bool,
@@ -280,24 +195,10 @@ pub fn trace_gated_key(down: bool, evdev: i32) {
     }
 }
 
-/// `CORDIAL_TRACE_TEXT_SHOW_PASSWORDS=1` — print what was typed, not just how
-/// much of it.
-///
-/// **The name is the documentation.** The first field anyone debugging this
-/// reaches for is Roblox's password box, and `CORDIAL_TRACE_TEXT=1` used to put
-/// its contents on the terminal a character at a time and then again in full on
-/// every keystroke. Once Ctrl+V is bound it would also print whatever was on
-/// the clipboard, which is routinely a password out of a manager and routinely
-/// not even this user's. Two other places in this tree logged secrets the same
-/// way in the same week — the shell's banner printed a live auth ticket, and
-/// `deeplink::describe` printed a whole payload under the words "values not
-/// shown" — and both were fixed to names and byte counts.
-///
-/// Byte counts and caret positions answer every question this switch exists
-/// for. The bug it was written for is that characters do not *paint*, which a
-/// length answers as well as the text does; where the text itself genuinely
-/// matters — a mangled multi-byte character, say — this switch exists and says
-/// out loud what turning it on means.
+/// `CORDIAL_TRACE_TEXT_SHOW_PASSWORDS=1`: print what was typed, not only how
+/// much. Off because the text is often a password, typed or pasted, and byte
+/// counts and caret positions answer what the trace is for. Turn it on only for
+/// something like a mangled multi-byte character.
 fn trace_text_contents() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("CORDIAL_TRACE_TEXT_SHOW_PASSWORDS").is_some())
